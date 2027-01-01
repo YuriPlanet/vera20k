@@ -15,7 +15,7 @@ use crate::app::match_bootstrap::PreparedCampaignStart;
 pub use crate::app::match_protocol::campaign_room::{
     CampaignRoom, PlayingSource, stage_player_limit,
 };
-use crate::app::match_runtime::session::{MatchSession, SessionMode};
+use crate::app::match_runtime::session::{CampaignResume, MatchSession, SessionMode};
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_network_setup::NetworkSetupProtocol;
@@ -26,11 +26,16 @@ use crate::map::campaign_manifest::{CampaignManifest, CampaignStage};
 use crate::map::houses::HouseRoster;
 use crate::map::source::{LoadedMapIni, LoadedMapSource, is_logical_name};
 use crate::sim::campaign_carry_over::StageCarryOver;
+use crate::ui::campaign_shell::CampaignSide;
 use crate::ui::shell::controller::DialogController;
+use crate::ui::skirmish_shell::map_browser::{Campaigns, MissionPick};
 use crate::util::config::GameConfig;
 use crate::util::file_system;
 
+mod briefing;
 mod installed;
+use briefing::MissionKeys;
+pub use briefing::{RoomBriefing, room_briefing};
 
 const CAMPAIGNS: &str = "campaigns";
 const MANIFEST: &str = "campaign.ini";
@@ -39,6 +44,115 @@ pub(super) struct CampaignSeries {
     id: String,
     manifest: CampaignManifest,
     installed_label: Option<String>,
+    mission_keys: Vec<MissionKeys>,
+}
+
+impl CampaignSeries {
+    fn title(&self, strings: &Strings, locale: &str) -> String {
+        match self.installed_label.as_deref() {
+            Some(key) if !key.is_empty() => {
+                return strings
+                    .table()
+                    .and_then(|csf| csf.get(key))
+                    .filter(|text| !text.is_empty())
+                    .unwrap_or(key)
+                    .to_owned();
+            }
+            None => return self.manifest.title(locale).to_owned(),
+            _ => {}
+        }
+        self.manifest
+            .stages
+            .first()
+            .map_or_else(|| self.id.clone(), |s| s.map.clone())
+    }
+
+    fn mission_title(&self, index: usize, strings: &Strings, locale: &str) -> String {
+        if let Some(keys) = self
+            .mission_keys
+            .get(index)
+            .filter(|keys| !keys.title.is_empty())
+            && let Some(csf) = strings.table()
+        {
+            let key = &keys.title;
+            // The short title after the campaign/number in a save name fits
+            // the room's narrow caption. Other translations keep their UI name.
+            let save_key = format!("{key}Sav");
+            if let Some((_, title)) = csf.get(&save_key).and_then(|s| s.split_once(" - "))
+                && !title.is_empty()
+            {
+                return title.to_owned();
+            }
+            if let Some(title) = csf.get(key).filter(|name| !name.is_empty()) {
+                return title.to_owned();
+            }
+        }
+        self.manifest.stages[index].title(locale).to_owned()
+    }
+}
+
+/// An installed campaign uses its menu emblem. Authored missions without
+/// one never borrow a previous map's picture.
+pub fn emblem(process: &ProcessAssets, series: &str) -> Option<CampaignSide> {
+    let registry = process.campaigns()?.get(installed::index(series)?)?;
+    CampaignSide::ALL
+        .into_iter()
+        .find(|side| registry.id().eq_ignore_ascii_case(side.campaign_name()))
+}
+
+/// Build the online host's local picker from the same catalog used to
+/// validate room selections. Merely browsing never publishes an option.
+pub(super) fn chooser(
+    entries: &[CampaignSeries],
+    room: Option<&CampaignRoom>,
+    strings: &Strings,
+    process: &ProcessAssets,
+) -> Campaigns {
+    let locale = crate::i18n::selected_language();
+    let mut list = Campaigns::new(room.map(|room| MissionPick {
+        series: room.series().to_owned(),
+        stage: room.stage().to_owned(),
+    }));
+    for entry in entries {
+        list.add_series(
+            &entry.id,
+            entry.title(strings, &locale),
+            emblem(process, &entry.id),
+            entry
+                .manifest
+                .stages
+                .iter()
+                .enumerate()
+                .map(|(index, stage)| {
+                    (
+                        stage.id.clone(),
+                        entry.mission_title(index, strings, &locale),
+                    )
+                }),
+        );
+    }
+    list
+}
+
+pub(super) fn online_labels(
+    entries: &[CampaignSeries],
+    room: &CampaignRoom,
+    strings: &Strings,
+) -> (String, String) {
+    let locale = crate::i18n::selected_language();
+    if let Some(entry) = selected_series(entries, room)
+        && let Some(index) = entry.manifest.stage_index(room.stage())
+    {
+        let mut title = entry.title(strings, &locale);
+        if entry.installed_label.is_some()
+            && let Some(end) = title.find(" - ")
+        {
+            title.truncate(end);
+        }
+        (title, entry.mission_title(index, strings, &locale))
+    } else {
+        (room.series().to_owned(), room.stage().to_owned())
+    }
 }
 
 fn campaign_roots(game_config: Option<&GameConfig>) -> Vec<PathBuf> {
@@ -79,6 +193,7 @@ pub(super) fn discover(
                     id,
                     manifest,
                     installed_label: None,
+                    mission_keys: Vec::new(),
                 }),
                 Err(error) => log::debug!("Campaign series {id} is unavailable: {error:#}"),
             }
@@ -481,7 +596,7 @@ pub fn online_map_metadata(
     ))
 }
 
-pub(super) fn speed_and_options(session: &MatchSession) -> Result<i32> {
+fn speed_and_options(session: &MatchSession) -> Result<i32> {
     session
         .network_setup()
         .map(|launch| launch.options.game_speed)
@@ -559,7 +674,42 @@ pub(super) fn set_difficulty(
     Ok(())
 }
 
-pub fn resume_after_wol_result<'a>(
+/// The room its host gets back opens on `room`'s mission, with its difficulty
+/// and carry-over. The host starts it.
+pub fn reopen_on(
+    game_config: Option<&GameConfig>,
+    renderer: &RendererState,
+    route: ShellRoute,
+    multiplayer_setup: &mut MultiplayerSetupOwner,
+    protocol: &mut Option<NetworkSetupProtocol>,
+    wol: &mut Option<WolVisit>,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    session: &mut MatchSession,
+    session_mode: SessionMode,
+    process_assets: &ProcessAssets,
+    strings: &Strings,
+    room: CampaignRoom,
+) -> Result<()> {
+    verify_current(game_config, process_assets, &room)?;
+    committed_room(
+        renderer,
+        route,
+        multiplayer_setup,
+        protocol,
+        wol,
+        dialogs,
+        shell_layout,
+        session,
+        session_mode,
+        strings,
+        Some(room),
+    )
+}
+
+/// As [`reopen_on`] for a room the lobby gave back, which starts a mission
+/// its players voted for by itself while they are the same.
+pub fn resume_in_wol_room<'a>(
     game_config: Option<&GameConfig>,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
@@ -574,17 +724,12 @@ pub fn resume_after_wol_result<'a>(
     session_mode: SessionMode,
     process_assets: &ProcessAssets,
     strings: &Strings,
-    room: CampaignRoom,
+    resume: CampaignResume,
     reopened_players: impl ExactSizeIterator<Item = &'a str> + Clone,
 ) -> Result<()> {
-    verify_current(game_config, process_assets, &room)?;
-    let auto_start = same_players(&room, reopened_players)
-        && session.network_setup().is_some_and(|launch| {
-            same_players(&room, launch.humans.iter().map(|human| human.name.as_str()))
-        });
-    // Keep the selected stage and carry-over in the reopened room even
-    // when a missing player means the host must start it again manually.
-    committed_room(
+    let auto_start = starts_itself(&resume, session, reopened_players);
+    reopen_on(
+        game_config,
         renderer,
         route,
         multiplayer_setup,
@@ -594,8 +739,9 @@ pub fn resume_after_wol_result<'a>(
         shell_layout,
         session,
         session_mode,
+        process_assets,
         strings,
-        Some(room),
+        resume.room,
     )?;
     if auto_start {
         super::actions::request_campaign_start(
@@ -617,6 +763,21 @@ pub fn resume_after_wol_result<'a>(
         )?;
     }
     Ok(())
+}
+
+/// Whether a reopened room starts its mission without its host: only one the
+/// players voted for, and only while they are all back and nobody else is.
+fn starts_itself<'a>(
+    resume: &CampaignResume,
+    session: &MatchSession,
+    reopened_players: impl ExactSizeIterator<Item = &'a str> + Clone,
+) -> bool {
+    resume.voted
+        && same_players(&resume.room, reopened_players)
+        && session.network_setup().is_some_and(|launch| {
+            let seated = launch.humans.iter().map(|human| human.name.as_str());
+            same_players(&resume.room, seated)
+        })
 }
 
 fn same_players<'a>(
@@ -790,6 +951,17 @@ pub(super) fn role_choices(
     stage_role_choices(visible_stage(protocol, session), assigned, room)
 }
 
+/// A stage with no assignable roles has one caption for the entire roster.
+pub fn fixed_role(stage: &CampaignStage) -> Option<&'static str> {
+    stage.roles.is_empty().then(|| {
+        if stage_player_limit(stage) > 1 {
+            "VERA:CampaignSharedHouse"
+        } else {
+            "VERA:CampaignOwnHouse"
+        }
+    })
+}
+
 fn stage_role_choices(
     stage: Option<&CampaignStage>,
     assigned: Option<&PlayingSource>,
@@ -798,12 +970,7 @@ fn stage_role_choices(
     Vec<crate::ui::multiplayer_setup::SetupChoice>,
     Option<usize>,
 ) {
-    if let Some(stage) = stage.filter(|stage| stage.roles.is_empty()) {
-        let label = if stage_player_limit(stage) > 1 {
-            "VERA:CampaignSharedHouse"
-        } else {
-            "VERA:CampaignOwnHouse"
-        };
+    if let Some(label) = stage.and_then(fixed_role) {
         return (vec![choice(-1, crate::i18n::tr(label))], Some(0));
     }
     let mut choices = stage.map_or_else(Vec::new, |stage| {
@@ -840,6 +1007,45 @@ fn stage_role_choices(
     (choices, Some(index))
 }
 
+pub(super) enum Edit {
+    Mission(MissionPick),
+    Combo { control: u16, row: u8, value: i32 },
+}
+
+fn select_mission(
+    game_config: Option<&GameConfig>,
+    session: &MatchSession,
+    process_assets: &ProcessAssets,
+    entries: &[CampaignSeries],
+    pick: &MissionPick,
+) -> Result<CampaignRoom> {
+    let entry = entries
+        .iter()
+        .find(|entry| entry.id == pick.series)
+        .context("unknown campaign")?;
+    let stage = entry
+        .manifest
+        .stage(&pick.stage)
+        .context("unknown campaign mission")?;
+    let previous = session
+        .campaign_room()
+        .filter(|room| room.series() == entry.id);
+    let room = selected_room(
+        game_config,
+        session,
+        process_assets,
+        &entry.id,
+        &stage.id,
+        previous,
+        Default::default(),
+    )?;
+    ensure!(
+        room.manifest_sha256() == entry.manifest.digest,
+        "campaign catalog changed"
+    );
+    Ok(room)
+}
+
 pub(super) fn select(
     game_config: Option<&GameConfig>,
     renderer: &RendererState,
@@ -853,14 +1059,19 @@ pub(super) fn select(
     session_mode: SessionMode,
     process_assets: &ProcessAssets,
     strings: &Strings,
-    control: u16,
-    row: u8,
-    value: i32,
+    edit: Edit,
 ) -> Result<()> {
     use crate::ui::multiplayer_setup::{CAMPAIGN_SERIES, CAMPAIGN_STAGE};
 
-    ensure!(session.host(), "only the host assigns campaign roles");
-    if control == CAMPAIGN_SERIES && value == 0 {
+    ensure!(session.host(), "only the host edits campaigns");
+    if matches!(
+        edit,
+        Edit::Combo {
+            control: CAMPAIGN_SERIES,
+            value: 0,
+            ..
+        }
+    ) {
         return committed_room(
             renderer,
             route,
@@ -895,6 +1106,17 @@ pub(super) fn select(
     }
     let next = (|| -> Result<Option<CampaignRoom>> {
         let entries = &protocol.as_ref().context("no setup")?.campaign_catalog;
+        let (control, row, value) = match edit {
+            Edit::Mission(pick) => {
+                return select_mission(game_config, session, process_assets, entries, &pick)
+                    .map(Some);
+            }
+            Edit::Combo {
+                control,
+                row,
+                value,
+            } => (control, row, value),
+        };
         if control == CAMPAIGN_SERIES {
             let entry = entries
                 .get(usize::try_from(value - 1)?)
@@ -1207,16 +1429,16 @@ mod tests {
                 .unwrap();
             assert_eq!(entry.manifest.stages.len(), 7, "{first}");
             for (index, stage) in entry.manifest.stages.iter().enumerate() {
-                let room = selected_room(
-                    Some(&config),
-                    &session,
-                    &process,
-                    &entry.id,
-                    &stage.id,
-                    None,
-                    Default::default(),
-                )
-                .unwrap();
+                let pick = MissionPick {
+                    series: entry.id.clone(),
+                    stage: stage.id.clone(),
+                };
+                let room =
+                    select_mission(Some(&config), &session, &process, &entries, &pick).unwrap();
+                assert!(session.campaign_room().is_none());
+                assert_eq!(room.stage(), stage.id);
+                assert_eq!(room.series(), entry.id);
+                assert_eq!(room.attempt, 1);
                 let wire = serde_json::to_vec(&room).unwrap();
                 let received: CampaignRoom = serde_json::from_slice(&wire).unwrap();
                 let start = prepare_current(Some(&config), &session, &process, &received).unwrap();
@@ -1253,6 +1475,7 @@ mod tests {
                 )
                 .unwrap(),
                 installed_label: label.map(str::to_owned),
+                mission_keys: Vec::new(),
             });
         }
         let selectors = setup_selectors(&protocol.campaign_catalog, None, true, "Spiel", |_, _| {
@@ -1278,6 +1501,7 @@ mod tests {
             id: "match".into(),
             manifest,
             installed_label: None,
+            mission_keys: Vec::new(),
         }];
         let selectors = setup_selectors(&series, None, true, "Kooperativ", |_, fallback| {
             fallback.to_owned()
@@ -1394,5 +1618,56 @@ mod tests {
         let retry = room.with_roster(session.campaign_launch_humans(), stage);
         assert_eq!(retry.player_names().collect::<Vec<_>>(), ["ZHost"]);
         assert!(retry.validate_stage_count(stage).is_err());
+    }
+
+    /// A voted mission starts once its players, and nobody else, are back in
+    /// their seats. One whose start was called off waits for the host.
+    #[test]
+    fn only_a_voted_mission_with_its_own_players_starts_by_itself() {
+        use crate::app::match_runtime::session::NetworkReturnContext;
+
+        let manifest =
+            CampaignManifest::read("campaign.ini", &b"[Stage First]\nMap=first.map\n"[..]).unwrap();
+        let launch = two_player_launch();
+        let room = CampaignRoom::new(
+            "match".into(),
+            "First".into(),
+            manifest.digest.clone(),
+            "a".repeat(64),
+            "b".repeat(64),
+            1,
+            2,
+            1,
+            Vec::new(),
+            Default::default(),
+        )
+        .with_roster(launch.humans.iter(), &manifest.stages[0]);
+        let seated = |players: usize| {
+            let mut launch = launch.clone();
+            launch.humans.truncate(players);
+            let mut session = MatchSession::default();
+            session.enter_network(NetworkReturnContext::Wol);
+            session
+                .accept_network_setup(launch, true, None, false)
+                .unwrap();
+            session
+        };
+        for (voted, seats, players, starts) in [
+            (true, 2, &["zhost", "aguest"][..], true),
+            (false, 2, &["zhost", "aguest"], false),
+            (true, 1, &["zhost", "aguest"], false),
+            (true, 2, &["zhost"], false),
+            (true, 2, &["zhost", "newguest"], false),
+        ] {
+            let resume = CampaignResume {
+                room: room.clone(),
+                voted,
+            };
+            assert_eq!(
+                starts_itself(&resume, &seated(seats), players.iter().copied()),
+                starts,
+                "voted {voted}, {seats} seated, {players:?} back"
+            );
+        }
     }
 }

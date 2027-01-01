@@ -1,6 +1,5 @@
 //! Current-player base view selection, shared by TAction145 and the H command.
 use super::Simulation;
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
@@ -20,8 +19,8 @@ const NO_COORD: [i32; 3] = [0, 0, 0];
 /// after the starting units and crates: the opening view of a
 /// non-campaign scenario. It averages the Location XY (`+0x9C`, `+0xA0`)
 /// of every TechnoClass::Array object out of Limbo (`+0x81`) whose
-/// current-player byte (`+0x41A`) is set, in 32-bit wrapping sums divided
-/// by the count, at Z 0. With none, it takes the current player's
+/// current-player flag is set. The view uses Z 0. With no such
+/// objects, it takes the current player's
 /// `HouseClass::Get_Base_Or_Starting_Coord @ 0x0050DF30` XY at Z 0. A map
 /// object that a trigger hands the player later is not counted.
 ///
@@ -39,14 +38,15 @@ pub(crate) fn opening_view_on_player_technos(
 ) -> Option<([i32; 3], (u16, u16))> {
     let owner = session.current_house()?;
     let entities = entity_store;
-    let (mut sum_x, mut sum_y, mut count) = (0i32, 0i32, 0i32);
+    // Preplaced units can far outnumber the starting units from setup.
+    let (mut sum_x, mut sum_y, mut count) = (0i64, 0i64, 0i64);
     for (entity, status) in entities.values_with_status() {
         if status.in_limbo() || !entity.seldom.discovery.owned_by_current_house() {
             continue;
         }
         let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
-        sum_x = sum_x.wrapping_add(x);
-        sum_y = sum_y.wrapping_add(y);
+        sum_x += i64::from(x);
+        sum_y += i64::from(y);
         count += 1;
     }
     let coord = if count == 0 {
@@ -56,7 +56,11 @@ pub(crate) fn opening_view_on_player_technos(
         }
         [x, y, 0]
     } else {
-        [sum_x.wrapping_div(count), sum_y.wrapping_div(count), 0]
+        [
+            i32::try_from(sum_x / count).ok()?,
+            i32::try_from(sum_y / count).ok()?,
+            0,
+        ]
     };
     let cell = (
         u16::try_from(coord[0] / 256).ok()?,
@@ -150,7 +154,7 @@ pub fn home_camera_coordinate(
         // store's monotone stable handles retain that order independently
         // of Logic's active-object order, including constructor Limbo.
         for (_, entity, status) in entities.iter_with_status().rev() {
-            if entity.category() != EntityCategory::Unit
+            if !entity.category().is_unit()
                 || status.in_limbo()
                 || !house_is_human_player(session, houses, entity.owner())
                 || !rules.general.base_unit_types.iter().any(|name| {

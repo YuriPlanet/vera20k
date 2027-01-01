@@ -135,7 +135,8 @@ impl MatchSession {
         if was_observer && !observer {
             change.roster = true;
             change.options = true;
-            if self.network_no_open_player_row() {
+            let in_place = self.network_no_open_player_row();
+            if in_place && !self.network_playable_spectator_rows().contains(&row) {
                 // VERA's rooms keep the spectator watching, in the join
                 // queue for the next free seat.
                 if self.network_several_observers() {
@@ -156,9 +157,13 @@ impl MatchSession {
                 observer_row.unwrap_or(row)
             };
             self.change_network_row_kind(left, NetworkRowKind::OpenObserver, own_move)?;
-            let free = self
-                .network_free_row(false)
-                .ok_or_else(|| anyhow::anyhow!("no Open row after 0x5E9510"))?;
+            let free = if in_place {
+                row
+            } else {
+                self.network_free_row(false).ok_or_else(|| {
+                    anyhow::anyhow!("no Open player row after leaving the spectator seat")
+                })?
+            };
             let human = &mut self.editable_network_setup()?.humans[index];
             human.set_observer(false);
             human.slot.country_random = true;
@@ -302,14 +307,7 @@ impl MatchSession {
         if self.network_display_ai(row).is_some()
             && let Some(ai) = launch.opponents.iter().find(|ai| ai.raw_slot_index == row)
         {
-            return Some(SkirmishLocalSlot {
-                country: ai.country,
-                country_random: ai.country_random,
-                color_index: ai.color_index,
-                color_random: ai.color_random,
-                start_position: ai.start_position,
-                team: ai.team,
-            });
+            return Some(ai.choices());
         }
         inactive_choices.get(usize::from(row)).cloned()
     }
@@ -660,12 +658,7 @@ impl MatchSession {
                 .iter_mut()
                 .find(|ai| ai.raw_slot_index == row)
             {
-                ai.country = choices.country;
-                ai.country_random = choices.country_random;
-                ai.color_index = choices.color_index;
-                ai.color_random = choices.color_random;
-                ai.start_position = choices.start_position;
-                ai.team = choices.team;
+                ai.set_choices(choices);
             } else {
                 inactive_choices[usize::from(row)] = choices;
             }
@@ -708,6 +701,26 @@ impl MatchSession {
         // Native host publishes changes; a guest later invalidates its own
         // readiness and sends A0. Do not optimistically clear every peer here.
         Ok(())
+    }
+
+    /// VERA: this player hosts the room and ticked its Dropships.
+    pub fn hosts_network_dropships(&self) -> bool {
+        self.host
+            && self
+                .network_setup()
+                .is_some_and(|launch| launch.options.host_rules.dropship_loadout)
+    }
+
+    /// VERA: the host's room is back after a match played with Dropships, which
+    /// every new room opens without (`HostRules::from_own`). Call it before the
+    /// setup publishes its first options. Without a hosted setup, which could
+    /// not open, it does nothing.
+    pub fn keep_network_dropships(&mut self) {
+        if self.host
+            && let Ok(launch) = self.editable_network_setup()
+        {
+            launch.options.host_rules.dropship_loadout = true;
+        }
     }
 }
 

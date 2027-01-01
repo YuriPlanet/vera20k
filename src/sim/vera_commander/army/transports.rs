@@ -29,6 +29,90 @@ fn departure(
         || waited > 1800
 }
 
+struct Crossing<'a> {
+    sim: &'a Simulation,
+    profiles: &'a Profiles,
+    dangers: Dangers,
+    grouped: Vec<((u16, u16), i32)>,
+    home: (u16, u16),
+    flank: bool,
+    bases: Vec<(u16, u16)>,
+}
+
+// A water waypoint can be eight cells from home on each axis. Once
+// inside that square, routing back to water can undo the last shore leg.
+fn use_water_waypoint(
+    cell: (u16, u16),
+    goal: (u16, u16),
+    end: (u16, u16),
+    returning: bool,
+) -> bool {
+    let near_home = cell.0.abs_diff(goal.0) <= 11 && cell.1.abs_diff(goal.1) <= 11;
+    distance_sq(cell, end) > 9 && !(returning && near_home)
+}
+
+impl Crossing<'_> {
+    fn exposed(&self, at: (u16, u16)) -> bool {
+        if self.grouped.iter().any(|&(cell, radius_sq)| distance_sq(at, cell) <= radius_sq) {
+            return true;
+        }
+        self.dangers.threats.iter().any(|e| {
+            self.profiles.get(e.type_id).is_some_and(|p| {
+                let reach = if e.cargo.is_empty() {
+                    p.ground_range
+                } else {
+                    p.ground_range.max(7)
+                };
+                reach > 0 && distance_sq(at, e.cell) <= (reach.min(64) + 3).pow(2)
+            })
+        })
+    }
+
+    fn turn(&self, ship: &Own, goal: (u16, u16), returning: bool) -> Option<(u16, u16)> {
+        let reach = reach_of(self.sim, self.profiles, ship)?;
+        let profile = self.profiles.get(ship.type_id)?;
+        let fire = self.dangers.fire_at(self.profiles, profile);
+        // Amphibious movers can otherwise shortcut across the defending base.
+        // Aim at successive water cells until close enough to drive ashore.
+        let water = zone_cell(self.sim, MovementZone::Water, ship.cell)
+            .and_then(|start| reach_at(self.sim, MovementZone::Water, start))
+            .and_then(|sea| reach_cell(self.sim, sea, goal, if returning { 8 } else { 2 })
+                .map(|end| (sea, end)));
+        let (reach, end) = match water {
+            Some((sea, end)) if use_water_waypoint(ship.cell, goal, end, returning) => (sea, end),
+            _ => (reach, goal),
+        };
+        let shun: Vec<_> = self.bases.iter().copied()
+            .filter(|&at| distance_sq(at, ship.cell) > 64 && distance_sq(at, end) > 64)
+            .map(|at| (at, 5)).collect();
+        let start = reach_cell(self.sim, reach, ship.cell, 8)?;
+        let way = route::find(
+            self.sim,
+            &self.dangers,
+            &fire,
+            i64::from(ship.hp),
+            Some(reach),
+            start,
+            end,
+            &shun,
+        )?;
+        if !returning && (way.lost > 200 || self.exposed(goal)) {
+            return None;
+        }
+        // Raw tile centres can lie behind the ship as the route is
+        // recomputed along a coast. Follow the connected turns on return.
+        let points = if returning { &way.turns } else { &way.path };
+        let turn = points.iter().copied()
+            .filter_map(|cell| reach_cell(self.sim, reach, cell, 2))
+            .find(|&cell| distance_sq(ship.cell, cell) > 16)
+            .unwrap_or(end);
+        if shun.iter().any(|&(at, r)| distance_to_way_sq(at, ship.cell, turn) <= r * r) {
+            return None;
+        }
+        Some(turn)
+    }
+}
+
 /// Transports carry land units over the water to the enemy: each one at
 /// home boards the strongest units that fit, they cross together once the
 /// landing force is worth sending, unload at a landing place on the
@@ -69,6 +153,27 @@ pub(super) fn ferry(
         trip.passengers
             .retain(|&id| own(id).is_some() || aboard(sim, id, transport));
     }
+    // A cancelled boarding order can finish after its trip was removed.
+    // Recover the passengers instead of skipping that loaded boat forever.
+    if tuning.next_gen {
+        for ship in transports {
+            if ship.passengers > 0
+                && !ship.in_team
+                && !orders.held(ship.id)
+                && !state.trips.iter().any(|t| t.transport == ship.id)
+                && !state.drops.iter().any(|d| d.lift == ship.id)
+                && !profiles.get(ship.type_id).is_some_and(|p| p.no_manual_enter || p.flies)
+                && !island_ore::aboard(sim, profiles, ship)
+            {
+                state.trips.push(Trip {
+                    transport: ship.id,
+                    passengers: Vec::new(),
+                    leg: Leg::Returning,
+                    frame,
+                });
+            }
+        }
+    }
     // Cross the water once all remaining targets are out of land reach.
     let over_land = |cell: (u16, u16)| {
         home_reaches.is_empty()
@@ -76,9 +181,25 @@ pub(super) fn ferry(
                 .iter()
                 .any(|&reach| reaches(sim, reach, cell, 5))
     };
-    // While the land army reaches any known building, it fights those first.
+    // A large ground army can spare one transport for a rear approach.
+    let flank = tuning.next_gen && tuning.multi_tactics && state.naval_reach==Some(true)
+        && buildings.iter().any(|(_,cell,_)| over_land(*cell))
+        && (walkers.len()>=16 || state.trips.iter().any(|t|t.leg!=Leg::Returning));
+    let crossing = (tuning.next_gen && !transports.is_empty()).then(||Crossing{
+        sim,profiles,dangers:Dangers::new(view,memory,profiles,&state.repulses),home:view.base_center,flank,
+        bases: buildings.iter().map(|b| b.1).collect(),
+        // Strategic sightings omit other members of a formation. Their
+        // individual weapons can still cover the beach.
+        grouped: view.formation_members().filter_map(|enemy| {
+            let p = profiles.get(enemy.type_id)?;
+            let reach = if enemy.cargo.is_empty() { p.ground_range } else { p.ground_range.max(7) };
+            (enemy.kind.fights() && !p.airport_bound && reach > 0)
+                .then_some((enemy.cell, (reach.min(64) + 3).pow(2)))
+        }).collect(),
+    });
+    let safety = crossing.as_ref();
     let over_water: &[(u64, (u16, u16), InternedId)] =
-        if !buildings.is_empty() && !buildings.iter().any(|(_, cell, _)| over_land(*cell)) {
+        if flank || !buildings.is_empty() && !buildings.iter().any(|(_, cell, _)| over_land(*cell)) {
             buildings
         } else {
             &[]
@@ -110,7 +231,13 @@ pub(super) fn ferry(
             // (`FinishCrossings=`): the land army reaches the enemy now (a
             // bridge was mended behind them), but their passengers are out
             // on the water.
-            finish_trips(view, state, orders, frame);
+            finish_trips(view, state, orders, frame, safety);
+            return Vec::new();
+        }
+        if safety.is_some() && !state.trips.is_empty() {
+            state.landing = None;
+            state.landing_target = None;
+            finish_trips(view, state, orders, frame, safety);
             return Vec::new();
         }
         for trip in &mut state.trips {
@@ -146,7 +273,7 @@ pub(super) fn ferry(
             .find_map(|transport| reach_of(sim, profiles, transport));
         let found = carrier.and_then(|carrier| {
             targets.iter().take(4).find_map(|&(_, id, cell)| {
-                landing_cell(sim, memory, profiles, orders, cell, carrier)
+                landing_cell(sim, memory, profiles, orders, cell, carrier, safety)
                     .map(|landing| (id, cell, landing))
             })
         });
@@ -178,7 +305,7 @@ pub(super) fn ferry(
                     state.landing = None;
                     state.landing_target = None;
                 }
-                finish_trips(view, state, orders, frame);
+                finish_trips(view, state, orders, frame, safety);
                 return Vec::new();
             }
             state.landing = None;
@@ -186,8 +313,8 @@ pub(super) fn ferry(
         }
     }
     let Some(landing) = state.landing else {
-        if tuning.finish_crossings && !state.trips.is_empty() {
-            finish_trips(view, state, orders, frame);
+        if (tuning.finish_crossings || safety.is_some()) && !state.trips.is_empty() {
+            finish_trips(view, state, orders, frame, safety);
         }
         return Vec::new();
     };
@@ -211,6 +338,9 @@ pub(super) fn ferry(
         )
     });
     for transport in transports {
+        if flank && state.trips.iter().any(|trip| trip.leg != Leg::Returning) {
+            break;
+        }
         if state
             .trips
             .iter()
@@ -221,8 +351,16 @@ pub(super) fn ferry(
         let Some(profile) = profiles.get(transport.type_id) else {
             continue;
         };
+        if profile.no_manual_enter || (safety.is_some() && just_returned_loaded(state, transport.id, frame)) {
+            continue;
+        }
         if distance_sq(transport.cell, view.base_center) > home_radius * home_radius {
             orders.move_to(state, &[transport], state.rally);
+            continue;
+        }
+        // Check the actual carrier before committing any passengers.
+        // A beach reachable from a different boat may be unsafe from here.
+        if safety.is_some() && (transport.passengers > 0 || transport.mission == Some(MissionType::Unload)) {
             continue;
         }
         let mut load = Vec::new();
@@ -239,6 +377,9 @@ pub(super) fn ferry(
             load.push(unit.id);
         }
         if load.is_empty() || used * 2 < profile.passengers {
+            continue;
+        }
+        if safety.is_some_and(|s| s.turn(transport, landing, false).is_none()) {
             continue;
         }
         taken.extend(load.iter().copied());
@@ -339,32 +480,49 @@ pub(super) fn ferry(
             state.trips[index].frame = frame;
         }
     }
-    sail(view, state, orders, Some(landing), frame);
+    sail(view, state, orders, Some(landing), frame, safety);
     boarding
 }
 
 /// Wind down ferry trips when no active landing target remains (`FinishCrossings=`):
 /// unload and drop home trips (`Boarding`/`Ready`), sail trips already out to
 /// completion or back home, and clear the landing once no trips remain.
-fn finish_trips(view: &View, state: &mut ArmyState, orders: &mut Orders<'_>, frame: u32) {
+fn finish_trips(view: &View, state: &mut ArmyState, orders: &mut Orders<'_>, frame: u32, safety:Option<&Crossing<'_>>) {
     let own = |id: u64| view.unit(id);
-    for trip in &state.trips {
+    for trip in &mut state.trips {
         if matches!(trip.leg, Leg::Boarding | Leg::Ready)
             && own(trip.transport).is_some_and(|transport| transport.passengers > 0)
         {
-            orders.unload(trip.transport);
+            if safety.is_none() {
+                orders.unload(trip.transport);
+            } else {
+                trip.leg = Leg::Returning;
+                trip.frame = frame;
+                trip.passengers.clear();
+            }
         }
     }
     state
         .trips
         .retain(|trip| !matches!(trip.leg, Leg::Boarding | Leg::Ready));
     if !state.trips.is_empty() {
-        sail(view, state, orders, state.landing, frame);
+        sail(view, state, orders, state.landing, frame, safety);
     }
     if state.trips.is_empty() {
         state.landing = None;
         state.landing_target = None;
     }
+}
+
+// A turn around the shipyard can carry the boat just outside the
+// approach radius. Keep the same destination while the move is active.
+fn finishing_return(state: &ArmyState, ship: &Own, rally: (u16, u16)) -> bool {
+    distance_sq(ship.cell, rally) <= 16 * 16
+        || (ship.mission == Some(MissionType::Move)
+            && state
+                .orders
+                .get(&ship.id)
+                .is_some_and(|o| o.kind == MOVE && o.target == cell_key(rally)))
 }
 
 /// Crossing to `landing`, landing and coming home; trips home again end.
@@ -374,15 +532,66 @@ fn sail(
     orders: &mut Orders<'_>,
     landing: Option<(u16, u16)>,
     frame: u32,
+    safety:Option<&Crossing<'_>>,
 ) {
+    let rally=state.rally;
     let own = |id: u64| view.unit(id);
+    let mut retry_cells = Vec::new();
     for index in 0..state.trips.len() {
         let trip = state.trips[index].clone();
         let Some(transport) = own(trip.transport) else {
             continue;
         };
+        let finishing = finishing_return(state, transport, rally);
+        let home = || {
+            // A congested harbour can push the ship across the waypoint
+            // boundary repeatedly. Finish a stalled local trip via the
+            // engine's amphibious pathfinder if the home approach is safe.
+            if trip.leg == Leg::Returning && frame.saturating_sub(trip.frame) >= 900
+                && finishing
+                && let Some(s) = safety
+                && !s.exposed(rally)
+                && !s.bases.iter().any(|&at| distance_to_way_sq(at, transport.cell, rally) <= 25)
+            {
+                return rally;
+            }
+            safety.and_then(|s| s.turn(transport, rally, true)).unwrap_or(rally)
+        };
+        let outbound = safety.zip(landing).filter(|_|matches!(trip.leg,Leg::Crossing|Leg::Landing)
+            && transport.passengers>0).map(|(s,goal)| {
+                if s.exposed(goal) {None} else if distance_sq(transport.cell,goal)<=9 {Some(goal)}
+                else {s.turn(transport,goal,false)}
+            });
+        if outbound == Some(None) {
+            // A temporarily blocked exit is not a failed landing. Keep the
+            // cargo briefly and retry without resetting the trip clock.
+            if trip.leg == Leg::Crossing && distance_sq(transport.cell, rally) <= 64
+                && frame.saturating_sub(trip.frame) < 450
+            {
+                if transport.mission == Some(MissionType::Move) {
+                    orders.push([Command::Stop { entity_id: transport.id }]);
+                    state.orders.remove(&transport.id);
+                }
+                continue;
+            }
+            // A single blocked ship cannot cancel another boat's route.
+            if !state.trips.iter().any(|t| t.transport != transport.id
+                && matches!(t.leg, Leg::Crossing | Leg::Landing))
+            {
+                state.landing = None;
+            }
+            state.trips[index].leg=Leg::Returning;
+            state.trips[index].frame=frame;
+            state.trips[index].passengers.clear();
+            if transport.mission != Some(MissionType::Unload) {
+                orders.move_to(state, &[transport], home());
+            }
+            continue;
+        }
         match trip.leg {
-            Leg::Crossing | Leg::Landing if landing.is_none() => {
+            Leg::Crossing | Leg::Landing if landing.is_none() && safety.is_none() => {
+                // FinishCrossings without the route planner keeps its original
+                // deadline and can resume if a landing becomes available.
                 if transport.passengers == 0 {
                     state.trips[index].leg = Leg::Returning;
                     state.trips[index].frame = frame;
@@ -390,24 +599,32 @@ fn sail(
                 } else if frame.saturating_sub(trip.frame) > 3000 {
                     state.trips[index].leg = Leg::Returning;
                     state.trips[index].passengers.clear();
-                } else if distance_sq(transport.cell, state.rally) <= 64 {
+                } else if distance_sq(transport.cell, rally) <= 64 {
                     orders.unload(transport.id);
                 } else {
-                    orders.move_to(state, &[transport], state.rally);
+                    orders.move_to(state, &[transport], home());
+                }
+            }
+            Leg::Crossing | Leg::Landing if landing.is_none() => {
+                state.trips[index].leg = Leg::Returning;
+                state.trips[index].frame = frame;
+                state.trips[index].passengers.clear();
+                if transport.mission != Some(MissionType::Unload) {
+                    orders.move_to(state, &[transport], home());
                 }
             }
             Leg::Crossing => {
                 let landing = landing.expect("checked above");
                 let elapsed = frame.saturating_sub(trip.frame);
-                let there = distance_sq(transport.cell, landing) <= 9;
+                let there = distance_sq(transport.cell, landing) <= if safety.is_some(){1}else{9};
                 if elapsed > 3000 {
                     state.trips[index].leg = Leg::Returning;
                     state.trips[index].frame = frame;
                     state.trips[index].passengers.clear();
                     if transport.passengers > 0 && distance_sq(transport.cell, state.rally) <= 64 {
-                        orders.unload(transport.id);
+                        unload_at_home(state, orders, transport, frame, safety.is_some());
                     } else {
-                        orders.move_to(state, &[transport], state.rally);
+                        orders.move_to(state, &[transport], home());
                     }
                 } else {
                     let stuck = transport.mission.is_none_or(|mission| {
@@ -417,13 +634,18 @@ fn sail(
                         )
                     }) && elapsed > 450
                         && distance_sq(transport.cell, landing) <= 15 * 15;
-                    if there || stuck {
+                    if there || (safety.is_none() && stuck) {
                         orders.unload(transport.id);
                         state.trips[index].leg = Leg::Landing;
                         // Keep `trip.frame` anchored at the crossing start so
                         // `Crossing <-> Landing` retries share one overall deadline.
                     } else {
-                        orders.move_to(state, &[transport], landing);
+                        let turn=outbound.flatten().unwrap_or(landing);
+                        if safety.is_some() {
+                            orders.move_to_exact(state, transport, turn);
+                        } else {
+                            orders.move_to(state, &[transport], turn);
+                        }
                     }
                 }
             }
@@ -441,27 +663,62 @@ fn sail(
                     state.trips[index].frame = frame;
                     state.trips[index].passengers.clear();
                     if distance_sq(transport.cell, state.rally) <= 64 {
-                        orders.unload(transport.id);
+                        unload_at_home(state, orders, transport, frame, safety.is_some());
                     } else {
-                        orders.move_to(state, &[transport], state.rally);
+                        orders.move_to(state, &[transport], home());
                     }
                 } else if transport.mission != Some(MissionType::Unload) {
                     // It stopped short of the landing place, out on the
                     // water: drive on to unload there without resetting
                     // `trip.frame` so a blocked shore still times out.
-                    if distance_sq(transport.cell, landing) > 9 {
+                    if distance_sq(transport.cell, landing) > if safety.is_some(){1}else{9} {
                         state.trips[index].leg = Leg::Crossing;
-                        orders.move_to(state, &[transport], landing);
+                        let turn=outbound.flatten().unwrap_or(landing);
+                        if safety.is_some() {
+                            orders.move_to_exact(state, transport, turn);
+                        } else {
+                            orders.move_to(state, &[transport], turn);
+                        }
                     } else {
                         orders.unload(transport.id);
                     }
                 }
             }
-            Leg::Returning => {
-                if transport.passengers > 0 && distance_sq(transport.cell, state.rally) <= 64 {
+            Leg::Returning if safety.is_none() => {
+                if transport.passengers > 0 && distance_sq(transport.cell, rally) <= 64 {
                     orders.unload(transport.id);
                 } else {
-                    orders.move_to(state, &[transport], state.rally);
+                    orders.move_to(state, &[transport], home());
+                }
+            }
+            Leg::Returning => {
+                let active = transport.mission == Some(MissionType::Unload);
+                let distance = distance_sq(transport.cell, rally);
+                // Keep the delay after the last passenger steps off. A final
+                // move here would overwrite it on the very same turn.
+                if transport.passengers == 0 && (active || distance <= 64) {
+                    continue;
+                }
+                let same_load = unloading_same_load(state, transport);
+                let stalled = same_load && frame.saturating_sub(trip.frame) >= 300;
+                if distance > 64 && (!active || stalled) {
+                    orders.move_to(state, &[transport], home());
+                } else if stalled
+                    && let Some(at) = safety.and_then(|s| {
+                        retry_cell(s, view, orders, transport, rally, &retry_cells)
+                    })
+                {
+                    orders.move_to_exact(state, transport, at);
+                    retry_cells.push(at);
+                    state.trips[index].frame = frame;
+                } else if transport.mission != Some(MissionType::Move) || distance <= 1 {
+                    // Start the timer at the first attempt, then extend it
+                    // only when a passenger gets off. A long voyage or a
+                    // repeated command is not evidence of a blocked ramp.
+                    if !same_load {
+                        state.trips[index].frame = frame;
+                    }
+                    unload_at_home(state, orders, transport, frame, true);
                 }
             }
             Leg::Boarding | Leg::Ready => {}
@@ -470,10 +727,96 @@ fn sail(
     state.trips.retain(|trip| {
         trip.leg != Leg::Returning
             || own(trip.transport).is_some_and(|transport| {
-                (distance_sq(transport.cell, state.rally) > 64 || transport.passengers > 0)
-                    && frame.saturating_sub(trip.frame) < 3000
+                (transport.passengers > 0 || distance_sq(transport.cell, state.rally) > 64)
+                    && (frame.saturating_sub(trip.frame) < 3000
+                        || (safety.is_some() && transport.passengers > 0))
             })
     });
+}
+
+// Only a failed crossing that brought passengers back needs a pause.
+// Empty returning ships and other boats can still take the next wave.
+const ABORTED_FERRY: u8 = 30;
+
+fn retry_cell(
+    s: &Crossing<'_>,
+    view: &View,
+    orders: &Orders<'_>,
+    transport: &Own,
+    rally: (u16, u16),
+    reserved: &[(u16, u16)],
+) -> Option<(u16, u16)> {
+    let reach = reach_of(s.sim, s.profiles, transport)?;
+    let land = reach_at(s.sim, MovementZone::Normal, rally)?;
+    [(0, 0), (3, 0), (0, 3), (-3, 0), (0, -3)]
+        .into_iter()
+        .filter_map(|(x, y)| {
+            Some((
+                rally.0.checked_add_signed(x)?,
+                rally.1.checked_add_signed(y)?,
+            ))
+        })
+        .find(|&at| {
+            at != transport.cell
+                && !reserved.contains(&at)
+                && !s.exposed(at)
+                && reaches(s.sim, land, at, 0)
+                && reaches(s.sim, reach, at, 0)
+                && !orders.blocks_ground_cell(at, false)
+                && !view.own.iter().any(|u| u.cell == at)
+                && !view.allies.iter().any(|u| u.cell == at)
+                && !view.contacts().any(|u| u.cell == at)
+        })
+}
+
+// The order records the remaining load so a slow ramp is distinguishable
+// from a stuck one, including on the first decision after reloading a save.
+fn unloading_same_load(state: &ArmyState, ship: &Own) -> bool {
+    state
+        .orders
+        .get(&ship.id)
+        .is_some_and(|last| last.kind == ABORTED_FERRY && last.target == u64::from(ship.passengers))
+}
+
+fn unload_at_home(
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    ship: &Own,
+    frame: u32,
+    retry: bool,
+) {
+    if !retry {
+        orders.unload(ship.id);
+        return;
+    }
+    let active = ship.mission == Some(MissionType::Unload);
+    if unloading_same_load(state, ship)
+        && (active
+            || state
+                .orders
+                .get(&ship.id)
+                .is_some_and(|last| frame.saturating_sub(last.frame) < 150))
+    {
+        return;
+    }
+    if !active {
+        orders.unload(ship.id);
+    }
+    state.orders.insert(
+        ship.id,
+        LastOrder {
+            kind: ABORTED_FERRY,
+            frame,
+            target: u64::from(ship.passengers),
+        },
+    );
+}
+
+fn just_returned_loaded(state: &ArmyState, id: u64, frame: u32) -> bool {
+    state
+        .orders
+        .get(&id)
+        .is_some_and(|o| o.kind == ABORTED_FERRY && frame.saturating_sub(o.frame) < 1800)
 }
 
 /// Where transports land for `target`: land that reaches the target, that
@@ -486,6 +829,7 @@ fn landing_cell(
     orders: &Orders<'_>,
     target: (u16, u16),
     carrier: Reach,
+    safety:Option<&Crossing<'_>>,
 ) -> Option<(u16, u16)> {
     let land = zone_cell(sim, MovementZone::Normal, target)
         .and_then(|cell| reach_at(sim, MovementZone::Normal, cell))?;
@@ -511,6 +855,16 @@ fn landing_cell(
                     || orders.blocks_ground_cell(cell, true)
                 {
                     continue;
+                }
+                if let Some(s)=safety {
+                    // Unload at the water's edge. A flank must be off the main line of advance.
+                    if !(-2..=2).any(|i|(-2..=2).any(|j| {
+                        let p=(cell.0.saturating_add_signed(i),cell.1.saturating_add_signed(j));
+                        grid.map_for(MovementZone::Water).is_some_and(|m|
+                            m.zone_at(p.0,p.1,MovementLayer::Ground)!=0)
+                    })) || s.exposed(cell) || (s.flank && distance_to_way_sq(cell,s.home,target)<12*12) {
+                        continue;
+                    }
                 }
                 let danger = enemy_near(memory, profiles, cell, 10, true).value;
                 let score = danger * 100 + i64::from(r);
@@ -865,7 +1219,11 @@ pub(super) fn lift_seats_needed(
         .own
         .iter()
         .filter(|unit| unit.kind == Kind::Transport && !unit.in_team)
-        .filter(|unit| profiles.get(unit.type_id).is_some_and(|p| p.flies))
+        .filter(|unit| {
+            profiles
+                .get(unit.type_id)
+                .is_some_and(|p| p.flies && !p.no_manual_enter)
+        })
         .filter(|lift| {
             !state.drops.iter().any(|drop| {
                 drop.lift == lift.id && matches!(drop.leg, Leg::Crossing | Leg::Landing)
@@ -882,6 +1240,9 @@ pub(super) fn lift_seats_needed(
     let Some(lift_profile) = lift_profile else {
         return 0;
     };
+    if lift_profile.no_manual_enter {
+        return 0;
+    }
     let seats_per_lift = i64::from(lift_profile.passengers.max(0));
     if seats_per_lift <= 0 {
         return 0;
@@ -1571,25 +1932,17 @@ pub(super) fn air_drops(
             .flat_map(|drop| drop.passengers.iter().copied()),
     );
 
-    // Count Nighthawks currently queued/building in our War Factory so we never
-    // overshoot LIFTS_MOST (3).
-    let lifts_building = sim
-        .production()
-        .factories()
-        .iter_insertion_ordered()
-        .into_iter()
-        .filter(|factory| {
-            factory.owner() == view.owner
-                && factory.category() == crate::sim::production::ProductionCategory::Vehicle
-        })
-        .filter(|factory| {
-            factory
-                .object()
-                .and_then(|object| profiles.get(object.type_id))
-                .is_some_and(|p| p.kind == Kind::Transport && p.flies)
-        })
+    // Busy lifts and orders count towards the production cap. Only
+    // the free lifts supplied by the tactical planner may actually fly.
+    let is_lift = |id| {
+        profiles
+            .get(id)
+            .is_some_and(|p| p.kind == Kind::Transport && p.flies && !p.no_manual_enter)
+    };
+    let lifts_building = super::super::supply::pending(sim, view)
+        .filter(|&id| is_lift(id))
         .count();
-    let total_lifts = lifts.len() + lifts_building;
+    let total_lifts = lifts_building + view.own.iter().filter(|u| is_lift(u.type_id)).count();
     let in_flight = state
         .drops
         .iter()
@@ -1720,7 +2073,12 @@ pub(super) fn air_drops(
     let idle_at_home: Vec<&Own> = idle
         .iter()
         .copied()
-        .filter(|lift| at_home(lift.cell))
+        .filter(|lift| {
+            at_home(lift.cell)
+                && profiles
+                    .get(lift.type_id)
+                    .is_some_and(|p| !p.no_manual_enter)
+        })
         .collect();
 
     let staged_count = state
@@ -2183,6 +2541,20 @@ mod departure_tests {
     }
 
     #[test]
+    fn returning_transport_stays_on_the_shore_leg_after_leaving_the_water_waypoint() {
+        let home = (20, 20);
+        let water = (28, 28);
+        assert!(use_water_waypoint((40, 40), home, water, true));
+        assert!(use_water_waypoint((25, 25), home, water, false));
+        assert!(!use_water_waypoint((27, 28), home, water, false));
+        // At the edge of the routing search, a diagonal water waypoint
+        // is still outside the eight-cell circular unloading radius.
+        for at in [(31, 28), (28, 28), (26, 26), (25, 25)] {
+            assert!(!use_water_waypoint(at, home, water, true));
+        }
+    }
+
+    #[test]
     fn blocked_shore_crossing_times_out_returns_home_unloads_and_clears_landing() {
         let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str("")).unwrap();
         let sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 5, 48);
@@ -2239,12 +2611,135 @@ mod departure_tests {
             ..Default::default()
         };
 
+        // A temporary obstruction at departure must not dump the load or
+        // strand a second ship which already has a route to the beach.
+        let home = make_view(rally, 2, 130);
+        let profiles = Profiles::new(sim.interner(), &rules);
+        let safety = Crossing {
+            sim: &sim,
+            profiles: &profiles,
+            home: rally,
+            flank: false,
+            bases: vec![],
+            dangers: Dangers::new(&home, &Memory::default(), &profiles, &[]),
+            grouped: vec![(landing, 4)],
+        };
+        let mut retry = state.clone();
+        for frame in [130, 160, 520, 550] {
+            let mut orders = Orders::new(owner, 0, frame);
+            sail(
+                &home,
+                &mut retry,
+                &mut orders,
+                Some(landing),
+                frame,
+                Some(&safety),
+            );
+            if frame < 550 {
+                assert!(orders.groups().is_empty());
+                assert_eq!(retry.trips[0].leg, Leg::Crossing);
+                assert_eq!(retry.trips[0].passengers, vec![101, 102]);
+            } else {
+                assert_eq!(retry.trips[0].leg, Leg::Returning);
+            }
+        }
+
+        let mut rounding = state.clone();
+        let mut boat = home.own[0].clone();
+        boat.cell = (16, 19);
+        boat.mission = Some(MissionType::Move);
+        assert!(!finishing_return(&rounding, &boat, rally));
+        Orders::new(owner, 0, 550).move_to(&mut rounding, &[&boat], rally);
+        assert!(finishing_return(&rounding, &boat, rally));
+        assert!(!finishing_return(&rounding, &boat, (2, 2)));
+        let mut home_trip = retry.clone();
+        let mut orders = Orders::new(owner, 0, 580);
+        sail(&home, &mut home_trip, &mut orders, None, 580, Some(&safety));
+        assert!(just_returned_loaded(&home_trip, 42, 610));
+        assert!(!just_returned_loaded(&home_trip, 43, 610));
+        assert!(!just_returned_loaded(&home_trip, 42, 2380));
+
+        // The ship remains loaded while a blocked unloading cell clears.
+        // Do not reissue the order on every decision or erase the cooldown
+        // with a final move once the last passenger steps off.
+        let mut waiting = Orders::new(owner, 0, 610);
+        sail(
+            &home,
+            &mut home_trip,
+            &mut waiting,
+            None,
+            610,
+            Some(&safety),
+        );
+        assert!(waiting.groups().is_empty());
+        let mut retry_ramp = Orders::new(owner, 0, 730);
+        sail(
+            &home,
+            &mut home_trip,
+            &mut retry_ramp,
+            None,
+            730,
+            Some(&safety),
+        );
+        assert!(
+            retry_ramp
+                .groups()
+                .iter()
+                .flatten()
+                .any(|env| matches!(env.payload, Command::UnloadPassengers { transport_id: 42 }))
+        );
+        let empty = make_view((10, 6), 0, 760);
+        let mut done = Orders::new(owner, 0, 760);
+        sail(&empty, &mut home_trip, &mut done, None, 760, Some(&safety));
+        assert!(done.groups().is_empty());
+        assert!(home_trip.trips.is_empty());
+        assert!(just_returned_loaded(&home_trip, 42, 760));
+        assert!(!just_returned_loaded(&home_trip, 42, 2530));
+
+        let mut convoy = state.clone();
+        convoy.trips.push(Trip {
+            transport: 43,
+            ..state.trips[0].clone()
+        });
+        let mut pair = make_view(rally, 2, 550);
+        pair.own.push(Own {
+            id: 43,
+            cell: landing,
+            ..pair.own[0].clone()
+        });
+        let mut route = safety;
+        route.grouped.clear();
+        let mut orders = Orders::new(owner, 0, 550);
+        sail(
+            &pair,
+            &mut convoy,
+            &mut orders,
+            Some(landing),
+            550,
+            Some(&route),
+        );
+        assert_eq!(convoy.landing, Some(landing));
+        assert_eq!(convoy.trips[0].leg, Leg::Returning);
+        assert_eq!(convoy.trips[1].leg, Leg::Landing);
+        let safety = route;
+
+        let mut unloading = make_view(rally, 2, 4000);
+        unloading.own[0].mission = Some(MissionType::Unload);
+        let mut orders = Orders::new(owner, 0, 4000);
+        finish_trips(&unloading, &mut retry, &mut orders, 4000, Some(&safety));
+        assert!(orders.groups().is_empty());
+        assert_eq!(retry.trips.len(), 1);
+        unloading.own[0].mission = Some(MissionType::Guard);
+        finish_trips(&unloading, &mut retry, &mut orders, 4150, Some(&safety));
+        assert!(!orders.groups().is_empty());
+        assert_eq!(retry.trips.len(), 1);
+
         // Simulate repeated blocked-shore Crossing <-> Landing retries every 350 frames.
         for step in 1..=9 {
             let frame = 100 + step * 350;
             let view = make_view(shore_stuck, 2, frame);
             let mut orders = Orders::new(owner, 0, frame);
-            finish_trips(&view, &mut state, &mut orders, frame);
+            finish_trips(&view, &mut state, &mut orders, frame, None);
         }
         // Past 3000 frames total (frame 3250, start 100 -> elapsed 3150 > 3000),
         // the transport must have broken out of Crossing <-> Landing into Returning.
@@ -2259,7 +2754,7 @@ mod departure_tests {
         // and keeps the trip until passengers disembark.
         let at_rally_loaded = make_view(rally, 2, 3600);
         let mut orders = Orders::new(owner, 0, 3600);
-        finish_trips(&at_rally_loaded, &mut state, &mut orders, 3600);
+        finish_trips(&at_rally_loaded, &mut state, &mut orders, 3600, None);
         assert_eq!(state.trips.len(), 1);
         assert!(
             orders
@@ -2274,7 +2769,7 @@ mod departure_tests {
         // clears state.landing / state.landing_target.
         let at_rally_empty = make_view(rally, 0, 3650);
         let mut orders = Orders::new(owner, 0, 3650);
-        finish_trips(&at_rally_empty, &mut state, &mut orders, 3650);
+        finish_trips(&at_rally_empty, &mut state, &mut orders, 3650, None);
         assert!(state.trips.is_empty());
         assert_eq!(state.landing, None);
         assert_eq!(state.landing_target, None);

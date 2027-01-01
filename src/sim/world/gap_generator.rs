@@ -2,7 +2,6 @@
 //! House power assessment changes inputs; it does not call gap add/remove.
 //! Evidence: PHASE3_GAP_OPERATIONAL_PUBLICATION_NATIVE_REPORT.md.
 use super::Simulation;
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::building_art::update_building_anim_power;
@@ -24,21 +23,10 @@ use crate::sim::world::SimSoundEvent;
 use crate::sim::world::WorldMap;
 use crate::sim::world::building_working_sound::building_working_sound_edge;
 use crate::sim::world::building_working_sound::update_building_working_sound;
-use crate::sim::world::shroud_refresh::fog_viewers;
+use crate::sim::world::shroud_refresh::{computer_seat_map, fog_viewers};
 use crate::sim::{intern::InternedId, power_system, vision};
 
 pub(crate) use vera20k_sim_world::sim::world::gap_generator_state::GapGeneratorRuntime;
-pub use vera20k_sim_world::sim::world::gap_generator_state::LastOperational;
-
-impl crate::sim::game_entity::GameEntity {
-    /// The gap super-charge (`TechnoClass+0x268`), the flag GetSensorRange
-    /// (`0x004566B0`) passes to [`ObjectType::building_sensor_range`].
-    ///
-    /// [`ObjectType::building_sensor_range`]: crate::rules::object_type::ObjectType::building_sensor_range
-    pub fn gap_supercharged(&self) -> bool {
-        self.building.gap_generator.supercharged()
-    }
-}
 
 /// The client maps a gap writes. Gap add `0x006FB170` and remove
 /// `0x006FB470` test PlayerPtr (`0x00A83D4C`) and write only the running
@@ -151,7 +139,7 @@ fn operational_state_of(
     rules: &RuleSet,
     mission: Option<i32>,
 ) -> Option<bool> {
-    if entity.category() != EntityCategory::Structure {
+    if !entity.category().is_structure() {
         return None;
     }
     let object = interner.object_type(entity.type_ref(), rules)?;
@@ -219,7 +207,7 @@ pub(crate) fn building_operational_state_with_power(
     }
     let (entity, core, entity_mission) = entities.get_with_core_and_mission(id)?;
     let health = core.health();
-    if entity.category() != EntityCategory::Structure {
+    if !entity.category().is_structure() {
         return None;
     }
     let object = interner.object_type(entity.type_ref(), rules)?;
@@ -313,7 +301,7 @@ pub(super) fn gap_operational_state(
 
 /// `0x0043FBEF`: Building43FB20 stores the sample an edge of
 /// [`visit_building_operational`] answered in `+0x6C8`
-/// ([`LastOperational`]) after the dispatcher returns, independently of the
+/// ([`LastOperational`](vera20k_sim_world::sim::world::gap_generator_state::LastOperational)) after the dispatcher returns, independently of the
 /// dispatcher's fresh vt350 read. Action36 also calls4549B0 but does not
 /// store6C8.
 pub(super) fn store_last_operational(entities: &mut EntityStore, id: u64, operational: bool) {
@@ -521,6 +509,13 @@ impl Simulation {
                 self.apply_call_follow_ups(rules, frame_effects);
             }
         }
+        super::cloak_generator::cloak_field_operational_edge(
+            &mut self.substrate.entities,
+            &self.interner,
+            id,
+            operational,
+            rules,
+        );
         if let Some((_, radius)) = gap_operational_state(
             &self.substrate.entities,
             &self.interner,
@@ -536,7 +531,9 @@ impl Simulation {
                 let viewers = &entity.building.gap_generator.viewers();
                 match deciding_client {
                     Some(house) => viewers.get(&house).is_some_and(|deposit| deposit.active()),
-                    None => viewers.values().any(|deposit| deposit.active()),
+                    None => viewers.iter().any(|(&viewer, deposit)| {
+                        deposit.active() && !computer_seat_map(&self.session, &self.houses, viewer)
+                    }),
                 }
             });
             let viewers = gap_viewers(&self.session, &self.fog, &self.houses, &self.reveal_viewers);
@@ -605,7 +602,8 @@ impl Simulation {
 /// client in play, so the copies differ only through the reveal and
 /// alliance brackets below. In a single-client game the running client is
 /// the current House, so its viewer's deposit decides. `None` asks
-/// whether any viewer holds a deposit.
+/// whether any viewer outside the module-only maps holds a deposit.
+/// A module's private sight must never change the shared power drain.
 ///
 /// Residual: `None` for a network game, where the current House is
 /// client-local (absent from the peer hash) and must not decide the
@@ -718,7 +716,7 @@ pub fn gap_generator_self_action(
     rules: &RuleSet,
 ) -> Option<bool> {
     let entity = entities.get(id)?;
-    if entity.category() != EntityCategory::Structure {
+    if !entity.category().is_structure() {
         return None;
     }
     let object = interner.object_type(entity.type_ref(), rules)?;
@@ -964,6 +962,49 @@ pub(super) fn reapply_building_gap_after_owner_change(
             id,
             viewer,
             operational,
+            radius,
+        );
+    }
+}
+
+/// Immediately activates a `GapGenerator=yes` shroud gap when a building
+/// opens onto the map while operational.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn create_building_gap_on_grand_opening(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    fog: &mut FogState,
+    alliances: &HouseAlliances,
+    session: &ScenarioSession,
+    houses: &Houses,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    power_states: &PowerStates,
+    reveal_viewers: &RevealViewers,
+    id: u64,
+    rules: &RuleSet,
+) {
+    let Some((true, radius)) = gap_operational_state(
+        &substrate.entities,
+        interner,
+        power_states,
+        session.binary_frame(),
+        id,
+        rules,
+    ) else {
+        return;
+    };
+    let viewers = gap_viewers(session, fog, houses, reveal_viewers);
+    for viewer in viewers {
+        Simulation::set_building_gap_for_viewer(
+            interner,
+            fog,
+            alliances,
+            substrate,
+            houses,
+            resolved_terrain,
+            id,
+            viewer,
+            true,
             radius,
         );
     }

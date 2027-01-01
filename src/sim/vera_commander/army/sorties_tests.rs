@@ -10,9 +10,39 @@ const RULES: &str = "\
 0=JET
 [VehicleTypes]
 0=TANK
+1=MINER
+2=HEALER
+[HEALER]
+Primary=Maverick
+SelfHealing=yes
+Strength=500
+Cost=2000
+Speed=6
+[InfantryTypes]
+0=GI
 [BuildingTypes]
 0=FLAK
 1=POWR
+2=REF
+3=RIG
+[RIG]
+Capturable=yes
+NeedsEngineer=yes
+ProduceCashAmount=20
+Strength=200
+Cost=3000
+[REF]
+Refinery=yes
+Strength=1000
+Cost=3000
+[MINER]
+Harvester=yes
+Strength=1000
+Cost=1500
+[GI]
+Primary=Maverick
+Strength=100
+Cost=200
 [Warheads]
 0=AP
 1=FlakWH
@@ -208,6 +238,9 @@ impl Arena {
             Some(&dangers),
             &mut Vec::new(),
         );
+        if tuning.next_gen {
+            bridges::protect_recapture(&self.sim,&self.rules,&self.view,&self.profiles,state,&mut orders);
+        }
         orders
             .into_groups()
             .into_iter()
@@ -289,15 +322,10 @@ fn a_strike_flies_out_and_home_around_the_flak_over_the_straight_way() {
             jet.mission = Some(MissionType::Move);
         });
         let sent = arena.strike(&air_routes(), &mut state);
-        if sent.iter().all(|command| {
-            matches!(
-                command,
-                Command::Attack {
-                    target_id: 50,
-                    ..
-                }
-            )
-        }) && sent.len() == 2
+        if sent
+            .iter()
+            .all(|command| matches!(command, Command::Attack { target_id: 50, .. }))
+            && sent.len() == 2
         {
             attacked = true;
             break;
@@ -356,13 +384,10 @@ fn a_strike_flies_out_and_home_around_the_flak_over_the_straight_way() {
     let mut state = ArmyState::default();
     let sent = arena_off.strike(&BrainTuning::default(), &mut state);
     assert_eq!(sent.len(), 2);
-    assert!(sent.iter().all(|command| matches!(
-        command,
-        Command::Attack {
-            target_id: 50,
-            ..
-        }
-    )));
+    assert!(
+        sent.iter()
+            .all(|command| matches!(command, Command::Attack { target_id: 50, .. }))
+    );
 }
 
 #[test]
@@ -370,7 +395,12 @@ fn a_strike_leaves_a_target_whose_flak_costs_more_than_it_breaks() {
     let mut arena = arena(&[(1, (10, 10)), (2, (11, 10))]);
     // A power plant worth more than the tank, ringed by flak.
     arena.sees(50, "POWR", (60, 20));
-    for (id, cell) in [(60, (57, 20)), (61, (63, 20)), (62, (60, 17)), (63, (60, 23))] {
+    for (id, cell) in [
+        (60, (57, 20)),
+        (61, (63, 20)),
+        (62, (60, 17)),
+        (63, (60, 23)),
+    ] {
         arena.flak(id, cell);
     }
     let mut state = ArmyState::default();
@@ -383,6 +413,22 @@ fn a_strike_leaves_a_target_whose_flak_costs_more_than_it_breaks() {
     assert_eq!(state.strike_target, Some(51));
 }
 
+/// With flak on the straight line, a next-gen strike goes around it.
+#[test]
+fn next_gen_routes_to_a_tank_around_another_opponents_flak() {
+    let mut a = arena(&[(1, (10, 10)), (2, (11, 10))]);
+    a.sees(50, "TANK", (70, 70));
+    let other = a.sim.intern("Other");
+    for (id, cell) in [(60, (30, 30)), (61, (40, 40)), (62, (50, 50))] {
+        a.flak(id, cell);
+        a.memory.objects.get_mut(&id).unwrap().owner = other;
+    }
+    let mut state = ArmyState::default();
+    let sent = a.strike(&BrainTuning { next_gen: true, ..air_routes() }, &mut state);
+    assert_eq!(state.strike_target, Some(50));
+    assert_eq!(moves(&sent).unwrap().len(), 2);
+}
+
 /// A unit moves: the jets are sent at it straight away, as the engine
 /// follows it, and the flak on the straight line counts in the loss.
 #[test]
@@ -393,13 +439,8 @@ fn a_strike_on_a_unit_goes_straight_and_counts_the_flak_on_the_line() {
     let sent = arena.strike(&air_routes(), &mut state);
     assert_eq!(sent.len(), 2);
     assert!(
-        sent.iter().all(|command| matches!(
-            command,
-            Command::Attack {
-                target_id: 50,
-                ..
-            }
-        )),
+        sent.iter()
+            .all(|command| matches!(command, Command::Attack { target_id: 50, .. })),
         "{sent:?}"
     );
     // Flak along the straight line, none by the tank: it no longer pays.
@@ -415,13 +456,14 @@ fn a_strike_on_a_unit_goes_straight_and_counts_the_flak_on_the_line() {
 fn a_strike_weighs_the_way_out_twice_and_the_fire_over_the_target_once() {
     // Half its health lost on the way out: half the strike gets there, and
     // the way home costs as much again; over the target another tenth.
-    let (gain, loss) = weigh(1000, 300, 300, 2400, 500, 100);
+    let (gain, loss, damage) = weigh(1000, 300, 300, 2400, 500, 100);
     assert_eq!(gain, broken(1000, 150, 300));
     assert_eq!(loss, 2400 * 1000 / 1000);
-    let (_, loss) = weigh(1000, 300, 300, 2400, 200, 100);
+    assert_eq!(damage, 150);
+    let (_, loss, _) = weigh(1000, 300, 300, 2400, 200, 100);
     assert_eq!(loss, 2400 * 500 / 1000);
     // No fire anywhere: the whole strike gets there and nothing is lost.
-    assert_eq!(weigh(1000, 300, 300, 2400, 0, 0), (1500, 0));
+    assert_eq!(weigh(1000, 300, 300, 2400, 0, 0), (1500, 0, 300));
 }
 
 /// A jet in the air at (66, 66) with its ammunition whole.
@@ -454,7 +496,10 @@ fn the_leg_of_a_jet_in_the_air_follows_from_what_the_save_holds() {
         mission: Some(MissionType::Attack),
         ..fired.clone()
     };
-    assert_eq!(leg(&state, &attacking, Some(50), true), FlightLeg::Attacking);
+    assert_eq!(
+        leg(&state, &attacking, Some(50), true),
+        FlightLeg::Attacking
+    );
     // Sent at the target, it is no longer attacking and has not fired.
     state.orders.insert(
         1,
@@ -632,7 +677,13 @@ fn routed_strike_losses_on_waypoint_legs_are_tracked_by_air_lessons() {
     // Jet 2 dies on the outbound routed leg while target 50 still stands.
     arena.view.frame += 30;
     arena.view.own.retain(|u| u.id != 2);
-    strikes::note_strike_losses(&arena.view, &arena.memory, &both, &mut state, &mut Vec::new());
+    strikes::note_strike_losses(
+        &arena.view,
+        &arena.memory,
+        &both,
+        &mut state,
+        &mut Vec::new(),
+    );
     assert_eq!(state.drop_fails.len(), 1);
     assert_eq!(state.drop_fails[0].0, (100, 100));
 
@@ -648,7 +699,13 @@ fn routed_strike_losses_on_waypoint_legs_are_tracked_by_air_lessons() {
     assert_eq!(state.orders.get(&1).map(|o| o.kind), Some(STRIKE_MOVE));
     arena.view.frame += 30;
     arena.view.own.clear();
-    strikes::note_strike_losses(&arena.view, &arena.memory, &both, &mut state, &mut Vec::new());
+    strikes::note_strike_losses(
+        &arena.view,
+        &arena.memory,
+        &both,
+        &mut state,
+        &mut Vec::new(),
+    );
     assert_eq!(state.drop_fails.len(), 2);
 
     // Once a jet lands and 60+ frames pass, stale `STRIKE_MOVE` is cleared so a
@@ -669,4 +726,349 @@ fn routed_strike_losses_on_waypoint_legs_are_tracked_by_air_lessons() {
     );
     landed.strike(&both, &mut landed_state);
     assert!(landed_state.orders.get(&1).is_none());
+}
+
+#[test]
+fn strikes_prefer_a_kill_even_when_miners_would_fill_the_route_shortlist() {
+    for air_routes in [false, true] {
+        let tuning = BrainTuning {
+            air_routes,
+            ..Default::default()
+        };
+        for name in ["TANK", "GI", "POWR"] {
+            let mut a = arena(&[(1, (40, 40))]);
+            for i in 0..PLAN_TARGETS {
+                a.sees(10 + i as u64, "MINER", (44, 44 + i as u16));
+            }
+            a.sees(30, "REF", (45, 45));
+            a.sees(31, name, (65, 65));
+            let target = a.view.seen.last_mut().unwrap();
+            target.hp = target.hp.min(300);
+            let mut state = ArmyState::default();
+            a.strike(&tuning, &mut state);
+            assert_eq!(state.strike_target, Some(31), "{name} routes={air_routes}");
+            // Even a cheap infantry kill beats a wounded miner or refinery.
+            for economic in &mut a.view.seen[..=PLAN_TARGETS] {
+                economic.hp = 300;
+            }
+            let mut state = ArmyState::default();
+            a.strike(&tuning, &mut state);
+            assert_eq!(state.strike_target, Some(31), "{name} routes={air_routes}");
+            a.view.seen.last_mut().unwrap().invulnerable = true;
+            let mut state = ArmyState::default();
+            a.strike(&tuning, &mut state);
+            assert!(state.strike_target.is_some_and(|id| id != 31));
+        }
+    }
+}
+
+#[test]
+fn independent_flights_wait_for_pairs_and_share_kills() {
+    for air_routes in [true, false] {
+        let tuning = BrainTuning {
+            next_gen: true,
+            air_routes,
+            ..Default::default()
+        };
+        let mut a = arena(&[(1, (40, 40)), (2, (40, 41)), (3, (41, 40)), (4, (41, 41))]);
+        for i in 0..4 {
+            a.sees(10 + i, "TANK", (50, 51 + i as u16));
+        }
+        let targets = |a: &Arena| {
+            let mut ids: Vec<_> = a
+                .strike(&tuning, &mut ArmyState::default())
+                .into_iter()
+                .filter_map(|c| {
+                    if let Command::Attack { target_id, .. } = c {
+                        Some(target_id)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            ids.sort();
+            ids
+        };
+        assert_eq!(targets(&a), [10, 11, 12, 13]);
+        for jet in &mut a.view.own[1..] {
+            jet.ammo_full = false;
+        }
+        assert_eq!(targets(&a), [10]);
+        for target in &mut a.view.seen {
+            target.hp = 500;
+        }
+        assert!(targets(&a).is_empty());
+        for jet in &mut a.view.own {
+            jet.ammo_full = true;
+        }
+        assert_eq!(targets(&a), [10, 10, 11, 11]);
+        a.view.own.truncate(1);
+        assert_eq!(targets(&a), [10]);
+    }
+}
+
+#[test]
+fn a_remaining_jet_waits_for_help_after_a_lethal_split() {
+    for air_routes in [false, true] {
+        let tuning = BrainTuning {
+            next_gen: true,
+            group_forces: true,
+            air_routes,
+            ..Default::default()
+        };
+        let mut a = arena(&[(1, (40, 40)), (2, (41, 40))]);
+        a.sees(10, "TANK", (45, 40));
+        a.sees(11, "TANK", (65, 40));
+        a.view.seen[0].hp = 300;
+        a.view.seen[1].hp = 500;
+        let targets: Vec<_> = a.strike(&tuning, &mut ArmyState::default()).into_iter()
+            .filter_map(|order| match order {
+                Command::Attack { target_id, .. } => Some(target_id),
+                _ => None,
+            }).collect();
+        assert_eq!(targets, [10]);
+    }
+}
+
+#[test]
+fn cancelled_split_jet_keeps_its_own_target_on_the_way_home() {
+    let mut a = arena(&[(1, (10, 10)), (2, (11, 10))]);
+    a.sees(50, "TANK", (100, 100));
+    a.sees(51, "TANK", (101, 100));
+    let tuning = BrainTuning {
+        next_gen: true,
+        air_lessons: true,
+        ..air_routes()
+    };
+    let mut state = ArmyState::default();
+    a.strike(&tuning, &mut state);
+    assert_eq!(state.orders[&1].target, 50);
+    assert_eq!(state.strike_target, Some(51));
+    a.flak(60, FLAK);
+    a.next_think(|jet| {
+        jet.cell = (100, 100);
+        jet.airborne = true;
+        jet.mission = (jet.id == 2).then_some(MissionType::Attack);
+    });
+    let home = a.strike(&tuning, &mut state);
+    assert!(!home.is_empty() && moves(&home).is_some(), "{home:?}");
+    assert_eq!(state.orders[&1].target, 50);
+    a.next_think(|_| {});
+    assert!(moves(&a.strike(&tuning, &mut state)).is_some());
+    assert_eq!(state.orders[&1].target, 50);
+    assert_eq!(state.strike_target, Some(51));
+
+    // Destroying a reloading jet at its pad cannot mark a cancelled target.
+    a.next_think(|jet| {
+        if jet.id == 1 {
+            jet.airborne = false;
+            jet.ammo_full = false;
+            jet.mission = Some(MissionType::Sleep);
+        }
+    });
+    strikes::note_strike_losses(&a.view, &a.memory, &tuning, &mut state, &mut Vec::new());
+    assert!(!state.orders.contains_key(&1));
+    a.view.own.retain(|jet| jet.id != 1);
+    strikes::note_strike_losses(&a.view, &a.memory, &tuning, &mut state, &mut Vec::new());
+    assert!(state.drop_fails.is_empty());
+}
+
+#[test]
+fn a_partial_strike_prefers_damage_that_sticks_for_the_second_trip() {
+    for air_routes in [false, true] {
+        let mut a = arena(&[(1, (40, 40))]);
+        a.sees(10, "HEALER", (50, 50));
+        a.sees(11, "TANK", (50, 51));
+        a.view.seen[1].hp = 500;
+        let tuning = BrainTuning {
+            next_gen: true,
+            air_routes,
+            ..Default::default()
+        };
+        let mut state = ArmyState::default();
+        a.strike(&tuning, &mut state);
+        assert_eq!(state.strike_target, Some(11));
+        a.view.seen[1].hp = 200;
+        a.next_think(|_| {});
+        a.strike(&tuning, &mut state);
+        assert_eq!(state.strike_target, Some(11));
+    }
+}
+
+#[test]
+fn spy_cover_waits_for_one_live_guard_and_enters_only_after_clearance() {
+    use super::super::tests::{engineer_at, huts_view};
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    let mut ini = clear_ground_ini(RULES);
+    ini.merge(&IniFile::from_str("[Countries]\n0=Americans\n1=Russians\n\
+        [InfantryTypes]\n1=SCOUT\n2=PATROL\n\
+        [SCOUT]\nStrength=90\nSpeed=5\nAgent=yes\nInfiltrate=yes\nCanDisguise=yes\n\
+        [PATROL]\nGuardRange=5\nStrength=100\nSpeed=6\nCost=100\nDetectDisguise=yes\nPrimary=Maverick\n\
+        [BuildingTypes]\n3=FACTORY\n[FACTORY]\nCost=2000\nStrength=900\nSpyable=yes\nFactory=UnitType\n"));
+    let rules = RuleSet::from_ini(&ini).unwrap();
+    let mut sim = rival_arena_with_size(&rules, 3, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let p = Profiles::new(sim.interner(), &rules);
+    let id = |name| sim.interner().get(name).unwrap();
+    let spy = Own {
+        kind: Kind::Infantry,
+        type_id: id("SCOUT"),
+        disguised_as_enemy: true,
+        ..engineer_at(2, (22, 30))
+    };
+    let jet = Own {
+        type_id: id("JET"),
+        cell: (12, 30),
+        ..arena(&[(1, (12, 30))]).view.own[0].clone()
+    };
+    let mut v = huts_view(300, vec![jet, spy], vec![]);
+    v.owner = id("Americans");
+    v.map_size = (64, 64);
+    v.enemies = vec![id("Russians")];
+    let factory = Seen {
+        id: 50,
+        cell: (36, 30),
+        owner: id("Russians"),
+        kind: Kind::Building,
+        type_id: id("FACTORY"),
+        hp: 900,
+        cargo: vec![],
+        invulnerable: false,
+        on_bridge: false,
+    };
+    let sentry = Seen {
+        id: 51,
+        cell: (34, 30),
+        kind: Kind::Infantry,
+        type_id: id("PATROL"),
+        hp: 100,
+        ..factory.clone()
+    };
+    v.seen = vec![
+        factory.clone(),
+        sentry.clone(),
+        Seen {
+            id: 52,
+            cell: (17, 20),
+            kind: Kind::Vehicle,
+            type_id: id("TANK"),
+            hp: 200,
+            ..factory.clone()
+        },
+    ];
+    let t = BrainTuning {
+        next_gen: true,
+        multi_tactics: true,
+        routes: true,
+        air_routes: true,
+        ..Default::default()
+    };
+    let run = |view: &View, mut s: ArmyState| {
+        let mut o = Orders::new(view.owner, 300, 300);
+        let mem = Memory::default();
+        tactics::manage_spies(
+            &sim,
+            &rules,
+            view,
+            &mem,
+            &p,
+            &t,
+            &mut s,
+            &mut o,
+            &[(50, factory.cell, factory.type_id)],
+            &mut vec![],
+        );
+        let request = o.spy_cover.get(&51) == Some(&1);
+        let danger = Dangers::new(view, &mem, &p, &[]);
+        strike_air(
+            &sim,
+            &rules,
+            view,
+            &mem,
+            &p,
+            &t,
+            &mut s,
+            &mut o,
+            &[&view.own[0]],
+            &[],
+            Some(&danger),
+            &mut vec![],
+        );
+        let result = (
+            request,
+            s.orders.get(&1).map(|x| x.target),
+            o.groups()
+                .iter()
+                .flatten()
+                .find_map(|cmd| match cmd.payload {
+                    Command::CaptureBuilding {
+                        engineer_id: 2,
+                        target_building_id,
+                    } => Some(target_building_id),
+                    _ => None,
+                }),
+        );
+        (result,s)
+    };
+    let decide=|v:&View|run(v,ArmyState::default()).0;
+    assert_eq!(decide(&v), (true, Some(51), None));
+    v.own[1].cell = (13, 30);
+    let (first,s)=run(&v,ArmyState::default());
+    assert_eq!(first,(false,None,None));
+    let post=s.orders[&2].target;
+    v.own[0].ammo_full=false;
+    v.frame+=30;
+    let (_,s)=run(&v,s);
+    assert_eq!(s.orders[&2].target,post);
+    v.own[0].ammo_full=true;
+    v.own[1].cell = (22, 30);
+    v.own[0].ammo_full = false;
+    assert!(!decide(&v).0);
+    v.own[0].ammo_full = true;
+    v.seen.push(Seen {
+        id: 54,
+        cell: (34, 32),
+        kind: Kind::Defense,
+        type_id: id("FLAK"),
+        ..factory.clone()
+    });
+    assert!(!decide(&v).0);
+    v.seen.pop();
+    v.seen[1].hp = 1000;
+    assert!(!decide(&v).0);
+    v.seen[1].hp = 100;
+    v.seen.push(Seen { id: 53, ..sentry });
+    assert!(!decide(&v).0);
+    v.seen.pop();
+    v.seen.remove(1);
+    assert_eq!(decide(&v).2, Some(50));
+}
+
+#[test]
+fn a_reserved_site_recalls_the_flight_without_a_second_stop() {
+    for air_routes in [false, true] {
+        let mut a=arena(&[(1,(40,40))]);
+        a.sees(50,"RIG",(50,50));
+        let tuning=BrainTuning {next_gen:true,air_lessons:true,air_routes,..Default::default()};
+        let mut state=ArmyState::default();
+        let trip=crate::sim::commander_state::TechRide {carrier:12,engineer:13,target:50,since:300,loaded:true,returning:false};
+        state.tech_ride=Some(trip);
+        assert!(a.strike(&tuning,&mut state).is_empty());
+        state.tech_ride=None;
+        a.strike(&tuning,&mut state);
+        assert_eq!(state.orders[&1].target,50);
+        a.next_think(|jet| {
+            jet.cell=(45,45);
+            jet.airborne=true;
+            jet.mission=Some(MissionType::Attack);
+        });
+        state.tech_ride=Some(trip);
+        let recall=a.strike(&tuning,&mut state);
+        assert!(!recall.is_empty() && moves(&recall).is_some(),"{recall:?}");
+        assert!(!recall.iter().any(|command|matches!(command,Command::Stop{..})));
+        a.next_think(|jet| jet.mission=Some(MissionType::Move));
+        let recall=a.strike(&tuning,&mut state);
+        assert!(!recall.iter().any(|command|matches!(command,Command::Stop{..})));
+    }
 }

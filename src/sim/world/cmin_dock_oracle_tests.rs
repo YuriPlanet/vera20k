@@ -39,6 +39,7 @@ use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::AnimWorldCoord;
 use crate::sim::components::{DriveCoord, NavTargetRef};
+use crate::sim::game_entity::GameEntityFixtures;
 use crate::sim::movement::fresh_oracle_seam::{self};
 use crate::sim::movement::teleport_movement::teleport_move_to;
 use crate::sim::movement::teleport_movement::{TeleportPhase, TeleportState};
@@ -191,6 +192,12 @@ pub(super) fn dress_cmin(s: &mut Scene, input: &Value) {
     }
     let nav = input.get("nav").filter(|n| !n.is_null()).map(cell);
     let terrain = s.sim.map.resolved_terrain.clone();
+    if input["locked"] == true {
+        s.sim.substrate.entities.set_paralysis_for_test(
+            s.miner,
+            crate::sim::timer::CdTimer::started(frame as i32, 30),
+        );
+    }
     let (entity, status) = s
         .sim
         .substrate
@@ -232,11 +239,8 @@ pub(super) fn dress_cmin(s: &mut Scene, input: &Value) {
     entity
         .lift_mut()
         .set_swap_active_for_test(input["swap_6ad"] == true);
-    if input["locked"] == true {
-        entity
-            .parasite_mut()
-            .set_paralysis_for_test(crate::sim::timer::CdTimer::started(frame as i32, 30));
-    }
+    // (Paralysis is set before the hand-out below, through the store
+    // column; see the `locked` arm at the top of this fixture.)
     if input["warp_out"] == true {
         entity.set_temporal_for_test(
             status,

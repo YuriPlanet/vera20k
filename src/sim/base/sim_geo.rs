@@ -9,7 +9,6 @@
 //! Every item here is re-exported at its original `crate::sim::...` path so
 //! higher simulation modules keep their existing module boundaries.
 
-
 use crate::map::bridge_facts::MODELED_CELLCLASS_BRIDGE_FLAG_MASK;
 use crate::map::cell_index::{CellGrid, NativeCellIdentity, packed_cell_coord};
 use crate::map::map_file::MapHeader;
@@ -139,7 +138,8 @@ pub enum WallFamily {
 /// (0x0048055F and 0x004805BF), allowing `overlay_grid` to stay independent of
 /// `OccupancyGrid` and `EntityStore`.
 pub trait WallBuildingConnect {
-    fn connects(&self, cell: (u16, u16), family: WallFamily, east_west: bool) -> bool;
+    /// `family` is `None` for a wall gamemd joins to no building.
+    fn connects(&self, cell: (u16, u16), family: Option<WallFamily>, east_west: bool) -> bool;
 }
 
 /// `CellClass::IsWallConnectableInDirection @ 0x00480510..0x00480622` overlay prefix.
@@ -301,14 +301,7 @@ impl CellRef<'_> {
     #[inline]
     pub fn get_coords(&self) -> DriveCoord {
         let (x, y, level, slope) = self.packed_ground();
-        cell_own_coords(x, y, level, slope).unwrap_or_else(|| {
-            let point = cell_center(CellCoordinate { x, y }, 0);
-            DriveCoord {
-                x: point.x,
-                y: point.y,
-                z: point.z,
-            }
-        })
+        cell_coords_or_flat(x, y, level, slope)
     }
 
     /// The signed packed coordinate, level and slope GetCoords reads.
@@ -344,6 +337,19 @@ pub fn cell_own_coords(x: i32, y: i32, level: u8, slope: u8) -> Option<DriveCoor
     })
 }
 
+/// Project a cell with the same out-of-table slope fallback as GetCoords.
+#[inline]
+pub fn cell_coords_or_flat(x: i32, y: i32, level: u8, slope: u8) -> DriveCoord {
+    cell_own_coords(x, y, level, slope).unwrap_or_else(|| {
+        let point = cell_center(CellCoordinate { x, y }, 0);
+        DriveCoord {
+            x: point.x,
+            y: point.y,
+            z: point.z,
+        }
+    })
+}
+
 #[inline]
 fn detached_dummy(x: i32, y: i32) -> SharedCellDummy {
     let dummy = SharedCellDummy::fresh();
@@ -373,7 +379,7 @@ pub fn get_cellclass_fallback<'a>(
 #[inline]
 pub fn native_cell_ref<'a>(query: &NativeCellQuery<'a>, cell: NativeCellIdentity) -> CellRef<'a> {
     match cell {
-        NativeCellIdentity::Real(index) => CellRef::Real(&query.terrain().cells()[index]),
+        NativeCellIdentity::Real(index) => CellRef::Real(query.terrain().draw_cell_at(index)),
         NativeCellIdentity::Dummy => CellRef::Dummy {
             cell: query.dummy(),
         },
@@ -708,7 +714,7 @@ pub fn building_movement_blocking_cells(
 }
 
 /// Native MapClass+0x124..+0x130 inclusive cell-array rectangle.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NativeStartBounds {
     pub min_rx: u16,
     pub min_ry: u16,
@@ -717,6 +723,30 @@ pub struct NativeStartBounds {
 }
 
 impl NativeStartBounds {
+    /// Construct the post-Resize cell-array rectangle (`MapClass::Resize @
+    /// 0x00565C10`) from diamond `[Map] Size` dimensions `(width, height)`.
+    ///
+    /// Both [`Self::from_map_header`] and `sim_map_services::map_rect` derive
+    /// `MapRect` (`MapClass+0x124..+0x130`) through this single formula:
+    /// `(1, 1, width + height - 1, width + height - 1)`.
+    #[inline]
+    pub fn from_diamond_size(width: i32, height: i32) -> Option<Self> {
+        if width < 0 || height < 0 {
+            return None;
+        }
+        let extent = width.checked_add(height)?;
+        if extent <= 1 {
+            return None;
+        }
+        let side = u16::try_from(extent - 1).ok()?;
+        Some(Self {
+            min_rx: 1,
+            min_ry: 1,
+            width: side,
+            height: side,
+        })
+    }
+
     /// Construct the post-Resize cell-array rectangle directly from parsed
     /// `[Map] Size`, before Fill has produced a resolved terrain grid.
     #[inline]
@@ -724,14 +754,10 @@ impl NativeStartBounds {
         if !header.fits_cell_grid() {
             return None;
         }
-        let extent = header.width.checked_add(header.height)?;
-        let extent = u16::try_from(extent).ok()?;
-        (extent > 1).then_some(Self {
-            min_rx: 1,
-            min_ry: 1,
-            width: extent - 1,
-            height: extent - 1,
-        })
+        Self::from_diamond_size(
+            i32::try_from(header.width).ok()?,
+            i32::try_from(header.height).ok()?,
+        )
     }
 
     /// Construct from explicit `(extent_x, extent_y)` cell-array extents.
@@ -743,6 +769,17 @@ impl NativeStartBounds {
             width: extent_x.saturating_sub(1),
             height: extent_y.saturating_sub(1),
         }
+    }
+
+    /// Return this rectangle as `[left, top, width, height]` (`MapClass+0x124..+0x130`).
+    #[inline]
+    pub const fn as_map_rect(self) -> [i32; 4] {
+        [
+            self.min_rx as i32,
+            self.min_ry as i32,
+            self.width as i32,
+            self.height as i32,
+        ]
     }
 
     /// The inclusive test native walks make against `+0x124..+0x130`.

@@ -18,6 +18,7 @@ use crate::sim::intern::StringInterner;
 use crate::sim::movement::jumpjet_movement::jumpjet_move_to;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::{FacingClass, ground_pose};
+use crate::sim::spawn_manager::convert_spawn_manager;
 use crate::sim::temporal::temporal_clear_linked_list;
 use crate::sim::world::WorldMap;
 use crate::sim::world::begin_house_removed_from_game;
@@ -27,7 +28,7 @@ use crate::sim::world::house_added_to_game;
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 
 /// Only the live type store can request a fresh projection for a registered actor.
-pub(in crate::sim) struct LiveTypeStore(());
+pub(in crate::sim) use vera20k_sim_world::sim::authority_tokens::LiveTypeStore;
 
 /// Installed Ares TechnoClass_Update1004B320..1004B39C, hooked at6F9E50:
 /// sample Object+8C before GetCell5F6960 and Cell+EC, then reuse the one
@@ -96,11 +97,14 @@ fn replace_live_type<'w>(
     if let Some(mover_facts) = entities.mover_facts_mut(id) {
         *mover_facts = crate::sim::world::MoverFacts::stamp(destination);
     }
-    let actor = entities.get_mut(id)?;
-    actor.type_ref = new_type;
-    actor.is_voxel = GameEntity::object_uses_voxel(&destination.id, destination, rules);
-    actor.clear_kratos_aircraft_attitude();
-    actor.refresh_after_type_store(LiveTypeStore(()), destination, rules);
+    // One hand-out, one wake: the Kratos attitude clear rides the same
+    // borrow as the type write and its refresh, inside
+    // `store_live_type`'s caller, not a second `clear_…(id)` call.
+    let Some((actor, attitude)) = entities.get_mut_with_kratos_aircraft_attitude(id) else {
+        return None;
+    };
+    actor.store_live_type(LiveTypeStore::issue(), new_type, destination, rules);
+    *attitude = None;
     if let Some(locomotor) = actor.locomotor.as_mut() {
         locomotor.rebind_type_caches(destination);
     }
@@ -201,6 +205,19 @@ impl Simulation {
         {
             self.auto_death_objects.remove(id);
         }
+        // Phobos `FootExt::UpdateTypeData` (`Ext/Foot/Body.cpp:252-257`):
+        // drop the reloader registration when a reloader's new type turns
+        // `ReloadInTransport` off.
+        let old_reloader = source.ammo > 0
+            && source
+                .reload_in_transport()
+                .unwrap_or(rules.phobos_globals.reload_in_transport);
+        let new_reloader = destination
+            .reload_in_transport()
+            .unwrap_or(rules.phobos_globals.reload_in_transport);
+        if rules.phobos() && old_reloader && !new_reloader {
+            self.transport_reloaders.remove(id);
+        }
         // Phobos `FootExt::UpdateTypeData` (`Ext/Foot/Body.cpp:223-225`): the
         // passenger-deletion countdown stops when the new type configures a
         // PassengerDeletion with `Rate <= 0`. A type with no config at all
@@ -225,6 +242,11 @@ impl Simulation {
         // differ in them (retail sets none); the surface keys fire on each
         // shoreline crossing. Effect: the object keeps the old type's values;
         // converting a transport is the visible case, keeping its old capacity.
+        // Of what Phobos also updates, the temporal and airstrike
+        // managers, the parasite, the locomotor target, the bomb sight and the
+        // move sound stay the old type's too. The capture manager is rebuilt
+        // by `convert_mind_control`; without `Convert.ResetMindControl=` it
+        // keeps the old limit, as Phobos does.
         self.substrate.change_miner_type(id, destination);
         health.apply_in_store(&mut self.substrate.entities, id);
         let shield_idle_anim = crate::sim::shield::convert_shield_for_type_change(
@@ -422,6 +444,113 @@ impl Simulation {
                 rules,
             );
         }
+        // Phobos `FootExt::UpdateTypeData` runs once Ares' conversion is
+        // done; Ares alone leaves the slaves, the spawn pool and the Phobos
+        // AttachEffects the old type gave. The effects come last here: an
+        // expire weapon they fire can destroy the object. One that an earlier
+        // conversion's weapon killed stays stored until the frame's deletes
+        // and takes nothing from its new type.
+        if rules.phobos()
+            && !std::ptr::eq(source, destination)
+            && self.substrate.entities.is_object_alive(id)
+        {
+            self.convert_slave_manager(id, destination, rules, effects);
+            convert_spawn_manager(self, id, destination, rules, effects);
+            self.convert_mind_control(id, source, destination, rules, effects);
+            self.convert_phobos_attach_effects(id, source, destination, rules, effects);
+        }
         true
+    }
+
+    /// Phobos `FootExt::UpdateTypeData`'s mind-control branch, run after the
+    /// new type is applied. It scans all 18 weapon slots for a
+    /// `MindControl=yes` warhead: the largest `Damage=` is the new control
+    /// limit and any `InfiniteMindControl=yes` weapon keeps the manager
+    /// infinite. A type with positive capacity but no manager gains one
+    /// unconditionally. When the *old* type sets `Convert.ResetMindControl=`,
+    /// an existing manager adopts the new limit; a finite one releases nodes
+    /// from the new limit upward (newest first) when the destination's
+    /// effective controlled count exceeds it, and a destination without
+    /// positive capacity releases every node and removes the manager.
+    fn convert_mind_control(
+        &mut self,
+        id: u64,
+        source: &ObjectType,
+        destination: &ObjectType,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        let Some((max_control, infinite, has_manager)) =
+            self.substrate.entities.get(id).map(|entity| {
+                let (max_control, infinite) =
+                    crate::sim::capture_manager::mind_control_capacity(entity, destination, rules);
+                (max_control, infinite, entity.capture_manager().is_some())
+            })
+        else {
+            return;
+        };
+        let reset = rules.convert_reset_mind_control_for(source);
+        if max_control > 0 {
+            if !has_manager {
+                if let Some(entity) = self.substrate.entities.get_mut(id) {
+                    entity.install_capture_manager(Box::new(
+                        crate::sim::capture_manager::CaptureManagerState::constructed(
+                            max_control,
+                            infinite,
+                        ),
+                    ));
+                }
+                return;
+            }
+            if !reset {
+                return;
+            }
+            let excess = !infinite
+                && crate::sim::capture_manager::capture_effective_count(
+                    &self.substrate.entities,
+                    &self.interner,
+                    id,
+                    rules,
+                )
+                .is_some_and(|count| count > max_control);
+            if excess {
+                let keep = usize::try_from(max_control).unwrap_or(usize::MAX);
+                let victims: Vec<u64> = self
+                    .substrate
+                    .entities
+                    .get(id)
+                    .and_then(|entity| entity.capture_manager())
+                    .map(|manager| {
+                        manager
+                            .nodes()
+                            .iter()
+                            .enumerate()
+                            .filter(|(index, _)| *index >= keep)
+                            .map(|(_, node)| node.victim())
+                            .rev()
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                for victim in victims {
+                    self.free_unit(id, victim, rules, None, effects);
+                }
+            }
+            if !self.substrate.entities.is_object_alive(id) {
+                return;
+            }
+            self.substrate
+                .entities
+                .update_capture_manager(id, |manager| {
+                    manager.reconfigure_control_limit(max_control, infinite);
+                });
+        } else if has_manager && reset {
+            self.free_all_captures(id, rules, None, effects);
+            if !self.substrate.entities.is_object_alive(id) {
+                return;
+            }
+            if let Some(entity) = self.substrate.entities.get_mut(id) {
+                entity.clear_capture_manager();
+            }
+        }
     }
 }

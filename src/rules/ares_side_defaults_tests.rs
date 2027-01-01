@@ -29,6 +29,17 @@ SovParaDropInf=APD\nSovParaDropNum=2\nYuriParaDropInf=APD\nYuriParaDropNum=1\n";
 /// The score shells read SideExt through the live process owner, which holds
 /// it once a scenario's Rules passes have run.
 fn process_owner(ini: &str) -> crate::rules::process_owner::NativeRulesProcessOwner {
+    scenario(ini, "").0
+}
+
+/// The process owner and the match's Rules once `map` is loaded over `ini`.
+fn scenario(
+    ini: &str,
+    map: &str,
+) -> (
+    crate::rules::process_owner::NativeRulesProcessOwner,
+    crate::rules::ruleset::RuleSet,
+) {
     use crate::rules::process_owner::{NativeRulesProcessOwner, NativeScenarioRulesPrefix};
     let mut owner = NativeRulesProcessOwner::from_cold_start_sources(
         IniFile::from_str(ini),
@@ -38,13 +49,116 @@ fn process_owner(ini: &str) -> crate::rules::process_owner::NativeRulesProcessOw
         Default::default(),
     )
     .expect("side score cold start");
-    owner
+    let rules = owner
         .load_scenario(
             NativeScenarioRulesPrefix::NonCampaign(None),
-            &IniFile::empty(),
+            &IniFile::from_str(map),
         )
-        .expect("side score scenario rules");
-    owner
+        .expect("side score scenario rules")
+        .into_parts()
+        .0;
+    (owner, rules)
+}
+
+/// What each getter that can replace a side's stock path answers for `side`,
+/// by the key it is for. `None` keeps the stock path.
+fn side_answers(
+    rules: &crate::rules::ruleset::RuleSet,
+    side: i32,
+) -> Vec<(&'static str, Option<String>)> {
+    fn shown(answer: Option<impl std::fmt::Debug>) -> Option<String> {
+        answer.map(|answer| format!("{answer:?}"))
+    }
+    let index = crate::rules::ruleset::SideIdx(u8::try_from(side).unwrap());
+    vec![
+        (
+            "Sidebar.MixFileIndex",
+            shown(rules.side_sidebar_mix_file_index(index)),
+        ),
+        (
+            "Sidebar.YuriFileNames",
+            shown(rules.side_sidebar_yuri_file_names(index)),
+        ),
+        ("EVA.Tag", shown(rules.side_eva_voice_index(side))),
+        ("Crew", shown(rules.side_crew(side))),
+        ("Engineer", shown(rules.side_engineer(side))),
+        ("Technician", shown(rules.side_technician(side))),
+        ("DefaultDisguise", shown(rules.side_disguise(side))),
+        ("SurvivorDivisor", shown(rules.side_survivor_divisor(side))),
+        ("AI.BaseDefenses", shown(rules.side_base_defenses(side))),
+        (
+            "AI.BaseDefenseCounts",
+            shown(rules.side_base_defense_counts(side)),
+        ),
+        ("ParaDrop.Types", shown(rules.side_paradrop(side))),
+        (
+            "ParaDrop.Aircraft",
+            shown(rules.side_paradrop_aircraft(side)),
+        ),
+        ("Parachute.Anim", shown(rules.side_parachute_override(side))),
+        ("ToolTipColor", shown(rules.side_tooltip_color(side))),
+        (
+            "MessageTextColor",
+            shown(rules.side_message_text_color_index(side)),
+        ),
+        ("HunterSeeker", shown(rules.side_hunter_seeker(side))),
+        ("GraphicalText", shown(rules.side_graphical_text(side))),
+    ]
+}
+
+/// One Ares key in a map or a mod's Rules turns Ares on without `ares.mix`:
+/// the Rules are still read the stock way, so no side's Ares data is. With the
+/// stock game's five sides, 0-2 then keep their stock path in every getter and
+/// 3 and 4 their extra-side defaults, as in the same game without the key.
+#[test]
+fn an_ares_key_keeps_the_first_three_sides_on_their_stock_paths() {
+    use crate::rules::ruleset::ScoreTheme;
+
+    let root = format!(
+        "{TYPES}{GENERAL}\
+         [AI]\nAlliedBaseDefenses=ABLD\nSovietBaseDefenses=SBLD\nThirdBaseDefenses=TBLD\n\
+         [Sides]\nGDI=x\nNod=x\nThirdSide=x\nCivilian=x\nMutant=x\n\
+         [UNITX]\nPrimary=GUN\n"
+    );
+    let key = "[GUN]\nProjectileRange=8\n";
+    let stock = scenario(&root, "");
+    let map_key = scenario(&root, key);
+    let mod_key = scenario(&format!("{root}{key}"), "");
+    assert!(!stock.1.ares());
+    for (_, rules) in [&map_key, &mod_key] {
+        assert!(rules.ares(), "the key turns Ares on");
+        assert!(
+            !rules.reads_ares_way(),
+            "without ares.mix no Side section is read"
+        );
+    }
+
+    for (owner, rules) in [&stock, &map_key, &mod_key] {
+        for side in 0..3 {
+            let answered: Vec<_> = side_answers(rules, side)
+                .into_iter()
+                .filter(|(_, answer)| answer.is_some())
+                .collect();
+            assert_eq!(answered, [], "side {side} keeps its stock paths");
+            assert_eq!(owner.side_score_art(side), Default::default());
+            assert_eq!(owner.side_dialog_background(side), None);
+            for theme in [
+                ScoreTheme::Campaign { over_par: false },
+                ScoreTheme::Multiplayer { defeated: true },
+            ] {
+                assert_eq!(owner.side_score_theme(side, theme), None);
+            }
+        }
+        for (side, defenses) in [(0, "ABLD"), (1, "SBLD"), (2, "TBLD"), (3, "ABLD")] {
+            assert_eq!(rules.base_defense_types(side), [defenses]);
+        }
+        for side in 3..5 {
+            let answers = side_answers(rules, side);
+            assert_eq!(answers, side_answers(&stock.1, side), "side {side}");
+            assert_eq!(answers[0], ("Sidebar.MixFileIndex", Some("1".to_owned())));
+            assert_eq!(answers[2], ("EVA.Tag", Some("0".to_owned())));
+        }
+    }
 }
 
 #[test]

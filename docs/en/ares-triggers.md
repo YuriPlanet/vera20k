@@ -91,7 +91,7 @@ into that House's index first (hook `0x71EE79`).
 - `sim/trigger_runtime_ares.rs`: HasOccured, TechTypeExists, the Ares raise
   entries and the actions; `sim/trigger_runtime.rs` calls them first and owns
   GetFlags and the House parameter lookups.
-- Raise sites: `sim/combat/object_health.rs`, `sim/combat/record_kill.rs`,
+- Raise sites: `sim/combat/receiver_health.rs`, `sim/combat/record_kill.rs`,
   `sim/world/spotlight.rs`, `sim/abduction.rs`, `sim/reverse_engineering.rs`,
   `sim/superweapon/fire.rs`
   and `sim/superweapon/mod.rs`.

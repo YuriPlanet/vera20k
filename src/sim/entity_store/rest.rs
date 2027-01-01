@@ -190,7 +190,7 @@ const CLOCKS_AT_REST: u8 = 128;
 /// A negative decision can be retained only if its writer wakes the actor.
 /// Timers and outside dependencies must be reconsidered on the next pass.
 #[derive(Clone, Copy, Default)]
-pub(crate) enum RestState<T> {
+pub enum RestState<T> {
     #[default]
     Pending,
     Blocked,
@@ -198,14 +198,14 @@ pub(crate) enum RestState<T> {
 }
 
 #[derive(Clone, Copy, Default)]
-pub(crate) struct RestDecision {
+pub struct RestDecision {
     /// A quiet result also records whether the locomotor rests.
-    pub(crate) quiet: RestState<bool>,
-    pub(crate) steady: RestState<()>,
+    pub quiet: RestState<bool>,
+    pub steady: RestState<()>,
 }
 
 impl RestDecision {
-    pub(crate) const STEADY: Self = Self {
+    pub const STEADY: Self = Self {
         quiet: RestState::Pending,
         steady: RestState::Ready(()),
     };
@@ -231,8 +231,8 @@ impl EntityStore {
     /// Mark `stable_id` asleep until frame `wake_at` (above 0): the pass may
     /// count visits before that frame without running the turn. Any mutable hand-out wakes
     /// it first.
-    #[cfg(test)]
-    pub(crate) fn sleep_until(&mut self, stable_id: u64, wake_at: u32, note: u8) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn sleep_until(&mut self, stable_id: u64, wake_at: u32, note: u8) {
         debug_assert!(wake_at != 0, "wake frame 0 means awake");
         if let Some(cell) = self.cell_mut(stable_id) {
             cell.wake_at = wake_at;
@@ -242,7 +242,7 @@ impl EntityStore {
 
     /// A checked turn represents an already resting actor. Try to
     /// return it to sleep if it is still fit at the end of this frame.
-    pub(crate) fn resume_sleep_check(&mut self, stable_id: u64, frame: u32) {
+    pub fn resume_sleep_check(&mut self, stable_id: u64, frame: u32) {
         if let Some(cell) = self.cell_mut(stable_id) {
             cell.fit_until = frame;
         }
@@ -257,7 +257,7 @@ impl EntityStore {
 
     /// Direct-slot check for sleep state without hashing `stable_id`.
     #[inline]
-    pub(crate) fn sleeps_until_at(&self, slot: EntitySlot) -> Option<(u32, u8)> {
+    pub fn sleeps_until_at(&self, slot: EntitySlot) -> Option<(u32, u8)> {
         debug_assert!(self.slot_matches(slot), "stale EntitySlot {slot:?}");
         let cell = self.cols.rest.cells[slot.index()];
         (cell.wake_at != 0).then_some((cell.wake_at, cell.note))
@@ -266,7 +266,7 @@ impl EntityStore {
     /// Wake a counted infantryman for movement and firing without
     /// invalidating other actors' target checks.
     #[inline]
-    pub(crate) fn wake_for_counted_infantry_at_slot(
+    pub fn wake_for_counted_infantry_at_slot(
         &mut self,
         slot: EntitySlot,
         stable_id: u64,
@@ -281,7 +281,7 @@ impl EntityStore {
 
     /// Record the same decision for a planned turn and a live one.
     #[inline]
-    pub(crate) fn record_sleep_after_turn_at_slot(
+    pub fn record_sleep_after_turn_at_slot(
         &mut self,
         slot: EntitySlot,
         stable_id: u64,
@@ -293,7 +293,7 @@ impl EntityStore {
         }
     }
 
-    pub(crate) fn wake(&mut self, stable_id: u64) {
+    pub fn wake(&mut self, stable_id: u64) {
         let Some(slot) = self.slot(stable_id) else {
             return;
         };
@@ -302,7 +302,7 @@ impl EntityStore {
 
     /// Wake every object: for a change that sleeping objects read without
     /// being written, such as a change in terrain height.
-    pub(crate) fn wake_all(&mut self) {
+    pub fn wake_all(&mut self) {
         let rest = &mut self.cols.rest;
         for cell in &mut rest.cells {
             cell.wake(rest.pass);
@@ -313,7 +313,7 @@ impl EntityStore {
     /// centre. The occupancy list can omit an actor in transit or place a
     /// building in several cells, so use the same coordinates as the
     /// behind indicator. A change must also wake an actor newly in view.
-    pub(crate) fn wake_hidden_cells(&mut self, cells: &BTreeSet<(u16, u16)>) {
+    pub fn wake_hidden_cells(&mut self, cells: &BTreeSet<(u16, u16)>) {
         let (Some(&(first, _)), Some(&(last, _))) = (cells.first(), cells.last()) else {
             return;
         };
@@ -325,7 +325,7 @@ impl EntityStore {
             let Some(entity) = self.cols.entities[slot].as_ref() else {
                 continue;
             };
-            let [x, y] = crate::sim::movement::ground_pose::object_center_xy(entity);
+            let [x, y] = crate::sim::movement::ground_pose_state::object_center_xy(entity);
             let x = x / 256;
             if (i32::from(first)..=i32::from(last)).contains(&x)
                 && let Ok(y) = u16::try_from(y / 256)
@@ -339,14 +339,14 @@ impl EntityStore {
     /// Whether `stable_id` is quiet: its last turn left it so, and nothing
     /// has been handed it for writing since (`world::quiet_units`).
     #[inline]
-    pub(crate) fn is_quiet(&self, stable_id: u64) -> bool {
+    pub fn is_quiet(&self, stable_id: u64) -> bool {
         self.slot_of(stable_id)
             .is_some_and(|slot| self.is_quiet_at(slot))
     }
 
     /// Mark `stable_id` quiet until its next mutable hand-out.
-    #[cfg(test)]
-    pub(crate) fn set_quiet(&mut self, stable_id: u64) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_quiet(&mut self, stable_id: u64) {
         if let Some(cell) = self.cell_mut(stable_id) {
             cell.marks |= QUIET;
         }
@@ -354,7 +354,7 @@ impl EntityStore {
 
     /// A plan retained across actor visits must revalidate its original slot.
     #[inline]
-    pub(crate) fn publish_resting_marks_at_slot(
+    pub fn publish_resting_marks_at_slot(
         &mut self,
         slot: EntitySlot,
         id: u64,
@@ -367,7 +367,7 @@ impl EntityStore {
 
     /// The parallel read and its publication hold one exclusive store borrow.
     /// Slots cannot move between them. Carry only the row number and new flags.
-    pub(crate) fn refresh_resting_marks(
+    pub fn refresh_resting_marks(
         &mut self,
         allow_steady: bool,
         decide: impl Fn(&Self, EntitySlot, bool, bool) -> Option<RestDecision> + Sync,
@@ -394,28 +394,28 @@ impl EntityStore {
 
     /// Direct-slot check for `STEADY_IMPOSSIBLE` without hashing `stable_id`.
     #[inline]
-    pub(crate) fn is_steady_impossible_at(&self, slot: EntitySlot) -> bool {
+    pub fn is_steady_impossible_at(&self, slot: EntitySlot) -> bool {
         debug_assert!(self.slot_matches(slot), "stale EntitySlot {slot:?}");
         self.cols.rest.cells[slot.index()].marks & STEADY_IMPOSSIBLE != 0
     }
 
     /// Whether `stable_id`'s ground Process may take the resting fast path.
     #[inline]
-    pub(crate) fn is_locomotor_resting(&self, stable_id: u64) -> bool {
+    pub fn is_locomotor_resting(&self, stable_id: u64) -> bool {
         self.slot_of(stable_id)
             .is_some_and(|slot| self.is_locomotor_resting_at(slot))
     }
 
     /// Direct-slot check for `LOCOMOTOR_RESTS` without hashing `stable_id`.
     #[inline]
-    pub(crate) fn is_locomotor_resting_at(&self, slot: EntitySlot) -> bool {
+    pub fn is_locomotor_resting_at(&self, slot: EntitySlot) -> bool {
         debug_assert!(self.slot_matches(slot), "stale EntitySlot {slot:?}");
         self.cols.rest.cells[slot.index()].marks & LOCOMOTOR_RESTS != 0
     }
 
     /// Direct-slot check for `QUIET` without hashing `stable_id`.
     #[inline]
-    pub(crate) fn is_quiet_at(&self, slot: EntitySlot) -> bool {
+    pub fn is_quiet_at(&self, slot: EntitySlot) -> bool {
         debug_assert!(self.slot_matches(slot), "stale EntitySlot {slot:?}");
         self.cols.rest.cells[slot.index()].marks & QUIET != 0
     }
@@ -423,21 +423,21 @@ impl EntityStore {
     /// Whether `stable_id` is steady: its last turn left it so, and nothing
     /// has been handed it for writing since (`world::steady_ai`).
     #[inline]
-    pub(crate) fn is_steady(&self, stable_id: u64) -> bool {
+    pub fn is_steady(&self, stable_id: u64) -> bool {
         self.slot_of(stable_id)
             .is_some_and(|slot| self.is_steady_at(slot))
     }
 
     /// Direct-slot check for `STEADY` without hashing `stable_id`.
     #[inline]
-    pub(crate) fn is_steady_at(&self, slot: EntitySlot) -> bool {
+    pub fn is_steady_at(&self, slot: EntitySlot) -> bool {
         debug_assert!(self.slot_matches(slot), "stale EntitySlot {slot:?}");
         self.cols.rest.cells[slot.index()].marks & STEADY != 0
     }
 
     /// Mark `stable_id` steady until its next mutable hand-out.
-    #[cfg(test)]
-    pub(crate) fn set_steady(&mut self, stable_id: u64) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_steady(&mut self, stable_id: u64) {
         if let Some(cell) = self.cell_mut(stable_id) {
             cell.marks |= STEADY;
         }
@@ -445,8 +445,8 @@ impl EntityStore {
 
     /// Mark `stable_id` quiet for a test, optionally with the locomotor-rests
     /// proof that a full quiet turn records.
-    #[cfg(test)]
-    pub(crate) fn set_quiet_for_test(&mut self, stable_id: u64, locomotor_rests: bool) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_quiet_for_test(&mut self, stable_id: u64, locomotor_rests: bool) {
         if let Some(cell) = self.cell_mut(stable_id) {
             cell.marks |= QUIET;
             if locomotor_rests {
@@ -456,7 +456,7 @@ impl EntityStore {
     }
 
     /// How many objects are asleep.
-    pub(crate) fn sleeping_count(&self) -> usize {
+    pub fn sleeping_count(&self) -> usize {
         self.cols
             .rest
             .cells
@@ -465,12 +465,12 @@ impl EntityStore {
             .count()
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn fit_until_for_test(&self, id: u64) -> u32 {
         self.cols.rest.cells[self.slot(id).unwrap()].fit_until
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn sleep_marks_for_test(&self, id: u64) -> Option<[u32; 4]> {
         let c = self.cols.rest.cells[self.slot(id)?];
         Some([c.wake_at, c.note.into(), c.fit_until, c.marks.into()])
@@ -486,7 +486,7 @@ impl EntityStore {
     }
 
     #[inline]
-    pub(crate) fn held_move_at(&self, slot: EntitySlot, blocked: bool) -> bool {
+    pub fn held_move_at(&self, slot: EntitySlot, blocked: bool) -> bool {
         debug_assert!(self.slot_matches(slot));
         let flag = if blocked { WAIT_BLOCKED } else { WAIT_EMPTY };
         self.cols.rest.cells[slot.index()].marks & flag != 0
@@ -496,7 +496,7 @@ impl EntityStore {
     /// advance, so no movement or target stamps need to change.
     #[cfg(any(test, feature = "test-support"))]
     #[inline]
-    pub(crate) fn count_held_move(&mut self, slot: EntitySlot, id: u64, frame: u32, blocked: bool) {
+    pub fn count_held_move(&mut self, slot: EntitySlot, id: u64, frame: u32, blocked: bool) {
         let Some(slot) = self.resolve_slot(Some(slot), id) else {
             return;
         };
@@ -508,7 +508,7 @@ impl EntityStore {
     /// between resolving `slot` and this call; `continue_waits` meets that
     /// because committing the path turn leaves the layout alone.
     #[inline]
-    pub(crate) fn count_held_move_at(&mut self, slot: EntitySlot, frame: u32, blocked: bool) {
+    pub fn count_held_move_at(&mut self, slot: EntitySlot, frame: u32, blocked: bool) {
         debug_assert!(self.slot_matches(slot));
         let idx = slot.index();
         let hot = &mut self.cols.hot;
@@ -541,12 +541,12 @@ impl EntityStore {
 
     /// Begin a pass for [`Self::written_this_pass_at`]: from here every mutable
     /// hand-out and sleep-cell write stamps its slot.
-    pub(crate) fn begin_pass(&mut self) {
+    pub fn begin_pass(&mut self) {
         self.cols.rest.begin_pass();
     }
 
-    #[cfg(test)]
-    pub(crate) fn written_this_pass(&self, stable_id: u64) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn written_this_pass(&self, stable_id: u64) -> bool {
         self.slot(stable_id).is_some_and(|slot| self.stamped(slot))
     }
 
@@ -568,7 +568,7 @@ impl EntityStore {
     /// Pure changes to stage, estimated health or visit counts leave the
     /// stamp alone because no other actor depends on them.
     #[inline]
-    pub(crate) fn written_this_pass_at(&self, slot: EntitySlot) -> bool {
+    pub fn written_this_pass_at(&self, slot: EntitySlot) -> bool {
         debug_assert!(self.slot_matches(slot), "stale EntitySlot {slot:?}");
         self.stamped(slot.index())
     }

@@ -269,6 +269,18 @@ pub struct NativeStartAssignment {
     pub start_table: Vec<Option<usize>>,
 }
 
+impl NativeStartAssignment {
+    /// A generated start can reuse an authored waypoint number on sparse maps.
+    /// Only houses at the same cell have to make room for one another.
+    pub(super) fn has_shared_start_cell(&self, slots: &[super::NormalizedSkirmishSlot]) -> bool {
+        let mut occupied = std::collections::BTreeSet::new();
+        self.placements.iter().any(|(idx, point)| {
+            slots.get(*idx).is_some_and(|slot| !slot.observer)
+                && !occupied.insert((point.rx, point.ry))
+        })
+    }
+}
+
 #[cfg(any(test, feature = "test-support"))]
 pub fn native_assign_launch_starts(
     session: &SkirmishLaunchSession,

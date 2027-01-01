@@ -51,6 +51,7 @@ pub struct RadarCursorSnapshot {
     pub minimap_shown: bool,
     pub over_minimap_image: bool,
     pub target: Option<NativeRadarInputTarget>,
+    pub contact: Option<crate::app::types::RadarContact>,
 }
 
 /// An action `RadarClass::Action` keeps. Its keep table (`0x00653F04`,
@@ -381,6 +382,7 @@ pub fn minimap_beacon_armed(
 /// [`finish_order_press`] and [`cursor`] ask it.
 struct Hover {
     target: NativeRadarInputTarget,
+    contact: bool,
     action: Option<RadarAction>,
     /// Whether the player has not mapped the pick's Cell
     /// (`MapClass::IsShrouded @ 0x00586360`, `0x00653B1E`).
@@ -407,7 +409,7 @@ fn hover(
     if !snapshot.over_minimap_image {
         return None;
     }
-    let target = snapshot.target?;
+    let mut target = snapshot.target?;
     if target.cell == (0, 0) {
         return None;
     }
@@ -444,6 +446,18 @@ fn hover(
     let armed = input
         .armed_super_weapon_type()
         .and_then(|section| rules?.super_weapon_index(section));
+    // Placement, beacons and superweapons still use the clicked pixel.
+    let contact = snapshot.contact.filter(|_| {
+        !selected.is_empty()
+            && input.armed_super_weapon_type().is_none()
+            && input.armed_building_type().is_none()
+    });
+    let object = if let Some(contact) = contact {
+        target.cell = contact.cell;
+        Some(HoverObject::Contact(contact))
+    } else {
+        object
+    };
     let action = with_minimap_beacon(
         action(&query, armed, target.cell, object),
         settings.minimap_beacons(),
@@ -453,6 +467,7 @@ fn hover(
     );
     Some(Hover {
         target,
+        contact: contact.is_some(),
         action,
         shrouded: query.cell_shrouded(target.cell),
         lead_moves_to_shroud: query.lead_moves_to_shroud(),
@@ -611,6 +626,7 @@ pub fn finish_order_press(
     }
     let Hover {
         target,
+        contact,
         action: Some(action),
         ..
     } = hover(
@@ -641,6 +657,7 @@ pub fn finish_order_press(
     };
     Some(LeftUp::Radar {
         target,
+        contact,
         super_weapon,
         beacon: action == RadarAction::PlaceBeacon,
     })

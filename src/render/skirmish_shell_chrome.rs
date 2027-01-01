@@ -20,6 +20,8 @@ use crate::render::gpu::GpuContext;
 use crate::render::shell_ui_style_assets::{decode_ui_shp, mod_art_candidates, read_client_png};
 use crate::ui::sidebar::SidebarTheme;
 
+mod campaign_emblems;
+
 /// Original 72B060/72B0D0: neutral, Allied, Soviet, Yuri mode-2 assets.
 const MODE_TWO_DIALOG_ART: [(&str, &str); 4] = [
     ("PUDLGBGN.SHP", "DIALOGN.PAL"),
@@ -129,6 +131,18 @@ const COOP_SETUP_PALETTE: &str = "MnScrnLCoopGameSetup.PAL";
 
 pub type SkirmishShellChromeEntry = ChromeAtlasEntry;
 
+/// Compare the rules-provided flag names that determine the cached atlas.
+/// Case and duplicate declarations do not change which flag images are packed.
+pub fn same_country_flag_files(cached: &[String], requested: &[String]) -> bool {
+    let normalize = |files: &[String]| {
+        files
+            .iter()
+            .map(|name| name.to_ascii_lowercase())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    normalize(cached) == normalize(requested)
+}
+
 pub struct SkirmishShellChromeAtlas {
     pub texture: BatchTexture,
     /// VERA: the player's own pictures, behind the wide pages in place of
@@ -141,6 +155,8 @@ pub struct SkirmishShellChromeAtlas {
     /// VERA: the generic shell background, blurred, behind wide Options and
     /// the other wide pages that show it at 4:3.
     pub wide_shell_background: Option<crate::render::movie_backdrop::MovieBackdrop>,
+    /// Static campaign menu emblems in the online map and room previews.
+    pub campaign_emblems: [Option<SkirmishShellChromeEntry>; 2],
     pub right_panel_top_sdtp: Option<SkirmishShellChromeEntry>,
     pub right_panel_top_highlight_sdtp_frame1: Option<SkirmishShellChromeEntry>,
     pub right_panel_tile_sdbtnbkgd: Option<SkirmishShellChromeEntry>,
@@ -244,6 +260,8 @@ pub struct SkirmishShellChromeAtlas {
     pub white_pixel: Option<SkirmishShellChromeEntry>,
     pub start_marker: Option<SkirmishShellChromeEntry>,
     pub random_map_progress: Option<SkirmishShellChromeEntry>,
+    /// Rules-provided country flag names included when this atlas was built.
+    pub country_flag_files: Vec<String>,
     pub flags: Vec<(String, SkirmishShellChromeEntry)>,
 }
 
@@ -730,6 +748,14 @@ pub fn build_skirmish_shell_chrome_atlas(
             .flatten(),
     );
     push_room_icons(&mut art);
+    // Keep the panel tiles at their original texture coordinates. Fractional
+    // shell scales can sample a neighbouring texel when those tiles move.
+    let emblems = crate::render::main_menu_shell_chrome::campaign_art_names(false);
+    for (slot, file) in emblems[..2].iter().enumerate() {
+        if let Some(emblem) = campaign_emblems::load(assets, file, slot) {
+            art.push(emblem);
+        }
+    }
     let (texture, labels) = art.pack(gpu, batch, "Skirmish shell chrome")?;
     let get = |label: &str| labels.get(label);
     let first = |label: &str| labels.frame(label, 0);
@@ -746,6 +772,7 @@ pub fn build_skirmish_shell_chrome_atlas(
         setup_backgrounds: setup_background_pair(yr_original_style, first, get),
         client_skirmish_background: get("client-skirmish-background"),
         launcher_warning_frames: labels.run("sdwrnanm.shp"),
+        campaign_emblems: std::array::from_fn(|i| first(&emblems[i].to_ascii_lowercase())),
         right_panel_top_sdtp: first("sdtp.shp"),
         right_panel_top_highlight_sdtp_frame1: labels.frame("sdtp.shp", 1),
         right_panel_tile_sdbtnbkgd: first("sdbtnbkgd.shp"),
@@ -824,6 +851,7 @@ pub fn build_skirmish_shell_chrome_atlas(
         white_pixel: get("skirmish_white_pixel"),
         start_marker: first("startbut.shp"),
         random_map_progress: first("progbar2.shp"),
+        country_flag_files: extra_flags.to_vec(),
         flags: flag_names
             .into_iter()
             .filter_map(|name| Some((name.to_string(), get(&name.to_ascii_lowercase())?)))
@@ -1229,7 +1257,7 @@ mod tests {
     use super::{
         AssetManager, ChromePiece, PRIMITIVE_BEVEL_COLOR_A_RGB, PRIMITIVE_BEVEL_COLOR_B_RGB,
         TRACKBAR_FRAME_BORDER, draw_axis_line_inclusive_clipped, render_primitive_bevel_entry,
-        rgba_color, trackbar_frame_rgba,
+        rgba_color, same_country_flag_files, trackbar_frame_rgba,
     };
     use crate::assets::asset_manager::MediaArchiveMode;
     use crate::render::chrome_atlas::{load_palette as load_named_palette, shp_file_piece};
@@ -1275,6 +1303,18 @@ mod tests {
             "dbak6440.pcx" | "dlgsysa.pcx" | "dlgsysi.pcx" => ShellAssetRole::ResearchCandidate,
             _ => ShellAssetRole::Other,
         }
+    }
+
+    #[test]
+    fn skirmish_chrome_cache_identity_tracks_mod_country_flags() {
+        assert!(same_country_flag_files(
+            &["flag.pcx".to_owned(), "other.pcx".to_owned()],
+            &["OTHER.PCX".to_owned(), "FLAG.PCX".to_owned(), "flag.pcx".to_owned()],
+        ));
+        assert!(!same_country_flag_files(
+            &["flag.pcx".to_owned()],
+            &["custom.pcx".to_owned()],
+        ));
     }
 
     fn render_shp_entry(
@@ -1407,6 +1447,53 @@ mod tests {
             "retail neutral archive pair"
         );
         assets
+    }
+
+    #[test]
+    fn campaign_emblems_keep_the_installed_art_on_a_black_monitor() {
+        use crate::render::main_menu_shell_chrome::campaign_art_names;
+
+        let Some((_, mut assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
+            return;
+        };
+        assert!(assets.register_neutral_archives().unwrap());
+        let black = [0, 0, 0, 255];
+        for (slot, file) in campaign_art_names(false)[..2].iter().enumerate() {
+            let emblem = super::campaign_emblems::load(&assets, file, slot).unwrap();
+            assert_eq!((emblem.width, emblem.height), (144, 112));
+            for y in 0..112 {
+                for x in 0..144 {
+                    if !(6..138).contains(&x) || !(9..103).contains(&y) {
+                        assert_eq!(pixel(&emblem, x, y), black, "{file} at {x}, {y}");
+                    }
+                }
+            }
+            assert_ne!(pixel(&emblem, 72, 56), black);
+            if slot == 0 {
+                for (x, y) in [(54, 35), (90, 35), (61, 57), (83, 58)] {
+                    assert_eq!(pixel(&emblem, x, y), black, "gap around the eagle");
+                }
+                assert_ne!(pixel(&emblem, 16, 37), black, "left wing");
+            } else {
+                assert_ne!(pixel(&emblem, 72, 13), black, "top of the star");
+                assert_ne!(pixel(&emblem, 110, 93), black, "lower right of the star");
+            }
+        }
+    }
+
+    #[test]
+    fn campaign_emblems_preserve_source_colours_and_other_canvas_sizes() {
+        let colour = [239, 71, 113, 255];
+        for slot in 0..2 {
+            let button = super::solid_piece("art", 260, 136, colour);
+            let emblem = super::campaign_emblems::preview(button, slot);
+            assert_eq!(pixel(&emblem, 72, 56), colour);
+            assert_eq!(pixel(&emblem, 20, 90), [0, 0, 0, 255]);
+            let custom = super::solid_piece("other", 32, 32, colour);
+            let original = super::campaign_emblems::preview(custom, slot);
+            assert_eq!((original.width, original.height), (32, 32));
+            assert_eq!(pixel(&original, 0, 0), colour);
+        }
     }
 
     #[test]

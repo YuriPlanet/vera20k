@@ -14,6 +14,12 @@ use crate::util::config::GameConfig;
 use anyhow::Result;
 use serde_json::{Value, json};
 
+/// Room passwords replace ASCII spaces with `_` before sending `key` in
+/// `create`, `join`, and `watch`, matching original clients.
+pub fn normalize_room_password(password: &str) -> String {
+    password.replace(' ', "_")
+}
+
 /// `create`'s payload. Only an unranked room says so, as a lobby from before
 /// the choice refuses the field.
 pub fn create_payload(
@@ -21,11 +27,28 @@ pub fn create_payload(
     key: String,
     ranked: bool,
 ) -> Value {
+    let key = normalize_room_password(&key);
     let mut payload = json!({"channel":wire::Channel::from(channel),"key":key});
     if !ranked {
         payload["ranked"] = json!(false);
     }
     payload
+}
+
+/// `join`'s payload with unified space-to-underscore password normalization.
+pub fn join_payload(channel_name: &str, key: &str) -> Value {
+    json!({"channel":channel_name,"key":normalize_room_password(key)})
+}
+
+/// `watch`'s payload with unified space-to-underscore password normalization,
+/// omitting `key` when the password is empty.
+pub fn watch_payload(match_id: &str, key: &str) -> Value {
+    let key = normalize_room_password(key);
+    if key.is_empty() {
+        json!({"match_id":match_id})
+    } else {
+        json!({"match_id":match_id,"key":key})
+    }
 }
 
 /// API+0x30's request: ordinary private chat to the matchbot. This game
@@ -225,4 +248,38 @@ pub fn accepted_choices_match(accepted: &Value, human: &Value) -> bool {
                 .iter()
                 .any(|candidate| seatless(candidate) == expected)
         })
+}
+
+#[cfg(all(test, tests_app_services))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn room_password_normalization_matches_across_create_join_and_watch() {
+        assert_eq!(normalize_room_password(""), "");
+        assert_eq!(normalize_room_password("secret"), "secret");
+        assert_eq!(normalize_room_password("my secret pass"), "my_secret_pass");
+        assert_eq!(normalize_room_password("my_secret_pass"), "my_secret_pass");
+        assert_eq!(normalize_room_password("   "), "___");
+
+        let mut channel = crate::ui::wol_lobby::WolChannel::default();
+        channel.name = "Room".into();
+        let created = create_payload(channel, "my pass".into(), true);
+        assert_eq!(created["key"], "my_pass");
+
+        let joined = join_payload("Room", "my pass");
+        assert_eq!(joined["channel"], "Room");
+        assert_eq!(joined["key"], "my_pass");
+
+        let watched = watch_payload("match-1", "my pass");
+        assert_eq!(watched["match_id"], "match-1");
+        assert_eq!(watched["key"], "my_pass");
+
+        let watched_spaces = watch_payload("match-1", "  ");
+        assert_eq!(watched_spaces["key"], "__");
+
+        let watched_open = watch_payload("match-1", "");
+        assert_eq!(watched_open["match_id"], "match-1");
+        assert!(watched_open.get("key").is_none());
+    }
 }

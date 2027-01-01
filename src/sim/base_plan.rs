@@ -320,7 +320,7 @@ impl BasePlanState {
     /// VERA improvement: the unbuilt nodes of the types `wanted` admits whose
     /// sites failed `tries` times or more start counting again, so VERA AI's
     /// commander gives them another try (docs/en/vera-ai.md).
-    pub fn forgive_failed_sites(&mut self, tries: i32, wanted: impl Fn(i32) -> bool) {
+    pub fn forgive_failed_sites(&mut self, tries: i32, mut wanted: impl FnMut(i32) -> bool) {
         for node in &mut self.nodes {
             if !node.filled && node.retry_count >= tries && wanted(node.type_or_control) {
                 node.retry_count = 0;

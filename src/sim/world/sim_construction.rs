@@ -288,6 +288,7 @@ impl Simulation {
             fire_answers: Default::default(),
             commander_profiles: Default::default(),
             commander_driver: Default::default(),
+            computer_inputs: Default::default(),
             team_driver: None,
             ext_driver: Default::default(),
             expiry_listeners: Default::default(),
@@ -351,6 +352,7 @@ impl Simulation {
             bunker_wall_events: Default::default(),
             team_script_vm: Default::default(),
             auto_death_objects: Default::default(),
+            transport_reloaders: Default::default(),
             houses: crate::sim::houses::Houses::default(),
             map: WorldMap::new(),
             radiation: crate::sim::radiation::RadiationState::default(),
@@ -597,6 +599,11 @@ impl Simulation {
         self.substrate.logic.contains(id)
     }
 
+    /// The turn order and its index.
+    pub fn logic(&self) -> &super::LogicVector {
+        &self.substrate.logic
+    }
+
     /// Logic scheduling order, also consumed by the current radar pipeline.
     pub fn logic_order(&self) -> &[u64] {
         self.substrate.logic.as_slice()
@@ -629,6 +636,11 @@ impl Simulation {
     #[inline]
     pub fn resolve(&self, id: crate::sim::intern::InternedId) -> &str {
         self.interner.resolve(id)
+    }
+
+    /// Name for telemetry, logs and diagnostics; see [`Houses::display_name`].
+    pub fn house_display_name(&self, owner: crate::sim::intern::InternedId) -> &str {
+        crate::sim::houses::house_display_name(&self.houses, &self.interner, owner)
     }
 
     /// Client-crate fixture for a pending radar batch.

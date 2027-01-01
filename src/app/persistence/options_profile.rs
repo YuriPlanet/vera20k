@@ -9,12 +9,13 @@
 use std::io;
 use std::path::Path;
 
+use crate::app::cheat_panel::streamer::Mode as ViewerGiftsMode;
 use crate::app::frontend::startup_options::{RetailStartupOptions, ScreenSize};
 use crate::app::state::CapturePresentation;
 use crate::rules::ini_parser::{IniFile, IniSection};
 use crate::ui::chat_translation::ChatTranslation;
 use crate::ui::main_menu_dialogs::options::{
-    ColorVisionMode, DisplayTarget, HealthBarMode, LauncherCheckboxId,
+    ChatBoxTopLeft, ColorVisionMode, DisplayTarget, HealthBarMode, LauncherCheckboxId,
     LeftSupportPowerLayout, LeftSupportPowerScale, SidebarColumns, SidebarSize, Zoom,
 };
 #[cfg(target_os = "android")]
@@ -29,6 +30,9 @@ use crate::util::npatch_launch::NpatchSetting;
 
 use super::options::audio::AudioVolume;
 use super::profile_file;
+
+/// How far `TeammateCursorNameX=` and `Y=` may move the name, in pixels.
+const TEAMMATE_CURSOR_NAME_LIMIT: i32 = 200;
 
 /// How many builds one Shift-click queues when `[VERA] ShiftQueueCount=` is
 /// absent, and the inclusive bounds a configured value is clamped to.
@@ -49,6 +53,9 @@ const WONLINE_SECTION: &str = "WOnline";
 const NETWORK_SECTION: &str = "Network";
 /// VERA's own display preferences. gamemd never reads this section.
 const VERA_SECTION: &str = "VERA";
+const VERA_OPTION_COUNT: usize = 102
+    + 3 * cfg!(target_os = "android") as usize
+    + cfg!(any(target_os = "windows", target_os = "macos", target_os = "linux")) as usize;
 
 /// `[VERA] GraphicsAPI=`: the type lives with the Options window's list.
 pub use crate::ui::main_menu_dialogs::options::GraphicsApi;
@@ -183,6 +190,10 @@ pub struct RetailOptionsProfile {
     /// default, so each edition plays only its own, as the original games do
     /// (`ThemeRuntime::set_edition_songs_only`).
     mix_edition_playlists: bool,
+    /// `[VERA] DistanceSound=`: whether distance and the camera's height shape
+    /// the battle's sound ([`crate::audio::sfx::SpatialListener`]). On by
+    /// default; off, the battle has the original's sound.
+    distance_sound: bool,
     /// `[VERA] SkipIntro=`: start straight at the main menu, without the logo
     /// movie, the splash and the first-run intro that `Init_Game` plays before
     /// it. Off by default, so new profiles start like gamemd. A profile from
@@ -197,6 +208,12 @@ pub struct RetailOptionsProfile {
     /// camera, continuously (`app::input::camera::wheel_zoom`). Off by
     /// default; this is a local camera preference.
     mouse_wheel_zoom: bool,
+    /// `[VERA] WheelZoomStep=`: per-notch wheel zoom percentage (`1..=20`,
+    /// default `4`). Personal camera feel preference; live in-match.
+    wheel_zoom_step: u8,
+    /// `[VERA] WheelZoomSmoothness=`: wheel zoom spring smoothness (`0..=10`,
+    /// `0` = instant, default `6`). Personal camera feel preference; live in-match.
+    wheel_zoom_smoothness: u8,
     /// `[VERA] ScrollWheelQueue=`: let the mouse wheel increment or decrement
     /// a mobile unit's production queue when hovering its cameo
     /// (`app::input::dispatch::sidebar_cameo_wheel`). On by default; turning it
@@ -230,17 +247,14 @@ pub struct RetailOptionsProfile {
     /// Android it picks the launcher icon and is on by default, matching the
     /// manifest's enabled alias: the VERA emblem on a radar (`docs/en/android.md`).
     vera_icon: bool,
+    /// Desktop only. Share the activity with a running Discord client.
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    discord_presence: bool,
     /// `[VERA] GraphicsAPI=`: see [`GraphicsApi`]. `auto` by default.
     graphics_api: GraphicsApi,
-    /// `[VERA] HdRadar=`: when the sidebar draws at a whole multiple of its
-    /// pixels, the radar draws at that multiple too (`render::radar::hd`).
-    /// Off by default; presentation only.
+    /// `[VERA] HdRadar=` draws enlarged radar terrain on a finer grid
+    /// independent of the stock artwork filter. Off by default.
     hd_radar: bool,
-    /// `[VERA] SmoothSidebar=`: when the sidebar draws at a whole multiple of
-    /// its pixels, its cameos and frame pieces draw from lightly smoothed xBR
-    /// copies at that multiple (`render::sidebar_smoothing`). Off by default;
-    /// presentation only.
-    smooth_sidebar: bool,
     /// `[VERA] SmoothOnlineMenus=`: VERA's online client draws its enlarged
     /// art through the smooth shader (`BatchRenderer::draw_chrome`). Off by
     /// default; presentation only.
@@ -298,6 +312,19 @@ pub struct RetailOptionsProfile {
     /// action and only recentres the view. A local input preference: the
     /// beacon travels as the ordinary beacon record. Off by default.
     minimap_beacons: bool,
+    /// `[VERA] TeammateCursors=`: the Options page's Teammate Cursors box. On,
+    /// an online or LAN match shows where the players sharing the local
+    /// House (shared starts) point and what they select, and sends them the
+    /// local pointer and selection
+    /// (`app::match_runtime::teammate_cursors`,
+    /// `docs/en/teammate-cursors.md`). Client presentation only: no sim, state
+    /// hash or replay reads it. On by default.
+    teammate_cursors: bool,
+    /// `[VERA] TeammateCursorNameX=` and `TeammateCursorNameY=`: where a
+    /// teammate cursor's name box starts, in pixels right of and below the
+    /// pointed-at pixel at normal zoom, each within ±[`TEAMMATE_CURSOR_NAME_LIMIT`].
+    /// `VERA.INI` only.
+    teammate_cursor_name: [i32; 2],
     /// `[VERA] TerrainDeformation=`: the skirmish Game Options' Terrain Deformation
     /// box. Explosions dent open ground as in Tiberian Sun and a nuke leaves a
     /// crater (`docs/en/terrain-deformation.md`). Unlike the presentation boxes it
@@ -305,8 +332,15 @@ pub struct RetailOptionsProfile {
     /// ([`crate::rules::personal_rules::PersonalRules::set_terrain_deformation`]).
     /// Off by default.
     terrain_deformation: bool,
+    /// `[VERA] CheatRpc=`: start the local JSON-RPC endpoint automatically when
+    /// an offline cheat match begins.
+    cheat_rpc: bool,
     /// `[VERA] SkirmishCheats=` enables the command line in offline skirmish.
     skirmish_cheats: bool,
+    /// Automatically open Viewer Gifts at the start of an offline skirmish.
+    viewer_gifts: bool,
+    /// Last explicit mode choice. Independent of opening the window or going live.
+    viewer_gifts_mode: Option<ViewerGiftsMode>,
     /// `[VERA] SuperweaponLimit=`: the skirmish Game Options' Superweapon Limit.
     /// Each superweapon may be built that many times and each building
     /// charges its own shot (`docs/en/superweapon-limit.md`). Like Terrain
@@ -317,6 +351,19 @@ pub struct RetailOptionsProfile {
     superweapon_limit: u8,
     /// Optional Skirmish production queue size, including the active item.
     production_queue_limit: i32,
+    /// `[VERA] CrateMaximum=`, `CrateMinimum=` and `CrateRegen=`: the skirmish
+    /// Game Options' crate count and regeneration overrides. 0 keeps the
+    /// scenario's own `[CrateRules]` value
+    /// ([`crate::rules::personal_rules::PersonalRules::set_crate_maximum`] and
+    /// its siblings).
+    crate_maximum: i32,
+    crate_minimum: i32,
+    crate_regen_minutes: i32,
+    /// `[VERA] TiberiumValuePercent=` and `TiberiumGrowthPercent=`: scaling of
+    /// every `[Tiberiums]` variety's value and growth/spread timers. 100 keeps
+    /// the scenario's own rules; 0 growth stops both growth and spread.
+    tiberium_value_percent: u16,
+    tiberium_growth_percent: u16,
     /// `[VERA] SuperweaponLimits=`: the Game Options' Superweapons page, the
     /// most of each superweapon one house may hold and 0 to keep that
     /// superweapon out of the game. `Name=Value` pairs, read by
@@ -334,6 +381,9 @@ pub struct RetailOptionsProfile {
     /// Unit Rebalance box (`PersonalRules::set_unit_rebalance`). Off by
     /// default.
     unit_rebalance: bool,
+    /// `[VERA] DropshipLoadout=`: the skirmish Game Options' Dropships box
+    /// (`PersonalRules::set_dropship_loadout`). Off by default.
+    dropship_loadout: bool,
     /// [VERA] RetailPathfinding remembers the skirmish choice only.
     retail_pathfinding: bool,
     /// `[VERA] WasmBudget=`: the Wasm mod module's operations per frame in
@@ -377,9 +427,10 @@ pub struct RetailOptionsProfile {
     /// match is decided — the country's `VictoryArt=`/`DefeatArt=` picture
     /// drawn over the tactical view where the retail `GRFXTXT` banner sits,
     /// and its `VictoryMusic=`/`DefeatMusic=` theme started with it. Off by
-    /// default like every VERA box, so the retail banner shows and the battle
-    /// theme runs on until the player ticks it in Options. Presentation only: the simulation never reads
-    /// it, and the score page has its own switch below.
+    /// default like every VERA extra, so the retail banner shows and the battle
+    /// theme runs on until VERA.INI or a mod's Play Profile turns it on; no menu
+    /// shows it. Presentation only: the simulation never reads it, and the score
+    /// page has its own switch below.
     custom_end_game_banner: bool,
     /// `[VERA] CustomEndGameScore=`: the score page's own picture and theme —
     /// `VictoryArt=`/`DefeatArt=` as its background instead of the side's, and
@@ -432,10 +483,10 @@ pub struct RetailOptionsProfile {
     /// value. `Off` keeps the retail image. Client presentation only: the
     /// final frame pass reads it live, and the simulation never sees it.
     color_vision: crate::ui::main_menu_dialogs::options::ColorVisionMode,
-    /// `[VERA] HdArt=`: HD art (`render::hd_switch`), the HD art over the
-    /// wheel-zoomed world, off by default; the Options list and the HD art key
-    /// (Page Up) set it. Client presentation only: the frame reads it live,
-    /// and the simulation never sees it.
+    /// `[VERA] HdArtWithPack=`: HD art (`render::hd_switch`), the art of the
+    /// running mod's HD art pack over the world, on by default; the Options
+    /// list and the HD art key (Page Up) set it. Client presentation only: the
+    /// frame reads it live, and the simulation never sees it.
     hd_art_on: bool,
     // [VERA] Font, used only by client presentation.
     font: crate::ui::main_menu_dialogs::options::ClientFont,
@@ -478,6 +529,11 @@ pub struct RetailOptionsProfile {
     /// voice never names it. Client presentation only: no sim, audio, state
     /// hash or network protocol reads it. Off by default.
     detailed_eva_text: bool,
+    /// `[VERA] EvaNotificationCompensation=`: accessibility audio throttle
+    /// level (`0` = Off, `1` = Low, `2` = Medium, `3` = High). Client
+    /// presentation only: gates only EVA audio feedback while radar pings and
+    /// text notifications remain intact. Off by default.
+    eva_notification_compensation: u8,
     /// `[VERA] ConvenienceHelp=`: VERA's umbrella switch for the quick status
     /// rows drawn as extra world tags — building repair and ammo reload today,
     /// more convenience lines later. Client presentation only: no sim, audio,
@@ -490,12 +546,6 @@ pub struct RetailOptionsProfile {
     /// scenarios read it as `[General] BuildingProductionQueue=yes`; network
     /// rooms play without it. Off by default, so gamemd play is unchanged.
     building_production_queue: bool,
-    /// `[VERA] OriginalAI=`: computer houses play the original game's AI in
-    /// place of VERA AI (docs/en/vera-ai.md). A rule switch
-    /// (`rules::personal_rules`): offline scenarios read it as `[General]
-    /// VeraAI=no`; network rooms and a launcher's network matches play VERA
-    /// AI. Off by default, so computers play VERA AI.
-    original_ai: bool,
     /// `[VERA] CompactSuperTimers=`: the battlefield's super weapon timer
     /// list shows at most six lines, the player's own first, with an arrow
     /// that opens and scrolls the rest
@@ -553,15 +603,26 @@ pub struct RetailOptionsProfile {
     /// multi-silo slots in the experimental left support powers sidebar.
     /// Default off.
     left_support_power_numbers: bool,
+    /// `[VERA] ChatBox=`: a tabbed chat box at the bottom left during
+    /// matches, while `experimental_master` holds. Off by default. Client
+    /// presentation only.
+    chat_box: bool,
+    /// `[VERA] ChatBoxTopLeft=`: `system` (default), `classic` or `hidden`,
+    /// what the original top-left message area shows while the chat box is on.
+    chat_box_top_left: ChatBoxTopLeft,
     /// `[VERA] BuildPerimeter=`: draw the build area perimeter when placing a
     /// building. Client presentation only.
     build_perimeter: bool,
+    /// `[VERA] PlacementPreview=`: draw a translucent preview of the selected
+    /// building when placing buildings. Client presentation only; default off.
+    placement_preview: bool,
     /// `[VERA] UpgradeSymbols=`: symbols of a unit's upgrade crate levels
     /// under it and a pop-up when it gains one. Client presentation only.
     /// Default on.
     upgrade_symbols: bool,
-    /// Active Play Profile. Empty selects Basic.
+    /// Keep the previous selection for compatibility. Loading it does not enable profiles.
     active_profile: String,
+    play_profiles_enabled: bool,
 }
 
 /// The two process-start products obtained from one physical `VERA.INI`
@@ -622,9 +683,13 @@ impl Default for RetailOptionsProfile {
             sidebar_columns: crate::ui::main_menu_dialogs::options::SidebarColumns::Two,
             yr_original_style: false,
             mix_edition_playlists: false,
+            distance_sound: true,
             skip_intro: false,
             show_string_keys: false,
             mouse_wheel_zoom: false,
+            wheel_zoom_step: crate::ui::main_menu_dialogs::options::WHEEL_ZOOM_STEP_DEFAULT,
+            wheel_zoom_smoothness:
+                crate::ui::main_menu_dialogs::options::WHEEL_ZOOM_SMOOTHNESS_DEFAULT,
             scroll_wheel_queue: false,
             touch_controls: true,
             touch_camera_stick: true,
@@ -636,9 +701,10 @@ impl Default for RetailOptionsProfile {
             right_click_orders: false,
             lock_cursor: false,
             vera_icon: cfg!(target_os = "android"),
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            discord_presence: true,
             graphics_api: GraphicsApi::Auto,
             hd_radar: false,
-            smooth_sidebar: false,
             smooth_online_menus: false,
             wide_main_menu: false,
             campaign_wide_layout: false,
@@ -655,14 +721,25 @@ impl Default for RetailOptionsProfile {
             auto_repair: false,
             ra2_mode: false,
             minimap_beacons: false,
+            teammate_cursors: true,
+            teammate_cursor_name: [23, 17],
             shift_queue_count: DEFAULT_SHIFT_QUEUE_COUNT,
             terrain_deformation: false,
             fix_original_bugs: false,
             unit_rebalance: false,
+            dropship_loadout: false,
             retail_pathfinding: false,
+            cheat_rpc: false,
             skirmish_cheats: false,
+            viewer_gifts: false,
+            viewer_gifts_mode: None,
             superweapon_limit: 0,
             production_queue_limit: 0,
+            crate_maximum: 0,
+            crate_minimum: 0,
+            crate_regen_minutes: 0,
+            tiberium_value_percent: 100,
+            tiberium_growth_percent: 100,
         superweapon_limits: std::collections::BTreeMap::new(),
             wasm_budget: 0,
             automation_allowed: false,
@@ -681,7 +758,7 @@ impl Default for RetailOptionsProfile {
             npatch: crate::util::npatch_launch::NpatchSetting::Auto,
             phobos: crate::util::phobos_launch::PhobosSetting::Auto,
             color_vision: crate::ui::main_menu_dialogs::options::ColorVisionMode::Off,
-            hd_art_on: false,
+            hd_art_on: true,
             font: Default::default(),
             chat_translation: Default::default(),
             language: None,
@@ -691,9 +768,10 @@ impl Default for RetailOptionsProfile {
             display: crate::ui::main_menu_dialogs::options::DisplayTarget::Auto,
             audio_output: String::new(),
             detailed_eva_text: false,
+            eva_notification_compensation:
+                crate::ui::main_menu_dialogs::options::EVA_NOTIFICATION_COMPENSATION_DEFAULT,
             convenience_help: false,
             building_production_queue: false,
-            original_ai: false,
             compact_super_timers: false,
             grouped_super_timers: false,
             superweapon_building_timers: false,
@@ -705,9 +783,13 @@ impl Default for RetailOptionsProfile {
             left_support_power_layout: LeftSupportPowerLayout::default(),
             left_support_power_scale: LeftSupportPowerScale::default(),
             left_support_power_numbers: false,
+            chat_box: false,
+            chat_box_top_left: ChatBoxTopLeft::default(),
             build_perimeter: true,
+            placement_preview: false,
             upgrade_symbols: true,
             active_profile: String::new(),
+            play_profiles_enabled: false,
         }
     }
 }
@@ -725,7 +807,8 @@ pub struct FormattedProfileSections {
     pub network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
     /// Android also stores the gesture choice and the two targeting offsets.
-    pub vera: [(&'static str, String); 86 + 3 * cfg!(target_os = "android") as usize],
+    /// Desktop also stores whether to share activity on Discord.
+    pub vera: [(&'static str, String); VERA_OPTION_COUNT],
 }
 
 impl RetailOptionsLoad {
@@ -861,6 +944,13 @@ impl RetailOptionsProfile {
         self.mix_edition_playlists
     }
 
+    /// Whether distance and the camera's height shape the battle's sound
+    /// (`[VERA] DistanceSound=`); off, it is the original's. Captures, among
+    /// them replay videos, keep the original's, which retail comparisons check.
+    pub fn plays_distance_sound(&self, capture: Option<&CapturePresentation>) -> bool {
+        capture.is_none() && self.distance_sound
+    }
+
     /// `OptionsClass::Set_Score_Volume` at `0x005FA4A0` stores an upper-only
     /// clamped f32. Reuse the INI reader's normalization so live setters retain
     /// negative and unordered inputs instead of copying the output clamp.
@@ -973,12 +1063,23 @@ impl RetailOptionsProfile {
             self.yr_original_style = vera.read_bool("YROriginalStyle", self.yr_original_style);
             self.mix_edition_playlists =
                 vera.read_bool("MixEditionPlaylists", self.mix_edition_playlists);
+            self.distance_sound = vera.read_bool("DistanceSound", self.distance_sound);
             // `SkipStartupLogo=` named this switch while it skipped only the
             // logo; the writer drops it.
             let legacy_skip = vera.read_bool("SkipStartupLogo", self.skip_intro);
             self.skip_intro = vera.read_bool("SkipIntro", legacy_skip);
             self.show_string_keys = vera.read_bool("ShowStringKeys", self.show_string_keys);
             self.mouse_wheel_zoom = vera.read_bool("MouseWheelZoom", self.mouse_wheel_zoom);
+            self.wheel_zoom_step = crate::ui::main_menu_dialogs::options::clamp_wheel_zoom_step(
+                vera.read_int("WheelZoomStep", i32::from(self.wheel_zoom_step)),
+            );
+            self.wheel_zoom_smoothness =
+                crate::ui::main_menu_dialogs::options::clamp_wheel_zoom_smoothness(
+                    vera.read_int(
+                        "WheelZoomSmoothness",
+                        i32::from(self.wheel_zoom_smoothness),
+                    ),
+                );
             self.scroll_wheel_queue = vera.read_bool("ScrollWheelQueue", self.scroll_wheel_queue);
             self.touch_controls = vera.read_bool("TouchControls", self.touch_controls);
             self.touch_camera_stick = vera.read_bool("TouchCameraStick", self.touch_camera_stick);
@@ -999,11 +1100,14 @@ impl RetailOptionsProfile {
             }
             self.lock_cursor = vera.read_bool(LOCK_CURSOR_KEY, self.lock_cursor);
             self.vera_icon = vera.read_bool("VeraIcon", self.vera_icon);
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            {
+                self.discord_presence = vera.read_bool("DiscordPresence", self.discord_presence);
+            }
             if let Some(value) = vera.read_name("GraphicsAPI", 32) {
                 self.graphics_api = GraphicsApi::from_ini_value(value);
             }
             self.hd_radar = vera.read_bool("HdRadar", self.hd_radar);
-            self.smooth_sidebar = vera.read_bool("SmoothSidebar", self.smooth_sidebar);
             self.smooth_online_menus =
                 vera.read_bool("SmoothOnlineMenus", self.smooth_online_menus);
             self.wide_main_menu = vera.read_bool("WideMainMenu", self.wide_main_menu);
@@ -1036,6 +1140,13 @@ impl RetailOptionsProfile {
             self.terrain_deformation =
                 vera.read_bool("TerrainDeformation", self.terrain_deformation);
             self.skirmish_cheats = vera.read_bool("SkirmishCheats", self.skirmish_cheats);
+            self.viewer_gifts = vera.read_bool("ViewerGifts", self.viewer_gifts);
+            if let Some(name) = vera.read_name("ViewerGiftsMode", 32) {
+                self.viewer_gifts_mode = ViewerGiftsMode::ALL
+                    .into_iter()
+                    .find(|mode| mode.settings_name().eq_ignore_ascii_case(name));
+            }
+            self.cheat_rpc = vera.read_bool("CheatRpc", self.cheat_rpc);
             self.superweapon_limit = crate::rules::personal_rules::admitted_superweapon_limit(
                 vera.read_int("SuperweaponLimit", i32::from(self.superweapon_limit)),
             );
@@ -1044,8 +1155,24 @@ impl RetailOptionsProfile {
             );
             self.fix_original_bugs = vera.read_bool("FixOriginalBugs", self.fix_original_bugs);
             self.unit_rebalance = vera.read_bool("UnitRebalance", self.unit_rebalance);
+            self.dropship_loadout = vera.read_bool("DropshipLoadout", self.dropship_loadout);
             self.set_production_queue_limit(
                 vera.read_int("ProductionQueueLimit", self.production_queue_limit),
+            );
+            self.crate_maximum = crate::rules::personal_rules::admitted_crate_count(
+                vera.read_int("CrateMaximum", self.crate_maximum),
+            );
+            self.crate_minimum = crate::rules::personal_rules::admitted_crate_count(
+                vera.read_int("CrateMinimum", self.crate_minimum),
+            );
+            self.crate_regen_minutes = crate::rules::personal_rules::admitted_crate_regen_minutes(
+                vera.read_int("CrateRegen", self.crate_regen_minutes),
+            );
+            self.tiberium_value_percent = crate::rules::personal_rules::admitted_tiberium_percent(
+                vera.read_int("TiberiumValuePercent", i32::from(self.tiberium_value_percent)),
+            );
+            self.tiberium_growth_percent = crate::rules::personal_rules::admitted_tiberium_percent(
+                vera.read_int("TiberiumGrowthPercent", i32::from(self.tiberium_growth_percent)),
             );
             self.retail_pathfinding = vera.read_bool("RetailPathfinding", self.retail_pathfinding);
             self.wasm_budget =
@@ -1058,6 +1185,16 @@ impl RetailOptionsProfile {
             self.auto_repair = vera.read_bool("AutoRepair", self.auto_repair);
             self.ra2_mode = vera.read_bool("RA2Mode", self.ra2_mode);
             self.minimap_beacons = vera.read_bool("MinimapBeacons", self.minimap_beacons);
+            self.teammate_cursors = vera.read_bool("TeammateCursors", self.teammate_cursors);
+            for (value, key) in self
+                .teammate_cursor_name
+                .iter_mut()
+                .zip(["TeammateCursorNameX", "TeammateCursorNameY"])
+            {
+                *value = vera
+                    .read_int(key, *value)
+                    .clamp(-TEAMMATE_CURSOR_NAME_LIMIT, TEAMMATE_CURSOR_NAME_LIMIT);
+            }
             self.autosave_minutes = vera
                 .read_int("AutosaveMinutes", i32::from(self.autosave_minutes))
                 .clamp(0, 60) as u8;
@@ -1073,10 +1210,16 @@ impl RetailOptionsProfile {
             self.custom_end_game_movie =
                 vera.read_bool("CustomEndGameMovie", self.custom_end_game_movie);
             self.detailed_eva_text = vera.read_bool("DetailedEvaText", self.detailed_eva_text);
+            self.eva_notification_compensation =
+                crate::ui::main_menu_dialogs::options::clamp_eva_notification_compensation(
+                    vera.read_int(
+                        "EvaNotificationCompensation",
+                        i32::from(self.eva_notification_compensation),
+                    ),
+                );
             self.convenience_help = vera.read_bool("ConvenienceHelp", self.convenience_help);
             self.building_production_queue =
                 vera.read_bool("BuildingProductionQueue", self.building_production_queue);
-            self.original_ai = vera.read_bool("OriginalAI", self.original_ai);
             self.compact_super_timers =
                 vera.read_bool("CompactSuperTimers", self.compact_super_timers);
             self.grouped_super_timers =
@@ -1102,9 +1245,14 @@ impl RetailOptionsProfile {
             ));
             self.left_support_power_numbers =
                 vera.read_bool("LeftSupportPowerNumbers", self.left_support_power_numbers);
+            self.chat_box = vera.read_bool("ChatBox", self.chat_box);
+            if let Some(choice) = vera.read_name("ChatBoxTopLeft", 24) {
+                self.chat_box_top_left = ChatBoxTopLeft::from_ini_value(choice);
+            }
             // The retired Always value and unknown values read as off.
             self.build_perimeter =
                 vera.read_int("BuildPerimeter", i32::from(self.build_perimeter)) == 1;
+            self.placement_preview = vera.read_bool("PlacementPreview", self.placement_preview);
             self.upgrade_symbols = vera.read_bool("UpgradeSymbols", self.upgrade_symbols);
             let active_profile = vera.read_string("ActiveProfile", &self.active_profile, 64);
             self.set_active_profile_id(&active_profile);
@@ -1147,7 +1295,7 @@ impl RetailOptionsProfile {
                     vera.read_int("ColorVisionMode", self.color_vision.ini_value()),
                 );
             // Absent keeps the current value.
-            self.hd_art_on = vera.read_bool("HdArt", self.hd_art_on);
+            self.hd_art_on = vera.read_bool(HD_ART_KEY, self.hd_art_on);
             if let Some(font) = vera.read_name("Font", 24) {
                 self.font = crate::ui::main_menu_dialogs::options::ClientFont::from_ini_value(font);
             }
@@ -1278,6 +1426,10 @@ impl RetailOptionsProfile {
                     "MixEditionPlaylists",
                     format_bool(self.mix_edition_playlists).to_string(),
                 ),
+                (
+                    "DistanceSound",
+                    format_bool(self.distance_sound).to_string(),
+                ),
                 ("SkipIntro", format_bool(self.skip_intro).to_string()),
                 ("ShiftQueue", format_bool(self.shift_queue).to_string()),
                 ("ShiftQueueCount", self.shift_queue_count.to_string()),
@@ -1311,6 +1463,11 @@ impl RetailOptionsProfile {
                     "MouseWheelZoom",
                     format_bool(self.mouse_wheel_zoom).to_string(),
                 ),
+                ("WheelZoomStep", self.wheel_zoom_step.to_string()),
+                (
+                    "WheelZoomSmoothness",
+                    self.wheel_zoom_smoothness.to_string(),
+                ),
                 (
                     "ScrollWheelQueue",
                     format_bool(self.scroll_wheel_queue).to_string(),
@@ -1339,6 +1496,11 @@ impl RetailOptionsProfile {
                 ("AudioOutput", self.audio_output.clone()),
                 (LOCK_CURSOR_KEY, format_bool(self.lock_cursor).to_string()),
                 ("VeraIcon", format_bool(self.vera_icon).to_string()),
+                #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+                (
+                    "DiscordPresence",
+                    format_bool(self.discord_presence).to_string(),
+                ),
                 ("GraphicsAPI", self.graphics_api.ini_value().to_owned()),
                 ("HealthBars", self.health_bars.ini_value().to_string()),
                 ("Ares", self.ares.ini_value().to_string()),
@@ -1346,10 +1508,6 @@ impl RetailOptionsProfile {
                 ("NPatch", self.npatch.ini_value().to_string()),
                 ("Phobos", self.phobos.ini_value().to_string()),
                 ("HdRadar", format_bool(self.hd_radar).to_string()),
-                (
-                    "SmoothSidebar",
-                    format_bool(self.smooth_sidebar).to_string(),
-                ),
                 (
                     "SmoothOnlineMenus",
                     format_bool(self.smooth_online_menus).to_string(),
@@ -1394,6 +1552,10 @@ impl RetailOptionsProfile {
                     format_bool(self.detailed_eva_text).to_string(),
                 ),
                 (
+                    "EvaNotificationCompensation",
+                    self.eva_notification_compensation.to_string(),
+                ),
+                (
                     "ConvenienceHelp",
                     format_bool(self.convenience_help).to_string(),
                 ),
@@ -1401,7 +1563,6 @@ impl RetailOptionsProfile {
                     "BuildingProductionQueue",
                     format_bool(self.building_production_queue).to_string(),
                 ),
-                ("OriginalAI", format_bool(self.original_ai).to_string()),
                 (
                     "CompactSuperTimers",
                     format_bool(self.compact_super_timers).to_string(),
@@ -1446,9 +1607,18 @@ impl RetailOptionsProfile {
                     "LeftSupportPowerNumbers",
                     format_bool(self.left_support_power_numbers).to_string(),
                 ),
+                ("ChatBox", format_bool(self.chat_box).to_string()),
+                (
+                    "ChatBoxTopLeft",
+                    self.chat_box_top_left.ini_value().to_owned(),
+                ),
                 (
                     "BuildPerimeter",
                     i32::from(self.build_perimeter).to_string(),
+                ),
+                (
+                    "PlacementPreview",
+                    format_bool(self.placement_preview).to_string(),
                 ),
                 (
                     "UpgradeSymbols",
@@ -1462,6 +1632,17 @@ impl RetailOptionsProfile {
                 (
                     "ProductionQueueLimit",
                     self.production_queue_limit.to_string(),
+                ),
+                ("CrateMaximum", self.crate_maximum.to_string()),
+                ("CrateMinimum", self.crate_minimum.to_string()),
+                ("CrateRegen", self.crate_regen_minutes.to_string()),
+                (
+                    "TiberiumValuePercent",
+                    self.tiberium_value_percent.to_string(),
+                ),
+                (
+                    "TiberiumGrowthPercent",
+                    self.tiberium_growth_percent.to_string(),
                 ),
                 (
                     "SuperweaponLimits",
@@ -1478,6 +1659,10 @@ impl RetailOptionsProfile {
                     format_bool(self.unit_rebalance).to_string(),
                 ),
                 (
+                    "DropshipLoadout",
+                    format_bool(self.dropship_loadout).to_string(),
+                ),
+                (
                     "RetailPathfinding",
                     format_bool(self.retail_pathfinding).to_string(),
                 ),
@@ -1491,6 +1676,8 @@ impl RetailOptionsProfile {
                     "SkirmishCheats",
                     format_bool(self.skirmish_cheats).to_string(),
                 ),
+                ("ViewerGifts", format_bool(self.viewer_gifts).to_string()),
+                ("CheatRpc", format_bool(self.cheat_rpc).to_string()),
                 ("AutoRepair", format_bool(self.auto_repair).to_string()),
                 ("RA2Mode", format_bool(self.ra2_mode).to_string()),
                 (
@@ -1502,11 +1689,23 @@ impl RetailOptionsProfile {
                     format_bool(self.minimap_beacons).to_string(),
                 ),
                 (
+                    "TeammateCursors",
+                    format_bool(self.teammate_cursors).to_string(),
+                ),
+                (
+                    "TeammateCursorNameX",
+                    self.teammate_cursor_name[0].to_string(),
+                ),
+                (
+                    "TeammateCursorNameY",
+                    self.teammate_cursor_name[1].to_string(),
+                ),
+                (
                     "ShowStringKeys",
                     format_bool(self.show_string_keys).to_string(),
                 ),
                 ("ColorVisionMode", self.color_vision.ini_value().to_string()),
-                ("HdArt", format_bool(self.hd_art_on).to_string()),
+                (HD_ART_KEY, format_bool(self.hd_art_on).to_string()),
                 ("Font", self.font.ini_value().to_owned()),
                 ("ActiveProfile", self.active_profile.clone()),
             ],
@@ -1516,7 +1715,8 @@ impl RetailOptionsProfile {
     /// Transform one raw profile snapshot without performing filesystem I/O.
     pub fn transform_settings(&self, input: &[u8]) -> Vec<u8> {
         let formatted = self.formatted_sections();
-        let output = apply_formatted_section(input, OPTIONS_SECTION, &formatted.options);
+        let output = crate::util::config::settle_mod_order(input);
+        let output = apply_formatted_section(&output, OPTIONS_SECTION, &formatted.options);
         let output = apply_formatted_section(&output, VIDEO_SECTION, &formatted.video);
         let output = apply_formatted_section(&output, AUDIO_SECTION, &formatted.audio);
         // DestNet is the native byte string returned by NewEdit/ReadString.
@@ -1541,15 +1741,17 @@ impl RetailOptionsProfile {
         let output =
             crate::util::ini_writer::set_ini_byte_values(&output, NETWORK_SECTION, &network);
         let output = apply_formatted_section(&output, VERA_SECTION, &formatted.vera);
-        // Keys earlier builds wrote: a windowed launch now always opens
-        // centred, at gamemd's startup size, and only shell captures select
-        // the offline WOL test service.
+        // Remove settings retired by earlier builds and the former sidebar
+        // switch. Enlarged bars now smooth automatically during play.
         crate::util::ini_writer::remove_ini_keys(
             &output,
             VERA_SECTION,
             &[
+                "HdArt",
                 "MenuLevel",
                 "RA2Look",
+                "SmoothLighting",
+                "SmoothSidebar",
                 "SoundDefaultsApplied",
                 "SkipStartupLogo",
                 "WindowX",
@@ -1767,6 +1969,12 @@ impl RetailOptionsProfile {
     pub fn mouse_wheel_zoom(&self) -> bool {
         self.mouse_wheel_zoom
     }
+    pub fn wheel_zoom_step(&self) -> u8 {
+        self.wheel_zoom_step
+    }
+    pub fn wheel_zoom_smoothness(&self) -> u8 {
+        self.wheel_zoom_smoothness
+    }
     pub fn scroll_wheel_queue(&self) -> bool {
         self.scroll_wheel_queue
     }
@@ -1777,6 +1985,12 @@ impl RetailOptionsProfile {
     #[cfg(target_os = "android")]
     pub fn touch_camera_stick(&self) -> bool {
         self.touch_camera_stick
+    }
+    /// One-finger battlefield pan when the camera stick is off (no separate option;
+    /// keeps the Android Options pages from overflowing).
+    #[cfg(target_os = "android")]
+    pub fn touch_one_finger_pan(&self) -> bool {
+        !self.touch_camera_stick
     }
     pub fn pinch_zoom(&self) -> bool {
         self.pinch_zoom
@@ -1802,6 +2016,10 @@ impl RetailOptionsProfile {
     }
     pub fn vera_icon(&self) -> bool {
         self.vera_icon
+    }
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub fn discord_presence(&self) -> bool {
+        self.discord_presence
     }
     pub fn graphics_api(&self) -> GraphicsApi {
         self.graphics_api
@@ -1858,6 +2076,14 @@ impl RetailOptionsProfile {
         self.minimap_beacons
     }
 
+    pub fn teammate_cursors(&self) -> bool {
+        self.teammate_cursors
+    }
+
+    pub fn teammate_cursor_name(&self) -> [i32; 2] {
+        self.teammate_cursor_name
+    }
+
     /// The player's own rules for startup and an offline skirmish probe.
     pub fn personal_rules(&self) -> crate::rules::personal_rules::PersonalRules {
         let mut rules = crate::rules::personal_rules::PersonalRules::default();
@@ -1868,10 +2094,15 @@ impl RetailOptionsProfile {
         }
         rules.set_fix_original_bugs(self.fix_original_bugs());
         rules.set_unit_rebalance(self.unit_rebalance());
+        rules.set_dropship_loadout(self.dropship_loadout());
         rules.set_production_queue_limit(self.production_queue_limit());
+        rules.set_crate_maximum(self.crate_maximum());
+        rules.set_crate_minimum(self.crate_minimum());
+        rules.set_crate_regen_minutes(self.crate_regen_minutes());
+        rules.set_tiberium_value_percent(self.tiberium_value_percent());
+        rules.set_tiberium_growth_percent(self.tiberium_growth_percent());
         rules.set_retail_pathfinding(self.retail_pathfinding());
         rules.set_building_production_queue(self.building_production_queue());
-        rules.set_original_ai(self.original_ai());
         rules.set_per_factory_queues(self.effective_per_factory_queues());
         rules.set_wasm_budget(self.wasm_budget());
         rules.set_automation_allowed(self.automation_allowed());
@@ -1883,6 +2114,42 @@ impl RetailOptionsProfile {
     }
     pub fn skirmish_cheats(&self) -> bool {
         self.launch_cheats.unwrap_or(self.skirmish_cheats)
+    }
+    pub fn viewer_gifts_option(&self) -> Option<bool> {
+        crate::app::cheat_panel::streamer::SUPPORTED.then_some(self.viewer_gifts)
+    }
+    pub fn viewer_gifts(&self) -> bool {
+        self.viewer_gifts_option() == Some(true)
+    }
+    pub fn set_viewer_gifts(&mut self, enabled: bool) {
+        self.viewer_gifts = enabled;
+    }
+
+    pub fn viewer_gifts_mode(&self) -> Option<ViewerGiftsMode> {
+        self.viewer_gifts_mode
+    }
+
+    /// Write just the dashboard choice, even when opening it for one match.
+    pub fn remember_viewer_gifts_mode(
+        &mut self,
+        dir: &Path,
+        mode: ViewerGiftsMode,
+    ) -> io::Result<()> {
+        if self.viewer_gifts_mode != Some(mode) {
+            profile_file::update(dir, |bytes| {
+                set_ini_values(
+                    bytes,
+                    VERA_SECTION,
+                    &[("ViewerGiftsMode", mode.settings_name())],
+                )
+            })?;
+            self.viewer_gifts_mode = Some(mode);
+        }
+        Ok(())
+    }
+
+    pub fn cheat_rpc_default(&self) -> bool {
+        self.skirmish_cheats() && self.cheat_rpc
     }
     pub fn superweapon_limit(&self) -> u8 {
         self.superweapon_limit
@@ -1912,11 +2179,70 @@ impl RetailOptionsProfile {
             crate::util::play_profiles::admitted_production_queue_limit(total);
     }
 
+    pub fn crate_maximum(&self) -> i32 {
+        self.crate_maximum
+    }
+    pub fn crate_minimum(&self) -> i32 {
+        self.crate_minimum
+    }
+    pub fn crate_regen_minutes(&self) -> i32 {
+        self.crate_regen_minutes
+    }
+    pub fn tiberium_value_percent(&self) -> u16 {
+        self.tiberium_value_percent
+    }
+    pub fn tiberium_growth_percent(&self) -> u16 {
+        self.tiberium_growth_percent
+    }
+
+    pub fn set_crate_maximum(&mut self, value: i32) {
+        self.crate_maximum = crate::rules::personal_rules::admitted_crate_count(value);
+    }
+    pub fn set_crate_minimum(&mut self, value: i32) {
+        self.crate_minimum = crate::rules::personal_rules::admitted_crate_count(value);
+    }
+    pub fn set_crate_regen_minutes(&mut self, minutes: i32) {
+        self.crate_regen_minutes =
+            crate::rules::personal_rules::admitted_crate_regen_minutes(minutes);
+    }
+    pub fn set_tiberium_value_percent(&mut self, percent: u16) {
+        self.tiberium_value_percent =
+            crate::rules::personal_rules::admitted_tiberium_percent(i32::from(percent));
+    }
+    pub fn set_tiberium_growth_percent(&mut self, percent: u16) {
+        self.tiberium_growth_percent =
+            crate::rules::personal_rules::admitted_tiberium_percent(i32::from(percent));
+    }
+    /// Set all five crate and Tiberium overrides together, as one Game Options
+    /// commit. 0 for a crate value keeps the scenario's own rules; 100 for a
+    /// percentage keeps the scenario's own rules.
+    pub fn set_crate_and_tiberium_settings(
+        &mut self,
+        crate_maximum: i32,
+        crate_minimum: i32,
+        crate_regen_minutes: i32,
+        tiberium_value_percent: u16,
+        tiberium_growth_percent: u16,
+    ) {
+        self.set_crate_maximum(crate_maximum);
+        self.set_crate_minimum(crate_minimum);
+        self.set_crate_regen_minutes(crate_regen_minutes);
+        self.set_tiberium_value_percent(tiberium_value_percent);
+        self.set_tiberium_growth_percent(tiberium_growth_percent);
+    }
+
     pub fn unit_rebalance(&self) -> bool {
         self.unit_rebalance
     }
     pub fn set_unit_rebalance(&mut self, on: bool) {
         self.unit_rebalance = on;
+    }
+
+    pub fn dropship_loadout(&self) -> bool {
+        self.dropship_loadout
+    }
+    pub fn set_dropship_loadout(&mut self, on: bool) {
+        self.dropship_loadout = on;
     }
 
     pub fn retail_pathfinding(&self) -> bool {
@@ -2024,14 +2350,19 @@ impl RetailOptionsProfile {
     pub fn detailed_eva_text(&self) -> bool {
         self.detailed_eva_text
     }
+    pub fn eva_notification_compensation(&self) -> u8 {
+        self.eva_notification_compensation
+    }
+    /// Whether detailed EVA text is active: either explicitly enabled or
+    /// auto-enabled while EVA Notification Compensation throttles audio.
+    pub fn effective_detailed_eva_text(&self) -> bool {
+        self.detailed_eva_text || self.eva_notification_compensation > 0
+    }
     pub fn convenience_help(&self) -> bool {
         self.convenience_help
     }
     pub fn building_production_queue(&self) -> bool {
         self.building_production_queue
-    }
-    pub fn original_ai(&self) -> bool {
-        self.original_ai
     }
     pub fn compact_super_timers(&self) -> bool {
         self.compact_super_timers
@@ -2076,6 +2407,16 @@ impl RetailOptionsProfile {
         self.left_support_power_numbers
     }
 
+    /// Whether the experimental chat box draws: its box under the
+    /// experimental master switch.
+    pub fn effective_chat_box(&self) -> bool {
+        self.experimental_master && self.chat_box
+    }
+
+    pub fn chat_box_top_left(&self) -> ChatBoxTopLeft {
+        self.chat_box_top_left
+    }
+
     pub fn build_perimeter(&self) -> bool {
         self.build_perimeter
     }
@@ -2086,6 +2427,16 @@ impl RetailOptionsProfile {
         self.experimental_master && self.build_perimeter
     }
 
+    pub fn placement_preview(&self) -> bool {
+        self.placement_preview
+    }
+
+    /// Whether the experimental building placement preview draws while its
+    /// master switch and its own tick are both on.
+    pub fn effective_placement_preview(&self) -> bool {
+        self.experimental_master && self.placement_preview
+    }
+
     /// `[VERA] UpgradeSymbols=`: upgrade crate symbols under units.
     pub fn upgrade_symbols(&self) -> bool {
         self.upgrade_symbols
@@ -2094,6 +2445,15 @@ impl RetailOptionsProfile {
     /// Update `[VERA] UpgradeSymbols=`.
     pub fn set_upgrade_symbols(&mut self, on: bool) {
         self.upgrade_symbols = on;
+    }
+
+    /// Session-only opt-in for explicit profile captures. Never read from player settings.
+    pub fn enable_play_profiles(&mut self) {
+        self.play_profiles_enabled = true;
+    }
+
+    pub fn play_profiles_enabled(&self) -> bool {
+        self.play_profiles_enabled
     }
 
     /// Currently active Play Profile id (`"default"` when unset).
@@ -2118,13 +2478,7 @@ impl RetailOptionsProfile {
     }
 
     /// Update the extra skirmish rule toggles exposed in Skirmish Game Options.
-    pub fn set_skirmish_rule_switches(
-        &mut self,
-        original_ai: bool,
-        building_production_queue: bool,
-        auto_repair: bool,
-    ) {
-        self.original_ai = original_ai;
+    pub fn set_skirmish_rule_switches(&mut self, building_production_queue: bool, auto_repair: bool) {
         self.building_production_queue = building_production_queue;
         self.auto_repair = auto_repair;
     }
@@ -2155,12 +2509,6 @@ impl RetailOptionsProfile {
     /// profile's choice (`CaptureRun::choices`).
     pub fn draws_hd_radar(&self, capture: Option<&CapturePresentation>) -> bool {
         capture.map_or(self.hd_radar, |capture| capture.hd_radar)
-    }
-
-    /// Whether VERA's smooth sidebar draws (`[VERA] SmoothSidebar=`); a
-    /// capture takes its profile's choice.
-    pub fn draws_smooth_sidebar(&self, capture: Option<&CapturePresentation>) -> bool {
-        capture.map_or(self.smooth_sidebar, |capture| capture.smooth_sidebar)
     }
 
     /// The Sidebar size the match frame uses; a capture takes its own,
@@ -2201,6 +2549,7 @@ macro_rules! stored_box {
             C::OriginalShape => $($borrow)+ $profile.original_shape,
             C::YrOriginalStyle => $($borrow)+ $profile.yr_original_style,
             C::MixEditionPlaylists => $($borrow)+ $profile.mix_edition_playlists,
+            C::DistanceSound => $($borrow)+ $profile.distance_sound,
             C::ShiftQueue => $($borrow)+ $profile.shift_queue,
             C::AutoRepair => $($borrow)+ $profile.auto_repair,
             #[cfg(target_os = "android")]
@@ -2217,10 +2566,12 @@ macro_rules! stored_box {
             C::ClassicTouch => $($borrow)+ $profile.classic_touch,
             C::RightClickOrders => $($borrow)+ $profile.right_click_orders,
             C::MinimapBeacons => $($borrow)+ $profile.minimap_beacons,
+            C::TeammateCursors => $($borrow)+ $profile.teammate_cursors,
             C::LockCursor => $($borrow)+ $profile.lock_cursor,
             C::VeraIcon => $($borrow)+ $profile.vera_icon,
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            C::DiscordPresence => $($borrow)+ $profile.discord_presence,
             C::HdRadar => $($borrow)+ $profile.hd_radar,
-            C::SmoothSidebar => $($borrow)+ $profile.smooth_sidebar,
             C::SmoothOnlineMenus => $($borrow)+ $profile.smooth_online_menus,
             C::WideMainMenu => $($borrow)+ $profile.wide_main_menu,
             C::VSync => $($borrow)+ $profile.vsync,
@@ -2236,7 +2587,6 @@ macro_rules! stored_box {
             C::DetailedEvaText => $($borrow)+ $profile.detailed_eva_text,
             C::ConvenienceHelp => $($borrow)+ $profile.convenience_help,
             C::BuildingProductionQueue => $($borrow)+ $profile.building_production_queue,
-            C::OriginalAi => $($borrow)+ $profile.original_ai,
             C::AutomationAllowed => $($borrow)+ $profile.automation_allowed,
             C::CompactSuperTimers => $($borrow)+ $profile.compact_super_timers,
             C::GroupedSuperTimers => $($borrow)+ $profile.grouped_super_timers,
@@ -2248,6 +2598,8 @@ macro_rules! stored_box {
             C::LeftSupportPowerBar => $($borrow)+ $profile.left_support_power_bar,
             C::LeftSupportPowerNumbers => $($borrow)+ $profile.left_support_power_numbers,
             C::BuildPerimeter => $($borrow)+ $profile.build_perimeter,
+            C::ChatBox => $($borrow)+ $profile.chat_box,
+            C::PlacementPreview => $($borrow)+ $profile.placement_preview,
             C::AllowCheats => $($borrow)+ $profile.skirmish_cheats,
         })
     }};
@@ -2342,6 +2694,28 @@ impl RetailOptionsProfile {
         self.house_color_strength = strength;
     }
 
+    /// The Options page's Wheel Zoom Step slider (`1..=20%`).
+    pub fn choose_wheel_zoom_step(&mut self, step: u8) {
+        self.wheel_zoom_step =
+            crate::ui::main_menu_dialogs::options::clamp_wheel_zoom_step(i32::from(step));
+    }
+
+    /// The Options page's Wheel Zoom Smoothness slider (`0..=10`).
+    pub fn choose_wheel_zoom_smoothness(&mut self, smoothness: u8) {
+        self.wheel_zoom_smoothness =
+            crate::ui::main_menu_dialogs::options::clamp_wheel_zoom_smoothness(i32::from(
+                smoothness,
+            ));
+    }
+
+    /// The Options page's EVA Notification Compensation slider (`0..=3`).
+    pub fn choose_eva_notification_compensation(&mut self, level: u8) {
+        self.eva_notification_compensation =
+            crate::ui::main_menu_dialogs::options::clamp_eva_notification_compensation(i32::from(
+                level,
+            ));
+    }
+
     /// The Experimental page's Left Support Powers layout mode.
     pub fn choose_left_support_power_layout(&mut self, layout: LeftSupportPowerLayout) {
         self.left_support_power_layout = layout;
@@ -2350,6 +2724,11 @@ impl RetailOptionsProfile {
     /// The Experimental page's Left Support Powers cameo scale.
     pub fn choose_left_support_power_scale(&mut self, scale: LeftSupportPowerScale) {
         self.left_support_power_scale = scale;
+    }
+
+    /// The Experimental page's top-left message area choice for the chat box.
+    pub fn choose_chat_box_top_left(&mut self, choice: ChatBoxTopLeft) {
+        self.chat_box_top_left = choice;
     }
 
     /// The Options page's Language list, once the language is in use.
@@ -2645,6 +3024,11 @@ fn upper_only_volume(value: f64) -> f32 {
 /// as `no` whether or not the player chose, so only its `yes` still counts.
 const LOCK_CURSOR_KEY: &str = "LockCursorInMatch";
 
+/// The HD art switch's key, `[VERA] HdArtWithPack=`. It replaced `HdArt=`,
+/// which started off and which every options save wrote as `no` whether or not
+/// the player chose, so nothing reads that one any more.
+const HD_ART_KEY: &str = "HdArtWithPack";
+
 /// The Lock Cursor box as the program that started the game sets it, over
 /// what the profile held, and saved from then on like the player's own choice
 /// (a launcher holding the pointer for its players): the page's
@@ -2770,6 +3154,65 @@ mod tests {
             let restored = load_snapshot(&startup, &written).retained_profile;
             assert_eq!(initial.font(), restored.font());
         }
+    }
+
+    #[test]
+    fn crate_and_tiberium_settings_round_trip_in_vera_ini() {
+        let startup = RetailStartupOptions::default();
+        let defaults = load_snapshot(&startup, b"").retained_profile;
+        assert_eq!(
+            (
+                defaults.crate_maximum(),
+                defaults.crate_minimum(),
+                defaults.crate_regen_minutes(),
+                defaults.tiberium_value_percent(),
+                defaults.tiberium_growth_percent(),
+            ),
+            (0, 0, 0, 100, 100)
+        );
+
+        let mut chosen = RetailOptionsProfile::default();
+        chosen.set_crate_and_tiberium_settings(64, 4, 5, 200, 0);
+        let written = chosen.transform_settings(b"");
+        let text = String::from_utf8_lossy(&written);
+        for expected in [
+            "CrateMaximum=64",
+            "CrateMinimum=4",
+            "CrateRegen=5",
+            "TiberiumValuePercent=200",
+            "TiberiumGrowthPercent=0",
+        ] {
+            assert!(text.contains(expected), "missing {expected} in {text}");
+        }
+        let restored = load_snapshot(&startup, &written).retained_profile;
+        assert_eq!(
+            (
+                restored.crate_maximum(),
+                restored.crate_minimum(),
+                restored.crate_regen_minutes(),
+                restored.tiberium_value_percent(),
+                restored.tiberium_growth_percent(),
+            ),
+            (64, 4, 5, 200, 0)
+        );
+
+        // Hand-edited VERA.INI values are clamped to the admitted ranges.
+        let clamped = load_snapshot(
+            &startup,
+            b"[VERA]\nCrateMaximum=999\nCrateMinimum=-4\nCrateRegen=99\n\
+              TiberiumValuePercent=999\nTiberiumGrowthPercent=-2\n",
+        )
+        .retained_profile;
+        assert_eq!(
+            (
+                clamped.crate_maximum(),
+                clamped.crate_minimum(),
+                clamped.crate_regen_minutes(),
+                clamped.tiberium_value_percent(),
+                clamped.tiberium_growth_percent(),
+            ),
+            (255, 0, 15, 300, 0)
+        );
     }
 
     #[test]
@@ -2981,6 +3424,11 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         assert_eq!(load.retained_profile.sidebar, SidebarSize::Large);
         assert!(!load.retained_profile.yr_original_style);
         assert!(!load.retained_profile.mix_edition_playlists);
+        // Distance shapes the sound until the player turns it off, and never
+        // in a capture.
+        let capture = CapturePresentation::default();
+        assert!(load.retained_profile.plays_distance_sound(None));
+        assert!(!load.retained_profile.plays_distance_sound(Some(&capture)));
         assert!(!load.retained_profile.skip_intro);
         assert!(load.retained_profile.shift_queue);
         assert!(load.retained_profile.solo_skirmish);
@@ -3008,6 +3456,7 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
             skip_intro: true,
             show_string_keys: true,
             mix_edition_playlists: true,
+            distance_sound: false,
             shift_queue: true,
             shift_queue_count: 7,
             solo_skirmish: true,
@@ -3018,7 +3467,7 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
                 .unwrap();
         assert!(
             output.contains(
-                "[VERA]\r\nFullScreen=yes\r\nZoom=150\r\nOriginalShape=yes\r\nSidebar=200\r\nSidebarColumns=4\r\nYROriginalStyle=yes\r\nMixEditionPlaylists=yes\r\nSkipIntro=yes\r\nShiftQueue=yes\r\nShiftQueueCount=7\r\nSoloSkirmish=yes\r\n"
+                "[VERA]\r\nFullScreen=yes\r\nZoom=150\r\nOriginalShape=yes\r\nSidebar=200\r\nSidebarColumns=4\r\nYROriginalStyle=yes\r\nMixEditionPlaylists=yes\r\nDistanceSound=no\r\nSkipIntro=yes\r\nShiftQueue=yes\r\nShiftQueueCount=7\r\nSoloSkirmish=yes\r\n"
             ),
             "{output}"
         );
@@ -3033,6 +3482,7 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         );
         assert!(reread.retained_profile.yr_original_style);
         assert!(reread.retained_profile.mix_edition_playlists);
+        assert!(!reread.retained_profile.plays_distance_sound(None));
         assert!(reread.retained_profile.skip_intro);
         assert!(reread.retained_profile.show_string_keys);
         assert!(reread.retained_profile.shift_queue);
@@ -3051,6 +3501,41 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         );
     }
 
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn viewer_gifts_local_setting_keeps_cheat_rpc_off() {
+        let startup = RetailStartupOptions::default();
+        let mut profile = load_snapshot(
+            &startup,
+            b"[VERA]\nCheatRpc=yes\nDiscordPresence=no\nTeammateCursors=no\n",
+        )
+        .retained_profile;
+        assert!(!profile.viewer_gifts());
+        profile.set_viewer_gifts(true);
+        let saved = profile.transform_settings(b"");
+        let loaded = load_snapshot(&startup, &saved).retained_profile;
+        assert!(loaded.viewer_gifts());
+        assert!(!loaded.discord_presence() && !loaded.teammate_cursors());
+        assert!(!loaded.skirmish_cheats() && !loaded.cheat_rpc_default());
+    }
+
+    #[test]
+    fn cheat_rpc_requires_opt_in_and_preserves_other_profile_settings() {
+        let startup = RetailStartupOptions::default();
+        for input in ["", "SkirmishCheats=yes", "CheatRpc=yes"] {
+            let settings = format!("[VERA]\n{input}\n");
+            assert!(!load_snapshot(&startup, settings.as_bytes()).retained_profile.cheat_rpc_default());
+        }
+        let settings = b"[VERA]\nSkirmishCheats=yes\nCheatRpc=yes\nPlacementPreview=yes\nDistanceSound=no\n";
+        let profile = load_snapshot(&startup, settings).retained_profile;
+        assert!(profile.cheat_rpc_default());
+        let saved = profile.transform_settings(b"");
+        let loaded = load_snapshot(&startup, &saved).retained_profile;
+        assert!(loaded.cheat_rpc_default());
+        assert!(loaded.placement_preview());
+        assert!(!loaded.plays_distance_sound(None));
+    }
+
     #[test]
     fn credits_digit_grouping_defaults_off_and_round_trips() {
         let startup = RetailStartupOptions::default();
@@ -3061,25 +3546,45 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         assert!(load_snapshot(&startup, &saved).retained_profile.group_credits_digits());
     }
 
-    /// A windowed launch opens centred, so the window keys earlier builds
-    /// wrote are dropped at the next save.
+    /// The save that turns the experimental features off is the one that
+    /// must keep a mix from when they decided whether it was played.
+    #[test]
+    fn a_save_keeps_a_mix_of_the_old_experimental_option() {
+        let old = b"[Paths]\nMod=Solo\n[VERA]\nExperimentalMaster=yes\nMultiModMode=yes\n\
+                    [MultiMod]\n0=A\n1=B\n";
+        let mut profile = load_snapshot(&RetailStartupOptions::default(), old).retained_profile;
+        profile.tick_box(LauncherCheckboxId::ExperimentalMaster, false);
+        let ini = IniFile::from_bytes(&profile.transform_settings(old)).unwrap();
+        let value = |section: &str, key: &str| {
+            let section = ini.section(section).unwrap();
+            section.get_for_test(key).map(str::to_owned)
+        };
+        assert_eq!(value("Paths", "Mod").as_deref(), Some("A"));
+        assert_eq!(value("MultiMod", "1").as_deref(), Some("B"));
+        assert_eq!(value("VERA", "ExperimentalMaster").as_deref(), Some("no"));
+        assert_eq!(value("VERA", "MultiModMode"), None);
+    }
+
+    /// Window centring and sidebar filtering are automatic. Drop both
+    /// sets of obsolete keys on the next save.
     #[test]
     fn saved_window_keys_retire() {
         let startup = RetailStartupOptions::default();
         let output = RetailOptionsProfile::default().transform_settings(
             b"[VERA]\nWindowX=5\nWindowY=6\nWindowWidth=1280\nWindowHeight=720\n\
-              WindowMaximized=yes\n",
+              WindowMaximized=yes\nSmoothSidebar=no\n",
         );
         let ini = IniFile::from_bytes(&output).unwrap();
         let vera = ini.section(VERA_SECTION).unwrap();
         assert!(!vera.keys().any(|key| key.starts_with("Window")));
+        assert!(
+            !vera
+                .keys()
+                .any(|key| key.eq_ignore_ascii_case("SmoothSidebar"))
+        );
         let unset = load_snapshot(&startup, &output).retained_profile;
-        // The lock starts off, its icon is the red star, the radar is native
-        // and the sidebar and online menus sharp, and map previews are VERA's
-        // own, and the main menu 4:3 and wide Skirmish's map large; all
-        // eight round-trip.
         assert!(!unset.lock_cursor && !unset.vera_icon);
-        assert!(!unset.hd_radar && !unset.smooth_sidebar && unset.hd_map_previews);
+        assert!(!unset.hd_radar && unset.hd_map_previews);
         assert!(!unset.smooth_online_menus && !unset.wide_main_menu);
         assert!(!unset.skirmish_panel_map);
         assert_eq!(unset.graphics_api, GraphicsApi::Auto);
@@ -3088,7 +3593,6 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
             vera_icon: true,
             graphics_api: GraphicsApi::DirectX12,
             hd_radar: true,
-            smooth_sidebar: true,
             smooth_online_menus: true,
             wide_main_menu: true,
             skirmish_panel_map: true,
@@ -3098,7 +3602,7 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         .transform_settings(b"");
         let changed = load_snapshot(&startup, &changed).retained_profile;
         assert!(changed.lock_cursor && changed.vera_icon);
-        assert!(changed.hd_radar && changed.smooth_sidebar && !changed.hd_map_previews);
+        assert!(changed.hd_radar && !changed.hd_map_previews);
         assert!(changed.smooth_online_menus && changed.wide_main_menu);
         assert!(changed.skirmish_panel_map);
         assert_eq!(changed.graphics_api, GraphicsApi::DirectX12);
@@ -3140,6 +3644,28 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         let saved = profile.transform_settings(b"");
         let reloaded = load_snapshot(&startup, &saved).retained_profile;
         assert_eq!(reloaded.graphics_api.backend(), Some(wgpu::Backend::Gl));
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn discord_presence_defaults_on_and_persists_the_players_choice() {
+        let startup = RetailStartupOptions::default();
+        let id = LauncherCheckboxId::DiscordPresence;
+        let mut bytes = b"[VERA]\nVeraIcon=yes\nUnknown=keep\n".to_vec();
+        let mut profile = load_snapshot(&startup, &bytes).retained_profile;
+        assert!(profile.discord_presence() && profile.box_ticked(id));
+        for on in [false, true] {
+            profile.tick_box(id, on);
+            assert_eq!(profile.discord_presence(), on);
+            bytes = profile.transform_settings(&bytes);
+            let saved = String::from_utf8_lossy(&bytes);
+            assert!(saved.contains(if on { "DiscordPresence=yes" } else { "DiscordPresence=no" }));
+            assert!(saved.contains("Unknown=keep"));
+            profile = load_snapshot(&startup, &bytes).retained_profile;
+            assert_eq!(profile.box_ticked(id), on);
+            assert_eq!(profile.discord_presence(), on);
+            assert!(profile.vera_icon());
+        }
     }
 
     #[test]
@@ -3370,6 +3896,59 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
     }
 
     #[test]
+    fn wheel_zoom_tuning_preferences_default_clamp_and_round_trip() {
+        use crate::ui::main_menu_dialogs::options::{
+            WHEEL_ZOOM_SMOOTHNESS_DEFAULT, WHEEL_ZOOM_SMOOTHNESS_MAX, WHEEL_ZOOM_SMOOTHNESS_MIN,
+            WHEEL_ZOOM_STEP_DEFAULT, WHEEL_ZOOM_STEP_MAX, WHEEL_ZOOM_STEP_MIN,
+        };
+        let startup = RetailStartupOptions::default();
+        let default_profile = load_snapshot(&startup, b"").retained_profile;
+        assert_eq!(default_profile.wheel_zoom_step(), WHEEL_ZOOM_STEP_DEFAULT);
+        assert_eq!(
+            default_profile.wheel_zoom_smoothness(),
+            WHEEL_ZOOM_SMOOTHNESS_DEFAULT
+        );
+
+        let clamped_low = load_snapshot(
+            &startup,
+            b"[VERA]\nWheelZoomStep=-5\nWheelZoomSmoothness=-3\n",
+        )
+        .retained_profile;
+        assert_eq!(clamped_low.wheel_zoom_step(), WHEEL_ZOOM_STEP_MIN);
+        assert_eq!(
+            clamped_low.wheel_zoom_smoothness(),
+            WHEEL_ZOOM_SMOOTHNESS_MIN
+        );
+
+        let clamped_high = load_snapshot(
+            &startup,
+            b"[VERA]\nWheelZoomStep=99\nWheelZoomSmoothness=42\n",
+        )
+        .retained_profile;
+        assert_eq!(clamped_high.wheel_zoom_step(), WHEEL_ZOOM_STEP_MAX);
+        assert_eq!(
+            clamped_high.wheel_zoom_smoothness(),
+            WHEEL_ZOOM_SMOOTHNESS_MAX
+        );
+
+        let input = b"[VERA]\nWheelZoomStep=7\nWheelZoomSmoothness=0\nUnowned=keep\n";
+        let mut profile = load_snapshot(&startup, input).retained_profile;
+        assert_eq!(profile.wheel_zoom_step(), 7);
+        assert_eq!(profile.wheel_zoom_smoothness(), 0);
+        let written = profile.transform_settings(input);
+        let reloaded = load_snapshot(&startup, &written).retained_profile;
+        assert_eq!(reloaded.wheel_zoom_step(), 7);
+        assert_eq!(reloaded.wheel_zoom_smoothness(), 0);
+        assert!(String::from_utf8_lossy(&written).contains("Unowned=keep"));
+        profile.choose_wheel_zoom_step(12);
+        profile.choose_wheel_zoom_smoothness(9);
+        let written = profile.transform_settings(&written);
+        let reloaded = load_snapshot(&startup, &written).retained_profile;
+        assert_eq!(reloaded.wheel_zoom_step(), 12);
+        assert_eq!(reloaded.wheel_zoom_smoothness(), 9);
+    }
+
+    #[test]
     fn scroll_wheel_queue_preference_defaults_off_and_round_trips() {
         let startup = RetailStartupOptions::default();
         assert!(
@@ -3418,6 +3997,31 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
                 .right_click_orders
         );
         assert!(String::from_utf8_lossy(&written).contains("Unowned=keep"));
+    }
+
+    #[test]
+    fn teammate_cursor_name_position_loads_clamped_and_round_trips() {
+        let startup = RetailStartupOptions::default();
+        let load = |ini: &[u8]| load_snapshot(&startup, ini).retained_profile;
+        assert_eq!(load(b"").teammate_cursor_name(), [23, 17]);
+        let moved = load(b"[VERA]\nTeammateCursorNameX=-40\nTeammateCursorNameY=9999\n");
+        assert_eq!(moved.teammate_cursor_name(), [-40, 200]);
+        let written = moved.transform_settings(b"");
+        assert_eq!(load(&written).teammate_cursor_name(), [-40, 200]);
+    }
+
+    #[test]
+    fn teammate_cursors_preference_defaults_on_and_round_trips() {
+        let startup = RetailStartupOptions::default();
+        let mut profile = load_snapshot(&startup, b"").retained_profile;
+        assert!(profile.teammate_cursors());
+        profile.teammate_cursors = false;
+        let written = profile.transform_settings(b"");
+        assert!(
+            !load_snapshot(&startup, &written)
+                .retained_profile
+                .teammate_cursors()
+        );
     }
 
     #[test]
@@ -3531,25 +4135,29 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         }
     }
 
-    /// HD art starts off (the original picture) and `HdArt=` survives the
-    /// profile writer.
+    /// HD art starts on, so that a pack shows as soon as its mod runs, and a
+    /// player's Off survives the profile writer. Every save wrote `HdArt=no`,
+    /// chosen or not, so that key no longer counts and leaves the file.
     #[test]
-    fn hd_art_reads_and_round_trips() {
+    fn hd_art_starts_on_and_only_a_players_off_is_kept() {
         let startup = RetailStartupOptions::default();
-        assert!(!load_snapshot(&startup, b"").retained_profile.hd_art_on);
-        let input = b"[VERA]\nHdArt=yes\nUnowned=keep\n";
-        let profile = load_snapshot(&startup, input).retained_profile;
-        assert!(profile.hd_art_on);
-        let written = String::from_utf8(profile.transform_settings(input)).unwrap();
+        let load = |ini: &[u8]| load_snapshot(&startup, ini).retained_profile;
+        let saved = |profile: &RetailOptionsProfile, over: &[u8]| {
+            String::from_utf8(profile.transform_settings(over)).unwrap()
+        };
+        assert!(load(b"").hd_art_on());
+        let old = b"[VERA]\nHdArt=no\nUnowned=keep\n";
+        let mut profile = load(old);
+        assert!(profile.hd_art_on());
+        let written = saved(&profile, old);
         assert!(written.contains("Unowned=keep"), "{written}");
-        assert!(written.contains("HdArt=yes"), "{written}");
-        assert!(
-            load_snapshot(&startup, written.as_bytes())
-                .retained_profile
-                .hd_art_on
-        );
-        let off = b"[VERA]\nHdArt=no\n";
-        assert!(!load_snapshot(&startup, off).retained_profile.hd_art_on);
+        assert!(written.contains("HdArtWithPack=yes"), "{written}");
+        assert!(!written.contains("HdArt="), "{written}");
+
+        profile.show_hd_art(false);
+        let written = saved(&profile, written.as_bytes());
+        assert!(written.contains("HdArtWithPack=no"), "{written}");
+        assert!(!load(written.as_bytes()).hd_art_on());
     }
 
     /// The three `CustomEndGame*=` switches start off and are independent:
@@ -3620,7 +4228,7 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         );
         for style in [false, true] {
             let input = format!(
-                "[VERA]\nYROriginalStyle={}\nRenderInterpolation={}\nRA2Look=yes\nWolTestService=yes\nUnowned=keep\n",
+                "[VERA]\nYROriginalStyle={}\nRenderInterpolation={}\nRA2Look=yes\nSmoothLighting=no\nWolTestService=yes\nUnowned=keep\n",
                 format_bool(style),
                 format_bool(!style),
             );
@@ -3629,6 +4237,7 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
             let written = profile.transform_settings(input.as_bytes());
             let text = String::from_utf8_lossy(&written);
             assert!(!text.contains("RA2Look="));
+            assert!(!text.contains("SmoothLighting="));
             assert_eq!(profile.render_interpolation, !style);
             assert!(!text.contains("WolTestService="), "{text}");
             assert!(text.contains("Unowned=keep"));
@@ -3780,6 +4389,42 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         assert!(String::from_utf8_lossy(&written).contains("Unowned=keep"));
     }
 
+    #[test]
+    fn eva_notification_compensation_defaults_off_clamps_and_round_trips() {
+        let startup = RetailStartupOptions::default();
+        let read = |bytes: &[u8]| load_snapshot(&startup, bytes).retained_profile;
+
+        let default_profile = read(b"");
+        assert_eq!(default_profile.eva_notification_compensation(), 0);
+        assert!(!default_profile.effective_detailed_eva_text());
+
+        let input = b"[VERA]\nEvaNotificationCompensation=2\nUnowned=keep\n";
+        let mut profile = read(input);
+        assert_eq!(profile.eva_notification_compensation(), 2);
+        assert!(!profile.detailed_eva_text());
+        assert!(profile.effective_detailed_eva_text());
+
+        let written = profile.transform_settings(input);
+        let reloaded = read(&written);
+        assert_eq!(reloaded.eva_notification_compensation(), 2);
+        assert!(String::from_utf8_lossy(&written).contains("Unowned=keep"));
+
+        assert_eq!(
+            read(b"[VERA]\nEvaNotificationCompensation=-5\n").eva_notification_compensation(),
+            0
+        );
+        assert_eq!(
+            read(b"[VERA]\nEvaNotificationCompensation=99\n").eva_notification_compensation(),
+            3
+        );
+
+        profile.choose_eva_notification_compensation(99);
+        assert_eq!(profile.eva_notification_compensation(), 3);
+        profile.choose_eva_notification_compensation(0);
+        assert_eq!(profile.eva_notification_compensation(), 0);
+        assert!(!profile.effective_detailed_eva_text());
+    }
+
     /// The build queue is a player option, off by default, with no ruleset
     /// presence: it round-trips through VERA.INI like the other VERA boxes.
     #[test]
@@ -3845,12 +4490,14 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         assert!(!defaults.terrain_deformation && !defaults.skirmish_cheats);
         assert!(!defaults.fix_original_bugs);
         assert!(!defaults.unit_rebalance);
+        assert!(!defaults.dropship_loadout);
         assert!(!defaults.retail_pathfinding);
         let mut profile = read(
-            b"[VERA]\nTerrainDeformation=yes\nFixOriginalBugs=yes\nUnitRebalance=yes\nRetailPathfinding=yes\n",
+            b"[VERA]\nTerrainDeformation=yes\nFixOriginalBugs=yes\nUnitRebalance=yes\nDropshipLoadout=yes\nRetailPathfinding=yes\n",
         );
         assert!(profile.personal_rules().retail_pathfinding());
         assert!(profile.personal_rules().unit_rebalance());
+        assert!(profile.personal_rules().dropship_loadout());
         assert!(profile.terrain_deformation && profile.fix_original_bugs && profile.unit_rebalance);
         assert!(!profile.skirmish_cheats);
         profile.skirmish_cheats = true;
@@ -3859,16 +4506,19 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         assert!(enabled.terrain_deformation && enabled.skirmish_cheats);
         assert!(enabled.fix_original_bugs);
         assert!(enabled.unit_rebalance);
+        assert!(enabled.dropship_loadout);
         assert!(enabled.retail_pathfinding);
         profile.terrain_deformation = false;
         profile.fix_original_bugs = false;
         profile.unit_rebalance = false;
+        profile.dropship_loadout = false;
         profile.retail_pathfinding = false;
         profile.skirmish_cheats = false;
         let disabled = read(&profile.transform_settings(&written));
         assert!(!disabled.terrain_deformation && !disabled.skirmish_cheats);
         assert!(!disabled.fix_original_bugs);
         assert!(!disabled.unit_rebalance);
+        assert!(!disabled.dropship_loadout);
         assert!(!disabled.retail_pathfinding);
     }
 
@@ -3988,6 +4638,37 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
             reloaded.left_support_power_scale(),
             LeftSupportPowerScale::Full100
         );
+    }
+
+    #[test]
+    fn chat_box_needs_master_switch_and_round_trips_both_keys() {
+        let startup = RetailStartupOptions::default();
+        let read = |bytes: &[u8]| load_snapshot(&startup, bytes).retained_profile;
+        let defaults = read(b"");
+        assert!(!defaults.chat_box, "default off");
+        assert!(!defaults.effective_chat_box());
+        assert_eq!(defaults.chat_box_top_left(), ChatBoxTopLeft::SystemOnly);
+        assert_eq!(
+            read(b"[VERA]\nChatBoxTopLeft=bogus\n").chat_box_top_left(),
+            ChatBoxTopLeft::SystemOnly,
+            "unknown values read as system only"
+        );
+        let mut profile =
+            read(b"[VERA]\nExperimentalMaster=no\nChatBox=yes\nChatBoxTopLeft=hidden\n");
+        assert!(profile.chat_box, "the box keeps its tick");
+        assert!(!profile.effective_chat_box(), "the master switch is off");
+        assert_eq!(profile.chat_box_top_left(), ChatBoxTopLeft::Hidden);
+        profile.tick_box(LauncherCheckboxId::ExperimentalMaster, true);
+        assert!(profile.effective_chat_box());
+        let reloaded = read(&profile.transform_settings(b""));
+        assert!(reloaded.effective_chat_box());
+        assert_eq!(reloaded.chat_box_top_left(), ChatBoxTopLeft::Hidden);
+        let mut classic = reloaded;
+        classic.choose_chat_box_top_left(ChatBoxTopLeft::Classic);
+        classic.tick_box(LauncherCheckboxId::ChatBox, false);
+        let reloaded = read(&classic.transform_settings(b""));
+        assert!(!reloaded.effective_chat_box());
+        assert_eq!(reloaded.chat_box_top_left(), ChatBoxTopLeft::Classic);
     }
 
     #[test]
@@ -4117,5 +4798,32 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         }
         let bad_ini = read(b"[VERA]\nCopilot=../escape.wasm\n");
         assert!(bad_ini.copilot().is_empty());
+    }
+
+    #[test]
+    fn placement_preview_defaults_off_and_requires_experimental_master() {
+        let mut profile = RetailOptionsProfile::default();
+        assert!(!profile.placement_preview());
+        assert!(!profile.effective_placement_preview());
+        profile.tick_box(LauncherCheckboxId::PlacementPreview, true);
+        assert!(profile.placement_preview());
+        assert!(!profile.effective_placement_preview());
+        profile.tick_box(LauncherCheckboxId::ExperimentalMaster, true);
+        assert!(profile.effective_placement_preview());
+        profile.tick_box(LauncherCheckboxId::PlacementPreview, false);
+        assert!(!profile.effective_placement_preview());
+    }
+
+    #[test]
+    fn placement_preview_tick_round_trips() {
+        let startup = RetailStartupOptions::default();
+        let read = |bytes: &[u8]| load_snapshot(&startup, bytes).retained_profile;
+        assert!(!read(b"").placement_preview());
+        for on in [false, true] {
+            let mut profile = read(b"");
+            profile.tick_box(LauncherCheckboxId::PlacementPreview, on);
+            let reloaded = read(&profile.transform_settings(b""));
+            assert_eq!(reloaded.placement_preview(), on);
+        }
     }
 }

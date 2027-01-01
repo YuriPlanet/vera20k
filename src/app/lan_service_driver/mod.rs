@@ -13,14 +13,23 @@ use crate::app::lan_service::{
     active_game_name, chat_line, closed_visit, decode_campaign_control, direct, endpoint_id,
     service_transport,
 };
-use crate::app::match_runtime::session::SessionMode;
+use crate::app::loading::part::LoadPart;
+use crate::app::match_runtime::frame_pacer;
+use crate::app::match_runtime::session::{NetworkReturnContext, SessionMode};
 use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::net::global::GlobalMessage;
-use crate::net::lan_messages::{
-    LanMessage, LanMessageKind, LanNamedMessage, LanPayload, LanSessionProof,
-};
+use crate::net::lan_messages::ingame::{TeammateCursorMessage, TeammateSelectionMessage};
+use crate::net::lan_messages::{LanMessage, LanMessageKind, LanPayload};
 use crate::net::reliable::LAN_PRODUCT_ID;
+use crate::ui::pause_menu::InGameMenuState;
+
+/// A teammate cursor is held back while this many side-channel messages
+/// still wait: chat, beacons and kick votes share the queue and come first.
+const MAX_QUEUED_BEFORE_CURSOR: usize = 32;
+/// The most messages one look at the pointer and selection may add, over all
+/// recipients. With the above it leaves a fifth of the send queue free.
+const MAX_CURSOR_SENDS: usize = 96;
 
 pub(crate) mod cooperative;
 mod lobby;
@@ -42,73 +51,60 @@ pub(super) fn local_name(
     )
 }
 
-/// Say why in the dialog's chat and fail the GO handoff.
+/// Say why in the dialog's chat and fail the GO handoff with that exact message.
 pub(super) fn reject_setup_compatibility(state: &mut AppState, message: &str) {
-    let session_mode = state.match_state.session_mode();
-    let mut targets = state.frontend.chat_targets();
-    crate::app::shell_lan::append_chat(
-        &state.renderer,
-        &mut targets,
+    let should_append = state
+        .match_state
+        .lan_service
+        .as_mut()
+        .is_none_or(|service| service.remember_mod_mismatch_notice(message));
+    if should_append {
+        let session_mode = state.match_state.session_mode();
+        let mut targets = state.frontend.chat_targets();
+        crate::app::shell_lan::append_chat(
+            &state.renderer,
+            &mut targets,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &state.match_state.session,
+            session_mode,
+            crate::ui::lan_shell::LanChatLine {
+                text: message.encode_utf16().collect(),
+                color: u32::MAX,
+            },
+        );
+    }
+    let external = crate::app::shell_network_setup::fail_go_handoff_with_message(
+        &mut state.frontend.multiplayer_setup,
+        &mut state.frontend.network_setup_protocol,
         &mut state.dialogs,
-        &state.shell_layout,
-        &state.match_state.session,
-        session_mode,
-        crate::ui::lan_shell::LanChatLine {
-            text: message.encode_utf16().collect(),
-            color: u32::MAX,
-        },
+        &state.strings,
+        message.to_owned(),
     );
-    crate::app::online_driver::setup::fail_go_handoff(state);
+    if external {
+        App::fail_external_launch(state, message);
+    }
 }
 
-/// Recheck after a received map/seed closure is installed, before status1,
-/// Ready or GO. The selected host mode is already admitted by HostSetup.
+/// Recheck the agreement with the host; a refusal says why and fails GO.
 pub(super) fn verify_setup_agreement(state: &mut AppState) -> anyhow::Result<()> {
-    let (expected, build_version) = {
-        let service = state
-            .match_state
-            .lan_service
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("LAN host agreement is not admitted"))?;
-        let expected = service
-            .setup_agreement()
-            .cloned()
-            .ok_or_else(|| anyhow::anyhow!("LAN host agreement is not admitted"))?;
-        (expected, service.build_version().to_owned())
-    };
-    let actual = match crate::app::shell_network_setup::agreement::local(
-        &build_version,
+    use crate::app::shell_network_setup::{LanRecheckError, recheck_lan};
+    match recheck_lan(
+        state.match_state.lan_service.as_ref(),
         state.config.game_config(),
         &state.match_state.session,
         &mut state.process_assets,
+        &state.frontend.mods,
     ) {
-        Ok(actual) => actual,
-        Err(error) => {
-            reject_setup_compatibility(state, &crate::i18n::tr("VERA:LanRulesUnavailable"));
-            return Err(error);
+        Ok(()) => Ok(()),
+        Err(LanRecheckError::NotAdmitted) => {
+            Err(anyhow::anyhow!("LAN host agreement is not admitted"))
         }
-    };
-    if expected != actual {
-        // VERA: say what this game changes. The build is the same: the join
-        // refuses another, and so does `options::admit_host_room`.
-        let message = crate::app::shell_network_setup::agreement::rules_differ_text(
-            &state.frontend.mods,
-            &state.process_assets,
-        );
-        reject_setup_compatibility(state, &message);
-        anyhow::bail!("LAN selected-mode agreement mismatch");
+        Err(LanRecheckError::Refused { message, error }) => {
+            reject_setup_compatibility(state, &message);
+            Err(error)
+        }
     }
-    Ok(())
-}
-
-pub(super) fn local_control_proof(state: &mut AppState) -> anyhow::Result<LanSessionProof> {
-    verify_setup_agreement(state)?;
-    state
-        .match_state
-        .lan_service
-        .as_ref()
-        .ok_or_else(closed_visit)?
-        .agreed_proof()
 }
 
 /// Android: close the lobby's sockets and open new ones on the network the
@@ -253,6 +249,10 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
         // Loading progress and in-match side channels share the same native
         // service/command owners as LAN, over authenticated relay datagrams.
         loop {
+            let loading = crate::app::loading::pump::network_loading_active(
+                state.frontend.chrome.screen(),
+                &state.loading,
+            );
             let incoming = if let Some(live) = state.match_state.live_network.as_mut() {
                 live.pop_global_received()
             } else {
@@ -260,7 +260,7 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
                     .match_state
                     .lan_service
                     .as_mut()
-                    .and_then(LanService::pop_global_received)
+                    .and_then(|service| service.pop_online_received(loading))
             };
             let Some(incoming) = incoming else {
                 break;
@@ -268,10 +268,7 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
             if accepts_online_application_packet(
                 &incoming.payload,
                 state.match_state.live_network.is_some(),
-                crate::app::loading::pump::network_loading_active(
-                    state.frontend.chrome.screen(),
-                    &state.loading,
-                ),
+                loading,
             ) {
                 let mut effects = LanReceiveEffects::default();
                 if let Err(error) = receive(state, incoming, now, &mut effects) {
@@ -453,6 +450,30 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
         now,
     );
     maps::poll(state);
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    if in_setup
+        && mode == Some(SessionMode::Lan)
+        && state.match_state.session.host()
+        && !state.shell_layout.native_controls()
+        && state.frontend.multiplayer_setup.as_ref().is_some()
+        && let Some(notice) = state.match_state.lan_service.as_mut()
+            .and_then(LanService::take_transport_notice)
+    {
+        let session_mode = state.match_state.session_mode();
+        let mut targets = state.frontend.chat_targets();
+        crate::app::shell_lan::append_room_chat(
+            &state.renderer,
+            &mut targets,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &state.match_state.session,
+            session_mode,
+            crate::ui::lan_shell::LanChatLine {
+                text: notice.encode_utf16().collect(),
+                color: u32::MAX,
+            },
+        );
+    }
     if let Some(service) = state.match_state.lan_service.as_mut() {
         service.flush_setup();
     }
@@ -465,64 +486,48 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
         App::fail_external_launch(state, &crate::i18n::tr("VERA:StartRefusedSetup"));
     }
     setup_room::drain_setup_requests(state, now);
+    if lease_active {
+        if let Some(service)=state.match_state.lan_service.as_mut() {
+            if let Err(error)=service.publish_automation_review(&state.match_state.session) {
+                log::debug!(target:"copilot","I5 review not published: {error:#}");
+            }
+        }
+    }
     drain_match_requests(state);
     advance_go(state, now, true);
 }
 
 fn advance_go(state: &mut AppState, now: u32, service_ok: bool) {
-    let Some(observation) = state
-        .match_state
-        .lan_service
-        .as_ref()
-        .and_then(|service| service.go_transport_observation(service_ok))
-    else {
-        return;
-    };
-    if !observation.service_ok
-        && crate::app::shell_network_setup::lan_go_receive_mode(
-            state.frontend.network_setup_protocol.as_ref(),
-        ) != crate::app::shell_network_setup::LanGoReceiveMode::Normal
-    {
-        // A retired failed send is not proof that its final fragment or GO
-        // arrived. Fail through the existing setup owner instead of loading.
-        crate::app::online_driver::setup::fail_go_delivery(state);
-        return;
-    }
-    let queued = observation.queued;
-    if queued != 0 {
-        // VERA's larger setup can remain outside the native160-slot owner.
-        // Do not enter or complete the native GO drain until both are empty.
-        return;
-    }
-    let response = observation.response_time;
-    if !crate::app::shell_network_setup::observe_lan_go_transport(
+    use crate::app::shell_network_setup::{LanGoStep, NetworkSetupEvent};
+    let step = crate::app::shell_network_setup::lan_go_step(
+        &mut state.match_state.lan_service,
         &mut state.frontend.network_setup_protocol,
+        &state.match_state.session,
         now,
-        queued,
-        observation.service_ok,
-    ) {
-        return;
-    }
-    let host = state.match_state.session.host();
-    // `observe_lan_go_transport` can fail the setup, which closes the visit.
-    let Some(service) = state.match_state.lan_service.as_mut() else {
-        return;
+        service_ok,
+    );
+    let guest_timing = match step {
+        LanGoStep::Wait => return,
+        LanGoStep::DeliveryFailed => {
+            crate::app::online_driver::setup::fail_go(
+                state,
+                crate::app::shell_network_setup::GoFailure::Delivery,
+            );
+            return;
+        }
+        LanGoStep::Completed { guest_timing } => guest_timing,
     };
-    service.apply_start_timing(host, true);
     let result = (|| -> anyhow::Result<()> {
-        if !state.match_state.session.host() {
+        if let Some(response) = guest_timing {
             crate::app::online_driver::setup::service_event(
                 state,
-                crate::app::shell_network_setup::NetworkSetupEvent::Timing {
+                NetworkSetupEvent::Timing {
                     protocol: 2,
                     response_times: [response, response],
                 },
             )?;
         }
-        crate::app::online_driver::setup::service_event(
-            state,
-            crate::app::shell_network_setup::NetworkSetupEvent::GoCompleted,
-        )
+        crate::app::online_driver::setup::service_event(state, NetworkSetupEvent::GoCompleted)
     })();
     if let Err(error) = result {
         log::error!("LAN start handoff failed: {error:#}");
@@ -637,6 +642,22 @@ fn receive(
     {
         return Ok(());
     }
+    if lan_service::is_automation_control(&incoming.payload) {
+        if state.match_state.session_mode()==SessionMode::Lan
+            && state.frontend.multiplayer_setup.is_some()
+            && state.frontend.network_setup_protocol.is_some()
+            && state.match_state.live_network.is_none()
+            && state.match_state.session.network_setup_capacity().is_some()
+        {
+            if let Some(service)=state.match_state.lan_service.as_mut() {
+                if service.receive_automation_control(&state.match_state.session,incoming.source,
+                    &incoming.payload,incoming.delivery)? {
+                    state.platform.window.request_redraw();
+                }
+            }
+        }
+        return Ok(());
+    }
     if incoming.payload.starts_with(lan_service::maps::MAGIC) {
         anyhow::ensure!(
             state.match_state.session_mode() == SessionMode::Lan,
@@ -707,6 +728,32 @@ fn receive(
         }
         return Ok(());
     }
+    if let Some(message) = TeammateCursorMessage::decode(&incoming.payload) {
+        let matched = &mut state.match_state;
+        if matched.live_network.is_some()
+            && let Some(source) = matched.session.network_endpoint_source(incoming.source)
+        {
+            matched.match_presentation.teammate_cursors_mut().receive(
+                source,
+                incoming.sequence,
+                message,
+                frame_pacer::wall_clock_ms(),
+            );
+        }
+        return Ok(());
+    }
+    if let Some(message) = TeammateSelectionMessage::decode(&incoming.payload) {
+        let matched = &mut state.match_state;
+        if matched.live_network.is_some()
+            && let Some(source) = matched.session.network_endpoint_source(incoming.source)
+        {
+            matched
+                .match_presentation
+                .teammate_cursors_mut()
+                .receive_selection(source, message, frame_pacer::wall_clock_ms());
+        }
+        return Ok(());
+    }
     let message = LanMessage::decode(&incoming.payload)?;
     if crate::app::loading::pump::network_loading_active(state.frontend.chrome.screen(), &state.loading)
         && let Some(departed) = state.match_state.lan_service.as_ref().and_then(|service| {
@@ -724,10 +771,16 @@ fn receive(
         //those after synchronous loading: cancel this attempt at its safe
         //boundary through the existing loading-failure owner, never install
         //a stale result or invent a partial House/roster mutation.
-        crate::app::loading::pump::cancel_network_loading(
-            state,
-            &crate::i18n::tr("VERA:PlayerLeftWhileLoading"),
-        );
+        //Online it reads as the relay's own cancellation does, whichever of
+        //the two comes first.
+        let online =
+            state.match_state.session.network_return_context() == Some(NetworkReturnContext::Wol);
+        let (line, failed) = if online {
+            ("VERA:MatchStartCancelled", Some(LoadPart::Players))
+        } else {
+            ("VERA:PlayerLeftWhileLoading", None)
+        };
+        crate::app::loading::pump::cancel_network_loading(state, &crate::i18n::tr(line), failed);
         return Ok(());
     }
     if state.match_state.live_network.is_some() {
@@ -785,6 +838,7 @@ fn receive(
                 &name,
                 color,
                 &chat.text(),
+                chat.scope(),
             );
             play_ui_sounds(
                 crate::app::shell_rules::active_rules(
@@ -1247,8 +1301,12 @@ fn receive(
                 now,
             )?;
         }
-        LanPayload::JoinConfirm => lobby::confirm_join(state, incoming.source, &message, now)?,
-        LanPayload::CancelJoin => lobby::cancel_join(state, incoming.source, &message)?,
+        LanPayload::JoinConfirm => {
+            lobby::join(state, incoming.source, &message, lobby::JoinPacket::Confirm { now })?
+        }
+        LanPayload::CancelJoin => {
+            lobby::join(state, incoming.source, &message, lobby::JoinPacket::Cancel)?
+        }
         LanPayload::JoinCanceled => {
             let proof = message
                 .session_proof()?
@@ -1270,23 +1328,7 @@ fn receive(
                 .lan_service
                 .as_mut()
                 .ok_or_else(closed_visit)?;
-            if !service.accepts_join_reply(incoming.source, &proof) {
-                return Ok(());
-            }
-            anyhow::ensure!(
-                proof.version == service.build_version() && proof.admission_nonce != [0; 16],
-                "invalid LAN admission challenge"
-            );
-            let confirmation = LanMessage::named(LanNamedMessage::JoinConfirm, &name)?
-                .with_session_proof(&proof)?;
-            anyhow::ensure!(
-                service.queue_setup(std::iter::once((
-                    confirmation.as_bytes().to_vec(),
-                    direct(incoming.source)
-                )))?,
-                "LAN confirmation queue is full"
-            );
-            service.record_join_challenge(proof.scope, proof.admission_nonce);
+            service.answer_join_challenge(incoming.source, &name, &proof)?;
         }
         LanPayload::JoinConfirmed(fields) => {
             // A VERA room's observer may sit on any row.
@@ -1353,7 +1395,7 @@ fn receive(
         }
         LanPayload::ParticipantDetails(fields) => {
             if state.frontend.network_setup_protocol.is_some() {
-                lobby::accept_participant(state, incoming.source, &message, fields)?;
+                lobby::join(state, incoming.source, &message, lobby::JoinPacket::Details(fields))?;
             } else {
                 let mut sounds = UiSounds::default();
                 setup_room::observe_participant(
@@ -1621,16 +1663,20 @@ fn receive_campaign_control(
                 match_state.live_network.is_some(),
                 match_state.match_diagnostics.is_replay_playback(),
             ) {
-                let from_host = lan_service::campaign_host_source(
-                    match_state.lan_service.as_ref(),
-                    &match_state.session,
-                ) == Some(source);
-                let is_host = match_state.session.host();
-                let playing = match_state.session.network_connected_source_indices();
-                match_state
+                let answer = match_state
                     .match_presentation
                     .effects_mut().narrative_sync_mut()
-                    .receive_signal(is_host, from_host, playing, source, record.signal);
+                    .receive_signal(source, record.signal);
+                if let Some(answer) = answer {
+                    // The player asks again, should this not get through.
+                    let _ = lan_service::send_campaign_control(
+                        match_state.lan_service.as_mut(),
+                        match_state.live_network.as_mut(),
+                        &match_state.session,
+                        &[source],
+                        answer,
+                    );
+                }
             }
         }
         Signal::StageVote(_)
@@ -1665,6 +1711,7 @@ pub(super) fn drain_match_requests(state: &mut AppState) {
         crate::app::loading::pump::cancel_network_loading(
             state,
             &crate::i18n::tr("VERA:LoadingFailed"),
+            Some(crate::app::loading::part::LoadPart::Network),
         );
     }
     lan_service::drain_match_requests(
@@ -1680,4 +1727,84 @@ pub(super) fn drain_match_requests(state: &mut AppState) {
                 .name
         },
     );
+}
+
+/// Send the local battlefield pointer and selection to the players sharing the local House
+/// (`app::match_runtime::teammate_cursors`), while the option is on.
+pub(crate) fn send_teammate_cursor(
+    platform: &crate::app::PlatformState,
+    renderer: &crate::app::renderer_state::RendererState,
+    screen: &crate::ui::game_screen::GameScreen,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    matched: &mut crate::app::match_runtime::state::MatchState,
+) {
+    use crate::app::match_runtime::teammate_cursors;
+    let pointer_over_chrome = matched.pointer_over_chrome();
+    let now_ms = frame_pacer::wall_clock_ms();
+    let Some(live) = matched.live_network.as_mut() else {
+        return;
+    };
+    if live.queued_global_sends() >= MAX_QUEUED_BEFORE_CURSOR
+        || !matched
+            .match_presentation
+            .teammate_cursors_mut()
+            .look_due(now_ms)
+    {
+        return;
+    }
+    let recipients = teammate_cursors::recipients(&matched.session, &matched.sim_runtime);
+    if recipients.is_empty() {
+        return;
+    }
+    let shares =
+        settings.teammate_cursors() && matched.menus.in_game_menu() == InGameMenuState::Closed;
+    let point = shares
+        .then(|| {
+            crate::app::input::camera::spawn_pointer_world_point(
+                platform,
+                renderer,
+                screen,
+                &matched.input,
+                matched.match_presentation.sidebar_layout_spec(),
+                settings,
+                pointer_over_chrome,
+                &matched.sim_runtime,
+            )
+        })
+        .flatten()
+        .map(|(x, y)| [x.round() as i32, y.round() as i32]);
+    let mut selected = if settings.teammate_cursors() {
+        crate::app::input::dispatch::selected_in_order(
+            &matched.input,
+            &matched.sim_runtime,
+            matched.sim_runtime.rules(),
+        )
+    } else {
+        Vec::new()
+    };
+    // Many recipients get a shorter selection, so that all get it whole.
+    let parts = (MAX_CURSOR_SENDS / recipients.len()).saturating_sub(1).max(1);
+    selected.truncate(parts * TeammateSelectionMessage::PART_IDS);
+    let cursors = matched.match_presentation.teammate_cursors_mut();
+    let mut payloads: Vec<Vec<u8>> = cursors
+        .due(point, now_ms)
+        .map(|message| message.encode().to_vec())
+        .into_iter()
+        .collect();
+    payloads.extend(
+        cursors
+            .selection_due(selected, now_ms)
+            .iter()
+            .map(TeammateSelectionMessage::encode),
+    );
+    if payloads.is_empty() {
+        return;
+    }
+    for source in recipients {
+        if let Some(endpoint) = matched.session.network_endpoint(source) {
+            for payload in &payloads {
+                live.send_global(payload, false, direct(endpoint));
+            }
+        }
+    }
 }

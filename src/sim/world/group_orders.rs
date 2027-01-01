@@ -9,7 +9,7 @@ use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::locomotor_type::MovementZone;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::{
-    ABSTRACT_OBJECT_TARGET_KIND, CELL_TARGET_KIND, Command, CommandEnvelope, CommandRecord,
+    ABSTRACT_OBJECT_TARGET_KIND, Command, CommandEnvelope, CommandRecord,
     MEGAMISSION_ACTION_OFFSET, MEGAMISSION_DESTINATION_KIND_OFFSET,
     MEGAMISSION_DESTINATION_VALUE_OFFSET, MEGAMISSION_OPCODE, MEGAMISSION_SECONDARY_KIND_OFFSET,
     MEGAMISSION_SECONDARY_VALUE_OFFSET, MEGAMISSION_SOURCE_KIND_OFFSET,
@@ -41,7 +41,7 @@ struct FormationKey {
 
 fn cell_key(action: u8, target: i32, (rx, ry): (u16, u16)) -> Option<FormationKey> {
     let (x, y) = (rx as i16, ry as i16);
-    let (destination, _) = MegaMissionTarget::Cell { x, y }.token().ok()?;
+    let (destination, _) = MegaMissionTarget::Cell { x, y }.order_token().ok()?;
     Some(FormationKey {
         action,
         target,
@@ -81,9 +81,7 @@ fn record_key(record: &CommandRecord) -> Option<FormationKey> {
         );
     }
     let p = record.payload();
-    if record.opcode() != MEGAMISSION_OPCODE
-        || p[MEGAMISSION_DESTINATION_KIND_OFFSET] != CELL_TARGET_KIND
-    {
+    if record.opcode() != MEGAMISSION_OPCODE {
         return None;
     }
     let destination = i32::from_le_bytes(
@@ -92,7 +90,7 @@ fn record_key(record: &CommandRecord) -> Option<FormationKey> {
             .ok()?,
     );
     let MegaMissionTarget::Cell { x, y } =
-        MegaMissionTarget::from_token(destination, CELL_TARGET_KIND)?
+        MegaMissionTarget::from_order_token(destination, p[MEGAMISSION_DESTINATION_KIND_OFFSET])?
     else {
         return None;
     };
@@ -153,11 +151,11 @@ pub(super) trait FormationCommand {
 fn write_formation_destination(record: &mut CommandRecord, destination: (i16, i16)) {
     // A raw token can decode to coordinates we cannot encode. Keep
     // the original order in that case, just as a single order would.
-    let Ok((token, _)) = MegaMissionTarget::Cell {
+    let Ok((token, kind)) = MegaMissionTarget::Cell {
         x: destination.0,
         y: destination.1,
     }
-    .token() else {
+    .order_token() else {
         return;
     };
     if record.opcode() == MoveTogetherRecord::OPCODE {
@@ -166,6 +164,8 @@ fn write_formation_destination(record: &mut CommandRecord, destination: (i16, i1
     }
     record.payload_mut()[MEGAMISSION_DESTINATION_VALUE_OFFSET..MEGAMISSION_DESTINATION_KIND_OFFSET]
         .copy_from_slice(&token.to_le_bytes());
+    // A formation can straddle the boundary in either direction.
+    record.payload_mut()[MEGAMISSION_DESTINATION_KIND_OFFSET] = kind;
 }
 
 impl FormationCommand for Command {
@@ -361,6 +361,7 @@ pub(super) fn adjust_staged_megamission_destinations(
             let Some(entity_id) = formation_entity_id(command) else {
                 continue;
             };
+            let in_tube = entities.active_tube(entity_id).is_some();
             let Some((entity, status)) = entities.get_with_status(entity_id) else {
                 continue;
             };
@@ -401,7 +402,7 @@ pub(super) fn adjust_staged_megamission_destinations(
             if !matches!(
                 entity.category(),
                 EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
-            ) || entity.active_tube().is_some()
+            ) || in_tube
             {
                 continue;
             }
@@ -449,7 +450,7 @@ pub(super) fn adjust_staged_megamission_destinations(
                 use crate::rules::locomotor_type::{LocomotorKind, SpeedType};
                 plain_move
                     && entities.get(member.entity_id).is_some_and(|e| {
-                        e.category() == EntityCategory::Unit
+                        e.category().is_unit()
                             && e.unit_follower().is_none()
                             && e.locomotor
                                 .as_ref()
@@ -480,10 +481,28 @@ pub(super) fn adjust_staged_megamission_destinations(
             },
         );
         keep_jumpjets_off_promised_cells(&entry, &members, &mut destinations);
+        // Both writebacks (`0x0064D6E0`, `0x0064D816`) search from the start of
+        // the run and stop at the actor's first order. When two clicks on one
+        // cell share a frame, the later order keeps the clicked cell.
+        let mut assigned = std::collections::BTreeSet::new();
         for (member, destination) in members.iter().zip(destinations) {
-            run[member.command_index].set_formation_destination(destination);
+            let first = assigned.insert(member.entity_id);
+            // LandNearby promises each jumpjet its own cell on every order.
+            if first
+                || (rules.general.jumpjet_land_nearby > 0 && is_jumpjet(entities, member.entity_id))
+            {
+                run[member.command_index].set_formation_destination(destination);
+            }
         }
     }
+}
+
+fn is_jumpjet(entities: &EntityStore, id: u64) -> bool {
+    entities.get(id).is_some_and(|entity| {
+        entity.locomotor.as_ref().is_some_and(|locomotor| {
+            locomotor.active_kind() == crate::rules::locomotor_type::LocomotorKind::Jumpjet
+        })
+    })
 }
 
 /// With LandNearby enabled, reserve jumpjet landings in order. If another
@@ -501,12 +520,7 @@ fn keep_jumpjets_off_promised_cells(
     let mut given = std::collections::BTreeSet::new();
     for (member, destination) in members.iter().zip(destinations) {
         let id = member.entity_id;
-        let jumpjet = entities.get(id).is_some_and(|entity| {
-            entity.locomotor.as_ref().is_some_and(|locomotor| {
-                locomotor.active_kind() == crate::rules::locomotor_type::LocomotorKind::Jumpjet
-            })
-        });
-        if !jumpjet {
+        if !is_jumpjet(entities, id) {
             continue;
         }
         let promised = |cell: (i16, i16), given: &std::collections::BTreeSet<(i16, i16)>| {

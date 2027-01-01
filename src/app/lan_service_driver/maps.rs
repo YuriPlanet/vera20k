@@ -1,6 +1,6 @@
 //! Setup-dialog driver for [`crate::app::lan_service::maps::Transfers`] (`Layer::Entry`).
 
-use std::net::SocketAddrV4;
+use std::net::SocketAddr;
 
 use anyhow::{Result, anyhow};
 
@@ -11,18 +11,8 @@ use crate::app::lan_service::maps::{MapPumpAction, Transfers};
 use crate::app::match_protocol::maps::GeneratedMapManifest;
 use crate::app::shell_network_setup as setup;
 use crate::app::shell_network_setup::maps as shared;
-use crate::map::source::TransferResource;
+use crate::app::shell_network_setup::maps::TransferEffect;
 use crate::net::lan_messages::SessionScope;
-
-fn fail_transfer(maps: &mut Transfers, state: &mut AppState) {
-    maps.fail();
-    setup::set_network_map_progress(
-        &mut state.frontend.network_setup_protocol,
-        &state.match_state.session,
-        None,
-    );
-    crate::app::online_driver::setup::fail_go_handoff(state);
-}
 
 pub(super) fn received_options(
     state: &mut AppState,
@@ -50,7 +40,14 @@ pub(super) fn received_options(
             );
         }
         Ok(None) => {}
-        Err(_) => fail_transfer(&mut maps, state),
+        Err(_) => {
+            shared::fail_transfer(
+                &mut maps,
+                &mut state.frontend.network_setup_protocol,
+                &state.match_state.session,
+            );
+            crate::app::online_driver::setup::fail_go(state, setup::GoFailure::Handoff);
+        }
     }
     // The step above runs with the whole app state and can close the visit;
     // the transfer state then ends with the service it belonged to.
@@ -74,53 +71,22 @@ pub(super) fn clear_campaign_transfer(
     );
 }
 
+/// Run the transfer's actions from `action` on and apply what they ask of
+/// the client, in order.
 fn apply_action(maps: &mut Transfers, state: &mut AppState, action: MapPumpAction) -> Result<()> {
     let mut pending = Some(action);
-    while let Some(current) = pending.take() {
-        match current {
-            MapPumpAction::RoomNotice(key) => {
-                App::show_network_room_notice(state, key);
-            }
-            MapPumpAction::Progress(progress) => {
-                setup::set_network_map_progress(
-                    &mut state.frontend.network_setup_protocol,
-                    &state.match_state.session,
-                    progress,
-                );
-            }
-            MapPumpAction::NeedLocalSource { resource } => {
-                let local = shared::local_transfer_source(
-                    state.config.game_config(),
-                    &mut state.frontend.network_setup_protocol,
-                    &state.maps,
-                    &state.match_state.session,
-                    &state.process_assets,
-                    resource,
-                )?;
-                let settings_dir = state
-                    .config
-                    .game_config()
-                    .map(|config| config.paths.settings_dir());
-                pending = maps.provide_local_source(
-                    settings_dir,
-                    &mut state.match_state.session,
-                    &state.process_assets,
-                    local,
-                )?;
-            }
-            MapPumpAction::NeedHostPreview { bytes } => {
-                let source = shared::local_transfer_source(
-                    state.config.game_config(),
-                    &mut state.frontend.network_setup_protocol,
-                    &state.maps,
-                    &state.match_state.session,
-                    &state.process_assets,
-                    TransferResource::Preview,
-                )?;
-                pending =
-                    maps.provide_host_preview(&mut state.match_state.session, source, bytes)?;
-            }
-            MapPumpAction::AcceptTransferAsset {
+    while let Some(effect) = shared::transfer_actions(
+        maps,
+        state.config.game_config(),
+        &mut state.frontend.network_setup_protocol,
+        &state.maps,
+        &mut state.match_state.session,
+        &state.process_assets,
+        pending.take(),
+    )? {
+        match effect {
+            TransferEffect::RoomNotice(key) => App::show_network_room_notice(state, key),
+            TransferEffect::AcceptAsset {
                 loaded,
                 resource,
                 generated,
@@ -144,7 +110,7 @@ fn apply_action(maps: &mut Transfers, state: &mut AppState, action: MapPumpActio
                 )?;
                 pending = maps.advance_after_resource();
             }
-            MapPumpAction::Finalize { effective } => {
+            TransferEffect::Finalize { effective } => {
                 let source = state
                     .match_state
                     .session
@@ -201,56 +167,15 @@ pub(super) fn poll(state: &mut AppState) {
         None => return,
     };
     let result = (|| -> Result<()> {
-        let Some(scope) = scope.filter(|scope| scope.revision > 0) else {
-            if maps.has_active_work() {
-                maps.cancel();
-                setup::set_network_map_progress(
-                    &mut state.frontend.network_setup_protocol,
-                    &state.match_state.session,
-                    None,
-                );
-            }
+        if !shared::align_transfers(
+            &mut maps,
+            scope,
+            state.config.game_config(),
+            &mut state.frontend.network_setup_protocol,
+            &mut state.frontend.multiplayer_shell_runtime,
+            &mut state.match_state.session,
+        )? {
             return Ok(());
-        };
-        if state.frontend.network_setup_protocol.is_none()
-            || state.match_state.session.network_setup().is_none()
-        {
-            if maps.has_active_work() {
-                maps.cancel();
-                setup::set_network_map_progress(
-                    &mut state.frontend.network_setup_protocol,
-                    &state.match_state.session,
-                    None,
-                );
-            }
-            return Ok(());
-        }
-        if state.match_state.session.host() && maps.scope() != Some(scope) {
-            let generated = shared::host_generated_manifest(
-                state.config.game_config(),
-                &state.frontend.multiplayer_shell_runtime,
-                &state.match_state.session,
-            )?;
-            if let Some(total) = maps.select(
-                &mut state.frontend.multiplayer_shell_runtime,
-                &mut state.match_state.session,
-                scope,
-                generated,
-            )? {
-                setup::set_network_map_progress(
-                    &mut state.frontend.network_setup_protocol,
-                    &state.match_state.session,
-                    Some((0, total)),
-                );
-            }
-        }
-        if maps.scope().is_some_and(|current| current != scope) {
-            maps.cancel();
-            setup::set_network_map_progress(
-                &mut state.frontend.network_setup_protocol,
-                &state.match_state.session,
-                None,
-            );
         }
         while let Some(action) =
             maps.step_state(&mut state.match_state.session, &mut state.process_assets)?
@@ -267,10 +192,32 @@ pub(super) fn poll(state: &mut AppState) {
     })();
     if let Err(error) = result {
         log::warn!("LAN room file transfer failed: {error:#}");
-        if maps.current_resource_is_rules() {
-            App::show_network_room_notice(state, "VERA:RoomInisUnavailable");
+        let custom_message = lan_transfer_failure_message(
+            &error,
+            maps.current_resource_is_rules(),
+            &state.frontend.mods,
+            &state.process_assets,
+        );
+        shared::fail_transfer(
+            &mut maps,
+            &mut state.frontend.network_setup_protocol,
+            &state.match_state.session,
+        );
+        match custom_message {
+            Some(message) => {
+                let external = setup::fail_go_handoff_with_message(
+                    &mut state.frontend.multiplayer_setup,
+                    &mut state.frontend.network_setup_protocol,
+                    &mut state.dialogs,
+                    &state.strings,
+                    message.clone(),
+                );
+                if external {
+                    crate::app::App::fail_external_launch(state, &message);
+                }
+            }
+            None => crate::app::online_driver::setup::fail_go(state, setup::GoFailure::Handoff),
         }
-        fail_transfer(&mut maps, state);
     }
     if let Some(service) = state.match_state.lan_service.as_mut() {
         service.put_maps(maps);
@@ -281,7 +228,7 @@ pub(super) fn receive(
     game_config: Option<&crate::util::config::GameConfig>,
     frontend: &mut crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
-    source: SocketAddrV4,
+    source: SocketAddr,
     bytes: &[u8],
 ) -> Result<()> {
     let (scope, admitted_host, mut maps) = {
@@ -316,4 +263,82 @@ pub(super) fn receive(
         service.put_maps(maps);
     }
     result.map(|_| ())
+}
+
+/// Notice text for a failed LAN room file transfer, overriding the generic
+/// scenario-not-found (`TXT_UNABLE_PLAY_WAAUGH`) handoff failure when the
+/// failure came from mismatched gameplay INI roots (such as RA2 mode vs
+/// Yuri's Revenge) or unavailable room INIs.
+fn lan_transfer_failure_message(
+    error: &anyhow::Error,
+    current_resource_is_rules: bool,
+    mods: &crate::app::mods::Mods,
+    process_assets: &crate::app::process_assets::ProcessAssets,
+) -> Option<String> {
+    if let Some(notice) = error.chain().find_map(|cause| {
+        cause.downcast_ref::<crate::app::shell_network_setup::LanAgreementMismatchNotice>()
+    }) {
+        return Some(notice.0.clone());
+    }
+    if error
+        .chain()
+        .any(|cause| cause.is::<crate::rules::room_inis::GameplayIniRootsMismatch>())
+    {
+        return Some(crate::app::shell_network_setup::agreement::rules_differ_text(
+            mods,
+            process_assets,
+        ));
+    }
+    current_resource_is_rules.then(|| crate::i18n::tr("VERA:RoomInisUnavailable"))
+}
+
+#[cfg(all(test, tests_app))]
+mod tests {
+    use super::lan_transfer_failure_message;
+    use crate::app::mods::Mods;
+    use crate::app::process_assets::ProcessAssets;
+    use crate::rules::room_inis::GameplayIniRootsMismatch;
+
+    #[test]
+    fn gameplay_ini_roots_mismatch_reports_rules_differ_instead_of_missing_scenario() {
+        let mods = Mods::default();
+        let assets = ProcessAssets::new(
+            crate::assets::asset_manager::MediaArchiveMode::Numbered { media_index: 2 },
+            false,
+        );
+        let err: anyhow::Error = GameplayIniRootsMismatch.into();
+        let wrapped = err.context("installing host room INIs");
+
+        let expected =
+            crate::app::shell_network_setup::agreement::rules_differ_text(&mods, &assets);
+        assert_eq!(
+            lan_transfer_failure_message(&wrapped, true, &mods, &assets),
+            Some(expected.clone())
+        );
+        // Even if the transfer state already moved past the rules asset, the
+        // typed mismatch error still produces the rules-differ notice.
+        assert_eq!(
+            lan_transfer_failure_message(&wrapped, false, &mods, &assets),
+            Some(expected)
+        );
+    }
+
+    #[test]
+    fn other_rules_transfer_failure_reports_room_inis_unavailable_while_map_failure_keeps_handoff() {
+        let mods = Mods::default();
+        let assets = ProcessAssets::new(
+            crate::assets::asset_manager::MediaArchiveMode::Numbered { media_index: 2 },
+            false,
+        );
+        let err = anyhow::anyhow!("transfer timed out");
+
+        assert_eq!(
+            lan_transfer_failure_message(&err, true, &mods, &assets),
+            Some(crate::i18n::tr("VERA:RoomInisUnavailable"))
+        );
+        assert_eq!(
+            lan_transfer_failure_message(&err, false, &mods, &assets),
+            None
+        );
+    }
 }

@@ -285,7 +285,7 @@ impl Simulation {
                 }
                 let contact = unit.seldom.radio_contacts.slot(0)?;
                 let building = self.substrate.entities.get(contact)?;
-                if building.category() != EntityCategory::Structure {
+                if !building.category().is_structure() {
                     return None;
                 }
                 let at = super::ground_pose::object_get_coords(
@@ -663,10 +663,17 @@ impl Simulation {
             else {
                 return;
             };
-            if mission == Some(MissionType::Eaten)
-                && self.foot_per_cell_eaten(id, rules, registry, effects)
-            {
-                return;
+            if mission == Some(MissionType::Eaten) {
+                let eaten = match self.foot_per_cell_eaten(id, rules, registry, effects) {
+                    Ok(eaten) => eaten,
+                    Err(cause) => {
+                        log::error!("unit Eaten per-cell entry {id}: {cause:?}");
+                        return;
+                    }
+                };
+                if eaten {
+                    return;
+                }
             }
             if mission == Some(MissionType::Enter)
                 && self.unit_per_cell_absorber(id, rules, registry, effects)
@@ -781,7 +788,7 @@ impl Simulation {
                     &mut self.scenario_rng,
                     &mut self.sound_events,
                     &mut self.map,
-                    self.session.binary_frame(),
+                    &self.session,
                     id,
                     rules,
                 )
@@ -921,8 +928,7 @@ impl Simulation {
             cursor = self
                 .substrate
                 .occupancy
-                .get(at.0, at.1)
-                .and_then(|list| list.next_on_layer(layer, victim));
+                .next_entity(at.0, at.1, layer, victim);
             if victim == id {
                 continue;
             }
@@ -996,7 +1002,7 @@ impl Simulation {
                 .substrate
                 .entities
                 .get(victim)
-                .is_some_and(|entity| entity.category() == EntityCategory::Unit)
+                .is_some_and(|entity| entity.category().is_unit())
             {
                 crushed_unit = true;
                 self.unit_death_explosion(rules, victim, &mut Vec::new(), registry, effects);
@@ -1055,10 +1061,10 @@ impl Simulation {
         } else {
             None
         };
-        if let Some((rate, force)) = unit_tilt
-            && let Some(crusher) = self.substrate.entities.get_mut(id)
-        {
-            crusher.rocking_mut().tilt_after_unit_crush(rate, force);
+        if let Some((rate, force)) = unit_tilt {
+            self.substrate
+                .entities
+                .tilt_after_unit_crush(id, rate, force);
         }
         if ran_crush_kill {
             alive_after_crush = per_cell_owner_alive(&self.substrate.entities, id);
@@ -1223,12 +1229,10 @@ fn unit_per_cell_overlay_crush(
     let overlay_extra = crate::util::native_x87::NativeF32Bits::from_bits(
         object.crush_overlay_extra_forward_tilt(rules).to_bits(),
     );
+    if overlay_extra_enabled {
+        entities.recoil_after_overlay_crush(id, overlay_extra);
+    }
     if let Some(actor) = entities.get_mut(id) {
-        if overlay_extra_enabled {
-            actor
-                .rocking_mut()
-                .recoil_after_overlay_crush(overlay_extra);
-        }
         //73B067 clears Foot+6B5 after the damage call, even when the
         //Cell refuses a non-Wall overlay. TiltsWhenCrushes is not a gate.
         actor.foot_speed.clear_crush_slowdown();
@@ -1406,6 +1410,21 @@ impl Simulation {
             return;
         };
         if object.harvester || object.weeder {
+            // Fix Original Gameplay Bugs (#6778). A Drive product leaves on the
+            // factory's exit track with no NavCom. A Hover or Mech one goes to
+            // the exit cell instead, and its arrival cannot clear that NavCom while
+            // contact 0 is still the War Factory: the factory arm of the Unit
+            // setter (`unit_factory_exit_arm`) returns first. The clearance
+            // above has just dropped the contact, so NavCom would name the
+            // Unit's own cell for good, and the ore search skips a Unit that
+            // has one. As in the original, the harvester then stays parked.
+            if rules.fixes_original_bugs()
+                && contact.is_some_and(|contact| self.is_weapons_factory(contact, rules))
+                && nav_com == Some(NavTargetRef::cell(cell.0, cell.1))
+                && let Some(unit) = self.substrate.entities.get_mut(id)
+            {
+                unit.navigation.stop_moving();
+            }
             // Type+E0E/E0F at73A9AE/73A9C2 select73AAE6. PUSH1/PUSH0xA
             // at73AAE9/73AAEB calls Queue_Mission(+1E8) at73AAEF, after
             // radio8's reciprocal cleanup and before the later Ready call.
@@ -1726,7 +1745,7 @@ impl Simulation {
                             return None;
                         }
                         let entity = self.substrate.entities.get(candidate)?;
-                        if entity.category() == EntityCategory::Structure
+                        if entity.category().is_structure()
                             && !entity_object_type(&self.interner, entity, rules)
                                 .is_some_and(|ty| ty.is_1x1_with_undeploy())
                         {
@@ -1766,7 +1785,7 @@ impl Simulation {
             && (special_arm_ran || effective_mission == Some(MissionType::Eaten))
         {
             special_arm_ran = true;
-            if self.foot_per_cell_eaten(id, rules, registry, effects) {
+            if self.foot_per_cell_eaten(id, rules, registry, effects)? {
                 return Ok(());
             }
         }
@@ -1984,7 +2003,7 @@ fn infantry_full_cell_scatter(
         cell,
         layer,
         None,
-        super::ScatterFlags::new(true, true),
+        super::CellScatter::Insist,
         rules,
     );
 }
@@ -2138,7 +2157,7 @@ impl Simulation {
             return Ok(None);
         };
         let cell = (infantry.position.rx(), infantry.position.ry());
-        if carrier.category() == EntityCategory::Structure {
+        if carrier.category().is_structure() {
             if self.substrate.occupancy.first_building_on_layer(
                 cell.0,
                 cell.1,
@@ -2225,8 +2244,10 @@ impl Simulation {
     }
 
     /// The Infantry Enter arm's refusal (`0x0051A488..0x0051A4BC`): the NULL
-    /// destination, Guard queued and a Scatter from no coordinate.
-    fn infantry_per_cell_enter_refused(
+    /// destination, Guard queued and a Scatter from no coordinate. For this
+    /// Scatter Phobos (hook `0x0051D45B`) skips the locomotor's immediate
+    /// Process, so he leaves on his next turn.
+    pub(crate) fn infantry_per_cell_enter_refused(
         &mut self,
         id: u64,
         rules: &RuleSet,
@@ -2245,6 +2266,7 @@ impl Simulation {
         self.infantry_scatter_null(
             id,
             super::ScatterFlags::new(true, true),
+            !rules.phobos(),
             rules,
             registry,
             effects,
@@ -2431,7 +2453,7 @@ impl Simulation {
     /// The Unit Enter arms' refusal (`0x0073A796..0x0073A7CF`): the NULL
     /// destination (vt+0x480(0, 1)), Guard queued (vt+0x1E8(5, 0)) and a
     /// forced Scatter from no coordinate (vt+0x174(null, 1, 1)).
-    fn unit_per_cell_enter_refused(
+    pub(crate) fn unit_per_cell_enter_refused(
         &mut self,
         id: u64,
         rules: &RuleSet,
@@ -2493,7 +2515,7 @@ impl Simulation {
                 self.substrate
                     .entities
                     .get(building)
-                    .is_some_and(|entity| entity.category() == EntityCategory::Structure)
+                    .is_some_and(|entity| entity.category().is_structure())
             })
         else {
             return Ok(false);
@@ -2840,7 +2862,7 @@ impl Simulation {
                 ares_hunter_seeker_parting_strike(
                     &self.substrate.entities,
                     &mut self.substrate.call_follow_ups,
-                    &self.interner,
+                    &mut self.interner,
                     id,
                     rules,
                 );
@@ -3014,6 +3036,9 @@ mod crush_tests;
 #[cfg(all(test, tests_sim_movement))]
 #[path = "per_cell_infantry_tail_tests.rs"]
 mod infantry_tail_tests;
+#[cfg(all(test, tests_sim_movement))]
+#[path = "per_cell_turned_away_tests.rs"]
+mod turned_away_tests;
 
 #[cfg(all(test, tests_sim_movement))]
 mod discovery_tests {

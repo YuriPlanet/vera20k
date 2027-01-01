@@ -36,6 +36,42 @@ const CHAT_TEXT_OFFSET: usize = 0x30;
 const CHAT_COLOR_OFFSET: usize = 0x110;
 const CHAT_HASH_OFFSET: usize = 0x114;
 const CHAT_TEXT_UNITS: usize = (CHAT_COLOR_OFFSET - CHAT_TEXT_OFFSET) / 2;
+/// VERA's chat scope tag: two UTF-16 units behind the text's terminator, a
+/// marker and the scope, which native receivers never read. A line that
+/// runs into them carries no tag.
+const CHAT_SCOPE_SLOT: usize = CHAT_TEXT_UNITS - 3;
+const CHAT_SCOPE_MAGIC: u16 = 0x5643;
+
+/// Who a chat line was sent to, as VERA's tag says. Native senders, and
+/// VERA's own lines too long for the tag, read as [`ChatScope::Unknown`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ChatScope {
+    #[default]
+    Unknown,
+    All,
+    Allied,
+    Private,
+}
+
+impl ChatScope {
+    const fn unit(self) -> u16 {
+        match self {
+            Self::Unknown => 0,
+            Self::All => 1,
+            Self::Allied => 2,
+            Self::Private => 3,
+        }
+    }
+
+    const fn from_unit(unit: u16) -> Self {
+        match unit {
+            1 => Self::All,
+            2 => Self::Allied,
+            3 => Self::Private,
+            _ => Self::Unknown,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum InGameMessageError {
@@ -144,6 +180,123 @@ impl BeaconMessage {
     }
 }
 
+/// VERA's teammate cursor message: `VTC1`, a shown byte, then the pointer in
+/// world pixels as two little-endian `i32`s. It is not a gamemd record; a
+/// match only seats equal builds, so no older game receives one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TeammateCursorMessage {
+    /// `None` when the sender points at no battlefield.
+    pub point: Option<[i32; 2]>,
+}
+
+impl TeammateCursorMessage {
+    pub const MAGIC: &'static [u8; 4] = b"VTC1";
+    pub const LEN: usize = 13;
+    /// Past every map's world pixels, and exact as `f32`.
+    pub const MAX_COORD: i32 = 1 << 20;
+
+    pub fn encode(&self) -> [u8; Self::LEN] {
+        let [x, y] = self.point.unwrap_or_default().map(i32::to_le_bytes);
+        let mut bytes = [0; Self::LEN];
+        bytes[..4].copy_from_slice(Self::MAGIC);
+        bytes[4] = u8::from(self.point.is_some());
+        bytes[5..9].copy_from_slice(&x);
+        bytes[9..].copy_from_slice(&y);
+        bytes
+    }
+
+    /// `None` for any other message and for a malformed one.
+    pub fn decode(bytes: &[u8]) -> Option<Self> {
+        let bytes: &[u8; Self::LEN] = bytes.try_into().ok()?;
+        let [a, b, c, d, shown, x0, x1, x2, x3, y0, y1, y2, y3] = *bytes;
+        if [a, b, c, d] != *Self::MAGIC {
+            return None;
+        }
+        let point = [[x0, x1, x2, x3], [y0, y1, y2, y3]].map(i32::from_le_bytes);
+        match shown {
+            0 => Some(Self { point: None }),
+            1 if point
+                .iter()
+                .all(|value| (-Self::MAX_COORD..=Self::MAX_COORD).contains(value)) =>
+            {
+                Some(Self { point: Some(point) })
+            }
+            _ => None,
+        }
+    }
+}
+
+/// VERA's teammate selection message: `VTS1`, the selection's number as a
+/// little-endian `u16`, this part's index and the part count, then the stable
+/// ids of the selected objects as little-endian `u64`s. A selection too large
+/// for one side-channel payload travels in several parts of one number.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TeammateSelectionMessage {
+    pub number: u16,
+    pub part: u8,
+    pub parts: u8,
+    pub ids: Vec<u64>,
+}
+
+impl TeammateSelectionMessage {
+    pub const MAGIC: &'static [u8; 4] = b"VTS1";
+    const HEADER_LEN: usize = 8;
+    /// Whole ids beside the header in the 455-byte global payload.
+    pub const PART_IDS: usize = 55;
+    pub const MAX_PARTS: usize = 8;
+
+    /// `ids` as messages; the ones past the last part are left out. An empty
+    /// selection is one empty part.
+    pub fn split(number: u16, ids: &[u64]) -> Vec<Self> {
+        let mut chunks: Vec<&[u64]> = ids.chunks(Self::PART_IDS).take(Self::MAX_PARTS).collect();
+        if chunks.is_empty() {
+            chunks.push(&[]);
+        }
+        let parts = chunks.len() as u8;
+        (0..parts)
+            .zip(chunks)
+            .map(|(part, ids)| Self {
+                number,
+                part,
+                parts,
+                ids: ids.to_vec(),
+            })
+            .collect()
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(Self::HEADER_LEN + self.ids.len() * 8);
+        bytes.extend_from_slice(Self::MAGIC);
+        bytes.extend_from_slice(&self.number.to_le_bytes());
+        bytes.extend_from_slice(&[self.part, self.parts]);
+        for id in &self.ids {
+            bytes.extend_from_slice(&id.to_le_bytes());
+        }
+        bytes
+    }
+
+    /// `None` for any other message and for a malformed one.
+    pub fn decode(bytes: &[u8]) -> Option<Self> {
+        let (header, ids) = bytes.split_first_chunk::<{ Self::HEADER_LEN }>()?;
+        let [a, b, c, d, n0, n1, part, parts] = *header;
+        let (ids, rest) = ids.as_chunks::<8>();
+        if [a, b, c, d] != *Self::MAGIC
+            || part >= parts
+            || usize::from(parts) > Self::MAX_PARTS
+            || ids.len() > Self::PART_IDS
+            || !rest.is_empty()
+        {
+            return None;
+        }
+        Some(Self {
+            number: u16::from_le_bytes([n0, n1]),
+            part,
+            parts,
+            ids: ids.iter().copied().map(u64::from_le_bytes).collect(),
+        })
+    }
+}
+
 /// The short Type0F view shares the same raw record owner as other LAN
 /// messages. Only its first51 bytes are transmitted by69AFCC/69B006.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -236,6 +389,21 @@ impl InGameChat<'_> {
     pub fn text(&self) -> String {
         String::from_utf16_lossy(&self.text_units().collect::<Vec<_>>())
     }
+
+    /// VERA's scope tag behind the text, if the sender wrote one.
+    pub fn scope(&self) -> ChatScope {
+        let unit = |index: usize| {
+            self.text_bytes
+                .get(index * 2..index * 2 + 2)
+                .and_then(|bytes| bytes.try_into().ok())
+                .map_or(0, u16::from_le_bytes)
+        };
+        if self.text_units().count() >= CHAT_SCOPE_SLOT || unit(CHAT_SCOPE_SLOT) != CHAT_SCOPE_MAGIC
+        {
+            return ChatScope::Unknown;
+        }
+        ChatScope::from_unit(unit(CHAT_SCOPE_SLOT + 1))
+    }
 }
 
 /// Packet `0x22`'s fields. House and slot are the sender's bytes, which the
@@ -296,6 +464,28 @@ impl LanMessage {
         message.put_u32(CHAT_COLOR_OFFSET, color);
         message.put_u32(CHAT_HASH_OFFSET, game_name_hash(game_name));
         Ok(message)
+    }
+
+    /// VERA: writes the chat scope tag behind the text's terminator. A line
+    /// too long to leave room, or a record that is not chat, stays untagged.
+    pub fn tag_chat_scope(&mut self, scope: ChatScope) -> bool {
+        let Some(fields) = self.in_game_chat_fields() else {
+            return false;
+        };
+        if fields.text_units().count() >= CHAT_SCOPE_SLOT {
+            return false;
+        }
+        for (slot, unit) in [
+            (CHAT_SCOPE_SLOT, CHAT_SCOPE_MAGIC),
+            (CHAT_SCOPE_SLOT + 1, scope.unit()),
+        ] {
+            let offset = CHAT_TEXT_OFFSET + slot * 2;
+            let Some(slot) = self.bytes.get_mut(offset..offset + 2) else {
+                return false;
+            };
+            slot.copy_from_slice(&unit.to_le_bytes());
+        }
+        true
     }
 
     /// `0x0048D8DD..0x0048D9B5` reads text/color/hash at30/110/114.

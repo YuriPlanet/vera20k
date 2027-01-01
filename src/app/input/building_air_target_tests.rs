@@ -7,6 +7,7 @@ use crate::rules::retail_ini_fixture::{
     retail_battle_rules, retail_battle_rules_for_map_with_patch,
 };
 use crate::rules::ruleset::RuleSet;
+use crate::sim::vision_fixtures::FogStateFixtures;
 use crate::sim::world::{FrameEffects, SimFireEvent, SimFrameOutput, Simulation, TickLane};
 
 fn advance(sim: &mut Simulation, rules: &RuleSet) -> SimFrameOutput {
@@ -58,13 +59,7 @@ fn air_target_scene(rules: &RuleSet, building: &str, target_owner: &str) -> (Sim
     let kirov = sim
         .spawn_object_at_height("ZEP", target_owner, 21, 16, 0, 6, rules)
         .unwrap();
-    assert!(
-        sim.entities()
-            .get(kirov)
-            .unwrap()
-            .air_spatial_bucket()
-            .is_some()
-    );
+    assert!(sim.entities().air_spatial_bucket(kirov).is_some());
     sim.fog_mut_for_test().reveal_all_for_owner(owner);
     (sim, defense, kirov)
 }

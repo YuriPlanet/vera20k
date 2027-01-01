@@ -17,7 +17,6 @@
 //! writes no timer; the destination setter, the radio and the mission queue it
 //! calls keep their own.
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_tunnel::AresTunnels;
@@ -28,6 +27,7 @@ use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::game_entity::GameEntityRuntime;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
@@ -288,7 +288,7 @@ pub(crate) fn unit_damage_response(
         return;
     };
     let owner = unit.owner();
-    if unit.category() != EntityCategory::Unit
+    if !unit.category().is_unit()
         || teams.team_of(id).is_some()
         || unit.seldom.tether.partner().is_some()
         || crate::sim::combat::combat_weapon::is_ally_by_object(
@@ -448,6 +448,7 @@ fn unit_should_crush(
                 victim,
                 entities.mover_facts(source).unwrap_or_default(),
                 binary_frame,
+                entities.invulnerability(source),
             ),
             |owner| {
                 crate::sim::combat::combat_weapon::is_ally_by_object(

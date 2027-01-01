@@ -1,14 +1,17 @@
 //! Pure event payload types and follow-up raisers for `ExtModules`.
 
 use vera20k_wasm_ext_abi::triggers::{
-    EVENT_BIRTH, EVENT_CRUSHED, EVENT_DETONATED, EVENT_HOUSE_TRANSFERRED, EVENT_PASSENGER_ADDED,
-    EVENT_PASSENGER_REMOVED, EVENT_SUPER_WEAPON_LAUNCHED, EVENT_TRANSPORT_ENTERED,
+    EVENT_BIRTH, EVENT_CRUSHED, EVENT_DETONATED, EVENT_HIT_BY_WARHEAD, EVENT_HIT_TARGET,
+    EVENT_HOUSE_TRANSFERRED, EVENT_PASSENGER_ADDED, EVENT_PASSENGER_REMOVED,
+    EVENT_PROJECTILE_INCOMING, EVENT_SUPER_WEAPON_LAUNCHED, EVENT_TRANSPORT_ENTERED,
     EVENT_TRANSPORT_EXITED,
 };
 
+use super::ModuleSource;
 use super::cell_ref;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::houses::Houses;
+use crate::sim::ext_state::claims::DomainClaims;
 use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::trigger_runtime::{StockClass, StockInput, TriggerRuntime, stock_class};
 use crate::sim::world::{CallFollowUp, CallFollowUps, Simulation};
@@ -49,7 +52,52 @@ pub struct ModuleEvent {
     pub modifier: u64,
 }
 
+/// The projectile whose detonation is being committed, for the module events
+/// of the objects it hits (`ReceiverRun::shot`). Damage that a hit sets off in
+/// turn keeps its own warhead or source, so [`Self::dealt`] tells the two
+/// apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ModuleShot {
+    /// 0 for a detonation without a flown projectile (a death weapon).
+    projectile: u64,
+    source: u64,
+    warhead: InternedId,
+    projectile_type: Option<InternedId>,
+    weapon: Option<InternedId>,
+}
+
+impl ModuleShot {
+    pub(crate) fn of(
+        detonation: &crate::sim::projectile::ProjectileDetonation,
+        flown: bool,
+    ) -> Self {
+        let payload = &detonation.payload;
+        Self {
+            projectile: if flown { detonation.projectile_id } else { 0 },
+            source: detonation.source_id,
+            warhead: payload.warhead,
+            projectile_type: payload.projectile_type(),
+            weapon: payload.installed_weapon(),
+        }
+    }
+
+    /// Whether this shot dealt the damage of `warhead` from `attacker`.
+    fn dealt(&self, attacker: u64, warhead: InternedId) -> bool {
+        self.source == attacker && self.warhead == warhead
+    }
+}
+
 impl ModuleEvent {
+    /// `ProjectileIncoming` on `target`: `projectile`, just admitted, aims at
+    /// it; `source` fired it (0 for none).
+    pub(crate) fn projectile_incoming(projectile: u64, target: u64, source: u64) -> Self {
+        Self {
+            other: source,
+            projectile,
+            ..Self::new(EVENT_PROJECTILE_INCOMING, target)
+        }
+    }
+
     pub const fn new(kind: i32, subject: u64) -> Self {
         Self {
             kind,
@@ -95,6 +143,12 @@ impl ModuleEvent {
             stock,
             ..Self::new(kind, subject)
         })
+    }
+
+    /// Fixture seam for the canonical stock infiltration event constructor.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn infiltration_for_test(kind: i32, subject: u64, actor: u64) -> Option<Self> {
+        Self::infiltration(kind, subject, actor)
     }
 
     /// Stock 2 (`SpiedBy`) on an infiltrated building or 3 (`ThievedBy`) on
@@ -323,7 +377,7 @@ impl ModuleEvent {
 
     /// `Detonated` once a projectile's detonation, its cluster loop
     /// included, is done (`BulletClass::Detonate` 0x00469020's commit,
-    /// `combat::world_receiver::commit_projectile_detonations_inline`): on
+    /// `combat::world_receiver::commit_projectiles`): on
     /// the source object (0 without one, which only weapon, warhead and
     /// projectile bindings reach), `other` the source, `id` the warhead,
     /// `cell` and `x`, `y`, `z` the impact. Only a fired projectile raises
@@ -383,6 +437,67 @@ impl ModuleEvent {
         })
     }
 
+    /// `HitByWarhead` on the object `event` struck and, when `shot` dealt it,
+    /// `HitTarget` on the shooter: once per object, warhead and detonation,
+    /// after the damage is written and before the object dies of it. `damage`
+    /// is the packet the object took: negative when it healed, 0 when Verses,
+    /// a shield or a module left nothing, a `Psychedelic=` warhead's berserk
+    /// frames. An immune object raises neither, and a warhead fired with
+    /// `Damage=0` finds no objects at all (`Apply_area_damage` 0x00489280
+    /// returns at once), so only its `Detonated` is raised.
+    ///
+    /// Both bind the weapon, warhead and projectile types beside the object.
+    /// Damage without a projectile (radiation, waves, a module's own `Damage`)
+    /// has no weapon to name and raises only `HitByWarhead`.
+    #[must_use = "raise them (Simulation::raise_module_event)"]
+    pub(crate) fn hits(
+        trigger_runtime: &TriggerRuntime,
+        interner: &StringInterner,
+        rules: &RuleSet,
+        event: &crate::sim::combat::EntityDamageEvent,
+        shot: Option<ModuleShot>,
+        damage: i32,
+    ) -> [Option<Self>; 2] {
+        let by_warhead = trigger_runtime.module_listens(EVENT_HIT_BY_WARHEAD);
+        let on_target = trigger_runtime.module_listens(EVENT_HIT_TARGET);
+        if !by_warhead && !on_target {
+            return [None, None];
+        }
+        let index = |found: Option<u32>| found.map_or(-1, |index| index as i32);
+        let warhead = index(rules.warhead_index(interner.resolve(event.warhead_ref)));
+        let shot = shot.filter(|shot| shot.dealt(event.attacker_id, event.warhead_ref));
+        let weapon = index(
+            shot.and_then(|shot| shot.weapon)
+                .and_then(|id| rules.weapon_index(interner.resolve(id))),
+        );
+        let projectile_type = index(
+            shot.and_then(|shot| shot.projectile_type)
+                .and_then(|id| rules.projectile_index(interner.resolve(id))),
+        );
+        let hit = Self {
+            other: event.attacker_id,
+            projectile: shot.map_or(0, |shot| shot.projectile),
+            value: i64::from(damage),
+            id: warhead,
+            at_subject: true,
+            weapon,
+            warhead,
+            projectile_type,
+            ..Self::new(EVENT_HIT_BY_WARHEAD, event.target_id)
+        };
+        [
+            by_warhead.then_some(hit),
+            (on_target && shot.is_some()).then_some(Self {
+                kind: EVENT_HIT_TARGET,
+                subject: event.attacker_id,
+                other: event.target_id,
+                id: weapon,
+                at_subject: false,
+                ..hit
+            }),
+        ]
+    }
+
     /// `Crushed` on `victim`, `other` its crusher and `x`, `y`, `z` its
     /// position, once the crush is decided and before the victim's kill is
     /// recorded (so it is still there to read; `FatalDamage` and `Killed`
@@ -421,6 +536,24 @@ impl ModuleEvent {
     }
 }
 
+/// Launch event v1 knowledge contract, before any filter or callback.
+/// Map/Mod retain their original scripting payload; Bot target knowledge
+/// is limited to a launch by its own registered house.
+pub(crate) fn module_super_weapon_launch_cell(
+    claims: &DomainClaims,
+    source: ModuleSource,
+    house: Option<u32>,
+    cell: (u16, u16),
+) -> Option<(u16, u16)> {
+    let admitted = match source {
+        ModuleSource::Bot(seat) => claims
+            .bot_house(seat)
+            .is_some_and(|own_house| Some(own_house as u32) == house),
+        ModuleSource::Map | ModuleSource::Mod | ModuleSource::ModLayer(_) => true,
+    };
+    admitted.then_some(cell)
+}
+
 /// `SuperWeaponLaunched` (global) after `owner`'s Super of type
 /// `sw_type` launched at `cell`. The offers are its last act: they wait
 /// for the caller ([`ModuleOffer`]).
@@ -429,6 +562,7 @@ pub(crate) fn raise_module_super_weapon_launched(
     interner: &StringInterner,
     houses: &Houses,
     triggers: &TriggerRuntime,
+    claims: &DomainClaims,
     rules: &RuleSet,
     owner: InternedId,
     sw_type: InternedId,
@@ -446,10 +580,22 @@ pub(crate) fn raise_module_super_weapon_launched(
         .module_triggers()
         .global(EVENT_SUPER_WEAPON_LAUNCHED)
     {
+        // Map and Mod modules retain the v1 launch event's target cell.
+        // Bots (both StandardPlayer and Compatibility) only receive the cell
+        // for their own house. Redact a foreign bot's target before filters
+        // or callbacks, rather than changing the Map/Mod contract.
+        let target_cell = triggers
+            .module_triggers()
+            .get(handle)
+            .and_then(|trigger| module_super_weapon_launch_cell(claims, trigger.source(), house, cell));
         call_follow_ups.push(CallFollowUp::ModuleOffer {
             handle,
             holder: 0,
-            offer: ModuleOffer::SuperWeaponLaunched { id, cell, house },
+            offer: ModuleOffer::SuperWeaponLaunched {
+                id,
+                cell: target_cell,
+                house,
+            },
         });
     }
 }
@@ -477,7 +623,7 @@ pub enum ModuleOffer {
     /// (`raise_module_super_weapon_launched`).
     SuperWeaponLaunched {
         id: i32,
-        cell: (u16, u16),
+        cell: Option<(u16, u16)>,
         house: Option<u32>,
     },
 }
@@ -500,7 +646,7 @@ impl ModuleOffer {
             },
             Self::SuperWeaponLaunched { id, cell, house } => ModuleEvent {
                 id,
-                cell: Some(cell),
+                cell,
                 house,
                 ..ModuleEvent::new(EVENT_SUPER_WEAPON_LAUNCHED, 0)
             },

@@ -123,6 +123,7 @@ export interface LauncherConfig {
   uiLang?: UiLang | string | null;
   translateLang: string;
   activeMod: string | null;
+  originalGame?: boolean;
   customMapsDir: string | null;
   hideOnLaunch: boolean;
   lobbyUrl?: string;
@@ -480,6 +481,8 @@ export interface EngineExitEvent {
   durationSeconds: number;
   frames: number;
   watch: boolean;
+  /** The player left the match for now, and can reconnect to it. */
+  canReturn?: boolean;
   logTail: string | null;
   runDir: string;
 }
@@ -653,6 +656,11 @@ export async function listLocalMaps(
   });
 }
 
+export async function importMod(veraBin: string | null, directory: boolean): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<string | null>('import_mod', { veraBin, directory });
+}
+
 export async function listLocalMods(veraBin: string | null): Promise<LocalModCatalog | null> {
   if (!isTauriRuntime()) return null;
   return invoke<LocalModCatalog>('list_local_mods', { veraBin });
@@ -814,8 +822,8 @@ export async function pickReplayFileDialog(): Promise<string | null> {
   const picked = await open({
     multiple: false,
     directory: false,
-    title: 'Open VERA20k Replay (.json / .json.gz)',
-    filters: [{ name: 'VERA20k Replays', extensions: ['json', 'gz'] }],
+    title: 'Open VERA20k Replay (.vrep / .json / .json.gz)',
+    filters: [{ name: 'VERA20k Replays', extensions: ['vrep', 'json', 'gz'] }],
   });
   return typeof picked === 'string' ? picked : null;
 }
@@ -1016,6 +1024,33 @@ export async function fetchLobbyStats(lobbyUrl?: string | null): Promise<LobbySt
 export async function fetchLobbyStatus(lobbyUrl?: string | null): Promise<SessionStatusEvent | null> {
   if (!isTauriRuntime()) return null;
   return invoke<SessionStatusEvent>('lobby_status', { lobbyUrl: lobbyUrl ?? null });
+}
+
+/** Native storage owns the original session and launch data. */
+export interface RejoinOffer {
+  matchId: string;
+  mapName: string;
+  expiresEpochMs: number;
+}
+
+export async function fetchRejoinOffer(): Promise<RejoinOffer | null> {
+  return invoke<RejoinOffer | null>('lobby_rejoin_offer');
+}
+
+export async function forgetRejoin(matchId: string): Promise<void> {
+  return invoke('lobby_forget_rejoin', { matchId });
+}
+
+export interface RejoinedGame {
+  pid: number;
+  backToRoom: boolean;
+  hostOptions: Record<string, unknown>;
+  officialRuleset: Record<string, unknown> | null;
+  mapPath: string | null;
+}
+
+export async function rejoinSavedMatch(veraBin: string, ra2Dir: string, matchId: string): Promise<RejoinedGame> {
+  return invoke<RejoinedGame>('lobby_rejoin_saved', { veraBin, ra2Dir, matchId });
 }
 
 export async function fetchRememberedAccount(lobbyUrl?: string | null): Promise<RememberedInfo | null> {

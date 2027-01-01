@@ -28,7 +28,6 @@
 //! ([`tests`]); `tools/spatial_oracle/jumpjet_infantry_crash.py` runs its kill
 //! and fall (`world::jumpjet_infantry_tests`).
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::infantry_sequence::{action_kind, action_record};
@@ -69,6 +68,7 @@ use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::leave_dead_body;
 use crate::sim::world::object_ai_post_movement_promote_one;
+pub(crate) use vera20k_sim_world::sim::movement::infantry_action_state::doing_owns_sequence;
 
 pub const DO_READY: i32 = 0;
 pub const DO_GUARD: i32 = 1;
@@ -150,15 +150,10 @@ pub fn in_death_sequence(doing: i32) -> bool {
     matches!(doing, 0x0B..=0x0F | 0x14 | 0x15 | 0x22..=0x24)
 }
 
-/// Infantry's Doing/Stage owns its pose and completion for every locomotor.
-pub(crate) fn doing_owns_sequence(entity: &GameEntity) -> bool {
-    entity.category() == EntityCategory::Infantry
-}
-
 /// The native Infantry locomotor-class test, independent of which families
 /// have migrated their presentation to Doing/Stage.
 pub(crate) fn uses_jumpjet_locomotor(entity: &GameEntity) -> bool {
-    entity.category() == EntityCategory::Infantry
+    entity.category().is_infantry()
         && entity
             .locomotor
             .as_ref()
@@ -315,7 +310,7 @@ pub fn foot_play_idle_animation(
     if !substrate
         .entities
         .get(id)
-        .is_some_and(|actor| actor.category() == EntityCategory::Infantry)
+        .is_some_and(|actor| actor.category().is_infantry())
     {
         return;
     }
@@ -1006,6 +1001,24 @@ pub(super) fn apply_infantry_do_action(
     Ok(true)
 }
 
+/// Guard checks the actual position against the full map. A packed cell
+/// lookup can resolve a different row, and the local playfield is smaller.
+#[inline]
+pub(crate) fn guard_outside_map(
+    actor: &GameEntity,
+    mission: crate::sim::mission::MissionCom,
+    bounds: Option<PlayfieldBounds>,
+    size_height: Option<i32>,
+    terrain: Option<&ResolvedTerrainGrid>,
+) -> bool {
+    if mission.effective().known() != Some(crate::sim::mission::MissionType::Guard) {
+        return false;
+    }
+    let [x, y] = super::ground_pose::position_world_xy(&actor.position);
+    !crate::sim::world::map_coordinates_legal(bounds, size_height, x, y)
+        && terrain.is_some_and(ResolvedTerrainGrid::has_size_diamond)
+}
+
 impl Simulation {
     /// What `InfantryClass::AI` does with an infantryman's action after its
     /// `Process`: the first Doing=-1 dispatch also reaches this owner for an
@@ -1027,7 +1040,7 @@ impl Simulation {
         // Original51BCA4/51BCAC and51BF5E/51BF66 test Object+90, not
         // Health or the presentation death flag. Retained death sequences
         // still reach Fear -> Fire -> Sequencer until actual UnInit.
-        if actor.category() != EntityCategory::Infantry
+        if !actor.category().is_infantry()
             || !self.substrate.entities.status_at(slot).is_object_alive()
         {
             return Ok(());
@@ -1057,17 +1070,28 @@ impl Simulation {
         //51BE3E..51BE52 latches Team+82 from the retained playfield byte+3D5.
         // A fresh bounds query would discard ordinary movement's hysteresis.
         // A team that holds the latch already is only read (`util::forked`).
-        if self.substrate.entities.in_playfield(id)
+        let Some((actor, core, mission)) = self.substrate.entities.get_with_core_and_mission(id)
+        else {
+            return Ok(());
+        };
+        if core.status().in_playfield()
             && self.team_script_vm.member_team_leaving_map(id) == Some(false)
         {
             self.team_script_vm.mark_member_team_leaving_map(id);
         }
-        // Not ported: 51BE59..51BEBE removes a teamless infantryman on Guard
-        // whose Location fails MapClass::CoordinatesLegal 568350 (vt+0x3A0,
-        // then UnInit, returning before the thief capture). UNREACHABLE: the
-        // test is the map Size diamond that every cell lies in, as for the
-        // Unit's Guard map exit (movement/per_cell.rs), and an infantryman
-        // running AI always stands or flies over a map cell.
+        if guard_outside_map(
+            actor,
+            *mission,
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.map.resolved_terrain.as_ref(),
+        ) && self.team_script_vm.member_team_leaving_map(id).is_none()
+        {
+            let mut context = crate::sim::world::UninitContext::new(rules).with_effects(effects);
+            self.stun(id, context.reborrow());
+            self.uninit_with_context(id, context);
+            return Ok(());
+        }
         // InfantryClass::AI51BEC0 calls TryThiefVehicleCapture5202F0 before
         // the second Ready/Commence. Success returns before Fear/Fire/Doing.
         let capture = self.infantry_try_thief_capture(id, rules, registry, effects)?;
@@ -1712,7 +1736,7 @@ impl Simulation {
             .entities
             .get_with_hot(id)
             .is_some_and(|(actor, hot)| {
-                actor.category() == EntityCategory::Infantry
+                actor.category().is_infantry()
                     && hot.mission().effective().known()
                         == Some(crate::sim::mission::MissionType::Move)
                     && super::motion_query::is_moving(actor) == Some(false)
@@ -1823,7 +1847,7 @@ pub(crate) fn infantry_target_change_action(
     let Some((actor, core)) = substrate.entities.get_with_core(id) else {
         return false;
     };
-    if actor.category() != EntityCategory::Infantry || core.health().current() <= 0 {
+    if !actor.category().is_infantry() || core.health().current() <= 0 {
         return false;
     }
     let Some(doing) = actor.mission_leaf.as_infantry().map(|leaf| leaf.doing()) else {

@@ -24,8 +24,7 @@ net = ["net"]
 [features]
 wasm = [
     "vera20k-util/wasm",
-    "vera20k-skirmish-launch/wasm",
-    "vera20k-sim-world/wasm",
+    "vera20k-sim-command/wasm",
     "dep:web-time",
     "dep:js-sys",
 ]
@@ -33,8 +32,7 @@ wasm-net = ["wasm", "vera20k-util/wasm-net", "dep:wasm-bindgen"]
 wasm-lan = ["wasm-net"]
 test-support = [
     "vera20k-util/test-support",
-    "vera20k-skirmish-launch/test-support",
-    "vera20k-sim-world/test-support",
+    "vera20k-sim-command/test-support",
 ]
 # A focused test build (tools/README.md, "Test groups").
 test-focus = []
@@ -42,11 +40,10 @@ tests-net = []
 
 [dependencies]
 vera20k-util = { path = "../util" }
-vera20k-skirmish-launch = { path = "../skirmish_launch" }
-# The world's command vocabulary and the queues' trait (`NetworkQueues`), not
-# the simulation runtime: an edit to the runtime does not rebuild this crate.
-# The tests drive a whole simulation (`vera20k-sim-runtime`, below).
-vera20k-sim-world = { path = "../sim/ecs_world" }
+# The shared command vocabulary, command queues and NetworkQueues trait, not
+# the ECS world, assets, rules or simulation runtime. Tests drive a whole
+# simulation (`vera20k-sim-runtime`, below).
+vera20k-sim-command = { path = "../sim/command_crate" }
 vera20k-relay-protocol = { path = "../../services/relay-protocol" }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -54,12 +51,18 @@ thiserror = { workspace = true }
 anyhow = { workspace = true }
 log = { workspace = true }
 
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
+# Explicit IPV6_V6ONLY before bind keeps the IPv4 and IPv6 sockets of one
+# logical channel independently bound to the same port on every platform.
+socket2 = "0.6"
+
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 web-time = { version = "1", optional = true }
 js-sys = { version = "0.3", optional = true }
 wasm-bindgen = { version = "0.2", optional = true }
 
 [dev-dependencies]
+vera20k-relay-protocol = { path = "../../services/relay-protocol", features = ["test-support"] }
 vera20k-util = { path = "../util", features = ["test-support"] }
 vera20k-rules = { path = "../rules", features = ["test-support"] }
 vera20k-map = { path = "../map", features = ["test-support"] }

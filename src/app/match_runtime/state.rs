@@ -73,6 +73,8 @@ pub(crate) struct MatchState {
     /// frame remains visible but simulation is frozen; its destination is
     /// committed only after the retail fade/voice-wait sequence completes.
     pub(crate) scenario_exit: Option<crate::app::match_runtime::scenario_exit::ScenarioExitCascade>,
+    /// Draft and art for TS `Dropship_Screen` (0x004B6C30); absent after Continue.
+    pub(crate) dropship_screen: Option<crate::app::dropship_screen::DropshipScreen>,
     /// Match elapsed wall time for the retail score screen. App-local and never
     /// serialized, hashed, or read by deterministic simulation.
     pub(crate) scenario_elapsed_clock: crate::app::match_runtime::frame_pacer::ScenarioElapsedClock,
@@ -87,6 +89,8 @@ pub(crate) struct MatchState {
     /// Floating offline Cheat Panel UI state (`app::cheat_panel`). Never
     /// serialized or admitted in online play.
     pub(crate) cheat_panel: crate::app::cheat_panel::CheatPanelState,
+    /// Loopback JSON-RPC server toggled from the Cheat Panel, stopped with the match.
+    pub(crate) cheat_rpc: crate::app::cheat_rpc::CheatRpcOwner,
 }
 
 /// Closed owner for the active map's `[Basic]` and `[Ranking]` sections, source,
@@ -252,9 +256,33 @@ impl MatchState {
                 .scenario_exit
                 .as_ref()
                 .and_then(|exit| exit.verdict()),
-            pointer_over_cheat_panel: false,
-            cheat_panel_dragging: self.cheat_panel.is_dragging(),
+            pointer_over_panel: false,
+            panel_dragged: self.panel_dragged(),
         }
+    }
+
+    /// Whether the mouse drags what lies over the match: the cheat panel,
+    /// or a client module's node that holds the pointer.
+    pub(crate) fn panel_dragged(&self) -> bool {
+        self.cheat_panel.is_dragging()
+            || self.match_presentation.unit_panel().control_grabbed()
+            || crate::app::ui_modules::holds_pointer(&self.ui_modules)
+    }
+
+    /// Whether the pointer is over the cheat panel or a client module's
+    /// node that takes a press there.
+    fn pointer_over_panel(
+        &self,
+        renderer: &crate::app::renderer_state::RendererState,
+        screen: &crate::ui::game_screen::GameScreen,
+    ) -> bool {
+        crate::app::cheat_panel_runtime::pointer_over_panel(
+            renderer,
+            screen,
+            &self.input,
+            &self.cheat_panel,
+            false,
+        ) || crate::app::ui_modules::pointer_over(&self.ui_modules, &self.match_presentation)
     }
 
     pub(crate) fn presentation_view(
@@ -299,14 +327,7 @@ impl MatchState {
         screen: &crate::ui::game_screen::GameScreen,
     ) -> crate::app::presentation::world::PresentationMatch<'_> {
         let mut view = self.presentation_view();
-        view.flags.pointer_over_cheat_panel =
-            crate::app::cheat_panel_runtime::pointer_over_panel(
-                renderer,
-                screen,
-                &self.input,
-                &self.cheat_panel,
-                false,
-            );
+        view.flags.pointer_over_panel = self.pointer_over_panel(renderer, screen);
         view
     }
 
@@ -315,15 +336,9 @@ impl MatchState {
         renderer: &crate::app::renderer_state::RendererState,
         screen: &crate::ui::game_screen::GameScreen,
     ) -> crate::app::presentation::world::PresentationMatchMut<'_> {
-        let pointer_over_cheat_panel = crate::app::cheat_panel_runtime::pointer_over_panel(
-            renderer,
-            screen,
-            &self.input,
-            &self.cheat_panel,
-            false,
-        );
+        let pointer_over_panel = self.pointer_over_panel(renderer, screen);
         let mut view = self.presentation_mut();
-        view.flags.pointer_over_cheat_panel = pointer_over_cheat_panel;
+        view.flags.pointer_over_panel = pointer_over_panel;
         view
     }
 
@@ -358,6 +373,7 @@ impl MatchState {
         &mut crate::ui::sidebar::gadget_flash::SidebarGadgetState,
         &mut bool,
         &mut crate::app::cheat_panel::CheatPanelState,
+        &mut crate::app::cheat_rpc::CheatRpcOwner,
     ) {
         let (house_colors, sidebar_gadgets) =
             self.match_presentation.house_colors_and_gadgets_mut();
@@ -369,6 +385,7 @@ impl MatchState {
             sidebar_gadgets,
             self.control.sandbox_full_visibility_mut(),
             &mut self.cheat_panel,
+            &mut self.cheat_rpc,
         )
     }
 
@@ -428,13 +445,54 @@ impl MatchState {
         self.control.debug_pause() || self.paused_excluding_debug_pause()
     }
 
+    /// Whether anything but an open menu pauses the match. An online match
+    /// runs on behind a menu.
+    pub(crate) fn paused_besides_menus(&self) -> bool {
+        self.control.debug_pause()
+            || self.local_pause_with_menu(false)
+            || self.multiplayer_paused()
+    }
+
     pub(crate) fn local_paused(&self) -> bool {
         self.control.debug_pause() || self.local_paused_excluding_debug_pause()
     }
 
+    /// The `paused` and `menu_open` the frame decision reads. Offline, the
+    /// loadout screen over its phase lets frames run, as online: the phase
+    /// holds the world itself and counts the countdowns. Presentation, the
+    /// Sidebar clocks and every other reader still see the menu's pause.
+    pub(crate) fn frame_pause_inputs(&self) -> (bool, bool) {
+        if !self.session_mode().is_network() && self.dropship_phase_under_screen() {
+            (self.paused_besides_menus(), false)
+        } else {
+            (self.paused(), self.menus.is_open())
+        }
+    }
+
+    /// Whether the loadout screen is on top over a running loadout phase:
+    /// offline, the in-game menu over it pauses the countdown too.
+    fn dropship_phase_under_screen(&self) -> bool {
+        self.menus.in_game_menu() == crate::ui::pause_menu::InGameMenuState::DropshipLoadout
+            && self.choosing_dropship_loadout()
+    }
+
+    /// Whether the player's loadout screen is open, also under the in-game
+    /// menu, over a running loadout phase.
+    pub(crate) fn choosing_dropship_loadout(&self) -> bool {
+        self.dropship_screen.is_some()
+            && self
+                .sim_runtime
+                .runtime()
+                .is_some_and(|runtime| runtime.simulation.dropship_phase_pending_or_active())
+    }
+
     fn local_paused_excluding_debug_pause(&self) -> bool {
+        self.local_pause_with_menu(self.menus.is_open())
+    }
+
+    fn local_pause_with_menu(&self, menu_open: bool) -> bool {
         local_pause_excluding_debug_pause(
-            self.menus.is_open(),
+            menu_open,
             self.match_presentation.effects().narrative_sync().pending(),
             self.control.spectate_hold(),
             self.control.spectate_pause(),
@@ -553,7 +611,7 @@ impl MatchState {
             terrain_rect: self.match_presentation.map_view().terrain_rect(),
             scroll_rate: self.match_presentation.in_game_options().scroll_rate,
             is_replay: self.match_diagnostics.is_replay_playback(),
-            cheat_panel_dragging: self.cheat_panel.is_dragging(),
+            panel_dragged: self.panel_dragged(),
         };
         (&mut self.input, world)
     }
@@ -584,6 +642,7 @@ impl MatchState {
         was_locked: bool,
     ) {
         if locked {
+            self.match_presentation.cancel_unit_panel_gesture();
             self.cheat_panel.cancel_gesture();
         }
         let frontend_view = frontend.presentation_view(self.session_mode());
@@ -1141,7 +1200,8 @@ impl MatchState {
 
     /// Ask, with the world home, every kept question a draw answers beside a
     /// lent tick (`sim_host::home_answer`): cursor targets/feedback, ferry and
-    /// guard-zone clicks, planning hover, and tactical tooltip.
+    /// guard-zone clicks, and tactical tooltip. Reuse the
+    /// cursor's selection order for the unit panel in this same frame.
     #[allow(clippy::too_many_arguments, reason = "entry helper forwards caller arguments")]
     pub(crate) fn answer_kept_questions(
         &self,
@@ -1153,7 +1213,7 @@ impl MatchState {
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         strings: &crate::app::strings::Strings,
         settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
-    ) {
+    ) -> Vec<u64> {
         let targets = self.cursor_targets(config, rules);
         self.current_cursor_feedback_kind(
             platform,
@@ -1167,16 +1227,6 @@ impl MatchState {
         );
         crate::app::input::ferry::armed_click_accepted(&self.input, &self.sim_runtime);
         crate::app::input::guard_zone::armed_click_accepted(&self.input, &self.sim_runtime);
-        crate::app::input::planning_mode::hover_node(
-            platform,
-            renderer,
-            frontend.chrome.screen(),
-            &self.input,
-            &self.sim_runtime,
-            self.match_presentation.sidebar_layout_spec(),
-            rules,
-            settings,
-        );
         crate::app::input::tooltips::answer_kept_tactical_tip(
             platform,
             config,
@@ -1187,6 +1237,7 @@ impl MatchState {
             strings,
             settings,
         );
+        targets.selected
     }
 
     /// Whether the current cursor sits over the minimap or any live sidebar view.
@@ -1672,15 +1723,13 @@ mod tests {
     fn pause_lock_cancels_active_cheat_panel_drag() {
         let mut panel = crate::app::cheat_panel::CheatPanelState::new();
         panel.set_admitted(true);
-        let chip = panel.layout().collapsed_chip;
-        let _ = panel.pointer_button(
-            chip.x + 10.0,
-            chip.y + 10.0,
-            winit::event::MouseButton::Left,
-            true,
-        );
-        assert!(panel.pointer_moved(chip.x - 40.0, chip.y + 30.0));
-        assert!(panel.is_dragging(), "chip drag must start an active drag");
+        assert!(panel.toggle_open());
+        let title = panel.layout().title_bar;
+        let x = title.x + 10.0;
+        let y = title.y + title.h * 0.5;
+        assert!(panel.pointer_button(x, y, winit::event::MouseButton::Left, true).0);
+        assert!(panel.pointer_moved(x - 40.0, y + 30.0));
+        assert!(panel.is_dragging(), "title drag must start an active drag");
 
         super::cancel_cheat_panel_gesture_on_lock(&mut panel, false);
         assert!(

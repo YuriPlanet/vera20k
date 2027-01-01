@@ -4,7 +4,7 @@
 use super::{
     ATTACK, ATTACK_MOVE, ArmyState, CAPTURE, DEPLOY, DEPLOY_MCV, ENTER, FIRE_CELL, GUARD_AREA,
     LastOrder, MOVE, Own, PLANT_C4, Reach, STRIKE_ATTACK, STRIKE_MOVE, Seen, StructureAvoidance,
-    TEAM_RELIEF, UNDEPLOY_BUILDING, WATCH_MOVE, cell_key, decode_cell_key, distance_sq,
+    TEAM_RELIEF, WATCH_MOVE, cell_key, decode_cell_key, distance_sq,
 };
 use crate::rules::mission_data::MissionType;
 use crate::sim::combat::TargetKind;
@@ -43,6 +43,7 @@ pub(crate) struct Orders<'a> {
     frame: u32,
     commander_control: bool,
     avoid: Option<StructureAvoidance<'a>>,
+    pub(super) jobs: super::jobs::Jobs,
     groups: Vec<Vec<CommandEnvelope>>,
     /// Units that hold where they stand this think: deployed infantry with
     /// an enemy in reach. Other orders pass them by.
@@ -50,6 +51,9 @@ pub(crate) struct Orders<'a> {
     /// Projected damage from this decision only. Siege, individual fire and
     /// the final group order all need to know which targets are covered.
     assigned_damage: BTreeMap<u64, i64>,
+    /// Live requests from staged spies. Rebuilt every think, never an order
+    /// to walk past a detector on the assumption a missile will hit.
+    pub(super) spy_cover: BTreeMap<u64, u64>,
 }
 
 impl<'a> Orders<'a> {
@@ -60,9 +64,11 @@ impl<'a> Orders<'a> {
             frame,
             commander_control: true,
             avoid: None,
+            jobs: super::jobs::Jobs::default(),
             groups: Vec::new(),
             hold: BTreeSet::new(),
             assigned_damage: BTreeMap::new(),
+            spy_cover: BTreeMap::new(),
         }
     }
 
@@ -116,7 +122,7 @@ impl<'a> Orders<'a> {
                 .is_some_and(|avoid| avoid.unit_attacking_passive_structure(unit.id))
     }
 
-    fn issue(
+    pub(super) fn issue(
         &mut self,
         state: &mut ArmyState,
         units: &[&Own],
@@ -199,6 +205,26 @@ impl<'a> Orders<'a> {
 
     pub(crate) fn move_to(&mut self, state: &mut ArmyState, units: &[&Own], cell: Cell) {
         self.move_with_kind(state, units, MOVE, cell);
+    }
+
+    /// Deployment requires the chosen cell, even if an obstruction stopped
+    /// the vehicle within the usual three-cell arrival tolerance.
+    pub(super) fn move_to_exact(&mut self, state: &mut ArmyState, unit: &Own, cell: Cell) {
+        if unit.cell != cell {
+            self.issue(state, &[unit], MOVE, cell_key(cell), None, |entity_id| Command::Move {
+                entity_id,
+                target_rx: cell.0,
+                target_ry: cell.1,
+            });
+        }
+    }
+
+    // Separate from fleet movement so a naval attack does not take a
+    // patient back as soon as it crosses the withdrawal threshold.
+    pub(super) fn shore_move(&mut self, state: &mut ArmyState, ship: &Own, cell: Cell) {
+        self.issue(state, &[ship], super::shore::APPROACH, cell_key(cell), None, |entity_id| {
+            Command::Move { entity_id, target_rx: cell.0, target_ry: cell.1 }
+        });
     }
 
     pub(super) fn watch_move(&mut self, state: &mut ArmyState, unit: &Own, cell: Cell) {
@@ -355,25 +381,23 @@ impl<'a> Orders<'a> {
 
     /// MCV `unit` deploys into a Construction Yard (throttled per cell so an
     /// active deploy animation is not spammed every think).
-    fn deployment(&mut self, state: &mut ArmyState, entity_id: u64, kind: u8, target: u64) -> bool {
+    fn deployment(&mut self, state: &mut ArmyState, entity_id: u64, target: u64) -> bool {
         if state.orders.get(&entity_id).is_some_and(|last| {
-            last.kind == kind && last.target == target && self.frame.saturating_sub(last.frame) < 90
+            last.kind == DEPLOY_MCV
+                && last.target == target
+                && self.frame.saturating_sub(last.frame) < 90
         }) {
             return false;
         }
         state.orders.insert(
             entity_id,
             LastOrder {
-                kind,
+                kind: DEPLOY_MCV,
                 target,
                 frame: self.frame,
             },
         );
-        self.push([if kind == UNDEPLOY_BUILDING {
-            Command::UndeployBuilding { entity_id }
-        } else {
-            Command::DeployMcv { entity_id }
-        }]);
+        self.push([Command::DeployMcv { entity_id }]);
         true
     }
 
@@ -399,13 +423,7 @@ impl<'a> Orders<'a> {
     }
 
     pub(crate) fn deploy_mcv(&mut self, state: &mut ArmyState, unit: &Own) {
-        self.deployment(state, unit.id, DEPLOY_MCV, cell_key(unit.cell));
-    }
-
-    /// Construction Yard `building` packs up into an MCV (throttled per
-    /// building so an active pack-up animation is not re-issued every think).
-    pub(crate) fn undeploy_building(&mut self, state: &mut ArmyState, building: &Own) {
-        self.deployment(state, building.id, UNDEPLOY_BUILDING, building.id);
+        self.deployment(state, unit.id, cell_key(unit.cell));
     }
 
     pub(crate) fn capture(&mut self, state: &mut ArmyState, unit: &Own, target: u64) {
@@ -430,7 +448,7 @@ impl<'a> Orders<'a> {
 
     pub(crate) fn toggle_simple_deploy(&mut self, state: &mut ArmyState, unit: &Own) -> bool {
         self.hold(unit.id);
-        self.deployment(state, unit.id, DEPLOY_MCV, unit.id)
+        self.deployment(state, unit.id, unit.id)
     }
 
     pub(crate) fn launch_super_weapon(&mut self, sw_type_id: InternedId, cell: Cell) {
@@ -465,6 +483,12 @@ impl<'a> Orders<'a> {
     pub(crate) fn enter(&mut self, state: &mut ArmyState, units: &[&Own], transport: u64) {
         self.issue(state, units, ENTER, transport, None, |entity_id| {
             Command::clicked_mission(entity_id, MissionType::Enter, TargetKind::Entity(transport))
+        });
+    }
+
+    pub(super) fn recycle(&mut self, state: &mut ArmyState, unit: &Own, plant: u64) {
+        self.issue(state, &[unit], ENTER, plant, None, |id| {
+            Command::clicked_mission(id, MissionType::Eaten, TargetKind::Entity(plant))
         });
     }
 

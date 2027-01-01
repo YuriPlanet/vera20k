@@ -66,6 +66,14 @@ impl RocketHost for RocketProcessHost<'_> {
     fn vera_only_map(&self) -> bool {
         self.sim.session.map_exceeds_original_size()
     }
+    fn fix_dreadnought_overshoot(&self) -> bool {
+        self.rules.general.fix_original_bugs
+            && self
+                .sim
+                .interner
+                .resolve(self.owner().type_ref())
+                .eq_ignore_ascii_case(&self.rules.missile_spawn.dmisl.type_name)
+    }
     fn spawn_owner_is_elite(&self) -> bool {
         self.owner()
             .seldom
@@ -137,11 +145,10 @@ impl RocketHost for RocketProcessHost<'_> {
             &self.sim.map.resolved_terrain,
             self.id,
             self.rules,
-            None,
         );
     }
     fn tracker_cell(&self) -> (i16, i16) {
-        self.owner().air_tracker_cell()
+        self.sim.substrate.entities.air_tracker_cell(self.id)
     }
     fn tracker_add(&mut self) {
         Simulation::aircraft_tracker_add(&self.sim.session, &mut self.sim.substrate, self.id);
@@ -379,7 +386,7 @@ impl RocketHost for RocketProcessHost<'_> {
             payload: bullet.payload(),
             reason: ProjectileDetonationReason::DeathWeapon,
         };
-        self.sim.commit_logic_projectile_detonations(
+        self.sim.commit_projectile_detonations(
             self.rules,
             Some(self.rules.overlay_registry()),
             &[detonation],
@@ -389,6 +396,9 @@ impl RocketHost for RocketProcessHost<'_> {
         destroy_unfired_projectile(&mut self.sim.substrate, &self.sim.projectiles, bullet_id);
         self.sim
             .apply_call_follow_ups(self.rules, &mut self.frame_effects);
+    }
+    fn rocket_explosion(&mut self) {
+        self.sim.kratos_on_rocket_explosion(self.id, self.rules);
     }
     fn uninit(&mut self) {
         self.sim.uninit_with_context(

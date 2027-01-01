@@ -478,6 +478,12 @@ fn the_mutation_arm_matches_native() {
             MovementLayer::Ground,
         );
 
+        let victim_is_head = sim
+            .substrate
+            .occupancy
+            .get(cell.0, cell.1)
+            .is_some_and(|list| list.snapshot_layer(MovementLayer::Ground)[0] == victim);
+
         let event = EntityDamageEvent::direct_receiver(
             victim,
             10_000,
@@ -527,10 +533,15 @@ fn the_mutation_arm_matches_native() {
             assert!(!status.is_dying(), "{row}");
             assert_eq!(core.health().current(), 0, "{row}");
             assert!(mutants.is_empty(), "{row}");
-            assert!(
+            // Still marked, but an object ahead of him links past him
+            // (`0x005F5230`).
+            assert!(status.cell_marked(), "{row}");
+            assert_eq!(
                 sim.substrate
                     .occupancy
-                    .contains_entity(cell.0, cell.1, victim)
+                    .contains_entity(cell.0, cell.1, victim),
+                victim_is_head,
+                "{row}"
             );
             let bits = sim.substrate.raw_cell_occupation.bits_at(
                 crate::sim::occupancy::RawCellKey::Real(cell.0, cell.1),

@@ -10,8 +10,7 @@ use crate::app::input::entity_pick::SelectionMutation;
 use crate::app::match_runtime::sim_host::{SimHost, SimWrite};
 use crate::app::match_runtime::tactical_queries::TargetLineState;
 use crate::app::ui_sound::UiSounds;
-use crate::map::entities::EntityCategory;
-use crate::sim::command::Command;
+use crate::sim::command::{Command, SelectionKind};
 use crate::ui::sidebar::gadget_flash::SidebarGadgetState;
 
 /// Double-tap window for the centre-on-group shortcut, in milliseconds.
@@ -121,6 +120,10 @@ pub fn control_group_action_for_input(
     )
 }
 
+fn control_group_id(slot: usize) -> i32 {
+    ((slot + 9) % 10) as i32
+}
+
 /// CreateTeamCommand535CC0 passes its one-based parameter to TeamAssign731060;
 /// TeamClear7310D0 (command bar6D0990) performs its clear without setting any
 /// selected fields. The simulation owns both effects on Techno+214, or in a
@@ -139,7 +142,7 @@ pub fn schedule_control_group_assignment(
         sim,
         owner,
         Command::AssignControlGroup {
-            group: ((slot + 9) % 10) as i32,
+            group: control_group_id(slot),
             entity_ids,
         },
     )
@@ -171,7 +174,7 @@ fn center_team_deselects(
     selected.first().is_some_and(|first| {
         let foot = sim
             .and_then(|sim| sim.entities().get(*first))
-            .is_some_and(|entity| entity.category() != EntityCategory::Structure);
+            .is_some_and(|entity| entity.category().is_foot());
         !(foot && group.contains(first))
     })
 }
@@ -183,9 +186,8 @@ pub struct TeamSelection {
     pub select: Vec<u64>,
 }
 
-/// What CenterCamera `0x007313A0`, AddTeam `0x007314C0` or Recall
-/// `0x007311C0` does to the selection. `None` when the key clears nothing
-/// and finds no unselected member to Select, so nothing is queued.
+/// The selection requested by a center, add or recall command.
+/// Skip an unchanged group only after earlier selection callbacks finish.
 pub fn team_selection(
     sim: Option<&crate::sim::world::Simulation>,
     action: GroupPressAction,
@@ -204,8 +206,12 @@ pub fn team_selection(
         GroupPressAction::AddToSelection => false,
         GroupPressAction::Assign => return None,
     };
-    (clear || select.iter().any(|id| !selected.contains(id)))
-        .then_some(TeamSelection { clear, select })
+    // A queued tag can transfer a unit and remove a predicted planning
+    // partner. Keep the explicit team walk so it sees the live selection.
+    (clear
+        || select.iter().any(|id| !selected.contains(id))
+        || (!select.is_empty() && sim.is_some_and(|sim| sim.has_pending_selection_gesture())))
+    .then_some(TeamSelection { clear, select })
 }
 
 /// The members a team walk Selects, in its order. Recall `0x007311C0`,
@@ -344,13 +350,17 @@ pub fn handle_control_group_command(
             // centres on the resulting selection (`MapClass::CenterMap
             // 0x004AE290` at `0x0073149E`), extra kept units included.
             if let Some(selection) = selection {
-                queue_team_selection(ctx, sounds, selection);
+                let kind = SelectionKind::CenterTeam {
+                    group: control_group_id(group_idx),
+                    order: selected,
+                };
+                queue_team_selection(ctx, sounds, selection, kind);
             }
             true
         }
         GroupPressAction::AddToSelection => {
             if let Some(selection) = selection {
-                queue_team_selection(ctx, sounds, selection);
+                queue_team_selection(ctx, sounds, selection, SelectionKind::Team);
             }
             false
         }
@@ -362,7 +372,7 @@ pub fn handle_control_group_command(
                 crate::util::time::Instant::now(),
             )));
             if let Some(selection) = selection {
-                queue_team_selection(ctx, sounds, selection);
+                queue_team_selection(ctx, sounds, selection, SelectionKind::Team);
             }
             apply_selection_action_line_policy(
                 ctx.bus.sim_runtime,
@@ -380,6 +390,7 @@ fn queue_team_selection(
     ctx: &mut SelectionCtx<'_>,
     sounds: &mut UiSounds,
     selection: TeamSelection,
+    kind: SelectionKind,
 ) {
     apply_selection_mutation(
         ctx,
@@ -387,6 +398,7 @@ fn queue_team_selection(
         SelectionMutation {
             clear: selection.clear,
             select: selection.select,
+            kind,
             ..Default::default()
         },
         TEAM_SELECTION_VOICE_POLICY,

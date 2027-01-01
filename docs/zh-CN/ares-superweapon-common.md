@@ -41,7 +41,7 @@ Text.Ready=TXT_RELEASE
 
 - `SW.ChargeToDrainRatio` 在该类型的充能—耗电 ClickFire（`0x10035130`）与图标 AnimStage（`0x10035420`）中取代 `[General] ChargeToDrainRatio=`。Ares 对局还会把阶段钳制在 54（`0x100354C0`），并让电脑阵营像人类一样切换耗电。
 - `Money.DrainAmount` / `Money.DrainDelay` 在耗电进行期间按计时器每 `DrainDelay` 帧结算一次；付不起的金额会终止耗电（`0x100358A0`）。人类阵营会在每个客户端上听到 `EVA.InsufficientFunds` 并看到 `Message.InsufficientFunds`。
-- `SW.Unstoppable` 会拒绝在正在耗电的类型上点击侧边栏（`0x10034DA0`）。
+- `SW.Unstoppable` 会拒绝在正在耗电的类型上点击侧边栏（`0x10034DA0`）。对设置了 `Money.Amount` 的 `Type=Battery`，它也拒绝脚本、触发器或模块提前关闭效果。
 - `SW.AlwaysGranted` 让可用的类型无需提供建筑即可授予（`0x10038F10`）；可用性门槛仍然生效。低电力下的授予只保留 `IsPowered=yes` 的类型。
 - 阵营的 Super 遍历由 Ares 接管（钩子 `0x50AF10`、`0x10039450`）：提供建筑只有在在线、未处于 EMP 且有操作员时才为其 Super 供电，并且只有在未超时空传送、未在建造或出售时才为它们充能（`0x10038F10`）。`IsPowered=yes` 的类型在没有供电建筑或低电力时被挂起，其他类型在没有充能建筑时被挂起——原版遍历从不会挂起它们。
 - `SW.CreateRadarEvent` 为新类型的发射加上 13 号雷达事件（`0x10032ED0`）。
@@ -61,4 +61,4 @@ Text.Ready=TXT_RELEASE
 
 ## 未包含
 
-`Type=DropPod`（需要 DropPod 移动器）、`NoCursor`/`Cursor`（Ares 的 `[MouseCursors]` 光标类型）、`Light.*`、`Message.Abort`，以及原版类型重定向（经 Protect 转发的 `IronCurtain`/`ForceShield` 与其他原版处理程序），都不在本次移植范围内；AI 的 Stealth 与 IronCurtain 目标选择器同样不在（电脑阵营不会自行发射 SonarPulse 或 Protect）。激活与停用时引发的触发事件见 [ares-triggers.md](ares-triggers.md)。
+`Type=DropPod`（需要 DropPod 移动器）、`NoCursor`/`Cursor`（Ares 的 `[MouseCursors]` 光标类型）、`Light.*`、`Message.Abort`，以及原版 `ForceShield` 转交 Protect 的其余部分（只移植了它罩住哪些建筑），都不在本次移植范围内；AI 的 Stealth 与 IronCurtain 目标选择器同样不在（电脑阵营不会自行发射 SonarPulse 或 Protect）。激活与停用时引发的触发事件见 [ares-triggers.md](ares-triggers.md)。

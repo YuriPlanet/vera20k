@@ -2,6 +2,37 @@
 
 This packet executes original active-retail instructions over the stock Shrapnel Mountain broken low bridge. It is a bounded repair witness, not a native scenario loader or a whole-game comparison. Native instructions are never patched. CPU writes into `.text` fail and the complete mapped `.text` hash must remain unchanged.
 
+## Shared packet and map harness
+
+This directory also owns shared packet, raw-map and repair plumbing imported
+by the rest of `tools/` (listed in the
+[spatial shared fixture owners](../README.md#shared-fixture-owners)):
+
+- `packet_io.py` provides compressed packet reading/writing, publication
+  projection and `finish_vectors`; `map_facts.py` provides raw MAP decoding
+  (`decode_cells`); `retail_inputs.py` provides `Rules`, `theater` and
+  `ASSETS`; `shrapnel_repair.py` provides `Repair`, `ResidentRepair`,
+  `rng_state`, `physical_map` and `input_case`.
+- `zone_composition.py` and `hierarchy_composition.py` provide
+  `ConnectivityRepair`, `HierarchyRepair` and map plane constants;
+  `validate_packet.py` exports `sha` to the Anytown packet validator.
+  `production_inputs.py` is this packet's frozen production projection, not a
+  general retail reader.
+
+Consumers include `anytown_damage/`, `shrapnel_damage/`, `fv_cell_attack/`,
+top-level `spatial_oracle` producers, `rmg_oracle/` and
+`procedural_drawing_oracle/`. Some `input_oracle/` tools depend on this
+package through other tools. Follow the
+[shared fixture validation instructions](../README.md#shared-fixture-owners)
+before publishing.
+
+Keep the existing module paths stable: this packet's `receipt.json` records
+runner modules under `tools.spatial_oracle.shrapnel_repair.*`, the
+reproduction commands use `python -m tools.spatial_oracle.shrapnel_repair...`,
+and other packets hash `shrapnel_repair.json.gz`. If shared code is ever
+extracted, keep the old module paths working as replay-compatible entry points
+and preserve the published path strings.
+
 ## Inputs and limits
 
 The physical `XShrapnel.MAP` bytes are from `multimd.mix`, entry `0x38D73A35`, SHA256 `c32e412e938e1b9a0b29f89ff9bc0e6f410f75bc76701fb4acef6581fd19b438`. It is SNOW, Size82,82, raw LocalSize5,6,71,70. Actual567230 normalization executes and leaves those bounds unchanged. Every supplied crop cell's tile, subtile, elevation, overlay and overlay-data byte is checked against decoded physical MAP packs. The MapGen, Main and Scenario logical states (disabled byte, two cursors and250 words; three native padding bytes supplied as zero), cell flags, crop land/class values and full navigation input planes are explicitly recorded production inputs. They do not prove native map-loading equivalence.

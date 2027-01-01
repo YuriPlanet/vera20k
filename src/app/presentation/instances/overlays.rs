@@ -7,6 +7,7 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
+use smol_str::StrExt;
 use std::collections::{BTreeMap, HashMap};
 
 use crate::app::presentation::world::PresentationMatch;
@@ -499,12 +500,33 @@ pub(crate) fn build_display_effect_instances(
     )
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn build_display_effect_instances_with_stats(
     input: &DisplayEffectInputs<'_>,
     ground_objects: &mut crate::app::presentation::render::draw_plan_lowering::PlannedObjects,
     ground_order: &crate::app::presentation::render::draw_plan_lowering::NativeDisplayOrder,
     prepared_building_anims: crate::app::presentation::render::draw_plan_lowering::PlannedObjects,
+    particle_stats: Option<&mut super::particles::ParticleBuildStats>,
+) -> Option<Vec<super::particles::ParticleDrawObservation>> {
+    build_display_effect_instances_with_smooth(
+        input,
+        ground_objects,
+        ground_order,
+        prepared_building_anims,
+        particle_stats,
+        false,
+        super::MatchEffectSight::new(input.sim, false),
+    )
+}
+
+pub(crate) fn build_display_effect_instances_with_smooth(
+    input: &DisplayEffectInputs<'_>,
+    ground_objects: &mut crate::app::presentation::render::draw_plan_lowering::PlannedObjects,
+    ground_order: &crate::app::presentation::render::draw_plan_lowering::NativeDisplayOrder,
+    prepared_building_anims: crate::app::presentation::render::draw_plan_lowering::PlannedObjects,
     mut particle_stats: Option<&mut super::particles::ParticleBuildStats>,
+    smooth_lighting: bool,
+    effect_sight: Option<super::MatchEffectSight<'_>>,
 ) -> Option<Vec<super::particles::ParticleDrawObservation>> {
     // The building slot anims planned ahead, each taken at its own encounter.
     let (prepared, prepared_sprites) = prepared_building_anims.into_parts();
@@ -534,6 +556,12 @@ pub(crate) fn build_display_effect_instances_with_stats(
         .atlas
         .map(|atlas| AnimTypeArts::new(input.rules, atlas));
     let phobos = input.rules.phobos();
+    // `IsVeins` uses the local player's scheme even when visibility is unrestricted.
+    let player_house_color = crate::render::sprite_atlas::local_player_scheme(
+        sim.session().current_house(),
+        sim.interner(),
+        Some(input.house_colors),
+    );
     for member in input.frame.display_members(sim).effects() {
         let stable_id = member.id;
         // Tactical_ObjectRenderingLoop6D8DB0 tests each member's place
@@ -665,26 +693,25 @@ pub(crate) fn build_display_effect_instances_with_stats(
         let Ok(frame) = u16::try_from(anim.runtime().current_frame.wrapping_add(start)) else {
             continue;
         };
-        // Phobos `TheaterPalette=` overrides the runtime cell-drawer choice
-        // (terrain tile anims default true, other anims false), except that
-        // IsVeins keeps native precedence and stays on its existing arm.
+        // `IsVeins` takes priority over terrain defaults and Phobos overrides.
         let cell_drawer =
             crate::render::sprite_atlas::anim_cell_drawer(config, anim.use_cell_drawer(), phobos);
-        // Native `UseCellLightConvert` (`0x4231FB`) precedes AltPalette
-        // (`0x4232E2`): a cell-drawn anim keeps its cell palette and never
-        // selects or reports an AltPalette/remap house colour.
-        let remap_color = if cell_drawer {
+        // Cell colours take priority over explicit remaps and `AltPalette`.
+        // Other animations use the same scheme selection as the atlas.
+        let palette_key = if cell_drawer {
             None
         } else {
-            crate::render::sprite_atlas::anim_palette_color(
+            crate::render::sprite_atlas::anim_palette_key(
                 anim,
                 config,
                 sim.interner(),
                 input.house_colors,
                 Some(input.rules),
+                player_house_color,
             )
         };
-        let palette_light = crate::app::presentation::lighting::anim_palette_light(
+        let remap_color = palette_key.map(|(_, color)| color);
+        let palette_light = crate::app::presentation::lighting::anim_palette_light_with_smooth(
             input.lighting,
             (rx, ry),
             config,
@@ -696,16 +723,19 @@ pub(crate) fn build_display_effect_instances_with_stats(
                 .copied()
                 .unwrap_or(1000),
             phobos,
+            smooth_lighting.then_some(lift_px),
         );
         let key = ShpSpriteKey {
             palette_context: if cell_drawer {
                 crate::render::sprite_atlas::ShpPaletteContext::AnimCell
-            } else if remap_color.is_some() {
-                crate::render::sprite_atlas::anim_remap_context(anim)
+            } else if let Some((context, _)) = palette_key {
+                context
             } else {
                 crate::render::sprite_atlas::ShpPaletteContext::GlobalAnim
             },
-            type_id: type_name.into(),
+            // The interner preserves the first spelling it saw. ART and
+            // the atlas identify the same effect regardless of that spelling.
+            type_id: type_name.to_ascii_uppercase_smolstr(),
             facing: 0,
             frame,
             house_color: if cell_drawer {
@@ -772,6 +802,14 @@ pub(crate) fn build_display_effect_instances_with_stats(
             }
             _ => (tint, palette_light),
         };
+        if !crate::sim::anim_class::anim_kratos_visible_to(
+            anim,
+            local_owner,
+            sim.interner(),
+            sim.house_alliances(),
+        ) {
+            continue;
+        }
         let Some(flags) = anim_instance_flags(
             config,
             anim.draw_flags(),
@@ -841,7 +879,10 @@ pub(crate) fn build_display_effect_instances_with_stats(
             ),
             ..Default::default()
         };
-        if let Some(parent) = ground_order.object_draw(anim.stable_id(), SpriteEncoding::Plain) {
+        let surface_wake = config.is_some_and(|art| art.flat && !art.tiled)
+            && anim.owner_entity().is_none()
+            && type_name.eq_ignore_ascii_case(&input.rules.general.wake.name);
+        if let Some(parent) = ground_order.anim_draw(anim.stable_id(), surface_wake) {
             ground_objects.object_with(parent, |pieces| {
                 super::anim_draw::anim_draw_pieces(
                     atlas,
@@ -880,6 +921,7 @@ pub(crate) fn build_display_effect_instances_with_stats(
         &context,
         ground_objects,
         particle_stats.as_deref_mut(),
+        effect_sight,
     );
     #[cfg(any(test, feature = "perf"))]
     if let (Some(stats), Some(started)) = (particle_stats, ares_started) {
@@ -976,7 +1018,7 @@ pub(super) fn anim_instance_flags(
     let result = crate::sim::anim_class::anim_translucency_selection(
         crate::sim::anim_class::AnimTranslucencyInput {
             base_flags,
-            forced_translucent: draw_runtime.forced_translucent,
+            forced_translucent: draw_runtime.forced_translucent || draw_runtime.kratos_translucent,
             double_thick: config.is_some_and(|value| value.double_thick),
             translucency_detail_level: config.map_or(0, |value| value.translucency_detail_level),
             // Draw-time detail is presentation state and does not enter simulation.
@@ -1106,20 +1148,36 @@ fn ordinary_overlay_palette_light(
     flags: Option<&OverlayTypeFlags>,
     light_grid: &crate::map::lighting::CellLightGrid,
     cell: (u16, u16),
+    smooth_lift_px: Option<i32>,
 ) -> crate::render::palette_light::PaletteLight {
-    use crate::render::palette_light::PaletteLight;
+    use crate::render::palette_light::{PaletteLight, SMOOTH_MODE_LIFT};
     match flags {
         Some(f) if f.tiberium => PaletteLight::plain(53, 1000),
-        Some(f) if f.wall => {
-            crate::app::presentation::lighting::body_palette_light(light_grid, cell, 0)
-        }
-        _ if overlay_id == 0x7E => PaletteLight::plain(
-            53,
-            light_grid
-                .cell_light_at(cell)
-                .map_or(1000, |l| l.common_scalar),
+        Some(f) if f.wall => crate::app::presentation::lighting::body_palette_light_with_smooth(
+            light_grid,
+            cell,
+            0,
+            smooth_lift_px,
         ),
-        _ => PaletteLight::cell(light_grid, cell, false),
+        _ if overlay_id == 0x7E => match smooth_lift_px {
+            Some(lift_px) => PaletteLight::plain(
+                53,
+                light_grid
+                    .cell_light_at(cell)
+                    .map_or(1000, |l| l.base_top_no_lights()),
+            )
+            .with_smooth(lift_px, SMOOTH_MODE_LIFT),
+            None => PaletteLight::plain(
+                53,
+                light_grid
+                    .cell_light_at(cell)
+                    .map_or(1000, |l| l.common_scalar),
+            ),
+        },
+        _ => match smooth_lift_px {
+            Some(lift_px) => PaletteLight::cell_smooth(light_grid, cell, lift_px, SMOOTH_MODE_LIFT),
+            None => PaletteLight::cell(light_grid, cell, false),
+        },
     }
 }
 
@@ -1141,8 +1199,7 @@ struct CellOverlayInputs<'a> {
     viewport: [f32; 2],
     origin_y: f32,
     world_height: f32,
-    /// Translucent fog: walls are objects, so they leave the draw plan when the
-    /// local viewer does not see their cell.
+    /// Local viewer for translucent fog, absent under full visibility.
     viewer: Option<crate::sim::intern::InternedId>,
     /// Unfiltered local player house used for wall colour remapping.
     local_house: Option<crate::sim::intern::InternedId>,
@@ -1152,6 +1209,33 @@ struct CellOverlayInputs<'a> {
     fallback_house_colors: Option<&'a crate::map::houses::HouseColorMap>,
     fog: Option<&'a crate::sim::vision::FogState>,
     fog_of_war: bool,
+    smooth_lighting: bool,
+}
+
+/// Both the body and shadow can give away an unseen crate or wall. Other
+/// overlays, including ore, stay visible through translucent fog.
+pub(super) fn translucent_fog_conceals_overlay(
+    flags: Option<&OverlayTypeFlags>,
+    wall_owner: Option<crate::sim::intern::InternedId>,
+    cell: (u16, u16),
+    viewer: Option<crate::sim::intern::InternedId>,
+    fog: Option<&crate::sim::vision::FogState>,
+    fog_of_war: bool,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+) -> bool {
+    let Some(flags) = flags.filter(|f| f.wall || f.crate_type) else {
+        return false;
+    };
+    let (Some(viewer), Some(fog)) = (viewer, fog) else {
+        return false;
+    };
+    !fog.client_sight(viewer).shows_wall_or_crate(
+        cell,
+        flags.crate_type,
+        wall_owner,
+        fog_of_war,
+        terrain,
+    )
 }
 
 /// House colour index used to remap a wall overlay's house-colour pixels.
@@ -1263,18 +1347,15 @@ fn build_cell_overlay_bodies(input: &CellOverlayInputs<'_>, bodies: &mut Vec<sup
         }
         let overlay_registry = input.registry;
         let overlay_flags = overlay_registry.and_then(|reg| reg.flags(live_overlay_id));
-        // Walls are owned objects, not scenery: translucent fog keeps terrain,
-        // ore and trees visible but must not expose unseen wall lines.
-        if overlay_flags.is_some_and(|flags| flags.wall)
-            && super::helpers::translucent_fog_conceals_cell(
-                input.viewer,
-                input.fog,
-                entry.rx,
-                entry.ry,
-                input.fog_of_war,
-                input.terrain,
-            )
-        {
+        if translucent_fog_conceals_overlay(
+            overlay_flags,
+            live_overlay_cell.and_then(|cell| cell.wall_owner),
+            (entry.rx, entry.ry),
+            input.viewer,
+            input.fog,
+            input.fog_of_war,
+            input.terrain,
+        ) {
             continue;
         }
         let slope_type = input
@@ -1424,6 +1505,7 @@ fn build_cell_overlay_bodies(input: &CellOverlayInputs<'_>, bodies: &mut Vec<sup
             overlay_flags,
             input.lighting,
             (entry.rx, entry.ry),
+            input.smooth_lighting.then_some(i32::from(depth_z as i8) * 15),
         );
         let mut instance = SpriteInstance {
             position: [
@@ -1452,7 +1534,11 @@ fn build_cell_overlay_bodies(input: &CellOverlayInputs<'_>, bodies: &mut Vec<sup
         bodies.push(super::CellBody {
             cell: (entry.rx, entry.ry),
             draw: super::CellBodyDraw {
-                atlas: super::CellBodyAtlas::Overlay,
+                atlas: if spr.page == 1 {
+                    super::CellBodyAtlas::Overlay4x
+                } else {
+                    super::CellBodyAtlas::Overlay
+                },
                 render_z: body_z.render_z,
             },
             instance,
@@ -1528,6 +1614,7 @@ fn terrain_object_window(
 ///
 /// High-bridge bodies and every overlay shadow come from `instances::bridges`.
 /// Low bridges (LOBRDG*) are ordinary bodies on the regular overlay atlas.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_overlay_instances(
     config: &crate::app::config::Config,
     match_state: PresentationMatch<'_>,
@@ -1535,6 +1622,7 @@ pub(crate) fn build_overlay_instances(
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     sw: f32,
     sh: f32,
+    smooth_lighting: bool,
     bodies: &mut Vec<super::CellBody>,
     ground_objects: &mut crate::app::presentation::render::draw_plan_lowering::PlannedObjects,
     ground_order: &crate::app::presentation::render::draw_plan_lowering::NativeDisplayOrder,
@@ -1565,7 +1653,8 @@ pub(crate) fn build_overlay_instances(
                 (
                     local_house,
                     local_house.filter(|_| {
-                        config.translucent_fog_enabled() && !match_state.sandbox_full_visibility()
+                        config.fog_conceals_objects(sim.session())
+                            && !match_state.sandbox_full_visibility()
                     }),
                     Some(sim.fog()),
                     super::helpers::effective_fog_of_war(sim, local_house),
@@ -1609,6 +1698,7 @@ pub(crate) fn build_overlay_instances(
         fallback_house_colors: Some(match_state.match_presentation.house_color_map()),
         fog,
         fog_of_war,
+        smooth_lighting,
     };
     build_cell_overlay_bodies(&input, bodies);
     if cfg!(debug_assertions) && window != crate::render::cell_window::CellWindow::Whole {
@@ -1794,11 +1884,28 @@ pub(crate) fn build_overlay_instances(
         // global ordinary Convert/top; ordinary trees select cell Convert/common.
         let light_grid = match_state.match_presentation.effects().lighting().grid();
         let palette_light = if spawns_tiberium {
-            crate::render::palette_light::PaletteLight::plain(
-                53,
-                light_grid
-                    .cell_light_at(obj.cell())
-                    .map_or(1000, |l| l.top_scalar),
+            if smooth_lighting {
+                crate::render::palette_light::PaletteLight::plain(
+                    53,
+                    light_grid
+                        .cell_light_at(obj.cell())
+                        .map_or(1000, |l| l.base_top_no_lights()),
+                )
+                .with_smooth(lift_px, crate::render::palette_light::SMOOTH_MODE_LIFT)
+            } else {
+                crate::render::palette_light::PaletteLight::plain(
+                    53,
+                    light_grid
+                        .cell_light_at(obj.cell())
+                        .map_or(1000, |l| l.top_scalar),
+                )
+            }
+        } else if smooth_lighting {
+            crate::render::palette_light::PaletteLight::cell_smooth(
+                light_grid,
+                obj.cell(),
+                lift_px,
+                crate::render::palette_light::SMOOTH_MODE_LIFT,
             )
         } else {
             crate::render::palette_light::PaletteLight::cell(light_grid, obj.cell(), false)
@@ -1830,11 +1937,16 @@ pub(crate) fn build_overlay_instances(
         let pieces = [(TerrainPiece::Body, body), (TerrainPiece::Shadow, shadow)]
             .into_iter()
             .filter_map(|(piece, sprite)| {
+                let sprite = sprite?;
                 Some(ObjectPieceInstance {
-                    target: ObjectTexture::TerrainShp(piece),
+                    target: if sprite.page == 1 {
+                        ObjectTexture::TerrainShp4x(piece)
+                    } else {
+                        ObjectTexture::TerrainShp(piece)
+                    },
                     render_z,
                     instance: native_terrain_instance(
-                        sprite?,
+                        sprite,
                         piece,
                         point,
                         lift_px,
@@ -1958,11 +2070,12 @@ pub(crate) fn build_weapon_wave_instances(
     else {
         return;
     };
-    let observer = (!sim.session().is_observer_view())
-        .then(|| crate::app::input::commands::preferred_local_owner(&match_state.sim_runtime))
-        .flatten()
-        .as_deref()
-        .and_then(|owner| sim.interner().get(owner));
+    let observer = (!sim.session().is_observer_view()
+        && !(sim.session().uses_match_fog() && match_state.sandbox_full_visibility()))
+    .then(|| crate::app::input::commands::preferred_local_owner(&match_state.sim_runtime))
+    .flatten()
+    .as_deref()
+    .and_then(|owner| sim.interner().get(owner));
     let camera = [match_state.input.camera_x(), match_state.input.camera_y()]
         .map(|value| value.floor() as i32);
     let rules = &match_state
@@ -2143,6 +2256,97 @@ mod tests {
     use crate::sim::terrain_object::{
         TerrainObjectLifecycle, TerrainObjectState, TerrainObjectStore,
     };
+
+    #[test]
+    fn translucent_fog_hides_unseen_crates_and_walls_but_keeps_ore() {
+        use crate::rules::overlay_types::OverlayTypeRegistry;
+        use crate::sim::vision::FogState;
+
+        let ini = IniFile::from_str(
+            "[OverlayTypes]\n0=CRATE\n1=WCRATE\n2=FENCE\n3=ORE\n\
+             [CRATE]\nCrate=yes\n[WCRATE]\nCrate=yes\nLand=Water\n\
+             [FENCE]\nWall=yes\n[ORE]\nTiberium=yes\n",
+        );
+        let registry = OverlayTypeRegistry::from_ini(&ini, None);
+        let owner = crate::sim::intern::test_intern("Americans");
+        let viewer = Some(owner);
+        let hidden = |name, viewer, fog: &FogState, fog_of_war| {
+            let flags = registry.flags_by_name(name).unwrap();
+            super::translucent_fog_conceals_overlay(
+                Some(flags),
+                None,
+                (3, 4),
+                viewer,
+                Some(fog),
+                fog_of_war,
+                None,
+            )
+        };
+        let mut fog = FogState::new(8, 8);
+        assert!(hidden("CRATE", viewer, &fog, false));
+        assert!(hidden("WCRATE", viewer, &fog, true));
+        assert!(hidden("FENCE", viewer, &fog, true));
+        assert!(!hidden("ORE", viewer, &fog, true));
+        assert!(!hidden("CRATE", None, &fog, true));
+
+        fog.mark_visible_for_owner(owner, 3, 4);
+        assert!(!hidden("CRATE", viewer, &fog, true));
+        fog.by_owner_mut_for_test()
+            .get_mut(&owner)
+            .unwrap()
+            .clear_all_visible();
+        assert!(!hidden("CRATE", viewer, &fog, false));
+        assert!(hidden("CRATE", viewer, &fog, true));
+    }
+
+    #[test]
+    fn match_fog_keeps_map_and_friendly_walls_but_conceals_crates_and_hostile_walls() {
+        use crate::sim::vision::FogState;
+        let mut sim = crate::sim::world::Simulation::new();
+        let viewer = sim.intern("Viewer");
+        let ally = sim.intern("Ally");
+        let enemy = sim.intern("Enemy");
+        let ini = IniFile::from_str(
+            "[OverlayTypes]\n0=CRATE\n1=WCRATE\n2=FENCE\n3=ORE\n\
+             [CRATE]\nCrate=yes\n[WCRATE]\nCrate=yes\nLand=Water\n\
+             [FENCE]\nWall=yes\n[ORE]\nTiberium=yes\n",
+        );
+        let rules = RuleSet::from_ini(&ini).unwrap();
+        let mut fog = FogState::new(8, 8);
+        fog.set_ground_bits_for_test(viewer, 3, 4, 0x08);
+        fog.prepare_unit_fog(
+            viewer,
+            [ally].into_iter(),
+            true,
+            sim.entities(),
+            sim.interner(),
+            None,
+            &rules,
+            None,
+        );
+        let hidden = |fog: &FogState, kind, owner| {
+            let flags = rules.overlay_registry().flags_by_name(kind).unwrap();
+            super::translucent_fog_conceals_overlay(
+                Some(flags),
+                owner,
+                (3, 4),
+                Some(viewer),
+                Some(fog),
+                true,
+                None,
+            )
+        };
+        assert!(!hidden(&fog, "ORE", None));
+        for wall in [None, Some(viewer), Some(ally)] {
+            assert!(!hidden(&fog, "FENCE", wall));
+        }
+        assert!(hidden(&fog, "FENCE", Some(enemy)));
+        assert!(hidden(&fog, "CRATE", None));
+        assert!(hidden(&fog, "WCRATE", Some(ally)));
+        fog.mark_visible_for_owner(viewer, 3, 4);
+        assert!(!hidden(&fog, "FENCE", Some(enemy)));
+        assert!(!hidden(&fog, "CRATE", None));
+    }
 
     #[test]
     fn gsi_04_10_render_visibility_distinguishes_unregistered_live_and_destroyed() {
@@ -2444,6 +2648,81 @@ mod tests {
         parents.into_owned()
     }
 
+    #[test]
+    fn an_old_wake_stays_under_the_hull_after_the_ship_moves_up_screen() {
+        use crate::app::presentation::render::draw_plan_lowering::{
+            NativeDisplayOrder, ObjectPieceInstance, ObjectTexture, PlannedObjects,
+            lower_object_instances,
+        };
+        use crate::render::tactical_draw_plan::SpriteEncoding;
+        use crate::sim::anim_class::AnimWorldCoord;
+        use crate::sim::components::AnimClassSpawnDescriptor;
+        use crate::sim::world::Simulation;
+        use crate::sim::world::display_layers::DisplayLayer;
+
+        let ini = IniFile::from_str(
+            "[General]\nWake=RIPPLE\n[Animations]\n0=RIPPLE\n1=BUBBLE\n2=MARK\n\
+             [VehicleTypes]\n0=BOAT\n[BOAT]\nStrength=300\nNaval=yes\nSpeed=4\n",
+        );
+        let art = IniFile::from_str(
+            "[RIPPLE]\nLayer=ground\nFlat=yes\nTranslucent=yes\nYSortAdjust=-288\n\
+             [BUBBLE]\nLayer=surface\nFlat=yes\n[MARK]\nLayer=ground\nFlat=yes\n",
+        );
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+        rules.install_art_data(ArtRegistry::from_ini(&art));
+        let names = ["RIPPLE", "BUBBLE", "MARK"];
+        for name in names {
+            rules.bind_anim_frame_count_for_test(name, 4);
+        }
+        let mut sim = Simulation::new();
+        let hull = sim
+            .spawn_object("BOAT", "Russians", 10, 10, 0, &rules)
+            .unwrap();
+        let mut spawn = |name, y| {
+            let world = AnimWorldCoord {
+                x: 10 * 256 + 128,
+                y: y * 256 + 128,
+                z: 0,
+            };
+            let (rx, ry, sub_x, sub_y, level) = world.to_cell_sub_z();
+            let descriptor =
+                AnimClassSpawnDescriptor::new(sim.intern(name), rx, ry, sub_x, sub_y, level);
+            sim.spawn_anim_at_world(&rules, descriptor, world).unwrap()
+        };
+        let old = spawn("RIPPLE", 12);
+        let fresh = spawn("RIPPLE", 10);
+        let bubble = spawn("BUBBLE", 10);
+        let mark = spawn("MARK", 12);
+
+        // The ship has passed the old ripple's sort adjustment. Only the
+        // picture should change, even when pieces arrive in reverse order.
+        let order = NativeDisplayOrder::from_world(&sim, Some(&rules));
+        let boat = order.object_draw(hull, SpriteEncoding::Voxel).unwrap();
+        assert!(order.position(old).unwrap() > order.position(hull).unwrap());
+        let effects =
+            draw_effects_on_presentation_copy(&mut sim, &rules, &test_anim_atlas(&names), fresh);
+        let mut plan: PlannedObjects = effects.into_iter().rev().collect();
+        plan.object(
+            boat,
+            [ObjectPieceInstance {
+                target: ObjectTexture::UnitAtlasPage(0),
+                render_z: RenderZPolicy::ReadOnly,
+                instance: Default::default(),
+            }],
+        );
+        let layers = lower_object_instances(plan);
+        let surface = &layers[usize::from(DisplayLayer::SURFACE.index())];
+        let ground = &layers[usize::from(DisplayLayer::GROUND.index())];
+        assert_eq!(surface.owners, [bubble, fresh, old]);
+        assert_eq!(ground.owners, [hull, mark]);
+        assert!(
+            surface
+                .runs
+                .iter()
+                .all(|run| run.render_z == RenderZPolicy::ReadOnly)
+        );
+    }
+
     /// Under NPatch bug fixes, drawing a mind-control ring on a presentation
     /// copy reads the owner's cloak state from the presentation frame without
     /// touching detached entities, hiding both regular and permanent rings
@@ -2733,7 +3012,7 @@ mod tests {
 
         let mut sim = Simulation::new();
         sim.session_mut_for_test().set_binary_frame_for_test(1050);
-        let mut unit = GameEntity::test_default_of_category(
+        let unit = GameEntity::test_default_of_category(
             1,
             "MTNK",
             "Americans",
@@ -2741,14 +3020,21 @@ mod tests {
             10,
             EntityCategory::Unit,
         );
-        unit.set_invulnerability(Some(InvulnerabilityState::with_tint(
-            CdTimer::from_raw(1050, 1000),
-            InvulnKind::IronCurtain,
-            2,
-            CdTimer::from_raw(1050, 10),
-        )));
-        unit.berserk_mut().set_active_for_test(true);
+        let unit_id = unit.stable_id();
         sim.entities_mut_for_test().insert(unit);
+        sim.entities_mut_for_test().set_invulnerability_for_test(
+            unit_id,
+            Some(InvulnerabilityState::with_tint(
+                CdTimer::from_raw(1050, 1000),
+                InvulnKind::IronCurtain,
+                2,
+                CdTimer::from_raw(1050, 10),
+            )),
+        );
+        sim.entities_mut_for_test().set_berserk_for_test(
+            unit_id,
+            crate::sim::combat::BerserkState::for_test(true, 0),
+        );
 
         let world = AnimWorldCoord {
             x: 10 * 256 + 128,
@@ -2929,6 +3215,7 @@ mod tests {
             offset_y: 0.0,
             draw_point_offset: [0, 0],
             extended: false,
+            page: 0,
         };
         let mut entries: LookupMap<OverlaySpriteKey, OverlaySpriteEntry> = Default::default();
         entries.insert(

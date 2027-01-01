@@ -30,16 +30,18 @@ mod ares_warhead_effects;
 mod attack_target;
 pub(crate) mod base_defense_response;
 pub use vera20k_sim_world::sim::combat::burst;
+pub use vera20k_sim_world::sim::combat::parasite_state;
 
 pub(crate) use vera20k_sim_world::sim::combat::combat_state::health_in_threshold;
+pub(crate) use vera20k_sim_world::sim::combat::combat_state::vehicle_like;
 
 #[cfg(all(test, tests_sim_combat_a_c))]
 mod burst_tests;
-pub mod cell_spread;
+pub use vera20k_sim_combat_core::sim::combat::cell_spread;
 pub mod combat_aoe;
 pub mod damage_text;
 pub(crate) mod combat_targeting;
-pub mod combat_weapon;
+pub use vera20k_sim_combat_core::sim::combat::combat_weapon;
 pub(crate) mod crit;
 #[cfg(all(test, tests_sim_combat_a_c))]
 mod crit_tests;
@@ -51,20 +53,24 @@ pub(crate) mod detonation_anim;
 mod effects;
 pub mod electric_bolt;
 pub mod fire_coord;
-pub mod fire_error;
+pub use vera20k_sim_combat_core::sim::combat::fire_error;
 pub mod fire_error_world;
 mod fire_plan;
 pub mod gattling;
 pub(crate) mod greatest_threat;
 pub mod in_range;
+pub mod module_projectile;
 pub(crate) use vera20k_sim_world::sim::combat::inviso_scatter;
 pub mod laser;
-pub mod line_of_fire;
+pub use vera20k_sim_combat_core::sim::combat::line_of_fire;
+#[cfg(all(test, tests_sim_combat_d_z))]
+mod multi_weapon_tests;
 mod object_health;
 pub(crate) mod parallel_bullets;
 pub mod parallel_fire;
 pub(crate) mod parasite;
-mod phobos_airburst;
+pub use parasite::parasite_can_infect;
+pub(crate) mod phobos_airburst;
 mod projectile_delivery;
 pub mod radiation_beam;
 pub(crate) mod railgun;
@@ -77,10 +83,10 @@ pub mod smudge_dispatch;
 mod techno_death;
 use vera20k_sim_world::sim::combat::threat_mask;
 pub use threat_mask::quarry_mask;
-mod threat_posed;
-pub(crate) mod threat_range;
+use vera20k_sim_combat_core::sim::combat::threat_posed;
+pub(crate) use vera20k_sim_combat_core::sim::combat::threat_range;
 mod unit_damage_response;
-pub mod veterancy;
+pub use vera20k_sim_combat_core::sim::combat::veterancy;
 pub mod world_fire;
 pub mod world_receiver;
 
@@ -160,8 +166,11 @@ mod ts_web_tests;
 mod unit_damage_response_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
 mod walk_attack_tests;
+#[cfg(all(test, tests_sim_combat_d_z))]
+mod weapon_selection_world_tests;
 
 pub use attack_target::object_distance_to;
+pub use attack_target::object_distance_to_point;
 pub use attack_target::{TarCom, TargetKind};
 pub(crate) use attack_target::{
     resolve_target_coords, resolved_target_coords, target_cell_target_coord, target_present,
@@ -178,14 +187,13 @@ pub use effects::{
 pub use in_range::can_fire_at_target;
 pub use in_range::{MaplessTarget, can_fire_at_target_in_query, mapless_in_range};
 pub use object_health::{Health, health_category};
-pub(crate) use projectile_delivery::{FiredBullet, admit_fired_bullet, admit_techno_fired_bullet};
+pub(crate) use projectile_delivery::{FiredBullet, admit_fired_bullet};
 pub use receiver_call::{
     BaseDefenseResponseCallSite, EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags,
     receiver_divisors,
 };
 pub(crate) use receiver_call::current_armor_multiplier;
 pub use receiver_call::{DamageWriteback, TerrainDamageEvent};
-pub(crate) use receiver_health::BerserkState;
 pub use record_kill::{KillCallback, KillRecord, KillSource};
 pub use techno_death::FatalLifecycleStage;
 pub(crate) use techno_death::{
@@ -209,16 +217,18 @@ use projectile_delivery::{
     ProjectileDelivery, bullet_type, classify_projectile_delivery, projectile_arm_delay,
 };
 #[cfg(test)]
+use receiver_call::apply_building_receive_prelude;
+#[cfg(test)]
 use receiver_call::resolve_receive_damage;
-use receiver_call::resolve_receive_damage_with_input;
 use receiver_call::{
-    BuildingReceivePrelude, ResolvedReceiveDamage, apply_building_receive_prelude,
-    area_near_center_ic_isolation_armed, near_center_ic_isolation_armed,
+    BuildingReceivePrelude, ResolvedReceiveDamage, area_near_center_ic_isolation_armed,
     postmortem_duration_for_event, receiver_anger_delta,
 };
 use shrapnel::emit_projectile_shrapnel;
 use techno_death::ConcreteDeathSmudgePlan;
 
+#[cfg(any(test, feature = "test-support"))]
+pub use vera20k_sim_world::sim::combat::BerserkState;
 #[cfg(any(test, feature = "test-support"))]
 pub use attack_target::{
     install_cell_attack_target_for_test, install_entity_attack_target_for_test,
@@ -232,7 +242,7 @@ pub(crate) use effects::ReceiverStageTrace;
 #[cfg(any(test, feature = "test-support"))]
 use effects::tiberium_reduction_amount;
 #[cfg(any(test, feature = "test-support"))]
-use receiver_call::infantry_prone_raw_damage;
+use receiver_call::{infantry_prone_raw_damage, near_center_ic_isolation_armed};
 #[cfg(any(test, feature = "test-support"))]
 pub use receiver_fixture::{
     BaseDefenseResponseTraceEntry, FixtureTrace, commit_area_damage_receivers,
@@ -303,26 +313,6 @@ pub(crate) use techno_death::building_death_announcement;
 
 pub use crate::sim::movement::turret::UnitFacingUpdate;
 
-/// TechnoClass vt+0x80, whether an object counts as a vehicle, by its class:
-/// a Unit that is not `NonVehicle=` (`0x00746400`, UnitType `+0xE1B`), a
-/// building that is a 1x1 `UndeploysInto=` (`0x00457620` → `0x00465D40`,
-/// [`ObjectType::is_1x1_with_undeploy`]), an aircraft its vt+0x50 calls low
-/// (`0x0041B910`), never an infantryman (`0x004263B0`). `low_flying` is that
-/// vt+0x50 in the caller's own map lookup, asked only for an aircraft.
-pub(crate) fn vehicle_like(
-    class: EntityCategory,
-    non_vehicle: bool,
-    is_1x1_with_undeploy: bool,
-    low_flying: impl FnOnce() -> bool,
-) -> bool {
-    match class {
-        EntityCategory::Unit => !non_vehicle,
-        EntityCategory::Structure => is_1x1_with_undeploy,
-        EntityCategory::Aircraft => low_flying(),
-        EntityCategory::Infantry => false,
-    }
-}
-
 /// Call-local arguments of Building Update's two native FireAt sites.
 /// This value is delivered immediately; no future-shot queue retains it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -386,6 +376,9 @@ pub struct CombatEmit {
 /// have committed, but before the world retires the Bullet object itself.
 pub(crate) struct LogicProjectileCommit {
     pub(crate) effects: DeathEffects,
+    /// Every receiver the detonations' area damage collected, in order.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) damage_events: Vec<combat_aoe::AreaDamageReceiver>,
     pub(crate) under_attack_events: Vec<UnderAttackEvent>,
 }
 
@@ -519,4 +512,90 @@ pub fn can_target_house(
     } else {
         flags.contains(AffectedHouse::ENEMIES)
     }
+}
+
+/// Read-only estimate of one stock direct-centre area receiver. No RNG,
+/// event dispatch, HP mutation or simulation clone. Mirrors native
+/// `stock_strike_damage_on_building` (AP022 combat/mod.rs:211): stock
+/// non-Ares only, positive damage, live non-limbo Structure, resolved
+/// warhead, then the shared `ReceiveDamage` receiver. The caller must
+/// establish that the target occupies the actual strike cell and that the
+/// warning is legitimately observed. Extension shields/area hooks are not
+/// certified; returns `None` for unsupported/mod/unknown input.
+pub fn stock_strike_damage_on_building(
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    houses: &crate::sim::houses::Houses,
+    alliances: &HouseAlliances,
+    session: &crate::sim::scenario_session::ScenarioSession,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    rules: &crate::rules::ruleset::RuleSet,
+    target: u64,
+    damage: i32,
+    warhead: &str,
+) -> Option<i32> {
+    if rules.ares() || rules.ares_form() || cfg!(feature = "phobos") || damage <= 0 {
+        return None;
+    }
+    let entity = entities.get(target)?;
+    if entity.category() != crate::map::entities::EntityCategory::Structure
+        || !entities.is_alive(target)
+        || entities.in_limbo(target)
+    {
+        return None;
+    }
+    // Stock-only guarantee: never let hidden Wasm module modifiers or Phobos
+    // AttachEffect armor stages affect this prediction (the receiver would
+    // otherwise fold them into the defence divisors). Unsupported => None.
+    if entity.module_terms().is_some() || entity.phobos_armor_multiplier() != 1.0 {
+        return None;
+    }
+    // Stock strike warheads (e.g. Lightning) may never have been used by a
+    // fired weapon, so their name is not in the live interner yet. Resolve
+    // through a read-only copy that adds the name without changing sim state.
+    let cloned;
+    let interner = if interner.get(warhead).is_some() {
+        interner
+    } else {
+        cloned = interner.clone_with_extra_for_read(warhead);
+        &cloned
+    };
+    let id = interner.get(warhead)?;
+    let event = EntityDamageEvent::area(target, damage, 0, RAD_NO_ATTACKER, None, id);
+    let predicted = receiver_call::resolve_receive_damage(
+        &event,
+        entities,
+        rules,
+        interner,
+        houses,
+        alliances,
+        session.no_damage(),
+        session.tick(),
+        terrain,
+        None,
+    )?;
+    Some(if predicted.outcome.apply_object_damage {
+        predicted.outcome.hp_delta.max(0)
+    } else {
+        0
+    })
+}
+
+/// Preview a single receiver packet without mutating health or firing callbacks.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn forecast_packet(
+    event: &EntityDamageEvent,
+    entities: &EntityStore,
+    rules: &crate::rules::ruleset::RuleSet,
+    interner: &StringInterner,
+    houses: &crate::sim::houses::Houses,
+    alliances: &HouseAlliances,
+    no_damage: bool,
+    tick: u64,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+) -> Option<i32> {
+    let hit = receiver_call::resolve_receive_damage(
+        event, entities, rules, interner, houses, alliances, no_damage, tick, terrain, None,
+    )?.outcome;
+    hit.apply_object_damage.then_some(hit.hp_delta)
 }

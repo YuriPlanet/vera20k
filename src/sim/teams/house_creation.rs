@@ -57,6 +57,10 @@ impl HouseTeamCreation {
         self.timer.start(frame, delay);
     }
 
+    pub fn delay_timer(&mut self, frames: i32) {
+        self.timer.delay(frames);
+    }
+
     /// Fold the timer and the ratio, each tagged and only off its
     /// constructor value, so a house that never ran team creation hashes as
     /// earlier schemas.

@@ -11,8 +11,8 @@
 
 use super::*;
 use crate::app::match_runtime::session::{
-    CooperativeRoundEvent, CooperativeRoundOptions, MatchSession, NetworkAiOptions,
-    NetworkSendRequest,
+    CooperativeRoundEvent, CooperativeRoundOptions, CooperativeRoundStep, MatchSession,
+    NetworkAiOptions, NetworkSendRequest,
 };
 use crate::app::match_runtime::sim_host::SimHost;
 use crate::net::lan_messages::cooperative::{
@@ -134,6 +134,30 @@ pub fn decode_packet(
         }
     };
     Ok(Some(event))
+}
+
+/// Read one received packet against the open round and take it: the round's
+/// next step, or none when the packet is not the round's or the round
+/// refuses it.
+pub fn receive(
+    lan_service: Option<&LanService>,
+    session: &mut MatchSession,
+    difficulty: i32,
+    incoming: &GlobalMessage,
+    now: u32,
+) -> Option<CooperativeRoundStep> {
+    let event = match decode_packet(lan_service, session, incoming, now) {
+        Ok(Some(event)) => event,
+        Ok(None) => return None,
+        Err(error) => {
+            log::debug!("Ignored co-op round packet: {error:#}");
+            return None;
+        }
+    };
+    session
+        .cooperative_round_event(event, difficulty)
+        .inspect_err(|error| log::debug!("Ignored co-op round packet: {error:#}"))
+        .ok()
 }
 
 /// `0x0C` (`0x004706E3`): only this game's hash posts a line, in the

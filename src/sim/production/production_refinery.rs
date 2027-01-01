@@ -2,7 +2,6 @@
 //!
 //! Extracted from production_placement.rs for file-size limits.
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_rect::PlayfieldBounds;
@@ -69,13 +68,13 @@ pub(crate) fn building_free_unit_site(
     entities
         .get_with_status(stable_id)
         .and_then(|(entity, status)| {
-            if entity.category() != EntityCategory::Structure || status.is_dying() {
+            if !entity.category().is_structure() || status.is_dying() {
                 return None;
             }
-let object = interner.object_type(entity.type_ref(), rules)?;
-            let human = houses
-                .get(&entity.owner())
-                .is_some_and(|house| house.uses_player_economy_or_combat_rules(session.rule_policy()));
+            let object = interner.object_type(entity.type_ref(), rules)?;
+            let human = houses.get(&entity.owner()).is_some_and(|house| {
+                house.uses_player_economy_or_combat_rules(session.rule_policy())
+            });
             if human
                 && entity.production_start_price() != 0
                 && entity.production_start_price() <= rules.type_cost(object)
@@ -148,11 +147,16 @@ pub(crate) fn try_spawn_building_free_unit(
     ) else {
         let refund = refund_free_unit(&sim.session, &mut sim.houses, rules, owner, free_unit_type);
         log::warn!(
-            "Completed refinery {} could not construct free unit {}; refunded {} to {}",
-            sim.interner.resolve(building_type),
-            free_unit_type,
-            refund,
-            sim.interner.resolve(owner),
+            "{}",
+            free_unit_refund_warning(
+                &sim.interner,
+                &sim.houses,
+                owner,
+                building_type,
+                free_unit_type,
+                refund,
+                "construct",
+            ),
         );
         return false;
     };
@@ -175,7 +179,7 @@ pub(crate) fn try_spawn_building_free_unit(
             free_unit_type,
             primary_rx,
             primary_ry,
-            sim.interner.resolve(owner)
+            sim.house_display_name(owner)
         );
         return true;
     }
@@ -220,7 +224,7 @@ pub(crate) fn try_spawn_building_free_unit(
                 free_unit_type,
                 fallback_rx,
                 fallback_ry,
-                sim.interner.resolve(owner)
+                sim.house_display_name(owner)
             );
             return true;
         }
@@ -233,13 +237,36 @@ pub(crate) fn try_spawn_building_free_unit(
         crate::sim::world::UninitContext::new(rules).with_effects(effects),
     );
     log::warn!(
-        "Completed refinery {} could not place free unit {}; refunded {} to {}",
-        sim.interner.resolve(building_type),
-        free_unit_type,
-        refund,
-        sim.interner.resolve(owner),
+        "{}",
+        free_unit_refund_warning(
+            &sim.interner,
+            &sim.houses,
+            owner,
+            building_type,
+            free_unit_type,
+            refund,
+            "place",
+        ),
     );
     false
+}
+
+fn free_unit_refund_warning(
+    interner: &StringInterner,
+    houses: &Houses,
+    owner: InternedId,
+    building_type: InternedId,
+    free_unit_type: &str,
+    refund: i32,
+    failure: &str,
+) -> String {
+    format!(
+        "Completed refinery {} could not {failure} free unit {}; refunded {} to {}",
+        interner.resolve(building_type),
+        free_unit_type,
+        refund,
+        houses.display_name(owner, interner),
+    )
 }
 
 fn try_place_free_unit(

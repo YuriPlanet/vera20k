@@ -116,7 +116,8 @@
 //!
 //! ## Dependency rules
 //! - rules/ depends on: assets/ (reads INI files extracted from .mix archives)
-//! - rules/ is depended on by: sim/, map/, render/, app/, audio/, ui/, net/
+//!   and the neutral Layer-0 `vera20k-values` vocabulary
+//! - rules/ is depended on by: sim/, map/, render/, app/, audio/, ui/
 //! - rules/ does NOT depend on (outside tests): sim/, render/, ui/, audio/, net/
 
 pub mod aircraft_trailer;
@@ -129,6 +130,7 @@ pub mod insignia_type;
 pub mod invulnerability_rules;
 pub mod kratos_ai_attack_friendlies;
 pub mod kratos_aircraft_attitude;
+pub mod kratos_attach_effect;
 pub mod kratos_base_normal;
 pub mod kratos_building_range;
 pub mod kratos_crawling_flh;
@@ -165,6 +167,7 @@ mod phobos_crush_tilt_tests;
 #[path = "phobos_custom_wake_tests.rs"]
 mod phobos_custom_wake_tests;
 pub mod phobos_damaged_speed;
+pub mod phobos_dropship_loadout;
 #[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_explodes_tests.rs"]
 mod phobos_explodes_tests;
@@ -180,6 +183,10 @@ pub mod phobos_globals;
 #[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_infantry_deploy_tests.rs"]
 mod phobos_infantry_deploy_tests;
+pub mod phobos_initial_strength;
+#[cfg(all(test, tests_rules_o_z))]
+#[path = "phobos_initial_strength_tests.rs"]
+mod phobos_initial_strength_tests;
 pub mod phobos_parallel_ai_queues;
 #[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_parasite_water_exit_tests.rs"]
@@ -196,6 +203,10 @@ pub mod phobos_power_plant_enhancer;
 mod phobos_prone_speed_tests;
 pub mod phobos_psychedelic;
 pub mod phobos_radiation;
+pub mod phobos_rate_down;
+#[cfg(all(test, tests_rules_o_z))]
+#[path = "phobos_rate_down_tests.rs"]
+mod phobos_rate_down_tests;
 #[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_reinforcement_spawn_tests.rs"]
 mod phobos_reinforcement_spawn_tests;
@@ -310,6 +321,8 @@ mod kratos_ai_attack_friendlies_tests;
 #[cfg(all(test, tests_rules_a_n))]
 mod kratos_aircraft_attitude_tests;
 #[cfg(all(test, tests_rules_a_n))]
+mod kratos_attach_effect_tests;
+#[cfg(all(test, tests_rules_a_n))]
 mod kratos_base_normal_tests;
 #[cfg(all(test, tests_rules_a_n))]
 mod kratos_building_range_tests;
@@ -351,6 +364,9 @@ pub mod rules_type_references;
 pub mod ruleset;
 pub mod secret_lab;
 pub mod shp_vehicle_sequence;
+#[cfg(all(test, tests_rules_o_z))]
+#[path = "simulation_digest_pin_tests.rs"]
+mod simulation_digest_pin_tests;
 pub mod skirmish_colors;
 pub mod smudge_type;
 pub mod sound_ini;

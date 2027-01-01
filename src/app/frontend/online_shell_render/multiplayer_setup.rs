@@ -55,6 +55,8 @@ use crate::ui::skirmish_shell::SkirmishShellState;
 use crate::util::time::Instant;
 use vera20k_gui::NodeId;
 
+mod campaign;
+
 pub fn render_multiplayer_setup(
     platform: &mut PlatformState,
     config: &crate::app::config::Config,
@@ -178,7 +180,9 @@ pub fn render_multiplayer_setup(
     let leaving = exit.is_some();
     let wave = exit.or_else(|| chrome.first_paint_slide().cloned());
     let sliding = wave.is_some();
-    if let Some(index) = view.selected_map_index {
+    if view.campaign && view.dialog.wol() {
+        shell_art.clear_map_preview();
+    } else if let Some(index) = view.selected_map_index {
         ensure_map_preview_texture(
             platform,
             config,
@@ -454,6 +458,20 @@ pub fn render_multiplayer_setup(
         ..room_style
     };
     if !leaving && ui.notice.is_none() {
+        if let Some(panels) = layout.campaign {
+            campaign::paint(
+                &mut controls,
+                &mut texts,
+                atlas,
+                font,
+                &layout,
+                panels,
+                &view,
+                protocol.as_ref(),
+                session,
+                strings,
+            );
+        }
         let statics = paint_node(
             nodes.labels,
             GuiStyle {
@@ -708,14 +726,20 @@ pub fn render_multiplayer_setup(
             // but the reference leaves a one-device-pixel-wide frame
             // adjustment beyond the 1.2x layout.
             edit_frame_right_px: (scale.factor() - 1.2).max(0.0).round() as i32,
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(any(target_os = "android", target_os = "horizon")))]
             ime_target: Some(crate::app::types::ImeTarget::SetupChat),
+            #[cfg(any(target_os = "android", target_os = "horizon"))]
+            ime_target: Some(crate::app::types::ImeTarget::Gui),
             rgb: label_rgb,
             ..GuiStyle::default()
         };
         let chat = paint_node(nodes.chat, chat_edit);
         controls.extend(chat.lane(Material::Controls).copied());
         texts.extend(chat.texts);
+        let ai=paint_ids(page_root,&LAN_AI_CONTROLS,scale,
+            GuiStyle {buttons: ButtonArt::ModalSliced, ..room_style});
+        controls.extend(ai.lane(Material::Controls).copied());
+        texts.extend(ai.texts);
         let chat_rows = |_| {
             let line = |line: &crate::ui::lan_shell::LanChatLine| {
                 (String::from_utf16_lossy(&line.text), line.color)
@@ -750,6 +774,22 @@ pub fn render_multiplayer_setup(
             texts.extend(chat.texts);
         }
         if !sliding {
+            if view.dialog.wol()
+                && let Some(room) = session.campaign_room()
+                && let Some(side) = crate::app::shell_network_setup::campaign_room::emblem(
+                    process_assets,
+                    room.series(),
+                )
+                && let Some(Some(emblem)) = atlas.campaign_emblems.get(side.slot())
+            {
+                push_entry_fitted(
+                    &mut controls,
+                    *emblem,
+                    layout.map_preview,
+                    scale,
+                    SHELL_CONTROL_DEPTH,
+                );
+            }
             if let Some(preview) = shell_art.map_preview() {
                 let picture = preview.size();
                 overlay.preview =
@@ -1319,6 +1359,10 @@ fn widget_text(
                 ],
             ));
         }
+        LAN_AI_FILE=>return Some(crate::i18n::tr("VERA:LanAiFile")),
+        LAN_AI_REVIEW=>return Some(crate::i18n::tr("VERA:LanAiReview")),
+        LAN_AI_ACCEPT=>return Some(crate::i18n::tr("VERA:LanAiAccept")),
+        LAN_AI_OFF=>return Some(crate::i18n::tr("VERA:LanAiOff")),
         TEAMS_CAPTION => return Some(crate::i18n::tr("VERA:Teams")),
         ROOM_SIZE_CAPTION => return Some(crate::i18n::tr("VERA:RoomSize")),
         COOPERATIVE_TEXT => return view.cooperative_description.clone(),
@@ -1375,6 +1419,36 @@ fn widget_text(
         SUPERWEAPON_LIMIT => crate::ui::skirmish_shell::game_options::superweapon_limit_text(
             crate::rules::personal_rules::admitted_superweapon_limit(bar.value),
         ),
+        CRATE_MAXIMUM | CRATE_MINIMUM => {
+            crate::ui::skirmish_shell::game_options::crate_count_text(
+                crate::util::play_profiles::step_value(
+                    &crate::util::play_profiles::CRATE_COUNT_STEPS,
+                    bar.value,
+                ),
+            )
+        }
+        CRATE_REGEN => crate::ui::skirmish_shell::game_options::crate_regen_text(
+            crate::util::play_profiles::step_value(
+                &crate::util::play_profiles::CRATE_REGEN_STEPS,
+                bar.value,
+            ),
+        ),
+        TIBERIUM_VALUE_PERCENT => {
+            crate::ui::skirmish_shell::game_options::tiberium_value_text(
+                crate::util::play_profiles::step_value(
+                    &crate::util::play_profiles::TIBERIUM_PERCENT_STEPS,
+                    bar.value,
+                ) as u16,
+            )
+        }
+        TIBERIUM_GROWTH_PERCENT => {
+            crate::ui::skirmish_shell::game_options::tiberium_growth_text(
+                crate::util::play_profiles::step_value(
+                    &crate::util::play_profiles::TIBERIUM_PERCENT_STEPS,
+                    bar.value,
+                ) as u16,
+            )
+        }
         _ => return None,
     })
 }
@@ -1396,6 +1470,8 @@ fn option_ids(view: &SetupView, layout: &MultiplayerSetupLayout) -> Vec<u16> {
             SUPERWEAPON_LIMIT,
             GAME_OPTIONS_PAGE,
         ]);
+        ids.extend(ECONOMY_CAPTIONS);
+        ids.extend(ECONOMY_TRACKBARS);
     }
     let shown = view
         .trackbars
@@ -1513,6 +1589,7 @@ mod tests {
             page_len: 8,
             country_flags: false,
             vera_pathfinding: true,
+            offers_takeover: false,
             roster_scroll: (0, 0),
             dialog: SetupDialog {
                 host: true,
@@ -1536,7 +1613,7 @@ mod tests {
             trackbars: Vec::new(),
             checks: [false; 5],
             session_checks: [false; 5],
-            room_checks: [false; 11],
+            room_checks: [false; ROOM_CHECKBOXES.len()],
             row_icons: std::array::from_fn(|row| {
                 (row == 0).then_some(SetupRowIcon {
                     country: None,

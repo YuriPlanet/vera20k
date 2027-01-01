@@ -25,7 +25,9 @@ pub enum RotationDirection {
     Negative,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct FacingClass {
     /// Destination — where the rotation will end up. 16-bit DirStruct.
     current: u16,
@@ -233,6 +235,16 @@ impl FacingClass {
         self.start_frame = Some(binary_frame);
         self.duration_frames = 0;
         true
+    }
+
+    /// Stands at `facing` from `binary_frame` on, dropping a turn in progress.
+    /// [`Self::snap`] keeps that turn's destination when the turn passes
+    /// `facing` at that frame.
+    pub fn hold(&mut self, facing: u16, binary_frame: u32) {
+        self.current = facing;
+        self.prev = facing;
+        self.start_frame = Some(binary_frame);
+        self.duration_frames = 0;
     }
 
     /// Whether a rotation is currently in progress at the given binary

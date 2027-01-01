@@ -6,6 +6,7 @@
 use super::*;
 use crate::map::resolved_terrain::test_flat_ground_grid;
 use crate::sim::components::BuildingUp;
+use crate::sim::game_entity::EntityStoreFixtures;
 use crate::sim::world::PlacementEvidence;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 #[cfg(any(test, feature = "test-support"))]

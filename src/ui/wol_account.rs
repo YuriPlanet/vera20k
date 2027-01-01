@@ -65,6 +65,14 @@ pub fn guest_nickname() -> String {
     format!("Guest{:05}", number % 100_000)
 }
 
+/// Whether `name` has the shape [`guest_nickname`] assigns.
+pub fn is_guest_nickname(name: &str) -> bool {
+    name.len() == 10
+        && name.is_char_boundary(5)
+        && name[..5].eq_ignore_ascii_case("Guest")
+        && name[5..].bytes().all(|byte| byte.is_ascii_digit())
+}
+
 /// A lobby player name: 1 to 24 letters, digits, `_` or `-`. The one
 /// owner of the rule: names also become persona INI section names.
 pub fn valid_name(name: &str) -> bool {
@@ -958,6 +966,16 @@ impl WolAccountForm {
 #[cfg(all(test, tests_ui))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn assigned_guest_names_are_recognized() {
+        assert!(is_guest_nickname(&guest_nickname()));
+        assert!(is_guest_nickname("guest00042"));
+        for chosen in ["Guest", "Guest1", "Guest123456", "Guest12a45", "XGuest12345"] {
+            assert!(!is_guest_nickname(chosen), "{chosen}");
+        }
+    }
+
     use crate::ui::wol_login::{LoginPolicy, build};
     use vera20k_gui::Key;
 

@@ -15,7 +15,6 @@
 
 use super::{EntityDamageEvent, TerrainDamageEvent, cell_spread};
 use crate::map::cell_index::NativeCellIdentity;
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
@@ -36,6 +35,7 @@ use crate::sim::rng::SimRng;
 use crate::util::fixed_math::SimFixed;
 use crate::util::lepton::{CELL_CENTER_LEPTON, LEPTONS_PER_LEVEL, ground_height_leptons};
 use crate::util::native_x87::distance_3d_leptons;
+use vera20k_sim_world::sim::game_entity::foot_air_state::NATIVE_NULL_CELL;
 
 const BUILDING_CENTER_HEIGHT_ALLOWANCE_LEPTONS: i32 = 2 * LEPTONS_PER_LEVEL as i32;
 
@@ -194,7 +194,7 @@ pub fn techno_triggers_cell_inset(
     let Some(object_type) = interner.object_type(techno.type_ref(), rules) else {
         return false;
     };
-    let (_, deployed) = super::combat_weapon::deploy_weapon(object_type, techno.veterancy.rank());
+    let (_, deployed) = super::combat_weapon::deploy_weapon(techno, object_type, rules);
     let Some((weapon_id, _)) = deployed else {
         return false;
     };
@@ -400,6 +400,10 @@ pub(crate) struct AoEDamageResult {
     /// reused after receiver dispatch by the area-rocker continuation.
     pub object_list_layer: ListLayer,
     pub receivers: Vec<AreaDamageReceiver>,
+    /// Only small blasts check for protection. Keep the decision even when
+    /// the protected occupant is outside the damage radius.
+    isolation_frame: Option<u32>,
+    pub(super) isolation_armed: bool,
     /// Compatibility-only projection for existing unit tests. Production
     /// callers consume `receivers`, which is the sole ordered authority.
     #[cfg(any(test, feature = "test-support"))]
@@ -416,48 +420,49 @@ pub enum AreaDamageReceiver {
     Terrain(TerrainDamageEvent),
 }
 
+impl From<EntityDamageEvent> for AreaDamageReceiver {
+    fn from(event: EntityDamageEvent) -> Self {
+        Self::Entity(event)
+    }
+}
+
+impl From<TerrainDamageEvent> for AreaDamageReceiver {
+    fn from(event: TerrainDamageEvent) -> Self {
+        Self::Terrain(event)
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct TerrainCollectionView<'a> {
     pub store: &'a crate::sim::terrain_object::TerrainObjectStore,
 }
 
 impl AoEDamageResult {
-    fn push_entity(&mut self, event: EntityDamageEvent) {
+    fn check_isolation(
+        &mut self,
+        core: crate::sim::entity_store::HotCore,
+        distance: i32,
+        invulnerability: Option<crate::sim::superweapon::invulnerability::InvulnerabilityState>,
+    ) {
+        if !self.isolation_armed
+            && let Some(frame) = self.isolation_frame
+        {
+            self.isolation_armed =
+                super::receiver_call::arms_ic_isolation(core, distance, frame, invulnerability);
+        }
+    }
+
+    fn push_entity(&mut self, mut event: EntityDamageEvent) {
+        event.near_center_ic_isolation_eligible = self.isolation_frame.is_some();
         #[cfg(any(test, feature = "test-support"))]
         self.hits.push(event);
         self.receivers.push(AreaDamageReceiver::Entity(event));
     }
 
-    fn push_terrain(&mut self, event: TerrainDamageEvent) {
+    fn push_terrain(&mut self, mut event: TerrainDamageEvent) {
+        event.near_center_ic_isolation_eligible = self.isolation_frame.is_some();
         self.receivers.push(AreaDamageReceiver::Terrain(event));
     }
-}
-
-fn finalize_receiver_isolation_metadata(
-    mut result: AoEDamageResult,
-    warhead: &WarheadType,
-) -> AoEDamageResult {
-    // Apply_area_damage's near-center IC isolation exists only for the native
-    // binary32 CellSpread <= 0.5 transaction. Preserve every collected record
-    // and wall mutation here; the ordered receiver commit owns the live-state
-    // pre-scan and dispatch skip after collection has fully completed.
-    if warhead.cell_spread_f64 <= 0.5 {
-        for receiver in &mut result.receivers {
-            match receiver {
-                AreaDamageReceiver::Entity(event) => {
-                    event.near_center_ic_isolation_eligible = true;
-                }
-                AreaDamageReceiver::Terrain(event) => {
-                    event.near_center_ic_isolation_eligible = true;
-                }
-            }
-        }
-        #[cfg(any(test, feature = "test-support"))]
-        for event in &mut result.hits {
-            event.near_center_ic_isolation_eligible = true;
-        }
-    }
-    result
 }
 
 /// Apply area-of-effect damage from a warhead detonation at a specific cell.
@@ -539,6 +544,13 @@ pub(crate) struct AoECollector {
     spread_leptons: i64,
     exact_impact: AoEAirImpact,
     native_occupancy: bool,
+    /// Phobos visits every cell's ground list and then its bridge list
+    /// (0x4896BF, 0x4899B3); the original picks one from the impact height.
+    both_lists: bool,
+    /// Phobos `MapClass_DamageArea_LowAirFix` (0x489710): once the blast has
+    /// asked for airborne units, one low enough to stand in a cell's list as
+    /// well is not taken from there again.
+    skips_airborne: bool,
     /// Whether Ares plays in this game, read once at the entry: the cells
     /// walked and the record limit must not change under the collector.
     ares: bool,
@@ -561,8 +573,10 @@ pub(crate) struct AoESpreadCell {
     target: WallPointerTarget,
     initial_overlay_present: bool,
     center: bool,
-    /// Every real wall cell this cell's DestroyOverlay call removed: the
-    /// cell itself, cardinal chain victims and isolated cleanup removals.
+    /// Every wall target this cell's DestroyOverlay call removed: the cell
+    /// itself, cardinal chain victims and isolated cleanup removals. A shared
+    /// Dummy removal is recorded by a packed coordinate that resolves to the
+    /// Dummy, so the sweep matches it by allocation identity.
     wall_destroyed_cells: Vec<(u16, u16)>,
 }
 
@@ -582,8 +596,6 @@ impl AoESpreadCell {
     /// cardinal chain victims and isolated cleanup removals (Fix Original
     /// Gameplay Bugs, `RuleSet::detaches_destroyed_wall_targets`). They are
     /// swept after the whole wall call, where Phobos sweeps each as it goes.
-    /// RESIDUAL: a shared-Dummy wall removed by the chain or the cleanup is
-    /// not listed in `destroyed_cells`, so it is not swept.
     pub fn destroyed_walls_beyond(
         &self,
         detached: Option<(u16, u16)>,
@@ -613,6 +625,15 @@ fn retained_overlay(
     }
 }
 
+/// The object lists of a spread cell a blast reaches, in visiting order.
+pub(super) fn lists_hit(chosen: ListLayer, both: bool) -> &'static [MovementLayer] {
+    match (chosen, both) {
+        (_, true) => &[MovementLayer::Ground, MovementLayer::Bridge],
+        (ListLayer::Ground, false) => &[MovementLayer::Ground],
+        (ListLayer::Bridge, false) => &[MovementLayer::Bridge],
+    }
+}
+
 impl AoECollector {
     pub fn begin(
         entities: &EntityStore,
@@ -626,6 +647,7 @@ impl AoECollector {
         origin: AoEDamageOrigin,
         layer_context: &AoEReadContext<'_>,
         scenario_no_damage: bool,
+        frame: u32,
         truce_harvesters: Vec<crate::sim::intern::InternedId>,
     ) -> Option<Self> {
         // Apply_area_damage returns at entry for signed zero. Nothing downstream
@@ -669,7 +691,10 @@ impl AoECollector {
         // the bullet path hands it on to its damage events. A run lasts one
         // fire visit, so a buffer kept there would serve only those nested
         // detonations.
-        let mut result = AoEDamageResult::default();
+        let mut result = AoEDamageResult {
+            isolation_frame: (cell_spread <= 0.5).then_some(frame),
+            ..Default::default()
+        };
         let exact_impact = layer_context
             .air_impact
             .or_else(|| {
@@ -699,9 +724,10 @@ impl AoECollector {
         let native_occupancy = layer_context
             .occupancy
             .filter(|_| layer_context.terrain.is_some());
+        let mut air_queried = false;
         if native_occupancy.is_some() {
-            // Native enters the entire airborne query only when the exact impact
-            // coordinate is strictly above GetGroundHeight at that same XY. Keep
+            // Native enters the entire airborne query only when the impact Z is
+            // strictly above GetGroundHeight at the impact cell's centre. Keep
             // this gate outside bucket materialization: equality observes no air
             // vector at all.
             if let Some(air_impact) = layer_context.air_impact
@@ -711,6 +737,7 @@ impl AoECollector {
                     )
                 })
             {
+                air_queried = true;
                 // Native appends airborne receiver records before entering the
                 // spread cell loop. Damage dispatch happens only after collection,
                 // so walls still mutate during the later cell walk before any
@@ -727,6 +754,7 @@ impl AoECollector {
                         .terrain
                         .map(|terrain| (terrain.width(), terrain.height()))
                         .expect("checked terrain Apply_area_damage context"),
+                    rules.phobos(),
                 ) {
                     let terrain = layer_context
                         .terrain
@@ -761,6 +789,8 @@ impl AoECollector {
             spread_leptons,
             exact_impact,
             native_occupancy: native_occupancy.is_some(),
+            both_lists: rules.phobos(),
+            skips_airborne: rules.phobos() && air_queried,
             ares: rules.ares(),
             collapse_isolated_fences: rules.general.collapse_isolated_fences,
             adjacent_wall_damage: rules.adjacent_wall_damage(),
@@ -844,13 +874,6 @@ impl AoECollector {
         }
     }
 
-    fn selected_layer(&self) -> MovementLayer {
-        match self.result.object_list_layer {
-            ListLayer::Ground => MovementLayer::Ground,
-            ListLayer::Bridge => MovementLayer::Bridge,
-        }
-    }
-
     pub fn capture_cell(
         &mut self,
         cell: &AoESpreadCell,
@@ -869,9 +892,32 @@ impl AoECollector {
         let (rx, ry) = cell
             .real_coord
             .expect("native real cell has its canonical coordinate");
-        let mut terrain_inserted = self.selected_layer() != MovementLayer::Ground;
+        for &layer in lists_hit(self.result.object_list_layer, self.both_lists) {
+            self.capture_list(
+                layer,
+                (rx, ry),
+                cell.center,
+                occupancy,
+                entities,
+                context.terrain,
+                terrain_objects,
+            );
+        }
+    }
+
+    fn capture_list(
+        &mut self,
+        layer: MovementLayer,
+        (rx, ry): (u16, u16),
+        center: bool,
+        occupancy: &OccupancyGrid,
+        entities: &EntityStore,
+        terrain: Option<&ResolvedTerrainGrid>,
+        terrain_objects: Option<TerrainCollectionView<'_>>,
+    ) {
+        let mut terrain_inserted = layer != MovementLayer::Ground;
         if let Some(cell_occ) = occupancy.get(rx, ry) {
-            for occupant in cell_occ.iter_layer(self.selected_layer()) {
+            for occupant in cell_occ.iter_layer(layer) {
                 // TerrainClass was revealed before map technos. Native
                 // AddContent prepends later nonbuildings and appends
                 // Buildings, so the captured Terrain record sits at this
@@ -891,6 +937,12 @@ impl AoECollector {
                     );
                     terrain_inserted = true;
                 }
+                if self.skips_airborne
+                    && entities.get(occupant.entity_id).is_some()
+                    && entities.air_tracker_cell(occupant.entity_id) != NATIVE_NULL_CELL
+                {
+                    continue;
+                }
                 push_entity_aoe_damage(
                     &mut self.result,
                     entities,
@@ -899,9 +951,9 @@ impl AoECollector {
                     self.impact_ry,
                     rx,
                     ry,
-                    cell.center,
+                    center,
                     self.exact_impact,
-                    context.terrain,
+                    terrain,
                     self.spread_leptons,
                     self.base_damage,
                     self.origin.source_id,
@@ -938,7 +990,7 @@ impl AoECollector {
     ) -> AoEDamageResult {
         if self.native_occupancy {
             limit_records_per_object(&mut self.result, warhead, self.ares);
-            return finalize_receiver_isolation_metadata(self.result, warhead);
+            return self.result;
         }
 
         for (_, entity, core) in entities.iter_with_core() {
@@ -982,7 +1034,7 @@ impl AoECollector {
         }
 
         limit_records_per_object(&mut self.result, warhead, self.ares);
-        finalize_receiver_isolation_metadata(self.result, warhead)
+        self.result
     }
 }
 
@@ -994,10 +1046,7 @@ impl AoECollector {
 /// (`std::min_element`, first minimum) keeps the nearest and the rest are
 /// dropped, the survivors keeping their order.
 ///
-/// RESIDUAL: VERA's near-center Iron Curtain pre-scan runs over the kept
-/// records, while native arms it during collection. Only a dropped record
-/// nearer than 85 leptons that arms while every kept one cannot differs,
-/// which a building's equal-distance records never produce.
+/// The Iron Curtain decision was already made while visiting the cells.
 pub(super) fn limit_records_per_object(
     result: &mut AoEDamageResult,
     warhead: &WarheadType,
@@ -1094,6 +1143,7 @@ pub(crate) fn apply_aoe_damage_with_terrain_and_scenario<O: Into<AoEDamageOrigin
         origin.into(),
         &layer_context.read_only(),
         scenario_no_damage,
+        0,
         Vec::new(),
     ) else {
         return AoEDamageResult::default();
@@ -1224,9 +1274,16 @@ fn impact_is_above_ground(
     rules: &RuleSet,
 ) -> bool {
     let cells = NativeCellQuery::canonical(terrain);
+    // `0x00489377..0x004893B5` samples the impact cell's centre; only the
+    // object list choice (`0x0048956D`) samples the exact impact point.
+    let center = AoEAirImpact {
+        sub_x: CELL_CENTER_LEPTON,
+        sub_y: CELL_CENTER_LEPTON,
+        ..impact
+    };
     let Ok(floor) = crate::sim::movement::ground_pose::query_ground_height(
         &cells,
-        impact.world_point(impact_rx, impact_ry),
+        center.world_point(impact_rx, impact_ry),
     ) else {
         return false;
     };
@@ -1321,6 +1378,10 @@ fn push_airborne_aoe_damage(
         return;
     }
 
+    // Tracked aircraft must be in range. Protection sees the full distance
+    // even when the damage receiver gets half.
+    result.check_isolation(core, raw_distance_leptons, entities.invulnerability(entity_id));
+
     // Apply_area_damage stores the raw 3D distance in its airborne receiver
     // record, then halves that captured signed integer only for a true
     // AircraftClass whose IsHighFlying vslot is true. Rust i32 division has
@@ -1333,7 +1394,7 @@ fn push_airborne_aoe_damage(
     // category test belongs to THIS site, not to `is_high_flying` — the native
     // predicate itself is universal over `ObjectClass`, so a Jumpjet
     // `UnitClass` like the stock Kirov is high-flying but is not halved here.
-    let distance_leptons = if entity.category() == EntityCategory::Aircraft
+    let distance_leptons = if entity.category().is_aircraft()
         && crate::sim::movement::air_movement::is_high_flying(
             entity,
             status,
@@ -1397,7 +1458,7 @@ fn push_entity_aoe_damage(
     // the Harvester Truce) is set, a Unit whose type is in Rules'
     // `HarvesterUnit=` list gets no record, so no weapon or splash damage. The
     // airborne phase has no such skip.
-    if entity.category() == EntityCategory::Unit && truce_harvesters.contains(&entity.type_ref()) {
+    if entity.category().is_unit() && truce_harvesters.contains(&entity.type_ref()) {
         return;
     }
 
@@ -1409,7 +1470,7 @@ fn push_entity_aoe_damage(
     // coordinate. The center record alone gets a two-Level vertical allowance
     // before storing the remaining exact 3D distance. Ordinary objects use
     // their virtual +A4 coordinate, including exact subcell XY and absolute Z.
-    let target_xyz = if entity.category() == EntityCategory::Structure {
+    let target_xyz = if entity.category().is_structure() {
         let x = i32::from(scan_rx)
             .wrapping_mul(256)
             .wrapping_add(CELL_CENTER_LEPTON.to_num::<i32>());
@@ -1428,7 +1489,7 @@ fn push_entity_aoe_damage(
             crate::sim::movement::ground_pose::object_location(entity, status.on_bridge(), terrain);
         [location.x, location.y, location.z]
     };
-    let distance_leptons = if entity.category() == EntityCategory::Structure && center_cell {
+    let distance_leptons = if entity.category().is_structure() && center_cell {
         let height_above_cell = impact.z_leptons.wrapping_sub(target_xyz[2]);
         if height_above_cell <= BUILDING_CENTER_HEIGHT_ALLOWANCE_LEPTONS {
             0
@@ -1439,6 +1500,11 @@ fn push_entity_aoe_damage(
     } else {
         distance_3d_leptons([impact_x, impact_y, impact.z_leptons], target_xyz)
     };
+    // The primary ground or deck cell can cancel the entire blast before
+    // the distance filter decides whether this occupant gets a damage call.
+    if center_cell {
+        result.check_isolation(core, distance_leptons, entities.invulnerability(entity_id));
+    }
     if i64::from(distance_leptons) > spread_leptons {
         return;
     }
@@ -1497,6 +1563,7 @@ fn push_terrain_aoe_damage(
             distance_leptons,
             warhead_ref,
             near_center_ic_isolation_eligible: false,
+            ignore_defenses: false,
         });
     }
     // Phobos `Hooks.VeinholeMonster.cpp` at `0x00489671`: the hit cell's
@@ -1521,9 +1588,11 @@ fn push_terrain_aoe_damage(
             distance_leptons: 0,
             warhead_ref,
             near_center_ic_isolation_eligible: false,
+            ignore_defenses: false,
         });
     }
 }
 
-#[cfg(all(test, tests_sim_combat_a_c))]
+// Changes to cell spread also run sim-combat-d-z. Keep the ring order test in that run.
+#[cfg(all(test, any(tests_sim_combat_a_c, tests_sim_combat_d_z)))]
 mod tests;

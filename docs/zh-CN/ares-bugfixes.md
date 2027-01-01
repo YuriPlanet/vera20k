@@ -69,7 +69,7 @@ Buffer 钩子通过 ParseList（`1005B340` 及其实例化）读取规则里的�
 | `0x5F698F` | `1005CE70` | GetCell 跳过重复查找 | 不适用：无行为变化 |
 | `0x5F77F0` | `1005CE80` | 格 SHP 用 `delete` 释放 | 不适用：内存 |
 | `0x621B80` | `1005C720` | FillRect 裁剪到表面 | 表现层 |
-| `0x62A2F8` | `1005CF20` | 受害者向上两级死亡时，寄生体会像炸弹一样从受害者身上掉落 | 已移植：`parasite::parasite_pointer_expired`（无测试：寄生体夹具） |
+| `0x62A2F8` | `1005CF20` | 受害者向上两级死亡时，寄生体会像炸弹一样从受害者身上掉落 | 已移植：`parasite::ares_bomb_drop`（无测试：寄生体夹具） |
 | `0x62C2ED`, `0x62CDE8` | `1005CFE0`, `1005CFA0` | 毒气与火焰粒子把 Techno 所有者及其阵营记为攻击者 | 已移植：`particles::gas`、`particles::fire`（无测试：仅归属） |
 | `0x65D8FB`, `0x65EC4A` | `1005D170` | 增援（动作 7、80、107）需要已存在的阵营，而不是多人局中被击败的 `Player@X` | 已移植：`team_script_vm::reinforcements`（无测试） |
 | `0x671152` | `1005D040` | PrismSupportModifier | 先前已移植（`ruleset`） |
@@ -84,7 +84,7 @@ Buffer 钩子通过 ParseList（`1005B340` 及其实例化）读取规则里的�
 | `0x6FCA30` | `1005D2B0` | DecloakToFire：隐形运输载具的乘客回答 CLOAKED | 已移植：`fire_error` T48（无测试） |
 | `0x6FCF53` | `1005D320` | Assign_Target(NULL) 保留 CurrentBurstIndex | 已移植：`concrete_effects::represented_assign_target_admitted` |
 | `0x700E47` | `1005D1C0` | 下落中或正在传送进来的单位不能展开 | 已移植：`deploy::can_deploy_slash_unload` |
-| `0x707A47` | `1005D2E0` | 过期时清除 LastTarget | 不适用：VERA 不保留 LastTarget |
+| `0x707A47` | `1005D2E0` | 过期时清除 LastTarget | 已移植：`pointer_expiry` 在恢复被暂停的任务之前，先忘掉正在消失的暂停目标 |
 | `0x707B09` | `1005D300` | 控制者过期时清除 MindControlledBy | 不适用：悬空指针防护；捕获管理器的释放会清掉 VERA 的 id 链接 |
 | `0x70CBDA` | `1005D260` | 轨道炮线伤害记到发射者阵营 | 已移植：`railgun`（无测试：接收方本就从存活发射者推导） |
 | `0x7119D5`, `0x716D98`, `0x717823`, `0x717855` | `1005D350`, `1005D390`, `1005D3C0` | 无初始化构造函数与调色板指针重置 | 不适用：存档/读档管线 |

@@ -191,9 +191,11 @@ fn a_member_freed_by_the_suspension_answers_after_its_idle_entry() {
     let (victim, victim_hot) = native::candidate(&row["victim"], 1, "VICTIM");
     sim.entities_mut_for_test()
         .insert_with_hot_for_test(victim, victim_hot);
+    native::install_tube(sim.entities_mut_for_test(), &row["victim"], 1);
     let (defender, defender_hot) = native::candidate(input, 3, "DEFENDER");
     sim.entities_mut_for_test()
         .insert_with_hot_for_test(defender, defender_hot);
+    native::install_tube(sim.entities_mut_for_test(), input, 3);
     sim.entities_mut_for_test()
         .status_mut_for_test(3)
         .unwrap()

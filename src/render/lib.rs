@@ -42,7 +42,10 @@ pub mod sim_worker;
 use vera20k_i18n::i18n;
 use vera20k_map::{map, rules};
 use vera20k_rules::assets;
-use vera20k_sim::sim;
+use vera20k_sim_world::sim;
+// Tests drive a whole Simulation; the library reads sim-world alone.
+#[cfg(test)]
+use vera20k_sim::sim as sim_runtime;
 use vera20k_ui::ui;
 use vera20k_util::util;
 

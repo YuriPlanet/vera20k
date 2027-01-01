@@ -17,7 +17,7 @@ Das Original hat keine eigene Deckhöhe. Ein Objekt auf einer Brücke steht am B
 - ein Fahrzeug, das eine Senke überquert, sinkt unter die gezogene Brücke;
 - ein Gefälle unter der Spannweite kippt das Fahrzeug;
 - Ringe bewegen und Ordnungslinien landen auf dem Boden unter dem Deck;
-- Ein hohes Brückenstück auf einer geneigten Zelle wird abgelehnt, wenn die Karte geladen wird (das Neigungstor in Overlay Mark, `0x005FC5CD`), wodurch ein Loch in der Brücke entsteht.
+- Ein zerstörtes hohes Brückenstück über einem steilen Gefälle wird beim Wiederaufbau der Brücke abgelehnt (das Neigungstor in Overlay Mark, `0x005FC5CD`), wodurch ein Loch in der Brücke entsteht. Hohe Brückenstücke, die die Karte selbst setzt, lehnt es nicht ab, weil das Original sie platziert, bevor es die Gefälle kennt.
 
 Kartographen halten daher den Boden unter einer hohen Brücke flach.
 
@@ -31,7 +31,7 @@ Wenn eine Karte geladen wird, entspricht jede Reihe von Hochbrückenteilen in ei
 
 Der Füllstand wird in den Brückenzellen der Spanne gespeichert. Wegfindung, Bewegung, Waffenhöhen und -reichweiten, das Bild und der Schatten der Brücke, Klicks auf die Brücke, Befehlslinien und Bewegungsringe – all das ist zu lesen. Ein Fahrzeug auf der Spannweite bleibt eben. Einheiten unter der Spannweite folgen wie zuvor dem Boden.
 
-Eine Spanne kann über einem Gefälle stehen, das das Original verweigern würde.
+Eine Spanne über einem steilen Gefälle lässt sich wieder aufbauen, was das Original verweigern würde.
 
 Das Niveau wird beim Einsetzen der Brücke erfasst und danach beibehalten: Wenn sich der Boden unter einer stehenden Brücke später ändert, bleibt die Fahrbahnplatte dort, wo sie war. Ein zerstörtes Segment, das wieder aufgebaut wird, kommt auf die gleiche Ebene zurück.
 

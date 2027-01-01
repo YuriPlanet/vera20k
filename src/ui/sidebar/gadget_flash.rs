@@ -337,6 +337,25 @@ impl SidebarGadgetState {
         self.power_mode_on = false;
     }
 
+    /// Apply a validated `SetPlaceBeaconMode` transition (`0x004AC960`), which
+    /// updates the Repair, Sell, and Beacon bytes and clears Power mode
+    /// (`0x004AC9C7`).
+    pub fn apply_beacon_mode_transition(&mut self, repair: bool, sell: bool, beacon: bool) {
+        self.repair_mode_on = repair;
+        self.sell_mode_on = sell;
+        self.place_beacon_mode_on = beacon;
+        self.power_mode_on = false;
+    }
+
+    /// Restore saved Repair/Sell cursor modes on snapshot load; saved cursor
+    /// modes do not persist Power-toggle mode, so any outgoing Power mode is
+    /// cleared.
+    pub fn restore_saved_cursor_modes(&mut self, repair: bool, sell: bool) {
+        self.repair_mode_on = repair;
+        self.sell_mode_on = sell;
+        self.power_mode_on = false;
+    }
+
     pub fn new() -> Self {
         Self::default()
     }

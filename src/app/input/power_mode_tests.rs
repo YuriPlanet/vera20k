@@ -116,3 +116,51 @@ fn offline_power_shortcut_switches_a_consumer_without_enabling_ares() {
         assert_eq!(sim.entities().get(consumer).unwrap().building_online(), on);
     }
 }
+
+#[test]
+fn campaign_player_control_ally_admits_power_mode_while_skirmish_rejects() {
+    use crate::sim::house_state::HouseState;
+    use crate::sim::scenario_session::ScenarioGameMode;
+
+    for (mode, expected) in [
+        (ScenarioGameMode::Campaign, true),
+        (ScenarioGameMode::Skirmish, false),
+    ] {
+        let (mut sim, rules) = scene(false);
+        sim.session_mut_for_test().set_game_mode(mode);
+        let ally = sim.intern("British");
+        let mut ally_house = HouseState::new(ally, 2, None, false, 1000, 10);
+        ally_house.set_player_control_for_test(true);
+        sim.houses_mut_for_test().register(ally_house);
+
+        let ally_building = sim
+            .spawn_object("DRAIN", "British", 20, 8, 0, &rules)
+            .unwrap();
+        assert_eq!(
+            admits(&sim, &rules, ally_building),
+            expected,
+            "mode={mode:?}"
+        );
+        assert_eq!(
+            crate::app::match_runtime::tactical_queries::local_has_manageable_building(&sim),
+            expected,
+            "manageable building presence for mode={mode:?}"
+        );
+        if expected {
+            assert!(sim.apply_command(
+                "Americans",
+                &Command::SetBuildingOnLine {
+                    entity_id: ally_building,
+                    on: false,
+                },
+                Some(&rules),
+            ));
+            assert!(
+                !sim.entities()
+                    .get(ally_building)
+                    .unwrap()
+                    .building_online()
+            );
+        }
+    }
+}

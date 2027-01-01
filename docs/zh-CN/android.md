@@ -99,7 +99,7 @@ sccache --show-stats                  # hits, misses, cache location
 
 1. 菜单写入 `files/tmp/mappic-request`：桌面运行会收到的参数，一行一个，包括地图、其 SHA-256、PNG 路径、游戏的 mod 与 RA2 模式（`map_picture::start_helper`、`MapPictureRequest::run_args`）。只有上一个的进程结束后才会启动新的辅助进程，这释放了它对 `files/tmp/mappic.lock` 持有的锁（`map_picture::helper_ended`）：若启动时撞上仍在结束的进程，该运行会在那里执行并随它一起丢失。
 2. `util::mappic::start` 到达 `VeraActivity.startMapPicture`，在 `:mappic` 进程中启动 `MapPictureService`。用服务而不是活动：启动活动会暂停游戏自己的活动，winit 会丢掉表面与音频，一张图片就会让菜单冻结数秒。
-3. 服务加载 `libvera20k_mappic.so`；其 JNI 入口取服务的 files 目录，作为数据文件夹，日志写到 `files/logs/map-picture.log`，并在 8 MiB 线程上调用 `app::run_map_picture_helper`。它像桌面运行接收参数那样接收请求的版本与 mod，在同样的时限后自行结束（`map_picture::watch_lifetime`），并把同一套会话——真实渲染器、地图自己的预览位置、起始标记——画进离屏 GPU 帧（`GpuContext::new_offscreen`、`PlatformWindow::headless`）而不是窗口，完成后进程被杀，下一张图片从干净的地图开始。
+3. 服务加载 `libvera20k_mappic.so`；其 JNI 入口取服务的 files 目录，作为数据文件夹，日志写到 `files/logs/map-picture-<UTC>-<pid>.log`，并在 8 MiB 线程上调用 `app::run_map_picture_helper`。它像桌面运行接收参数那样接收请求的版本与 mod，在同样的时限后自行结束（`map_picture::watch_lifetime`），并把同一套会话——真实渲染器、地图自己的预览位置、起始标记——画进离屏 GPU 帧（`GpuContext::new_offscreen`、`PlatformWindow::headless`）而不是窗口，完成后进程被杀，下一张图片从干净的地图开始。
 4. 菜单轮询 PNG（`app::map_picture::pictures::poll_helper`），图片落地后取代缩略图或黑色。辅助进程在拿到锁后删除请求（`map_picture::take_request_file`），因此没有出图就结束的会在下次轮询时被发现（`map_picture::helper_done_with_request`），挂起的则像桌面运行一样超时；两种情况都把该地图记为失败。对局开始或取消勾选高清地图预览时仍在绘制的辅助进程会在自己的进程里完成：菜单不再等它，下一个辅助进程在它结束后启动。请求进行中，预览框显示 `VERA:MapPictureRendering`（“正在渲染高清地图图片……”），用外壳的黄色写在半透明底板上。
 
 辅助进程是客户端的第二份拷贝，因此通过 `ui-fonts` 特性省掉 Noto/Unifont 后备字体（27.3 MB）；其起始标记的数字来自原版 GAME.FNT。只有 Android 构建读取该特性：其他构建无论特性如何都有字体，而游戏库会打开它（`android/lib_main/Cargo.toml`）。它不进入联网构建检查。辅助进程保留 Wasm 引擎：该运行会像对局一样加载地图与 mod 的 Wasm 模块，没有它们就无法加载这类地图。
@@ -108,17 +108,17 @@ sccache --show-stats                  # hits, misses, cache location
 
 ## Android 上的 Mods 页面
 
-应用拥有自己的存储，没有文件管理器能打开 `files/Mods`。页面保留列表与 Use This Mod、Check Files、New Mod；右栏其他行是 Android 自己的：
+应用拥有自己的存储，没有文件管理器能打开 `files/Mods`。页面保留列表、Play 与 Mix Mods；右栏其他行是 Android 自己的：
 
 | 行 | 动作 |
 |---|---|
-| Add Mod | 选择 ZIP 与选择文件夹打开系统文件管理器（`VeraActivity.pickModZip`、`pickModFolder`）。活动把所选内容复制进 `files/tmp/mod-import-*/` 并保留名称，Add Mod 常规的预览与安装从那里取用（`app::shell_mod_import`）。导入结束、Add Mod 关闭以及下次启动时都会删除这些副本。 |
+| Add Mod | 选择 ZIP 与选择文件夹打开系统文件管理器（`VeraActivity.pickModZip`、`pickModFolder`）。活动把所选内容复制进 `files/tmp/mod-import-*/` 并保留名称，Add Mod 常规的预览与安装从那里取用（`app::shell_mod_import`）。导入结束、Add Mod 关闭以及下次启动时都会删除这些副本。Make Your Own 则改为新建一个 mod。 |
 | Export Mod | 询问导出 ZIP 还是文件夹副本。ZIP 会打包进自己的缓存文件夹，使更早的分享仍可读。取消或返回会停止打包。结果在系统分享面板打开（`VeraActivity.exportModZip`，FileProvider）；文件夹副本走 `ACTION_OPEN_DOCUMENT_TREE`（`exportMod`）。 |
 | Rename Mod | 询问新名称；重命名文件夹，并让已显示的 `mod.ini` `Name=` 与下次启动的选择保持同步。 |
-| Delete Mod | 先询问，再删除文件夹及其主屏快捷方式。 |
+| Delete | 先询问，再删除文件夹及其主屏快捷方式，或删除选中的组合。与桌面版不同，正在使用的 mod 也能删除。 |
 | Add Desktop Entry | 为所选 mod 固定一个主屏快捷方式（`VeraActivity.pinMod`）。 |
 
-New Mod 与 Rename Mod 在页面自己的对话框里询问名称（`ui::mods_shell::NAME_EDIT`），软键盘向其中输入（`app::input::ime`）。活动的 toast 用玩家语言说明导出或复制失败的结果；引擎通过 `util::mod_actions` 到达活动，只有 Android crate 安装这些钩子。
+Make Your Own 与 Rename Mod 在页面自己的对话框里询问名称（`ui::mods_shell::NAME_EDIT`），软键盘向其中输入（`app::input::ime`）。活动的 toast 用玩家语言说明导出或复制失败的结果；引擎通过 `util::mod_actions` 到达活动，只有 Android crate 安装这些钩子。
 
 ## 从快捷方式启动 mod
 
@@ -242,7 +242,7 @@ BACK 永远交给游戏；活动绝不因它结束任务。对局把它当作 Es
 
 开启[触摸控制](#touch-controls)时，点 **Chat**、输入一行、点 **Send**。关闭时，长按消息栏打开其编辑框，点栏发送。该编辑框的文本经 `util::android_ime` 来自平台输入法：winit 0.30 的 Android 后端不投递 `WindowEvent::Ime`，因此桥每帧读取平台文本状态，用聚焦的编辑框播种，并把变化交给该屏幕自己的输入路径。正在进行的组合由 GUI 库绘制：`GuiStyle::ime`（默认 `true`）为页面聚焦的 `Edit` 绘制，涵盖选择器的搜索行与设置房间的聊天。只有对局内消息栏——GUI 树之外的唯一编辑框——仍自绘。库的 `ImeEvent`（`Preedit`/`Commit`/`Enabled`、`focus_rect`）已规定但引擎尚未使用，待其所有者接线后将取代本桥。
 
-这些编辑框属于 GUI 库（`crates/gui/`、`docs/en/gui-library-api.md`）：每个外壳页面把自己的 `Edit` 节点保存在 `vera20k_gui` 树中——外壳唯一的 `DialogController`、WOL 大厅自己的树、设置页与已存种子浏览器、已存游戏浏览器——因此桥向当前页面拥有的树询问聚焦编辑框，并从中取用于播种平台缓冲的文本与光标、候选窗口所需的节点矩形，以及输入法密码标志所需的 `Prop::Password`。完成的文本与每次退格回到该屏幕自己的按键入口（`handle_wol_key`、`shell_lan::key_press`、`multiplayer_setup::key_press`、`choose_map_search_text`、已存游戏浏览器的），即桌面端键入字符所走的路径。没有屏幕自持 IME 状态；对局内消息栏是 GUI 树之外的唯一编辑框，保留它一直有的桥。
+这些编辑框属于 GUI 库（`crates/gui/`、`docs/en/gui-library-api.md`）：每个外壳页面把自己的 `Edit` 节点保存在 `vera20k_gui` 树中——外壳唯一的 `DialogController`、WOL 大厅自己的树、设置页与已存种子浏览器、已存游戏浏览器——因此桥向当前页面拥有的树询问聚焦编辑框，并从中取用于播种平台缓冲的文本与光标、候选窗口所需的节点矩形，以及输入法密码标志所需的 `Prop::Password`。完成的文本与每次退格回到该屏幕自己的按键入口（`WolCall::Key`、`LanInput::Press`、`SetupInput::Press`、`choose_map_search_text`、已存游戏浏览器的），即桌面端键入字符所走的路径。没有屏幕自持 IME 状态；对局内消息栏是 GUI 树之外的唯一编辑框，保留它一直有的桥。
 
 键盘为玩家点按的编辑框升起。落在 GUI `Edit` 上的按压会武装它（`util::android_ime::arm`，由外壳对话框控制器记录），因为页面打开时就给编辑框聚焦：没有这次点按，进入局域网大厅、设置房间或选择地图会把键盘压在页面上。WOL 大厅与存档命名提示无需点按就请求键盘。
 
@@ -254,7 +254,7 @@ BACK 永远交给游戏；活动绝不因它结束任务。对局把它当作 Es
 
 ### 局域网界面的发送键
 
-局域网大厅与房间在桌面和 Android 上都显示发送键。两者把 VERA 的键放在在线房间表情键的位置，使用该键自己的方形美术：`atlas.wol_emote_images()` 的已发布帧（`wodact.pcx`，`Picture::Emote` 路径），26 x 23 作者像素，位于框右六像素、上移一像素。点按经屏幕自己的 `Enter` 路径（`key_press`）发送，聊天、长度上限与前缀的表现与键入文本一致。在线房间保留其原生表情键。局域网键是宿主绘制而非 GUI 节点，因此需要 `!leaving`，否则会挂在下一页的滑动上；指针在其上时，状态行显示表情键的提示（`STT:EmoteButton`）。
+局域网大厅与房间在桌面和 Android 上都显示发送键。两者把 VERA 的键放在在线房间表情键的位置，使用该键自己的方形美术：`atlas.wol_emote_images()` 的已发布帧（`wodact.pcx`，`Picture::Emote` 路径），26 x 23 作者像素，位于框右六像素、上移一像素。点按经屏幕自己的 `Enter` 路径（`LanInput::Press`、`SetupInput::Press`）发送，聊天、长度上限与前缀的表现与键入文本一致。在线房间保留其原生表情键。局域网键是宿主绘制而非 GUI 节点，因此需要 `!leaving`，否则会挂在下一页的滑动上；指针在其上时，状态行显示表情键的提示（`STT:EmoteButton`）。
 
 房间的聊天框采用在线房间量得的几何：宽度为聊天记录减去该键与六像素间隙，其行保持在模板放置处。局域网大厅的行移到相同间距，位于其记录下方五作者像素，键跟随该行。
 
@@ -291,7 +291,7 @@ Android 上战场填满窗口，因此屏幕的挖孔与圆角弧覆盖游戏绘
 
 开启后战场填满窗口，雷达浮在角落。点 **Build** 打开或关闭生产抽屉。点卡片排队，按住则像右键那样暂停或取消。建筑或超武就绪时，点目标位置再点 **Confirm**。放置建筑或瞄准超级武器时，Confirm/Cancel 行会跟随目标，而不是停在底部：它位于目标 SHP 之上（超级武器则为其瞄准光标图标），高度取自该 SHP 的顶边，并避开小地图、角落按钮与目标本身。引擎在瞄准期间每 40 ms 把该矩形作为 `aimAt` 发布到覆盖层状态，覆盖层每 33 ms 轮询一次，因此快速拖动也能跟上；没有目标矩形时，该行仍在底部居中。
 
-单指在战场上拖动框选，双击自己的某个单位选中同类型的可见单位，按住单位查看。双指拖动移图。**双指缩放** 独立于鼠标滚轮缩放，两种侧边栏均可使用。左下的 **镜头摇杆** 也能移动镜头且不改变选择，可在设置中关闭。打开 **Teams**：按住队伍编号分配当前选择，再点按召回。
+单指在战场上拖动框选，双击自己的某个单位选中同类型的可见单位，按住单位查看。双指拖动移图。**双指缩放** 独立于鼠标滚轮缩放，两种侧边栏均可使用。左下的 **镜头摇杆** 也能移动镜头且不改变选择，可在设置中关闭；关闭后单指拖动改为平移地图，长按空地开始框选。双指轻点相当于右键：取消选择；开启 **右键下令** 时则下达命令。它不会取消正在放置的建筑或正在瞄准的超级武器。打开 **Teams**：按住队伍编号分配当前选择，再点按召回。
 
 **Orders** 提供攻击移动、强制攻击与其他键盘命令；按住攻击移动或强制攻击可让其保持待发。点 **Base** 或 **Alert** 图标居中地图。触摸控制在游戏内菜单前让位，鼠标与触控笔仍保留各自的战场输入。
 

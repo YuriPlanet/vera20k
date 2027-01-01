@@ -46,7 +46,9 @@ Gebäudes wiederverwendet, wird dadurch also nicht stummgeschaltet.
 `DisableDamageSound=yes` unterdrückt beide Quellen auch dann, wenn der Typ
 zusätzlich `DamageSound=` definiert. Ohne den Schlüssel fällt ein Gebäude mit
 fehlendem oder nicht auflösbarem `DamageSound` weiterhin auf den globalen Sound
-zurück, wie im Original.
+zurück, wie im Original. Die native Ergebnistabelle und die beiden
+Anfragestellen bleiben sonst unverändert; diese Funktion sperrt nur ihre
+Sound-Anfragen.
 
 ## Zuständigkeit in VERA20K
 
@@ -57,10 +59,6 @@ zurück, wie im Original.
   dem Senden eines Sound-Events übersprungen.
 - `rules/phobos_switch.rs`: der Schlüssel aktiviert Phobos für die Szene.
 
-## Abweichungen
-
-- Die native Ergebnistabelle und die beiden Anfrage stellen bleiben sonst
-  unverändert; diese Funktion sperrt nur ihre Sound-Anfragen.
-- Ein `DamageSound`, der existiert, aber kein Katalogeintrag auflöst, bleibt in
-  VERA20K unaufgelöst; ohne `DisableDamageSound` gilt weiterhin der globale
-  Rückfall des Originals.
+Ein `DamageSound`, der existiert, aber kein Katalogeintrag auflöst, bleibt in
+VERA20K unaufgelöst; ohne `DisableDamageSound` gilt weiterhin der globale
+Rückfall des Originals.

@@ -62,7 +62,7 @@ fn detonation_outcome(rules: &RuleSet) -> (i32, bool) {
     )
     .with_installed_weapon(Some(sim.interner.intern("Gun")));
     let main = sim.main_rng.native_state_hex();
-    sim.commit_logic_projectile_detonations(
+    sim.commit_projectile_detonations(
         rules,
         None,
         &[ProjectileDetonation {

@@ -631,7 +631,7 @@ impl<T: DoListEvent, const CAPACITY: usize> DoList<T, CAPACITY> {
     }
 }
 
-#[cfg(all(test, tests_sim_world))]
+#[cfg(all(test, tests_sim_command))]
 mod tests {
     use super::*;
     use std::convert::Infallible;

@@ -74,6 +74,12 @@ shared global gate. An unlisted `RadSiteWarhead` is allocated as Phobos'
 constructor-default warhead (`Damage=0`, no effects), so a typo never inherits
 the real `[Radiation]` warhead and the site still resolves a valid type handle.
 
+A direct radiation hit that kills a unit ends its movement for that frame,
+unless the unit was already sinking, or falling with no Magnetron holding it.
+An attack dog or other `NotHuman=yes` infantry can stay active while its death
+animation plays. If a `RadSiteWarhead.Detonate=yes` blast kills it, it still
+takes that step, even if it survived a direct hit earlier in the same frame.
+
 A second detonation merges into an existing site only when its center, spread,
 bound type and invoker agree; otherwise it becomes an independent site even at
 the same center. Each cell keeps one integer contribution per site, so two
@@ -85,6 +91,12 @@ The per-site contributions enter the simulation state hash and the save.
 A detonation whose center falls outside the map creates no site and consumes no
 site id, matching `MapClass::IsWithinUsableArea` / `TryGetCellAt` before native
 site creation.
+
+A merge adds `min(RadLevel, RadLevelMax - what is left of the site)`, so a shot
+into a faded field refreshes it up to the cap. A deployed Desolator fires again
+once its field is gone, not below a third of the weapon's `RadLevel` as in the
+original. With Ares on as well, any level left at its cell holds it back; with
+Phobos alone, a field that started below that third does not.
 
 `RadColor` reaches the field through the site's light, and the theater has no
 say when the Phobos switch is on. Retail `RadSiteClass::Activate` substitutes
@@ -122,9 +134,11 @@ type, clamps each type's summed level at its `RadLevelMax` and applies its
 `RadApplicationDelay.Building`; its default `0` means "skip", so stock rules
 leave buildings immune even with the switch on and a mod opts in by setting a
 delay. Immune buildings, warp-out and temporal states skip the branch, and the
-type's warhead verses still decide the damage. Phobos' hook tests a per-site
-`RadBuildingDamageMaxCount` counter it never increments, so that key has no
-observable effect there and none here.
+type's warhead verses still decide the damage. `RadBuildingDamageMaxCount`
+limits how many accepted hits one site may deal to the building in one
+building AI pass, shared across every foundation cell; it defaults to `-1`
+(unlimited) and resets for each pass. Current Phobos tests that counter without
+ever incrementing it; VERA applies the limit as documented.
 
 `RadSiteWarhead.Detonate` turns a site's Foot damage into a warhead detonation at
 the target instead of a direct `ReceiveDamage` call, so the warhead's own
@@ -136,28 +150,25 @@ selection, `Conventional.IgnoreUnits` gate, `CreateAll`, `Scatter*`,
 `CreationInterval`, `PlayAnimAboveSurface`/`PlayAnimUnderground` and
 `AnimZAdjust` tail as a fired non-`Inviso` Bullet, with the victim's
 coordinates as impact and the casting House as invoker. Without it the site
-makes the bare area call that `DamageAreaWithTarget` makes. An unlisted
+makes the bare area call that `DamageAreaWithTarget` makes; the intended target
+is kept even when the warhead has `CellSpread=0` by adding it as a direct
+receiver if the ordinary scan omitted it, and the per-target
+`DetonateOnOneUnit` crit and attach effects still run. An unlisted
 `RadSiteWarhead` resolves to the constructor-default warhead, not to the real
 `[Radiation]` warhead.
 
-## Residuals
+Malformed data can make a site's lifetime zero, and a valid short-lived site
+whose duration is shorter than one `RadLevelDelay` can also have zero level
+steps. VERA keeps outside data from stopping the game: a zero-lifetime site
+publishes no light and retires on the next tick, and a decay step with zero
+level steps clears the cell without dividing. In native code, a zero-lifetime
+light fade divides by zero with a signed IDIV, whereas Phobos' level-step
+decay divides by `LevelSteps` in floating point.
 
-The `RadBuildingDamageMaxCount` hook tests a counter Phobos
-never increments, so the key has no observable effect with the switch on or off.
-A malformed type can make a site's lifetime or level-step count zero; VERA
-returns a black tint or zero decay instead of native's division fault, because
-outside data must not stop the game.
-
-`RadSiteWarhead.Detonate=yes` with `.Full=no` and a `RadSiteWarhead` whose
-`CellSpread=0` keeps the intended target: the bare area call cannot always
-collect an exact-point object, so VERA adds that target as a direct receiver
-when the ordinary scan omitted it. Phobos' per-target `DetonateOnOneUnit`
-side effects (crit and attach effects) remain outside this path; the site's
-damage itself is applied.
-
-Phobos iterates `CellExt::RadLevels` (an `unordered_map`) when it establishes
-the type groups; VERA iterates the stable site IDs. A cell whose sites use
-different types can therefore apply the groups in a different order, although
-each group's level clamp and per-site damage are unchanged.
+Phobos' `CellExt::RadLevels` is a `std::vector<RadLevel>` appended when each
+site activates, so a cell's type groups form in site-creation order. VERA
+stores each cell's sites in an ordered map keyed by stable site ID, allocated
+in creation order, so the groups act in the same order; each group's level
+clamp and per-site damage are unchanged.
 
 This feature does not load Phobos DLLs or establish complete mod compatibility.

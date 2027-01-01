@@ -254,6 +254,7 @@ pub struct RetailRulesSources {
     pub langrule: Option<SelectedIni>,
     langrule_selection_failure: Option<String>,
     pub artmd: SelectedIni,
+    player_colors: Option<crate::rules::ini_parser::IniSection>,
     personal_rules: PersonalRules,
     /// The game is an Ares game (`AssetManager::ships_ares`): it mounted
     /// `ares.mix`, or the player's Ares setting is On.
@@ -270,8 +271,8 @@ pub struct RetailRulesSources {
     /// The player's Phobos setting (AssetManager::phobos_setting), which
     /// every game this owner loads carries into RuleSet::phobos.
     phobos_setting: crate::util::phobos_launch::PhobosSetting,
-    /// The selected mod supplies the rules root (`AssetManager::mod_supplies`):
-    /// its computers play Original AI unless that root sets `[General] VeraAI=`.
+    /// Whether a mod supplied the rules root, for the historical
+    /// `[General] VeraAI=` default used by older recordings.
     mod_rules: bool,
 }
 
@@ -302,11 +303,17 @@ impl RetailRulesSources {
             OptionalIniSelection::SelectionFailed(error) => (None, Some(error)),
         };
         let artmd = select_game_ini(assets, assets.ini_roots().art(), ships_ares)?;
+        let player_colors = if assets.ares_setting() == crate::util::ares_launch::AresSetting::Off {
+            None
+        } else {
+            read_uimd(assets, ships_ares).and_then(|ui| ui.section("Colors").cloned())
+        };
         Ok(Self {
             rulesmd,
             langrule,
             langrule_selection_failure,
             artmd,
+            player_colors,
             personal_rules: PersonalRules::default(),
             ships_ares,
             ares_keys_off: assets.ares_setting() == crate::util::ares_launch::AresSetting::Off,
@@ -344,6 +351,7 @@ impl RetailRulesSources {
             self.rulesmd.ini,
             langrule,
             self.artmd.ini,
+            self.player_colors,
             sounds,
             eva,
             [
@@ -371,7 +379,8 @@ impl RetailRulesSources {
         let (compatibility_rules, compatibility_projection) =
             match native_owner.startup_compatibility_projection() {
                 Ok(processed) => {
-                    let mut compatibility_rules = RuleSet::from_processed_rules(&processed)
+                    let mut compatibility_rules = native_owner
+                        .project_rules(&processed)
                         .map_err(|error| {
                             log::warn!("Failed to parse startup rules projection: {error}")
                         })

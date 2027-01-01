@@ -558,7 +558,7 @@ pub(super) fn has_occurred(
         }
         //71F28B selects the generic true tail71F1B4, no persistence write.
         EVENT_ANY => true,
-        _ => triggers.evaluate_event(condition, session.binary_frame(), entities, interner, rules),
+        _ => triggers.evaluate_event(condition, session.battle_frame(), entities, interner, rules),
     }
 }
 

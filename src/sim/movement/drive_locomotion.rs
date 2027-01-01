@@ -9,8 +9,6 @@ use super::FacingClass;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::components::FootSpeedState;
 #[cfg(any(test, feature = "test-support"))]
-use crate::sim::game_entity::GameEntity;
-#[cfg(any(test, feature = "test-support"))]
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::{MaskedX87Chop53 as M, MaskedX87Ordering, NativeF64Bits};
 
@@ -26,21 +24,20 @@ const DRIVE_DESTINATION_BRAKE_FLOOR: NativeF64Bits =
     NativeF64Bits::from_bits(0x3fd3_3333_4000_0000);
 const SINKING_BRAKE_FLOOR: NativeF64Bits = NativeF64Bits::from_bits(0x3fb9_9999_a000_0000);
 const SINKING_BRAKE: NativeF64Bits = NativeF64Bits::from_bits(0x3f58_9374_c000_0000);
-pub(super) const CRUSH_SLOWDOWN_CAP: NativeF64Bits =
-    NativeF64Bits::from_bits(0x3fc9_9999_9999_999a);
+pub const CRUSH_SLOWDOWN_CAP: NativeF64Bits = NativeF64Bits::from_bits(0x3fc9_9999_9999_999a);
 
 /// Drive4B0EF0, Ship6A05C0, Hover516370 and Teleport7192C0 have identical
 /// ILocomotion+4C bodies: Set4C9220 on the owner's PrimaryFacing+388.
 /// The active-slot adapter calls this same delegate; Drive Process also
 /// calls its concrete owner directly. A repeated destination retains its
 /// running timer (tools/mcv_deploy_oracle.json turns).
-pub(crate) fn drive_do_turn(body_facing: &mut FacingClass, desired: u16, frame: u32) {
+pub fn drive_do_turn(body_facing: &mut FacingClass, desired: u16, frame: u32) {
     body_facing.set(desired, frame);
 }
 
 /// The live inputs of one Drive/Ship speed prefix (Drive 0x004B0F20..0x004B1295,
 /// Ship 0x006A05F0..0x006A095D), read by `track_speed::advance`.
-pub(super) struct TrackSpeedPrefix {
+pub struct TrackSpeedPrefix {
     pub accelerates: bool,
     /// Already includes the Unit RTTI gate; Passive on a non-Unit is ignored.
     pub unit_passive: bool,
@@ -59,13 +56,13 @@ pub(super) struct TrackSpeedPrefix {
 }
 
 impl TrackSpeedPrefix {
-    pub(super) fn applies_acceleration(&self) -> bool {
+    pub fn applies_acceleration(&self) -> bool {
         self.accelerates && self.selector < 64 && !self.unit_passive
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct TrackSpeedStep {
+pub struct TrackSpeedStep {
     /// Class+50: unchanged bit-for-bit except the crush arm's FLD/FSTP.
     pub target: NativeF64Bits,
     /// Exact double argument to the Foot setter, before that setter's clamp.
@@ -88,7 +85,7 @@ fn track_c0_set(order: MaskedX87Ordering) -> bool {
 /// `distance` is called exactly once only after Accelerates/selector/Passive
 /// gates. The native distance owner is a pure ground/Cell query. Live mutable
 /// receiver callbacks are not represented by this closure or these snapshots.
-pub(super) fn track_speed_prefix(
+pub fn track_speed_prefix(
     input: &TrackSpeedPrefix,
     distance: impl FnOnce() -> i32,
     target: NativeF64Bits,
@@ -199,15 +196,14 @@ pub(super) fn track_speed_prefix(
     unchanged_target(None)
 }
 
-#[cfg(all(test, tests_sim_motion))]
+#[cfg(all(test, tests_sim_movement_core))]
 mod tests {
     use super::*;
     use crate::rules::locomotor_type::LocomotorKind;
     use crate::sim::components::{DriveCoord, TrackProgress};
-    use crate::sim::movement::foot_speed::owner_current_speed_from_fraction;
     use crate::sim::movement::locomotor::LocomotorState;
     use crate::sim::movement::track_process::TrackFamily;
-    use crate::util::fixed_math::{SIM_HALF, SIM_ONE, SIM_ZERO};
+    use crate::util::fixed_math::{SIM_ONE, SIM_ZERO};
 
     #[test]
     fn complete_track_payload_survives_suspension_serialization_and_end() {
@@ -366,155 +362,6 @@ mod tests {
         let skipped = track_speed_prefix(&input, || 500, target, applied);
         assert_eq!(skipped.target, target, "skip keeps class+50 unchanged");
         assert_eq!(skipped.set_fraction, Some(target));
-    }
-
-    #[test]
-    fn gsi_13_06_stock_shp_current_speed_preserves_native_truncation() {
-        use crate::util::fixed_math::ra2_speed_to_leptons_per_second;
-
-        let stock_ship_speed = ra2_speed_to_leptons_per_second(8);
-        assert_eq!(
-            owner_current_speed_from_fraction(stock_ship_speed, SimFixed::lit("0.03")),
-            0,
-            "DLPH/SQD first acceleration step truncates to zero"
-        );
-        assert_eq!(
-            owner_current_speed_from_fraction(stock_ship_speed, SimFixed::lit("0.06")),
-            1
-        );
-        let stock_dron_speed = ra2_speed_to_leptons_per_second(10);
-        assert_eq!(
-            owner_current_speed_from_fraction(stock_dron_speed, SimFixed::lit("0.03")),
-            0,
-            "DRON's raw stage 25 still truncates 0.75 to zero"
-        );
-        assert_eq!(
-            owner_current_speed_from_fraction(stock_dron_speed, SIM_ONE),
-            25,
-            "Accelerates=false DRON uses its full converted type speed"
-        );
-    }
-
-    #[test]
-    fn gsi_13_06_nonterminal_ship_post_stop_process_preserves_clamped_target() {
-        use crate::util::fixed_math::ra2_speed_to_leptons_per_second;
-
-        let speed = ra2_speed_to_leptons_per_second(8);
-        let mut owner_speed = FootSpeedState::default();
-        owner_speed.set_speed_fraction(SIM_HALF);
-        let ship = ShipLocomotionRuntime::default()
-            .with_target_speed_fraction_for_test(SimFixed::lit("0.3"));
-
-        let mut ship = ship;
-        for _ in 0..10 {
-            let step = track_speed_prefix(
-                &prefix(
-                    true,
-                    crate::util::fixed_math::ra2_speed_to_leptons_per_frame(8),
-                    0,
-                ),
-                || 256,
-                ship.target_speed_fraction_native_for_test(),
-                owner_speed.native_applied_fraction(),
-            );
-            ship.set_target_speed_fraction_native_for_test(step.target);
-            if let Some(fraction) = step.set_fraction {
-                owner_speed.set_speed_fraction_native_bits(fraction.bits());
-            }
-            assert_eq!(ship.target_speed_fraction(), SimFixed::lit("0.3"));
-            assert!(owner_current_speed_from_fraction(speed, owner_speed.applied_fraction()) > 0);
-        }
-
-        assert_eq!(owner_speed.applied_fraction(), SimFixed::lit("0.3"));
-        assert_eq!(
-            owner_current_speed_from_fraction(speed, owner_speed.applied_fraction()),
-            6
-        );
-    }
-
-    fn drive_entity_at(rx: u16, ry: u16) -> GameEntity {
-        let mut entity = GameEntity::test_default(1, "HARV", "Americans", rx, ry);
-        entity.locomotor = Some(
-            crate::sim::movement::locomotor::LocomotorState::for_test_kind(
-                crate::rules::locomotor_type::LocomotorKind::Drive,
-            ),
-        );
-        assert!(
-            entity
-                .locomotor
-                .as_mut()
-                .unwrap()
-                .ensure_installed_track_state()
-        );
-        entity
-    }
-
-    fn drive_is_moving(entity: &GameEntity) -> bool {
-        crate::sim::movement::motion_query::is_moving(entity) == Some(true)
-    }
-
-    /// GSI-06.12 GAP 3: a Drive's Is_Moving (ILocomotion+0x10, `0x004AFB80`)
-    /// looks at the Drive locomotor's own destination and head-to coords — not
-    /// at the owner's order. A non-null destination alone means "moving".
-    #[test]
-    fn gsi_06_12_drive_is_moving_reads_its_own_destination() {
-        let mut entity = drive_entity_at(3, 3);
-        assert!(
-            !drive_is_moving(&entity),
-            "no destination and no head: not moving"
-        );
-
-        assert!(
-            entity
-                .locomotor
-                .as_mut()
-                .unwrap()
-                .store_track_destination(TrackFamily::Drive, Some(DriveCoord::cell(9, 3, 0)))
-        );
-        assert!(drive_is_moving(&entity));
-    }
-
-    /// With no destination, a null head-to is not moving and a head-to that
-    /// already equals the owner's exact lepton X/Y is not moving either. Z is
-    /// deliberately not part of the comparison.
-    #[test]
-    fn gsi_06_12_drive_is_moving_compares_head_to_against_the_owner_position() {
-        let mut entity = drive_entity_at(3, 3);
-        entity.position.set_sub_x_for_test(SimFixed::from_num(128));
-        entity.position.set_sub_y_for_test(SimFixed::from_num(128));
-
-        assert!(
-            entity
-                .locomotor
-                .as_mut()
-                .unwrap()
-                .store_track_head(TrackFamily::Drive, Some(DriveCoord::cell(3, 3, 0)))
-        );
-        assert!(
-            !drive_is_moving(&entity),
-            "head-to at the owner's own cell centre is not moving"
-        );
-
-        assert!(
-            entity
-                .locomotor
-                .as_mut()
-                .unwrap()
-                .store_track_head(TrackFamily::Drive, Some(DriveCoord::cell(3, 3, 7)))
-        );
-        assert!(
-            !drive_is_moving(&entity),
-            "a Z-only difference does not make it moving"
-        );
-
-        assert!(
-            entity
-                .locomotor
-                .as_mut()
-                .unwrap()
-                .store_track_head(TrackFamily::Drive, Some(DriveCoord::cell(4, 3, 0)))
-        );
-        assert!(drive_is_moving(&entity));
     }
 
     #[test]

@@ -71,6 +71,27 @@ pub(crate) struct CommittedSavedGame {
     pub(crate) elapsed_clock: crate::app::match_runtime::frame_pacer::ScenarioElapsedClock,
 }
 
+impl PreparedSavedResources {
+    fn terrain_atlas(
+        &self,
+        assets: &AssetManager,
+        grid: &TerrainGrid,
+        gpu: &crate::render::gpu::GpuContext,
+        batch: &crate::render::batch::BatchRenderer,
+    ) -> Option<crate::render::tile_atlas::TileAtlas> {
+        init_helpers::build_tile_atlas(
+            assets,
+            &self.theater.lookup,
+            &self.theater.iso_palette,
+            self.theater.extension,
+            grid,
+            self.resources.rules.combat_damage.terrain_deformation,
+            gpu,
+            batch,
+        )
+    }
+}
+
 impl PreparedSavedGame {
     pub(crate) fn from_repository(
         view: SavedGamePreparationView<'_>,
@@ -94,7 +115,7 @@ impl PreparedSavedGame {
         view: &SavedGamePreparationView<'_>,
         assets: &mut AssetManager,
     ) -> Result<PreparedSavedResources, PreparedLoadError> {
-        let mut staged = StagedPlayerSave::load(bytes, vera20k_core::sim_drivers())?;
+        let mut staged = StagedPlayerSave::load_for_player(bytes, vera20k_core::sim_drivers())?;
         let elapsed_clock =
             crate::app::match_runtime::frame_pacer::ScenarioElapsedClock::from_saved_accumulator(
                 staged.saved_resources().map().elapsed_buckets(),
@@ -211,16 +232,10 @@ impl PreparedSavedGame {
             init::load_csf(assets)
                 .map_err(|error| PreparedLoadError::Resources(error.to_string()))?,
         );
-        let tile_atlas = init_helpers::build_tile_atlas(
-            assets,
-            &theater.lookup,
-            &theater.iso_palette,
-            theater.extension,
-            &terrain_grid,
-            rules.combat_damage.terrain_deformation,
-            gpu,
-            batch,
-        );
+        #[cfg(not(target_os = "horizon"))]
+        let tile_atlas = candidate.terrain_atlas(assets, &terrain_grid, gpu, batch);
+        #[cfg(target_os = "horizon")]
+        let tile_atlas = None;
         let manifest = init_helpers::build_presentation_manifest(
             &world.simulation,
             assets,
@@ -235,6 +250,7 @@ impl PreparedSavedGame {
         )
         .map_err(|error| PreparedLoadError::Resources(format!("{error:#}")))?;
         let overlays = crate::app::frontend::skirmish::build_overlay_presentation(
+            terrain.has_high_bridge_tiles(),
             &world.map_restore.occupied_overlays,
             map.terrain_objects(),
             assets,
@@ -255,6 +271,7 @@ impl PreparedSavedGame {
             )),
         );
         let mut presentation = init_helpers::finish_presentation_assets(
+            false,
             gpu,
             batch,
             assets,
@@ -278,6 +295,24 @@ impl PreparedSavedGame {
             presentation,
             terrain_grid: Some(terrain_grid),
         })
+    }
+
+    /// Horizon defers the large terrain allocation until the old map is gone.
+    #[cfg(target_os = "horizon")]
+    pub(crate) fn with_terrain_atlas(
+        mut self,
+        assets: &AssetManager,
+        gpu: &crate::render::gpu::GpuContext,
+        batch: &crate::render::batch::BatchRenderer,
+    ) -> Result<Self, PreparedLoadError> {
+        let grid = self.terrain_grid.as_ref().expect("prepared terrain grid");
+        self.presentation.tile_atlas = self.candidate.terrain_atlas(assets, grid, gpu, batch);
+        if gpu.device_lost().is_some() {
+            return Err(PreparedLoadError::Resources(
+                "graphics device lost while preparing saved game".into(),
+            ));
+        }
+        Ok(self)
     }
 
     pub(crate) fn native_tiberium_stats(

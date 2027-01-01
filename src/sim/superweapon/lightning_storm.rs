@@ -257,6 +257,23 @@ impl Default for LightningStorm {
 }
 
 impl LightningStorm {
+    /// The public strike-centre radar event is raised at storm start, not
+    /// at the private deferred target selection. No countdown peek. Mirrors
+    /// the native observation announcement (active storm only).
+    pub(crate) fn announced_strike(&self) -> Option<((i16, i16), Option<InternedId>)> {
+        self.active.then_some((self.cell, self.owner))
+    }
+
+    /// Every raging storm instance (the retail globals and each `more` slot)
+    /// whose public radar announcement is active. A deferred storm is hidden
+    /// until it actually starts.
+    pub fn announced_strikes(&self) -> impl Iterator<Item = ((i16, i16), Option<InternedId>)> + '_ {
+        std::iter::once(self)
+            .chain(self.more.iter())
+            .filter(|storm| storm.active)
+            .map(|storm| (storm.cell, storm.owner))
+    }
+
     /// The storm's house, `0x00A9FACC`, while a storm counts down or rages:
     /// the first instance's that has one.
     pub(crate) fn first_owner(&self) -> Option<InternedId> {
@@ -429,11 +446,7 @@ pub(super) fn launch(
     // This case plays no positional cue: the target cell's centre, with no
     // Map lookup (a lookup off the map would stamp the shared Dummy).
     let world = crate::sim::components::DriveCoord::cell(rx, ry, 0).into();
-    sounds.emit(SimSoundEvent::SuperWeaponLaunched {
-        owner,
-        sw_type,
-        world,
-    });
+    sounds.emit(super_weapons.launched_event(owner, sw_type, world));
     true
 }
 
@@ -648,7 +661,11 @@ fn recheck_viewer_radar(
             .order()
             .iter()
             .copied()
-            .filter(|owner| houses.get(owner).is_some_and(|house| house.is_human()))
+            .filter(|owner| {
+                houses
+                    .get(owner)
+                    .is_some_and(|house| house.is_player_seat())
+            })
             .collect::<Vec<_>>()
     } else {
         session
@@ -1284,7 +1301,7 @@ fn create_cloud_bolt_on(
 /// 6. debris ([`debris_due`]): `RandomRanged(2, 4)` pieces, each a
 ///    `MetallicDebris=` type drawn by `RandomRanged(0, count - 1)` and
 ///    constructed at the strike coordinate with the row `(0, 1, 0x600, 0, 0)`.
-pub(super) fn ground_strike(
+pub(crate) fn ground_strike(
     sim: &mut Simulation,
     rules: &RuleSet,
     slot: usize,
@@ -1547,9 +1564,7 @@ impl StrikeCell {
             nearest,
             nearest_is_infantry: nearest
                 .and_then(|id| entities.get(id))
-                .is_some_and(|object| {
-                    object.category() == crate::map::entities::EntityCategory::Infantry
-                }),
+                .is_some_and(|object| object.category().is_infantry()),
             level: cell.level,
             land: crate::sim::combat::detonation_anim::land_at(
                 terrain,
@@ -1630,5 +1645,11 @@ impl LightningStorm {
     /// The extra storms beyond the retail globals.
     pub(crate) fn more_for_test(&self) -> &[LightningStorm] {
         &self.more
+    }
+
+    /// Install an additional concurrent storm instance for tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn push_more_for_test(&mut self, storm: LightningStorm) {
+        self.more.push(storm);
     }
 }

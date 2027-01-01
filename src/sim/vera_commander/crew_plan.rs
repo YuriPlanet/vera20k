@@ -17,11 +17,16 @@
 //! carrier's: it keeps up with a vehicle army that much, and walking in
 //! front of tanks it is run over (the crushing every crusher deals in the
 //! fight, [`super::model::Profile::rate_vs`]) and splashed, which aboard it
-//! is not; this share holds for a Battle Fortress (`OpenTopped=`) too. The
-//! factories plan a carrier with a crew and build infantry for a free seat
-//! only where that same test boards it ([`would_board`]), so the infantry
-//! they plan for a seat boards it once it is near, unless another type near
-//! the seat adds more there. Production weighs its whole army (aircraft
+//! is not; this share holds for a Battle Fortress (`OpenTopped=`) too.
+//!
+//! A gunner competes for a particular seat only when its IFVMode selects
+//! a usable combat weapon on that carrier. Engineers ride as repairers.
+//! With more than ten `Gunner=` carriers, more than half of them stay empty
+//! ([`may_crew`]). The factories plan a carrier with a crew and build
+//! infantry for a free seat only where that same test boards it
+//! ([`would_board`]), so the infantry they plan for a seat boards it once it
+//! is near, unless another type near the seat adds more there. Production
+//! weighs its whole army (aircraft
 //! too), boarding its land army as it stands: only a seat that adds next to
 //! nothing either way may be weighed differently.
 
@@ -39,6 +44,17 @@ const BOARD_GAIN: i128 = 1;
 /// Infantry the house may build many of, and its cost, for the carriers
 /// that fire with it aboard.
 const CREW_BUILD_LIMIT: i32 = 50;
+
+/// With more `Gunner=` carriers than this, more than half of them stay
+/// empty.
+const GUNNERS_UNCAPPED: i64 = 10;
+
+/// Whether one more of `carriers` `Gunner=` carriers may take a gunner
+/// while `crewed` of them have one (`CrewPlan=`): past ten, more than half
+/// stay empty.
+pub(crate) fn may_crew(carriers: i64, crewed: i64) -> bool {
+    carriers <= GUNNERS_UNCAPPED || (crewed + 1) * 2 < carriers
+}
 
 /// Whether a passenger raising the army's edge by `gain` over `current`
 /// boards.
@@ -60,7 +76,7 @@ pub(crate) fn board(
     let (Some(walking), Some(carrying)) = (profiles.get(unit), profiles.get(carrier)) else {
         return false;
     };
-    if walking.size > carrying.size_limit.max(1) {
+    if carrying.no_manual_enter || walking.size > carrying.size_limit.max(1) {
         return false;
     }
     if carrying.gunner {
@@ -89,7 +105,8 @@ pub(crate) fn board(
 /// in `army` (`CrewPlan=yes`): the edge over `enemy` it adds aboard, the
 /// edge with it beside that this is weighed against, and the army with it
 /// aboard. Beside, a `Gunner=` carrier counts as a hull and the infantry by
-/// its speed's share of the carrier's. None where it does not board.
+/// its speed's share of the carrier's. None where it does not board, and
+/// when the passenger cannot serve as a combat gunner in this carrier.
 #[allow(
     clippy::too_many_arguments,
     reason = "the two units and their health, kept explicit"
@@ -104,6 +121,9 @@ pub(crate) fn aboard(
     carrier_hp: i32,
 ) -> Option<(i128, i128, Force)> {
     let (walking, carrying) = (profiles.get(unit)?, profiles.get(carrier)?);
+    if carrying.gunner && !profiles.combat_gunner(carrier, unit) {
+        return None;
+    }
     let mut with = army.clone();
     if !board(&mut with, profiles, unit, unit_hp, carrier, carrier_hp) {
         return None;

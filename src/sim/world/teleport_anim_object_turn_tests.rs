@@ -9,6 +9,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::sim::cell_neighbors::foot_neighbors_after_unlimbo;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::game_entity::GameEntityFixtures;
 use crate::sim::house_threat::spatial_threat_after_unlimbo;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::teleport_movement::{TeleportPhase, TeleportState};
@@ -89,7 +90,6 @@ fn install_destination_cells(sim: &mut Simulation, rules: &RuleSet) {
         sim.map.resolved_terrain.as_ref(),
         1,
         rules,
-        None,
     );
     foot_neighbors_after_unlimbo(
         &mut sim.substrate,
@@ -130,12 +130,12 @@ fn relocating_owner(category: EntityCategory, type_name: &str, target: (u16, u16
         category,
         0,
         5,
-        category == EntityCategory::Unit,
+        category.is_unit(),
     );
     // Preserve this fixture's original centre pose: the target coordinate is
     // also the centre. An Infantry constructor starts in slot2, so name the
     // supplied centre premise rather than accidentally changing the old test.
-    if category == EntityCategory::Infantry {
+    if category.is_infantry() {
         entity
             .position
             .set_sub_x_for_test(crate::util::lepton::CELL_CENTER_LEPTON);
@@ -471,7 +471,14 @@ fn retail_cmin_teleport_preserves_departure_cell_through_guidance_and_snapshot()
         ProjectileVelocity::new(1, 0, 0),
     )
     .unwrap();
-    admit_fired_bullet(&mut sim, &rules, weapon, bullet_id, bullet);
+    admit_fired_bullet(
+        &mut sim,
+        &rules,
+        weapon.range_leptons,
+        bullet_id,
+        bullet,
+        false,
+    );
     let original = sim.projectiles.get(bullet_id).unwrap().clone();
 
     sim.advance_live_object_turn(1, &rules, &mut techno_ai::ObjectAiCtx::default())

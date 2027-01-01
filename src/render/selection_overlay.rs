@@ -14,7 +14,7 @@ use crate::map::terrain::{self, TILE_HEIGHT, TILE_WIDTH};
 use crate::render::batch::{BatchRenderer, BatchTexture, SpriteInstance};
 use crate::render::gpu::GpuContext;
 use crate::render::interface_picture::PictureSizes;
-use crate::sim::production::{BuildingPlacementCell, BuildingPlacementPreview};
+use crate::sim::production::production_types::{BuildingPlacementCell, BuildingPlacementPreview};
 
 /// Drag rectangle color — white.
 /// RESIDUAL: `Tactical::DrawBandBoxRect @ 0x006DA180` draws colour 15 of the
@@ -121,6 +121,9 @@ impl NamedStrips {
 /// origin.
 pub struct CenteredShapeStrip {
     texture: BatchTexture,
+    /// A native sheet has one source texel per world pixel. Replacement
+    /// pictures use their own scale, padding and mip chain.
+    native_sheet: bool,
     atlas_w: f32,
     atlas_h: f32,
     /// `SHPStruct::Width` — the authored canvas, used by Phobos's digital
@@ -142,6 +145,10 @@ struct CenteredShapeFrame {
 }
 
 impl CenteredShapeStrip {
+    pub fn is_native_sheet(&self) -> bool {
+        self.native_sheet
+    }
+
     pub fn texture(&self) -> &BatchTexture {
         &self.texture
     }
@@ -291,14 +298,30 @@ impl CenteredShapeStrip {
         shp: &ShpFile,
         palette: &Palette,
     ) -> Option<Self> {
-        let atlas_w: u32 = shp
-            .frames
+        Self::from_shp_frames_on_device(device, queue, batch, shp, 0..shp.frames.len(), palette)
+    }
+
+    /// [`Self::from_shp_on_device`] for some of the SHP's frames, which the
+    /// strip numbers from 0. The frames lie side by side in one texture, so a
+    /// long animation can pass the device's `max_texture_dimension_2d` (8192
+    /// on many phones and integrated chips) where the frame to draw fits.
+    /// `None` when they don't fit or the SHP has no such frames; an empty
+    /// frame draws nothing.
+    pub fn from_shp_frames_on_device(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        batch: &BatchRenderer,
+        shp: &ShpFile,
+        range: std::ops::Range<usize>,
+        palette: &Palette,
+    ) -> Option<Self> {
+        let shp_frames = shp.frames.get(range.clone())?;
+        let atlas_w: u32 = shp_frames
             .iter()
             .map(|f| u32::from(f.frame_width))
             .sum::<u32>()
             .max(1);
-        let atlas_h: u32 = shp
-            .frames
+        let atlas_h: u32 = shp_frames
             .iter()
             .map(|f| u32::from(f.frame_height))
             .max()
@@ -312,9 +335,9 @@ impl CenteredShapeStrip {
         // resolver. Raw-color icon consumers keep their default PaletteLight;
         // placement supplies its native plain Convert instead.
         let mut indices = vec![0u8; (atlas_w * atlas_h) as usize];
-        let mut frames = Vec::with_capacity(shp.frames.len());
+        let mut frames = Vec::with_capacity(shp_frames.len());
         let mut x = 0;
-        for (frame_index, frame) in shp.frames.iter().enumerate() {
+        for (frame_index, frame) in range.zip(shp_frames) {
             let (w, h) = (u32::from(frame.frame_width), u32::from(frame.frame_height));
             let frame_rgba = shp.frame_to_rgba(frame_index, palette).ok()?;
             let row = w as usize;
@@ -338,6 +361,7 @@ impl CenteredShapeStrip {
             x += w;
         }
         Some(Self {
+            native_sheet: true,
             texture: batch.create_texture_on_device(
                 device,
                 queue,
@@ -423,6 +447,7 @@ impl CenteredShapeStrip {
         let page = PicturePage::compose(scale, [x, height + gap], max_side, &placed);
         let [atlas_w, atlas_h] = page.uv_extent();
         Some(Self {
+            native_sheet: false,
             texture: crate::render::picture_zoom::page_texture(device, queue, batch, &page),
             atlas_w,
             atlas_h,
@@ -835,18 +860,12 @@ impl SelectionOverlay {
         self.digital_shapes.get(index)?.as_ref()
     }
 
-    /// Load every TechnoType/`[InsigniaTypes]` insignia SHP once per match.
-    /// Ares and Phobos load each `Promotable<SHPStruct*>` through the SHP
-    /// reader, draw it with `PALETTE.PAL` (Ares 1004E1FD's 0x87F6C4) and
-    /// retain the pointer for the match.
-    pub fn load_insignia_shapes(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        batch: &BatchRenderer,
-        assets: &AssetManager,
+    /// Custom insignia SHP names to load for this Rules set: Phobos's
+    /// `DrawInsignia` replaces the rank leaf when Phobos plays, otherwise
+    /// Ares's rank leaf uses its own insignia whenever Ares plays.
+    fn insignia_shape_names(
         rules: &crate::rules::ruleset::RuleSet,
-    ) {
+    ) -> std::collections::BTreeSet<String> {
         let mut names = std::collections::BTreeSet::new();
         if rules.phobos() {
             for object in rules.all_objects() {
@@ -861,13 +880,28 @@ impl SelectionOverlay {
             for entry in rules.insignia_types().entries() {
                 names.extend(entry.images.iter().flatten().cloned());
             }
-        } else if rules.ares_form() {
+        } else if rules.ares() {
             // Ares's own draw runs only without Phobos's DrawInsignia.
             for object in rules.all_objects() {
                 names.extend(object.ares_insignia.images.iter().flatten().cloned());
             }
         }
-        for name in names {
+        names
+    }
+
+    /// Load every TechnoType/`[InsigniaTypes]` insignia SHP once per match.
+    /// Ares and Phobos load each `Promotable<SHPStruct*>` through the SHP
+    /// reader, draw it with `PALETTE.PAL` (Ares 1004E1FD's 0x87F6C4) and
+    /// retain the pointer for the match.
+    pub fn load_insignia_shapes(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        batch: &BatchRenderer,
+        assets: &AssetManager,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) {
+        for name in Self::insignia_shape_names(rules) {
             let strip = CenteredShapeStrip::from_assets_on_device(
                 device,
                 queue,
@@ -1242,6 +1276,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ares_insignia_shapes_load_for_a_stock_way_key_only_ares_game() {
+        let rules = |text: &str| {
+            let ini = crate::rules::ini_parser::IniFile::from_str(text);
+            crate::rules::ruleset::RuleSet::from_ini(&ini).expect("insignia rules")
+        };
+        let text = "[VehicleTypes]\n0=HERO\n[HERO]\n\
+                    Insignia.Rookie=herostcr\nInsignia.Veteran=herostbr\nInsignia.Elite=herostar\n";
+        let shared = rules(text);
+        assert!(!shared.reads_ares_way());
+        assert!(!shared.ares());
+        assert!(
+            SelectionOverlay::insignia_shape_names(&shared).is_empty(),
+            "shared keys alone load no Ares insignia"
+        );
+
+        let key_only = rules(&format!("[General]\nEnemyInsignia=no\n{text}"));
+        assert!(!key_only.reads_ares_way());
+        assert!(key_only.ares());
+        let names = SelectionOverlay::insignia_shape_names(&key_only);
+        assert!(names.contains("herostcr.shp"));
+        assert!(names.contains("herostbr.shp"));
+        assert!(names.contains("herostar.shp"));
+
+        let off = rules(&format!("[General]\nEnemyInsignia=no\nAres=no\n{text}"));
+        assert!(!off.ares());
+        assert!(SelectionOverlay::insignia_shape_names(&off).is_empty());
+    }
+
+    #[test]
     fn a_digital_display_palette_that_does_not_load_draws_in_palette_pal() {
         let root = crate::map::source::test_support::TestDirectory::new("digital-display-palette");
         root.write("palette.pal", &[0; 768]);
@@ -1253,6 +1316,65 @@ mod tests {
             "palette.pal"
         );
         assert_eq!(digital_display_palette(&assets, "digits.pal"), "digits.pal");
+    }
+
+    /// 100x60 frames, each one pixel further right on a 1000x80 canvas. The
+    /// second is empty.
+    fn wide_shape(count: u16) -> ShpFile {
+        ShpFile {
+            width: 1000,
+            height: 80,
+            frames: (0..count)
+                .map(|index| {
+                    let [w, h] = if index == 1 { [0, 0] } else { [100, 60] };
+                    crate::assets::shp_file::ShpFrame {
+                        frame_x: index,
+                        frame_y: 5,
+                        frame_width: w,
+                        frame_height: h,
+                        format: 0,
+                        radar_color: [0; 3],
+                        pixels: vec![1; usize::from(w * h)],
+                    }
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a wgpu adapter"]
+    fn one_frame_draws_as_in_its_strip_and_needs_no_room_for_the_others() {
+        let gpu = crate::render::terrain_draw_gpu_tests::Gpu::new();
+        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, format);
+        let palette = Palette::from_bytes(&[0; 768]).unwrap();
+        let (device, queue) = (&gpu.device, &gpu.queue);
+        let frames = |shp: &ShpFile, range| {
+            CenteredShapeStrip::from_shp_frames_on_device(
+                device, queue, &batch, shp, range, &palette,
+            )
+        };
+        let placed = |strip: &CenteredShapeStrip, frame| {
+            strip
+                .instance(frame, (400.0, 300.0), 0.0)
+                .map(|instance| (instance.position, instance.size))
+        };
+
+        let shape = wide_shape(4);
+        let strip = frames(&shape, 0..4).unwrap();
+        for frame in 0..4 {
+            let single = frames(&shape, frame..frame + 1).unwrap();
+            assert_eq!(placed(&single, 0), placed(&strip, frame), "{frame}");
+            assert_eq!(placed(&single, 0).is_none(), frame == 1, "{frame}");
+        }
+        assert!(frames(&shape, 4..5).is_none(), "no such frame");
+        assert_eq!(frames(&wide_shape(0), 0..0).unwrap().frame_count(), 0);
+
+        // Side by side the frames pass the device's texture limit.
+        let count = device.limits().max_texture_dimension_2d as usize / 100 + 2;
+        let shape = wide_shape(count as u16);
+        assert!(frames(&shape, 0..count).is_none());
+        assert_eq!(frames(&shape, 40..41).unwrap().frame_count(), 1);
     }
 
     fn grid(cells: &[(u16, u16, bool)]) -> BuildingPlacementPreview {

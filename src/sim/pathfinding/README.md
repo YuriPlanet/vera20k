@@ -297,6 +297,23 @@ route, still has room to move on. With any other line, and a vehicle up
 to sixteen cells ahead travelling the other way, the driver does not
 queue. Both rules count the player's own vehicles and allies'.
 
+Columns that still meet head on [back out](../movement/back_out.rs) of the
+jam. This covers vehicles that drive on a player's plain move of more than
+eight cells, but not miners, which would go and look for ore while they wait.
+Such a vehicle pulls over once it has made no headway for 120 frames and
+friendly ground traffic that has stood still as long is coming the other way,
+within 60 degrees of head on and at most sixteen cells ahead. It drives back
+to the nearest free cell that is three cells clear of that traffic's line
+and has open ground all round. From a bridge it runs back along the deck to
+land. It never waits on ice that can break, or drives from land onto such ice
+to pull over. Only a vehicle with free cells behind it can leave, so a jam comes
+apart from its outer end. One direction gives way first. The other waits
+three times as long before it moves. A vehicle that has pulled over resumes
+its order and its formation slot when no such traffic is left within 24 cells
+ahead, or after 900 frames at most. Any new order or a Chronosphere warp
+cancels the return. Repeating a move in the same direction keeps the time
+already waited. Enemies never count as traffic, so a blockade still holds.
+
 ## Coordinated moves and corners
 
 With [Move Together](../../../docs/en/formation-line.md#move-together),
@@ -344,7 +361,11 @@ and formation destinations keep their own assignments.
 from the current map. Tracked and wheeled drivers prefer to line up on
 the approach. A diagonal merge at the ramp costs less than changing lanes
 on the deck. A driver expects moving traffic ahead to clear its lane.
-A stationary obstacle can still force a lane change. The driver follows
+A stationary obstacle can still force a lane change. A friendly vehicle or
+soldier parked in the lane costs more than changing lanes and back, as long
+as some lane is clear in that row and the next. The driver usually passes
+it instead of waiting for it to move. With opposing traffic it can still
+wait when only the outer lane against the flow is free. The driver follows
 the same tracks and pays the same turning time as on other moves.
 
 On deck a vehicle can keep its current directions through a brief

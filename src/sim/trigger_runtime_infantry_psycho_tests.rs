@@ -3,6 +3,7 @@
 use super::*;
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
 use crate::sim::intern::InternedId;
+use crate::sim::occupancy::OccupancyGridFixtures;
 use crate::sim::trigger_runtime::lifecycle::shared_trigger_tag;
 use crate::sim::world::reconstruct_cellclass_dummy_for_map_resize;
 
@@ -220,14 +221,7 @@ fn go_berzerk_admission_uses_live_trigger_identity_and_the_infantry_array() {
             sim.substrate.entities.mission(actor).unwrap().current(),
             mission
         );
-        assert!(
-            !sim.substrate
-                .entities
-                .get(actor)
-                .unwrap()
-                .berserk()
-                .is_active()
-        );
+        assert!(!sim.substrate.entities.berserk_is_active(actor));
         assert_eq!(rng(&sim), before);
         assert_eq!(
             sim.state_hash() != hash,
@@ -280,15 +274,7 @@ fn ordered_go_berzerk_survives_snapshot_tag_removal_and_reconstruction_starts_cl
         .unwrap()
         .sim;
     assert!(psycho(&loaded, actor));
-    assert!(
-        !loaded
-            .substrate
-            .entities
-            .get(actor)
-            .unwrap()
-            .berserk()
-            .is_active()
-    );
+    assert!(!loaded.substrate.entities.berserk_is_active(actor));
     loaded.bind_shared_cell_dummy(crate::map::resolved_terrain::SharedCellDummy::fresh());
     reconstruct_cellclass_dummy_for_map_resize(
         &mut loaded.substrate.raw_cell_occupation,

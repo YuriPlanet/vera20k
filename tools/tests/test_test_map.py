@@ -24,6 +24,7 @@ def regenerate(entry) -> bytes:
     ore_spawners = False
     power_plant_enhancers = False
     airburst_splits = False
+    dropship = False
     index = 0
     while index < len(command):
         if command[index] == "--size":
@@ -53,6 +54,9 @@ def regenerate(entry) -> bytes:
         elif command[index] == "--airburst-splits":
             airburst_splits = True
             index += 1
+        elif command[index] == "--dropship":
+            dropship = True
+            index += 1
         else:
             index += 1
     return build_map(
@@ -60,6 +64,7 @@ def regenerate(entry) -> bytes:
         sw_sidebar=sw_sidebar, ore_spawners=ore_spawners,
         power_plant_enhancers=power_plant_enhancers,
         airburst_splits=airburst_splits,
+        dropship=dropship,
     ).encode("ascii")
 
 
@@ -184,6 +189,34 @@ class TestMapRegistryTests(unittest.TestCase):
         self.assertIn("[FV]\nPrimary=AB_AIRBURST_GUN\nStrength=3000\nSight=10", text)
         self.assertIn("[AB_KIROV_3STAR]\nCellSpread=3.0", text)
         self.assertIn("AnimList=KTSTLEXP", text)
+
+    def test_dropship_scene_doc_matches_its_limits_and_landing_waypoints(self):
+        entry = run_test_map.BY_NAME["dropship"]
+        self.assertEqual(entry.spawn_units, "")
+        self.assertEqual(entry.extra, ("--houses", "2", "--units", "0"))
+        text = (ROOT / entry.path).read_text(encoding="ascii")
+        units = text.split("AllowableUnits=", 1)[1].splitlines()[0].split(",")
+        maximums = [
+            int(value)
+            for value in text.split("AllowableUnitMaximums=", 1)[1].splitlines()[0].split(",")
+        ]
+        caps = dict(zip(units, maximums + [-1] * (len(units) - len(maximums))))
+        self.assertEqual(caps["E1"], 3)
+        self.assertEqual(caps["GGI"], 2)
+        waypoints = {}
+        section = text.split("[Waypoints]\n", 1)[1].split("\n\n", 1)[0]
+        for line in section.splitlines():
+            key, value = line.split("=", 1)
+            waypoints[int(key)] = int(value)
+        self.assertIn(8, waypoints)
+        self.assertIn(9, waypoints)
+        self.assertNotIn(2, waypoints)
+        doc = (ROOT / "tests/maps/dropship.md").read_text(encoding="utf-8")
+        expected = doc.split("## Expected result", 1)[1]
+        self.assertIn("Three GIs are accepted and a fourth GI is refused", expected)
+        self.assertNotIn("A third GI is refused", expected)
+        self.assertIn("lands at\n   waypoint 8 for player A (waypoint 9 for player B)", expected)
+        self.assertNotIn("waypoint 2", expected)
 
     def test_interactive_build_resolves_owned_binary_before_launch(self):
         executable = ROOT / "target" / "recorded-game"

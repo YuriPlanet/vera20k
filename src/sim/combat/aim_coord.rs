@@ -1,13 +1,12 @@
 //! Read-only target aim shared by FireAt and selected attack-line drawing.
 
 use super::TargetKind;
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
-use crate::sim::movement::{ground_pose, motion_query, owner_current_speed};
+use crate::sim::movement::{ground_pose, motion_query, target_lead_speed};
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::projectile::launch::{LaunchSpeedProjectile, lead_aim, weapon_launch_speed};
 use crate::sim::terrain_object::TerrainObjectStore;
@@ -23,6 +22,8 @@ use crate::sim::voxel_anim::VoxelAnimStore;
 /// `tarcom` is the caller's existing authority: live actor TarCom for drawing
 /// and Unit/Infantry FireAt, the call-local BuildingShot target for live
 /// Building FireAt. FireAt's independent argument is never an input here.
+/// With Phobos on, a Building is aimed at where its other effects land: the
+/// point its `TargetCoordOffset=` moves off the foundation centre.
 /// A null TarCom returns native CoordStruct::Empty (70BCCA..70BCD5).
 /// A non-null object must stay resolvable until ObjectUnInit's PointerExpired
 /// broadcast clears the reference (5F65F0 -> 7077C0); a dangling stable ID is
@@ -58,6 +59,20 @@ pub fn led_target_coordinate(
         }
         Some(TargetKind::Entity(target_id)) => target_id,
     };
+    // Phobos replaces a Building's +58 answer at 70BCE6 with its +A4 point,
+    // the centre plus `TargetCoordOffset=`. A Building never leads.
+    if rules.phobos()
+        && let Some((target, status)) = entities.get_with_status(target_id)
+        && target.category().is_structure()
+    {
+        let coord = ground_pose::object_target_coords(
+            target,
+            status.on_bridge(),
+            terrain,
+            interner.object_type(target.type_ref(), rules),
+        );
+        return ProjectileCoord::new(coord.x, coord.y, coord.z);
+    }
     // Object410540's virtual+58 forwards virtual+48: the foundation centre
     // for Building447AC0, the live Object5F65A0 coordinate for other Techno
     // and Terrain (vtable7F522C+58). Terrain retains its constructor XYZ.
@@ -77,15 +92,14 @@ pub fn led_target_coordinate(
     let Some((target_slot, target)) = entities.get_in_hot_slot(target_id) else {
         return target_coord;
     };
-    if target.category() != EntityCategory::Unit || motion_query::is_moving(target) != Some(true) {
+    if !target.category().is_unit() || motion_query::is_moving(target) != Some(true) {
         return target_coord;
     }
 
     // 70BD44..70BD74 samples the live Foot getter, Object::Distance, then
     // GetCurrentWeapon.
     let target_type = interner.object_type(target.type_ref(), rules);
-    let target_speed =
-        owner_current_speed(target, target_type, rules.general.veteran_speed, houses);
+    let target_speed = target_lead_speed(target, target_type, rules.general.veteran_speed, houses);
     let (firer, firer_status) = entities
         .get_with_status(firer_id)
         .unwrap_or_else(|| panic!("70BCB0 firer {firer_id} must remain live during its query"));

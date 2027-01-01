@@ -1,9 +1,10 @@
 //! Self-click/cursor unload admission and the aircraft deploy-key route.
 //!
 //! Mobile transports use `Type+0x5E0 Passengers > 0` and the aircraft unload
-//! slot `0x004151E0`; garrisons use GetOccupantCount; InfantryAbsorb buildings
-//! use their native absorber flag. Buildings read Cargo and Occupants separately;
-//! Building and Unit D instead use Event9; dispatch owns their separate admission.
+//! slot `0x004151E0`; garrisons use GetOccupantCount; InfantryAbsorb and
+//! UnitAbsorb buildings use their native absorber flags. Buildings read Cargo
+//! and Occupants separately; Building and Unit D instead use Event9; dispatch
+//! owns their separate admission.
 
 use crate::map::entities::EntityCategory;
 use crate::rules::object_type::ObjectType;
@@ -12,51 +13,19 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
 use crate::sim::world::ControlProjection;
 
-/// A campaign can assign the player several houses through PlayerControl.
-/// A civilian building takes its first occupant's house when garrisoned.
-pub(super) fn controlled_garrison(
-    control: &ControlProjection<'_>,
-    entity: &GameEntity,
-) -> bool {
-    entity.category() == EntityCategory::Structure
-        && !entity.passenger_role().occupants().is_empty()
-        && control.can_order(entity.owner())
-}
-
-/// A loaded mobile transport or aircraft the player commands through a
-/// second campaign `PlayerControl` house. `0x007000D3` asks
-/// `HouseClass::IsHumanPlayer` (`0x0050B6F0`), which is `IsHuman ||
-/// PlayerControl` in Campaign, so that house's loaded transport keeps the
-/// self action and its unload cursor. Unit (`0x00740015..0x0074003F`) and
-/// Aircraft (`0x00417DCD..0x00417DDA`) keep that self answer only with a
-/// non-empty hold.
-pub(super) fn controlled_transport(control: &ControlProjection<'_>, entity: &GameEntity) -> bool {
-    matches!(
-        entity.category(),
-        EntityCategory::Unit | EntityCategory::Aircraft
-    ) && entity
-        .passenger_role()
-        .cargo()
-        .is_some_and(|cargo| !cargo.is_empty())
-        && control.can_order(entity.owner())
-}
-
-/// Absorber cargo keeps the literal owner comparison. Occupied garrisons
-/// and loaded mobile transports can additionally be emptied through
-/// campaign control, matching the `IsHumanPlayer` producer predicate.
+/// Campaign control admits the same self-click as ownership. The specific
+/// action can still require the current house, as supercharging does.
 pub(super) fn can_order_self(
     control: &ControlProjection<'_>,
     entity: &GameEntity,
     player: InternedId,
 ) -> bool {
-    control.can_order_from(entity.owner(), player)
-        || controlled_garrison(control, entity)
-        || controlled_transport(control, entity)
+    control.can_order_from(entity.owner(), player) || control.can_order(entity.owner())
 }
 
 /// Resolve self-click/cursor unload and the aircraft deploy key.
 /// Unit transport D is handled by dispatch's separate Event9 route.
-/// Structures unload their actual occupants or an InfantryAbsorb Cargo;
+/// Structures unload their actual occupants or an absorber's Cargo;
 /// mobile transports retain their passenger-count gate.
 /// The same projection authorizes the transport for the cursor and the key.
 pub fn unload_command(
@@ -92,7 +61,7 @@ pub(super) fn unload_command_with(
         // Building44731C..447358 reads independent Cargo+114 and Occupants+694.
         EntityCategory::Structure => {
             !entity.passenger_role().occupants().is_empty()
-                || (obj.infantry_absorb && has_passengers)
+                || (obj.absorbs_passengers() && has_passengers)
         }
         EntityCategory::Unit => obj.passengers > 0 && has_passengers,
         // Aircraft417DCD..417DDA keeps Self while the hold (+0x114) holds

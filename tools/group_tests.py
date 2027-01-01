@@ -8,7 +8,8 @@ group on unless the `test-focus` feature narrows the build to the named ones
 (src/test_group_cfgs.rs). tools.cargo_run picks the group from a test filter.
 See tools/README.md ("Test groups"). Standard library only; Python >= 3.11.
 
-    python -m tools.group_tests check    every test module names its own group
+    python -m tools.group_tests check    every test module names its own group, and
+                                         the low crates stay low (LOW_CRATES)
     python -m tools.group_tests tag      write each test module's group cfg
     python -m tools.group_tests list     groups, prefixes and test module counts
     python -m tools.group_tests lend MODULE GROUP
@@ -316,6 +317,66 @@ def undiscovered(root: Path, crates: dict[str, Crate]) -> list[str]:
         data = tomllib.loads(path.read_text(encoding='utf-8'))
         if 'test-groups' in data.get('package', {}).get('metadata', {}):
             found.append(relative)
+    return found
+
+
+# The crates each of these may be built on, through any number of path
+# dependencies, so an edit to any other never rebuilds it. Tests may use more.
+LOW_CRATES = {
+    'vera20k-values': set(),
+    'vera20k-wasm-ext-abi': {'vera20k-values'},
+    'vera20k-rules': {'vera20k-assets', 'vera20k-util', 'vera20k-values'},
+    'vera20k-map': {'vera20k-assets', 'vera20k-rules', 'vera20k-util', 'vera20k-values'},
+    'vera20k-sim-command': {'vera20k-util', 'vera20k-values'},
+    'vera20k-sim-base': {'vera20k-assets', 'vera20k-map', 'vera20k-rules', 'vera20k-sim-execution',
+                         'vera20k-sim-storage', 'vera20k-util', 'vera20k-values'},
+    'vera20k-net': {'vera20k-relay-protocol', 'vera20k-sim-command', 'vera20k-util', 'vera20k-values'},
+}
+# The renderer reads the world, never the crates that run, save or load it.
+LOW_CRATES['vera20k-render'] = LOW_CRATES['vera20k-sim-base'] | {
+    'vera20k-gui', 'vera20k-i18n', 'vera20k-render-voxel', 'vera20k-sim-base', 'vera20k-sim-bridge',
+    'vera20k-sim-command', 'vera20k-sim-pathfinding', 'vera20k-sim-tracks', 'vera20k-sim-world',
+    'vera20k-skirmish-launch', 'vera20k-ui', 'vera20k-wasm-ext-abi'}
+
+
+def layer_problems(root: Path) -> list[str]:
+    """The low crates whose production build reaches a crate above their layer."""
+    workspace = tomllib.loads((root / 'Cargo.toml').read_text(encoding='utf-8')).get('workspace', {})
+    shared = workspace.get('dependencies', {})
+    packages: dict[str, tuple[Path, list[Path]]] = {}  # name -> (manifest, manifests it is built on)
+
+    def read(manifest: Path) -> str:
+        data = tomllib.loads(manifest.read_text(encoding='utf-8'))
+        name = data['package']['name']
+        if name not in packages:
+            tables = [data, *data.get('target', {}).values()]
+            below = []
+            for key, entry in (item for table in tables for kind in ('dependencies', 'build-dependencies')
+                               for item in table.get(kind, {}).items()):
+                base = manifest.parent
+                if isinstance(entry, dict) and entry.get('workspace'):
+                    base, entry = root, shared.get(key)
+                if isinstance(entry, dict) and 'path' in entry:
+                    below.append((base / entry['path'] / 'Cargo.toml').resolve())
+            packages[name] = manifest, below
+        return name
+
+    found = []
+    for member in workspace.get('members', []):
+        manifest = root / member / 'Cargo.toml'
+        if not manifest.is_file() or (name := read(manifest.resolve())) not in LOW_CRATES:
+            continue
+        via = {name: name}
+        queue = [name]
+        for package in queue:
+            for below in packages[package][1]:
+                if (reached := read(below)) in via:
+                    continue
+                via[reached] = f'{via[package]} -> {reached}'
+                queue.append(reached)
+                if reached not in LOW_CRATES[name]:
+                    found.append(f'{(Path(member) / "Cargo.toml").as_posix()}: {name} must not be built on '
+                                 f'{reached} ({via[reached]})')
     return found
 
 
@@ -644,7 +705,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f'{crate.package:20} {group:22} {counts.get((crate.package, group), 0):5}  {owned}')
             print(f'{crate.package:20} {"(shared)":22} {counts.get((crate.package, None), 0):5}')
         return 0
-    found = problems(root, crates)
+    found = problems(root, crates) + layer_problems(root)
     for problem in found:
         print(problem, file=sys.stderr)
     return 1 if found else 0

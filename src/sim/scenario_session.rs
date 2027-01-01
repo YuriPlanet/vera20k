@@ -848,6 +848,11 @@ pub struct ScenarioSession {
     /// Values changed only by admitted TIMING / PROCESS_TIME events. Startup
     /// installs their roster once; a new scenario discards the old measurements.
     network_command_timing: Option<crate::sim::command_queue::NetworkCommandTiming>,
+    /// VERA: the frame at which each player's game last said that its player
+    /// is here, by command source ([`crate::sim::stand_in`]); `None` for one
+    /// who said that they leave for now. Empty until the first such sign.
+    #[serde(default)]
+    player_signs: BTreeMap<i8, Option<u32>>,
     /// VERA shared control: the House index each command sender (network
     /// source) controls, when players share Houses. Empty otherwise: every
     /// sender is then its House index, as in gamemd. Launch installs it once.
@@ -917,6 +922,11 @@ pub struct ScenarioSession {
     /// (`0x0050166D`), and VERA's RA2 Mode enemy search, which then passes
     /// the computer's allies (`house_strategy::pick_enemy`).
     computer_slot_has_team: bool,
+    /// Scenario `StartingDropships`/`AllowableUnits`/`AllowableUnitMaximums`,
+    /// their running counts and every House's dropship loadouts (gamemd's
+    /// Scenario+0x34D0..0x350C and House `DropshipLoadouts`/`CurrentDropship`).
+    #[serde(default)]
+    dropship_loadouts: crate::sim::dropship_loadout::DropshipLoadouts,
     /// `[0xB779C4]`: OnGameStart's copy of the WOL channel's tournament
     /// value `+0x14`, or 2 in a clan room (`0x007A7D0E..0x007A7D49`). Its
     /// in-match readers all gate on GameMode 4 ([`Self::wol_tournament_game`]).
@@ -949,6 +959,11 @@ pub struct ScenarioSession {
     /// `install_waypoints` resets it.
     #[serde(skip)]
     waypoint_cells: std::sync::OnceLock<BTreeMap<(i16, i16), u32>>,
+    /// The cell [`Self::ACTION_CELL_WAYPOINT`] names while a stock action a
+    /// module aimed at a plain cell runs; `None` between actions, so it is
+    /// neither saved nor hashed.
+    #[serde(skip)]
+    action_cell: Option<(i16, i16)>,
     /// Start waypoint index -> owning house, filled during launch application
     /// (after the random-assignment draws), before tick 0.
     start_slot_houses: BTreeMap<u32, InternedId>,
@@ -1148,6 +1163,16 @@ impl ScenarioSession {
         self.rule_policy.uses_room_options() && self.game_options.extra_upgrade_crates
     }
 
+    /// VERA's Computer Takeover ([`GameOptions::computer_takeover`]), played
+    /// only between people, where the match plays its room's options, and never
+    /// in a tournament game, whose result names who left.
+    pub fn computer_takeover(&self) -> bool {
+        self.rule_policy.uses_room_options()
+            && self.game_options.computer_takeover
+            && self.execution_topology().is_lockstep()
+            && !self.wol_tournament_game()
+    }
+
     pub const fn lighting(&self) -> &ScenarioLightingState {
         &self.lighting
     }
@@ -1192,6 +1217,18 @@ impl ScenarioSession {
         &self.game_options
     }
 
+    /// Skirmish and network players share the match's Fog of War choice.
+    /// Campaign maps keep their own discovery rules, including in replays.
+    pub fn uses_match_fog(&self) -> bool {
+        self.game_options.fog_of_war
+            && self.rule_policy.bootstrap().uses_multiplayer_rules()
+            && !self.rule_policy.uses_campaign_discovery()
+    }
+
+    pub fn uses_spy_sat_passes(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        rules.general.spy_sat_passes && self.uses_match_fog()
+    }
+
     pub const fn fog_regrow_timer(&self) -> CdTimer {
         self.fog_regrow_timer
     }
@@ -1210,6 +1247,14 @@ impl ScenarioSession {
 
     pub const fn binary_frame(&self) -> u32 {
         self.binary_frame
+    }
+
+    /// VERA: the frames the battle has run, [`Self::binary_frame`] less the
+    /// closed dropship loadout phase. What a map or a plan times from the
+    /// match's start counts these.
+    pub fn battle_frame(&self) -> u32 {
+        self.binary_frame
+            .saturating_sub(self.dropship_loadouts.phase_length())
     }
 
     // ---- Operations ------------------------------------------------------
@@ -1434,6 +1479,26 @@ impl ScenarioSession {
         self.game_mode.execution_topology()
     }
 
+    /// One machine's skirmish against computer players. Only this session can
+    /// continue exactly from a checkpoint.
+    pub const fn is_offline_skirmish(&self) -> bool {
+        matches!(self.game_mode, ScenarioGameMode::Skirmish)
+    }
+
+    /// A local network room's match.
+    pub const fn is_lan_match(&self) -> bool {
+        matches!(self.game_mode, ScenarioGameMode::Lan)
+    }
+
+    /// A match between lobby seats, offline or over a network. Campaign
+    /// missions keep their triggers and teams outside an action recording.
+    pub const fn is_battle(&self) -> bool {
+        matches!(
+            self.game_mode,
+            ScenarioGameMode::Skirmish | ScenarioGameMode::Lan | ScenarioGameMode::Wol
+        )
+    }
+
     /// A fullscreen trigger movie can suspend only the local campaign session.
     pub(crate) const fn can_suspend_for_campaign_movie(&self) -> bool {
         matches!(self.game_mode, ScenarioGameMode::Campaign)
@@ -1538,6 +1603,7 @@ impl ScenarioSession {
         if !lockstep {
             self.network_max_ahead_frames = None;
             self.network_command_timing = None;
+            self.player_signs.clear();
             self.control_authority = ControlAuthority::default();
         }
     }
@@ -1576,12 +1642,30 @@ impl ScenarioSession {
             ahead as u16,
             houses,
         ));
+        self.player_signs.clear();
     }
 
     pub fn network_command_timing(
         &self,
     ) -> Option<&crate::sim::command_queue::NetworkCommandTiming> {
         self.network_command_timing.as_ref()
+    }
+
+    pub(crate) fn player_signs(&self) -> &BTreeMap<i8, Option<u32>> {
+        &self.player_signs
+    }
+
+    /// Every player still in the match counts as heard at `frame`.
+    pub(crate) fn start_player_signs(&mut self, frame: u32) {
+        let players = self
+            .network_command_timing
+            .iter()
+            .flat_map(|timing| timing.admitted_sources());
+        self.player_signs = players.map(|player| (player, Some(frame))).collect();
+    }
+
+    pub(crate) fn note_player_sign(&mut self, player: i8, sign: Option<u32>) {
+        self.player_signs.insert(player, sign);
     }
 
     /// EventClass::Add @0x00652230 (gamemd.exe instructions65223A..652258):
@@ -1697,7 +1781,7 @@ impl ScenarioSession {
     fn control_grant_source_house(&self, houses: &Houses, source: i8) -> Option<usize> {
         let index = self.network_source_house(source)?;
         let house = houses.order().get(index)?;
-        (houses.get(house)?.is_human() && !self.observers.contains(house)).then_some(index)
+        (houses.get(house)?.is_player_seat() && !self.observers.contains(house)).then_some(index)
     }
 
     pub(crate) fn control_scope_for_source(
@@ -1846,6 +1930,7 @@ impl ScenarioSession {
         if let Some(timing) = self.network_command_timing.as_mut() {
             timing.retire_source(house);
         }
+        self.player_signs.remove(&house);
     }
 
     /// EventClass::Execute4C800C / 4C80B1. Transport validates source headers;
@@ -1966,9 +2051,22 @@ impl ScenarioSession {
             .copied()
     }
 
+    /// The waypoint number of a stock action's plain cell, past every slot a
+    /// map can hold ([`Self::set_action_cell`]).
+    pub(crate) const ACTION_CELL_WAYPOINT: i32 = i32::MAX;
+
+    /// Lets [`Self::ACTION_CELL_WAYPOINT`] name `cell` for one stock action
+    /// and answers the cell it named before, which the caller puts back.
+    pub(crate) fn set_action_cell(&mut self, cell: Option<(i16, i16)>) -> Option<(i16, i16)> {
+        std::mem::replace(&mut self.action_cell, cell)
+    }
+
     /// Scenario::GetWaypointCoords68BCC0 copies the packed signed words. An
     /// unset slot inside VERA's waypoint allocation is `(0, 0)`.
     pub fn waypoint_cell(&self, index: i32) -> Option<(i16, i16)> {
+        if index == Self::ACTION_CELL_WAYPOINT {
+            return self.action_cell;
+        }
         let index = crate::map::waypoints::waypoint_slot(index)?;
         Some(self.waypoints.get(&index).copied().unwrap_or((0, 0)))
     }
@@ -1976,6 +2074,9 @@ impl ScenarioSession {
     /// Scenario IsWaypointValid68BD80: a bounded slot whose packed pair is
     /// different from the initialized empty cell B05458=(0,0).
     pub fn waypoint_is_valid(&self, index: i32) -> bool {
+        if index == Self::ACTION_CELL_WAYPOINT {
+            return self.action_cell.is_some_and(|cell| cell != (0, 0));
+        }
         crate::map::waypoints::waypoint_is_defined(index, |index| {
             self.waypoints.get(&index).copied()
         })
@@ -2253,6 +2354,11 @@ impl ScenarioSession {
             b"network-command-timing-v1".hash(hasher);
             timing.hash(hasher);
         }
+        // Only in a match whose players say that they are here.
+        if !s.player_signs.is_empty() {
+            b"scenario-player-signs-v1".hash(hasher);
+            s.player_signs.hash(hasher);
+        }
         s.start_header.hash(hasher);
         // observer_houses, like current_house, selects process-local presentation
         // and accepted outcome, and skips the observer's terminal score draw
@@ -2275,6 +2381,12 @@ impl ScenarioSession {
         }
         if s.input_locked {
             b"scenario-input-lock-v1".hash(hasher);
+        }
+        // ScenarioClass::Compute_CRC folds StartingDropships; VERA folds the
+        // whole loadout owner, and only while a map turns it on.
+        if s.dropship_loadouts.enabled() {
+            b"scenario-dropship-loadouts-v1".hash(hasher);
+            s.dropship_loadouts.hash(hasher);
         }
         if s.chrono_screen.active() {
             b"scenario-chrono-screen-v1".hash(hasher);
@@ -2464,6 +2576,9 @@ impl ScenarioSession {
         if opts.extra_upgrade_crates {
             b"extra-upgrade-crates-v1".hash(hasher);
         }
+        if opts.computer_takeover {
+            b"computer-takeover-v1".hash(hasher);
+        }
     }
 
     /// Scenario+34B4 (`[Basic] IgnoreGlobalAITriggers=`): the computer's
@@ -2497,6 +2612,19 @@ impl ScenarioSession {
         self.ice_growth != 0
     }
 
+    /// Weak patches belong to the map. Its size and first start survive
+    /// player loads even when the process replaces the random seed.
+    pub fn ice_layout_seed(&self) -> u32 {
+        let size = (u32::from(self.map_width) << 16) | u32::from(self.map_height);
+        let (x, y) = self
+            .mp_start_waypoints
+            .values()
+            .next()
+            .copied()
+            .unwrap_or_default();
+        size.rotate_left(7) ^ (u32::from(x) << 16) ^ u32::from(y)
+    }
+
     /// Execute97@6DD8EE and its shared6E3B20 entry: ignore all operands.
     pub(crate) fn toggle_train_crate(&mut self) {
         self.train_crate = !self.train_crate;
@@ -2515,6 +2643,29 @@ impl ScenarioSession {
     /// Execute87@6DDBD5 and6E0290: no clamp or truth normalization.
     pub fn set_ice_growth(&mut self, value: i32) {
         self.ice_growth = value as u8;
+    }
+
+    /// The dropship loadout owner ([`crate::sim::dropship_loadout`]).
+    pub fn dropship_loadouts(&self) -> &crate::sim::dropship_loadout::DropshipLoadouts {
+        &self.dropship_loadouts
+    }
+
+    pub(crate) fn dropship_loadouts_mut(
+        &mut self,
+    ) -> &mut crate::sim::dropship_loadout::DropshipLoadouts {
+        &mut self.dropship_loadouts
+    }
+
+    /// `Read_INI_Basic`'s dropship keys (`0x0068A2AD..0x0068A6C8`) for a
+    /// freshly read scenario.
+    pub(crate) fn read_map_dropship_loadouts(
+        &mut self,
+        basic: &crate::map::basic::BasicSection,
+        rules: &crate::rules::ruleset::RuleSet,
+        house_types: &[(InternedId, &str)],
+    ) {
+        self.dropship_loadouts =
+            crate::sim::dropship_loadout::DropshipLoadouts::from_basic(basic, rules, house_types);
     }
 
     /// Destination Basic policy, retained with the scenario across save/load.
@@ -2540,6 +2691,7 @@ impl ScenarioSession {
             observers: Vec::new(),
             network_max_ahead_frames: None,
             network_command_timing: None,
+            player_signs: BTreeMap::new(),
             shared_house_sources: Vec::new(),
             control_authority: ControlAuthority::default(),
             view: LocalViewIdentity::default(),
@@ -2565,6 +2717,7 @@ impl ScenarioSession {
             tiberium_spreads_flag: desc.tiberium_spreads_flag,
             harvester_immune: desc.harvester_immune,
             computer_slot_has_team: false,
+            dropship_loadouts: Default::default(),
             wol_tournament: 0,
             wol_squad_lists: Default::default(),
             fixed_alliance: false,
@@ -2575,6 +2728,7 @@ impl ScenarioSession {
             mp_start_waypoints: desc.mp_start_waypoints.clone(),
             waypoints: BTreeMap::new(),
             waypoint_cells: std::sync::OnceLock::new(),
+            action_cell: None,
             start_slot_houses: BTreeMap::new(),
             victory_requested: false,
             defeat_requested: false,

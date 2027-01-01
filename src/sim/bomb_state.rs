@@ -5,7 +5,17 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use serde::{Deserialize, Serialize};
+use smallvec::SmallVec;
 use std::hash::{Hash, Hasher};
+
+// Keep the whole byte-indexed roster inline when cloning the display frame.
+// Maps can register additional houses beyond the playable source slots.
+type ExtraSight = SmallVec<[u64; 3]>;
+
+fn read_extra_sight<'de, D: serde::Deserializer<'de>>(reader: D) -> Result<ExtraSight, D::Error> {
+    // Vec limits its initial allocation for an untrusted sequence length.
+    Vec::<u64>::deserialize(reader).map(ExtraSight::from_vec)
+}
 
 /// One armed bomb (`BombClass`), held by its carrier.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,6 +39,10 @@ pub struct Bomb {
     /// `bomb_list_update`; saved like `+0x68`, but not hashed.
     #[serde(default)]
     seen_by: u64,
+    /// Further words in house registration order, starting with house 64.
+    /// Omit trailing zeros in saves.
+    #[serde(default, deserialize_with = "read_extra_sight")]
+    seen_by_extra: ExtraSight,
     /// Ares `WeaponTypeExt::BombExt`: the weapon whose `PlantBomb`
     /// (10055AE0) planted it, whose `IvanBomb.*` settings every bomb hook
     /// reads. Saved like the extension map; native's CRC omits it. `None`
@@ -72,6 +86,7 @@ impl Bomb {
             end_frame,
             ticking_sound,
             seen_by: 0,
+            seen_by_extra: ExtraSight::new(),
             weapon,
             death_bomb,
         }
@@ -102,14 +117,39 @@ impl Bomb {
         self.planter_house
     }
 
-    /// The houses that have seen the bomb, as a bit set.
+    /// The original mask for the first 64 registered houses.
     pub fn seen_by(&self) -> u64 {
         self.seen_by
     }
 
-    /// The bomb is now seen by the houses in `seen_by`.
+    /// Set the original mask while preserving sight for later houses.
     pub fn note_seen_by(&mut self, seen_by: u64) {
         self.seen_by = seen_by;
+    }
+
+    /// The last sight refresh for a block of 64 registered houses.
+    pub fn visibility_word(&self, word: usize) -> u64 {
+        match word {
+            0 => self.seen_by(),
+            n => self.seen_by_extra.get(n - 1).copied().unwrap_or(0),
+        }
+    }
+
+    /// Replace all sight bits together, reporting whether any changed.
+    pub fn refresh_visibility(&mut self, words: &[u64]) -> bool {
+        let (&first, extra) = words.split_first().unwrap_or((&0, &[]));
+        let used = extra
+            .iter()
+            .rposition(|&word| word != 0)
+            .map_or(0, |i| i + 1);
+        let extra = &extra[..used];
+        if self.seen_by == first && self.seen_by_extra.as_slice() == extra {
+            return false;
+        }
+        self.note_seen_by(first);
+        self.seen_by_extra.clear();
+        self.seen_by_extra.extend_from_slice(extra);
+        true
     }
 
     /// The planter's pointer expired.
@@ -132,6 +172,7 @@ impl Bomb {
             end_frame,
             ticking_sound: None,
             seen_by: 0,
+            seen_by_extra: ExtraSight::new(),
             weapon: None,
             death_bomb: false,
         }

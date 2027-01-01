@@ -149,11 +149,16 @@ fn fixture(input: &Value) -> (Simulation, RuleSet) {
     (sim, rules)
 }
 
-/// Dispatches every aircraft once; a strike fires inside its dispatch.
-/// Returns the FireAt events the strikes emitted.
+/// Dispatches aircraft 1 once; a strike fires inside its dispatch.
+/// Returns the FireAt events the strike emitted.
 fn dispatch(sim: &mut Simulation, rules: &RuleSet) -> Vec<SimFireEvent> {
     let before = sim.fire_events.len();
-    crate::sim::aircraft::tick_aircraft_missions(sim, rules);
+    crate::sim::aircraft::dispatch_mission(
+        sim,
+        1,
+        rules,
+        &mut crate::sim::world::ObjectAiCtx::default(),
+    );
     let mut events = sim.fire_events.take_for_test();
     let fired = events.split_off(before);
     sim.fire_events.emit_all(events);
@@ -280,7 +285,12 @@ fn aircraft_release_snapshot_retains_burst_pending_and_mission_delay() {
     assert_eq!(restored.state_hash(), sim.state_hash());
     for world in [&mut sim, &mut restored] {
         world.session.set_binary_frame_for_test(20);
-        crate::sim::aircraft::tick_aircraft_missions(world, &rules);
+        crate::sim::aircraft::dispatch_mission(
+            world,
+            1,
+            &rules,
+            &mut crate::sim::world::ObjectAiCtx::default(),
+        );
         let entity = world.substrate.entities.get(1).unwrap();
         assert_eq!(entity.seldom.weapon_burst.index(), 1);
         assert_eq!(entity.ammo().unwrap().current(), 1);
@@ -376,6 +386,37 @@ fn a_strafers_bomb_leaves_at_its_weapon_speed_toward_the_target() {
         y < -75.0 && x.abs() < 1.0,
         "north, at the target: ({x}, {y}, {z})"
     );
+}
+
+/// A `ROT=0` bomb leaves at its aircraft's flying speed (`0x00415F4E`). With
+/// Phobos (`0x415F5C`) that includes the bonuses the aircraft flies with, here
+/// a speed crate's.
+#[test]
+fn a_level_bomb_leaves_at_the_paid_flying_speed_with_phobos() {
+    for (phobos, crate_factor, expected) in
+        [(false, 1.5, 20.0), (true, 1.0, 20.0), (true, 1.5, 30.0)]
+    {
+        let (mut sim, mut rules) = fixture(&serde_json::json!({
+            "burst": 1, "rot": 0, "inviso": false, "ammo": 1, "speed": 30
+        }));
+        rules.set_phobos_for_test(phobos);
+        let plane = sim.substrate.entities.get_mut(1).unwrap();
+        let locomotor = plane.locomotor.as_mut().unwrap();
+        // Speed=8 is 20 leptons a frame.
+        locomotor.set_current_fly_speed_for_test(crate::util::fixed_math::SimFixed::from_num(1));
+        assert!(plane.foot_speed.accept_speed_crate(
+            crate::util::native_x87::NativeF64Bits::from_bits(f64::to_bits(crate_factor))
+        ));
+        let [x, y, _] = first_bullet(&mut sim, &rules)
+            .velocity()
+            .native()
+            .map(|axis| f64::from_bits(axis.bits()));
+        let speed = x.hypot(y);
+        assert!(
+            (speed - expected).abs() < 0.5,
+            "Phobos={phobos} crate {crate_factor}: {speed} of {expected}"
+        );
+    }
 }
 
 /// `0x00415EEE..0x00415F05`: an aircraft carrying a passenger drops it

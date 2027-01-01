@@ -406,7 +406,7 @@ fn finish_credits_roll_return(
     return_to: CreditsReturn,
 ) -> Option<CreditsReturnAction> {
     let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
-    audio.queue_theme(&ThemeRequest::Name("INTRO".into()), now_ms);
+    audio.queue_menu_theme(now_ms);
     match return_to {
         CreditsReturn::MoviesAndCredits => {
             open_movies_credits_page(chrome, main_menu, movies, dialogs);

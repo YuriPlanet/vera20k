@@ -4,7 +4,6 @@
 //! an assertion that an unmodified retail map grants twenty-six plants.
 
 use super::*;
-use crate::map::entities::EntityCategory;
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::sim::runtime::{SimResources, SimRuntime};
@@ -342,7 +341,7 @@ fn finish_history(start_before_plants: bool) {
         .iter_sorted()
         .filter(|(_, entity)| {
             entity.owner() == owner
-                && entity.category() == EntityCategory::Unit
+                && entity.category().is_unit()
                 && sim.resolve(entity.type_ref()) == "CMIN"
         })
         .count();

@@ -2,11 +2,11 @@
 
 use super::*;
 use crate::sim::entity_store::HotRow;
-use crate::sim::world::world_spawn::SpawnIdentity;
+use crate::sim::world::world_spawn_state::SpawnIdentity;
 
 /// One input for map placement, runtime creation and synthetic actors.
 /// Only the spawn owner can supply an identity outside fixture builds.
-pub(in crate::sim) struct ActorInit {
+pub struct ActorInit {
     pub identity: SpawnIdentity,
     pub cell: (u16, u16),
     pub z: u8,
@@ -22,7 +22,7 @@ pub(in crate::sim) struct ActorInit {
 }
 
 impl GameEntity {
-    pub(in crate::sim) fn construct(init: ActorInit) -> (Self, HotRow) {
+    pub fn construct(init: ActorInit) -> (Self, HotRow) {
         let ActorInit {
             identity,
             cell: (rx, ry),
@@ -38,7 +38,7 @@ impl GameEntity {
             frame: construction_frame,
         } = init;
         let (stable_id, native_unique_id, techno_ctor_random_word) = identity.into_parts();
-        let sub_cell = (category == EntityCategory::Infantry).then_some(2);
+        let sub_cell = (category.is_infantry()).then_some(2);
         let (init_sub_x, init_sub_y) = crate::util::lepton::subcell_lepton_offset(sub_cell);
         let hot = HotRow::constructed_with_facing(construction_frame, health.current(), facing);
         let entity = Self {
@@ -47,7 +47,7 @@ impl GameEntity {
             owner,
             type_ref,
             category,
-            veterancy: crate::sim::combat::veterancy::Veterancy::new(veterancy),
+            veterancy: crate::sim::combat::veterancy_state::Veterancy::new(veterancy),
             is_voxel,
             locomotor: None,
             navigation: NavigationState::at_frame(construction_frame),
@@ -56,7 +56,7 @@ impl GameEntity {
             barrel_facing: None,
             building: {
                 let mut building = Sparse::<BuildingPart>::default();
-                if category == EntityCategory::Structure {
+                if category.is_structure() {
                     building.building_body = Some(Default::default());
                 }
                 building
@@ -64,10 +64,10 @@ impl GameEntity {
             building_art: Default::default(),
             unit_delivery_no_base: false,
             stealth_ability: StealthAbility::default(),
-            crash: crate::sim::world::CrashLatch::default(),
+            crash: crate::sim::world::crash_state::CrashLatch::default(),
             bunker: Default::default(),
-            infantry: (category == EntityCategory::Infantry)
-                .then(crate::sim::infantry::InfantryRuntime::new),
+            infantry: (category.is_infantry())
+                .then(crate::sim::infantry_state::InfantryRuntime::new),
             mission_leaf: MissionLeafState::constructed(category, construction_frame as i32),
             drain: Sparse::default(),
             module_modifiers: None,
@@ -79,6 +79,7 @@ impl GameEntity {
             // a zero-length clock has no time left, whatever its anchor.
             attachments: None,
             seldom: Box::new(Seldom {
+                fuel_starved: false,
                 tracking_facts: Default::default(),
                 house_tracking_latches: Default::default(),
                 phobos_placement: Default::default(),
@@ -91,6 +92,7 @@ impl GameEntity {
                 ares: Sparse::default(),
                 saved_shield: None,
                 phobos_attach_effects: Sparse::default(),
+                kratos_attach_effects: Sparse::default(),
                 techno_ctor_random_word,
                 object_group: -1,
                 local_control_group: None,
@@ -101,12 +103,13 @@ impl GameEntity {
                 unit_follower: None,
                 is_unit_follower: false,
                 initial_owner: owner,
-                type_facts: crate::sim::world::TypeFacts::new(category),
+                type_facts: crate::sim::world::construction_state::TypeFacts::new(category),
                 crate_multipliers: Sparse::default(),
-                sight: crate::sim::vision::SightFacts::new(vision_range),
-                sight_refresh_timers: crate::sim::vision::SightRefreshTimers::at_construction(
-                    construction_frame,
-                ),
+                sight: crate::sim::vision::shroud_knowledge_state::SightFacts::new(vision_range),
+                sight_refresh_timers:
+                    crate::sim::vision::shroud_knowledge_state::SightRefreshTimers::at_construction(
+                        construction_frame,
+                    ),
                 wire_selection: Default::default(),
                 mission_only: Default::default(),
                 on_carryall: Default::default(),
@@ -143,11 +146,12 @@ impl GameEntity {
                 ),
                 // Infantry get sub-cell 2 (first distinct position) at spawn so
                 // they don't all pile up at cell center when multiple are created.
-                sub_cell: crate::sim::movement::foot_mark::InfantrySpot::new(sub_cell),
+                sub_cell: crate::sim::movement::state::InfantrySpot::new(sub_cell),
                 crushable_facts: Default::default(),
                 native_crush_immunity: Default::default(),
                 display_type_override: Default::default(),
-                capture_infantry_type_index: crate::sim::world::CapturedInfantryType::constructed(),
+                capture_infantry_type_index:
+                    crate::sim::world::world_orders_state::CapturedInfantryType::constructed(),
                 idle_wander: Default::default(),
                 nominal_survivor: false,
                 deploy_attachment: Default::default(),
@@ -167,6 +171,8 @@ impl GameEntity {
                 should_be_dead: Default::default(),
                 passenger_deletion_timer: Default::default(),
                 phobos_revert_on_exit_latch: Default::default(),
+                original_passenger_owner: None,
+                can_cloak_during_rearm: false,
             }),
         };
         (entity, hot)

@@ -27,7 +27,7 @@ DisableDamageSound=yes          ; 布尔值，默认 false
 
 `BuildingClass::ReceiveDamage` 在 `0x004426DB` 发起全局 `BuildingDamageSound` 请求。Phobos 的 `BuildingClass_ReceiveDamage_DisableDamageSound` 钩子在这里返回 `0x0044270B`，跳过该请求。`TechnoClass::ReceiveDamage` 的结果 1 分支通常播放两次类型自身的 `DamageSound`，分别位于 `0x0070272E` 和 `0x00702777`；同一钩子分别返回 `0x00702765` 和 `0x007027AE`。三个钩子都会检查 `specific_cast<BuildingClass*>(pThis)` 与 `BuildingTypeExt::Fetch(pBuilding->Type)->DisableDamageSound`（`Ext/BuildingType/Hooks.cpp:389-411`），因此单位即使复用了建筑的音效名也不会被这个键静音。
 
-即使类型同时写了 `DamageSound=`，`DisableDamageSound=yes` 也会屏蔽这两个来源。未设置该键时，`DamageSound` 缺失或无法解析的建筑仍会回退到全局音效，与原版一致。
+即使类型同时写了 `DamageSound=`，`DisableDamageSound=yes` 也会屏蔽这两个来源。未设置该键时，`DamageSound` 缺失或无法解析的建筑仍会回退到全局音效，与原版一致。原版的结果表和两个请求点本身没有改动；本功能只拦截它们的音效请求。
 
 ## VERA20K 的实现位置
 
@@ -35,7 +35,4 @@ DisableDamageSound=yes          ; 布尔值，默认 false
 - `sim/combat/world_receiver.rs`：结果 1 的类型音效循环，以及全局建筑音效的拦截条件。两处都在发出声音事件前跳过。
 - `rules/phobos_switch.rs`：该键在场景中开启 Phobos。
 
-## 残余差异
-
-- 原版的结果表和两个请求点本身没有改动；本功能只拦截它们的音效请求。
-- 写了 `DamageSound` 但解析不到声音目录项时，VERA20K 仍按未解析处理；除非设置 `DisableDamageSound`，否则仍走原版全局回退。
+写了 `DamageSound` 但解析不到声音目录项时，VERA20K 仍按未解析处理；除非设置 `DisableDamageSound`，否则仍走原版全局回退。

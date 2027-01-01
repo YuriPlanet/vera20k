@@ -294,7 +294,7 @@ fn rewrite_blob(ctx: &mut RegionCtx<'_>, blob_id: i32, adopt_id: i32, adopt_leve
 /// `RandomMapGenerator::ExpandRegionRings @ 0x0058E740`; an abort keeps the
 /// claims made so far.
 fn expand(ctx: &mut RegionCtx<'_>, id: i32, level: u8, passes: i32) -> bool {
-    let mut frontier = boundary(ctx, id);
+    let mut frontier = boundary_in_map_order(ctx.grid, ctx.scratch, id);
     for _ in 0..passes {
         let mut next: Vec<(i32, i32)> = Vec::new();
         for &(x, y) in &frontier {
@@ -327,25 +327,22 @@ fn expand(ctx: &mut RegionCtx<'_>, id: i32, level: u8, passes: i32) -> bool {
     true
 }
 
-/// The boundary collector: region cells with at least one in-diamond
-/// neighbor owned by a different region, in native scan order.
-/// `RandomMapGenerator::CollectRegionBorderCellsForRegion @ 0x0058D410`, which
-/// walks the cell iterator, unlike `CollectRegionBorderCells @ 0x005A0700`.
-fn boundary(ctx: &mut RegionCtx<'_>, id: i32) -> Vec<(i32, i32)> {
-    let mut out = Vec::new();
-    for (x, y) in ctx.grid.native_cells().collect::<Vec<_>>() {
-        if ctx.scratch.get(x, y).region != id {
-            continue;
-        }
-        let is_border = (0..8).any(|dir| {
-            let (nx, ny) = RmgGrid::step(x, y, dir);
-            ctx.scratch.in_diamond(nx, ny) && ctx.scratch.get(nx, ny).region != id
-        });
-        if is_border {
-            out.push((x, y));
-        }
-    }
-    out
+/// Expansion and ramps walk a region in map order. A ramp draw indexes
+/// this list directly, so even the order along a corner matters.
+pub(super) fn boundary_in_map_order(
+    grid: &RmgGrid,
+    scratch: &RmgScratch,
+    id: i32,
+) -> Vec<(i32, i32)> {
+    grid.native_cells()
+        .filter(|&(x, y)| {
+            scratch.get(x, y).region == id
+                && (0..8).any(|dir| {
+                    let (nx, ny) = RmgGrid::step(x, y, dir);
+                    scratch.in_diamond(nx, ny) && scratch.get(nx, ny).region != id
+                })
+        })
+        .collect()
 }
 
 /// The water-propagation pass: claims unassigned water-flagged cells
@@ -354,7 +351,7 @@ fn boundary(ctx: &mut RegionCtx<'_>, id: i32) -> Vec<(i32, i32)> {
 /// `RandomMapGenerator::PropagateRegionWater @ 0x0058E9B0`: a LIFO stack seeded
 /// with the boundary, claiming at push.
 fn water_propagate(ctx: &mut RegionCtx<'_>, id: i32) {
-    let mut stack = boundary(ctx, id);
+    let mut stack = boundary_in_map_order(ctx.grid, ctx.scratch, id);
     while let Some((x, y)) = stack.pop() {
         for dir in 0..8 {
             let (nx, ny) = RmgGrid::step(x, y, dir);

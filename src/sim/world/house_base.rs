@@ -612,17 +612,7 @@ fn initialize_house_base_from_build_const(
     registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     effects: &mut FrameEffects<'_>,
 ) -> bool {
-    let candidate = houses[&owner]
-        .base_projection()
-        .buildings()
-        .iter()
-        .rev()
-        .find_map(|&id| {
-            let (building, status) = substrate.entities.get_with_status(id)?;
-            (!status.in_limbo() && building.seldom.type_facts.build_const_eligible()).then_some(id)
-        });
-    let Some(cell) = candidate.and_then(|id| raw_building_base_cell(&substrate.entities, id))
-    else {
+    let Some(cell) = standing_yard_cell(&substrate.entities, &houses[&owner]) else {
         return true;
     };
     houses
@@ -630,8 +620,9 @@ fn initialize_house_base_from_build_const(
         .expect("retained owner")
         .set_base_center(cell);
     // 0x0050C2F0: Trigger 30 requests Paranoid for the computer before
-    // re-reading the base plan, independently of [AI] Paranoid.
-    if session.rule_policy().permits_paranoid_reactions() && !houses[&owner].is_human() {
+    // re-reading the base plan, independently of [AI] Paranoid. VERA: not for
+    // a player's House the computer plays in their place.
+    if session.rule_policy().permits_paranoid_reactions() && !houses[&owner].is_player_seat() {
         computer_paranoid(
             playfield_bounds,
             playfield_size_height,
@@ -656,8 +647,53 @@ fn initialize_house_base_from_build_const(
             effects,
         );
     }
-    // 0x0050C2F5 rereads the plan after the diplomacy callbacks. Keep Recalc's
-    // existing owner and its Scenario RNG, clearing A8E7AC only around it.
+    // 0x0050C2F5 rereads the plan after the diplomacy callbacks.
+    plan_base_at(
+        interner,
+        type_tech_levels,
+        session,
+        object_placement_scope,
+        rng,
+        houses,
+        owner,
+        cell,
+        rules,
+    )
+}
+
+/// The cell of `house`'s last standing Construction Yard, in the order it got
+/// its buildings.
+fn standing_yard_cell(entities: &EntityStore, house: &HouseState) -> Option<(u16, u16)> {
+    let yard = house
+        .base_projection()
+        .buildings()
+        .iter()
+        .rev()
+        .copied()
+        .find(|&id| {
+            entities
+                .get_with_status(id)
+                .is_some_and(|(building, status)| {
+                    !status.in_limbo() && building.seldom.type_facts.build_const_eligible()
+                })
+        })?;
+    raw_building_base_cell(entities, yard)
+}
+
+/// Fills an empty base plan and centres the plan, its first node included, on
+/// `cell`. Keeps Recalc's existing owner and its Scenario RNG, clearing A8E7AC
+/// only around it. False for a country no plan can be made for.
+fn plan_base_at(
+    interner: &crate::sim::intern::StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    session: &ScenarioSession,
+    object_placement_scope: &mut ObjectPlacementScope,
+    rng: &mut crate::sim::rng::SimRng,
+    houses: &mut Houses,
+    owner: InternedId,
+    cell: (u16, u16),
+    rules: &RuleSet,
+) -> bool {
     if houses[&owner].base_plan().nodes().is_empty() {
         let house = &houses[&owner];
         let Some(country) = house.country().map(|id| interner.resolve(id).to_owned()) else {
@@ -710,6 +746,30 @@ fn initialize_house_base_from_build_const(
         ));
     house.anchor_base_plan(cell);
     true
+}
+
+/// VERA: plans the base a computer finds standing when it takes a player's
+/// House over ([`crate::sim::stand_in`]), around its last Construction Yard.
+/// False without one, or for a country no plan can be made for.
+pub(crate) fn plan_standing_base(sim: &mut Simulation, owner: InternedId, rules: &RuleSet) -> bool {
+    let Some(cell) = standing_yard_cell(&sim.substrate.entities, &sim.houses[&owner]) else {
+        return false;
+    };
+    sim.houses
+        .get_mut(&owner)
+        .expect("retained owner")
+        .set_base_center(cell);
+    plan_base_at(
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.session,
+        &mut sim.object_placement_scope,
+        &mut sim.scenario_rng,
+        &mut sim.houses,
+        owner,
+        cell,
+        rules,
+    )
 }
 
 /// Both native callers read Object+0x9C directly, before signed /256 and
@@ -1496,7 +1556,7 @@ impl Simulation {
         let Some(entity) = substrate.entities.get(id) else {
             return;
         };
-        if entity.category() != EntityCategory::Structure {
+        if !entity.category().is_structure() {
             return;
         }
         let Some(object) =
@@ -1522,7 +1582,7 @@ impl Simulation {
         let Some(owner) = substrate
             .entities
             .get(id)
-            .filter(|entity| entity.category() == EntityCategory::Structure)
+            .filter(|entity| entity.category().is_structure())
             .map(|entity| entity.owner())
         else {
             return;
@@ -1620,7 +1680,7 @@ impl Simulation {
         if !substrate
             .entities
             .get(id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Structure)
+            .is_some_and(|entity| entity.category().is_structure())
         {
             return;
         }
@@ -1629,16 +1689,20 @@ impl Simulation {
             house.base_projection_mut().remove_membership(id);
         }
     }
+}
 
-    pub(super) fn release_house_base_tracking(
+impl Houses {
+    /// Destructor tracking removal (`0x0043BF34` path): drop the structure's
+    /// base-projection membership after its earlier expiry/Limbo, without a
+    /// recalculation.
+    pub(in crate::sim::world) fn release_base_tracking_for_destructor(
+        &mut self,
         substrate: &ObjectSubstrate,
-        houses: &mut Houses,
         id: u64,
     ) {
         if let Some(owner) = substrate.entities.get(id).map(|entity| entity.owner())
-            && let Some(house) = houses.get_mut(&owner)
+            && let Some(house) = self.get_mut(&owner)
         {
-            //43BF34 changes tracking AFTER the earlier expiry/Limbo. No recalc.
             house.base_projection_mut().unregister(id);
         }
     }

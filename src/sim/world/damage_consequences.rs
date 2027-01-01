@@ -5,6 +5,7 @@
 //! damage callbacks, radiation targets, death sounds, or shared object IDs.
 
 use super::{FrameEffects, SimFireEvent, SimSoundEvent, Simulation, UninitContext};
+#[cfg(test)]
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
@@ -32,6 +33,7 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::WorldMap;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::sim_combat_commit::dispatch_unit_lost_events;
 use crate::sim::world::sim_navigation_rebuild::finish_terrain_navigation_changes;
@@ -51,9 +53,7 @@ pub(crate) struct DamageConsequences {
 }
 
 #[derive(Default)]
-pub struct DamageCommitReceipt {
-    pub(crate) area_result: Option<crate::sim::combat::world_receiver::AreaDamageResult>,
-}
+pub struct DamageCommitReceipt {}
 
 impl DamageConsequences {
     #[cfg(test)]
@@ -93,7 +93,11 @@ impl DamageConsequences {
         }
     }
 
-    pub(super) fn immediate(
+    /// A damage transaction outside a shot's own visit. The physical death
+    /// consequences already happened recursively in combat; the commit delivers
+    /// the same lifecycle, presentation and terrain outputs without leaving an
+    /// alternate zero-HP object registered for the next LogicClass visit.
+    pub(crate) fn immediate(
         mut effects: DeathEffects,
         under_attack_events: Vec<UnderAttackEvent>,
         terrain_navigation_changed_cells: Vec<(u16, u16)>,
@@ -145,6 +149,15 @@ impl DamageConsequences {
         }
     }
 
+    /// A visit that fires nothing: no consequences, but its commit still
+    /// delivers the overlay grid's pending navigation receipts and the smudge
+    /// grid's dirty cells, as [`Simulation::commit_fire_visit`]'s does. `None`
+    /// with neither pending, as for most visits: there is nothing to commit.
+    pub(super) fn no_fire(map: &WorldMap) -> Option<Self> {
+        commit_work_pending(map.overlay_grid.as_ref(), map.smudge_grid.as_ref())
+            .then(|| Self::live_fire(DeathEffects::default(), Vec::new(), Vec::new(), Vec::new()))
+    }
+
     /// Whether every step of [`Self::commit`] would find its input empty. The
     /// effects are listed whole, so a new one needs a decision here; those
     /// bound to `_` are records no delivery reads.
@@ -189,15 +202,14 @@ impl DamageConsequences {
             }
     }
 
-    pub(super) fn commit(
+    pub(crate) fn commit(
         self,
         world: &mut Simulation,
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) -> DamageCommitReceipt {
         // A commit that carries nothing, with no navigation receipt or smudge
-        // dirt pending, writes nothing (VERA-only, results unchanged); most
-        // fire visits fire nothing.
+        // dirt pending, writes nothing (VERA-only, results unchanged).
         if self.carries_nothing()
             && !commit_work_pending(
                 world.map.overlay_grid.as_ref(),
@@ -339,17 +351,14 @@ impl DamageConsequences {
         if ordinary {
             Simulation::flush_smudge_dirty(&mut world.map.smudge_grid, &mut world.dirty_cells);
         }
-        DamageCommitReceipt { area_result: None }
+        DamageCommitReceipt {}
     }
 }
 
 /// Whether a commit that carries nothing still has work: every commit
 /// publishes the overlay grid's pending navigation receipts, and an
 /// ordinary one the smudge grid's dirty cells.
-pub(super) fn commit_work_pending(
-    overlays: Option<&OverlayGrid>,
-    smudge_grid: Option<&SmudgeGrid>,
-) -> bool {
+fn commit_work_pending(overlays: Option<&OverlayGrid>, smudge_grid: Option<&SmudgeGrid>) -> bool {
     overlays.is_some_and(|grid| grid.has_synchronous_navigation_cells())
         || smudge_grid.is_some_and(|grid| grid.has_dirty())
 }
@@ -611,7 +620,7 @@ pub(crate) fn admit_muzzle_anim(
         y: event.fire_coord.y,
         z: event.fire_coord.z,
     };
-    let is_building = event.firer_category == EntityCategory::Structure;
+    let is_building = event.firer_category.is_structure();
     let (rx, ry, sub_x, sub_y, level) = coord.to_cell_sub_z();
     let descriptor = crate::sim::components::AnimClassSpawnDescriptor {
         delay: 0,
@@ -710,13 +719,11 @@ mod muzzle_anim_tests {
 
         let mut sim = Simulation::new();
         let owner = sim.interner.intern("A");
-        let type_ref = sim
-            .interner
-            .intern(if category == EntityCategory::Structure {
-                "TOWER"
-            } else {
-                "TANK"
-            });
+        let type_ref = sim.interner.intern(if category.is_structure() {
+            "TOWER"
+        } else {
+            "TANK"
+        });
         let id = sim.substrate.allocate_stable_id();
         sim.substrate
             .entities
@@ -959,13 +966,11 @@ mod muzzle_anim_tests {
 
         let mut sim = Simulation::new();
         let owner = sim.interner.intern("A");
-        let type_ref = sim
-            .interner
-            .intern(if category == EntityCategory::Structure {
-                "TOWER"
-            } else {
-                "TANK"
-            });
+        let type_ref = sim.interner.intern(if category.is_structure() {
+            "TOWER"
+        } else {
+            "TANK"
+        });
         let id = sim.substrate.allocate_stable_id();
         sim.substrate
             .entities

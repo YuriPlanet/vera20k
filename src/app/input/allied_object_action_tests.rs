@@ -9,7 +9,9 @@ use super::*;
 use crate::app::input::entity_pick::HoverTargetKindWithId;
 use crate::app::types::CursorId;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::game_entity::GameEntityFixtures;
 use crate::sim::house_state::HouseState;
+use crate::sim::vision_fixtures::FogStateFixtures;
 use crate::sim::world::Simulation;
 
 fn object_pair(rules: &RuleSet, actor_kind: &str, relation: &str) -> (Simulation, u64, u64) {
@@ -368,7 +370,8 @@ fn allied_object_shared_grants_match_original_without_forking_weapon_selection()
         let (mut sim, actor, target) = object_pair(&battle.rules, "MTNK", "ally");
         if input["infested"] == true {
             crate::sim::arena_fixture::install_action_infestation(
-                sim.entity_mut_for_test(target).unwrap(),
+                sim.entities_mut_for_test(),
+                target,
                 actor,
             );
         }

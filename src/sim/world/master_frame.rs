@@ -25,7 +25,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::SimFireEvent;
 use crate::sim::world::SimSoundEvent;
-use crate::sim::world::bridge_orchestrator::refresh_bridge_runtime_after_crate_mark;
+use crate::sim::world::bridge_orchestrator::refresh_bridges_after_crate_regeneration;
 use crate::sim::world::command_schedule::issue_generated_frame_commands;
 use crate::sim::world::command_schedule::transfer_local_commands;
 use crate::sim::world::gated::FrameStepTrace;
@@ -235,6 +235,9 @@ struct LogicRequest<'a> {
     ingress: &'a [CommandEnvelope],
     lane: TickLane,
     poll_triggers: bool,
+    /// VERA: the dropship loadout phase holds the world; only the command
+    /// steps and the network tail run.
+    loadout_phase: bool,
 }
 
 impl Simulation {
@@ -380,7 +383,15 @@ impl Simulation {
         let frame_clock = self
             .frame_profiling
             .then(crate::sim::frame_profile::FrameClock::start);
+        if let Some(terrain) = self.map.resolved_terrain.as_mut() {
+            terrain.bind_deck_edge_rule(rules.phobos());
+        }
         self.apply_debug_tools(rules);
+        self.apply_debug_tools_tick(rules, effects);
+        self.begin_dropship_phase();
+        if self.deliver_dropship_loadouts(rules, overlay_registry, effects) {
+            self.mission_spawned_entities = true;
+        }
         let mut inputs = FrameInputs::new(rules, overlay_registry, tick_ms, effects.reborrow());
         // A failed earlier frame never reached collection; drop its value.
         self.frame_sync_checksum = None;
@@ -413,6 +424,7 @@ impl Simulation {
             ingress: commands,
             lane,
             poll_triggers,
+            loadout_phase: self.dropship_phase_active(),
         };
         self.run_logic_suffix(&mut inputs, request, frame, 0, None, frame_clock)
     }
@@ -450,7 +462,8 @@ impl Simulation {
                 finish_trigger_modules = false;
                 // The module phase follows the native Trigger poll, including
                 // a poll that continues on return from Play_Movie.
-                if !self.ext_modules.is_empty() {
+                // Modules start with the battle, not with the loadout phase.
+                if !request.loadout_phase && !self.ext_modules.is_empty() {
                     self.run_ext_module_phase(
                         inputs.rules,
                         inputs.overlay_registry,
@@ -463,6 +476,7 @@ impl Simulation {
             {
                 self.apply_world_follow_ups(inputs.rules, &mut inputs.effects);
             }
+            crate::util::observability::sim_progress();
             if self.trigger_movie_waiting() {
                 let resume = TriggerMovieResume::Logic {
                     step: logic_step,
@@ -480,6 +494,7 @@ impl Simulation {
             }
         }
         let tail_result = self.run_late_region(inputs, &mut frame, None)?;
+        crate::util::observability::sim_progress();
         if let Some(clock) = frame_clock.as_mut() {
             clock.stamp(crate::sim::frame_profile::phase::LATE_AI);
         }
@@ -500,6 +515,11 @@ impl Simulation {
             ref mut effects,
             ..
         } = *inputs;
+        if request.loadout_phase
+            && !matches!(step, FrameStep::SessionCommands | FrameStep::AdmitCommands)
+        {
+            return Ok(());
+        }
         match step {
             FrameStep::SessionCommands => {
                 if request.lane == TickLane::Ordinary {
@@ -668,7 +688,7 @@ impl Simulation {
             }
             FrameStep::IceSolidify => solidify_ice(
                 self.playfield_bounds(),
-                &self.substrate.entities,
+                &self.substrate,
                 &self.interner,
                 &self.session,
                 &mut self.scenario_rng,
@@ -693,6 +713,12 @@ impl Simulation {
                 // object pass; a limboed Ares initial payload is absent from
                 // the live walk, so this sweep is its only AutoDeath visit.
                 self.update_auto_death_objects_in_limbo(rules, effects);
+                // Phobos `UpdateTransportReloaders` (`Ext/Scenario/Body.cpp:112-121`,
+                // `:293-301`) follows the AutoDeath sweep at the same hook.
+                self.update_transport_reloaders(rules);
+                if !self.map.ice_charges.is_empty() {
+                    self.tick_ice_charges(rules, overlay_registry, effects);
+                }
                 Self::bomb_list_update(
                     &self.interner,
                     &mut self.substrate,
@@ -760,6 +786,7 @@ impl Simulation {
                     self.advance_live_object_pass(rules, overlay_registry, effects)?;
                 frame.ownership_changed |= object_pass.ownership_changed();
                 inputs.tube_turns = object_pass.tube_turns;
+                self.service_fuel(rules, effects);
                 frame.spawned_entities |= std::mem::take(&mut self.mission_spawned_entities);
                 frame.destroyed_structure |= object_pass.destroyed_structure;
                 // Gate Open runs in Building Mission AI; factory clearance
@@ -1002,24 +1029,17 @@ impl Simulation {
                             error.to_string(),
                         )
                     })?;
-                    if regen.visible != 0 {
-                        // Native Mark mutates live CellClass land/zone/bridge
-                        // state synchronously. Rust's BridgeRuntimeState
-                        // records are a derived cache, so refresh them once
-                        // per pass that installed an overlay and record the
-                        // bridge change for the tick result; the bridge
-                        // publication owners publish their cells synchronously.
-                        // This adds no RNG or ordering boundary.
-                        //
-                        // Deliberately not refreshed on a removal-only pass:
-                        // only a Mark can stamp bridge topology, and the
-                        // random placer refuses any cell that already carries
-                        // an overlay, so a crate can never sit on — or
-                        // un-stamp — a bridge piece under stock rules.
-                        if refresh_bridge_runtime_after_crate_mark(
+                    // Ordinary crates only need the incremental cell updates at
+                    // frame end. Rescan for tunnel changes and bridge stamps.
+                    if regen.visible != 0
+                        && let Some(grid) = self.map.overlay_grid.as_ref()
+                        && let Some(terrain) = self.map.resolved_terrain.as_ref()
+                    {
+                        if refresh_bridges_after_crate_regeneration(
                             self.playfield_bounds(),
                             self.playfield_size_height(),
-                            self.map.resolved_terrain.as_ref(),
+                            terrain,
+                            grid,
                             &mut self.map.bridge_state,
                         ) {
                             self.navigation_requests.bridge_changed();
@@ -1096,6 +1116,10 @@ impl Simulation {
             ref mut effects,
             ..
         } = *inputs;
+        // The loadout phase runs no House update: straight to Queue_AI.
+        if cursor.is_none() && self.dropship_phase_active() {
+            return self.run_late_queue(inputs, frame);
+        }
         if cursor.is_none() {
             enter_frame_step(
                 &mut self.revision,
@@ -1116,7 +1140,8 @@ impl Simulation {
         let generated = match self.house_rung(
             rules,
             overlay_registry,
-            self.session.tick() > 0,
+            // The battle's first frame follows a closed loadout phase.
+            self.session.tick() > u64::from(self.session.dropship_loadouts().phase_length()),
             effects,
             cursor,
         ) {
@@ -1312,8 +1337,15 @@ impl Simulation {
             }
         };
         // Wasm modules' house orders follow the player commands in the same
-        // step (RFC 0001 section 6g). Without modules this does nothing.
-        if failure.is_none() && pass != Some(NetworkQueuePass::SkipDispatch) {
+        // step (RFC 0001 section 6g). Without modules this does nothing. While
+        // the players choose their dropship loadouts, neither these nor VERA
+        // AI's commanders play yet.
+        if failure.is_none()
+            && pass != Some(NetworkQueuePass::SkipDispatch)
+            && !self.dropship_phase_active()
+        {
+            // VERA's Computer Takeover (docs/en/computer-takeover.md).
+            self.play_on_for_absent_players(rules, effects);
             frame.spawned_entities |= self.run_ext_module_orders(rules, effects);
             if has_world_follow_ups(&self.substrate.anims, &self.substrate.discovery_follow_ups) {
                 self.apply_world_follow_ups(rules, effects);
@@ -1444,6 +1476,8 @@ impl Simulation {
             );
         }
 
+        // VERA: one completed frame of the dropship loadout phase.
+        self.step_dropship_phase(inputs.rules);
         // The separate Rust session tick has no direct native field; preserve
         // its existing post-debug-validation relation.
         self.session.complete_tick(execute_tick);
@@ -1599,6 +1633,8 @@ impl Simulation {
                         ingress: &[],
                         lane: TickLane::Ordinary,
                         poll_triggers: true,
+                        // A loadout phase polls no triggers, so plays no movie.
+                        loadout_phase: false,
                     };
                     self.run_logic_suffix(
                         &mut inputs,
@@ -1889,7 +1925,7 @@ impl Simulation {
         let tail = self.commit_frame_tail(inputs, frame.execute_tick);
         let mut frame = self.complete_or_suspend_frame(frame, tail, inputs, None);
         // This is the terminal match frame even when its native commit ran.
-        frame.tick.state_hash = Some(self.state_hash());
+        frame.tick.state_hash = Some(self.recording_hash());
         self.unit_voice_visit_interest.clear();
         collect_frame_output(
             &mut self.lifecycle_outputs,
@@ -1972,6 +2008,7 @@ fn collect_frame_output(
     let MasterFrameOutput {
         tick,
         admitted_commands,
+        actions,
         network_failure,
         network_waiting,
         outcome_waiting,
@@ -2034,6 +2071,7 @@ fn collect_frame_output(
         trigger_movie_waiting,
         network_failure,
         admitted_commands,
+        actions,
         tick,
         trigger_effects,
         lifecycle_outputs,
@@ -2134,6 +2172,7 @@ impl Simulation {
             return MasterFrameOutput {
                 tick,
                 admitted_commands: Vec::new(),
+                actions: Default::default(),
                 network_failure,
                 network_waiting,
                 outcome_waiting,
@@ -2261,7 +2300,8 @@ impl Simulation {
             || self
                 .state_hash_interval
                 .is_some_and(|frames| self.session.tick().is_multiple_of(frames.get())))
-        .then(|| self.state_hash());
+        .then(|| self.recording_hash());
+        let actions = self.take_frame_actions();
         profile_phase!(HASH);
         if let Some(clock) = frame_clock {
             let particles = clock.particles();
@@ -2277,6 +2317,7 @@ impl Simulation {
             outcome_waiting: false,
             trigger_movie_waiting: false,
             admitted_commands: commands,
+            actions,
             tick: TickResult {
                 tick: self.session.tick(),
                 frame_committed,

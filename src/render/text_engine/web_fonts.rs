@@ -19,8 +19,8 @@
 //! An installer's build leaves the same fonts out, but for Noto Sans and
 //! Unifont's table, and fetches them from the languages folder
 //! ([`crate::i18n::installed_language_dir`]): at once, so the text that asks
-//! for a font draws from it. Other builds embed every font, so nothing is
-//! fetched there.
+//! for a font draws from it. Android also loads synchronously, from a
+//! compressed frame in the library. Neither needs a network connection.
 #![cfg_attr(
     not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
     expect(dead_code, reason = "only the browser build fetches fonts")
@@ -100,6 +100,19 @@ pub(super) fn fetched(place: usize) -> Option<Blob<u8>> {
     })
 }
 
+/// On Android each compressed font is shared across text engines. Finish
+/// decoding under the lock so a concurrent first layout sees the font too.
+#[cfg(packed_fonts)]
+pub(super) fn fetch(place: usize, _folder: Option<&Path>) {
+    let mut fetches = FETCHES.lock().unwrap_or_else(PoisonError::into_inner);
+    if !fetches.iter().any(|&(known, _)| known == place) {
+        let data = fonts::unpack(fonts::bundled()[place].file);
+        fetches.push((place, Fetch::Fetched(Blob::new(Arc::new(data)))));
+        ARRIVALS.fetch_add(1, Ordering::Release);
+    }
+}
+
+#[cfg(not(packed_fonts))]
 /// Fetch bundled font `place`, unless it was asked for already: from the
 /// browser package, or elsewhere from `folder`.
 #[cfg_attr(
@@ -263,11 +276,34 @@ mod tests {
 
     use super::*;
 
+    #[cfg(packed_fonts)]
+    #[test]
+    fn offline_fonts_match_the_originals_on_first_use() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("fonts");
+        for (place, font) in fonts::bundled().iter().enumerate() {
+            let original = std::fs::read(dir.join(font.file)).unwrap();
+            if place == 0 {
+                assert!(font.data.unwrap() == original);
+            } else {
+                assert!(font.data.is_none());
+                fetch(place, None);
+                assert!(fetched(place).unwrap().data() == original, "{}", font.file);
+            }
+        }
+        let table = super::super::fnt_fill::UNIFONT_CJK_FILE;
+        assert!(fonts::unpack(table) == std::fs::read(dir.join(table)).unwrap());
+    }
+
     /// build.rs reads each bundled font's character map as swash, which draws
     /// the glyphs, does.
     #[test]
     fn coverage_matches_each_fonts_character_map() {
         for (font, (_, ranges)) in fonts::bundled().iter().zip(BUNDLED.iter()) {
+            #[cfg(packed_fonts)]
+            let unpacked = fonts::unpack(font.file);
+            #[cfg(packed_fonts)]
+            let data = unpacked.as_slice();
+            #[cfg(not(packed_fonts))]
             let data = font.data.expect("native builds embed every font");
             let font_ref = swash::FontRef::from_index(data, 0).expect("bundled font parses");
             let mut mapped = BTreeSet::new();

@@ -2,8 +2,8 @@
 //! actions and the self-click command a lone foot unit or building sends.
 
 use super::{
-    LeftRelease, ReleaseAction, context_actor_viewer, context_owns_actor, left_release,
-    move_click_command, object_guard_command,
+    LeftRelease, ReleaseAction, context_actor_viewer, left_release, move_click_command,
+    object_guard_command,
 };
 use crate::app::input::entity_pick::HoverTargetKindWithId;
 use crate::app::input::transport_orders;
@@ -22,7 +22,7 @@ pub(in crate::app::input) fn is_simple_deploy_unit(
     entity: &crate::sim::game_entity::GameEntity,
     object: &crate::rules::object_type::ObjectType,
 ) -> bool {
-    entity.category() == EntityCategory::Unit && object.is_simple_deployer
+    entity.category().is_unit() && object.is_simple_deployer
 }
 
 /// Infantry51EC14..51EC9F blocks Doing27..31 only when Type+6C4
@@ -34,13 +34,13 @@ fn self_deploy_is_blocked(
     entity: &crate::sim::game_entity::GameEntity,
     object: &crate::rules::object_type::ObjectType,
 ) -> bool {
-    (entity.category() == EntityCategory::Infantry
+    (entity.category().is_infantry()
         && object.deployer
         && object.undeploy_delay > -1
         && entity
             .infantry_sprite_pose(Default::default())
             .is_some_and(|(doing, _)| (27..=31).contains(&doing)))
-        || (entity.category() == EntityCategory::Unit
+        || (entity.category().is_unit()
             && object.passengers > 0
             && !object.is_simple_deployer
             && entity.bunker.link().installed_in().is_none()
@@ -51,40 +51,37 @@ fn self_deploy_is_blocked(
                 .is_none_or(|cargo| cargo.is_empty()))
 }
 
-/// Techno What_Action's Detonate rung (`0x006FFF8D..0x00700003`) for the
-/// lone selected (`[0xA8ECC8] == 1`) `target` over itself, past the berserk
-/// and warp exits (`0x006FFEC9`, `0x006FFF03`): its bomb may go off on a
-/// click ([`crate::sim::world::Simulation::bomb_detonate_action`]). The
-/// carrier's owner is not asked: a player may set off a bomb on a selected
-/// enemy. Cursor and click share it; both ask an Engineer's DisarmBomb
-/// first (Infantry `0x0051E462`). The click sends the DETONATE event
-/// (`Simulation::encode_detonate_record`), with no voice.
-///
-/// RESIDUALS: only Infantry and Units are represented. Native also answers
-/// it for an Aircraft or Building carrier, whose class ladders VERA does not
-/// route through this rung, and a player's healer Unit (negative weapon
-/// damage) over itself answers Select first (`0x0073FDF0..0x0073FE3B`).
-/// Shift's ToggleSelect, which native asks after this rung, is asked first.
+/// Whether the lone selected object detonates its own attached bomb on hover
+/// or click (preceding Shift toggle-select). Applies to infantry, units,
+/// aircraft, and visible structures; carrier ownership is not checked so a
+/// player may detonate a bomb planted on a selected enemy. An Engineer's
+/// disarm, a healer infantryman's self-guard, and a player healer vehicle's
+/// self-select override it in their respective class action paths.
 pub(in crate::app::input) fn self_detonates(
     sim: &crate::sim::world::Simulation,
     rules: &crate::rules::ruleset::RuleSet,
     selected_ids: &[u64],
     target: u64,
 ) -> bool {
-    // Ares 3.0 IvanBombsA (10056D30, hook 0x6FFEC0) answers before the
-    // berserk and warp exits; the click's berserk and deactivation refusals
-    // let Detonate through (0x51F1D8, 0x7388EB, 0x4D74EC: 10056BF0,
-    // 10056DA0, 1004CBC0).
-    let exits = |entity: &crate::sim::game_entity::GameEntity,
-                 status: crate::sim::entity_store::HotStatus| {
-        !rules.ares() && (entity.berserk().is_active() || status.is_warped_out())
+    let exits = |status: crate::sim::entity_store::HotStatus| {
+        !rules.ares()
+            && (sim.entities().berserk_is_active(target) || status.is_warped_out())
     };
     selected_ids == [target]
         && sim.entities().get_with_status(target).is_some_and(|(entity, status)| {
+            let invisible_building = entity.category().is_structure()
+                && sim
+                    .interner()
+                    .object_type(entity.type_ref(), rules)
+                    .is_some_and(|object| object.invisible_in_game);
             matches!(
                 entity.category(),
-                EntityCategory::Infantry | EntityCategory::Unit
-            ) && !exits(entity, status)
+                EntityCategory::Infantry
+                    | EntityCategory::Unit
+                    | EntityCategory::Aircraft
+                    | EntityCategory::Structure
+            ) && !invisible_building
+                && !exits(status)
         })
         && sim.bomb_detonate_action(target, rules)
 }
@@ -148,7 +145,7 @@ pub(in crate::app::input) fn ares_emp_deployer_refuses_itself(
     rules.ares()
         && actor == target
         && sim.entities().get(actor).is_some_and(|entity| {
-            entity.category() == EntityCategory::Infantry
+            entity.category().is_infantry()
                 && sim.entities().is_under_emp(actor)
                 && sim
                     .interner()
@@ -222,11 +219,9 @@ pub(super) fn ares_head_hook_selection_click(
     )
 }
 
-/// The command a click on the one selected object issues when it clicks
-/// itself. `TechnoClass::What_Action_OnObject` returns ACTION_SELF only when
-/// the target is the acting object, exactly one object is selected
-/// (`[0xA8ECC8] == 1`, `0x007000C1`) and its owner is the current player
-/// (`0x007000B9..0x007000DF`). With more selected, a click on one of them
+/// Retail offers the self action for one selected object under player
+/// control. In campaigns this includes additional PlayerControl houses.
+/// With more selected, a click on one of them
 /// takes the tail (`0x0070056C..0x007005E6`), whose 0 over a selected object
 /// (`0x007005BF`) a player's Unit or Infantryman turns into NoMove
 /// (`0x007403EB`, `0x0051F05E`), as the cursor shows. NoMove dispatches
@@ -298,7 +293,7 @@ pub(in crate::app::input) fn self_answers_no_deploy(
             planning,
         ) || (selected_ids == [target.stable_id]
             && sim.entities().get(target.stable_id).is_some_and(|entity| {
-                context_owns_actor(sim, entity, local_owner)
+                transport_orders::can_order_self(&sim.control_projection(), entity, local_owner)
                     && sim
                         .interner()
                         .object_type(entity.type_ref(), rules)
@@ -344,7 +339,7 @@ pub(super) fn lone_self_foot_release(
 ) -> Option<(LeftRelease, Option<Command>)> {
     let entity = sim.entities().get(target).filter(|entity| {
         selected_ids == [target]
-            && context_owns_actor(sim, entity, owner)
+            && transport_orders::can_order_self(&sim.control_projection(), entity, owner)
             && matches!(
                 entity.category(),
                 EntityCategory::Unit | EntityCategory::Infantry
@@ -366,7 +361,7 @@ pub(super) fn lone_self_foot_release(
         crate::app::input::commands::object_move_destination(
             sim,
             rules,
-            owner,
+            viewer,
             target,
             target,
             action,
@@ -423,7 +418,7 @@ fn planning_refuses_self(
     planning
         && selected_ids == [target.stable_id]
         && sim.entities().get(target.stable_id).is_some_and(|entity| {
-            context_owns_actor(sim, entity, local_owner)
+            transport_orders::can_order_self(&sim.control_projection(), entity, local_owner)
                 && matches!(
                     entity.category(),
                     EntityCategory::Unit | EntityCategory::Infantry
@@ -439,7 +434,7 @@ fn unit_refuses_deploy(
 ) -> bool {
     sim.entities()
         .get(id)
-        .is_some_and(|entity| entity.category() == EntityCategory::Unit)
+        .is_some_and(|entity| entity.category().is_unit())
         && (sim.unit_self_deploy_site_refused(id, rules, registry)
             || !sim.can_deploy_slash_unload(id, rules))
 }
@@ -466,7 +461,7 @@ fn self_action(
     // Unit740023/740107: a unit in a tank bunker skips the transport arm
     // and offers Deploy whenever CanDeploySlashUnload admits it; its normal
     // Unload mission releases the installed tank from the bunker.
-    if entity.category() == EntityCategory::Unit && entity.bunker.link().installed_in().is_some() {
+    if entity.category().is_unit() && entity.bunker.link().installed_in().is_some() {
         return Some(Command::DeployMcv {
             entity_id: target.stable_id,
         });
@@ -512,7 +507,7 @@ fn self_action(
     {
         return Some(command);
     }
-    if entity.category() == EntityCategory::Structure {
+    if entity.category().is_structure() {
         // Building44731C..447358 keeps self action for cargo/garrisons or
         // factory primary selection. The tank-bunker link is separate from
         // those containers and does not grant the Building a self action.
@@ -554,7 +549,7 @@ fn self_action(
             None
         };
     }
-    if entity.category() == EntityCategory::Infantry && obj.is_some_and(|o| o.deploy_fire) {
+    if entity.category().is_infantry() && obj.is_some_and(|o| o.deploy_fire) {
         return Some(Command::ToggleInfantryDeploy {
             entity_id: target.stable_id,
         });
@@ -563,7 +558,7 @@ fn self_action(
     // DeploysInto unit or a `DeployFire=` one (`0x0074000B`, `0x007400F0`).
     obj.is_some_and(|o| {
         o.deploys_into.is_some()
-            || if entity.category() == EntityCategory::Unit {
+            || if entity.category().is_unit() {
                 o.is_simple_deployer || o.deploy_fire
             } else {
                 o.deployer

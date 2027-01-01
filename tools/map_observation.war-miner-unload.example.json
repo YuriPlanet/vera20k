@@ -1,5 +1,5 @@
 {
-  "schema_version": "vera20k.map-observation-profile.v2",
+  "schema_version": "vera20k.map-observation-profile.v3",
   "launch": {
     "mode": {
       "class": "Battle",
@@ -138,7 +138,7 @@
   },
   "seed": 305419896,
   "input_delay_ticks": 2,
-  "ticks": 3775,
+  "ticks": 3823,
   "width": 800,
   "height": 600,
   "timeout_seconds": 600,
@@ -148,7 +148,10 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "DeployMcv": {
-          "entity_id": 1371
+          "entity_id": {
+            "type_id": "SMCV",
+            "owner": "VERA-OBSERVER"
+          }
         }
       }
     },
@@ -157,7 +160,7 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "QueueProduction": {
-          "type_id": 282
+          "type_id": "NAPOWR"
         }
       }
     },
@@ -166,7 +169,7 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "PlaceReadyBuilding": {
-          "type_id": 282,
+          "type_id": "NAPOWR",
           "rx": 31,
           "ry": 89
         }
@@ -177,7 +180,7 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "QueueProduction": {
-          "type_id": 288
+          "type_id": "NAREFN"
         }
       }
     },
@@ -186,7 +189,7 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "PlaceReadyBuilding": {
-          "type_id": 288,
+          "type_id": "NAREFN",
           "rx": 31,
           "ry": 85
         }
@@ -199,5 +202,9 @@
   "camera_cell": [
     34,
     86
+  ],
+  "cursor_position": [
+    720,
+    556
   ]
 }

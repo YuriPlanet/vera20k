@@ -137,9 +137,9 @@ fn native_base_response_dispatch_matches_14_represented_original_tails() {
                 category,
                 0,
                 0,
-                category != EntityCategory::Infantry,
+                !category.is_infantry(),
             );
-            if category == EntityCategory::Infantry {
+            if category.is_infantry() {
                 actor.mission_leaf.set_infantry_doing_verified(-1).unwrap();
             }
             let actor_id = actor.stable_id();

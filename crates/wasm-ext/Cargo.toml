@@ -25,6 +25,8 @@ wasmtime = { version = "51", default-features = false, features = ["cranelift", 
 # The hardened macOS game interprets Cranelift's Pulley bytecode.
 [target.'cfg(target_os = "macos")'.dependencies]
 wasmtime = { version = "51", default-features = false, features = ["pulley"] }
+core-foundation = "0.10"
+security-framework = "3"
 
 # WASI and Switch homebrew use the interpreter without executable mappings.
 [target.'cfg(any(target_os = "wasi", target_os = "horizon"))'.dependencies]

@@ -1,5 +1,6 @@
 import {
   configureDiscordRpc,
+  getDiscordRpcStatus,
   detectInstall,
   exportDiagnosticsZip,
   isTauriRuntime,
@@ -13,16 +14,16 @@ import {
   pickVeraBinaryDialog,
   type DeepLinkAction,
   type DiscordPresencePayload,
-  type RetailArchiveStatus,
 } from "../../backend/tauriBridge";
 import type { BackdropMode } from "../../earth/spinningEarth";
 import { clampAudioVolume, type AudioCueKind } from "../../features/audioCues";
-import { formatPresencePreview, parseDeepLinkUrl } from "../../features/invites";
+import { findDeepLinkInText, formatPresencePreview } from "../../features/invites";
 import { clampMenuMusicVolume, getMenuMusicPlaylist, type MenuMusicController } from "../../features/menuMusic";
 import { openTextPromptModal } from "../../features/modals";
 import { openSettingsModal, type SettingsTab } from "../../features/settingsModal";
 import { playText } from '../../features/playText';
 import { UI_LANG_OPTIONS, type UiLang } from "../../i18n/translations";
+import { applyManualInstallDetection, programSelection, selectGameProgram } from "../../state/gameProgram";
 import { persistConfig } from "../../state/persistence";
 import { L, esc, hasActiveRoom, isLiveOnline, state, tr } from "../../state/store";
 import { applyUiScale, joinSubdirPath, shortVersionLabel, showToast } from "../../ui/dom";
@@ -65,13 +66,6 @@ export interface CommandAndSettingsModalsDeps {
   setUiLang: (lang: UiLang) => void;
   toggleUiLang: () => void;
   togglePlanetView: () => void;
-  applyManualInstallDetection: (det: {
-    ra2Dir: string | null;
-    ra2Valid: boolean;
-    isAppBundle: boolean;
-    veraDataDir: string | null;
-    retailArchives?: RetailArchiveStatus[];
-  } | null) => void;
   importDroppedOrPickedMaps: (paths: string[]) => Promise<void>;
   handleDeepLinkAction: (action: DeepLinkAction, replayed?: boolean) => Promise<void>;
   refreshEngineProbe: (silent?: boolean) => Promise<void>;
@@ -109,7 +103,6 @@ export function createCommandAndSettingsModals(deps: CommandAndSettingsModalsDep
     setUiLang,
     toggleUiLang,
     togglePlanetView,
-    applyManualInstallDetection,
     importDroppedOrPickedMaps,
     handleDeepLinkAction,
     refreshEngineProbe,
@@ -140,9 +133,12 @@ export function createCommandAndSettingsModals(deps: CommandAndSettingsModalsDep
         },
         engine: state.engine,
         activeMod: state.user.activeMod,
-        openMode: (id, advanced) => {
+        get modsDir() {
+          return state.localMods?.modsDir;
+        },
+        openMode: (id) => {
           closeModal();
-          if (id === 'skirmish') state.skirmish.moreOptionsOpen = Boolean(advanced);
+          if (id === 'skirmish') state.skirmish.moreOptionsOpen = false;
           if (id === 'multiplayer' && hasActiveRoom()) return openActiveRoom();
           setTopSection(id);
         },
@@ -152,6 +148,11 @@ export function createCommandAndSettingsModals(deps: CommandAndSettingsModalsDep
         },
         get hasPendingUpdate() {
           return getPendingUpdateSummary().hasAny;
+        },
+        async refreshDiscordStatus() {
+          const previous = state.discord.status;
+          const status = await getDiscordRpcStatus().catch(() => null);
+          if (status && state.discord.status === previous) state.discord.status = status;
         },
         get discordStatus() {
           return state.discord.status;
@@ -177,6 +178,7 @@ export function createCommandAndSettingsModals(deps: CommandAndSettingsModalsDep
         onLobbyUrlChange: (nextUrl: string) => {
           if (nextUrl !== state.online.lobbyUrl) {
             state.online.lobbyUrl = nextUrl;
+            state.online.rejoinOffer = null;
             state.online.catalog = null;
             state.online.catalogLastFailedMs = 0;
             resetOnlineLadderAndProfileState();
@@ -189,8 +191,10 @@ export function createCommandAndSettingsModals(deps: CommandAndSettingsModalsDep
         onPickBin: async () => {
           const picked = await pickVeraBinaryDialog();
           if (!picked) return;
-          state.engine.veraBin = picked;
-          state.hdPreviewFailed.clear();
+          if (!await selectGameProgram(picked)) {
+            renderAll();
+            return;
+          }
           await persistConfig();
           await validateSelection();
           void refreshEngineProbe(true);
@@ -217,10 +221,14 @@ export function createCommandAndSettingsModals(deps: CommandAndSettingsModalsDep
         },
         onAutoDetect: async () => {
           const { veraBin, ra2Dir } = state.engine;
+          const selection = programSelection();
           const det = await detectInstall(veraBin, ra2Dir);
-          if (veraBin !== state.engine.veraBin || ra2Dir !== state.engine.ra2Dir) return;
+          if (selection !== programSelection() || ra2Dir !== state.engine.ra2Dir) return;
           if (det) {
-            state.engine.veraBin = det.veraBin;
+            if (!await selectGameProgram(det.veraBin, () => ra2Dir === state.engine.ra2Dir)) {
+              renderAll();
+              return;
+            }
             state.engine.ra2Dir = det.ra2Dir;
             applyManualInstallDetection(det);
             state.hdPreviewFailed.clear();
@@ -456,11 +464,11 @@ export function createCommandAndSettingsModals(deps: CommandAndSettingsModalsDep
             placeholder: 'vera20k://join/Friday%20Night%204v4  or  vera20k://seed/VR1-8P-SNW-4242',
             confirmLabel: L('Open', '打开', 'Öffnen', 'เปิด', 'Mở'),
             cancelLabel: tr().modals.cancel,
-            maxLength: 512,
+            maxLength: 2048,
             openModal,
             closeModal,
             onSubmit: (val) => {
-              const parsed = parseDeepLinkUrl(val);
+              const parsed = findDeepLinkInText(val);
               if (!parsed) {
                 showToast(
                   L('Invalid vera20k:// invite link', '无效的 vera20k:// 邀请链接', 'Ungültiger vera20k://-Einladungslink', 'ลิงก์คำเชิญ vera20k:// ไม่ถูกต้อง', 'Liên kết mời vera20k:// không hợp lệ'),
@@ -714,7 +722,7 @@ export function createCommandAndSettingsModals(deps: CommandAndSettingsModalsDep
     const renderItems = (q: string) => {
       const trimmed = q.trim();
       const needle = trimmed.toLowerCase();
-      const dynamicLink = parseDeepLinkUrl(trimmed);
+      const dynamicLink = findDeepLinkInText(trimmed);
       const dynamicItems: { label: string; hint: string; fn: () => void; silentClick?: boolean; i: number }[] = dynamicLink
         ? [
             {

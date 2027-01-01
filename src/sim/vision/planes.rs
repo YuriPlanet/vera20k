@@ -401,7 +401,7 @@ impl<'de> Deserialize<'de> for Planes {
     }
 }
 
-#[cfg(all(test, tests_sim_t_z))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::{CellBounds, PlaneWrite, Planes};
     use crate::map::cell_index::NativeCellIdentity;

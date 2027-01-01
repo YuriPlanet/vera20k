@@ -2,6 +2,7 @@
 //! Native452670/4408DF/451400/451690; controls:
 //! tools/spatial_oracle/building_upgrades.{json,md}.
 
+#[cfg(test)]
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
@@ -40,7 +41,7 @@ use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::set_building_upgrade_art_name;
 use std::collections::BTreeMap;
-
+#[cfg(test)]
 pub use vera20k_sim_world::sim::building_upgrades_state::BuildingUpgrades;
 
 /// Mutable BuildingType normal animation names changed by Unlimbo44099B.
@@ -490,7 +491,7 @@ pub(crate) fn can_install_building_upgrade(
     let Some(host) = entities.get(host_id) else {
         return false;
     };
-    if host.category() != EntityCategory::Structure || host.owner() != owner {
+    if !host.category().is_structure() || host.owner() != owner {
         return false;
     }
     let Some(host_type) = interner.object_type(host.type_ref(), rules) else {
@@ -555,7 +556,7 @@ pub(crate) fn try_install_building_upgrade(
     let Some(temporary) = substrate.entities.get(temporary_id) else {
         return false;
     };
-    if temporary.category() != EntityCategory::Structure {
+    if !temporary.category().is_structure() {
         return false;
     }
     let (type_id, owner) = (temporary.type_ref(), temporary.owner());

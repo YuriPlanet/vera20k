@@ -492,6 +492,7 @@ impl App {
         )
         .start_loading(gpu, batch)?;
         let overlays = crate::app::frontend::skirmish::build_overlay_presentation(
+            terrain.has_high_bridge_tiles(),
             presentation.map_view().overlays().as_slice(),
             presentation.map_view().terrain_objects(),
             assets,
@@ -509,6 +510,7 @@ impl App {
             )),
         );
         let assets = init_helpers::finish_presentation_assets(
+            false,
             gpu,
             batch,
             assets,

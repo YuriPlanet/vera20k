@@ -44,6 +44,8 @@ reader `0x10033370` and its hooks); no Ares DLL is loaded.
   (`0x100358A0`). A human House hears `EVA.InsufficientFunds` and sees
   `Message.InsufficientFunds` on every client.
 - `SW.Unstoppable` refuses a sidebar click on a draining type (`0x10034DA0`).
+  On a `Type=Battery` with `Money.Amount` it also refuses a stop by a script,
+  a trigger or a module.
 - `SW.AlwaysGranted` grants an available type without a provider building
   (`0x10038F10`); the availability gates still apply. Grants under low power hold
   only `IsPowered=yes` types.
@@ -90,8 +92,8 @@ needs no target. By default it affects enemies on water only.
 
 `Type=DropPod` (needs the DropPod locomotor), `NoCursor`/`Cursor`
 (Ares `[MouseCursors]` cursor types), `Light.*`, `Message.Abort`
-and the retail-type redirects (`IronCurtain`/`ForceShield` through Protect and the
-other stock handlers) remain outside this port, as do the AI's Stealth and
+and the rest of the stock `ForceShield`'s redirect to Protect (only the buildings it
+covers are ported) remain outside this port, as do the AI's Stealth and
 IronCurtain target pickers (a computer House does not fire SonarPulse or
 Protect on its own). The trigger events raised on activation and deactivation
 are in [ares-triggers.md](ares-triggers.md).

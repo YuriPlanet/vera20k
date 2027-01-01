@@ -2,15 +2,16 @@
 //! direct spawn launches and their derived admissions, and the online relay,
 //! latency, restore and start-timing queries on the same service.
 
-use crate::app::match_runtime::session::{MatchSession, NetworkReturnContext};
-use crate::net::lan_messages::SessionScope;
+use crate::app::match_runtime::session::{MatchSession, NetworkReturnContext, WayBack};
+use crate::net::lan_messages::{LanMessage, LanNamedMessage, SessionScope};
 use crate::net::live_commands::LiveCommandSession;
 use crate::net::reliable::{LanConnectionConfig, LanConnections, RetryTiming};
 use crate::net::udp::{LanUdpTransport, UdpBindConfig};
-use std::net::{Ipv4Addr, SocketAddrV4};
+use std::net::{Ipv4Addr, SocketAddr};
 
 use super::{
-    LOBBY_RETRY_TIMING, LanService, PeerAdmission, PeerAdmissionRecord, online_retirement_pending,
+    LOBBY_RETRY_TIMING, LanService, PeerAdmission, PeerAdmissionRecord, local_name_or,
+    online_retirement_pending,
 };
 
 /// The online control plane admits identity and the immutable roster. Once
@@ -86,9 +87,9 @@ pub struct DirectAdmission {
     /// The local source's pair, as carried by its control proofs.
     pub(super) local: PeerAdmission,
     /// Source 0's name and endpoint; `None` at the host itself.
-    pub(super) host: Option<(String, SocketAddrV4)>,
+    pub(super) host: Option<(String, SocketAddr)>,
     /// Every remote source: endpoint, name and that source's nonce pair.
-    pub(super) peers: Vec<(SocketAddrV4, String, PeerAdmission)>,
+    pub(super) peers: Vec<(SocketAddr, String, PeerAdmission)>,
 }
 
 impl DirectAdmission {
@@ -97,7 +98,7 @@ impl DirectAdmission {
     pub fn derive(
         launch: &crate::skirmish_launch::SkirmishLaunchSession,
         seed: u32,
-        peers: &[Option<SocketAddrV4>],
+        peers: &[Option<SocketAddr>],
         map: &[u8],
     ) -> anyhow::Result<Self> {
         anyhow::ensure!(
@@ -181,8 +182,8 @@ impl LanService {
     ) -> std::io::Result<Self> {
         let transport = LanUdpTransport::bind(
             UdpBindConfig {
-                primary: SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, local_port),
-                alternate: SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0),
+                primary: SocketAddr::from((Ipv4Addr::UNSPECIFIED, local_port)),
+                alternate: SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0)),
             },
             LanConnections::new(LanConnectionConfig::default(), LOBBY_RETRY_TIMING),
         )?;
@@ -259,10 +260,22 @@ pub fn has_online_relay_route(
         .is_some_and(|transport| transport.relay_expires().is_some())
 }
 
+/// This game holds an online match that has not begun on it: it loads the
+/// match, waits for the others, or is still leaving.
+pub fn online_start_pending(
+    lan_service: Option<&LanService>,
+    live_network: Option<&LiveCommandSession>,
+) -> bool {
+    match live_network {
+        Some(live) => live.uses_sequenced_lockstep() && live.startup_pending(),
+        None => has_online_relay_route(lan_service, None),
+    }
+}
+
 pub fn renew_online_relay(
     lan_service: Option<&mut LanService>,
     live_network: Option<&mut LiveCommandSession>,
-    address: SocketAddrV4,
+    address: SocketAddr,
     ticket: &[u8],
     key: [u8; 32],
     payload_key: [u8; 32],
@@ -287,6 +300,74 @@ pub fn mark_online_restore(lan_service: Option<&mut LanService>) -> anyhow::Resu
 /// Whether this process is returning to a match the others are already playing.
 pub fn online_restore(lan_service: Option<&LanService>) -> bool {
     lan_service.is_some_and(|service| service.online_restore)
+}
+
+/// The admitted match cannot begin on this game. The other players hear it
+/// now, and the relay that this player left: together they end the start for
+/// everybody within seconds, rather than once the relay's or a loading
+/// screen's patience ends. A player on the way back to a match keeps the
+/// seat, and nobody waits for a watcher. A LAN room has no relay to leave.
+pub fn leave_failed_start(lan_service: Option<&mut LanService>, session: &MatchSession) {
+    if online_restore(lan_service.as_deref()) {
+        return;
+    }
+    if let (Some(transport), Some(farewell)) = (player_route(lan_service), farewell(session)) {
+        transport.abandon_start(farewell.as_bytes());
+    }
+}
+
+/// The game closes and has not begun its online match. To the others that is a
+/// failed start ([`leave_failed_start`]), and if they have begun already, the
+/// relay ends only this player's part in it.
+///
+/// A player on the way back to a match gives up the seat as well: the lobby
+/// lets nobody return after this game's `finish`, so the seat would only stand
+/// idle. The others hear of it from the relay alone, as a farewell would also
+/// end the load of a slow player whom a running match still waits for. Where
+/// the computer plays on for a player who leaves, the lobby does let them
+/// return, and they keep the seat ([`WayBack::Kept`]).
+///
+/// A game that lost its graphics device (`gpu_lost`) says nothing, as later in
+/// a match: its player can come back.
+pub fn leave_closed_start(
+    gpu_lost: bool,
+    lan_service: Option<&mut LanService>,
+    live_network: Option<&mut LiveCommandSession>,
+    session: &MatchSession,
+) {
+    if gpu_lost {
+        return;
+    }
+    if session.way_back() == WayBack::Kept {
+        if let Some(transport) = player_route(lan_service) {
+            transport.drop_relay();
+        }
+        return;
+    }
+    if let Some(live) = live_network {
+        if let Some(farewell) = farewell(session) {
+            live.abandon_start(farewell.as_bytes());
+        }
+    } else if !online_restore(lan_service.as_deref()) {
+        leave_failed_start(lan_service, session);
+    } else if let Some(transport) = player_route(lan_service) {
+        transport.leave_relay();
+    }
+}
+
+/// What tells the other players that this one leaves the start.
+fn farewell(session: &MatchSession) -> Option<LanMessage> {
+    LanMessage::named(LanNamedMessage::Departure, &local_name_or(session, ""))
+        .inspect_err(|error| log::error!("Could not tell the others of a failed start: {error}"))
+        .ok()
+}
+
+/// This player's relay route while no live match holds it. A watcher and a LAN
+/// room have none.
+fn player_route(lan_service: Option<&mut LanService>) -> Option<&mut LanUdpTransport> {
+    lan_service?.transport.as_mut().filter(|transport| {
+        transport.relay_source().is_some() && transport.relay_watch_delay().is_none()
+    })
 }
 
 /// Apply the same agreed timing vector on every client before freezing the
@@ -327,4 +408,216 @@ pub fn apply_online_timing(
     }
     service.online_timing = Some(timing);
     Ok(())
+}
+
+#[cfg(all(test, tests_app_services))]
+mod tests {
+    use super::super::{poll_online_retirement, tests::launch};
+    use super::*;
+    use crate::net::udp::{relay_peer_endpoint, test_support::ServedRelay};
+
+    const NAMES: [&str; 3] = ["Host", "Guest", "Third"];
+
+    /// The players of an online match that a relay has let in and that their
+    /// games now load.
+    struct LoadingMatch {
+        relay: ServedRelay,
+        players: Vec<(Option<LanService>, MatchSession)>,
+        tick: u32,
+    }
+
+    impl LoadingMatch {
+        fn of(count: usize) -> Self {
+            let mut relay = ServedRelay::new();
+            let bind = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+            let mut transports: Vec<_> = (0..count)
+                .map(|_| {
+                    let connections =
+                        LanConnections::new(LanConnectionConfig::default(), LOBBY_RETRY_TIMING);
+                    let config = UdpBindConfig {
+                        primary: bind,
+                        alternate: bind,
+                    };
+                    LanUdpTransport::bind(config, connections).unwrap()
+                })
+                .collect();
+            for (source, transport) in (0..).zip(&mut transports) {
+                relay.invite(transport, source);
+            }
+            let mut tick = 0;
+            while !transports.iter().all(LanUdpTransport::relay_ready) {
+                assert!(tick < 100, "the relay did not let the players in");
+                for transport in &mut transports {
+                    transport.service(tick);
+                }
+                relay.serve();
+                tick += 1;
+            }
+            let players = transports
+                .into_iter()
+                .enumerate()
+                .map(|(local, transport)| {
+                    let mut session = Self::session(count, local);
+                    let mut service = None;
+                    install_online_transport(
+                        &mut service,
+                        None,
+                        &mut session,
+                        transport,
+                        NAMES[0],
+                        "test".into(),
+                    )
+                    .unwrap();
+                    session.prepare_wol_timing(vec![0; count], false).unwrap();
+                    session.freeze_network_start(77, None).unwrap();
+                    (service, session)
+                })
+                .collect();
+            Self {
+                relay,
+                players,
+                tick,
+            }
+        }
+
+        /// Player `local`'s side of a match of `count`.
+        fn session(count: usize, local: usize) -> MatchSession {
+            let mut launch = launch();
+            if count == 3 {
+                let mut third = launch.humans[1].clone();
+                third.name = NAMES[2].into();
+                third.raw_slot_index = Some(2);
+                third.slot.color_index = 3;
+                third.slot.start_position =
+                    crate::skirmish_launch::LaunchStartPosition::Position(3);
+                launch.humans.push(third);
+            }
+            launch.local_player_index = local;
+            let mut session = MatchSession::default();
+            session.enter_network(NetworkReturnContext::Wol);
+            session
+                .accept_network_setup(launch, local == 0, None, false)
+                .unwrap();
+            for (source, name) in (0..).zip(&NAMES[..count]) {
+                session
+                    .bind_network_endpoint(name, relay_peer_endpoint(source).unwrap())
+                    .unwrap();
+            }
+            session
+        }
+
+        fn step(&mut self) {
+            // A game that has nothing left to say closed its visit at once.
+            for service in self.players.iter_mut().flat_map(|(service, _)| service) {
+                service.transport.as_mut().unwrap().service(self.tick);
+            }
+            self.relay.serve();
+            self.tick += 1;
+        }
+
+        /// Player 1 closes the game. One that a launcher started leaves with
+        /// this step alone. One from the game's own menus then closes its
+        /// online visit too, which must not take back what the first step says.
+        fn close(&mut self, own_menus: bool) {
+            let (service, session) = &mut self.players[1];
+            leave_closed_start(false, service.as_mut(), None, session);
+            if own_menus {
+                super::super::close(service, None, session, NAMES[1]);
+            }
+        }
+
+        /// Whose departure ends `player`'s load within half a second.
+        fn departed(&mut self, player: usize) -> Option<usize> {
+            (0..32).find_map(|_| {
+                self.step();
+                let (service, session) = &mut self.players[player];
+                let service = service.as_mut().unwrap();
+                let incoming = service.pop_online_received(true)?;
+                let message = LanMessage::decode(&incoming.payload).unwrap();
+                service
+                    .loading_departure_source(session, incoming.source, &message)
+                    .unwrap()
+            })
+        }
+
+        /// The hidden game of player 1 waits until the relay has heard the
+        /// Leave and let the player go.
+        fn relay_lets_go(&mut self) {
+            let leaves = |game: &Self| {
+                let transport = game.players[1].0.as_ref().unwrap().transport.as_ref();
+                transport.unwrap().relay_retirement_pending()
+            };
+            assert!(online_retirement_pending(self.players[1].0.as_ref()));
+            while leaves(self) {
+                assert!(self.tick < 200, "the relay did not let the player go");
+                self.step();
+            }
+            poll_online_retirement(&mut self.players[1].0);
+            assert!(!online_retirement_pending(self.players[1].0.as_ref()));
+        }
+    }
+
+    /// Closing the game while it loads ends the others' load at once.
+    #[test]
+    fn a_game_closed_while_it_loads_ends_the_others_load() {
+        for (count, own_menus) in [(2, false), (2, true), (3, false), (3, true)] {
+            let case = format!("{count} players, own menus {own_menus}");
+            let mut game = LoadingMatch::of(count);
+            let pending = online_start_pending(game.players[1].0.as_ref(), None);
+            assert!(pending, "{case}");
+            game.close(own_menus);
+            for other in (0..count).filter(|&player| player != 1) {
+                assert_eq!(game.departed(other), Some(1), "{case}");
+            }
+            game.relay_lets_go();
+        }
+    }
+
+    /// A player who came back after a crash and closes the second load leaves
+    /// the relay, but ends nobody else's load: a slow player may still load a
+    /// match that the others play. A second load that fails keeps the seat for
+    /// as long as its game stays open.
+    #[test]
+    fn a_returning_player_who_closes_the_game_leaves_the_others_load_alone() {
+        for own_menus in [false, true] {
+            let mut game = LoadingMatch::of(3);
+            let (service, session) = &mut game.players[1];
+            mark_online_restore(service.as_mut()).unwrap();
+            leave_failed_start(service.as_mut(), session);
+            assert!(!online_retirement_pending(service.as_ref()));
+
+            game.close(own_menus);
+            assert!(online_retirement_pending(game.players[1].0.as_ref()));
+            assert_eq!([0, 2].map(|other| game.departed(other)), [None, None]);
+            poll_online_retirement(&mut game.players[1].0);
+            assert!(!online_retirement_pending(game.players[1].0.as_ref()));
+        }
+    }
+
+    /// Where the computer plays on for a player who leaves, one who closes
+    /// the game on the way back keeps the seat too, whatever ends the game's
+    /// online visit after that.
+    #[test]
+    fn a_player_who_can_return_again_keeps_the_seat() {
+        for own_menus in [false, true] {
+            let mut game = LoadingMatch::of(3);
+            let (service, session) = &mut game.players[1];
+            mark_online_restore(service.as_mut()).unwrap();
+            session.set_way_back(WayBack::Kept);
+            game.close(own_menus);
+            assert!(!online_retirement_pending(game.players[1].0.as_ref()));
+            assert_eq!([0, 2].map(|other| game.departed(other)), [None, None]);
+        }
+    }
+
+    /// A lost graphics device closes the game too, but its player can come
+    /// back, so nobody hears a word.
+    #[test]
+    fn a_lost_graphics_device_keeps_the_seat_of_a_loading_player() {
+        let mut game = LoadingMatch::of(3);
+        let (service, session) = &mut game.players[1];
+        leave_closed_start(true, service.as_mut(), None, session);
+        assert!(!online_retirement_pending(service.as_ref()));
+        assert_eq!([0, 2].map(|other| game.departed(other)), [None, None]);
+    }
 }

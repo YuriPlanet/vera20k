@@ -188,7 +188,7 @@ pub(crate) fn aircraft_find_fire_location(
     let target = target?;
     let (entity, status) = entities.get_with_status(id)?;
     let object = interner.object_type(entity.type_ref(), rules)?;
-    if combat_weapon::aircraft_strafes(rules, object, entity.veterancy.rank()) {
+    if combat_weapon::aircraft_strafes(rules, object, entity) {
         return Some(target);
     }
     let range = combat_weapon::weapon_range(entity, object, 0, entities, rules, interner);
@@ -335,7 +335,7 @@ pub(super) fn aircraft_cell_free_for_landing(
         match entity.navigation.nav_com() {
             Some(NavTargetRef::Object { id }) => entities
                 .get(id)
-                .filter(|e| e.category() == EntityCategory::Unit)
+                .filter(|e| e.category().is_unit())
                 .map(|e| e.stable_id()),
             _ => None,
         }

@@ -18,13 +18,16 @@ pub(crate) use crate::app::match_runtime::tactical_queries::{
 };
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::frame::ObjectRecord;
+use crate::app::presentation::render::draw_plan_lowering::ObjectTexture;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::presentation::world::PresentationMatch;
 use crate::app::renderer_state::RendererState;
+#[cfg(test)]
 use crate::map::entities::EntityCategory;
 use crate::map::terrain;
 use crate::render::batch::DepthAxis;
 use crate::render::native_z;
+use crate::render::tactical_draw_plan::RenderZPolicy;
 use crate::sim::intern::InternedId;
 use crate::sim::vision::FogState;
 use crate::ui::game_screen::GameScreen;
@@ -136,7 +139,7 @@ impl ObserverHouse {
             }),
             invisible: object.is_some_and(|obj| {
                 obj.invisible
-                    || (entity.category() == EntityCategory::Structure && obj.invisible_in_game)
+                    || (entity.category().is_structure() && obj.invisible_in_game)
             }),
             is_campaign: !sim.session().game_mode_nonzero(),
             owner_is_current_player: self.player,
@@ -150,7 +153,7 @@ impl ObserverHouse {
                             .detects_disguise_for_house(observer, cell.0 as u16, cell.1 as u16)
                     }),
             drawn_voxel: None,
-            double_thick_building: entity.category() == EntityCategory::Structure
+            double_thick_building: entity.category().is_structure()
                 && object.is_some_and(|obj| {
                     rules
                         .art()
@@ -189,7 +192,7 @@ pub(super) fn unit_draw_type_ref(
 ) -> InternedId {
     let original = entity.type_ref();
     let Some(rules) = rules else { return original };
-    if entity.category() == EntityCategory::Unit
+    if entity.category().is_unit()
         && interner
             .object_type(original, rules)
             .is_some_and(|object| object.harvester)
@@ -249,11 +252,11 @@ pub(crate) fn tactical_entity_admission(
     // 0x0073CF6B), with no shroud test either: its FogOfWar test,
     // MapClass::IsFogged 0x005865E0, always answers no. The shroud only masks
     // the pixels, so screen selection takes what the draw takes.
-    if (entity.category() == EntityCategory::Structure && !entity.lifecycle.object_alive())
+    if (entity.category().is_structure() && !entity.lifecycle.object_alive())
         // Tactical6D9985..6D9996 skips the live building while its frozen
         // FoggedObjectClass is drawn by the separate4D1890 base pass.
         || (purpose != TacticalEntityPurpose::ScreenSelection
-            && entity.category() == EntityCategory::Structure
+            && entity.category().is_structure()
             && !ignore_visibility
             && local_owner_id
                 .is_some_and(|viewer| fog.is_object_fogged(viewer, entity.stable_id())))
@@ -276,7 +279,7 @@ pub(crate) fn tactical_entity_admission(
         // DrawIt also skips AddSelectable for an infantry still falling by
         // DropPod locomotor (0x0051913B..0x0051928C); VERA lists it.
         || (purpose == TacticalEntityPurpose::ScreenSelection
-            && entity.category() == EntityCategory::Unit
+            && entity.category().is_unit()
             && entity.unit_deploying())
     {
         return None;
@@ -412,7 +415,7 @@ fn compose_tactical_screen_entity_encounter_order(
         .chain(unregistered)
         .filter(|entity| {
             let admitted =
-                if bulk_register_live_buildings && entity.category() == EntityCategory::Structure {
+                if bulk_register_live_buildings && entity.category().is_structure() {
                     entity.lifecycle.object_alive() && !entity.lifecycle.in_limbo()
                 } else {
                     tactical_entity_admission(
@@ -569,6 +572,88 @@ pub(crate) fn compute_sprite_depth_params_lifted(
 /// rather than whole levels: every native class folds `-AdjustForZ` in.
 pub(crate) fn lifted_z_adjust(lift_px: i32, class_term: i32) -> f32 {
     (class_term - lift_px) as f32
+}
+
+/// VERA-only (docs/en/hd-art.md): the soft edge of a building body or bib
+/// drawn as `body` from an HD page, as one more instance. The body stores its
+/// Z, so it is cut hard where it covers half a pixel; its edge draws after its
+/// shadow, without storing Z, by what it covers of the pixels outside
+/// ([`FX_EDGE`](crate::render::draw_state::FX_EDGE)). None for a body that is
+/// see-through itself.
+pub(super) fn soft_edge(
+    atlas: &crate::render::sprite_atlas::SpriteAtlas,
+    target: ObjectTexture,
+    render_z: RenderZPolicy,
+    body: &crate::render::batch::SpriteInstance,
+) -> Option<crate::render::batch::SpriteInstance> {
+    let ObjectTexture::ShpPage(page) = target else {
+        return None;
+    };
+    let state = &body.draw_state;
+    if render_z != RenderZPolicy::ReadWrite
+        || body.alpha != 1.0
+        || state.native_selector_bits() != 0
+        || state.fx_flags != 0
+        || state.fx_params[0] != 1.0
+        || !atlas.is_hd_page(page)
+    {
+        return None;
+    }
+    let mut edge = *body;
+    edge.draw_state.fx_flags = crate::render::draw_state::FX_EDGE;
+    Some(edge)
+}
+
+/// Only correct recessed pad pixels in columns covered by adjacent cliffs.
+/// Moving the whole building can hide its production animation, and raising
+/// the pad on flat ground can cover infantry walking past a corner.
+/// Draw the correction read-only after the ordinary body so later units
+/// and animations still test against the original depth buffer.
+pub(super) fn yard_pad_overlay(
+    body: &crate::render::batch::SpriteInstance,
+    fixes_original_bugs: bool,
+    construction_yard: bool,
+    foundation: (u16, u16),
+    art: Option<&crate::rules::art_data::ArtEntry>,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    (x, y): (u16, u16),
+) -> Option<crate::render::batch::SpriteInstance> {
+    if !fixes_original_bugs
+        || !construction_yard
+        || foundation != (4, 4)
+        || body.z_gradient & native_z::Z_GRADIENT_ZSHAPE_FLAG == 0
+        // A fade would blend a visible pad pixel twice.
+        || body.draw_state.native_selector_bits() & 6 != 0
+        || !art.is_some_and(|a| a.normal_z_adjust == 0 && a.z_shape_point_move == (0, 0))
+    {
+        return None;
+    }
+    let terrain = terrain?;
+    let cliff = |dx, dy| {
+        terrain
+            .cell(x.saturating_add(dx), y.saturating_add(dy))
+            .is_some_and(|cell| {
+                cell.base_land_type == crate::rules::terrain_rules::LandType::Rock.as_index()
+                    && (cell.template_height >= 4 || cell.render_offset_y < 0)
+            })
+    };
+    // The two front edges project to opposite sides of the anchor. Each
+    // adjacent tile spans two half-tile columns. The outermost centres are
+    // four half-tiles left and right, so the ten columns start at -150 px.
+    let mut columns = 0u32;
+    for i in 0..4 {
+        if cliff(i, 4) {
+            columns |= 0b11 << i;
+        }
+        if cliff(4, i) {
+            columns |= 0b11 << (8 - i);
+        }
+    }
+    (columns != 0).then(|| {
+        let mut overlay = *body;
+        overlay.z_gradient |= columns << native_z::Z_GRADIENT_YARD_PAD_SHIFT;
+        overlay
+    })
 }
 
 /// Extra depth bias carried by every anim SHP draw in the original engine's
@@ -839,6 +924,67 @@ mod tests {
             compute_sprite_depth_params(0.0, 1000.0, 115.0, 0xFF),
             compute_sprite_depth_params(0.0, 1000.0, 100.0, 0)
         );
+    }
+
+    #[test]
+    fn only_default_shaped_construction_yards_get_the_pad_fix() {
+        use crate::map::resolved_terrain::{test_flat_cell, test_grid};
+        use crate::rules::art_data::ArtRegistry;
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::terrain_rules::LandType;
+
+        let art = ArtRegistry::from_ini(&IniFile::from_str(
+            "[YARD]\nFoundation=4x4\n[DEPTH]\nNormalZAdjust=-10\n[MOVED]\nZShapePointMove=30,15\n",
+        ));
+        let yard = art.get("YARD");
+        let terrain = test_grid(16, 16, |x, y| {
+            let mut tile = test_flat_cell(x, y);
+            if (x, y) == (6, 3) {
+                tile.base_land_type = LandType::Rock.as_index();
+                tile.template_height = 4;
+            }
+            if (x, y) == (3, 6) {
+                tile.base_land_type = LandType::Rock.as_index();
+                tile.render_offset_y = -60;
+            }
+            tile
+        });
+        let normal = native_z::pack_building_z_gradient(true, true);
+        let overlay = |base, on, is_yard, size, entry, cell| {
+            let body = crate::render::batch::SpriteInstance {
+                z_gradient: base,
+                z_adjust: -2.0,
+                ..Default::default()
+            };
+            let pad = yard_pad_overlay(&body, on, is_yard, size, entry, Some(&terrain), cell)?;
+            assert_eq!(pad.z_adjust, body.z_adjust);
+            Some(pad.z_gradient)
+        };
+        let pad = |cell| overlay(normal, true, true, (4, 4), yard, cell);
+        let shift = native_z::Z_GRADIENT_YARD_PAD_SHIFT;
+        assert_eq!(pad((2, 2)), Some(normal | (0b0110000110 << shift)));
+        assert_eq!(pad((2, 3)), Some(normal | (0b1100000000 << shift)));
+        assert_eq!(pad((3, 2)), Some(normal | (0b0000000011 << shift)));
+        assert_eq!(pad((8, 8)), None, "flat ground");
+        assert_eq!(pad((12, 12)), None, "map edge");
+        let cell = (2, 2);
+        let fading = crate::render::batch::SpriteInstance {
+            z_gradient: normal,
+            draw_state: crate::render::draw_state::DrawState::translucent(0),
+            ..Default::default()
+        };
+        assert!(yard_pad_overlay(&fading, true, true, (4, 4), yard, Some(&terrain), cell).is_none());
+        assert!(overlay(normal, false, true, (4, 4), yard, cell).is_none());
+        assert!(overlay(normal, true, false, (4, 4), yard, cell).is_none());
+        assert!(overlay(normal, true, true, (2, 2), yard, cell).is_none());
+        for name in ["DEPTH", "MOVED"] {
+            let custom = Some(art.get(name).expect("custom yard art"));
+            assert!(overlay(normal, true, true, (4, 4), custom, cell).is_none());
+        }
+        for (mask, extended) in [(false, true), (true, false), (false, false)] {
+            let base = native_z::pack_building_z_gradient(mask, extended);
+            assert!(overlay(base, true, true, (4, 4), yard, cell).is_none());
+        }
     }
 
     #[test]
@@ -1386,11 +1532,21 @@ mod tests {
             Some(ResolvedTerrainGrid::from_cells(16, 16, terrain.collect()));
         let mut fog = FogState::new(16, 16);
         fog.mark_visible_for_owner(viewer, 6, 6);
-        crate::sim::vision::apply_gap_generators(
+        crate::sim::vision::publish_gap_generator_event(
             &mut fog,
             sim.house_alliances(),
-            &[(enemy, 6, 6, 10)],
+            viewer,
+            crate::sim::vision::GapGeneratorSource {
+                stable_id: 0,
+                owner: enemy,
+                rx: 6,
+                ry: 6,
+                radius: 10,
+            },
+            true,
+            false,
             sim.interner(),
+            &Default::default(),
         );
         fog.mark_visible_for_owner(viewer, 6, 6);
         *sim.fog_mut_for_test() = fog;
@@ -1647,7 +1803,7 @@ pub(crate) fn drop_pod_air_image<'a>(
     rules: Option<&'a crate::rules::ruleset::RuleSet>,
     interner: &crate::sim::intern::StringInterner,
 ) -> Option<Option<&'a str>> {
-    if entity.category() != crate::map::entities::EntityCategory::Infantry
+    if !entity.category().is_infantry()
         || !entity.place.on_drop_pod
         || entity.place.flight_height <= 0
     {

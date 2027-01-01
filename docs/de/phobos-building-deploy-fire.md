@@ -67,20 +67,14 @@ allein öffnet Phobos nicht. Setze zusätzlich `DeployFireDelay` oder
   `Unload`.
 - `sim/world/techno_ai/building_missions.rs` — der DeployFire-Zweig von
   `Mission_Unload`, `GetFireError`/`Fire`/`FireOnce` und die
-  `ForceMission(Guard)`-Ausgänge.
-- `sim/scenario_tests/world/techno_ai/building_missions_tests.rs` — Szenariotests
-  für Schuss, `DeployFireDelay`-Wiederholung, `ILLEGAL`/`FireOnce`-Guard und
-  Originalverhalten bei `Phobos=no`.
-
-## Restabweichungen
-
-- Ein Gebäude mit tatsächlich geladenen Passagieren nimmt weiterhin zuerst den
-  Original-Entladezweig; eine leere `Passengers=`-Kapazität blockiert DeployFire
-  nicht. Die bestehende `UnitAbsorb=`-Lücke bleibt: Nur `InfantryAbsorb=`
-  führt seinen Absorber-Scan aus.
-- Die eigene Zelle des Gebäudes wird direkt aus seiner `Location` umgerechnet
-  (`packed_map_cell`), anders als `own_map_cell` des Einheitenzweigs, der einen
-  Locomotor braucht; ein Gebäude hat keinen Foot-Locomotor.
-- `DeployFireWeapon=-1` erreicht die vollständige `SelectWeapon`-Auswahl nur mit
-  echten Waffen-/Zielkombinationen; Regeltests decken das Lesen ab, der
-  Szenariotest verwendet explizit Slot 0.
+  `ForceMission(Guard)`-Ausgänge; die eigene Zelle des Gebäudes kommt aus
+  `sim/deploy.rs`' `building_own_map_cell`.
+- `sim/transport_unload.rs` — der originale Absorber-Zweig von
+  `Mission_Unload` für `InfantryAbsorb=`- und `UnitAbsorb=`-Gebäude; er läuft
+  bei Absorber-Gebäuden mit Fracht vor DeployFire. Andere beladende Gebäude
+  erreichen weiterhin DeployFire.
+- `sim/scenario_tests/world/techno_ai/building_missions_tests.rs` und
+  `sim/building_entry_tests.rs` — Tests für Schuss, `DeployFireDelay`-
+  Wiederholung, `ILLEGAL`/`FireOnce`-Guard, Originalverhalten bei `Phobos=no`,
+  geladene Passagiere und Absorber-Vorrang, `DeployFireWeapon=-1` mit
+  Sekundär-Slot, 2x2-eigene-Zelle und `UnitAbsorb=`-Fahrzeugentladung.

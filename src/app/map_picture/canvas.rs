@@ -98,6 +98,18 @@ impl WorldRect {
         })
     }
 
+    /// Some editors store the entire visible rectangle in world pixels,
+    /// starting at (0, 0). Applying the normal cell projection to those
+    /// dimensions would request 60 × 30 times the area of the map.
+    pub fn preview_fallback(self, header: Option<&PreviewSourceBounds>) -> Self {
+        match header {
+            Some(bounds) if bounds.origin_x == 0 && bounds.origin_y == 0
+                && (bounds.width, bounds.height) == (self.w, self.h) => self,
+            Some(bounds) => Self::of_preview_bounds(bounds).unwrap_or(self),
+            None => self,
+        }
+    }
+
     /// The world rectangle the camera can show
     /// (`input::camera::tactical_view_area`), in whole pixels.
     pub fn of_view_area((x, y, w, h): (f32, f32, f32, f32)) -> Option<Self> {
@@ -414,6 +426,25 @@ mod tests {
 
     fn rect(x: i32, y: i32, w: u32, h: u32) -> WorldRect {
         WorldRect { x, y, w, h }
+    }
+
+    #[test]
+    fn pixel_header_uses_the_visible_map_and_cell_header_keeps_its_crop() {
+        let view = rect(-10500, 5460, 21000, 6795);
+        let mut bounds = PreviewSourceBounds {
+            origin_x: 0,
+            origin_y: 0,
+            width: view.w,
+            height: view.h,
+            start_points: vec![],
+        };
+        assert_eq!(view.preview_fallback(Some(&bounds)), view);
+        assert_eq!(view.preview_fallback(None), view);
+        bounds.width = 350;
+        bounds.height = 222;
+        let projected = WorldRect::of_preview_bounds(&bounds).unwrap();
+        assert_ne!(projected, view);
+        assert_eq!(view.preview_fallback(Some(&bounds)), projected);
     }
 
     #[test]

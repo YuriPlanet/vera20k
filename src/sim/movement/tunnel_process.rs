@@ -416,7 +416,7 @@ pub(crate) fn tunnel_move_to(
                 .unit_death_counter(id)
                 .unwrap_or_default(),
         )
-        || actor.parasite().is_paralyzed(frame)
+        || substrate.entities.parasite(id).is_paralyzed(frame)
         || status.is_warped_out()
         || actor.is_warping_in()
     {
@@ -1562,7 +1562,7 @@ pub(crate) fn unit_tunnel_arm(
     let Some(actor) = entities.get(id) else {
         return;
     };
-    if actor.category() != crate::map::entities::EntityCategory::Unit
+    if !actor.category().is_unit()
         || !tunnel_runtime(&*entities, id).is_some_and(|runtime| !runtime.is_moving())
         || tunnel_height(&*entities, resolved_terrain, id) != 0
     {

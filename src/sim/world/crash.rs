@@ -35,7 +35,6 @@ use crate::map::entities::EntityCategory;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::movement::air_movement::current_fly_height;
-use crate::sim::rocking::RockingState;
 use crate::sim::world::CallFollowUp;
 use crate::sim::world::FrameEffects;
 use crate::util::fixed_math::SimFixed;
@@ -76,8 +75,6 @@ use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::lifecycle::unmark_entity_remove;
 use crate::sim::world::sim_map_services::{map_cell_in_bounds, map_size_diamond};
 use crate::sim::world::sim_object_admission::construct_projectile;
-
-pub use vera20k_sim_world::sim::world::crash_state::CrashLatch;
 
 /// `0x007E9280`, the spread of the sideways spin rate.
 const SIDEWAYS_SPREAD: NativeF64Bits = NativeF64Bits::from_bits(0x3fc3_3333_3333_3333);
@@ -258,7 +255,7 @@ impl Simulation {
             .substrate
             .entities
             .get(id)
-            .is_some_and(|entity| entity.category() != EntityCategory::Infantry)
+            .is_some_and(|entity| !entity.category().is_infantry())
             && crash_spin
             && spin_multiplier.is_some()
             && !object_placement_scope_active(self.object_placement_scope.depth())
@@ -272,11 +269,9 @@ impl Simulation {
                 vel_sideways = -vel_sideways;
             }
             let vel_forwards = spin_rate(forwards, SPIN_TENTH, None, spin_multiplier);
-            if let Some(entity) = self.substrate.entities.get_mut(id) {
-                entity.with_rocking_slot(|rocking| {
-                    RockingState::spin_for_crash(rocking, vel_sideways, vel_forwards);
-                });
-            }
+            self.substrate
+                .entities
+                .spin_for_crash(id, vel_sideways, vel_forwards);
         }
         announce_detach_all(
             &self.substrate.entities,
@@ -421,7 +416,6 @@ pub(super) fn fly_crash_fall(
             &map.resolved_terrain,
             id,
             rules,
-            None,
         );
     }
     let Some((entity, status)) = substrate.entities.get_with_status(id) else {
@@ -449,12 +443,17 @@ impl Simulation {
         }
         self.substrate.aircraft_tracker_remove(id);
         self.set_object_height(id, 0, rules, frame_effects);
+        // Kratos `TechnoClass_Fire_DeathWeapon_OverrideWeapon`
+        // (`0x70D6B4`): the same hook sits inside `Fire_Death_Weapon`
+        // (`0x70D690`), so the fly-crash path replaces its death weapon too.
+        let weapon_override = self.kratos_override_weapon(id, -1, true, rules);
         fire_death_weapon(
             &mut self.substrate,
             &mut self.interner,
             &self.map,
             id,
             rules,
+            weapon_override,
             overlay_registry.is_some(),
         );
         self.apply_call_follow_ups(rules, frame_effects);
@@ -513,7 +512,7 @@ impl Simulation {
                 (object.crashable, object.balloon_hover)
             });
         self.substrate.aircraft_tracker_remove(id);
-        if category == EntityCategory::Aircraft {
+        if category.is_aircraft() {
             if lifted {
                 self.falling_damage(
                     id,
@@ -526,12 +525,14 @@ impl Simulation {
         } else if crashable {
             self.set_object_height(id, 0, rules, frame_effects);
             if balloon_hover || rules.npatch_fixes() {
+                let weapon_override = self.kratos_override_weapon(id, -1, true, rules);
                 fire_death_weapon(
                     &mut self.substrate,
                     &mut self.interner,
                     &self.map,
                     id,
                     rules,
+                    weapon_override,
                     overlay_registry.is_some(),
                 );
                 self.apply_call_follow_ups(rules, frame_effects);
@@ -692,7 +693,7 @@ impl Simulation {
                     payload: bullet.payload(),
                     reason: crate::sim::projectile::ProjectileDetonationReason::DeathWeapon,
                 };
-                self.commit_logic_projectile_detonations(rules, registry, &[detonation], effects);
+                self.commit_projectile_detonations(rules, registry, &[detonation], effects);
                 // Release7462E2/74637A destroys this Bullet before the next
                 // constructor, including its common pointer-expiry broadcast.
                 destroy_unfired_projectile(&mut self.substrate, &self.projectiles, bullet_id);
@@ -700,6 +701,8 @@ impl Simulation {
             }
         }
         if self.substrate.entities.contains(id) {
+            // Aircraft come through here too; no retail aircraft owns slaves.
+            self.free_slaves_before_fall_removal(id, id, rules, effects);
             self.uninit_with_context(id, UninitContext::new(rules).with_effects(effects));
         }
     }
@@ -716,6 +719,7 @@ fn fire_death_weapon(
     map: &WorldMap,
     id: u64,
     rules: &RuleSet,
+    weapon_override: Option<&crate::rules::weapon_type::WeaponType>,
     registry: bool,
 ) {
     if let Some(detonation) = crate::sim::combat::death_weapon_detonation(
@@ -724,7 +728,7 @@ fn fire_death_weapon(
         &map.resolved_terrain,
         id,
         rules,
-        None,
+        weapon_override,
     ) {
         substrate
             .call_follow_ups
@@ -889,7 +893,7 @@ pub(crate) fn aircraft_crash_smoke(
     let status = core.status();
     let health = core.health();
     // `0x00414DAA`: an aircraft its own FootClass::AI removed never gets here.
-    if entity.category() != EntityCategory::Aircraft || !status.is_object_alive() {
+    if !entity.category().is_aircraft() || !status.is_object_alive() {
         return;
     }
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {

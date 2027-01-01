@@ -11,6 +11,7 @@ use crate::sim::house_state::{HouseDifficulty, HouseState};
 use crate::sim::pathfinding::{PathGrid, passability::LandType, zone_map::ZoneGrid};
 use crate::sim::vera_commander::army::tests::{engineer_at, huts_view};
 use crate::sim::vera_commander::{CommanderState, Dice, think, think_with};
+use crate::sim::vision_fixtures::FogStateFixtures;
 
 const SIZE: u16 = 64;
 /// The river (or the wall) runs north to south over these columns.

@@ -146,7 +146,7 @@ impl HudFacts {
         let sim = at.sim;
         let rules = at.rules;
         let id = entity.stable_id();
-        let structure = (entity.category() == EntityCategory::Structure).then(|| StructureHud {
+        let structure = (entity.category().is_structure()).then(|| StructureHud {
             center: crate::sim::movement::ground_pose::object_center_xy(entity),
             sensor_range: object.map_or(0, |object| {
                 object.building_sensor_range(
@@ -186,7 +186,7 @@ impl HudFacts {
             radial_radius: object
                 .filter(|object| {
                     rules.ares()
-                        && entity.category() != EntityCategory::Structure
+                        && !entity.category().is_structure()
                         && object.has_radial_indicator()
                         && !status.is_offline()
                 })
@@ -245,7 +245,7 @@ impl HudFacts {
             // A tick's worth of countdowns, read here rather than at draw time:
             // the label is per-frame text like DrawExtraInfo's, and the
             // simulation may move on before the frame reaches the screen.
-            super_charges: if entity.category() == EntityCategory::Structure {
+            super_charges: if entity.category().is_structure() {
                 crate::sim::superweapon::building_super_charges(sim, rules, id)
             } else {
                 Vec::new()
@@ -400,7 +400,7 @@ impl StatusInfo {
             .filter(|&remaining| remaining > 0)
             .map(|remaining| remaining / FRAMES_PER_SECOND);
         // Building repair: the repair's own owner answers what is left.
-        let repair = (entity.category() == EntityCategory::Structure)
+        let repair = (entity.category().is_structure())
             .then(|| crate::sim::production::repair_remaining(entity, health, object, rules, frame))
             .flatten()
             .map(|(frames, cost)| (frames / FRAMES_PER_SECOND, cost));
@@ -453,7 +453,10 @@ use crate::app::presentation::health_templates::{self, HealthBand, HealthClass, 
 /// a load native shows the bar of the object hovered at save time until the
 /// next hover update; VERA keeps hover out of the save and starts with none.
 pub fn health_hover_target(hover: Option<HoverObject>) -> Option<u64> {
-    let hover = hover?.techno()?;
+    // Nor does a radar contact show a bar of the enemy it stands for.
+    let HoverObject::Techno(hover) = hover? else {
+        return None;
+    };
     match hover.kind {
         HoverTargetKind::FriendlyStructure
         | HoverTargetKind::EnemyStructure
@@ -600,7 +603,7 @@ fn health_strip_visibility(
     // -20) whose cell the player senses as selected here, when Ares plays.
     let selected = if ares {
         selected
-            || (entity.category() != crate::map::entities::EntityCategory::Aircraft
+            || (!entity.category().is_aircraft()
                 && entity.place.flight_height <= -20
                 && (sim.session().is_observer_view()
                     || player.is_some_and(|player| {
@@ -613,11 +616,17 @@ fn health_strip_visibility(
     } else {
         selected
     };
+    // 0x006F5E37's permanent hook sits after the selected branch: a selected
+    // object never reaches the shroud/disguise/permanent tests.
+    if selected {
+        return (true, true);
+    }
     // `player` is the frame's local player, whom `seen` answers for.
-    let hovered = (widened || hovered_id == Some(entity.stable_id()))
-        && (selected || !(player.is_some() && entity.seen.disguise_hides_house));
-    // Phobos' permanent hook still refuses a shrouded coordinate
-    // (`Hooks.Pips.cpp:28..31`, `!MapClass::IsLocationShrouded`). It tests the
+    let hovering = widened || hovered_id == Some(entity.stable_id());
+    let hovered = hovering && !(player.is_some() && entity.seen.disguise_hides_house);
+    // Phobos' permanent hook (`Hooks.Pips.cpp:28..31`,
+    // `!MapClass::IsLocationShrouded`) is tested instead of VERA's disguise
+    // gate, so a permanenced disguised object keeps its bar. It tests the
     // shroud, not current sight, so reveal-only cells keep the bar under fog.
     let permanent = permanent
         && player.is_none_or(|player| {
@@ -629,7 +638,7 @@ fn health_strip_visibility(
                 sim.resolved_terrain(),
             )
         });
-    status_visibility(selected, hovered || permanent)
+    status_visibility(false, hovered || permanent)
 }
 
 /// A building's health-bar geometry. BuildingType464AF0 owns Foundation*256
@@ -736,6 +745,12 @@ fn admitted_techno_observer(
     entity: &ObjectRecord,
     local_owner_id: Option<crate::sim::intern::InternedId>,
 ) -> Option<crate::render::draw_state::ObserverDrawContext> {
+    if local_owner_id.is_some()
+        && sim.session().uses_match_fog()
+        && entity.seen.translucent_fog_concealed
+    {
+        return None;
+    }
     sim.display_layers().layer_of(entity.stable_id())?;
     // `observer_draw_context` for the frame's local player.
     let observer = entity.seen.observer;
@@ -807,7 +822,7 @@ pub(crate) fn module_status_anchor(
         return None;
     }
     if object
-        .is_some_and(|object| EntityCategory::from(object.category) == EntityCategory::Structure)
+        .is_some_and(|object| EntityCategory::from(object.category).is_structure())
     {
         return Some(BuildingBarGeometry::new(rules?, object?).first_pip(sx, sy));
     }
@@ -861,7 +876,7 @@ fn entity_status_pips_drawable(
     ) {
         return false;
     }
-    let building_type = (entity.category() == EntityCategory::Structure)
+    let building_type = (entity.category().is_structure())
         .then(|| rules.and_then(|rules| sim.interner().object_type(entity.type_ref(), rules)))
         .flatten();
     if let Some(object) = building_type
@@ -934,7 +949,7 @@ pub fn control_group_status_labels(
             // RESIDUAL: VERA-only cell test; DrawPipScale draws the digit
             // from +0x214 at 0x0070A6FD without one. It always passes for
             // the player's own buildings.
-            || (entity.category() == EntityCategory::Structure
+            || (entity.category().is_structure()
                 && !status_entity_visible_plain(
                     current_house_id,
                     sim.fog(),
@@ -1129,7 +1144,7 @@ pub fn build_control_group_status_render_instances(
         let coord = entity.hud.center();
         let (mut screen_x, mut screen_y) =
             crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);
-        let building = entity.category() == EntityCategory::Structure;
+        let building = entity.category().is_structure();
         if building {
             //6F659E's third Dimension2 projection deliberately uses Z=0.
             // Production reads the canonical type query; reader-less fixtures
@@ -1154,7 +1169,7 @@ pub fn build_control_group_status_render_instances(
         // `DrawHealthBar` pre-adjusts non-buildings by (-10,+10); the shared
         // tail subtracts X=4 and only gives Infantry its additional -3 Y.
         let (caller_offset_x, caller_offset_y) = if building { (0.0, 0.0) } else { (-10.0, 10.0) };
-        let tail_offset_y = if entity.category() == EntityCategory::Infantry {
+        let tail_offset_y = if entity.category().is_infantry() {
             -0x27 as f32
         } else {
             -0x24 as f32
@@ -1241,12 +1256,15 @@ pub(crate) fn build_control_group_status_instances(
             settings,
         );
     let zoom = match_state.input.zoom_level();
-    let tactical_clip = [
-        (tactical_x as f32 / zoom).round() as i32,
-        (tactical_y as f32 / zoom).round() as i32,
-        (tactical_width as f32 / zoom).round() as i32,
-        (tactical_height as f32 / zoom).round() as i32,
-    ];
+    let tactical_clip = world_overlay_clip(
+        zoom,
+        [
+            tactical_x as i32,
+            tactical_y as i32,
+            tactical_width as i32,
+            tactical_height as i32,
+        ],
+    );
     build_control_group_status_render_instances(
         sim,
         frame,
@@ -1263,6 +1281,19 @@ pub(crate) fn build_control_group_status_instances(
         tactical_clip,
         Some(rules),
     )
+}
+
+/// All map attachments use native world pixels. Only their clip starts
+/// in frame pixels. Round it outwards to retain partly visible glyphs.
+pub(super) fn world_overlay_clip(zoom: f32, [x, y, w, h]: [i32; 4]) -> [i32; 4] {
+    if !zoom.is_finite() || zoom <= 0.0 || zoom == 1.0 {
+        return [x, y, w, h];
+    }
+    let left = (x as f32 / zoom).floor() as i32;
+    let top = (y as f32 / zoom).floor() as i32;
+    let right = ((x + w) as f32 / zoom).ceil() as i32;
+    let bottom = ((y + h) as f32 / zoom).ceil() as i32;
+    [left, top, right - left, bottom - top]
 }
 
 /// Building43E7B0 -> Techno70AA60 Power/Drain and PRIMARY, called from
@@ -1288,6 +1319,7 @@ pub(crate) fn build_building_status_render_instances(
     superweapon_building_timers: bool,
     convenience_help: bool,
 ) -> BuildingStatusTextInstances {
+    let tactical_clip = world_overlay_clip(zoom, tactical_clip);
     let mut labels = BuildingStatusTextInstances::default();
     // Each family's built-in template (`health_templates`) may hide or move it.
     let super_shift = health_templates::family(Mark::SuperLabel);
@@ -1363,8 +1395,8 @@ pub(crate) fn build_building_status_render_instances(
             crate::sim::movement::ground_pose::building_render_order_parts(location, false, false);
         let (x, y) = crate::util::lepton::absolute_leptons_to_screen(render.x, render.y, render.z);
         let anchor = [
-            ((x - camera[0]) * zoom).round() as i32,
-            ((y - camera[1]) * zoom).round() as i32,
+            (x - camera[0]).round() as i32,
+            (y - camera[1]).round() as i32,
         ];
         //6D94DD..9516's coarse caller bounds precede the actual text clip.
         if anchor[0] < tactical_clip[0] - 360
@@ -1378,7 +1410,7 @@ pub(crate) fn build_building_status_render_instances(
         // The lines sit under DrawExtraInfo's place, so a selected building
         // shows both, and a building providing several Supers stacks one line
         // per Super, in its type's own order.
-        let line_height = (font.cell_height() as f32 * zoom).round() as i32;
+        let line_height = font.cell_height().round() as i32;
         if let Some(shift) = super_shift {
             for (row, line) in lines.iter().enumerate() {
                 let name = super_line_name(sim, rules, csf, line.super_id);
@@ -1815,14 +1847,16 @@ fn repair_wrench_frame(frame: i32, options: &crate::sim::game_options::GameOptio
     frame % cycle * 6 / (cycle - 1)
 }
 
-/// Frame-local screen viewport for Techno status emission.
+/// Visible rectangle in world pixels. The camera scales the whole status strip.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct StatusViewport {
     pub camera: [f32; 2],
     pub size: [f32; 2],
-    pub zoom: f32,
     /// Existing sandbox view policy; ordinary retail views ask the Cell owner.
     pub ignore_visibility: bool,
+    /// The House colour while a player sharing the House has this object
+    /// selected (`teammate_cursor_marks::TeammateSelection`).
+    pub teammate_tint: Option<[f32; 3]>,
 }
 
 impl StatusViewport {
@@ -1862,6 +1896,9 @@ pub(crate) struct TechnoExtras {
     pub background: Option<SpriteInstance>,
     /// Phobos mobile shield PIPBRD/E00, before the shield and health fills.
     pub shield_background: Option<SpriteInstance>,
+    /// VERA: a teammate's health bar, a solid House colour quad inside
+    /// `background` in place of the health pips.
+    pub teammate_bar: Option<SpriteInstance>,
     /// Plain600 PIPS commands: shield, health, then any garrison occupants.
     pub fills: Vec<SpriteInstance>,
     /// Plain600 PIPS2 scale commands, after this parent's health.
@@ -1888,8 +1925,53 @@ pub(crate) struct TechnoExtras {
 }
 
 impl TechnoExtras {
+    /// Whether lowering this strip would emit no status run. A bomb's
+    /// image and a rank's material have no effect without the mark.
+    pub(super) fn is_empty(&self) -> bool {
+        let Self {
+            bomb_clock,
+            bomb_image: _,
+            wrench,
+            power_off,
+            rank,
+            rank_insignia: _,
+            background,
+            shield_background,
+            teammate_bar,
+            fills,
+            scale,
+            self_heal,
+            digital_text,
+            digital_shapes,
+            info_text,
+            group,
+            health_text,
+            health_text_shapes,
+            talk_bubble,
+        } = self;
+        bomb_clock.is_none()
+            && wrench.is_none()
+            && power_off.is_none()
+            && rank.is_none()
+            && background.is_none()
+            && shield_background.is_none()
+            && teammate_bar.is_none()
+            && fills.is_empty()
+            && scale.is_empty()
+            && self_heal.is_none()
+            && digital_text.is_empty()
+            && digital_shapes.is_empty()
+            && info_text.is_empty()
+            && group.rectangles.is_empty()
+            && group.text.is_empty()
+            && health_text.rectangles.is_empty()
+            && health_text.text.is_empty()
+            && health_text_shapes.is_none()
+            && talk_bubble.is_none()
+    }
+
     /// Move the status strip as a unit, preserving its chosen native mark
-    /// offsets and its fixed-pixel sizing under wheel zoom.
+    /// offsets and the spacing of every pip and label.
     pub(super) fn shift_owner(&mut self, offset: [f32; 2]) {
         if offset == [0.0; 2] {
             return;
@@ -1902,6 +1984,7 @@ impl TechnoExtras {
             .chain(&mut self.rank)
             .chain(&mut self.background)
             .chain(&mut self.shield_background)
+            .chain(&mut self.teammate_bar)
             .chain(&mut self.fills)
             .chain(&mut self.scale)
             .chain(&mut self.self_heal)
@@ -1935,6 +2018,7 @@ impl TechnoExtras {
         if hidden & hide::HEALTH_BARS != 0 {
             self.background = None;
             self.shield_background = None;
+            self.teammate_bar = None;
             self.fills.clear();
             self.health_text = StatusTextOverlayInstances::default();
             self.health_text_shapes = None;
@@ -1955,83 +2039,18 @@ impl TechnoExtras {
         }
     }
 
-    /// Wheel zoom changes health geometry after SHP instance creation. Cull
-    /// only the final world rectangles, so fixed-pixel pips can reach in from
-    /// an anchor outside the viewport. Native zoom uses the same 48px margin.
+    /// Cull the final world rectangles, including pips reaching in from
+    /// an anchor outside the viewport.
     fn cull_health_to_viewport(&mut self, viewport: StatusViewport) {
         self.background = self.background.take().filter(|pip| viewport.contains(pip));
         self.shield_background = self
             .shield_background
             .take()
             .filter(|pip| viewport.contains(pip));
+        self.teammate_bar = self.teammate_bar.take().filter(|bar| viewport.contains(bar));
         self.fills.retain(|pip| viewport.contains(pip));
         self.scale.retain(|pip| viewport.contains(pip));
         self.self_heal = self.self_heal.take().filter(|pip| viewport.contains(pip));
-    }
-}
-
-fn keep_health_pips_screen_size<'a>(
-    instances: impl IntoIterator<Item = &'a mut crate::render::batch::SpriteInstance>,
-    anchor: (f32, f32),
-    zoom: f32,
-) {
-    let zoom = if zoom.is_finite() && zoom > 0.0 {
-        zoom
-    } else {
-        1.0
-    };
-    for instance in instances {
-        instance.position[0] = anchor.0 + (instance.position[0] - anchor.0) / zoom;
-        instance.position[1] = anchor.1 + (instance.position[1] - anchor.1) / zoom;
-        instance.size[0] /= zoom;
-        instance.size[1] /= zoom;
-    }
-}
-
-/// Keeps the strip's pictures at their pixel size under `zoom`: each moves
-/// toward `anchor` by it, so `anchor` alone stays where the world puts it. A
-/// building's is its first pip on the roof, a unit's the middle of its pip
-/// row ([`unit_strip_middle`]).
-fn keep_health_strip_screen_size(strip: &mut TechnoExtras, anchor: (f32, f32), zoom: f32) {
-    keep_health_pips_screen_size(
-        strip
-            .background
-            .iter_mut()
-            .chain(strip.shield_background.iter_mut())
-            .chain(strip.fills.iter_mut()),
-        anchor,
-        zoom,
-    );
-}
-
-/// The part of the wheel zoom a unit's health strip keeps its pixels
-/// against. It grows with the battlefield by whole steps only (twice its
-/// pixels from 200%, HD art's start zoom), so its one-pixel border and pips
-/// stay sharp and even (issue 3097); zoomed out it keeps its pixels.
-fn unit_strip_pixel_zoom(zoom: f32) -> f32 {
-    // Within 1/64 below a step counts as that step: four wheel notches from
-    // 100% reach 200% only to f32 precision.
-    zoom / (zoom + 1.0 / 64.0).floor().max(1.0)
-}
-
-/// The point of a unit's health strip that wheel zoom keeps where the world
-/// puts it: the middle of its full row of `pips` pips, from its first pip's
-/// picture (`fills[first_pip]`) whatever its health, else its bracket's
-/// middle. Kept around the unit's own point instead, a strip keeping its
-/// pixels would sink into the unit's zoomed body.
-fn unit_strip_middle(strip: &TechnoExtras, first_pip: usize, pips: u32) -> Option<(f32, f32)> {
-    let middle = |picture: &SpriteInstance| {
-        (
-            picture.position[0] + picture.size[0] / 2.0,
-            picture.position[1] + picture.size[1] / 2.0,
-        )
-    };
-    match strip.fills.get(first_pip) {
-        Some(pip) => {
-            let (x, y) = middle(pip);
-            Some((x + health_templates::unit_row_half_width(pips), y))
-        }
-        None => strip.background.as_ref().map(middle),
     }
 }
 
@@ -2084,7 +2103,7 @@ fn shield_bar_instances(
         return;
     }
     let globals = rules.shield_globals();
-    let building = entity.category() == EntityCategory::Structure;
+    let building = entity.category().is_structure();
     let strength = ty.strength();
     let total = if shield.active && strength != 0 {
         ((f64::from(shield.hp) / f64::from(strength) * f64::from(length)).round() as i32)
@@ -2126,7 +2145,7 @@ fn shield_bar_instances(
         .pips_background()
         .or_else(|| globals.pips_background())
         .and_then(|name| overlay.shield_background(name));
-    let infantry = entity.category() == EntityCategory::Infantry;
+    let infantry = entity.category().is_infantry();
     let custom = custom_background.is_some();
     let board = custom_background.or_else(|| overlay.pipbrd());
     if entity.selected
@@ -2408,8 +2427,8 @@ fn ammo_pip_frame_for(ra2: bool) -> u8 {
 /// - 1004E1AB..1004E1D5: a nonnegative `InsigniaFrame` replaces that frame.
 ///
 /// The caller keeps the stock offsets, PALETTE.PAL, E00 and Z -2 it draws
-/// with (1004E1D7..1004E228). Its TechnoTypeExt and RulesExt keys are read
-/// only the Ares way, so the caller asks [`RuleSet::ares_form`].
+/// with (1004E1D7..1004E228). Its TechnoTypeExt insignia keys are read in
+/// both rules modes; the leaf follows [`RuleSet::ares`].
 fn ares_insignia_draw<'a>(
     sim: &crate::sim::world::Simulation,
     entity: &ObjectRecord,
@@ -2471,7 +2490,7 @@ fn repair_wrench_admitted(
     local_owner: Option<&str>,
 ) -> bool {
     let ares_form = rules.is_some_and(RuleSet::ares_form);
-    let repairing = entity.category() == EntityCategory::Structure && entity.repairing;
+    let repairing = entity.category().is_structure() && entity.repairing;
     if ares_form {
         let observer = sim.session().is_observer_view()
             || local_owner
@@ -2501,7 +2520,7 @@ fn repair_wrench_admitted(
 /// Ares power-off marker over a building whose last power toggle switched it
 /// off, shown for the local player's buildings or in any observer view.
 fn power_off_marker_admitted(sim: &crate::sim::world::Simulation, entity: &ObjectRecord) -> bool {
-    entity.category() == EntityCategory::Structure
+    entity.category().is_structure()
         && entity.hud.toggled_off()
         && (sim.house_is_human_player(entity.owner()) || sim.session().is_observer_view())
 }
@@ -2601,7 +2620,7 @@ pub(crate) fn techno_extras_for_parent(
         // Virtual+AC: Building459EF0 uses Location-128XY; the ordinary
         // mobile5F65A0 uses its existing GetCoords owner. Tactical6D2140
         // projects integer XYZ, independently of the status caller's point.
-        let render = if entity.category() == EntityCategory::Structure {
+        let render = if entity.category().is_structure() {
             crate::sim::movement::ground_pose::building_render_order_parts(
                 entity.hud.location,
                 false,
@@ -2739,8 +2758,9 @@ pub(crate) fn techno_extras_for_parent(
     let observer_id = local_owner_id;
     let disguised = observer_id.is_some() && entity.seen.disguised_to_observer;
     let character = entity.seen.visual_character;
-    // Ares replaces this leaf (hook 0x70A990) when the Rules were read the
-    // Ares way; Phobos's DrawInsignia replaces both while its switch is on.
+    // Ares replaces this leaf (hook 0x70A990) while Ares plays; its insignia
+    // keys are read in both modes, so the leaf follows the runtime switch.
+    // Phobos's DrawInsignia replaces both while its switch is on.
     let phobos = rules.is_some_and(|rules| rules.phobos());
     if phobos {
         if character != 5
@@ -2761,7 +2781,7 @@ pub(crate) fn techno_extras_for_parent(
             strip.rank_insignia = strip.rank.is_some().then_some(insignia).flatten();
         }
     } else {
-        if !ares_form && !disguised && character != 5 {
+        if !ares && !disguised && character != 5 {
             use crate::sim::combat::veterancy::{raw_is_elite, raw_is_negative, raw_is_veteran};
             //70A999's +88 getter is discarded (Unit741490, Building459EE0);
             // there is no Trainable gate.70A9B2/C2/D2 tests the raw accumulator,
@@ -2781,7 +2801,7 @@ pub(crate) fn techno_extras_for_parent(
                 strip.rank = rank(shape, frame, (sx, sy));
             }
         }
-        if ares_form
+        if ares
             && !disguised
             && character != 5
             && let (Some(rules), Some(object)) = (rules, object)
@@ -2811,6 +2831,13 @@ pub(crate) fn techno_extras_for_parent(
         permanent,
         ares,
     );
+    let teammate_tint = viewport
+        .teammate_tint
+        .filter(|_| !entity.selected && !entity.category().is_structure());
+    let (draw_background, draw_health) = (
+        draw_background || teammate_tint.is_some(),
+        draw_health || teammate_tint.is_some(),
+    );
     if !draw_health {
         return strip;
     }
@@ -2835,7 +2862,7 @@ pub(crate) fn techno_extras_for_parent(
         ))
         .clamp(1, count)
     };
-    if entity.category() == EntityCategory::Structure {
+    if entity.category().is_structure() {
         let (Some(rules), Some(object), Some(shape)) = (rules, object, overlay.pips()) else {
             return strip;
         };
@@ -2853,17 +2880,8 @@ pub(crate) fn techno_extras_for_parent(
         if num_pips <= 0 {
             return strip;
         }
-        // Wheel zoom is a presentation extension, not native6F64A0 behavior.
-        // Below 1:1, shorten the row instead of downsampling the PIPS artwork:
-        // its one-pixel outline would otherwise disappear or join its neighbors.
-        // The first pip still follows the roof's world anchor. Each displayed
-        // pip represents an equal share of HP, through the existing ratio owner.
-        let pip_zoom = viewport.zoom.clamp(f32::MIN_POSITIVE, 1.0);
-        let num_pips = if pip_zoom < 1.0 {
-            (((num_pips - 1) as f32 * pip_zoom).floor() as i32) + 1
-        } else {
-            num_pips
-        };
+        // Keep every pip, including empty ones. The whole roof row and
+        // shield follow the same projection as the building.
         // Phobos `TechnoClass_DrawHealthBar_Buildings 0x6F65D1` ->
         // `DrawShieldBar_Building(length, bound)`, before the native health
         // fill. The building bracket is the Top anchor minus (6,3).
@@ -2906,11 +2924,6 @@ pub(crate) fn techno_extras_for_parent(
                 },
             );
         }
-        if pip_zoom < 1.0 {
-            keep_health_strip_screen_size(&mut strip, start, pip_zoom);
-        }
-        // Zooming in retains world dimensions; zooming out uses fewer native
-        // pixel pips. Cargo/garrison rows retain their existing world geometry.
         //6F659E projects the foundation edge at Z=0;6F682C passes it to
         //the shared709A90 owner. Building rows use PIPS, (+6,-1), step(4,2).
         //Garrison and passenger arms restart at that origin independently.
@@ -2939,7 +2952,7 @@ pub(crate) fn techno_extras_for_parent(
         return strip;
     }
     let delta = object.map_or(0.0, |object| object.pixel_selection_bracket_delta as f32);
-    let infantry = entity.category() == EntityCategory::Infantry;
+    let infantry = entity.category().is_infantry();
     // DrawHealthBar's unit arm draws PIPBRD.SHP ([0x00AC1478]) frame 1 for
     // infantry (0x006F68AB) and frame 0 otherwise (0x006F693F), with no limpet
     // term (`health_templates`). Firestorm's limpet +8 (0x0062C3D3..0x0062C409)
@@ -2958,8 +2971,6 @@ pub(crate) fn techno_extras_for_parent(
         });
     }
     let (Some(rules), Some(object), Some(shape)) = (rules, object, overlay.pips()) else {
-        let middle = unit_strip_middle(&strip, strip.fills.len(), num_pips).unwrap_or((sx, sy));
-        keep_health_strip_screen_size(&mut strip, middle, unit_strip_pixel_zoom(viewport.zoom));
         strip.cull_health_to_viewport(viewport);
         return strip;
     };
@@ -2982,6 +2993,19 @@ pub(crate) fn techno_extras_for_parent(
         );
     }
     let filled = filled_count(object.strength, num_pips as i32) as u32;
+    if let Some(tint) = teammate_tint.filter(|_| !object.health_bar_hide_pips()) {
+        // Two pixels a pip, as the pips it stands in for.
+        let [left, top, _, _] = foot_select_bracket(sx, sy, infantry);
+        strip.teammate_bar = Some(SpriteInstance {
+            position: [left, top + delta + 1.0],
+            size: [filled as f32 * 2.0, 2.0],
+            uv_origin: [0.0, 0.0],
+            uv_size: [1.0, 1.0],
+            tint,
+            alpha: 1.0,
+            ..Default::default()
+        });
+    }
     //6F69B1..69F3 compares independently: <=red overrides <=yellow. These
     // are direct ratio comparisons, unlike Building's positive-HP red gate.
     use crate::util::native_x87::MaskedX87Ordering::Greater;
@@ -3002,8 +3026,7 @@ pub(crate) fn techno_extras_for_parent(
     };
     // Phobos `HealthBar.HidePips=` (`0x6F683C` at `0x6F6A58`) skips the
     // mobile health pips after the shield bar and DigitalDisplay have drawn.
-    let hide_pips = object.health_bar_hide_pips();
-    let first_pip = strip.fills.len();
+    let hide_pips = object.health_bar_hide_pips() || teammate_tint.is_some();
     if !hide_pips {
         strip.fills.reserve(filled as usize);
         // After any Phobos shield pips.
@@ -3087,11 +3110,6 @@ pub(crate) fn techno_extras_for_parent(
             }
         }
     }
-    // Only health is deferred to the final frame. PIPS2 scale and both
-    // self-heal materials (including destination-halving601) rasterize on
-    // the native world lattice and scale once with the completed scene.
-    let middle = unit_strip_middle(&strip, first_pip, num_pips).unwrap_or((sx, sy));
-    keep_health_strip_screen_size(&mut strip, middle, unit_strip_pixel_zoom(viewport.zoom));
     strip.cull_health_to_viewport(viewport);
     strip
 }
@@ -3195,7 +3213,7 @@ fn ares_passenger_pip_frames(
     };
     let mut unit_frame = 5;
     let mut by_size = object.ares_passengers_by_size();
-    if entity.category() == EntityCategory::Structure {
+    if entity.category().is_structure() {
         if object.absorbs_passengers() {
             unit_frame = 4;
             by_size = false;
@@ -3260,7 +3278,7 @@ pub(crate) fn scale_pip_draws<'a>(
         && !entity.sinking
         && !entity.inside_transport
         && entity_status_pips_drawable(sim, entity, hovered_id, local_owner_id, Some(rules));
-    let step = generic_pip_step(rules, entity.category() == EntityCategory::Structure);
+    let step = generic_pip_step(rules, entity.category().is_structure());
     show.then_some(&entity.hud)
         .into_iter()
         .flat_map(move |hud| {
@@ -3294,7 +3312,7 @@ fn scale_pip_rows(
     let Some(object) = object else {
         return rows;
     };
-    let building = entity.category() == EntityCategory::Structure;
+    let building = entity.category().is_structure();
     // Phobos `Pips.Generic.*Size` and `Pips.Ammo.*Size` replace the stock
     // per-slot step; the switch Off path keeps the native (4,0)/(4,2).
     let stock_step = if building { [4, 2] } else { [4, 0] };
@@ -4038,6 +4056,53 @@ mod mind_control_pip_tests;
 #[cfg(all(test, tests_app_presentation))]
 mod tests {
     #[test]
+    fn empty_status_strips_skip_motion_but_keep_single_marks_and_text() {
+        let mut strip = TechnoExtras::default();
+        strip.bomb_image = Some(0);
+        strip.rank_insignia = Some("rank".into());
+        assert!(strip.is_empty());
+        for index in 0..17 {
+            let mut strip = TechnoExtras::default();
+            let sprite = SpriteInstance::default();
+            match index {
+                0 => strip.bomb_clock = Some(sprite),
+                1 => strip.wrench = Some(sprite),
+                2 => strip.power_off = Some(sprite),
+                3 => strip.rank = Some(sprite),
+                4 => strip.background = Some(sprite),
+                5 => strip.shield_background = Some(sprite),
+                6 => strip.fills.push(sprite),
+                7 => strip.scale.push(sprite),
+                8 => strip.self_heal = Some(sprite),
+                9 => strip.digital_text.push((0, Default::default())),
+                10 => strip.digital_shapes.push((0, sprite)),
+                11 => strip.info_text.push(Default::default()),
+                12 => strip.group.rectangles.push(sprite),
+                13 => strip.group.text.push(sprite),
+                14 => strip.health_text.rectangles.push(sprite),
+                15 => strip.health_text.text.push(sprite),
+                _ => strip.health_text_shapes = Some(("health".into(), vec![sprite])),
+            }
+            assert!(!strip.is_empty(), "status family {index}");
+        }
+        strip.talk_bubble = Some(Default::default());
+        assert!(!strip.is_empty());
+    }
+
+    #[test]
+    fn battlefield_label_clip_includes_partial_pixels_at_any_zoom() {
+        let clip = [3, 5, 640, 480];
+        for zoom in [0.125, 0.5, 0.75, 0.99, 1.0, 1.25, 1.99, 2.0, 2.75, 4.0] {
+            let [x, y, w, h] = world_overlay_clip(zoom, clip);
+            for (lo, hi, start, end) in [(x, x + w, 3.0, 643.0), (y, y + h, 5.0, 485.0)] {
+                assert!(lo as f32 * zoom <= start && (lo + 1) as f32 * zoom > start);
+                assert!(hi as f32 * zoom >= end && (hi - 1) as f32 * zoom < end);
+            }
+        }
+        assert_eq!(world_overlay_clip(f32::NAN, clip), clip);
+    }
+
+    #[test]
     fn empty_passenger_slots_keep_the_gunner_gap_and_the_configured_spacing() {
         let row = super::EmptyPassengerSlots {
             count: 3,
@@ -4265,6 +4330,7 @@ mod tests {
 
     use super::*;
     use crate::app::presentation::frame::PresentationFrame;
+    use crate::sim::vision_fixtures::FogStateFixtures;
 
     /// The drawn snapshot of `sim`, whose local player is its current house.
     fn frame_of(sim: &crate::sim::world::Simulation) -> PresentationFrame {

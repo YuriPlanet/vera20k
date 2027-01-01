@@ -67,6 +67,15 @@ an impassable landing cell still takes the crash death.
 With the Phobos switch off, none of the keys is played and the stock landing
 hit is unchanged: current Health through the C4 warhead.
 
+## The outer lane of a high bridge
+
+One side lane of every high bridge belongs to the structure only: nothing can
+drive onto it. With Phobos on, the passability check refuses its deck
+(`CellClass_IsClearToMove_BridgeEdges`, hook `0x4834E5`). Units on the bridge
+no longer pick it when they scatter, and an object that falls onto it crashes,
+as on any other landing cell it cannot enter. That includes a flying unit
+converted to a ground type above it.
+
 ## Native sites
 
 Phobos `ObjectClass_Update_FallingDown_ToDead` at `0x5F4021`

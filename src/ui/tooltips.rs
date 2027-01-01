@@ -49,6 +49,29 @@ pub struct TipRegion {
     pub id: u32,
     pub rect: TipRect,
     pub text: String,
+    /// When true (sidebar cameos), anchor the popup beside the owning region's
+    /// corner rather than below the cursor.
+    pub corner_anchored: bool,
+}
+
+impl TipRegion {
+    pub fn new(id: u32, rect: TipRect, text: String) -> Self {
+        Self {
+            id,
+            rect,
+            text,
+            corner_anchored: false,
+        }
+    }
+
+    pub fn corner_anchored(id: u32, rect: TipRect, text: String) -> Self {
+        Self {
+            id,
+            rect,
+            text,
+            corner_anchored: true,
+        }
+    }
 }
 
 /// The currently visible tip.
@@ -60,6 +83,8 @@ pub struct ActiveTip {
     pub x: i32,
     pub y: i32,
     pub shown_at_ms: u64,
+    /// Owning region rect when `corner_anchored` is set on the region.
+    pub anchor_rect: Option<TipRect>,
 }
 
 #[derive(Debug, Default)]
@@ -73,6 +98,12 @@ pub struct TooltipService {
     delay_override_ms: Option<u64>,
     mouse_x: i32,
     mouse_y: i32,
+    /// Tactical viewport rect reported by the driver so drawing can wrap and
+    /// clamp tactical vs sidebar tips against their respective panes.
+    tactical_rect: Option<TipRect>,
+    /// High-water `[width, height]` retained across refreshes of the same
+    /// visible tooltip and cleared whenever the tooltip hides or changes.
+    sticky_size: [u32; 2],
 }
 
 impl TooltipService {
@@ -100,27 +131,50 @@ impl TooltipService {
     pub fn unregister(&mut self, id: u32) -> bool {
         if self.active.as_ref().is_some_and(|a| a.id == id) {
             self.active = None;
+            self.sticky_size = [0, 0];
         }
         let before = self.regions.len();
         self.regions.retain(|r| r.id != id);
         self.regions.len() != before
     }
 
-    /// Native normal draw 4F4562 -> 478E10 -> 724B80 -> 724AD0 resolves
-    /// dynamic text again. Keep the original duration; NULL/empty text clears
-    /// the current tip without killing the armed timer (724B60..724B7C).
+    /// Update the registered regions while keeping any visible tip's duration
+    /// and sticky size when its region remains non-empty.
     pub fn sync_regions(&mut self, regions: &[TipRegion]) {
         if let Some(active) = &mut self.active {
             if let Some(region) = regions.iter().find(|r| r.id == active.id)
                 && !region.text.is_empty()
             {
                 active.text = region.text.chars().take(TOOLTIP_TEXT_CAP_CHARS).collect();
+                active.anchor_rect = region.corner_anchored.then_some(region.rect);
             } else {
                 self.active = None;
+                self.sticky_size = [0, 0];
             }
         }
         self.regions.clear();
         self.regions.extend_from_slice(regions);
+    }
+
+    pub fn set_tactical_rect(&mut self, rect: Option<TipRect>) {
+        self.tactical_rect = rect;
+    }
+
+    pub fn tactical_rect(&self) -> Option<TipRect> {
+        self.tactical_rect
+    }
+
+    pub fn sticky_size(&self) -> [u32; 2] {
+        self.sticky_size
+    }
+
+    /// Record the measured `[width, height]` for the active tooltip and return
+    /// the sticky high-water `[width, height]` until the tooltip hides/resets.
+    pub fn record_sticky_size(&mut self, width: u32, height: u32) -> [u32; 2] {
+        let [prev_w, prev_h] = self.sticky_size;
+        let next = [prev_w.max(width), prev_h.max(height)];
+        self.sticky_size = next;
+        next
     }
 
     /// WM_MOUSEMOVE200: 724247 kills/rearms the ordinary delay, then calls
@@ -138,6 +192,7 @@ impl TooltipService {
             return;
         }
         self.active = None;
+        self.sticky_size = [0, 0];
         self.timer_deadline_ms = Some(now_ms + self.delay_ms());
     }
 
@@ -159,6 +214,7 @@ impl TooltipService {
         self.timer_deadline_ms = None;
         if self.active.is_some() {
             self.active = None;
+            self.sticky_size = [0, 0];
         }
     }
 
@@ -180,15 +236,16 @@ impl TooltipService {
         self.timer_deadline_ms = None;
         if self.active.is_some() {
             self.active = None;
+            self.sticky_size = [0, 0];
             return;
         }
         self.show_current_region(now_ms);
     }
 
-    /// Shared immediate/delayed hit-test and Show724AD0. An unsuccessful
-    /// immediate resolve does not KillTimer; the timer pump already did.
+    /// Shared immediate/delayed hit-test and show.
     fn show_current_region(&mut self, now_ms: u64) {
         self.active = None;
+        self.sticky_size = [0, 0];
         let hit = self
             .regions
             .iter()
@@ -203,6 +260,7 @@ impl TooltipService {
                 x: self.mouse_x,
                 y: self.mouse_y,
                 shown_at_ms: now_ms,
+                anchor_rect: r.corner_anchored.then_some(r.rect),
             });
             self.timer_deadline_ms = Some(now_ms + TOOLTIP_DURATION_MS);
         }
@@ -253,6 +311,7 @@ impl TooltipService {
         if !enabled {
             self.timer_deadline_ms = None;
             self.active = None;
+            self.sticky_size = [0, 0];
         }
     }
 }
@@ -262,11 +321,7 @@ mod tests {
     use super::*;
 
     fn region(id: u32, x: i32, y: i32, w: i32, h: i32, text: &str) -> TipRegion {
-        TipRegion {
-            id,
-            rect: TipRect::new(x, y, w, h),
-            text: text.to_string(),
-        }
+        TipRegion::new(id, TipRect::new(x, y, w, h), text.to_string())
     }
 
     fn service_with(regions: &[TipRegion]) -> TooltipService {

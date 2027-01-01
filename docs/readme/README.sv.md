@@ -49,6 +49,10 @@ Spelar du på en HarmonyOS-dator? Testa den inofficiella [HRA20K-porten](https:/
 
 ## Bidra
 
+VERA20K behöver alla sorters människor som vill hjälpa till, oavsett om du kodar, testar,
+översätter, skriver dokumentation, gör kartor eller hjälper till på andra sätt. Gå bara med i
+[VERA20K:s Discord](https://discord.gg/kmjRUn5m5F) så hjälps vi åt.
+
 **Uppskattade PR:er** — refaktorering, prestanda, vägval för enheter, UI/UX, slumpkartgenerator.
 
 Medverkande kan ta ansvar för delar av motorn, med stor frihet att göra ändringar som driver
@@ -123,10 +127,10 @@ VERA20K använder som standard samma spelregler som Yuri's Revenge. Under **Opti
 ändra inställningarna för ljud, grafik och kontroller eller slå på VERA-funktioner. Spelet
 sparar dina inställningar i `VERA.INI`, med VERA:s egna alternativ i avsnittet `[VERA]`.
 
-- **Moddar:** under **Options → Mods** installerar **Add Mod** en modd som du har laddat ner, och **New Mod** startar en egen. Varje modd får en egen mapp i `Mods`.
+- **Moddar:** under **Options → Mods** installerar **Add Mod** en modd som du har laddat ner, eller startar en egen med **Make Your Own**. Varje modd får en egen mapp i `Mods`.
 - **Kartor:** lägg `.map`-, `.mpr`- eller `.yrm`-filer i `Maps` för att spela dem i Skirmish. Kartor som du laddar ner online sparas där också.
 - **Musik:** lägg WAV- eller AUD-filer i `musics` och lägg till en `music.ini` där med `enable=yes` under `[Music]`. Då spelas dina låtar i matcher tillsammans med spelets musik; med `ExclusiveMode=yes` spelas bara dina.
-- **HD-grafik:** ett [HD-grafikpaket](../en/hd-art.md) installeras och väljs som en modd. Slå sedan på **HD art** under **Options**.
+- **HD-grafik:** ett [HD-grafikpaket](../en/hd-art.md) installeras och väljs som en modd. Grafiken syns direkt; du kan stänga av **HD art** under **Options**.
 - **Språk:** en fil `vera20k.<language>.ini` lägger till ett språk eller ändrar spelets texter. Se [översättningsguiden](../../src/i18n/README.md).
 
 Lobbyinställningar, moddar och kartor kan ändra reglerna för en match. Via sina INI-filer kan

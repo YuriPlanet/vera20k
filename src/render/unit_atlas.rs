@@ -27,7 +27,12 @@ use std::sync::Arc;
 
 #[path = "unit_shadow_cache.rs"]
 mod shadow_cache;
-pub use shadow_cache::{UnitShadowPart, composite_mask_part};
+pub use shadow_cache::{ShadowBody, UnitShadowPart, composite_mask_part};
+
+#[path = "unit_hd.rs"]
+mod hd;
+use hd::Coverage;
+pub(super) use hd::grow_hd_page;
 
 use crate::assets::asset_manager::AssetManager;
 use crate::assets::hva_file::HvaFile;
@@ -71,6 +76,11 @@ pub enum PoseTilt {
         roll: f32,
         aircraft_pitch: f32,
     },
+    /// An Extended flight keeps its interpolated yaw through voxel rasterization.
+    Flight {
+        facing: u16,
+        angles: [f32; 3],
+    },
     /// `JumpjetLocomotionClass`'s `TiltCrashJumpjet=` arm (`0x0054DCC0`), with
     /// the same roll and pitch.
     Jumpjet([f32; 2]),
@@ -102,10 +112,12 @@ pub struct UnitSpriteKey {
     pub layer: VxlLayer,
     /// HVA animation frame index. 0 for most units; >0 for multi-frame animations.
     pub frame: u32,
-    /// Terrain slope type (0–16). 0 = flat, 1-4 = edge ramps, 5-8 = corner
-    /// ramps, 9-12 = corner tilt at NW/NE/SE/SW (alias of 5-8 in gamemd.exe),
-    /// 13-16 = edge tilt at NW/NE/SE/SW. The consumer in app/presentation/instances/units.rs
-    /// clamps any value ≥ 17 to 0 before constructing this key. Different
+    /// Slope table row (`voxel_slope::ramp_row`): the terrain slope type
+    /// (0–16), or 21–24 for an edge ramp with Phobos on. 0 = flat,
+    /// 1-4 = edge ramps, 5-8 = corner ramps, 9-12 = corner tilt at
+    /// NW/NE/SE/SW (alias of 5-8 in gamemd.exe), 13-16 = edge tilt
+    /// at NW/NE/SE/SW. The consumer in app/presentation/instances/units.rs
+    /// clamps any slope type ≥ 17 to 0 before constructing this key. Different
     /// slopes produce distinct sprites with tilted models.
     pub slope_type: u8,
     /// A barrel's pitch step, `d32 - 8` of the unit's barrel elevation
@@ -197,6 +209,9 @@ pub struct UnitAtlasPageStatistics {
 /// per-frame to build unit SpriteInstances. Draws hold it shared, so the
 /// pictures they draw live behind a `RefCell` until [`Self::upload`].
 pub struct UnitAtlas {
+    /// Owned identity token for cross-frame shadow caches that key on immutable
+    /// atlas placements. Dropping this atlas drops the strong count immediately.
+    epoch: Arc<()>,
     /// Texture pages, created by [`Self::upload`] as first-use draws open them.
     pages: Vec<BatchTexture>,
     /// The pictures drawn so far, where they sit, and the keys still to draw.
@@ -210,14 +225,8 @@ pub struct UnitAtlas {
     vpl: Option<Arc<VplFile>>,
     /// The device's 2D texture limit, which bounds pages and pictures.
     max_texture_dim: u32,
-    /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): each page's
-    /// pictures at twice the resolution ([`vxl_raster::VxlHd`]), made with
-    /// the first HD picture placed on it and bound beside the page, which
-    /// the voxel blitters read while the camera zooms in.
+    /// Double-resolution pages grow by rows. The native UVs never move.
     hd_pages: Vec<Option<wgpu::TextureView>>,
-    /// VERA's HD voxels this frame ([`Self::set_hd_voxels`]): whether the
-    /// pictures drawn from now on also make their [`vxl_raster::VxlHd`]
-    /// picture.
     hd_voxels: bool,
 }
 
@@ -234,26 +243,36 @@ struct Resident {
     failed: HashSet<UnitSpriteKey>,
     /// Models own the frame ranges and last pose used to draw their parts.
     models: HashMap<smol_str::SmolStr, AtlasModel>,
-    /// The page first-use draws place on, and its free space.
+    /// Both bindings share a shelf: moving even one sprite changes
+    /// floating-point interpolation when zoomed out.
     shelf: Option<GrowthShelf>,
-    /// Every page's size, including those [`UnitAtlas::upload`] has not
-    /// created yet.
-    page_sizes: Vec<[u32; 2]>,
+    /// The HD binding of the current shelf, created on its first HD picture.
+    hd_slot: Option<usize>,
+    page_slots: Vec<PageSlot>,
     /// Texels placed since the last upload, in the order they were placed.
     uploads: Vec<PendingTexels>,
+    /// One index per HD picture waiting for the first close view or a replacement.
+    hd_uploads: Vec<usize>,
     /// Sprites rasterized so far.
     rendered: u32,
 }
 
+/// A native texture or a second binding that shares it. The latter samples
+/// a one-byte HD texture above 100% zoom. Both use identical native UVs.
+struct PageSlot {
+    size: [u32; 2],
+    shared_with: Option<usize>,
+}
+
 /// One write in draw order. A first placement reads from the picture,
-/// a shadow replacement brings its own pixels and clears the HD rectangle.
+/// a shadow replacement brings its own masked pixels.
 struct PendingTexels {
     index: usize,
     write: AtlasWrite,
 }
 
 enum AtlasWrite {
-    Place { hd: Option<Vec<u8>> },
+    Place,
     Shadow(Vec<u8>),
 }
 
@@ -286,19 +305,18 @@ enum VoxelModel<'a> {
 /// Buildings keep that identity too: their native loader resolves separate
 /// TurretAnim turret/barrel slots, and the draw consumes their own metadata.
 fn voxel_models<'a>(
-    objects: impl Iterator<Item = &'a crate::sim::game_entity::GameEntity> + 'a,
+    objects: impl Iterator<Item = &'a crate::sim::game_entity_state::GameEntity> + 'a,
     rules: Option<&'a RuleSet>,
     interner: Option<&'a crate::sim::intern::StringInterner>,
 ) -> impl Iterator<Item = VoxelModel<'a>> + 'a {
-    use crate::map::entities::EntityCategory;
     let mut asked = crate::util::lookup_hash::LookupSet::default();
     objects.filter_map(move |entity| {
         let voxel = entity.is_voxel();
         let category = entity.category();
-        if !voxel && category != EntityCategory::Structure {
+        if !voxel && !category.is_structure() {
             return None;
         }
-        let aircraft = category == EntityCategory::Aircraft;
+        let aircraft = category.is_aircraft();
         if !asked.insert((entity.type_ref(), voxel, aircraft)) {
             return None;
         }
@@ -339,7 +357,7 @@ pub fn atlas_covers_world(
 /// atlas check asks this of the objects whose look changed.
 pub fn atlas_covers_objects<'a>(
     atlas: Option<&UnitAtlas>,
-    objects: impl Iterator<Item = &'a crate::sim::game_entity::GameEntity> + 'a,
+    objects: impl Iterator<Item = &'a crate::sim::game_entity_state::GameEntity> + 'a,
     rules: Option<&'a RuleSet>,
     interner: Option<&'a crate::sim::intern::StringInterner>,
 ) -> bool {
@@ -473,7 +491,7 @@ impl UnitAtlas {
             &drawn,
             self.vpl.as_deref(),
             &mut model.pose,
-            self.hd_voxels,
+            self.max_texture_dim >= PAGE_SIZE * 2,
         )
         else {
             log::debug!("VXL {} produced no sprite for {drawn:?}", drawn.type_id);
@@ -489,12 +507,8 @@ impl UnitAtlas {
         resident.entries.get(key).copied()
     }
 
-    /// VERA's HD voxels, VERA-only, experimental: whether the pictures drawn
-    /// from now on (this frame's first draws included) also make their
-    /// [`vxl_raster::VxlHd`] picture. `render_game` sets it before each
-    /// frame's first draws, on once the camera has zoomed in or HD art has
-    /// been on during this run, so they show at once when it zooms in;
-    /// pictures drawn before it was on stay native.
+    /// Enable the queued HD uploads on first zoom. Earlier pictures
+    /// already have the same coverage as ones drawn after the zoom.
     pub fn set_hd_voxels(&mut self, on: bool) {
         self.hd_voxels = on;
     }
@@ -504,19 +518,18 @@ impl UnitAtlas {
     /// and before drawing them; the queue writes land before its draws.
     pub fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, batch: &BatchRenderer) {
         let resident = self.resident.get_mut();
-        for &[width, height] in resident
-            .page_sizes
-            .get(self.pages.len()..)
-            .unwrap_or_default()
-        {
-            let texture = batch.create_blank_unit_atlas_texture(device, width, height);
+        for slot in &resident.page_slots[self.pages.len()..] {
+            let [width, height] = slot.size;
+            let texture = match slot.shared_with {
+                Some(native) => self.pages[native].clone(),
+                None => batch.create_blank_unit_atlas_texture(device, width, height),
+            };
             self.pages.push(texture);
         }
-        let mut clear = Vec::new();
         for PendingTexels { index, write } in resident.uploads.drain(..) {
             let picture = &resident.pictures[index];
             let entry = picture.entry;
-            let [width, height] = resident.page_sizes[entry.page];
+            let [width, height] = resident.page_slots[entry.page].size;
             let origin = [
                 (entry.uv_origin[0] * width as f32).round() as u32,
                 (entry.uv_origin[1] * height as f32).round() as u32,
@@ -524,65 +537,13 @@ impl UnitAtlas {
             let size = entry.pixel_size.map(|side| side as u32);
             let page = &mut self.pages[entry.page];
             let native = match &write {
-                AtlasWrite::Place { .. } => &picture.pixels,
+                AtlasWrite::Place => &picture.pixels,
                 AtlasWrite::Shadow(mask) => mask,
             };
             atlas_growth::write_texels(queue, page.view.texture(), origin, size, 1, native);
-            let hd_texels = match &write {
-                AtlasWrite::Place { hd: Some(hd) } => hd,
-                AtlasWrite::Place { hd: None } => continue,
-                AtlasWrite::Shadow(_) => {
-                    if self.hd_pages.get(entry.page).is_none_or(Option::is_none) {
-                        continue;
-                    }
-                    clear.resize(4 * picture.pixels.len(), 0);
-                    &clear
-                }
-            };
-            let [width, height] = [width * 2, height * 2];
-            if width > self.max_texture_dim || height > self.max_texture_dim {
-                continue;
-            }
-            if self.hd_pages.len() <= entry.page {
-                self.hd_pages.resize_with(entry.page + 1, || None);
-            }
-            let slot = &mut self.hd_pages[entry.page];
-            if slot.is_none() {
-                // A cleared picture on a page with no HD page clears nothing.
-                if hd_texels.iter().all(|&texel| texel == 0) {
-                    continue;
-                }
-                let view = device
-                    .create_texture(&wgpu::TextureDescriptor {
-                        texture_binding_view_dimension: None,
-                        label: Some("HD unit atlas page"),
-                        size: wgpu::Extent3d {
-                            width,
-                            height,
-                            depth_or_array_layers: 1,
-                        },
-                        mip_level_count: 1,
-                        sample_count: 1,
-                        dimension: wgpu::TextureDimension::D2,
-                        format: wgpu::TextureFormat::R8Uint,
-                        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                        view_formats: &[],
-                    })
-                    .create_view(&Default::default());
-                batch.bind_unit_atlas_hd(device, page, &view);
-                *slot = Some(view);
-            }
-            let Some(view) = slot.as_ref() else {
-                continue;
-            };
-            atlas_growth::write_texels(
-                queue,
-                view.texture(),
-                origin.map(|v| v * 2),
-                size.map(|v| v * 2),
-                1,
-                hd_texels,
-            );
+        }
+        if self.hd_voxels && !resident.hd_uploads.is_empty() {
+            self.upload_hd_pages(device, queue, batch);
         }
     }
 
@@ -596,7 +557,11 @@ impl UnitAtlas {
     pub fn statistics(&self) -> anyhow::Result<UnitAtlasStatistics> {
         let mut pages = Vec::with_capacity(self.pages.len());
         let mut total_texel_payload_bytes = 0_u64;
-        for page in &self.pages {
+        let resident = self.resident.borrow();
+        for (index, page) in self.pages.iter().enumerate() {
+            if resident.page_slots[index].shared_with.is_some() {
+                continue;
+            }
             // wgpu 27 exposes the original descriptor through TextureView's
             // texture handle. Do not estimate from sprite sizes or roster keys.
             let texture = page.view.texture();
@@ -629,7 +594,6 @@ impl UnitAtlas {
                 texel_payload_bytes,
             });
         }
-        let resident = self.resident.borrow();
         Ok(UnitAtlasStatistics {
             resident_sprite_count: resident.entries.len(),
             last_build_rasterized_sprite_count: resident.rendered,
@@ -638,7 +602,7 @@ impl UnitAtlas {
         })
     }
 
-    /// Uploaded textures in page index order. Only the atlas can replace a page.
+    /// Draw bindings in page index order. Two bindings can share one native texture.
     pub fn pages(&self) -> &[BatchTexture] {
         &self.pages
     }
@@ -647,6 +611,7 @@ impl UnitAtlas {
     /// pictures stay within the device's `max_texture_dim`.
     fn new(max_texture_dim: u32) -> Self {
         Self {
+            epoch: Arc::new(()),
             pages: Vec::new(),
             resident: RefCell::default(),
             covered: UnitAtlasDemand::default(),
@@ -656,6 +621,11 @@ impl UnitAtlas {
             hd_voxels: false,
         }
     }
+
+    /// Weak epoch token identifying this atlas's immutable placements.
+    pub fn epoch(&self) -> std::sync::Weak<()> {
+        Arc::downgrade(&self.epoch)
+    }
 }
 
 /// Atlas placement and its original pixels stay fixed after insertion.
@@ -664,6 +634,9 @@ impl UnitAtlas {
 struct Picture {
     entry: UnitSpriteEntry,
     pixels: Vec<u8>,
+    // Only coverage is retained after upload, for masked shadow cache fills.
+    coverage: Option<Coverage>,
+    pending_hd: Option<Vec<u8>>,
     shadow_center: Option<[f32; 2]>,
     /// First source for this key. Geometry-only fixtures have no raster.
     source: Option<usize>,
@@ -673,6 +646,8 @@ struct Picture {
 
 #[derive(Clone, Copy)]
 struct MaskStamp {
+    /// A frame-local pose had only native pixels before the first zoom.
+    refresh_hd: bool,
     flushes: u32,
     pool_bytes: u32,
 }
@@ -710,11 +685,19 @@ impl Resident {
             );
             return;
         }
+        let hd = sprite
+            .hd
+            .take()
+            .filter(|hd| hd.palette_indices.len() == 4 * sprite.palette_indices.len())
+            .map(|hd| match std::sync::Arc::try_unwrap(hd) {
+                Ok(data) => data.palette_indices,
+                Err(shared) => shared.palette_indices.clone(),
+            });
         let spot = self
             .shelf
             .as_mut()
             .and_then(|open| Some((open.page, open.shelf.place(width, height)?)));
-        let (page, origin) = match spot {
+        let (native, origin) = match spot {
             Some(spot) => spot,
             None => {
                 let size = [width, height].map(|side| PAGE_SIZE.max(side).min(max_dim));
@@ -726,20 +709,31 @@ impl Resident {
                     );
                     return;
                 };
-                let page = self.page_sizes.len();
-                log::info!("Unit atlas page {page} ({}x{})", size[0], size[1]);
-                self.page_sizes.push(size);
+let page = self.page_slots.len();
+                log::debug!("Unit atlas page {page} ({}x{})", size[0], size[1]);
+                self.page_slots.push(PageSlot {
+                    size,
+                    shared_with: None,
+                });
                 self.shelf = Some(GrowthShelf { page, shelf });
+                self.hd_slot = None;
                 (page, origin)
             }
         };
-        let entry = unit_entry(
-            &sprite,
-            native_draw_bounds,
-            origin,
-            page,
-            self.page_sizes[page],
-        );
+        let size = self.page_slots[native].size;
+        let page = if hd.is_some() {
+            *self.hd_slot.get_or_insert_with(|| {
+                let alias = self.page_slots.len();
+                self.page_slots.push(PageSlot {
+                    size,
+                    shared_with: Some(native),
+                });
+                alias
+            })
+        } else {
+            native
+        };
+        let entry = unit_entry(&sprite, native_draw_bounds, origin, page, size);
         let pool_bytes = crate::render::voxel_image_cache::sprite_pool_bytes(
             &sprite.palette_indices,
             [width, height],
@@ -747,17 +741,13 @@ impl Resident {
             native_draw_bounds,
         );
         let index = self.pictures.len();
-        let hd = sprite
-            .hd
-            .take()
-            .filter(|hd| hd.palette_indices.len() == 4 * sprite.palette_indices.len())
-            .map(|hd| match std::sync::Arc::try_unwrap(hd) {
-                Ok(data) => data.palette_indices,
-                Err(shared) => shared.palette_indices.clone(),
-            });
+        let coverage = hd.as_ref().map(|pixels| Coverage::new(pixels, width));
+        if hd.is_some() {
+            self.hd_uploads.push(index);
+        }
         self.uploads.push(PendingTexels {
             index,
-            write: AtlasWrite::Place { hd },
+            write: AtlasWrite::Place,
         });
         let source = if let Some(old) = self.entries.insert(key, index) {
             let previous = &self.pictures[old];
@@ -770,6 +760,8 @@ impl Resident {
         self.pictures.push(Picture {
             entry,
             pixels: sprite.palette_indices,
+            coverage,
+            pending_hd: hd,
             shadow_center,
             source: Some(source),
             pool_bytes,
@@ -1066,7 +1058,9 @@ pub fn admit_world_and_image_models<'i>(
             let Some(object) = rules.object(image) else {
                 continue;
             };
-            if !crate::sim::game_entity::GameEntity::object_uses_voxel(&object.id, object, rules) {
+            if !crate::sim::game_entity_state::GameEntity::object_uses_voxel(
+                &object.id, object, rules,
+            ) {
                 continue;
             }
             let set = if object.category == crate::rules::object_type::ObjectCategory::Aircraft {
@@ -1417,6 +1411,32 @@ impl UnitModel {
         })
     }
 
+    /// In the Nighthawk animation the first two sections are rotors.
+    /// Only anchor this layout when its fuselage really is stationary.
+    fn animation_anchor(&self, key: &UnitSpriteKey) -> Option<usize> {
+        const FUSELAGE: usize = 2;
+        if key.frame != 1 || key.layer != VxlLayer::Composite || self.type_id != "SHAD" {
+            return None;
+        }
+        let body = self.body.as_ref()?;
+        let hva = body.hva()?;
+        if body.identity() != ("SHAD", Some("SHAD"))
+            || body.vxl().limbs.len() != 3
+            || hva.frame_count != 2
+            || hva.section_count != 3
+            || !matches!(self.gun_parts(key.turret_index), (None, None))
+        {
+            return None;
+        }
+        for section in 0..hva.section_count {
+            let fixed = hva.get_transform(0, section)? == hva.get_transform(1, section)?;
+            if fixed != (section as usize == FUSELAGE) {
+                return None;
+            }
+        }
+        Some(FUSELAGE)
+    }
+
     /// Invalid mod indices have no gun parts. Native instead performs an
     /// unchecked array access (73B8D9..73B94F); no fallback to gun zero is
     /// claimed as parity. A valid model's hull remains drawable.
@@ -1476,6 +1496,7 @@ impl UnitModel {
         }
         let params = key.raster_params(None, true);
         let params = VxlRenderParams {
+            anchor_section: self.animation_anchor(key),
             light: self.light,
             ..params
         };
@@ -1507,6 +1528,7 @@ impl UnitModel {
         }
         let params = key.raster_params(slope_blend, use_buffer);
         let params = VxlRenderParams {
+            anchor_section: self.animation_anchor(key),
             light: self.light,
             ..params
         };
@@ -1534,12 +1556,13 @@ impl UnitModel {
                 frame: if shadow.aircraft { key.frame } else { 0 },
                 ..params.clone()
             };
-            let sprite = vxl_raster::shadow::render_sections(
+            let sprite = vxl_raster::shadow::render_sections_with_hd(
                 body.vxl(),
                 body.hva(),
                 &shadow_params,
                 shadow.sections(),
                 shadow.base_scale(),
+                hd,
             );
             if (shadow.aircraft || (shadow.jumpjet && !shadow.ground)) && sprite.is_none() {
                 return None;
@@ -1563,7 +1586,7 @@ impl UnitModel {
                 VxlLayer::TurretShadow => turret?,
                 _ => barrel?,
             };
-            let sprite = vxl_raster::shadow::render_sections(
+            let sprite = vxl_raster::shadow::render_sections_with_hd(
                 part.vxl(),
                 part.hva(),
                 &params,
@@ -1572,6 +1595,7 @@ impl UnitModel {
                     frame: Some(key.frame),
                 }],
                 1.0,
+                hd,
             )?;
             let bounds = [
                 sprite.offset_x as i32,
@@ -1794,6 +1818,7 @@ impl UnitModel {
                 roll,
                 aircraft_pitch,
             },
+            PoseTilt::Flight { facing, angles } => vxl_raster::flight_body_tilt(facing, angles),
             PoseTilt::Jumpjet(angles) => vxl_raster::BodyTilt::Jumpjet {
                 angles,
                 half_sizes: crate::rules::voxel_asset_catalog::voxel_tilt_half_sizes(body.vxl())
@@ -1804,6 +1829,7 @@ impl UnitModel {
         };
         let params = VxlRenderParams {
             frame: key.frame,
+            anchor_section: self.animation_anchor(key),
             facing: key.facing,
             slope_type: key.slope_type,
             body_tilt: Some(body_tilt),
@@ -2261,10 +2287,13 @@ impl UnitAtlas {
             pages,
             ..Self::new(8192)
         };
-        atlas.resident.borrow_mut().page_sizes = atlas
+        atlas.resident.borrow_mut().page_slots = atlas
             .pages
             .iter()
-            .map(|page| [page.width, page.height])
+            .map(|page| PageSlot {
+                size: [page.width, page.height],
+                shared_with: None,
+            })
             .collect();
         atlas
     }
@@ -2278,6 +2307,8 @@ impl UnitAtlas {
             resident.pictures.push(Picture {
                 entry,
                 pixels: Vec::new(),
+                coverage: None,
+                pending_hd: None,
                 shadow_center: None,
                 source: None,
                 pool_bytes: 0,

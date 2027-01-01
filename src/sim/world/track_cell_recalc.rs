@@ -48,7 +48,7 @@ pub(crate) fn track_cell_recalc_is_clean(
     let Some(index) = terrain.native_fixed_cell_index(coord.0 as i16, coord.1 as i16) else {
         return true;
     };
-    let cell = &terrain.cells()[index];
+    let cell = terrain.draw_cell_at(index);
     let real_coord = (cell.rx, cell.ry);
     let Some(overlay) = overlays.finalized_map_cell(real_coord.0, real_coord.1) else {
         return true;
@@ -117,7 +117,7 @@ pub(crate) fn recalculate_track_cell(
     let Some(overlays) = overlay_grid.as_ref() else {
         return;
     };
-    let cell = &terrain.cells()[index];
+    let cell = terrain.draw_cell_at(index);
     let coord = (cell.rx, cell.ry);
     let Some(overlay) = overlays.finalized_map_cell(coord.0, coord.1) else {
         return;
@@ -149,7 +149,8 @@ pub(crate) fn recalculate_track_cell(
     // Building Mark publishes its movement blockers synchronously. A Foot's
     // Recalc keeps that presence at the real receiver, including foundation aliases.
     let structure_blocked = structure_navigation_cells.contains(coord);
-    let neighbors_real = terrain.recalc_neighbors_are_real(index);
+    // A one-shot load never needs the movement memo on a later tick.
+    let neighbors_real = !terrain.is_picture() && terrain.recalc_neighbors_are_real(index);
     let terrain = resolved_terrain.as_mut().unwrap();
     let outcome =
         match terrain.recalc_resident_bridge_cell(index, overlay, -1, registry, playfield_bounds) {

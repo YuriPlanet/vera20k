@@ -334,12 +334,14 @@ fn retail_goldst_initial_scenario() -> crate::headless_scenario::HeadlessScenari
         no_harvester_auto_attack: false,
         upgrade_crate_limit: 0,
         extra_upgrade_crates: false,
+        computer_takeover: false,
         ally_change_allowed: true,
         bans: Default::default(),
         teams: None,
         auto_balance: false,
         queue: Vec::new(),
         host_rules: Default::default(),
+        seat_credits: Vec::new(),
     };
     let scenario =
         crate::headless_scenario::load_session(&retail, "GoldSt.mmx", 0x1234_5678, session)

@@ -134,7 +134,11 @@ Every `HasSpotlight=` Techno gets its BuildingLight at TechnoClass::Unlimbo
   swap (0x74642C, 0x74653C); Hover DeployToLand (0x513EAA, 0x514A21,
   0x514DFE); the Occupier+VehicleThief expiry
   (0x4D9A83).
-- Dormant in retail: flying carriers (0x414338, 0x6B783B).
+- An aircraft a spawn manager launches keeps the height of the launcher's
+  firing point plus the spawn manager's 10 leptons (0x414338). This includes
+  retail Ospreys and Hornets; with the stock art both start 10 leptons up.
+- A flying carrier recalls its aircraft to its current cell. As it moves, the
+  destination follows it so the aircraft can dock, reload and launch again.
 - Presentation and audio: damage
   spark and smoke particle-system lists (0x6FAD49, 0x702894), move sounds
   (0x4DAA68, 0x7101CF). The airstrike voices (0x41D5AE, 0x41D940) are
@@ -208,7 +212,7 @@ Hooks the 3.0 DLL removed (34 in these files) are not listed.
 | Hook | Name | Ares.dll | Disposition |
 |---|---|---|---|
 | `413FFA` | AircraftClass_Init_TurretROT | `10048AC0` | ported: Aircraft secondary facing TurretROT |
-| `414338` | AircraftClass_Put_SpawnHigh | `10048C10` | residual: spawned aircraft keep their launch Z (flying carriers) |
+| `414338` | AircraftClass_Put_SpawnHigh | `10048C10` | ported: spawned aircraft keep their launch Z (`world/lifecycle/reveal.rs`) |
 | `415544` | AircraftClass_Mi_Unload_Blocked | `10048B30` | ported: [ares-transports.md](ares-transports.md) |
 | `415CA6` | AircraftClass_Paradrop_Units | `10048BA0` | ported: `sim::aircraft::drop_payload` ([ares-country-paradrop.md](ares-country-paradrop.md)) |
 | `415DF6` | AircraftClass_Paradrop_Carryall | `10048B80` | ported: [ares-transports.md](ares-transports.md) |
@@ -243,6 +247,7 @@ Hooks the 3.0 DLL removed (34 in these files) are not listed.
 | `513EAA` | HoverLocomotionClass_UpdateHover_DeployToLand | `10049670` | residual: Hover DeployToLand landing |
 | `514A21` | HoverLocomotionClass_ILocomotion_Process_DeployToLand | `10049550` | residual: Hover DeployToLand landing |
 | `514DFE` | HoverLocomotionClass_ILocomotion_MoveTo_DeployToLand | `10049510` | residual: Hover DeployToLand landing |
+| `516305` | HoverLocomotionClass_sub_515ED0 | — | ported: an order that ends in this visit leaves the unit at speed 0 (`hover_speed_update`) |
 | `519675` | InfantryClass_UpdatePosition_BeforeInfantrySpecific | `10049820` | ported earlier |
 | `5198AD` | InfantryClass_UpdatePosition_EnteredGrinder | `100498D0` | ported: `sim::reverse_engineering` (ares-reverse-engineering.md) |
 | `51CE9A` | InfantryClass_Idle | `10049740` | ported earlier |
@@ -260,7 +265,7 @@ Hooks the 3.0 DLL removed (34 in these files) are not listed.
 | `629804` | ParasiteClass_UpdateSquiddy | `10049C60` | residual: parasite weapon slot (Init_1 parasite part) |
 | `62A020` | ParasiteClass_Update | `10049C30` | residual: parasite weapon slot (Init_1 parasite part) |
 | `62A7B1` | Parasite_ExitUnit | `10049C90` | residual: parasite weapon slot (Init_1 parasite part) |
-| `6B783B` | SpawnManagerClass_Update_SpawnHigh | `10049CC0` | residual: flying carrier aims spawns at its cell |
+| `6B783B` | SpawnManagerClass_Update_SpawnHigh | `10049CC0` | ported in `sim/spawn_manager.rs` |
 | `6F3283` | TechnoClass_CanScatter_KillDriver | `10049F90` | ported earlier |
 | `6F407D` | TechnoClass_Init_1 | `1004A530` | ported earlier: Temporal slot; capture manager and parasite of any slot are residual |
 | `6F4103` | TechnoClass_Init_2 | `1004A870` | equivalent: skips the stock managers; Init_1 replaces them |

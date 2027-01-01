@@ -8,6 +8,7 @@ use crate::sim::projectile::{
     ProjectileTarget,
 };
 use crate::sim::snapshot::{GameSnapshot, SnapshotRestoreError};
+use crate::sim::vision_fixtures::FogStateFixtures;
 use crate::sim::world::ObjectAiCtx;
 use crate::sim::world::building_operational_state;
 
@@ -198,7 +199,10 @@ fn retail_electric_assault_enables_the_coils_overpowered_weapon() {
         &f.rules,
         coil,
         object,
-        &combat_weapon::attacker_facts(coil, coil_hot.mission(), object),
+        &combat_weapon::attacker_facts_with_gattling_stage(
+            coil, coil_hot.mission(), object,
+            f.sim.substrate.entities.gattling(f.coil).stage(),
+        ),
         Some(&TargetKind::Entity(target)),
         &f.sim.substrate.entities,
         &f.sim.terrain_objects,

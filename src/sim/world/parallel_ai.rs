@@ -42,7 +42,6 @@ use crate::sim::world::idle_sleep::{IdleSleep, infantry_disturbed, power_note};
 use crate::sim::world::planning::PlanningState;
 #[cfg(debug_assertions)]
 use crate::sim::world::quiet_units::check_quiet;
-use crate::sim::game_entity::GameEntity;
 use crate::sim::world::steady_ai::{
     LOCAL_TICK_CHARGE, LOCAL_TICK_FIRING_COUNTER, LOCAL_TICK_FLASHING, LOCAL_TICK_ROCKING,
     LOCAL_TICK_VOXEL_RECOIL, passive_block_due, planned_local_ticks, steady_visit,
@@ -372,7 +371,7 @@ fn compute_pre_move_one(
     }
     // Both the cached decision and a fresh plan require an actor outside
     // tunnels with no warp work. Entering either wakes the actor.
-    debug_assert!(!entity.ai_frozen(status) && entity.active_tube().is_none());
+    debug_assert!(!entity.ai_frozen(status) && world.entities.active_tube_at(slot).is_none());
     let retry = if already_steady {
         PreMovePlan::DeferredFullAi
     } else {
@@ -581,10 +580,10 @@ pub(super) fn try_commit_pure_sleeper(
     if !unit_voice_visit_interest.is_empty() && unit_voice_visit_interest.contains(&stable_id) {
         return false;
     }
-    if (radiation_changed || building_placed) && category == EntityCategory::Infantry {
+    if (radiation_changed || building_placed) && category.is_infantry() {
         return false;
     }
-    if radiation_changed && phobos_rules && category == EntityCategory::Structure {
+    if radiation_changed && phobos_rules && category.is_structure() {
         return false;
     }
     let Some(actual_slot) = entities.resolve_slot(Some(slot), stable_id) else {
@@ -593,7 +592,7 @@ pub(super) fn try_commit_pure_sleeper(
     if entities.sleeps_until_at(actual_slot) != Some((expected_wake_at, expected_note)) {
         return false;
     }
-    if category == EntityCategory::Structure
+    if category.is_structure()
         && power_note(power_states, binary_frame, entities.owner_at(actual_slot)) != expected_note
     {
         return false;
@@ -777,13 +776,14 @@ impl FootVisit {
             {
                 crate::sim::animation::tick_unit_firing_counter(counter);
             }
-            if local_ticks & LOCAL_TICK_ROCKING != 0 {
+            if local_ticks & LOCAL_TICK_ROCKING != 0 && entities.rocking_updates_at(actual_slot) {
                 let body_facing = entities.body_facing_at(actual_slot).current(binary_frame);
-                if let Some(entity) = entities.get_mut_if(stable_id, crate::sim::rocking::updates)
-                    && let Some(object) = interner.object_type(entity.type_ref(), rules)
+                if let Some(object) = entities
+                    .get(stable_id)
+                    .and_then(|entity| interner.object_type(entity.type_ref(), rules))
                 {
-                    let needs_damage = crate::sim::rocking::update(
-                        entity,
+                    let needs_damage = entities.update_rocking(
+                        stable_id,
                         object,
                         rules.general.fallback_coefficient,
                         body_facing,
@@ -794,10 +794,10 @@ impl FootVisit {
                     );
                 }
             }
-            if local_ticks & LOCAL_TICK_VOXEL_RECOIL != 0
-                && let Some(entity) = entities.get_mut_if(stable_id, GameEntity::voxel_recoil_moves)
-            {
-                entity.update_voxel_recoil();
+            if local_ticks & LOCAL_TICK_VOXEL_RECOIL != 0 {
+                // The store update wakes only a moving recoil; absent,
+                // `None` and at-rest rows are left untouched.
+                entities.update_voxel_recoil_if_moving(stable_id);
             }
             if local_ticks & LOCAL_TICK_CHARGE != 0 {
                 super::techno_ai::charge_turret_step(
@@ -1440,6 +1440,7 @@ mod tests {
         crate::sim::bomb::bomb_attach(
             &mut sim.substrate,
             &sim.interner,
+            &sim.houses,
             &sim.house_alliances,
             &mut sim.sound_events,
             sim.map.resolved_terrain.as_ref(),
@@ -1531,6 +1532,7 @@ mod tests {
             crate::sim::bomb::bomb_attach(
                 &mut sim.substrate,
                 &sim.interner,
+                &sim.houses,
                 &sim.house_alliances,
                 &mut sim.sound_events,
                 sim.map.resolved_terrain.as_ref(),
@@ -1746,6 +1748,32 @@ mod tests {
             },
             Some(&rules),
         ));
+        // Live input changes use the same local bit writes as snapshots.
+        use crate::sim::command::{Command, SelectionMutation};
+        for mutation in [
+            SelectionMutation {
+                select: vec![selected_id, steady_ally],
+                ..Default::default()
+            },
+            SelectionMutation {
+                deselect: vec![steady_ally],
+                ..Default::default()
+            },
+            SelectionMutation {
+                clear: true,
+                ..Default::default()
+            },
+        ] {
+            assert!(sim.apply_command(
+                "Americans",
+                &Command::SelectGesture {
+                    mutation,
+                    planning: false
+                },
+                Some(&rules),
+            ));
+        }
+        assert!(!sim.substrate.entities.is_selected(steady_ally));
         assert!(
             !sim.substrate
                 .entities

@@ -17,6 +17,7 @@ use crate::sim::trigger_runtime::classify_map_triggers;
 use crate::sim::trigger_runtime::global_variables;
 use crate::sim::trigger_runtime::initialize_trigger_definitions;
 use crate::sim::trigger_runtime::object_has_trigger_tag;
+use crate::sim::vision_fixtures::FogStateFixtures;
 use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::reconstruct_cellclass_dummy_for_map_resize;
 use crate::sim::world::retain_process_state_for_load;

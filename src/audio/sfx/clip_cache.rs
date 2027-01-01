@@ -240,6 +240,7 @@ mod tests {
                     eva_master_linear: VOLUME_SCALE,
                     focus_output_scale: 1.0,
                     many_sounds_linear: VOLUME_SCALE,
+                    camera: None,
                 },
                 registry: &registry,
                 assets: &assets,

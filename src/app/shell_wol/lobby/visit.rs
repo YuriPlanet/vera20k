@@ -397,6 +397,10 @@ pub(super) fn visit_user_joined(
         WolServiceRequest::LadderRecords(vec![key.clone()]),
     );
     request(wol.as_deref_mut(), WolServiceRequest::HighScores(vec![key]));
+    if let Some(visit) = wol.as_deref_mut() {
+        visit.queue_locale(&member.name);
+        visit.flush_locale_queue();
+    }
     sort_lobby(wol.as_deref_mut(), wol_lobby_globals, |lobby, sort, rank| {
         if let Some(visit) = lobby.visit.as_mut() {
             insert_member(&mut visit.members, member, sort, rank);

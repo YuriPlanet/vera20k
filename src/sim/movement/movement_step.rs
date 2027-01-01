@@ -6,7 +6,7 @@ use crate::sim::components::Position;
 use crate::sim::movement::locomotor::LocomotorState;
 
 /// Result of vehicle rotation — tells the caller whether to skip this tick.
-pub(super) enum RotationResult {
+pub enum RotationResult {
     /// Still rotating in place — caller should `continue` (skip lepton advancement).
     StillRotating,
     /// Rotation complete or not needed — proceed with movement.
@@ -20,7 +20,7 @@ pub(super) enum RotationResult {
 /// the body (`0x004B0788`), whoever started the turn. The fresh arm issues
 /// Do_Turn through the shared locomotor slot owner before this query.
 /// Infantry are excluded by the caller.
-pub(super) fn handle_vehicle_rotation(
+pub fn handle_vehicle_rotation(
     body_facing: &super::facing_class::FacingClass,
     native_frame: u32,
 ) -> RotationResult {
@@ -31,26 +31,32 @@ pub(super) fn handle_vehicle_rotation(
     RotationResult::StillRotating
 }
 
-#[cfg(all(test, tests_sim_movement))]
+#[cfg(all(test, tests_sim_movement_core))]
 #[path = "movement_step_tests.rs"]
 mod tests;
 
 /// Walk75BD70 completes a retained subcell head within 17 world leptons: the
 /// owner's XY less the head's, `dx² + dy²` through `Sqrt_Approx` and
 /// `Math::ftol` (`0x0075BD33..0x0075BD70`).
-pub(super) fn completed_walk_head(
+///
+/// Phobos (`WalkLocomotionClass_ProcessMoving_SlowdownDistance`, hooks
+/// `0x0075BD70` and `0x005B11DD`) completes it within the mover's
+/// GetCurrentSpeed instead, which `current_speed` then carries.
+pub fn completed_walk_head(
     position: &Position,
     locomotor: &Option<LocomotorState>,
+    current_speed: Option<i32>,
 ) -> Option<crate::sim::components::DriveCoord> {
     let loco = locomotor.as_ref()?;
     // Walk 75BD70 accepts distance through 16; Mech 5B11DD through 15.
-    let threshold = match loco.active_kind() {
-        LocomotorKind::Walk => 17,
-        LocomotorKind::Mech => 16,
+    let threshold = match (loco.active_kind(), current_speed) {
+        (LocomotorKind::Walk | LocomotorKind::Mech, Some(speed)) => speed,
+        (LocomotorKind::Walk, None) => 17,
+        (LocomotorKind::Mech, None) => 16,
         _ => return None,
     };
     let head = loco.step_head()?;
-    let [x, y] = super::ground_pose::position_world_xy(position);
+    let [x, y] = crate::sim::movement::position::position_world_xy(position);
     (crate::util::native_x87::sqrt_approx_length([x.wrapping_sub(head.x), y.wrapping_sub(head.y)])
         < threshold)
         .then_some(head)
@@ -63,10 +69,8 @@ pub(super) fn completed_walk_head(
 /// (`walk_host`), which needs the whole store for Mark(REMOVE), SetCoords,
 /// SetHeight and Mark(PUT). A diagonal step can enter a side cell before its
 /// other axis crosses.
-pub(super) fn walk_boundary_crossing(
-    position: &Position,
-) -> Option<crate::sim::components::DriveCoord> {
-    let [x, y] = super::ground_pose::position_world_xy(position);
+pub fn walk_boundary_crossing(position: &Position) -> Option<crate::sim::components::DriveCoord> {
+    let [x, y] = crate::sim::movement::position::position_world_xy(position);
     (((x / 256) as u16, (y / 256) as u16) != (position.rx(), position.ry()))
-        .then(|| super::ground_pose::position_world_coord(position))
+        .then(|| crate::sim::movement::position::position_world_coord(position))
 }

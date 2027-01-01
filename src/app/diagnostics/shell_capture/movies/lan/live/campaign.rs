@@ -87,7 +87,7 @@ impl LiveLanCapture {
             .session()
             .current_house()
             .context("viewer has no army")?;
-        let name = sim.interner().resolve(owner);
+        let name = sim.house_display_name(owner);
         let house = sim.houses().index_of(owner).context("missing army")?;
         let local = stage.local_source.context("client has no source")?;
         let me = if self.host() { HOST_NAME } else { GUEST_NAME };
@@ -118,7 +118,7 @@ impl LiveLanCapture {
             .economy()
             .credits();
         self.map_admission = Some(json!({"player":me,"source":local,"map":stage.map_name,
-            "house":name,"house_index":house,"primary_houses":stage.primary_houses,
+            "house":name,"house_index":house,
             "starting_credits":credits,"map_sha256":room.map_sha256(),
             "effective_digest":stage.map_effective_digest}));
         eprintln!("LAN campaign startup {}", json!(self.map_admission));

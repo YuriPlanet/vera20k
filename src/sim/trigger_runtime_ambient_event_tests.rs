@@ -161,6 +161,7 @@ fn saved_pending_ambient_event_fires_after_the_production_frame_fade() {
         record_trigger_springs(
             &sim.interner,
             &mut sim.trigger_runtime,
+            &sim.houses,
             sim.session.binary_frame(),
             true,
         );

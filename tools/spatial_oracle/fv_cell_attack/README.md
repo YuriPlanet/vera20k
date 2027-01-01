@@ -148,7 +148,7 @@ python -m tools.spatial_oracle.fv_cell_attack.paid_vectors --check
 ```
 
 The production consumer is
-[`bridge_fv_pursuit_tests.rs`](../../../src/sim/world/bridge_fv_pursuit_tests.rs),
+[`bridge_fv_pursuit_tests.rs`](../../../src/sim/scenario_tests/world/bridge_fv_pursuit_tests.rs),
 `retail_fv_paid_pursuit_fire_impacts_and_cleanup_match_native`, using the ordinary
 retail loader and simulation. Like the native run, it supplies the declared
 identity cursor and seed, executes only the selected FV and its effects (the

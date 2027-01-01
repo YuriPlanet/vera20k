@@ -219,16 +219,21 @@ impl SkirmishScenarioRecord {
 }
 
 fn source_for_file_name(file_name: &str) -> SkirmishScenarioSource {
-    let ext = std::path::Path::new(file_name)
+    let path = std::path::Path::new(file_name);
+    if crate::map::source::is_yro_map_name(path) {
+        return SkirmishScenarioSource::LooseYro(file_name.to_string());
+    }
+    if crate::map::source::is_custom_map_name(path) {
+        return SkirmishScenarioSource::LooseMap(file_name.to_string());
+    }
+    if path
         .extension()
         .and_then(|ext| ext.to_str())
-        .map(str::to_ascii_lowercase);
-    match ext.as_deref() {
-        Some("yro") => SkirmishScenarioSource::LooseYro(file_name.to_string()),
-        Some("map" | "yrm" | "mpr") => SkirmishScenarioSource::LooseMap(file_name.to_string()),
-        Some("pkt") => SkirmishScenarioSource::LoosePkt(file_name.to_string()),
-        _ => SkirmishScenarioSource::Synthetic,
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("pkt"))
+    {
+        return SkirmishScenarioSource::LoosePkt(file_name.to_string());
     }
+    SkirmishScenarioSource::Synthetic
 }
 
 fn valid_player_count(value: i32) -> Option<u8> {
@@ -504,5 +509,26 @@ mod tests {
             records[0].multiplayer_start_waypoints.is_empty(),
             "upsert must not preserve fabricated starts on the sentinel"
         );
+    }
+
+    #[test]
+    fn source_for_file_name_routes_declared_extensions() {
+        assert_eq!(
+            source_for_file_name("Arena.YRO"),
+            SkirmishScenarioSource::LooseYro("Arena.YRO".to_string())
+        );
+        for name in ["Arena.MAP", "Arena.yrm", "Arena.MPR"] {
+            assert_eq!(
+                source_for_file_name(name),
+                SkirmishScenarioSource::LooseMap(name.to_string())
+            );
+        }
+        assert_eq!(
+            source_for_file_name("Catalog.PKT"),
+            SkirmishScenarioSource::LoosePkt("Catalog.PKT".to_string())
+        );
+        for name in ["Arena.mmx", "NoExtension"] {
+            assert_eq!(source_for_file_name(name), SkirmishScenarioSource::Synthetic);
+        }
     }
 }

@@ -361,6 +361,7 @@ fn bridge_hut_scene(
         bomb_attach(
             &mut sim.substrate,
             &sim.interner,
+            &sim.houses,
             &sim.house_alliances,
             &mut sim.sound_events,
             sim.map.resolved_terrain.as_ref(),

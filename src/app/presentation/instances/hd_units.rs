@@ -20,7 +20,7 @@ use crate::app::presentation::render::draw_plan_lowering::{ObjectPieceInstance, 
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::render::batch::SpriteInstance;
-use crate::render::hd_voxel::HdVoxels;
+use crate::render::hd_voxel::{HdVoxels, Parts, Tilt};
 use crate::render::sprite_atlas::ShpSpriteEntry;
 use crate::render::tactical_draw_plan::RenderZPolicy;
 use crate::rules::object_type::ObjectType;
@@ -47,7 +47,10 @@ pub(crate) fn load_hd_voxels(
         gpu.queue(),
         &renderer.batch_renderer,
         crate::render::hd_art::twins_on(gpu.device(), camera_zoom, hd_art_on),
-        |image| assets?.get_shared(&crate::rules::art_data::voxel_asset_names(image).0),
+        |image| {
+            let (vxl, hva) = crate::rules::art_data::voxel_asset_names(image);
+            Some((assets?.get_shared(&vxl)?, assets?.get_shared(&hva)))
+        },
         || rules.map(|rules| crate::render::picture_atlas::ramp_strip(&rules.house_color_ramps)),
     );
     *sprite_atlas = Some(atlas);
@@ -153,6 +156,54 @@ pub(super) fn gun_pictures(
     }
 }
 
+/// The VXL images of a building's voxel gun that one picture stands for:
+/// its turret and then its barrel, or the only one it has. A `TurretAnim=`
+/// name without `TUR` (Patriot's `SAM`) loads as a barrel alone
+/// (`voxel_frame_catalog::building_voxel_pair_names`).
+fn building_gun_parts(turret: Option<SmolStr>, barrel: Option<SmolStr>) -> Option<Parts> {
+    match (turret, barrel) {
+        (Some(turret), barrel) => Some([turret, barrel.unwrap_or_default()]),
+        (None, Some(barrel)) => Some([barrel, SmolStr::default()]),
+        (None, None) => None,
+    }
+}
+
+/// What stands for a building's voxel gun: one picture of all of it, or its
+/// turret's and its barrel's, so the barrel recoils on its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum BuildingGun<T> {
+    Whole(T),
+    Parts { turret: T, barrel: T },
+}
+
+/// The ready pictures of building `type_id`'s voxel gun at facing `step`:
+/// a turret's and a barrel's own when the pack has both, else the one of the
+/// whole gun. `frame` is the gun's running HVA counter (`+0x148`), so a
+/// picture can hold more animation frames than the VXL; a barrel beside a
+/// turret keeps frame 0, as its VXL does.
+pub(super) fn building_gun_pictures(
+    hd: &HdVoxels,
+    rules: &crate::rules::ruleset::RuleSet,
+    type_id: &str,
+    step: u8,
+    frame: u32,
+    house: crate::rules::house_colors::HouseColorIndex,
+) -> Option<BuildingGun<ShpSpriteEntry>> {
+    let voxel = rules.loaded_voxel_model(type_id)?;
+    let [turret, barrel] = [voxel.auxiliary(), voxel.barrel()].map(|part| part.map(image_name));
+    if let (Some(turret), Some(barrel)) = (&turret, &barrel) {
+        let own = |image: &SmolStr| hd.model([image.clone(), SmolStr::default()]);
+        if let (Some(turret), Some(barrel)) = (own(turret), own(barrel)) {
+            return Some(BuildingGun::Parts {
+                turret: hd.entry(turret, step, frame, house)?,
+                barrel: hd.entry(barrel, step, 0, house)?,
+            });
+        }
+    }
+    let gun = hd.model(building_gun_parts(turret, barrel)?)?;
+    hd.entry(gun, step, frame, house).map(BuildingGun::Whole)
+}
+
 /// Pair a unit's body picture with its gun picture when all present VXL parts
 /// have HD pictures ready; returns `None` rather than mixing HD and voxels.
 pub(super) fn turret_pictures(
@@ -160,22 +211,212 @@ pub(super) fn turret_pictures(
     guns: GunPictures,
     gun_entry: impl FnOnce(usize) -> Option<ShpSpriteEntry>,
 ) -> Option<(ShpSpriteEntry, Option<ShpSpriteEntry>)> {
-    let body = body?;
     match guns {
-        GunPictures::NoneNeeded => Some((body, None)),
+        GunPictures::NoneNeeded => Some((body?, None)),
         GunPictures::Missing => None,
-        GunPictures::Ready(gun) => gun_entry(gun).map(|gun| (body, Some(gun))),
+        GunPictures::Ready(gun) => {
+            // Asked for with the body, not after it.
+            let gun = gun_entry(gun);
+            Some((body?, Some(gun?)))
+        }
     }
 }
 
+/// The tilts to draw a unit in on slope `slope`, or `blend` on the way to it,
+/// nearest first: the two slopes, halfway between them and level.
+pub(super) fn picture_tilts(
+    slope: u8,
+    blend: Option<crate::util::voxel_pose::VxlSlopeBlend>,
+) -> [Tilt; 4] {
+    let level = Tilt::Slope(0);
+    let standing = |slope| Tilt::Slope(Tilt::same_slope(slope));
+    let (from, to) = blend.map_or((standing(slope), standing(slope)), |blend| {
+        (standing(blend.from_slope), standing(blend.to_slope))
+    });
+    let (Some(blend), Tilt::Slope(a), Tilt::Slope(b)) = (blend, from, to) else {
+        return [to, level, level, level];
+    };
+    if a == b {
+        return [to, level, level, level];
+    }
+    let pose = glam::Mat3::from_mat4(crate::util::voxel_pose::compute_slope_blend_rotation(blend));
+    let mut tilts = [to, Tilt::Between(a, b), from, level].map(|tilt| {
+        let apart = pose - tilt.matrix();
+        let apart = apart
+            .to_cols_array()
+            .iter()
+            .map(|side| side * side)
+            .sum::<f32>();
+        (apart, tilt)
+    });
+    tilts.sort_by(|a, b| a.0.total_cmp(&b.0));
+    tilts.map(|(_, tilt)| tilt)
+}
+
+/// The first of `tilts` with pictures ready, and the pictures. All are asked
+/// for, so that those a unit is about to need are made on the way.
+pub(super) fn nearest_ready<T>(
+    tilts: [Tilt; 4],
+    pictures: impl Fn(Tilt) -> Option<T>,
+) -> Option<(T, Tilt)> {
+    let mut ready = None;
+    for (index, tilt) in tilts.into_iter().enumerate() {
+        if tilts[..index].contains(&tilt) {
+            continue;
+        }
+        let drawn = pictures(tilt);
+        ready = ready.or_else(|| Some((drawn?, tilt)));
+    }
+    ready
+}
+
+/// The screen-space lean of a body drawn tilted by `pose` on `slope_type`,
+/// for its picture in `drawn`: the 2x2 map that best takes the pictured
+/// body's screen points to the tilted body's (least squares over a
+/// hull-shaped spread of points), as [`SpriteInstance::affine`]'s offset from
+/// identity. `None` when the picture is in that pose. The shading stays the
+/// picture's.
+pub(super) fn slope_affine(
+    drawn: Tilt,
+    slope_type: u8,
+    pose: crate::render::vxl_raster::GroundPose,
+) -> Option<[f32; 4]> {
+    use crate::render::vxl_raster::{GroundPose, ground_unit_pose_matrices};
+    if pose.tunnel_tilt.is_some() {
+        return None;
+    }
+    let body = |slope, pose: GroundPose| {
+        let m = ground_unit_pose_matrices(slope, pose, [1.0, 1.0], pose.body_facing, 0)[0];
+        glam::Mat3::from_mat4(m)
+    };
+    let (pictured, slope_blend) = drawn.pose();
+    let level = GroundPose {
+        angles: [0.0, 0.0],
+        slope_blend,
+        ..pose
+    };
+    let (t, l) = (body(slope_type, pose), body(pictured, level));
+    // Screen x is camera row 0, screen y the negated camera row 1.
+    let rows = |m: glam::Mat3| [m.row(0), -m.row(1)];
+    let ([t0, t1], [l0, l1]) = (rows(t), rows(l));
+    // Hull-shaped spread: long forward (x), narrower across (y), low (z).
+    let spread = glam::Vec3::new(1.0, 0.45, 0.25);
+    let dot = |a: glam::Vec3, b: glam::Vec3| (a * spread * b).element_sum();
+    // A = T S L^T (L S L^T)^-1 with S = diag(spread).
+    let lsl = glam::Mat2::from_cols_array(&[dot(l0, l0), dot(l1, l0), dot(l0, l1), dot(l1, l1)]);
+    let tsl = glam::Mat2::from_cols_array(&[dot(t0, l0), dot(t1, l0), dot(t0, l1), dot(t1, l1)]);
+    if lsl.determinant().abs() < 1e-6 {
+        return None;
+    }
+    let a = tsl * lsl.inverse();
+    let offset = [a.x_axis.x - 1.0, a.y_axis.x, a.x_axis.y, a.y_axis.y - 1.0];
+    offset.iter().any(|v| v.abs() > 1e-3).then_some(offset)
+}
+
+/// The quantized pitch tilts eligible to draw a Rocket at `pitch` radians
+/// above the horizon, nearest first. Keeps every fallback within two pitch
+/// steps (~6°) so a pitched launch never snaps from a flat level picture.
+pub(super) fn rocket_pitches(pitch: f32) -> [Tilt; 4] {
+    let clamped = pitch.clamp(-std::f32::consts::FRAC_PI_2, std::f32::consts::FRAC_PI_2);
+    let exact = clamped / Tilt::PITCH_STEP;
+    let nearest = exact.round() as i8;
+    let frac = exact - f32::from(nearest);
+    let dir: i8 = if frac >= 0.0 { 1 } else { -1 };
+    let mut steps = [
+        nearest,
+        (nearest + dir).clamp(-Tilt::PITCH_STEPS, Tilt::PITCH_STEPS),
+        (nearest - dir).clamp(-Tilt::PITCH_STEPS, Tilt::PITCH_STEPS),
+        (nearest + 2 * dir).clamp(-Tilt::PITCH_STEPS, Tilt::PITCH_STEPS),
+    ];
+    // Never pick a fallback more than two steps (~6°) away from the actual pitch.
+    for step in &mut steps[1..] {
+        if (f32::from(*step) - exact).abs() > 2.1 {
+            *step = nearest;
+        }
+    }
+    steps.sort_by(|&a, &b| {
+        (f32::from(a) - exact)
+            .abs()
+            .total_cmp(&(f32::from(b) - exact).abs())
+    });
+    steps.map(Tilt::from_pitch_step)
+}
+
+/// Lookahead pitch tilts to pre-warm off the render thread without making
+/// them eligible as draw fallbacks: covers upward launch raises (+3°..+12°)
+/// starting from `STATE_PAUSE` as well as downward cruise/dive arcs.
+pub(super) fn rocket_prewarm(pitch: f32) -> [Tilt; 6] {
+    let clamped = pitch.clamp(-std::f32::consts::FRAC_PI_2, std::f32::consts::FRAC_PI_2);
+    let nearest = (clamped / Tilt::PITCH_STEP).round() as i8;
+    let offsets: [i8; 6] = if clamped < 0.0 {
+        [-1, -2, -3, -4, 1, 2]
+    } else {
+        [1, 2, 3, 4, -1, -2]
+    };
+    offsets.map(|off| Tilt::from_pitch_step(nearest.saturating_add(off)))
+}
+
+/// The residual screen-space lean of a Rocket pitched at `pitch` radians from
+/// its projected picture in `drawn`: the 2x2 map that takes the pictured body
+/// to the continuous pitch (least squares over a slender rocket-shaped spread
+/// of points), as [`SpriteInstance::affine`]'s offset from identity. `None`
+/// when `drawn` already matches `pitch`, is too far to lean cleanly, or sits
+/// near a view-axis singularity where a 2x2 shear would distort the body.
+pub(super) fn rocket_affine(drawn: Tilt, pitch: f32, body_facing: u8) -> Option<[f32; 4]> {
+    let pictured = drawn.pitch_radians()?;
+    let target = pitch.clamp(-std::f32::consts::FRAC_PI_2, std::f32::consts::FRAC_PI_2);
+    if (target - pictured).abs() < 1e-3 || (target - pictured).abs() > 2.2 * Tilt::PITCH_STEP {
+        return None;
+    }
+    let view = glam::Mat3::from_mat4(crate::render::vxl_raster::voxel_camera_view());
+    let facing = glam::Mat3::from_mat4(crate::util::voxel_pose::voxel_body_facing(
+        crate::render::vxl_raster::voxel_facing_step(body_facing),
+    ));
+    let body = |angle: f32| view * facing * glam::Mat3::from_rotation_y(-angle);
+    let (t, l) = (body(target), body(pictured));
+    let rows = |m: glam::Mat3| [m.row(0), -m.row(1)];
+    let ([t0, t1], [l0, l1]) = (rows(t), rows(l));
+    // Slender rocket spread (~4:1 length-to-diameter): prioritizes the nose-to-tail
+    // axis so foreshortened south/north headings track smoothly across steps.
+    let spread = glam::Vec3::new(1.0, 0.06, 0.06);
+    let dot = |a: glam::Vec3, b: glam::Vec3| (a * spread * b).element_sum();
+    let lsl = glam::Mat2::from_cols_array(&[dot(l0, l0), dot(l1, l0), dot(l0, l1), dot(l1, l1)]);
+    let tsl = glam::Mat2::from_cols_array(&[dot(t0, l0), dot(t1, l0), dot(t0, l1), dot(t1, l1)]);
+    if lsl.determinant().abs() < 1e-5 {
+        return None;
+    }
+    let a = tsl * lsl.inverse();
+    let offset = [a.x_axis.x - 1.0, a.y_axis.x, a.x_axis.y, a.y_axis.y - 1.0];
+    if offset.iter().any(|v| !v.is_finite() || v.abs() > 0.35) {
+        return None;
+    }
+    offset.iter().any(|v| v.abs() > 1e-3).then_some(offset)
+}
+
 /// Draw `picture` at the draw point `center` with everything but its place
-/// and texels as the voxel image `voxel` it stands for.
+/// and texels as the voxel image `voxel` it stands for. `voxel.affine` (a
+/// [`slope_affine`] lean, or zero) shapes the picture about the draw point.
 pub(super) fn push_picture(
     picture: ShpSpriteEntry,
     voxel: SpriteInstance,
     center: [f32; 2],
     pieces: &mut Vec<ObjectPieceInstance>,
 ) {
+    let (target, instance) = picture_instance(picture, voxel, center);
+    pieces.push(ObjectPieceInstance {
+        target,
+        render_z: RenderZPolicy::ReadOnly,
+        instance,
+    });
+}
+
+/// `picture` at the draw point `center` with everything but its place and
+/// texels as the voxel image `voxel` it stands for.
+pub(super) fn picture_instance(
+    picture: ShpSpriteEntry,
+    voxel: SpriteInstance,
+    center: [f32; 2],
+) -> (ObjectTexture, SpriteInstance) {
     // Cached unclipped voxel bodies carry their native (top, height) rect in
     // `zshape_origin` without the view-clip bit; tag the SHP shader so it keeps
     // that rect instead of falling back to the HD picture's padded quad.
@@ -187,24 +428,166 @@ pub(super) fn push_picture(
     } else {
         voxel.z_gradient
     };
-    pieces.push(ObjectPieceInstance {
-        target: ObjectTexture::ShpPage(usize::from(picture.page)),
-        render_z: RenderZPolicy::ReadOnly,
-        instance: SpriteInstance {
-            position: [center[0] + picture.offset_x, center[1] + picture.offset_y],
-            size: picture.pixel_size,
-            uv_origin: picture.uv_origin,
-            uv_size: picture.uv_size,
-            source_palette: picture.source_palette,
-            z_gradient,
-            ..voxel
-        },
-    });
+    let [a, b, c, d] = voxel.affine;
+    let (ox, oy) = (picture.offset_x, picture.offset_y);
+    let instance = SpriteInstance {
+        position: [
+            center[0] + ox + a * ox + b * oy,
+            center[1] + oy + c * ox + d * oy,
+        ],
+        size: picture.pixel_size,
+        uv_origin: picture.uv_origin,
+        uv_size: picture.uv_size,
+        source_palette: picture.source_palette,
+        z_gradient,
+        ..voxel
+    };
+    (ObjectTexture::ShpPage(usize::from(picture.page)), instance)
 }
 
 #[cfg(all(test, tests_app_presentation_instances))]
 mod tests {
     use super::*;
+
+    /// A building gun's picture is named by its turret and barrel, or by the
+    /// only one it loads, whichever slot that is.
+    #[test]
+    fn a_building_gun_picture_takes_whichever_parts_it_loads() {
+        let name = |name: &str| Some(SmolStr::from(name));
+        let parts = |a: &str, b: &str| Some([SmolStr::from(a), SmolStr::from(b)]);
+        assert_eq!(
+            building_gun_parts(name("GTGCANTUR"), name("GTGCANBARL")),
+            parts("GTGCANTUR", "GTGCANBARL")
+        );
+        assert_eq!(
+            building_gun_parts(name("SMINTUR"), None),
+            parts("SMINTUR", "")
+        );
+        assert_eq!(building_gun_parts(None, name("SAM")), parts("SAM", ""));
+        assert_eq!(building_gun_parts(None, None), None);
+    }
+
+    /// A unit driving on to a slope draws its level picture, then the one
+    /// halfway, then the slope's, each leaned the rest of the way: never by
+    /// more than about half of what the level picture alone would be, and not
+    /// at all where it stands.
+    #[test]
+    fn a_unit_driving_on_to_a_slope_goes_through_its_tilts() {
+        use crate::render::vxl_raster::GroundPose;
+        use crate::util::voxel_pose::VxlSlopeBlend;
+        let blend = |phase_num| VxlSlopeBlend {
+            from_slope: 0,
+            to_slope: 3,
+            phase_num,
+            phase_den: 16,
+        };
+        let lean = |drawn, slope_blend, body_facing| {
+            let pose = GroundPose {
+                angles: [0.0; 2],
+                tunnel_tilt: None,
+                body_facing,
+                slope_blend,
+                turret_offset: [0; 3],
+            };
+            slope_affine(drawn, 3, pose).map_or(0.0, |[a, b, c, d]| {
+                a.abs().max(b.abs()).max(c.abs()).max(d.abs())
+            })
+        };
+        let level = Tilt::Slope(0);
+        let (between, standing) = (Tilt::Between(0, 3), Tilt::Slope(3));
+        assert_eq!(picture_tilts(0, None), [level; 4]);
+        let requests = std::cell::Cell::new(0);
+        let flat = nearest_ready([level; 4], |_| {
+            requests.set(requests.get() + 1);
+            Some(())
+        });
+        assert_eq!(flat, Some(((), level)));
+        assert_eq!(requests.get(), 1);
+        assert_eq!(picture_tilts(3, None), [standing, level, level, level]);
+        assert_eq!(picture_tilts(11, None)[0], Tilt::Slope(7));
+        assert_eq!(picture_tilts(23, None)[0], Tilt::Slope(23));
+        // Nearest first, whichever of them are ready: from one slope to the
+        // opposite one, level ground lies between.
+        let across = VxlSlopeBlend {
+            from_slope: 1,
+            to_slope: 3,
+            phase_num: 13,
+            phase_den: 16,
+        };
+        let tilts = picture_tilts(3, Some(across));
+        assert_eq!(tilts[0], standing);
+        assert_eq!(tilts[3], Tilt::Slope(1));
+        for (phase, drawn) in [(1, level), (5, between), (8, between), (13, standing)] {
+            let tilts = picture_tilts(3, Some(blend(phase)));
+            assert_eq!(tilts[0], drawn, "phase {phase}");
+            assert!(tilts.contains(&standing), "phase {phase}");
+            for facing in (0..=255u8).step_by(8) {
+                let left = lean(tilts[0], Some(blend(phase)), facing);
+                let whole = lean(level, None, facing);
+                assert!(left <= 0.6 * whole, "{phase} {facing}: {left} of {whole}");
+            }
+        }
+        for facing in (0..=255u8).step_by(8) {
+            assert_eq!(lean(standing, None, facing), 0.0);
+            assert_eq!(lean(between, Some(blend(8)), facing), 0.0);
+        }
+    }
+
+    /// A pitched Rocket steps cleanly through its 3° pitch buckets (exact at
+    /// 15°, 30°, 45°, 60°, 75°, and 90°), never falling back to a flat picture
+    /// during a V3 or vertical launch, pre-warming ahead along the raise/dive,
+    /// with tiny residual screen-space leans between buckets across all 32 headings.
+    #[test]
+    fn a_pitched_rocket_goes_through_its_pitch_tilts() {
+        let level = Tilt::Slope(0);
+        assert_eq!(rocket_pitches(0.0)[0], level);
+        assert_eq!(
+            rocket_pitches(std::f32::consts::FRAC_PI_4)[0],
+            Tilt::Pitch(15)
+        );
+        assert_eq!(
+            rocket_pitches(std::f32::consts::FRAC_PI_2)[0],
+            Tilt::Pitch(30)
+        );
+        assert_eq!(
+            rocket_pitches(-std::f32::consts::FRAC_PI_2)[0],
+            Tilt::Pitch(-30)
+        );
+        // V3 initial raise (18.9°) and vertical launch (90°) never fall back to level (0°).
+        assert!(!rocket_pitches(18.9f32.to_radians()).contains(&level));
+        assert!(!rocket_pitches(std::f32::consts::FRAC_PI_2).contains(&level));
+        // Pre-warm from level pause warms the upward launch raise ahead.
+        let warm0 = rocket_prewarm(0.0);
+        for step in 1..=4 {
+            assert!(warm0.contains(&Tilt::Pitch(step)), "missing +{step} warm");
+        }
+        let warm_dive = rocket_prewarm(-30.0f32.to_radians());
+        assert!(warm_dive.contains(&Tilt::Pitch(-14)));
+        // Exact bucket pitch needs no residual lean.
+        for facing in (0..=255u8).step_by(8) {
+            assert_eq!(
+                rocket_affine(Tilt::Pitch(15), std::f32::consts::FRAC_PI_4, facing),
+                None
+            );
+            assert_eq!(
+                rocket_affine(Tilt::Pitch(30), std::f32::consts::FRAC_PI_2, facing),
+                None
+            );
+            // Midpoints around the 30° isometric camera elevation (28.5°, 31.5°):
+            // tiny bounded residual lean across all 32 headings including straight South.
+            for deg in [28.5f32, 31.5f32, 43.5f32] {
+                let drawn = rocket_pitches(deg.to_radians())[0];
+                if let Some(m) = rocket_affine(drawn, deg.to_radians(), facing) {
+                    let max = m.iter().map(|v| v.abs()).fold(0.0f32, f32::max);
+                    assert!(
+                        max < 0.15,
+                        "deg {deg} facing {facing}: excessive lean {max}"
+                    );
+                }
+            }
+        }
+    }
+
     use crate::render::native_z::{ZGradient, pack_voxel_z_gradient};
 
     /// A picture is placed from its own draw point and reads its own page in
@@ -245,6 +628,16 @@ mod tests {
         assert_eq!((drawn.depth, drawn.z_adjust), (voxel.depth, voxel.z_adjust));
         assert_eq!(drawn.z_gradient, voxel.z_gradient);
         assert_eq!(drawn.zshape_origin, voxel.zshape_origin);
+
+        // Tilt the picture around its own draw point, including its offset.
+        let tilted = SpriteInstance {
+            affine: [0.0, 0.5, -0.25, 0.0],
+            ..voxel
+        };
+        let (target, drawn) = picture_instance(picture, tilted, [100.0, 200.0]);
+        assert_eq!(target, ObjectTexture::ShpPage(7));
+        assert_eq!(drawn.position, [60.0, 176.25]);
+        assert_eq!(drawn.affine, tilted.affine);
     }
 
     #[test]

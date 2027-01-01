@@ -35,7 +35,7 @@ pub fn refresh_cell_lighting(sim_runtime: &SimHost, presentation: &mut MatchPres
     let Some(runtime) = sim_runtime.runtime() else {
         return;
     };
-    let Some(terrain) = runtime.resources.terrain_template.as_ref() else {
+    let Some(terrain) = runtime.presentation_terrain() else {
         return;
     };
     let detail_level = presentation.in_game_options().detail_level;
@@ -73,7 +73,15 @@ pub fn refresh_entity_atlases(
         return;
     };
     let Some(asset_manager) = process_assets.manager() else {
-        log::warn!("Atlas refresh skipped: no asset manager available");
+        static MISSING_MANAGER_WARN: crate::util::logging::RateLimited =
+            crate::util::logging::RateLimited::new(60_000);
+        if let Some(suppressed) =
+            MISSING_MANAGER_WARN.check(crate::util::observability::monotonic_millis())
+        {
+            log::warn!(
+                "Atlas refresh skipped: no asset manager available ({suppressed} similar report(s) suppressed)"
+            );
+        }
         return;
     };
     let (atlases, colors, map_view) = presentation.atlas_sync_parts_mut();

@@ -302,7 +302,85 @@ pub(crate) fn command_allowed_asks(
         .collect()
 }
 
-/// What `CommandAllowed` leaves of `command`, when `asked` of its actors
+/// `command` without the actors that hold a module's `IgnoreOrders` modifier
+/// (`modifiers`); the command as sent while no object holds one.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "narrow owner inputs for obeying_actors"
+)]
+pub(crate) fn obeying_actors(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    entities: &crate::sim::entity_store::EntityStore,
+    modifiers: &super::ModifierStore,
+    rules: &RuleSet,
+    command: &Command,
+) -> CommandAdmission {
+    if !modifiers.holds(super::Stat::IgnoreOrders) {
+        return CommandAdmission::Allowed;
+    }
+    // Every command that orders an object counts, one without an appendix
+    // 8.3 number too.
+    let decoded;
+    let command_read = match command {
+        Command::SynchronizedRecord { record } => {
+            decoded = crate::sim::world::house_record_command(
+                playfield_bounds,
+                playfield_size_height,
+                interner,
+                session,
+                houses,
+                terrain,
+                record,
+                rules,
+            );
+            decoded.as_ref()
+        }
+        _ => Some(command),
+    };
+    let actors: Vec<u64> = match command_read {
+        Some(Command::SetRally { producer_ids, .. }) => producer_ids.clone(),
+        Some(Command::PlanningRecord { .. }) => super::order_types::command_request(
+            playfield_bounds,
+            playfield_size_height,
+            interner,
+            session,
+            houses,
+            terrain,
+            rules,
+            command,
+        )
+        .map(|request| request.actors)
+        .unwrap_or_default(),
+        Some(command) => match *command {
+            Command::TogglePrimaryFactory { entity_id } => vec![entity_id],
+            // The order is the tank's inside.
+            Command::EjectBunker { bunker_id } => entities
+                .get(bunker_id)
+                .and_then(|bunker| bunker.bunker.occupant())
+                .into_iter()
+                .collect(),
+            ref command => command.ordered_object().into_iter().collect(),
+        },
+        None => Vec::new(),
+    };
+    let asked = actors.len();
+    let obeying = actors
+        .into_iter()
+        .filter(|&actor| {
+            entities
+                .get(actor)
+                .is_none_or(|entity| !entity.module_ignores_orders())
+        })
+        .collect();
+    command_admission(command, asked, obeying)
+}
+
+/// What `CommandAllowed` or `IgnoreOrders` leaves of `command`, when `asked` of its actors
 /// were asked and `allowed` were not refused.
 pub(crate) fn command_admission(
     command: &Command,

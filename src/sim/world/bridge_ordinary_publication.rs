@@ -57,6 +57,9 @@ pub fn repair_from_engineer(
     ramp_repair::repair(&mut host, input, family)?;
     let changed = host.changed;
     if changed {
+        // The span validated its bridge record before it built the deck, and
+        // asks for no connectivity when another route already joins the banks.
+        live.update_bridge_connectivity(false)?;
         live.sim.navigation_requests.bridge_changed();
     }
     Ok(())

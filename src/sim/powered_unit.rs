@@ -64,7 +64,6 @@
 //!   Retail `evamd.ini` has both lines, but no retail campaign gives such a
 //!   house a center (`app::match_runtime::sound_dispatch`).
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_firestorm::FirestormHouses;
@@ -108,6 +107,7 @@ use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::object_deselect;
 use crate::sim::world::techno_select;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
+pub use vera20k_sim_world::sim::powered_unit_state::Deactivation;
 
 pub use vera20k_sim_world::sim::powered_unit_state::PoweredCenter;
 
@@ -115,29 +115,6 @@ pub use vera20k_sim_world::sim::powered_unit_state::PoweredCenter;
 pub(crate) const EVA_ROBOT_TANKS_OFFLINE: &str = "EVA_RobotTanksOffline";
 /// String `0x00824FE4`.
 pub(crate) const EVA_ROBOT_TANKS_BACK_ONLINE: &str = "EVA_RobotTanksBackOnline";
-
-/// `TechnoClass+0x1C8`: offline for want of a powering building (a Robot
-/// Tank). `TechnoClass::Deactivate @ 0x0070FC90` raises it and `Reactivate @
-/// 0x0070FBE0` clears it; selection, orders, fire, the select voice and the
-/// voxel draw read it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub struct Deactivation {
-    offline: bool,
-}
-
-impl Deactivation {
-    /// The object is offline.
-    pub const fn is_offline(self) -> bool {
-        self.offline
-    }
-
-    /// Install a fixture's state.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_for_test(&mut self, offline: bool) {
-        self.offline = offline;
-    }
-}
 
 /// The `PowersUnit=` arms of the operational-edge dispatcher
 /// (`0x004549B0`), which run before the rest of it: coming online, an
@@ -247,7 +224,7 @@ pub(super) fn powered_center_removed(
     let Some(building) = entities.get(id) else {
         return;
     };
-    if building.category() != EntityCategory::Structure
+    if !building.category().is_structure()
         || !building.building.building_powered_center.is_counted()
     {
         return;
@@ -410,7 +387,7 @@ struct PoweredUnits<'t> {
 impl<'t> PoweredUnits<'t> {
     fn new(owner: InternedId, unit_type: &'t str) -> Self {
         Self {
-            units: EntityStore::descending_ids(|category| category == EntityCategory::Unit),
+            units: EntityStore::descending_ids(|category| category.is_unit()),
             owner,
             unit_type,
         }
@@ -572,7 +549,7 @@ impl Simulation {
         };
         let selected = self.substrate.entities.is_selected(id);
         let focus =
-            (entity.category() == EntityCategory::Structure).then(|| entity.archive_target());
+            (entity.category().is_structure()).then(|| entity.archive_target());
         self.techno_deactivate(id, rules, effects);
         if selected {
             let mut silent = effects.without_selection_voice();
@@ -708,7 +685,7 @@ pub(crate) fn stop_ares_deactivated_unit_driving(
         return;
     };
     if !status.is_offline()
-        || entity.category() != EntityCategory::Unit
+        || !entity.category().is_unit()
         || entity.navigation.nav_com().is_none()
         || entity.lift().source().is_some()
         || crate::sim::movement::motion_query::is_moving(entity) != Some(true)
@@ -935,7 +912,7 @@ impl Simulation {
             .status_mut(id)
             .expect("same object")
             .deactivated_mut()
-            .offline = deactivated;
+            .latch(deactivated);
     }
 }
 

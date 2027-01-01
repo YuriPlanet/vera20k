@@ -25,17 +25,14 @@ pub struct RealCellBridgeFlags0x1180 {
 
 impl RealCellBridgeFlags0x1180 {
     fn from_grid(grid: &ResolvedTerrainGrid) -> Self {
-        let flags_or_unallocated = grid
-            .cells
-            .iter()
-            .enumerate()
-            .map(|(index, cell)| {
+        let flags_or_unallocated = (0..grid.slot_count())
+            .map(|index| {
                 if grid
                     .native_allocated
                     .as_deref()
                     .is_none_or(|mask| mask.get(index).copied().unwrap_or(false))
                 {
-                    (cell.bridge_facts.raw_flags & RETAINED_CELLCLASS_BRIDGE_FLAG_MASK) as u16
+                    (grid.hot_cell(index).raw_flags & RETAINED_CELLCLASS_BRIDGE_FLAG_MASK) as u16
                 } else {
                     UNALLOCATED_REAL_CELL_BRIDGE_FLAGS
                 }
@@ -81,7 +78,7 @@ impl StampCells for Vec<ResolvedTerrainCell> {
     }
 }
 
-impl StampCells for crate::util::synced::ChunkedVec<ResolvedTerrainCell> {
+impl StampCells for crate::util::synced::SharedChunks<ResolvedTerrainCell> {
     fn cell_count(&self) -> usize {
         self.len()
     }

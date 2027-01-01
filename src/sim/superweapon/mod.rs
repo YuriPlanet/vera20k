@@ -56,6 +56,7 @@ mod emp_pulse;
 #[cfg(all(test, tests_sim_superweapon))]
 mod emp_pulse_tests;
 mod fire;
+pub(crate) use fire::launch_from_trigger;
 mod firewall;
 #[cfg(all(test, tests_sim_superweapon))]
 mod firewall_tests;
@@ -151,7 +152,8 @@ use crate::sim::world::{SimSoundEvent, Simulation};
 use crate::util::native_x87::{MaskedX87Chop53, MaskedX87Ordering, NativeF32Bits, NativeF64Bits};
 #[cfg(test)]
 pub(crate) use chronosphere::super_placement_anims;
-pub(crate) use targeting::ares_house_relation;
+pub use protect::techno_affected;
+pub use targeting::ares_house_relation;
 #[cfg(any(test, feature = "test-support"))]
 pub use targeting::super_weapon_target_check;
 pub(crate) use two_stage::validate_paid_super_weapon_selections;
@@ -432,9 +434,42 @@ pub(crate) type HouseSuperWeapons = std::collections::BTreeMap<InternedId, Super
 #[serde(transparent)]
 pub struct SuperWeapons {
     by_house: std::collections::BTreeMap<InternedId, HouseSuperWeapons>,
+    /// The House and type a map trigger is launching, for the length of that
+    /// launch (`fire::launch_from_trigger`).
+    #[serde(skip)]
+    trigger_launch: Option<(InternedId, InternedId)>,
 }
 
 impl SuperWeapons {
+    /// Whether the Launch of `owner`'s Super of `sw_type` runs for a map
+    /// trigger: Launch's second argument (`[ESP+8]`) is then 0 even for the
+    /// player's House, and its player tail does not run.
+    pub(super) fn trigger_launches(&self, owner: InternedId, sw_type: InternedId) -> bool {
+        self.trigger_launch == Some((owner, sw_type))
+    }
+
+    /// What Launch reports to the clients once it fired.
+    pub(super) fn launched_event(
+        &self,
+        owner: InternedId,
+        sw_type: InternedId,
+        world: crate::sim::anim_class::AnimWorldCoord,
+    ) -> SimSoundEvent {
+        if self.trigger_launches(owner, sw_type) {
+            SimSoundEvent::SuperWeaponLaunchedByTrigger {
+                owner,
+                sw_type,
+                world,
+            }
+        } else {
+            SimSoundEvent::SuperWeaponLaunched {
+                owner,
+                sw_type,
+                world,
+            }
+        }
+    }
+
     pub fn get(&self, house: &InternedId) -> Option<&HouseSuperWeapons> {
         self.by_house.get(house)
     }
@@ -469,6 +504,20 @@ impl SuperWeapons {
             .get_mut(house)
             .into_iter()
             .flat_map(|supers| supers.iter_mut())
+    }
+
+    /// Every running charge counts `frames` later (the dropship loadout
+    /// phase). A stopped one keeps its remainder.
+    pub(crate) fn delay_charges(&mut self, frames: i32) {
+        for instance in self
+            .by_house
+            .values_mut()
+            .flat_map(|supers| supers.values_mut())
+        {
+            let mut timer = instance.charge_timer();
+            timer.delay(frames);
+            instance.store_charge_timer(timer);
+        }
     }
 
     pub(crate) fn iter(
@@ -692,6 +741,17 @@ impl SuperWeaponInstance {
         self.is_ready
     }
 
+    /// Kratos `FireSuperManager::RealLaunch`: non-real launches force the
+    /// retained Super charged before the stock Launch consumes it.
+    pub(crate) fn force_charged_for_kratos(
+        &mut self,
+        sw: &crate::rules::superweapon_type::SuperWeaponType,
+        current_frame: u32,
+    ) {
+        self.is_active = true;
+        self.set_charged(sw, current_frame);
+    }
+
     /// Held for low power or by the user ([`Self::suspend`]).
     pub fn is_suspended(&self) -> bool {
         self.is_suspended
@@ -896,6 +956,12 @@ impl SuperWeaponInstance {
     /// the House's one charge.
     pub fn charge_owner(&self) -> Option<u64> {
         self.charge_owner
+    }
+
+    /// How many per-building secondary charges this Super currently tracks
+    /// (VERA's Superweapon Limit); zero in stock games.
+    pub fn building_charge_count(&self) -> usize {
+        self.building_charges.len()
     }
 
     /// Whether a launch from the left support powers bar names its building
@@ -1160,6 +1226,12 @@ impl SuperWeaponInstance {
     /// `SuperClass+0x62`, the Chronosphere's source cell.
     pub fn chrono_cell(&self) -> (u16, u16) {
         self.chrono_cell
+    }
+
+    /// Install a fixture source cell for ChronoSourceCell tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_chrono_cell_for_test(&mut self, cell: (u16, u16)) {
+        self.chrono_cell = cell;
     }
 
     /// `SuperClass+0x68`, the ChronoPlacement anim the Super holds.
@@ -1442,6 +1514,25 @@ impl SuperWeaponInstance {
         }
     }
 
+    fn draining_paid_battery(&self, sw: &SuperWeaponType) -> bool {
+        self.charge_drain_state == 2
+            && sw.kind == crate::rules::superweapon_type::SuperWeaponKind::Battery
+            && sw.use_charge_drain
+            && sw.money_amount != 0
+    }
+
+    // Stopping reverses the power effect without a second transaction.
+    fn can_stop_paid_battery(&self, rules: &RuleSet, sw: &SuperWeaponType) -> bool {
+        self.draining_paid_battery(sw)
+            && !sw.pre_click
+            && !sw.post_click
+            && self.is_active
+            && !self.is_suspended
+            && rules
+                .super_weapon_metadata(&sw.id)
+                .is_some_and(|metadata| !metadata.charge().unstoppable())
+    }
+
     /// SuperClass::CanFire6CC360, used by Select6AAEEA before selecting a
     /// target. This is distinct from ClickFire: no granted/timer test, and
     /// charge-drain types read their signed state rather than IsReady.
@@ -1532,6 +1623,13 @@ impl SuperWeaponInstance {
             timer.pause(frame);
         }
         self.store_charge_timer(timer);
+    }
+
+    /// Put back the recharge `before` had, each building's own included.
+    fn restore_recharge(&mut self, before: Self) {
+        self.store_charge_timer(before.charge_timer());
+        self.charge_owner = before.charge_owner;
+        self.building_charges = before.building_charges;
     }
 
     /// ClickFire6CB954/6CB9D9: human stop/start. The timer/state writes
@@ -2024,8 +2122,9 @@ pub fn superweapon_views_for_owner(
         // belong to the extension that reads them: Ares, or Phobos's own
         // copies when Ares is absent. Without either a cameo is never
         // darkened or refused for them.
-        let can_afford =
-            !extension || money::can_afford(&sim.houses, *owner, financial_type(rules, sw_type));
+        let can_afford = !extension
+            || (ares && inst.can_stop_paid_battery(rules, sw_type))
+            || money::can_afford(&sim.houses, *owner, financial_type(rules, sw_type));
         let constraints_blocked = extension
             && rules
                 .super_weapon_metadata(type_id_str)
@@ -2583,7 +2682,7 @@ fn owned_live_buildings<'w>(
         .flat_map(|house| house.base_projection().buildings())
         .filter_map(|&id| entities.get_with_status(id))
         .filter(move |&(building, status)| {
-            building.category() == crate::map::entities::EntityCategory::Structure
+            building.category().is_structure()
                 && !status.is_dying()
                 && !status.in_limbo()
                 && building.owner() == owner
@@ -2596,16 +2695,8 @@ fn owned_live_buildings<'w>(
 /// none, or the house has a building of that type on the map
 /// (`HouseClass+0x5550`). The provider test (`0x00457630`) and the
 /// detection EVA (`0x004468FA..0x00446935`) read it. Retail names none.
-fn aux_building_present(
-    interner: &StringInterner,
-    houses: &Houses,
-    rules: &RuleSet,
-    owner: InternedId,
-    sw: &SuperWeaponType,
-) -> bool {
-    sw.aux_building
-        .as_deref()
-        .is_none_or(|aux| owned_building_present(interner, houses, rules, owner, aux))
+fn aux_building_present(sw: &SuperWeaponType, present: impl Fn(&str) -> bool) -> bool {
+    sw.aux_building.as_deref().is_none_or(present)
 }
 
 fn owned_building_present(
@@ -2646,6 +2737,58 @@ pub fn super_weapon_available(
     owner: InternedId,
     name: &str,
 ) -> bool {
+    available_with_capture(
+        entities,
+        interner,
+        session,
+        houses,
+        super_weapons,
+        rules,
+        owner,
+        name,
+        None,
+    )
+}
+
+/// Predict a tech site's benefit using the same eligibility rules as a grant.
+/// Include the site itself when evaluating required and forbidden buildings.
+pub fn capture_grants_power(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    site: &crate::rules::object_type::ObjectType,
+    accepts: impl Fn(&str) -> bool,
+) -> bool {
+    type_super_weapons(site).any(|name| {
+        accepts(name)
+            && rules.super_weapon(name).is_some_and(|power| {
+                sim.session.game_options().super_weapons || !power.disableable_from_shell
+            })
+            && available_with_capture(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.houses,
+                &sim.super_weapons,
+                rules,
+                owner,
+                name,
+                Some(&site.id),
+            )
+    })
+}
+
+fn available_with_capture(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    super_weapons: &crate::sim::superweapon::SuperWeapons,
+    rules: &RuleSet,
+    owner: InternedId,
+    name: &str,
+    incoming: Option<&str>,
+) -> bool {
     #[cfg(not(feature = "phobos"))]
     let _ = entities;
     #[cfg(feature = "phobos")]
@@ -2653,6 +2796,10 @@ pub fn super_weapon_available(
         return false;
     }
 
+    let present = |id: &str| {
+        incoming.is_some_and(|site| site.eq_ignore_ascii_case(id))
+            || owned_building_present(interner, houses, rules, owner, id)
+    };
     let allowed = if rules.ares_form() {
         let Some(metadata) = rules.super_weapon_metadata(name) else {
             return false;
@@ -2671,10 +2818,7 @@ pub fn super_weapon_available(
         if !policy.allows_controller(house.is_controlled_by_human(session.rule_policy())) {
             return false;
         }
-        if metadata
-            .native_auxiliary()
-            .is_some_and(|aux| !owned_building_present(interner, houses, rules, owner, aux))
-        {
+        if metadata.native_auxiliary().is_some_and(|aux| !present(aux)) {
             return false;
         }
         let country = house
@@ -2683,13 +2827,13 @@ pub fn super_weapon_available(
             .and_then(|id| rules.country_index(id))
             .map_or(0, |index| i32::from(index.0));
         policy.allows_country(country)
-            && metadata.building_requirements().is_none_or(|requirements| {
-                requirements.allows(|id| owned_building_present(interner, houses, rules, owner, id))
-            })
+            && metadata
+                .building_requirements()
+                .is_none_or(|requirements| requirements.allows(present))
     } else {
         rules
             .super_weapon(name)
-            .is_some_and(|sw| aux_building_present(interner, houses, rules, owner, sw))
+            .is_some_and(|sw| aux_building_present(sw, present))
     };
 
     #[cfg(feature = "phobos")]
@@ -2921,11 +3065,11 @@ pub fn building_super_charges(
         .collect()
 }
 
-/// A BuildingType's Super definitions: `SuperWeapon=`, `SuperWeapon2=` and,
-/// with Ares, `SuperWeapons=` (`BuildingTypeExt::ExtData::GetSuperWeapons @
-/// 1000D700`), in that order, unfiltered. Only the Ares reader fills the
-/// `SuperWeapons=` list, and that key turns Ares on, so the list is empty in
-/// a game Ares doesn't play in.
+/// A BuildingType's Super definitions: `SuperWeapon=`, `SuperWeapon2=` and
+/// `SuperWeapons=` (`BuildingTypeExt::ExtData::GetSuperWeapons @ 1000D700`),
+/// in that order, unfiltered. Ares fills the list when it plays; Phobos also
+/// reads it without Ares, so a Phobos game without Ares can carry additional
+/// superweapon references here.
 pub(crate) fn type_super_weapons(
     object: &crate::rules::object_type::ObjectType,
 ) -> impl Iterator<Item = &str> {
@@ -3096,11 +3240,11 @@ fn finish_ares_launch(
     // Common Launch10032F15 records success before its activation EVA.
     // Emit once here, after Activate has finished all immediate payloads.
     let [x, y, z] = deck_coords(terrain, cell);
-    sounds.emit(SimSoundEvent::SuperWeaponLaunched {
+    sounds.emit(super_weapons.launched_event(
         owner,
-        sw_type: typ,
-        world: crate::sim::components::DriveCoord { x, y, z }.into(),
-    });
+        typ,
+        crate::sim::components::DriveCoord { x, y, z }.into(),
+    ));
     // 10032FC3: the data type's EVA_Activated unless the Flags hold NoEVA.
     if !flags.has(F::NO_EVA) {
         sounds.emit(SimSoundEvent::AresSuperWeaponActivatedEva { sw_type: data });
@@ -3408,6 +3552,32 @@ pub(crate) fn step_owned_supers_walk(
             SuperHold::Unchanged => continue,
             SuperHold::Deactivate => {
                 instance.deactivate();
+                if rules.fixes_original_bugs()
+                    && sw.kind == crate::rules::superweapon_type::SuperWeaponKind::ChronoSphere
+                    && sw.pre_click
+                {
+                    instance.one_time = false;
+                    // The cursor has moved to the destination. Paid selections
+                    // already release their animation and notify it below.
+                    if walk
+                        .paid_before
+                        .is_none_or(|ticket| ticket.source != type_id)
+                    {
+                        Simulation::release_super_anim(
+                            substrate,
+                            super_weapons,
+                            walk.owner,
+                            type_id,
+                        );
+                        for sw_type in paired_post_click_destinations(interner, rules, type_id, sw)
+                        {
+                            sounds.emit(SimSoundEvent::SuperWeaponStatusChanged {
+                                owner: walk.owner,
+                                sw_type,
+                            });
+                        }
+                    }
+                }
                 true
             }
             SuperHold::Suspend(on) => {
@@ -3750,6 +3920,15 @@ pub(crate) fn spy_grant_super(
 }
 
 impl crate::sim::world::Simulation {
+    /// Initialize a house's superweapon instances from the native constructor.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn construct_house_supers_for_test(&mut self, rules: &RuleSet, owner: InternedId) {
+        construct_house_supers(
+            &mut self.interner, &mut self.native_unique_ids, &mut self.super_weapons,
+            self.session.binary_frame(), rules, owner, false,
+        );
+    }
+
     /// [`trigger_grant_super`] of `type_id` to `owner` in this world.
     #[cfg(any(test, feature = "test-support"))]
     pub fn trigger_grant_super_for_test(

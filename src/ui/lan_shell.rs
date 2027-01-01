@@ -17,6 +17,8 @@ pub const CREATE: u16 = 0x6CC;
 pub const JOIN: u16 = 0x6CD;
 /// The dedicated Observe button is hidden in the original BB resource.
 pub const OBSERVE: u16 = 0x6CE;
+/// VERA's Direct Connect button: its own control id and stacked slot.
+pub const DIRECT_CONNECT: u16 = 0x6CF;
 pub const BACK: u16 = 0x5C0;
 pub const NAME: u16 = 0x541;
 /// The name edit's limit: 16 units, each a code-page byte in gamemd.
@@ -38,6 +40,12 @@ pub const PAGE: MenuPageSpec = MenuPageSpec {
     stacked: &[
         MenuPageButtonSpec::new(CREATE, 122, "GUI:New", "STT:LobbyButtonNew"),
         MenuPageButtonSpec::new(JOIN, 149, "GUI:Join", "STT:LobbyButtonJoin"),
+        MenuPageButtonSpec::new(
+            DIRECT_CONNECT,
+            176,
+            "VERA:DirectConnect",
+            "VERA:DirectConnectTooltip",
+        ),
     ],
     back: MenuPageButtonSpec::new(BACK, 346, "GUI:MainMenu", "STT:LobbyButtonBack"),
 };
@@ -48,6 +56,7 @@ pub fn tooltip_key(control: u16) -> Option<&'static str> {
         CREATE => "STT:LobbyButtonNew",
         JOIN => "STT:LobbyButtonJoin",
         OBSERVE => "STT:LobbyButtonObserve",
+        DIRECT_CONNECT => "VERA:DirectConnectTooltip",
         BACK => "STT:LobbyButtonBack",
         CHAT => "STT:LobbyEditInput",
         NAME => "STT:LobbyEditYourName",
@@ -168,6 +177,8 @@ pub enum LanLobbyAction {
         game_id: Option<u64>,
         observe: bool,
     },
+    /// VERA's Direct Connect button: open the address box, then join that host.
+    DirectConnect,
     Back,
     NameChanged(String),
     SendChat(Vec<u16>),
@@ -236,6 +247,28 @@ pub fn chat_key(
     code: Option<winit::keyboard::KeyCode>,
     text: Option<&str>,
 ) -> Option<Vec<u16>> {
+    chat_key_with_command(controller, dialog, code, text, None)
+}
+
+/// Local room commands can contain a long file path or all 120 seats.
+/// Never truncate one to a different path or amount.
+fn setup_command_prefix<'a>(text: &str, command: &'a str) -> Option<&'a str> {
+    let word = text.split_whitespace().next()?;
+    if word.eq_ignore_ascii_case("/ai") {
+        Some("/ai")
+    } else {
+        word.eq_ignore_ascii_case(command).then_some(command)
+    }
+}
+
+/// Keep the ordinary chat cap for everything else.
+pub fn chat_key_with_command(
+    controller: &mut DialogController,
+    dialog: DialogResourceId,
+    code: Option<winit::keyboard::KeyCode>,
+    text: Option<&str>,
+    command: Option<&str>,
+) -> Option<Vec<u16>> {
     let node = controller.control(dialog, CHAT)?;
     if controller.focused_control(dialog) != Some(CHAT) {
         return None;
@@ -246,7 +279,27 @@ pub fn chat_key(
         let submitted = controller.drain_events().into_iter().any(
             |event| matches!(event, vera20k_gui::UiEvent::Submitted { node: n, .. } if n == node),
         );
-        if submitted {
+        if let Some(command) = command
+            && let Some(edit) = controller.gui_mut().edit_state(node)
+            && let Some(prefix) = setup_command_prefix(&String::from_utf16_lossy(&edit.units), command)
+        {
+            if edit.units.len() > 2048 {
+                // An oversized paste must stay invalid even if more digits follow.
+                let invalid = format!("{prefix} ?");
+                if submitted {
+                    controller.set_text(dialog, CHAT, "");
+                    sent = Some(invalid.encode_utf16().collect());
+                } else {
+                    controller.set_text(dialog, CHAT, &invalid);
+                }
+                // A paste arrives one character at a time. Discard its tail
+                // so it cannot turn the invalid marker into another command.
+                break;
+            } else if submitted {
+                controller.set_text(dialog, CHAT, "");
+                sent = Some(edit.units);
+            }
+        } else if submitted {
             sent = submit_chat_edit(controller.gui_mut(), node);
         } else {
             cap_chat_edit(controller.gui_mut(), node);
@@ -513,12 +566,16 @@ impl LanLobbyState {
 
     pub fn replace_games(&mut self, games: Vec<LanGameRow>) -> Option<LanLobbyAction> {
         let before = self.selected_game;
+        let old_id = self.selected_game().map(|row| row.id);
         self.games = games;
         //5DB9B0 clamps the numeric selection, preserving top index; it does
         // not reselect by name when discovery rows are reordered.
         self.selected_game = before.min(self.games.len());
-        (self.selected_game != before).then(|| LanLobbyAction::SelectGame {
-            game_id: self.selected_game().map(|row| row.id),
+        // A route change may remove a row in the middle. Keep the numeric
+        // selection but ask for the players of the game now at that index.
+        let game_id = self.selected_game().map(|row| row.id);
+        (self.selected_game != before || game_id != old_id).then_some(LanLobbyAction::SelectGame {
+            game_id,
             change: LanSelectionChange::Clamped,
         })
     }
@@ -598,6 +655,7 @@ impl LanLobbyState {
                 game_id: self.selected_game().map(|row| row.id),
                 observe: control == OBSERVE || observer,
             },
+            DIRECT_CONNECT => LanLobbyAction::DirectConnect,
             BACK => LanLobbyAction::Back,
             OBSERVER_IMAGE | OBSERVER_TOGGLE => {
                 return Some(LanLobbyAction::ObserverChanged(!observer));
@@ -951,6 +1009,29 @@ mod tests {
     }
 
     #[test]
+    fn room_credit_commands_keep_every_digit_without_extending_chat() {
+        let submit = |line: &str, command: Option<&str>| {
+            let (mut controller, _) = bb();
+            let enter = Some(winit::keyboard::KeyCode::Enter);
+            chat_key_with_command(&mut controller, PAGE.dialog, None, Some(line), command);
+            let sent = chat_key_with_command(&mut controller, PAGE.dialog, enter, None, command);
+            assert_eq!(controller.text(PAGE.dialog, CHAT), "");
+            String::from_utf16(&sent.unwrap()).unwrap()
+        };
+        for (seats, amount) in [(18, "10000"), (120, "1,000,000")] {
+            let line = format!(" /HC {}", vec![amount; seats].join("/"));
+            assert_eq!(submit(&line, Some("/hc")), line);
+            assert_eq!(submit(&line, None).len(), 110);
+        }
+        assert_eq!(submit(&format!("/hcz {}", "1".repeat(145)), Some("/hc")).len(), 110);
+        assert_eq!(submit(&format!("/hc {}", "1".repeat(2045)), Some("/hc")), "/hc ?");
+        let file = format!("/ai file /bots/{}guest.wasm", "local/".repeat(35));
+        assert_eq!(submit(&file, Some("/hc")), file);
+        assert_eq!(submit(&format!("/ai file {}", "x".repeat(2048)), Some("/hc")), "/ai ?");
+        assert_eq!(submit(&format!("/air {}", "x".repeat(145)), Some("/hc")).len(), 110);
+    }
+
+    #[test]
     fn chat_enter_matches_original_newedit_parent_getter_and_clear_chain() {
         for row in native()["chat"].as_array().unwrap() {
             let units: Vec<u16> = serde_json::from_value(row["input"].clone()).unwrap();
@@ -1040,6 +1121,23 @@ mod tests {
     }
 
     #[test]
+    fn retiring_a_route_refreshes_the_game_at_the_same_index() {
+        let mut lobby = LanLobbyState::new("Guest");
+        let row = |id| LanGameRow { id, name: format!("Game {id}"), open: true };
+        lobby.replace_games(vec![row(1), row(2)]);
+        lobby.select_game(1);
+        assert_eq!(
+            lobby.replace_games(vec![row(2)]),
+            Some(LanLobbyAction::SelectGame {
+                game_id: Some(2),
+                change: LanSelectionChange::Clamped,
+            })
+        );
+        assert_eq!(lobby.selected_game, 1);
+        assert_eq!(lobby.replace_games(vec![row(2)]), None);
+    }
+
+    #[test]
     fn discovery_clamps_selection_and_join_remains_an_intent() {
         let mut lobby = LanLobbyState::new("Tester");
         let rows = (0..3)
@@ -1119,5 +1217,68 @@ mod tests {
         for (w, h) in [(640, 480), (800, 600), (1024, 768), (1280, 1024)] {
             assert!(LanLobbyLayout::wide(w, h).is_none(), "{w}x{h}");
         }
+    }
+}
+
+#[cfg(all(test, tests_ui))]
+mod direct_connect_tests {
+    use super::*;
+
+    #[test]
+    fn direct_connect_has_a_separate_click_target_and_usable_dialog_at_both_widths() {
+        use crate::ui::shell::{geom, modal, page};
+        for (w, h) in [(800, 600), (1600, 900)] {
+            let scale = geom::shell_scale(w, h);
+            let layout =
+                LanLobbyLayout::wide(w, h).unwrap_or_else(|| LanLobbyLayout::new(w, h, scale));
+            let join = layout.widget_rect(JOIN).unwrap();
+            let button = layout.widget_rect(DIRECT_CONNECT).unwrap();
+            assert!(join.y + join.h <= button.y);
+            assert!(button.y + button.h <= layout.widget_rect(BACK).unwrap().y);
+            let mut dialogs = DialogController::default();
+            dialogs.push(PAGE.dialog);
+            let root = dialogs.root_in(PAGE.dialog).unwrap();
+            page::ensure_built(dialogs.gui_mut(), root, spec);
+            page::sync_rects(dialogs.gui_mut(), root, |id| layout.widget_rect(id));
+            let (x, y) = (button.x + button.w / 2, button.y + button.h / 2);
+            dialogs.on_pointer_down(x, y);
+            dialogs.on_pointer_up(x, y);
+            let events = dialogs.drain_events();
+            assert!(
+                page::page_events(dialogs.gui(), events)
+                    .contains(&page::PageEvent::Activated(DIRECT_CONNECT))
+            );
+
+            let popup = modal::lan_direct_connect_layout_on(w, h, scale);
+            for rect in [popup.address_label, popup.address, popup.ok, popup.cancel] {
+                assert!(rect.w > 0 && rect.h > 0);
+                assert!(popup.dialog.contains(rect.x, rect.y));
+                assert!(
+                    popup
+                        .dialog
+                        .contains(rect.x + rect.w - 1, rect.y + rect.h - 1)
+                );
+            }
+            assert!(popup.address_label.y + popup.address_label.h <= popup.address.y);
+            assert!(popup.address.y + popup.address.h <= popup.ok.y.min(popup.cancel.y));
+            assert!(popup.ok.x + popup.ok.w <= popup.cancel.x);
+        }
+    }
+
+    #[test]
+    fn direct_connect_button_is_on_the_lan_lobby_page() {
+        assert!(PAGE.button(DIRECT_CONNECT).is_some());
+        assert_eq!(
+            tooltip_key(DIRECT_CONNECT),
+            Some("VERA:DirectConnectTooltip")
+        );
+        let mut lobby = LanLobbyState::new("Tester");
+        assert_eq!(
+            lobby.activate(DIRECT_CONNECT, false),
+            Some(LanLobbyAction::DirectConnect)
+        );
+        assert!(lobby.pending_command);
+        lobby.set_enabled(true);
+        assert!(!lobby.pending_command);
     }
 }

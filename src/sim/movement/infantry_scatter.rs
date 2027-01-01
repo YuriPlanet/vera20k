@@ -56,7 +56,7 @@ use crate::sim::world::owner_is_human;
 /// infantryman: the Foot tail (0x004D965D) dispatches to the active
 /// locomotor supplied by the type or a temporary controller.
 fn represented_infantry_destination(actor: &crate::sim::game_entity::GameEntity) -> bool {
-    actor.category() == crate::map::entities::EntityCategory::Infantry
+    actor.category().is_infantry()
         && actor
             .locomotor
             .as_ref()
@@ -315,10 +315,13 @@ impl Simulation {
     /// execute the original body.
     ///
     /// [`null_start_direction`]: super::scatter_cell::null_start_direction
+    ///
+    /// Without `process_now` the locomotor waits for the man's next turn.
     pub(super) fn infantry_scatter_null(
         &mut self,
         id: u64,
         flags: ScatterFlags,
+        process_now: bool,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
@@ -389,7 +392,7 @@ impl Simulation {
                 cell,
                 rules,
                 registry,
-                true,
+                process_now,
                 frame_effects,
             );
         }
@@ -621,7 +624,7 @@ impl Simulation {
         if kind == Some(LocomotorKind::Walk) && self.path_grid().is_none() {
             return Err(String::from("Scatter Process requires navigation"));
         }
-        self.process_active_locomotor(
+        self.process_active_locomotor_now(
             id,
             rules,
             &mut crate::sim::world::ObjectAiCtx {
@@ -1028,6 +1031,7 @@ impl Simulation {
                 &self.substrate.occupancy,
                 &mut self.substrate.entities,
                 &self.substrate.miners,
+                &mut self.substrate.call_follow_ups,
                 &self.substrate.voxel_anims,
                 &self.interner,
                 &self.terrain_objects,
@@ -1113,6 +1117,7 @@ impl Simulation {
                     self.map.resolved_terrain.as_ref(),
                     Some((rules, &self.interner)),
                 )?;
+                self.teleport_unlimbo_scatter(id, point, rules, frame_effects);
                 let accepted = teleport_move_to(
                     self.playfield_bounds(),
                     self.playfield_size_height(),

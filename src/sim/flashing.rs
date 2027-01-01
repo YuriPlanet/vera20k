@@ -15,13 +15,12 @@
 /// The signed native flash dword `TechnoClass+0xF0`, owned by this module.
 /// Each writer's value is kept with all its bits. `+0xF4` is a parity cache
 /// for drawing, not a separate gameplay timer.
+use crate::sim::game_entity::GameEntityRuntime;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::intern::StringInterner;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::vision::FogState;
 use crate::sim::world::ObjectSubstrate;
-
-pub use vera20k_sim_world::sim::flashing_state::Flashing;
 
 impl crate::sim::world::Simulation {
     /// vt+0x148 `Flash(frames)` on a represented object. Every Foot class

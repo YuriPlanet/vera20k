@@ -553,8 +553,9 @@ impl AttachEffectType {
     /// `Body.Update.cpp:1084`): an effect attached from outside defaults to
     /// carrying across a transfer or conversion, one a techno attaches to
     /// itself does not. `AllowTransfer.Convert` splits the conversion case
-    /// out. RESIDUAL: VERA has no AttachEffect transfer or conversion
-    /// consumer yet, so neither key changes play.
+    /// out. RESIDUAL: VERA reads this for a type conversion only
+    /// (`Simulation::convert_phobos_attach_effects`); no AttachEffect moves
+    /// from one techno to another yet.
     pub fn allows_transfer(&self, self_owned: bool, converting: bool) -> bool {
         let base = self.allow_transfer.unwrap_or(!self_owned);
         if converting {

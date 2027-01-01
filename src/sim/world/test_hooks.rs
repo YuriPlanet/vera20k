@@ -4,6 +4,7 @@
 
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::command::HouseController;
 use crate::sim::intern::InternedId;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::UninitContext;
@@ -17,6 +18,35 @@ impl Simulation {
     /// read from a save starts without it.
     pub fn run_commanders_idle_for_test(&mut self) {
         self.commander_driver.run_idle_for_test();
+    }
+
+    /// Runs this world's teams without the scripts on purpose, as a driverless
+    /// test scene does: team work is reported and logged, and a debug build
+    /// does not stop.
+    pub fn run_teams_without_scripts_for_test(&mut self) {
+        if let Some(teams) = self
+            .team_script_vm
+            .as_any_mut()
+            .downcast_mut::<crate::sim::teams::DormantTeams>()
+        {
+            teams.run_without_scripts_for_test();
+        }
+    }
+
+    /// `owner`'s player hands their House to `controller`, without a frame.
+    pub fn hand_house_over_for_test(
+        &mut self,
+        owner: InternedId,
+        controller: HouseController,
+        rules: &RuleSet,
+    ) -> bool {
+        self.hand_house_over(
+            owner,
+            owner,
+            controller,
+            rules,
+            &mut super::FrameEffects::default(),
+        )
     }
 
     pub fn trigger_runtime_mut_for_test(&mut self) -> &mut TriggerRuntime {

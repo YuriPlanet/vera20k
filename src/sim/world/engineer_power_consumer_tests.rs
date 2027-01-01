@@ -13,6 +13,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::Health;
 use crate::sim::estimated_health::EstimatedHealth;
+use crate::sim::game_entity::EntityStoreFixtures;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_eva::{self, EVA_LOW_POWER};
 use crate::sim::house_state::HouseState;

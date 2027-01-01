@@ -17,6 +17,7 @@
 
 use std::collections::HashMap;
 
+use crate::map::cell_text::CellText;
 use crate::rules::ini_parser::{IniFile, IniSection};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -40,19 +41,26 @@ pub const DEFAULT_SKIRMISH_PLAYER_CAPACITY: i32 = 8;
 /// validated by this UI query. Only when that count is zero does it consult
 /// `[RandomMap] NumPlayers`, with zero/missing falling back to eight.
 pub fn skirmish_player_capacity(ini: &IniFile) -> i32 {
+    // A rejected wide value must not advertise a start that the same
+    // reader omits. Keep the stock query's separate zero and -1 rules.
+    let format = CellText::from_ini(ini);
+    let admitted = |value| value != -1 && format.decode(value).is_some();
     // Explicit VERA extension. MaxPlayers alone never turns unrelated mission
     // waypoints into starts: every declared starting slot must be authored.
     let declared = ini.section_or_empty("Basic").read_int("MaxPlayers", 0);
     if (9..=crate::rules::native_processing::SKIRMISH_MAX_SLOT_COUNT as i32).contains(&declared)
         && ini.section("Waypoints").is_some_and(|section| {
-            (0..declared).all(|index| !matches!(section.read_int(&index.to_string(), 0), 0 | -1))
+            (0..declared).all(|index| {
+                let value = section.read_int(&index.to_string(), 0);
+                value != 0 && admitted(value)
+            })
         })
     {
         return declared;
     }
     let waypoint_count = ini.section("Waypoints").map_or(0, |section| {
         MULTIPLAYER_START_WAYPOINTS
-            .filter(|index| section.read_int(&index.to_string(), -1) != -1)
+            .filter(|index| admitted(section.read_int(&index.to_string(), -1)))
             .count()
     });
     if waypoint_count != 0 {
@@ -118,25 +126,27 @@ pub fn waypoint_is_defined(index: i32, cell: impl FnOnce(u32) -> Option<(i16, i1
         .is_some_and(|cell| cell != (0, 0))
 }
 
-/// Packing divisor for a waypoint value: `rx = value % 1000`, `ry = value / 1000`.
-///
-/// The scenario reader applies this unconditionally — there is no
-/// `NewINIFormat` branch and no legacy 128-column packing on this path.
-const WAYPOINT_COORD_FACTOR: i32 = 1000;
-
-fn read_waypoint(section: &IniSection, index: u32, key: &str) -> Option<Waypoint> {
+// Waypoints always use decimal cells, even on maps with pre-format-4 terrain.
+fn read_waypoint(
+    section: &IniSection,
+    format: CellText,
+    index: u32,
+    key: &str,
+) -> Option<Waypoint> {
     let coords = section.read_int(key, 0);
-    // Zero is unset; other values are unpacked as signed coordinates and wrap
-    // to the low 16 bits, including negative inputs to the native reader.
-    (coords != 0).then(|| Waypoint {
-        index,
-        rx: (coords % WAYPOINT_COORD_FACTOR) as u16,
-        ry: (coords / WAYPOINT_COORD_FACTOR) as u16,
-    })
+    if coords == 0 {
+        return None;
+    }
+    let (rx, ry) = format.decode(coords)?;
+    Some(Waypoint { index, rx, ry })
 }
 
-fn read_numbered_waypoints(section: &IniSection, end: u32) -> impl Iterator<Item = Waypoint> + '_ {
-    (0..end).filter_map(move |index| read_waypoint(section, index, &index.to_string()))
+fn read_numbered_waypoints(
+    section: &IniSection,
+    format: CellText,
+    end: u32,
+) -> impl Iterator<Item = Waypoint> + '_ {
+    (0..end).filter_map(move |index| read_waypoint(section, format, index, &index.to_string()))
 }
 
 /// Parse `[Waypoints]` into a waypoint index -> cell mapping.
@@ -149,6 +159,7 @@ pub fn parse_waypoints(ini: &IniFile) -> HashMap<u32, Waypoint> {
         return HashMap::new();
     };
 
+    let format = CellText::from_ini(ini);
     // The extension stays sparse. It examines authored decimal keys above the
     // stock range instead of probing every one of the 17,576 extra slots.
     let extended = section.keys().filter_map(|key| {
@@ -158,15 +169,16 @@ pub fn parse_waypoints(ini: &IniFile) -> HashMap<u32, Waypoint> {
         }
         let index = key.parse::<u32>().ok()?;
         if (STOCK_WAYPOINT_SLOT_COUNT..WAYPOINT_SLOT_COUNT).contains(&index) {
-            read_waypoint(section, index, key)
+            read_waypoint(section, format, index, key)
         } else {
             None
         }
     });
-    let waypoints: HashMap<_, _> = read_numbered_waypoints(section, STOCK_WAYPOINT_SLOT_COUNT)
-        .chain(extended)
-        .map(|waypoint| (waypoint.index, waypoint))
-        .collect();
+    let waypoints: HashMap<_, _> =
+        read_numbered_waypoints(section, format, STOCK_WAYPOINT_SLOT_COUNT)
+            .chain(extended)
+            .map(|waypoint| (waypoint.index, waypoint))
+            .collect();
 
     if !waypoints.is_empty() {
         log::info!("Parsed {} waypoints from [Waypoints]", waypoints.len());
@@ -179,7 +191,12 @@ pub(crate) fn read_multiplayer_start_waypoints(ini: &IniFile, capacity: i32) -> 
     let Some(section) = ini.section("Waypoints") else {
         return Vec::new();
     };
-    read_numbered_waypoints(section, multiplayer_start_slot_limit(capacity)).collect()
+    read_numbered_waypoints(
+        section,
+        CellText::from_ini(ini),
+        multiplayer_start_slot_limit(capacity),
+    )
+    .collect()
 }
 
 /// Return multiplayer start waypoints (0..=7) sorted by waypoint index.
@@ -223,6 +240,30 @@ pub fn first_multiplayer_start(waypoints: &HashMap<u32, Waypoint>) -> Option<Way
 #[cfg(all(test, tests_map))]
 mod extended_capacity_tests {
     use super::*;
+
+    #[test]
+    fn rejected_wide_coordinates_do_not_add_player_slots() {
+        for ordinary in [1, 8] {
+            let starts: String = (0..ordinary)
+                .map(|index| format!("{index}={}\n", 100_100 + index))
+                .collect();
+            for (tail, extra) in [(105101000, 1), (105101024, 0)] {
+                let text = format!(
+                    "[Basic]\nMaxPlayers=9\n[Map]\nVeraCellFormat=1\n[Waypoints]\n{starts}{ordinary}={tail}\n"
+                );
+                let ini = IniFile::from_str(&text);
+                let capacity = skirmish_player_capacity(&ini);
+                assert_eq!(capacity, ordinary + extra);
+                assert_eq!(
+                    read_multiplayer_start_waypoints(&ini, capacity).len(),
+                    capacity as usize
+                );
+                assert_eq!(parse_waypoints(&ini).len(), capacity as usize);
+            }
+        }
+        let legacy = IniFile::from_str("[Waypoints]\n0=0\n1=-1\n2=105101024\n");
+        assert_eq!(skirmish_player_capacity(&legacy), 2);
+    }
 
     #[test]
     fn thirty_starts_require_explicit_complete_map_declaration() {

@@ -372,9 +372,22 @@ pub(crate) fn build_shp_instances_from_inputs(
 /// Building bodies write their own per-pixel Z in the Ground pass, which is
 /// what the post-shroud selection-bracket redraw tests against; no separate
 /// depth stamp exists any more.
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn shp_visitor<'a>(
     input: &'a ShpInputs<'a>,
     ground_order: &'a NativeDisplayOrder,
+) -> impl FnMut(
+    &mut crate::app::renderer_state::UnitFrameCaches,
+    ShpDraw<'_>,
+    &crate::app::presentation::frame::ObjectRecord,
+) + 'a {
+    shp_visitor_with_smooth(input, ground_order, false)
+}
+
+pub(crate) fn shp_visitor_with_smooth<'a>(
+    input: &'a ShpInputs<'a>,
+    ground_order: &'a NativeDisplayOrder,
+    smooth_lighting: bool,
 ) -> impl FnMut(
     &mut crate::app::renderer_state::UnitFrameCaches,
     ShpDraw<'_>,
@@ -401,9 +414,8 @@ pub(crate) fn shp_visitor<'a>(
 
     // Drawing borrows live map fields but uses its own small Dummy identity,
     // so native-style misses cannot mutate lockstep simulation state.
-    let cells = sim
-        .resolved_terrain()
-        .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
+    let terrain = sim.resolved_terrain();
+    let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::isolated);
     // A building type's bounds, asked by name once per draw: every building
     // on the map reads them for its cull.
     // A house's colour, asked by name once per draw and not per object.
@@ -433,7 +445,7 @@ pub(crate) fn shp_visitor<'a>(
             ShpDraw::Member(_) => (None, None),
         };
         // Only a Unit is lifted (`Simulation::carryall_tote_target`).
-        if carrier.is_some() && entity.category() != EntityCategory::Unit {
+        if carrier.is_some() && !entity.category().is_unit() {
             return;
         }
         // `0x00487950` on the local player's map: a sandbox view, or a viewer
@@ -463,14 +475,14 @@ pub(crate) fn shp_visitor<'a>(
             (x, y)
         } else {
             let [x, y] = entity.pose.screen;
-            if entity.category() == EntityCategory::Structure {
+            if entity.category().is_structure() {
                 crate::render::locomotor_visual::building_art_anchor(x, y)
             } else {
                 // Infantry DrawIt519524/51958A uses the signed Foot+6B4 lift.
                 (x, y - f32::from(entity.ion_blast_lift_pixels()))
             }
         };
-        let type_bounds = (entity.category() == EntityCategory::Structure)
+        let type_bounds = (entity.category().is_structure())
             .then(|| {
                 *type_bounds_seen
                     .entry(entity.type_ref())
@@ -520,7 +532,7 @@ pub(crate) fn shp_visitor<'a>(
             disguise.is_disguised()
                 && DrawState::draws_disguise(entity, sim.session().binary_frame(), observer)
         });
-        let type_name = if entity.category() == EntityCategory::Unit {
+        let type_name = if entity.category().is_unit() {
             // Phobos `UnitClass_Draw_It_KeepUnitVisible` (hook 0x73CF46):
             // `DeployingAnim.KeepUnitVisible=yes` keeps the body drawn while
             // the deployment animation plays; a deploying unit without an
@@ -563,7 +575,7 @@ pub(crate) fn shp_visitor<'a>(
         // type's image replaces GetImage, after DrawIt's SHP/VXL dispatch and
         // over a disguise. A null image skips the draw (`0x0073CE00`); the
         // atlas miss below does the same.
-        let type_name = if entity.category() == EntityCategory::Unit {
+        let type_name = if entity.category().is_unit() {
             super::units::water_image_type(entity, sim.interner(), rules, cells.as_ref())
                 .map_or(type_name, std::borrow::Cow::Borrowed)
         } else {
@@ -600,7 +612,7 @@ pub(crate) fn shp_visitor<'a>(
         // Wall buildings render as overlays (auto-tiled connectivity frames).
         // Their fixed-cell overlay pass owns the connected wall frame.
         // Skip them here to avoid drawing frame0 (an isolated pillar).
-        if entity.category() == EntityCategory::Structure && object_type.is_some_and(|o| o.wall) {
+        if entity.category().is_structure() && object_type.is_some_and(|o| o.wall) {
             return;
         }
         let pos = &entity.position;
@@ -673,7 +685,7 @@ pub(crate) fn shp_visitor<'a>(
         // turret sort and clip against the height they are drawn at.
         let lift_px = crate::render::locomotor_visual::screen_lift_px(entity, high_terrain);
         let draw_state = draw_decision.state;
-        if entity.category() == EntityCategory::Unit
+        if entity.category().is_unit()
             && rules.is_some_and(|rules| {
                 rules
                     .terrain_object_type_case_insensitive(type_str)
@@ -706,6 +718,7 @@ pub(crate) fn shp_visitor<'a>(
                     cells.as_ref(),
                     ground_order,
                     ground_objects,
+                    smooth_lighting,
                 );
             }
             return;
@@ -715,10 +728,10 @@ pub(crate) fn shp_visitor<'a>(
         // Only BState 0 runs the construction animation; a pack-up shows
         // the completed body until Sell's stage 1 starts it again
         // (`Begin_Mode(0)`).
-        let is_building_up: bool = entity.category() == EntityCategory::Structure
+        let is_building_up: bool = entity.category().is_structure()
             && !entity.building_down()
             && entity.in_construction_bstate();
-        let is_building_down: bool = entity.category() == EntityCategory::Structure
+        let is_building_down: bool = entity.category().is_structure()
             && entity.building_down()
             && entity.in_construction_bstate();
         // The image DrawBody draws. A building not yet opened outside BState
@@ -737,7 +750,7 @@ pub(crate) fn shp_visitor<'a>(
         // and turret below; every reader is a building's, so infantry skip
         // the search. A building with no rules record reads its own section
         // for light and Z (`structure_entry`), as with no `Image=`.
-        let is_structure = entity.category() == EntityCategory::Structure;
+        let is_structure = entity.category().is_structure();
         let art_entry = object_type.filter(|_| is_structure).and_then(|object| {
             art_reg.and_then(|registry| registry.resolve_metadata_entry(type_str, &object.image))
         });
@@ -848,12 +861,12 @@ pub(crate) fn shp_visitor<'a>(
             atlas.warm_type(type_str);
         }
         // Mission Unload's war-factory art ([`factory_unload_art`]).
-        let unload_art = (entity.category() == EntityCategory::Structure
+        let unload_art = (entity.category().is_structure()
             && !is_building_up
             && !is_building_down)
             .then(|| rules.zip(art_entry))
             .flatten()
-            .and_then(|(rules, art)| factory_unload_art(sim, rules, entity, art));
+            .and_then(|(rules, art)| factory_unload_art(sim, rules, entity, art, type_str));
         // A loaded `DeployingAnim=` replaces the body image and its
         // NormalZAdjust; its frame is GetCurrentFrame, at most half the
         // image's frame count (`0x0043D7A7..0x0043D7F0`).
@@ -911,7 +924,7 @@ pub(crate) fn shp_visitor<'a>(
             _ if null_image => (key.clone(), None),
             Some(e) => (key.clone(), Some(e)),
             None if shp_frame != 0
-                && entity.category() == EntityCategory::Structure
+                && entity.category().is_structure()
                 && object_type.is_some_and(|o| o.can_be_occupied) =>
             {
                 let fallback_key = ShpSpriteKey {
@@ -930,7 +943,7 @@ pub(crate) fn shp_visitor<'a>(
             // frames are all empty and its SuperAnims are the silo. The body
             // draw paints nothing and the building's bib, anims and turret
             // still draw after it.
-            None if entity.category() == EntityCategory::Structure => (key.clone(), None),
+            None if entity.category().is_structure() => (key.clone(), None),
             None => return,
         };
 
@@ -1000,25 +1013,54 @@ pub(crate) fn shp_visitor<'a>(
         let tint = shp_body_tint(input.lighting, light_cell, entity.category(), extra_light);
         // Asked only where it is used: a building's body takes its own
         // light below, so only a voxel turret reads this one.
+        let non_additive_effect = crate::app::presentation::lighting::has_non_additive_effect_light(
+            entity,
+            sim,
+            rules,
+            disable_tint,
+            false,
+        );
+        let smooth_lift = (smooth_lighting && !non_additive_effect).then(|| {
+            if carrier.is_some() {
+                let z_leptons = carried_light_at.map_or(entity.hud.location.z, |c| c.z);
+                let drop = if entity.on_carryall {
+                    super::units::CARRIED_DROP_PIXELS as i32
+                } else {
+                    0
+                };
+                crate::util::native_x87::adjust_for_z_standard(z_leptons)
+                    + i32::from(entity.ion_blast_lift_pixels())
+                    - drop
+            } else if entity.category().is_structure() {
+                lift_px
+            } else {
+                placement.as_ref().map_or(
+                    lift_px + i32::from(entity.ion_blast_lift_pixels()),
+                    |p| p.lift_px,
+                )
+            }
+        });
         let selected_palette_light = || {
-            crate::app::presentation::lighting::body_palette_light(
+            crate::app::presentation::lighting::body_palette_light_with_smooth(
                 input.lighting,
                 light_cell,
                 extra_light,
+                smooth_lift,
             )
         };
-        let palette_light = if entity.category() == EntityCategory::Structure {
+        let palette_light = if entity.category().is_structure() {
             let crate::sim::components::DriveCoord { x, y, .. } = entity.hud.center();
             let coords_cell = (
                 crate::util::lepton::lepton_to_cell(x) as u16,
                 crate::util::lepton::lepton_to_cell(y) as u16,
             );
-            crate::app::presentation::lighting::building_palette_light(
+            crate::app::presentation::lighting::building_palette_light_with_smooth(
                 input.lighting,
                 (pos.rx(), pos.ry()),
                 coords_cell,
                 structure_entry,
                 gate_open_frame.is_some(),
+                smooth_lift,
             )
         } else {
             selected_palette_light()
@@ -1046,13 +1088,13 @@ pub(crate) fn shp_visitor<'a>(
                 crate::app::presentation::lighting::TechnoDraw::Shape,
             )
         };
-        let colour_word = if disable_tint {
+        let mut colour_word = if disable_tint {
             0
         } else {
             match rules {
                 Some(rules) => {
                     crate::app::presentation::lighting::shp_colour_word(entity, sim, rules, || {
-                        let cell = if entity.category() == EntityCategory::Structure {
+                        let cell = if entity.category().is_structure() {
                             let crate::sim::components::DriveCoord { x, y, .. } =
                                 entity.hud.center();
                             ((x / 256) as u16, (y / 256) as u16)
@@ -1065,6 +1107,27 @@ pub(crate) fn shp_visitor<'a>(
                 _ => 0,
             }
         };
+        let palette_light = if disable_tint {
+            palette_light
+        } else if let Some(rules) = rules {
+            if let Some(word) = crate::app::presentation::lighting::paintball_colour_word(
+                entity,
+                sim,
+                rules,
+                Some(input.house_colors),
+            ) {
+                colour_word = word;
+            }
+            crate::app::presentation::lighting::apply_paintball_light(
+                entity,
+                sim,
+                rules,
+                Some(input.house_colors),
+                palette_light,
+            )
+        } else {
+            palette_light
+        };
         // Direct SHP and infantry keep native Ground parent order. Infantry
         // does not use the Unit composite bridge split at 0x73B140.
         // Native per-pixel Z. Buildings (`BuildingClass_DrawBody`, flags
@@ -1076,8 +1139,7 @@ pub(crate) fn shp_visitor<'a>(
         // ordinary sprites walk gradient 2. Infantry (`InfantryClass Draw_It`, flags 0x2E00) walks
         // entry 2 from `Get_Z_Adjust - 2`, whose base term also cancels the
         // lift, and never writes.
-        let (z_adjust, z_gradient, zshape_origin) = if entity.category()
-            == EntityCategory::Structure
+        let (z_adjust, z_gradient, zshape_origin) = if entity.category().is_structure()
         {
             let normal_z_adjust: i32 = match &door_body {
                 Some((_, _, z_adjust, _)) => *z_adjust,
@@ -1146,13 +1208,14 @@ pub(crate) fn shp_visitor<'a>(
         // leaf drops the word. Infantry518F90 uses 0x2E00 (Z read only),
         // whose raw and RLE leaves both OR it. The retained mobile parent
         // already owns that policy; use the same parent below for emission.
-        let body_policy = if entity.category() == EntityCategory::Structure {
+        let body_policy = if entity.category().is_structure() {
             BlitPolicy::opaque(SpriteEncoding::Plain)
         } else {
             parent_policy
         };
         let body = entry.map(|entry| {
             let mut instance = SpriteInstance {
+                affine: [0.0; 4],
                 position: [sx + entry.offset_x, sy + entry.offset_y],
                 size: entry.pixel_size,
                 uv_origin: entry.uv_origin,
@@ -1185,7 +1248,7 @@ pub(crate) fn shp_visitor<'a>(
         });
 
         building_pieces.clear();
-        if entity.category() == EntityCategory::Structure {
+        if entity.category().is_structure() {
             if let Some((target, instance)) = body {
                 building_pieces.push(PlannedBuildingPieceInstance {
                     kind: if draws_buildup {
@@ -1198,6 +1261,26 @@ pub(crate) fn shp_visitor<'a>(
                     target,
                     instance,
                 });
+                if !draws_buildup
+                    && door_body.is_none()
+                    && let Some(object) = object_type
+                    && let Some(pad) = super::helpers::yard_pad_overlay(
+                        &instance,
+                        rules.is_some_and(|rules| rules.fixes_original_bugs()),
+                        object.construction_yard,
+                        object.foundation.dimensions(),
+                        structure_entry,
+                        terrain,
+                        (pos.rx(), pos.ry()),
+                    )
+                {
+                    building_pieces.push(PlannedBuildingPieceInstance {
+                        kind: BuildingPieceKind::Body,
+                        policy: BlitPolicy::z_read(SpriteEncoding::Plain),
+                        target,
+                        instance: pad,
+                    });
+                }
                 // DrawSHP's shadow arm (`0x00705E00`) follows whichever
                 // image GetImage returned, the Buildup included.
                 if let Some(body_entry) = entry
@@ -1230,7 +1313,7 @@ pub(crate) fn shp_visitor<'a>(
                     rules,
                 )
             });
-            let ares_unit = entity.category() == EntityCategory::Unit
+            let ares_unit = entity.category().is_unit()
                 && rules.is_some_and(crate::rules::ruleset::RuleSet::ares);
             let depth_world = super::foot_depth::DepthWorld {
                 runtime: Some(runtime),
@@ -1241,7 +1324,7 @@ pub(crate) fn shp_visitor<'a>(
             // `UnitClass_DrawSHP_DrawShadowEarlier` sends a Unit whose
             // disguise shows (TechnoClass::IsClearlyVisibleTo(player)
             // `0x0070EE30` false) to the no-turret branch (`0x0073CE0D`).
-            let turret_start = if entity.category() == EntityCategory::Unit
+            let turret_start = if entity.category().is_unit()
                 && !(ares_unit
                     && DrawState::draws_disguise(entity, sim.session().binary_frame(), observer))
             {
@@ -1327,6 +1410,7 @@ pub(crate) fn shp_visitor<'a>(
                 };
                 let turret_entry = atlas.get(&turret_key)?;
                 let turret_instance = SpriteInstance {
+                    affine: [0.0; 4],
                     position: [sx + turret_entry.offset_x, sy + turret_entry.offset_y],
                     size: turret_entry.pixel_size,
                     uv_origin: turret_entry.uv_origin,
@@ -1430,7 +1514,7 @@ pub(crate) fn shp_visitor<'a>(
         // Emit building animation overlays and bib — but NOT during build-up/down.
         // Bibs and anims use the raw cell position (sy) — their own SHP offsets
         // (baked into the canvas) handle correct placement relative to the cell.
-        if entity.category() == EntityCategory::Structure && !is_building_up && !is_building_down {
+        if entity.category().is_structure() && !is_building_up && !is_building_down {
             if !null_image {
                 // Bib is drawn INSIDE BuildingClass_DrawBody in the original engine,
                 // right after the main body sprite, as part of the same object pass.
@@ -1442,6 +1526,7 @@ pub(crate) fn shp_visitor<'a>(
                     structure_entry,
                     BibDraw {
                         entity,
+                        rules,
                         decision: draw_decision,
                         frame: current_frame.map_or(0, |frame| u16::try_from(frame).unwrap_or(0)),
                     },
@@ -1488,7 +1573,7 @@ pub(crate) fn shp_visitor<'a>(
                 );
             }
         }
-        if entity.category() == EntityCategory::Structure {
+        if entity.category().is_structure() {
             // VERA-only, experimental (docs/en/picture-model-art.md): guns whose
             // art declares `Model=` draw the model; `Some(None)`, a refused
             // model, draws nothing. None keeps the VXL path below.
@@ -1584,14 +1669,38 @@ pub(crate) fn shp_visitor<'a>(
                     rules_obj.turret_anim_x,
                     rules_obj.turret_anim_y,
                     rules_obj.turret_anim_z_adjust,
+                    |step, frame| {
+                        let hd = input.atlas?.hd_voxels()?;
+                        super::hd_units::building_gun_pictures(
+                            hd, rules?, type_str, step, frame, hc,
+                        )
+                    },
                     &mut building_pieces,
                 );
             }
         }
 
-        if entity.category() == EntityCategory::Structure
+        if entity.category().is_structure()
             && let (ShpDraw::Member(objects), Some(parent)) = (&mut draw, parent)
         {
+            for body in 0..building_pieces.len() {
+                let PlannedBuildingPieceInstance {
+                    policy,
+                    target,
+                    instance,
+                    ..
+                } = building_pieces[body];
+                if let Some(instance) =
+                    super::helpers::soft_edge(atlas, target, policy.render_z, &instance)
+                {
+                    building_pieces.push(PlannedBuildingPieceInstance {
+                        kind: BuildingPieceKind::SoftEdge,
+                        policy: BlitPolicy::z_read(policy.encoding),
+                        target,
+                        instance,
+                    });
+                }
+            }
             objects.building(parent, building_pieces.drain(..));
         }
     }
@@ -1610,7 +1719,7 @@ fn embedded_shp_shadow_admitted(
 ) -> bool {
     matches!(decision.native_visual_state, 0 | 1)
         && !object.is_some_and(|object| object.no_shadow)
-        && !(entity.category() == EntityCategory::Unit
+        && !(entity.category().is_unit()
             && object.is_some_and(crate::rules::object_type::ObjectType::visceroid))
         && (!matches!(
             entity.category(),
@@ -1826,13 +1935,10 @@ fn shp_unit_composite(
         .flatten()
         .map(|part| part.position[1] + part.size[1])
         .fold(f32::NEG_INFINITY, f32::max);
-    let z_adjust = super::foot_depth::unit_z_adjust(world, entity, true, coord) as f32;
-    let z_gradient = native_z::pack_voxel_z_gradient(
-        ZGradient::Vertical,
-        super::foot_depth::unit_bridge_split(world, entity, true, coord),
-    );
+    let depth = super::foot_depth::unit_depth(world, entity, true, coord);
+    let z_gradient = native_z::pack_voxel_z_gradient(ZGradient::Vertical, depth.split);
     for part in parts.into_iter().flatten() {
-        part.z_adjust = z_adjust;
+        part.z_adjust = depth.z_adjust as f32;
         part.z_gradient = z_gradient;
         part.zshape_origin = [top, bottom - top];
     }
@@ -2039,6 +2145,14 @@ pub(super) fn building_gun_frames(
 /// `TurretAnimIsVoxel` (+32 leptons) and `Gate` (-16 leptons), so the turret
 /// keeps the building's own sort depth. Folding the adjustment into the sort key
 /// instead would pull the turret over units standing in front of the building.
+///
+/// VERA-only: `picture` gives HD art's pictures of the gun at a voxel facing
+/// step and the running HVA counter (`hd_units::building_gun_pictures`). One
+/// of the whole gun draws once in place of the parts, from the turret's draw
+/// point (a lone barrel's without one), over the rows they cover together;
+/// a turret's and a barrel's own each draw in place of their part, in the
+/// native order and with its recoil. The voxel images are still looked up, so
+/// the image cache keeps its native history.
 fn emit_building_turret_vxl(
     poses: &mut crate::render::unit_pose_cache::VxlPoseFrameCache,
     unit_atlas: &crate::render::unit_atlas::UnitAtlas,
@@ -2062,6 +2176,12 @@ fn emit_building_turret_vxl(
     anim_x: i32,
     anim_y: i32,
     anim_z_adjust: i32,
+    picture: impl FnOnce(
+        u8,
+        u32,
+    ) -> Option<
+        super::hd_units::BuildingGun<crate::render::sprite_atlas::ShpSpriteEntry>,
+    >,
     pieces: &mut Vec<PlannedBuildingPieceInstance>,
 ) {
     let frame_count = |layer| unit_atlas.frame_count(type_id, layer, 0);
@@ -2112,6 +2232,17 @@ fn emit_building_turret_vxl(
     } else {
         [[0.0; 2]; 2]
     };
+    let picture = picture(
+        crate::render::vxl_raster::voxel_facing_step_u16(turret_facing),
+        frame_counter.max(0) as u32,
+    );
+    let gun_point = |[ox, oy]: [f32; 2]| {
+        [
+            building_sx + anim_x as f32 + ox,
+            building_sy + anim_y as f32 + oy,
+        ]
+    };
+    let parts_start = pieces.len();
     for (key, image, [ox, oy]) in super::units::native_turret_barrel_order(
         turret_facing,
         (&turret_key, turret_image, offsets[0]),
@@ -2142,7 +2273,7 @@ fn emit_building_turret_vxl(
             ]
         });
         let policy = BlitPolicy::z_read(SpriteEncoding::Voxel);
-        pieces.push(PlannedBuildingPieceInstance {
+        let mut piece = PlannedBuildingPieceInstance {
             kind: BuildingPieceKind::PoweredOrActiveOverlay,
             policy,
             target: source.target(),
@@ -2169,6 +2300,44 @@ fn emit_building_turret_vxl(
                 zshape_origin,
                 ..Default::default()
             },
+        };
+        if let Some(super::hd_units::BuildingGun::Parts { turret, barrel }) = picture {
+            let own = if key.layer == VxlLayer::Barrel {
+                barrel
+            } else {
+                turret
+            };
+            (piece.target, piece.instance) =
+                super::hd_units::picture_instance(own, piece.instance, gun_point([ox, oy]));
+        }
+        pieces.push(piece);
+    }
+    if let Some(super::hd_units::BuildingGun::Whole(picture)) = picture
+        && let Some(first) = pieces.get(parts_start).cloned()
+    {
+        let rows = |piece: &PlannedBuildingPieceInstance| {
+            let [top, height] = piece.instance.zshape_origin;
+            [top, top + height]
+        };
+        let [top, bottom] = pieces[parts_start..]
+            .iter()
+            .map(rows)
+            .fold(rows(&first), |[top, bottom], [t, b]| {
+                [top.min(t), bottom.max(b)]
+            });
+        let (target, instance) = super::hd_units::picture_instance(
+            picture,
+            SpriteInstance {
+                zshape_origin: [top, bottom - top],
+                ..first.instance
+            },
+            gun_point(offsets[0]),
+        );
+        pieces.truncate(parts_start);
+        pieces.push(PlannedBuildingPieceInstance {
+            target,
+            instance,
+            ..first
         });
     }
 }
@@ -2202,6 +2371,7 @@ fn factory_unload_art<'a>(
     rules: &crate::rules::ruleset::RuleSet,
     entity: &crate::app::presentation::frame::ObjectRecord,
     art: &'a crate::rules::art_data::ArtEntry,
+    type_id: &str,
 ) -> Option<FactoryUnloadArt<'a>> {
     // VERA: a Wasm module's `DoorOpen` write holds the door drawn open or
     // shut (`ext_modules::held`), whatever the mission.
@@ -2241,7 +2411,7 @@ fn factory_unload_art<'a>(
     Some(FactoryUnloadArt {
         body,
         under_door,
-        palette: building_art_palette_context(art),
+        palette: building_art_palette_context(art, Some(rules), type_id),
     })
 }
 
@@ -2327,6 +2497,7 @@ fn emit_factory_under_door(
 /// The live building's inputs to its bib draw.
 struct BibDraw<'a> {
     entity: &'a crate::app::presentation::frame::ObjectRecord,
+    rules: Option<&'a crate::rules::ruleset::RuleSet>,
     decision: crate::render::draw_state::DrawDecision,
     /// GetCurrentFrame43EF90, the frame DrawBody passes at `0x0043D8D4`.
     frame: u16,
@@ -2364,7 +2535,11 @@ fn emit_building_bib(
         None => return,
     };
     let bib_key: ShpSpriteKey = ShpSpriteKey {
-        palette_context: building_art_palette_context(art_entry),
+        palette_context: building_art_palette_context(
+            art_entry,
+            draw.rules,
+            object.map_or("", |object| &object.id),
+        ),
         type_id: bib_name.to_uppercase_smolstr(),
         facing: 0,
         frame: draw.frame,
@@ -2469,12 +2644,14 @@ fn building_slot_window(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_building_anim_instances(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     admission: super::helpers::LocalTacticalView,
+    smooth_lighting: bool,
     objects: &mut PlannedObjects,
     order: &NativeDisplayOrder,
 ) {
@@ -2574,8 +2751,15 @@ pub(crate) fn build_building_anim_instances(
             sim,
             cells.as_ref(),
         );
-        let selected_palette =
-            crate::app::presentation::lighting::body_palette_light(grid, cell, extra_light);
+        let building_lift = smooth_lighting.then(|| {
+            crate::render::locomotor_visual::screen_lift_px(building, frame.high_terrain_lift())
+        });
+        let selected_palette = crate::app::presentation::lighting::body_palette_light_with_smooth(
+            grid,
+            cell,
+            extra_light,
+            building_lift,
+        );
         emit_building_anims(
             objects,
             order,
@@ -2673,7 +2857,7 @@ fn emit_building_anims(
     rules: Option<&crate::rules::ruleset::RuleSet>,
     building_type: &str,
     house_color: HouseColorIndex,
-    _house_colors: Option<&crate::map::houses::HouseColorMap>,
+    house_colors: Option<&crate::map::houses::HouseColorMap>,
     tint: [f32; 3],
     attached_palette: crate::render::palette_light::PaletteLight,
     light_grid: &crate::map::lighting::CellLightGrid,
@@ -2731,17 +2915,27 @@ fn emit_building_anims(
             continue;
         }
         let phobos = rules.is_some_and(|rules| rules.phobos());
-        // Phobos `TheaterPalette=` overrides the building slot's
-        // `ShouldUseCellDrawer` palette arm (default false for a non-tile
-        // slot); IsVeins keeps native priority. The shared context also
-        // matches the atlas pre-registration for Tiled and AltPalette slots.
-        let cell_drawer =
+        // An explicit Phobos terrain palette can override a building's scheme.
+        // Use the atlas rules for `IsVeins` and tiled variants too.
+        let cell_palette =
             crate::render::sprite_atlas::building_anim_cell_drawer(Some(runtime_config), phobos);
+        let scheme_drawer =
+            crate::render::sprite_atlas::building_anim_scheme_drawer(Some(runtime_config));
+        let player_house_color = if runtime_config.is_veins && !runtime_config.tiled {
+            crate::render::sprite_atlas::local_player_scheme(
+                local_owner_id,
+                sim.interner(),
+                house_colors,
+            )
+        } else {
+            HouseColorIndex(0)
+        };
         let (context, key_house_color) = crate::render::sprite_atlas::building_anim_palette_key(
             Some(runtime_config),
             phobos,
             rules,
             house_color,
+            player_house_color,
         );
         // DrawIt's translucency selection (`0x00423061`): a building being
         // erased draws its slot anims at 50%, or 75% for `DoubleThick=`, and
@@ -2780,7 +2974,7 @@ fn emit_building_anims(
         };
         let anim_key: ShpSpriteKey = ShpSpriteKey {
             palette_context: context,
-            type_id: anim_name.into(),
+            type_id: anim_name.to_ascii_uppercase_smolstr(),
             facing: 0,
             frame,
             house_color: key_house_color,
@@ -2793,7 +2987,7 @@ fn emit_building_anims(
         let Some(coord) = presented.anim_coord(anim_id) else {
             continue;
         };
-        let (screen_x, mut screen_y, _, _, _, mut lift_px) =
+        let (screen_x, mut screen_y, anim_rx, anim_ry, _, mut lift_px) =
             super::overlays::anim_world_render_coords(coord);
         let correction = crate::render::locomotor_visual::building_terrain_correction(
             i32::from(building.position.z() as i8),
@@ -2811,17 +3005,35 @@ fn emit_building_anims(
         );
 
         let config = Some(runtime_config);
-        // Building mark 0043F9A6..0043FA68 supplies explicit selected Convert/top
-        // only when ShouldUseCellDrawer, at the light UpdateAnimation keeps
-        // armed (`lighting::building_anim_light`).
-        let (anim_tint, palette_light) = if cell_drawer {
+        // `IsVeins` and terrain palettes use the light where the animation draws.
+        // Art offsets can put it on a different tile from its building. Tiling
+        // changes the palette but keeps this brightness.
+        let (anim_tint, palette_light) = if runtime_config.is_veins || cell_palette {
+            (
+                tint,
+                crate::app::presentation::lighting::anim_palette_light_with_smooth(
+                    light_grid,
+                    (anim_rx, anim_ry),
+                    config,
+                    cell_palette,
+                    None,
+                    1000,
+                    phobos,
+                    attached_palette.is_smooth().then_some(lift_px),
+                ),
+            )
+        } else if scheme_drawer {
             if runtime_config.use_normal_light {
-                (tint, attached_palette.with_brightness(1000))
+                (
+                    tint,
+                    attached_palette.without_smooth().with_brightness(1000),
+                )
             } else {
                 crate::app::presentation::lighting::building_anim_light(
                     building,
                     tint,
                     attached_palette,
+                    light_grid,
                     sim,
                     rules,
                 )
@@ -2830,7 +3042,7 @@ fn emit_building_anims(
             let custom_intensity = rules.map_or(0, |rules| {
                 crate::app::presentation::lighting::custom_tint(building, sim, rules).1
             });
-            let light = crate::app::presentation::lighting::anim_palette_light(
+            let light = crate::app::presentation::lighting::anim_palette_light_with_smooth(
                 light_grid,
                 cell,
                 config,
@@ -2838,6 +3050,9 @@ fn emit_building_anims(
                 instance.remap().as_ref(),
                 1000,
                 phobos,
+                attached_palette
+                    .is_smooth()
+                    .then(|| attached_palette.smooth_lift_px()),
             );
             (
                 tint,
@@ -2976,6 +3191,7 @@ fn anim_colour_word(
 /// Unit73C5F0 remains the body owner when its image is a TerrainType. Only
 /// the source texture and Cell Convert differ: no Terrain object, placement,
 /// sorting key, or Terrain71C1B0 draw constants are introduced.
+#[allow(clippy::too_many_arguments)]
 fn emit_unit_terrain_body(
     input: &ShpInputs<'_>,
     entity: &crate::app::presentation::frame::ObjectRecord,
@@ -2987,6 +3203,7 @@ fn emit_unit_terrain_body(
     cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
     order: &NativeDisplayOrder,
     output: &mut PlannedObjects,
+    smooth_lighting: bool,
 ) {
     use crate::render::terrain_draw::TerrainPiece;
     let draw_state = decision.state;
@@ -3017,7 +3234,33 @@ fn emit_unit_terrain_body(
     ));
     let cell = (cell.0 as u16, cell.1 as u16);
     // Techno7060CC..70610A uses Cell+34 and the common/ground light+10C.
-    let palette_light = crate::render::palette_light::PaletteLight::cell(grid, cell, false);
+    let unit_lift_px = placement.map_or_else(
+        || {
+            crate::render::locomotor_visual::screen_lift_px(
+                entity,
+                input.frame.high_terrain_lift(),
+            )
+        },
+        |p| p.lift_px,
+    );
+    let palette_light = if smooth_lighting
+        && !crate::app::presentation::lighting::has_non_additive_effect_light(
+            entity,
+            sim,
+            Some(&runtime.resources.rules),
+            false,
+            false,
+        )
+    {
+        crate::render::palette_light::PaletteLight::cell_smooth(
+            grid,
+            cell,
+            unit_lift_px,
+            crate::render::palette_light::SMOOTH_MODE_LIFT,
+        )
+    } else {
+        crate::render::palette_light::PaletteLight::cell(grid, cell, false)
+    };
     let tint = grid.terrain_object_tint_for_type(cell, false);
     let (tint, palette_light) = crate::app::presentation::lighting::techno_effect_light(
         entity,
@@ -3087,7 +3330,11 @@ fn emit_unit_terrain_body(
     .map(|(piece, sprite, z_adjust, gradient, material)| {
         let sprite = sprite.filter(|_| piece != TerrainPiece::Shadow || shadow_admitted)?;
         Some(ObjectPieceInstance {
-            target: ObjectTexture::TerrainShp(piece),
+            target: if sprite.page == 1 {
+                ObjectTexture::TerrainShp4x(piece)
+            } else {
+                ObjectTexture::TerrainShp(piece)
+            },
             render_z: parent.policy.render_z,
             instance: SpriteInstance {
                 position: [point[0] + sprite.offset_x, point[1] + sprite.offset_y],
@@ -3224,8 +3471,11 @@ impl<'r> ShpUnitLayout<'r> {
             entity.body_frame_counter.get(),
             entity.unit_firing_counter.get(),
             entity.unit_death_counter.get(),
-            // The draw asks the locomotor's Is_Moving (vt+0x10 at `0x0073C696`).
-            entity.place.moving == Some(true),
+            // The draw asks the locomotor's Is_Moving (vt+0x10 at `0x0073C696`);
+            // Kratos `UnitExtHook.cpp:434` (`0x73C69D`) bypasses that gate
+            // with `TechnoStatus::StandIsMoving`.
+            entity.place.moving == Some(true)
+                || entity.details().stand.is_some_and(|stand| stand.moving),
             entity.foot_occupation_enabled,
         )
     }
@@ -3259,7 +3509,7 @@ fn resolve_object_shp_frame_with_facing(
     cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
 ) -> Option<(u16, u16)> {
     let interner = runtime.map(|runtime| runtime.simulation.interner());
-    let type_id = if entity.category() == EntityCategory::Unit {
+    let type_id = if entity.category().is_unit() {
         interner.map_or(type_id, |interner| interner.resolve(entity.type_ref()))
     } else {
         type_id
@@ -3274,7 +3524,7 @@ fn resolve_object_shp_frame_with_facing(
         }
         None => rules.animation_sequence_in_category(category, type_id),
     });
-    if entity.category() == EntityCategory::Unit
+    if entity.category().is_unit()
         && entity.animation.as_ref().is_none_or(|anim_state| {
             matches!(
                 anim_state.sequence(),
@@ -3423,6 +3673,53 @@ mod tests {
         assert_eq!(draw(""), (false, Some(0), Some(32)));
         // `(((0x1000 + 0x2000) >> 11) + 1) >> 1` is bucket 3 of four frames.
         assert_eq!(draw("ImmuneToAbduction=yes\n"), (true, Some(12), Some(64)));
+    }
+
+    /// A Kratos Stand that moves with its master draws its walk although its
+    /// own locomotor stands still.
+    #[test]
+    fn a_stand_that_moves_with_its_master_draws_its_walk() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::kratos_attach_effect::KratosAeStand;
+        use crate::rules::locomotor_type::LocomotorKind;
+        use crate::rules::ruleset::RuleSet;
+        use crate::sim::game_entity::GameEntity;
+        use crate::sim::kratos_attach_effect::KratosAeStandLink;
+        use crate::sim::movement::locomotor::LocomotorState;
+
+        let mut entity = GameEntity::test_default(1, "TANK", "Americans", 0, 0);
+        entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
+        let interner = crate::sim::intern::test_interner();
+        let art = IniFile::from_str(
+            "[TANK]\nVoxel=no\nFacings=8\nWalkFrames=4\nStandingFrames=1\nStartStandFrame=40\n",
+        );
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+            &IniFile::from_str("[VehicleTypes]\n0=TANK\n[TANK]\nStrength=100\n"),
+            &art,
+        )
+        .unwrap();
+        rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
+        let frame = |stand_is_moving| {
+            let mut stand = entity.clone();
+            stand.set_kratos_stand_link_for_test(Some(KratosAeStandLink {
+                master: 2,
+                master_is_spawned: false,
+                stand_is_moving,
+                data: KratosAeStand::default(),
+            }));
+            let record = ObjectRecord::of_test(&stand);
+            assert_eq!(record.place.moving, Some(false));
+            super::ShpUnitLayout::of(
+                rules.animation_sequence("TANK").unwrap(),
+                Some(&rules),
+                Some(&interner),
+                &record,
+                None,
+            )
+            .body_frame(&record)
+        };
+        // North is the second of eight headings.
+        assert_eq!([frame(false), frame(true)], [Some(41), Some(4)]);
     }
 
     /// Firestorm 2.0's Unit SHP draw (`0x00652F2D` to `0x0065377F`): a

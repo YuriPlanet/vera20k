@@ -56,16 +56,16 @@ impl NativeRadarSurfaceGeometry {
         // mode 1 to `MapClass::IsCellInPlayfield @ 0x00578460`. This is
         // deliberately distinct from the mode-zero terrain/overlay surface.
         let valid_cells: Vec<(i32, i32)> = terrain
-            .iter()
-            .filter(|cell| {
+            .surface_cells()
+            .filter(|&((x, y), cell)| {
                 bounds.contains_height_aware_packed(
-                    i32::from(cell.rx),
-                    i32::from(cell.ry),
+                    i32::from(x),
+                    i32::from(y),
                     cell.level as i8,
                     cell.slope_type,
                 )
             })
-            .map(|cell| (i32::from(cell.rx as i16), i32::from(cell.ry as i16)))
+            .map(|((x, y), _)| (i32::from(x as i16), i32::from(y as i16)))
             .collect();
         let raw_offset_y = valid_cells.iter().map(|&(x, y)| x.wrapping_add(y)).min()?;
 
@@ -151,6 +151,23 @@ impl NativeRadarSurfaceGeometry {
             pixel_x = 0;
         }
         (pixel_x, pixel_y)
+    }
+
+    /// Where the map shows on this surface drawn over a rect of any size: the
+    /// point of cell (0, 0)'s corner, and how far a step of x - y goes right
+    /// and one of x + y down. Unlike [`Self::cell_to_surface_pixel`] it rounds
+    /// nothing.
+    pub fn projection_over(self, [x, y, width, height]: [f32; 4]) -> ([f32; 2], [f32; 2]) {
+        let step = [
+            self.zoom * width / self.generated_width as f32,
+            self.zoom * height / self.generated_height as f32,
+        ];
+        // A cell is two raw pixels wide around its middle and one high.
+        let origin = [
+            x + (self.raw_offset_x + 1) as f32 * step[0],
+            y - (self.raw_offset_y as f32 + 0.5) * step[1],
+        ];
+        (origin, step)
     }
 
     /// Raw `FillTerrainColors @ 0x00654EA0` footprint origin before the

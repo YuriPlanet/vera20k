@@ -1794,3 +1794,235 @@ fn a_single_structure_cancel_removes_a_queued_copy_before_the_held_product() {
         "the held product stays"
     );
 }
+
+fn battle_lab_orders(names: &[&str]) -> Option<(Simulation, RuleSet, InternedId)> {
+    let rules = crate::rules::retail_ini_fixture::retail_battle_rules()?.rules;
+    let (mut sim, rules, owner) = world_with(rules, 828);
+    sim.session.set_current_house_for_test(Some(owner));
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+    sim.set_input_delay_ticks(0);
+    for &name in names {
+        enqueue_by_type(
+            &mut sim,
+            &rules,
+            owner,
+            name,
+            &mut Default::default(),
+            false,
+        )
+        .unwrap();
+    }
+    // The client already received these links at the end of the prior frame.
+    sim.take_lifecycle_outputs_for_test();
+    Some((sim, rules, owner))
+}
+
+fn cancellation_order<'a>(
+    rules: &'a RuleSet,
+    admitted: &[crate::sim::command::CommandEnvelope],
+) -> Vec<(crate::sim::command::ProductionEvent, &'a str)> {
+    use crate::sim::command::{Command, ProductionRecord};
+    admitted
+        .iter()
+        .map(|cmd| {
+            let Command::SynchronizedRecord { record } = &cmd.payload else {
+                panic!("expected a production record")
+            };
+            let event = ProductionRecord::decode(record).unwrap();
+            let selection = super::ProductionSelection {
+                rtti: event.rtti,
+                type_index: event.type_index,
+                naval: event.naval != 0,
+            };
+            (
+                event.event,
+                selection.object_type(rules).unwrap().id.as_str(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn battle_lab_loss_rejects_the_earlier_button_before_the_active_order() {
+    use crate::sim::command::ProductionEvent::{Abandon, AbandonAll};
+    use crate::sim::world::{FrameEffects, TickLane};
+    for (category, first, second, kept) in [
+        (ProductionCategory::Vehicle, "SREF", "MGTK", "FV"),
+        (ProductionCategory::Infantry, "SPY", "CLEG", "E1"),
+    ] {
+        let Some((mut sim, rules, owner)) = battle_lab_orders(&[second, first, kept]) else {
+            return;
+        };
+        sim.uninit_with_rules(4, &rules);
+        let next = sim.next_stable_object_id();
+        let mut output = sim
+            .advance_app_frame(
+                &[],
+                &rules,
+                67,
+                TickLane::Ordinary,
+                &mut FrameEffects::default(),
+            )
+            .unwrap();
+        assert_eq!(
+            cancellation_order(&rules, &output.take_admitted_commands()),
+            [(AbandonAll, first), (Abandon, second), (AbandonAll, second)]
+        );
+        let successor = held_id(&sim, owner, category);
+        assert_eq!(
+            successor, next,
+            "only the surviving type should be constructed"
+        );
+        assert_eq!(
+            sim.interner
+                .resolve(sim.entities().get(successor).unwrap().type_ref()),
+            kept
+        );
+    }
+}
+
+fn mirage_sidebar(sim: &Simulation, owner: InternedId) -> super::ProductionSidebar {
+    let category = ProductionCategory::Vehicle;
+    let order =
+        ["FV", "SREF", "MGTK"].map(|name| category.build_type(sim.interner.get(name).unwrap()));
+    let link = super::ProductionFactoryVisit {
+        category,
+        type_id: order[2].id,
+        construction_order: sim
+            .production
+            .factories()
+            .view(owner, category)
+            .unwrap()
+            .construction_order(),
+    };
+    super::ProductionSidebar {
+        owner,
+        order: order.into(),
+        links: vec![link],
+    }
+}
+
+#[test]
+fn battle_lab_loss_uses_retained_order_and_live_links_even_without_a_queued_copy() {
+    use crate::sim::command::ProductionEvent::{Abandon, AbandonAll};
+    use crate::sim::world::FrameEffects;
+    let Some((mut sim, rules, owner)) = battle_lab_orders(&["MGTK"]) else {
+        return;
+    };
+    assert!(sim.suspend_production_for_test("Americans", ProductionCategory::Vehicle));
+    let mut strip = mirage_sidebar(&sim, owner);
+    sim.uninit_with_rules(4, &rules);
+    let check = |strip: &super::ProductionSidebar| {
+        let mut effects = FrameEffects::default().with_production_sidebar(Some(strip));
+        let events = sim
+            .clone()
+            .recheck_house_tech_tree(owner, &rules, &mut effects.reborrow());
+        cancellation_order(&rules, &events)
+    };
+    // A saved order can differ from a fresh insertion. No Prism was queued.
+    std::sync::Arc::make_mut(&mut strip.order).swap(1, 2);
+    assert_eq!(
+        check(&strip),
+        [
+            (Abandon, "MGTK"),
+            (AbandonAll, "MGTK"),
+            (AbandonAll, "SREF")
+        ]
+    );
+    std::sync::Arc::make_mut(&mut strip.order).swap(1, 2);
+    strip.links[0].construction_order += 1;
+    assert_eq!(check(&strip), [(AbandonAll, "SREF"), (AbandonAll, "MGTK")]);
+    strip.links.clear();
+    assert_eq!(check(&strip), [(AbandonAll, "SREF"), (AbandonAll, "MGTK")]);
+    strip.order = [strip.order[0]].into();
+    assert!(check(&strip).is_empty());
+}
+
+#[test]
+fn battle_lab_loss_uses_a_factory_link_changed_during_the_frame() {
+    use crate::sim::command::ProductionEvent::{Abandon, AbandonAll};
+    use crate::sim::world::FrameEffects;
+    let Some((mut sim, rules, owner)) = battle_lab_orders(&["MGTK", "SREF", "FV"]) else {
+        return;
+    };
+    let strip = mirage_sidebar(&sim, owner);
+    let category = ProductionCategory::Vehicle;
+    let mut effects = FrameEffects::default().with_production_sidebar(Some(&strip));
+    assert!(cancel_production_for_owner(
+        &mut sim,
+        &rules,
+        owner,
+        super::ProductionCancellation::Category(category),
+        false,
+        &mut effects
+    ));
+    let active = sim.production.factories().view(owner, category).unwrap();
+    assert_eq!(
+        active.construction_order(),
+        strip.links[0].construction_order
+    );
+    assert_eq!(active.object.unwrap().type_id, strip.order[1].id);
+    sim.uninit_with_rules(4, &rules);
+    let events = sim.recheck_house_tech_tree(owner, &rules, &mut effects);
+    assert_eq!(
+        cancellation_order(&rules, &events),
+        [
+            (Abandon, "SREF"),
+            (AbandonAll, "SREF"),
+            (AbandonAll, "MGTK")
+        ]
+    );
+}
+
+#[test]
+fn a_full_aircraft_count_blocks_fresh_orders_but_keeps_an_accepted_one() {
+    use crate::map::entities::EntityCategory;
+    use crate::sim::command::CommandRefusal;
+    use crate::sim::world::FrameEffects;
+
+    let mut ini = manager_ini();
+    ini.merge(&IniFile::from_str(
+        "[General]\nPadAircraft=ORCA\n[ORCA]\nAirportBound=yes\n\
+         [GAAIRC]\nStrength=1000\nNumberOfDocks=4\n[Clear]\nBuildable=yes\n",
+    ));
+    let rules = RuleSet::from_ini(&ini).unwrap();
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 316);
+    let owner = sim.intern("Americans");
+    let jet = sim.intern("ORCA");
+    let category = ProductionCategory::Aircraft;
+    sim.spawn_object("GAAIRC", owner, 10, 14, 0, &rules)
+        .unwrap();
+    let set_airborne = |sim: &mut Simulation, count| {
+        sim.houses
+            .get_mut(&owner)
+            .unwrap()
+            .tracking_mut_for_test()
+            .set_active_for_test(EntityCategory::Aircraft, jet, count);
+    };
+    let order = |sim: &mut Simulation| {
+        enqueue_by_type(sim, &rules, owner, jet, &mut FrameEffects::default(), false)
+    };
+    set_airborne(&mut sim, 4);
+    assert_eq!(order(&mut sim), Err(CommandRefusal::QueueFull));
+    set_airborne(&mut sim, 2);
+    order(&mut sim).unwrap();
+    order(&mut sim).unwrap();
+    assert_eq!(order(&mut sim), Err(CommandRefusal::QueueFull));
+    set_airborne(&mut sim, 4);
+    let cancelled = held_id(&sim, owner, category);
+    assert!(cancel_production_for_owner(
+        &mut sim,
+        &rules,
+        owner,
+        super::ProductionCancellation::Category(category),
+        false,
+        &mut FrameEffects::default()
+    ));
+    let next = sim.production.factories().view(owner, category).unwrap();
+    assert_ne!(held_id(&sim, owner, category), cancelled);
+    assert!(!sim.entities().contains(cancelled));
+    assert!(next.is_running());
+    assert_eq!(next.object.unwrap().type_id, jet);
+    assert!(next.queue.is_empty());
+}

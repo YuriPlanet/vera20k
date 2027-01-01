@@ -16,6 +16,7 @@
 //! track_host_tests::accepted_chain_preserves_call_budget_and_reloads_callback_queue_once.
 
 use super::*;
+use crate::map::entities::EntityCategory;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::ruleset::RuleSet;
@@ -28,6 +29,7 @@ use crate::sim::movement::DriveLocomotionRuntime;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::track_host::TrackWorldEvent;
 use crate::sim::movement::track_process::{TrackFamily, TrackInvocation};
+use crate::sim::occupancy::OccupancyGridFixtures;
 use crate::sim::world::LifecycleTestEvent;
 use crate::sim::world::Simulation;
 

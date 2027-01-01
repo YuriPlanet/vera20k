@@ -1,0 +1,634 @@
+//! The rules digest's later parts: one entry each, folded after the inline
+//! parts of [`RuleSet::simulation_config_hash`], in table order.
+//!
+//! A rule key that changes what a match plays enters the digest, so peers and
+//! saves that read it differently do not start or load together. A new key
+//! takes its declaration, its reader and one [`DigestPart`] at the end of
+//! [`LATER_PARTS`]. Everything else follows from that entry: the digest folds
+//! it, and a save written before it existed still loads; an ordinary
+//! single-player load keeps the save's retained processed rules even when the
+//! recorded digest differs. The inline parts stay where they are: moving one
+//! would change every digest.
+
+use std::collections::BTreeMap;
+use std::hash::{Hash, Hasher};
+
+use crate::util::state_hasher::StateHasher;
+
+use super::super::general::{
+    DROPSHIP_COUNTDOWN_DEFAULT, DROPSHIP_START_COUNTDOWN_DEFAULT, DropshipDeliveryMode,
+};
+use super::super::{RadiationRules, RuleSet};
+use crate::rules::object_type::ObjectCategory;
+
+/// One later part of the rules digest.
+#[allow(dead_code, reason = "only the key probe test reads `keys`")]
+pub(in crate::rules) struct DigestPart {
+    /// Folded before the part's first value: unique, ending in its version
+    /// (`-v1`).
+    pub tag: &'static str,
+    /// The save layout this build wrote when the part was added, the newest
+    /// in the save history (`sim::snapshot::migration::history`). A save
+    /// written in that layout before the part existed does not fold it. When
+    /// the same change also changes the save layout, name the new layout.
+    pub under: u32,
+    /// The keys whose values the part folds, as their readers ask for them.
+    pub keys: &'static [&'static str],
+    /// Folds the part's values. Rules that leave its keys at their defaults
+    /// fold nothing, so they keep the digest they had before the part, and a
+    /// part folds only while the extension that reads its keys plays.
+    pub fold: fn(&RuleSet, &mut PartHasher<'_>),
+}
+
+/// The later parts, oldest first. Append only: every entry folds into the
+/// digest peers and saves compare.
+pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
+    DigestPart {
+        tag: "phobos-radiation-building-damage-max-count-v1",
+        under: 0xE6BC_4DF9,
+        keys: &["RadBuildingDamageMaxCount"],
+        fold: fold_radiation_building_damage_max_count,
+    },
+    DigestPart {
+        tag: "vera-dropship-loadout-v1",
+        under: 0x9105_1694,
+        keys: &[
+            "DropshipLoadout.StartingDropships",
+            "DropshipLoadout.Money",
+            "DropshipLoadout.CostMultiplier",
+            "DropshipLoadout.OpenAtStart",
+            "DropshipLoadout.AddUnusedMoneyToPlayer",
+            "DropshipCount",
+            "DropshipDefaultCount",
+            "DropshipMoney",
+            "DropshipCostMultiplier",
+            "DropshipOpenAtStart",
+            "DropshipAddUnusedMoney",
+            "DropshipAllowableUnits",
+            "DropshipAllowableUnitMaximums",
+            "Dropship1FixedUnits",
+            "Dropship2FixedUnits",
+            "Dropship3FixedUnits",
+            "Dropship1InitialUnits",
+            "Dropship2InitialUnits",
+            "Dropship3InitialUnits",
+            "DropshipCarriers",
+            "DropshipCarrierSizeLimit",
+            "DropshipWait",
+            "DropshipCountdown",
+            "DropshipStartCountdown",
+            "DropshipDelivery",
+        ],
+        fold: fold_dropship_loadout,
+    },
+    DigestPart {
+        tag: "phobos-multi-weapon-v1",
+        under: 0x8FD1_415D,
+        keys: &[
+            "MultiWeapon",
+            "MultiWeapon.SelectCount",
+            "MultiWeapon.IsSecondary",
+        ],
+        fold: fold_phobos_multi_weapon,
+    },
+    DigestPart {
+        tag: "phobos-no-queue-up-to-enter-unload-v1",
+        under: 0x8FD1_415D,
+        keys: &[
+            "NoQueueUpToEnter",
+            "NoQueueUpToEnter.Buildings",
+            "NoQueueUpToEnter.BoardDistance",
+            "NoQueueUpToUnload",
+            "NoQueueUpToUnload.Buildings",
+        ],
+        fold: fold_phobos_no_queue,
+    },
+    DigestPart {
+        tag: "phobos-initial-strength-v1",
+        under: 0xCDAE_60BC,
+        keys: &["InitialStrength", "InitialStrength.Cloning"],
+        fold: fold_phobos_initial_strength,
+    },
+    DigestPart {
+        tag: "phobos-rate-down-v1",
+        under: 0x8606_BD7C,
+        keys: &[
+            "RateDown.Delay",
+            "RateDown.Reset",
+            "RateDown.Cover.Value",
+            "RateDown.Cover.AmmoBelow",
+        ],
+        fold: fold_phobos_rate_down,
+    },
+    DigestPart {
+        tag: "phobos-transport-passengers-v1",
+        under: 0xB73C_7FE7,
+        keys: &[
+            "ReloadInTransport",
+            "OpenTopped.RangeBonus",
+            "OpenTopped.WarpDistance",
+            "OpenTopped.IgnoreRangefinding",
+            "OpenTopped.AllowFiringIfDeactivated",
+            "OpenTopped.AllowFiringIfAttackedByLocomotor",
+            "OpenTopped.ShareTransportTarget",
+            "OpenTopped.DecloakToFire",
+            "OpenTransport.RangeBonus",
+            "Ammo.Shared",
+            "Ammo.Shared.Group",
+            "Passengers.SyncOwner",
+            "Passengers.SyncOwner.RevertOnExit",
+        ],
+        fold: fold_phobos_transport_passengers,
+    },
+    DigestPart {
+        tag: "phobos-mind-control-v1",
+        under: 0xB73C_7FE7,
+        keys: &[
+            "MindControlRangeLimit",
+            "MindControl.IgnoreSize",
+            "MindControlSize",
+            "MindControlLink.VisibleToHouse",
+            "MultiMindControl.ReleaseVictim",
+            "MindControl.Anim",
+            "Convert.ResetMindControl",
+            "Overload.Count",
+            "Overload.Damage",
+            "Overload.Frames",
+            "Overload.DeathSound",
+            "Overload.ParticleSys",
+            "Overload.ParticleSysCount",
+        ],
+        fold: fold_phobos_mind_control,
+    },
+    DigestPart {
+        tag: "phobos-superweapons-list-v1",
+        under: 0xB73C_7FE7,
+        keys: &["SuperWeapons"],
+        fold: fold_phobos_superweapons_list,
+    },
+];
+
+/// How many hits one radiation site may land on a building in one pass: the
+/// `[Radiation]` limit and each type's own.
+fn fold_radiation_building_damage_max_count(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    let global = rules.radiation.building_damage_max_count;
+    let types: Vec<(&str, i32)> = rules
+        .radiation
+        .radiation_types
+        .building_damage_max_counts()
+        .collect();
+    let unset = global == RadiationRules::default().building_damage_max_count && types.is_empty();
+    if rules.phobos() && !unset {
+        global.hash(hasher);
+        types.hash(hasher);
+    }
+}
+
+/// The dropship loadout's settings, units and carriers, and `[General]`'s
+/// waits and delivery.
+fn fold_dropship_loadout(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    rules.dropship_loadout.hash_into(rules.phobos(), hasher);
+    let general = &rules.general;
+    let phase = (
+        general.dropship_wait_all,
+        general.dropship_countdown,
+        general.dropship_start_countdown,
+        general.dropship_delivery,
+    );
+    let unset = (
+        false,
+        DROPSHIP_COUNTDOWN_DEFAULT,
+        DROPSHIP_START_COUNTDOWN_DEFAULT,
+        DropshipDeliveryMode::Default,
+    );
+    if phase != unset {
+        phase.hash(hasher);
+    }
+}
+
+/// Phobos `MultiWeapon.*` techno rules and `Burst.FLH` ART overrides.
+fn fold_phobos_multi_weapon(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let mut entries = Vec::new();
+    for object in &rules.object_list {
+        let (base_burst, elite_burst) = object.burst_flh_entries();
+        let has_multi = object.multi_weapon
+            || object.multi_weapon_select_count != 2
+            || !object.multi_weapon_is_secondary.is_empty();
+        if has_multi || !base_burst.is_empty() || !elite_burst.is_empty() {
+            entries.push((
+                object.id.to_ascii_uppercase(),
+                object.multi_weapon,
+                object.multi_weapon_select_count,
+                object.multi_weapon_is_secondary.as_slice(),
+                base_burst,
+                elite_burst,
+            ));
+        }
+    }
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    if !entries.is_empty() {
+        entries.hash(hasher);
+    }
+}
+
+/// Phobos mind-control globals, per-type limits, overload rows and warhead
+/// animation. The older mind-control keys also stay in their inline blocks so
+/// their existing tags and saves keep their digests; this part names the full
+/// runtime-read set and folds it whenever Phobos is active and any value is
+/// non-default.
+fn fold_phobos_mind_control(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let globals = (
+        rules.mind_control.mind_control_ignore_size,
+        rules.mind_control.mind_control_link_visible_to_house.bits(),
+        rules.mind_control.multi_mind_control_release_victim,
+        rules.mind_control.convert_reset_mind_control,
+        rules.mind_control.overload_particle_system_count,
+    );
+    let default_globals = (
+        true,
+        crate::rules::phobos_shields::AffectedHouse::ALL.bits(),
+        false,
+        false,
+        5,
+    );
+    let objects = RuleSet::by_upper_id(rules.object_list.iter().filter_map(|object| {
+        let value = (
+            object.mind_control_range_limit,
+            object.mind_control_ignore_size,
+            object.mind_control_size,
+            object
+                .mind_control_link_visible_to_house
+                .map(|house| house.bits()),
+            object.multi_mind_control_release_victim,
+            object.overload_count.as_ref(),
+            object.overload_damage.as_ref(),
+            object.overload_frames.as_ref(),
+            object.overload_death_sound.as_ref(),
+            object.overload_particle_sys.as_ref(),
+            object.overload_particle_sys_count,
+            object.convert_reset_mind_control,
+        );
+        (value
+            != (
+                0, None, 1, None, None, None, None, None, None, None, None, None,
+            ))
+            .then_some((&object.id, value))
+    }));
+    let warheads = RuleSet::by_upper_id(rules.warhead_entries().filter_map(|(name, wh)| {
+        wh.mind_control_anim
+            .as_ref()
+            .map(|anim| (name, anim.to_ascii_uppercase()))
+    }));
+    if globals != default_globals || !objects.is_empty() || !warheads.is_empty() {
+        (globals, objects, warheads).hash(hasher);
+    }
+}
+
+/// Phobos reads Ares' `SuperWeapons=` building list without Ares switching on.
+/// The non-Ares case folds here; an Ares game stays in its inline block, and
+/// an empty or inactive list folds nothing.
+fn fold_phobos_superweapons_list(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() || rules.ares() {
+        return;
+    }
+    let entries: Vec<_> = rules
+        .object_list
+        .iter()
+        .filter(|object| !object.additional_super_weapons().is_empty())
+        .map(|object| (&object.id, object.additional_super_weapons()))
+        .collect();
+    if !entries.is_empty() {
+        entries.hash(hasher);
+    }
+}
+
+/// Phobos `NoQueueUpToEnter`/`NoQueueUpToUnload` global and per-type keys.
+fn fold_phobos_no_queue(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let general = &rules.general;
+    let globals = (
+        general.phobos_no_queue_up_to_enter,
+        general.phobos_no_queue_up_to_enter_buildings,
+        general.phobos_no_queue_up_to_enter_board_distance,
+        general.phobos_no_queue_up_to_unload,
+        general.phobos_no_queue_up_to_unload_buildings,
+    );
+    let mut entries = Vec::new();
+    for object in &rules.object_list {
+        let fields = (
+            object.phobos_no_queue_up_to_enter,
+            object.phobos_no_queue_up_to_unload,
+            object.phobos_no_queue_up_to_enter_board_distance,
+        );
+        if fields != (None, None, None) {
+            entries.push((object.id.to_ascii_uppercase(), fields));
+        }
+    }
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    if globals != (false, None, 384, false, None) || !entries.is_empty() {
+        globals.hash(hasher);
+        entries.hash(hasher);
+    }
+}
+
+/// Phobos `InitialStrength` (every constructed object's starting health) and
+/// `InitialStrength.Cloning` (infantry exiting a Cloning=yes building).
+/// Values that match the stock answer fold nothing, so a Phobos game without
+/// them keeps the digest it had before this part.
+fn fold_phobos_initial_strength(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let initial_strengths: BTreeMap<(ObjectCategory, String), i32> = rules
+        .object_list
+        .iter()
+        .filter_map(|object| {
+            let strength = object.initial_strength?;
+            if strength == object.strength {
+                return None;
+            }
+            Some(((object.category, object.id.to_ascii_uppercase()), strength))
+        })
+        .collect();
+    if !initial_strengths.is_empty() {
+        b"initial-strength".hash(hasher);
+        initial_strengths.hash(hasher);
+    }
+    let cloning_initial_strengths: BTreeMap<(ObjectCategory, String), (u64, u64)> = rules
+        .object_list
+        .iter()
+        .filter_map(|object| {
+            if object.category != ObjectCategory::Building || !object.cloning {
+                return None;
+            }
+            let range = object.initial_strength_cloning;
+            if range.is_single() && range.low.to_bits() == 1.0_f64.to_bits() {
+                return None;
+            }
+            Some((
+                (object.category, object.id.to_ascii_uppercase()),
+                (
+                    range.low.to_bits(),
+                    if range.is_single() {
+                        0
+                    } else {
+                        range.high.to_bits()
+                    },
+                ),
+            ))
+        })
+        .collect();
+    if !cloning_initial_strengths.is_empty() {
+        b"initial-strength-cloning".hash(hasher);
+        cloning_initial_strengths.hash(hasher);
+    }
+}
+
+/// Phobos extended Gattling rate-down keys. Non-default type values fold the
+/// type table; stock values fold nothing.
+fn fold_phobos_rate_down(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let changed = rules
+        .object_list
+        .iter()
+        .any(|object| object.phobos_rate_down != Default::default());
+    if !changed {
+        return;
+    }
+    rules
+        .object_list
+        .iter()
+        .map(|object| {
+            (
+                (object.category, object.id.to_ascii_uppercase()),
+                object.phobos_rate_down,
+            )
+        })
+        .collect::<BTreeMap<_, _>>()
+        .hash(hasher);
+}
+
+/// Phobos transport/passenger globals and per-type keys. A game that leaves
+/// them at their defaults folds nothing and keeps its previous digest.
+fn fold_phobos_transport_passengers(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let transport_passenger_types = rules.object_list.iter().any(|object| {
+        object.reload_in_transport().is_some()
+            || object.open_topped_range_bonus().is_some()
+            || object.open_topped_warp_distance().is_some()
+            || object.open_topped_ignore_rangefinding().is_some()
+            || object.open_topped_allow_firing_if_deactivated().is_some()
+            || object
+                .open_topped_allow_firing_if_attacked_by_locomotor()
+                .is_some()
+            || object.open_topped_share_transport_target().is_some()
+            || object.open_topped_decloak_to_fire().is_some()
+            || object.open_transport_range_bonus().is_some()
+            || object.ammo_shared()
+            || object.ammo_shared_group() != -1
+            || object.passengers_sync_owner().is_some()
+            || object.passengers_sync_owner_revert_on_exit().is_some()
+    });
+    if !(rules.phobos_globals.transport_globals_changed()
+        || rules.garrison_rules.open_transport_range_bonus != 0
+        || transport_passenger_types)
+    {
+        return;
+    }
+    rules.phobos_globals.reload_in_transport.hash(hasher);
+    rules
+        .phobos_globals
+        .open_topped_ignore_rangefinding
+        .hash(hasher);
+    rules
+        .phobos_globals
+        .open_topped_allow_firing_if_deactivated
+        .hash(hasher);
+    rules
+        .phobos_globals
+        .open_topped_allow_firing_if_attacked_by_locomotor
+        .hash(hasher);
+    rules
+        .phobos_globals
+        .open_topped_share_transport_target
+        .hash(hasher);
+    rules
+        .phobos_globals
+        .open_topped_decloak_to_fire
+        .hash(hasher);
+    rules.phobos_globals.passengers_sync_owner.hash(hasher);
+    rules
+        .phobos_globals
+        .passengers_sync_owner_revert_on_exit
+        .hash(hasher);
+    rules.garrison_rules.open_transport_range_bonus.hash(hasher);
+    for object in &rules.object_list {
+        let default = object.reload_in_transport().is_none()
+            && object.open_topped_range_bonus().is_none()
+            && object.open_topped_warp_distance().is_none()
+            && object.open_topped_ignore_rangefinding().is_none()
+            && object.open_topped_allow_firing_if_deactivated().is_none()
+            && object
+                .open_topped_allow_firing_if_attacked_by_locomotor()
+                .is_none()
+            && object.open_topped_share_transport_target().is_none()
+            && object.open_topped_decloak_to_fire().is_none()
+            && object.open_transport_range_bonus().is_none()
+            && !object.ammo_shared()
+            && object.ammo_shared_group() == -1
+            && object.passengers_sync_owner().is_none()
+            && object.passengers_sync_owner_revert_on_exit().is_none();
+        if !default {
+            object.id.hash(hasher);
+            object.reload_in_transport().hash(hasher);
+            object.open_topped_range_bonus().hash(hasher);
+            object.open_topped_warp_distance().hash(hasher);
+            object.open_topped_ignore_rangefinding().hash(hasher);
+            object
+                .open_topped_allow_firing_if_deactivated()
+                .hash(hasher);
+            object
+                .open_topped_allow_firing_if_attacked_by_locomotor()
+                .hash(hasher);
+            object.open_topped_share_transport_target().hash(hasher);
+            object.open_topped_decloak_to_fire().hash(hasher);
+            object.open_transport_range_bonus().hash(hasher);
+            object.ammo_shared().hash(hasher);
+            object.ammo_shared_group().hash(hasher);
+            object.passengers_sync_owner().hash(hasher);
+            object.passengers_sync_owner_revert_on_exit().hash(hasher);
+        }
+    }
+}
+
+/// The hasher a [`DigestPart`] folds into. The part's tag goes in before its
+/// first value, so a part that folds nothing leaves the digest as it was.
+pub(in crate::rules) struct PartHasher<'a> {
+    hasher: &'a mut StateHasher,
+    tag: Option<&'static str>,
+}
+
+impl PartHasher<'_> {
+    fn hasher(&mut self) -> &mut StateHasher {
+        if let Some(tag) = self.tag.take() {
+            tag.hash(&mut *self.hasher);
+        }
+        &mut *self.hasher
+    }
+}
+
+impl Hasher for PartHasher<'_> {
+    fn finish(&self) -> u64 {
+        self.hasher.finish()
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        self.hasher().write(bytes);
+    }
+
+    fn write_u8(&mut self, value: u8) {
+        self.hasher().write_u8(value);
+    }
+
+    fn write_u16(&mut self, value: u16) {
+        self.hasher().write_u16(value);
+    }
+
+    fn write_u32(&mut self, value: u32) {
+        self.hasher().write_u32(value);
+    }
+
+    fn write_u64(&mut self, value: u64) {
+        self.hasher().write_u64(value);
+    }
+
+    fn write_u128(&mut self, value: u128) {
+        self.hasher().write_u128(value);
+    }
+
+    fn write_usize(&mut self, value: usize) {
+        self.hasher().write_usize(value);
+    }
+
+    fn write_i8(&mut self, value: i8) {
+        self.hasher().write_i8(value);
+    }
+
+    fn write_i16(&mut self, value: i16) {
+        self.hasher().write_i16(value);
+    }
+
+    fn write_i32(&mut self, value: i32) {
+        self.hasher().write_i32(value);
+    }
+
+    fn write_i64(&mut self, value: i64) {
+        self.hasher().write_i64(value);
+    }
+
+    fn write_i128(&mut self, value: i128) {
+        self.hasher().write_i128(value);
+    }
+
+    fn write_isize(&mut self, value: isize) {
+        self.hasher().write_isize(value);
+    }
+}
+
+impl RuleSet {
+    /// The digest of the inline parts, then of `parts` in order.
+    pub(super) fn digest_with(&self, parts: &[DigestPart]) -> u64 {
+        let mut hasher = self.config_hash_parts();
+        for part in parts {
+            (part.fold)(
+                self,
+                &mut PartHasher {
+                    hasher: &mut hasher,
+                    tag: Some(part.tag),
+                },
+            );
+        }
+        hasher.finish()
+    }
+
+    /// Whether `saved`, the digest of a player save written in `layout`, is
+    /// these rules' digest without some of the newest [`LATER_PARTS`]: the
+    /// parts added while `layout` was the newest save layout, which a save of
+    /// that layout may predate. Saves of an older layout are converted, so
+    /// they never come here. The caller compares the whole digest first.
+    pub fn matches_save_without_newest_parts(&self, layout: u32, saved: u64) -> bool {
+        self.matches_without_newest(LATER_PARTS, layout, saved)
+    }
+
+    fn matches_without_newest(&self, parts: &[DigestPart], layout: u32, saved: u64) -> bool {
+        let newest = parts
+            .iter()
+            .rev()
+            .take_while(|part| part.under == layout)
+            .count();
+        (parts.len() - newest..parts.len()).any(|kept| self.digest_with(&parts[..kept]) == saved)
+    }
+
+    /// Test builds only: each later part's tag and the save layout it was
+    /// added under, oldest first.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn later_digest_part_layouts() -> impl Iterator<Item = (&'static str, u32)> {
+        LATER_PARTS.iter().map(|part| (part.tag, part.under))
+    }
+}
+
+#[cfg(all(test, tests_rules_o_z))]
+#[path = "later_parts_tests.rs"]
+mod tests;

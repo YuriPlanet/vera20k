@@ -96,6 +96,11 @@ pub enum Mode {
     Retreat,
 }
 
+/// A grinder reserving a site for a pending genetic conversion.
+pub const STAGE_MUTATION: u8 = 26;
+pub const COLLECT_MUTANTS: u8 = 27;
+pub const MUTATION_TIMEOUT: u32 = 3600;
+
 /// The last order a unit got.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct LastOrder {
@@ -308,6 +313,67 @@ impl std::hash::Hash for Strategy {
     }
 }
 
+/// One independently staged assault, persisted across commander updates.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct FrontOrder {
+    pub target: u64,
+    pub goal: (u16, u16),
+    pub stage: (u16, u16),
+    pub units: Vec<u64>,
+    pub since: u32,
+    pub launch: Option<u32>,
+}
+
+/// One engineer shuttle, separate from combat landings and repair crews.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct TechRide {
+    pub carrier: u64,
+    pub engineer: u64,
+    pub target: u64,
+    pub since: u32,
+    pub loaded: bool,
+    /// Once the destination is lost, finish returning the passenger before replanning.
+    #[serde(default)]
+    pub returning: bool,
+}
+
+/// One infiltrator per transport. The building ID stays fixed through capture.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Insertion {
+    pub passenger: u64,
+    pub carrier: u64,
+    pub target: u64,
+    pub spy: bool,
+    pub since: u32,
+    pub boarded: bool,
+    pub turning: Option<(u16, u16)>,
+    pub released: Option<u32>,
+    /// A sale needs a fresh capture by the infantry type sent on this raid.
+    pub captor: Option<i32>,
+}
+
+impl ArmyState {
+    /// Only the actual entrant can complete an assigned raid. A different
+    /// engineer of the same type can reach the target in the same frame.
+    pub fn note_engineer_capture(
+        &mut self,
+        building: u64,
+        engineer: u64,
+        infantry_type: i32,
+        frame: u32,
+    ) {
+        if self.insertions.iter().any(|raid| {
+            !raid.spy
+                && raid.target == building
+                && (raid.passenger != engineer
+                    || (raid.released.is_some() && raid.captor != Some(infantry_type)))
+        }) {
+            return;
+        }
+        self.pending_sales.insert(building, frame);
+    }
+}
+
 /// The army's state between thinks.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ArmyState {
@@ -323,6 +389,15 @@ pub struct ArmyState {
     pub scout: Option<u64>,
     pub scout_cell: (u16, u16),
     pub scout_frame: u32,
+    #[serde(default)]
+    pub insertions: Vec<Insertion>,
+    /// Hostile engineer captures awaiting a legal sale, by building and frame.
+    #[serde(default)]
+    pub pending_sales: BTreeMap<u64, u32>,
+    #[serde(default)]
+    pub spy_goals: BTreeMap<u64, u64>,
+    #[serde(default)]
+    pub insertion_retry: u32,
     /// Whether its land units reach the enemy base, and when it last looked.
     pub land_reach: Option<bool>,
     pub naval_reach: Option<bool>,
@@ -345,6 +420,12 @@ pub struct ArmyState {
     pub retreat_frame: u32,
     /// The attack under way, for its report when it ends.
     pub attack: Option<AttackRecord>,
+    /// Staging and launched groups that have their own objectives.
+    #[serde(default)]
+    pub fronts: Vec<FrontOrder>,
+    /// First frame to try another pair after a cancelled assault.
+    #[serde(default)]
+    pub front_retry: u32,
     /// The units of the attack under way: those that set out and those that
     /// caught up with them.
     pub wave: Vec<u64>,
@@ -441,6 +522,8 @@ pub struct ArmyState {
     /// Flying transports' drops (`air_drops`).
     #[serde(default)]
     pub drops: Vec<Drop>,
+    #[serde(default)]
+    pub tech_ride: Option<TechRide>,
     /// Landings where a drop failed lately, and when (`DropLessons=`).
     #[serde(default)]
     pub drop_fails: Vec<((u16, u16), u32)>,
@@ -472,6 +555,9 @@ pub struct ArmyState {
     /// Its fast units' hunt under way (`HuntExposed=`).
     #[serde(default)]
     pub hunt: Option<Hunt>,
+    /// A second independent flank during a sufficiently large advance.
+    #[serde(default)]
+    pub far_flank: Option<Hunt>,
     /// Where its hunts were called off lately, with when: the place the
     /// hunters met the enemy, and their prey's.
     #[serde(default)]
@@ -634,6 +720,9 @@ pub struct TeamReport {
     pub front_raw_odds: i64,
     /// Target valuation score of `front_ping`.
     pub front_score: i64,
+    /// Assigned sector and estimated travel frames at assembly, never a route or enemy ID.
+    #[serde(default)]
+    pub approach_time: Option<((u16, u16), u32)>,
     /// Member's current land army mode.
     pub mode: Mode,
     /// Frame when the current land army mode started (`ArmyState::mode_frame`).
@@ -713,6 +802,15 @@ impl std::hash::Hash for TeamCoordState {
     }
 }
 
+/// A refinery ordered for an incoming outpost. Bind the request to the
+/// actual factory product as soon as it exists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct OutpostRefinery {
+    pub goal: (u16, u16),
+    pub product: Option<u64>,
+    pub since: u32,
+}
+
 /// The commander's memory and plans, saved with its house.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CommanderState {
@@ -730,6 +828,8 @@ pub struct CommanderState {
     /// Alliance-level team coordination state (`TeamCommand=`).
     #[serde(default)]
     pub team: TeamCoordState,
+    #[serde(default)]
+    pub outpost_refinery: Option<OutpostRefinery>,
 }
 
 impl CommanderState {

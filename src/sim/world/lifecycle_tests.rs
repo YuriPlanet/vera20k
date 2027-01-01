@@ -67,6 +67,8 @@ mod score_stats_tests;
 #[cfg(all(test, tests_sim_world_c_o))]
 mod teardown_tests;
 #[cfg(all(test, tests_sim_world_c_o))]
+mod uninit_phase_tests;
+#[cfg(all(test, tests_sim_world_c_o))]
 mod wave_tests;
 
 pub(super) fn insert_entity(sim: &mut Simulation, stable_id: u64, category: EntityCategory) {
@@ -84,7 +86,7 @@ pub(super) fn insert_entity(sim: &mut Simulation, stable_id: u64, category: Enti
         category,
         0,
         5,
-        category != EntityCategory::Infantry,
+        !category.is_infantry(),
     );
     sim.substrate
         .entities

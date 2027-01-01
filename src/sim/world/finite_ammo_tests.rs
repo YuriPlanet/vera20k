@@ -10,6 +10,7 @@ use crate::sim::light_sources::rebuild_lighting_sources_after_load;
 use crate::sim::runtime::{SimResources, SimRuntime};
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::timer::CdTimer;
+use crate::sim::vision_fixtures::FogStateFixtures;
 use crate::sim::world::command_schedule::take_due_commands;
 use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::sim_navigation_rebuild::rebuild_caches_after_load;

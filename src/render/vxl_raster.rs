@@ -23,6 +23,7 @@ use crate::util::voxel_pose::{
     crash_fly_locomotor_matrix as voxel_crash_locomotor_matrix, fly_aircraft_attitude_matrix,
     ground_locomotor_matrix, normal_fly_locomotor_matrix, voxel_body_facing, voxel_tilt_frame,
 };
+use crate::util::voxel_slope::SLOPE_ROWS;
 
 #[path = "vxl_native.rs"]
 mod native;
@@ -90,7 +91,7 @@ pub fn voxel_facing_step_u16(facing16: u16) -> u8 {
 /// rotation — the same convention `glam::Mat4::from_rotation_*` uses — so the two
 /// expressions transcribe one-for-one. This is a pure rotation: there is no scale
 /// anywhere in the camera.
-pub(crate) fn voxel_camera_view() -> Mat4 {
+pub fn voxel_camera_view() -> Mat4 {
     // Original startup setters 0x00754980/0x007549A0 and the camera block
     // 0x007558CE..0x00755904 produce these bits. Its lookup-table trig is
     // asymmetric; evaluating sin/cos at exact -60/-45 degrees is different.
@@ -120,7 +121,7 @@ fn voxel_draw_rotation(slope: Mat4, facing: Mat4) -> Mat4 {
 /// the part matrix by `-(step * -π/16)` before the camera
 /// (`0x0073BB7E..0x0073BBAC`); negating the step instead forms the same
 /// float angle, the one the retail table answers for `-step`.
-fn voxel_barrel_pitch(matrix: Mat4, pitch: i8) -> Mat4 {
+pub fn voxel_barrel_pitch(matrix: Mat4, pitch: i8) -> Mat4 {
     let (sin, cos) = crate::util::native_trig::native_sin_cos_by_step(-i32::from(pitch))
         .expect("a five-bit pitch step fits the native trig table");
     affine::rotate_y(matrix, sin, cos)
@@ -135,7 +136,7 @@ fn voxel_pitched_draw_rotation(
     pitch: i8,
 ) -> Mat4 {
     let slope = blend.map_or_else(
-        || compute_slope_rotation(if slope_type < 17 { slope_type } else { 0 }),
+        || compute_slope_rotation(slope_type),
         compute_slope_blend_rotation,
     );
     affine::matrix_product(
@@ -186,6 +187,14 @@ fn voxel_normal_fly_rotation(step: u8, pitch: f32, roll: f32, aircraft_pitch: f3
         normal_fly_locomotor_matrix(step, pitch, roll, aircraft_pitch),
     )
     .expect("finite normal Fly matrix")
+}
+
+/// The banked model uses continuous yaw. East is the unrotated body,
+/// and increasing facing turns clockwise. Keep the ordinary pitch/roll order.
+pub fn flight_body_tilt(facing: u16, [pitch, roll, attitude]: [f32; 3]) -> BodyTilt {
+    let yaw = (16384.0 - f32::from(facing)) * (std::f32::consts::TAU / 65536.0);
+    let body = Mat4::from_rotation_z(yaw) * normal_fly_locomotor_matrix(8, pitch, roll, attitude);
+    BodyTilt::Matrix(voxel_camera_view() * body)
 }
 
 /// `RocketLocomotionClass::Draw_Matrix @ 0x00663470`: the facing matrix of
@@ -258,6 +267,37 @@ pub fn ground_unit_pose_matrices(
     turret_facing: u8,
     barrel_pitch: i8,
 ) -> [Mat4; 3] {
+    let relative = i32::from(voxel_facing_step(turret_facing))
+        - i32::from(voxel_facing_step(pose.body_facing));
+    let (sin, cos) = crate::util::native_trig::native_sin_cos_by_step(relative)
+        .expect("relative five-bit facing fits table");
+    ground_part_matrices(slope_type, pose, half_sizes, (sin, cos), barrel_pitch)
+}
+
+/// A mesh radar follows the same world axis as its beam. Resolve it relative
+/// to the rendered hull before adding the slope, rocking and camera transforms.
+pub fn ground_array_pose_matrices(
+    slope_type: u8,
+    pose: GroundPose,
+    half_sizes: [f32; 2],
+    axis: [f32; 2],
+    barrel_pitch: i8,
+) -> [Mat4; 3] {
+    let forward = voxel_body_facing(voxel_facing_step(pose.body_facing)).x_axis;
+    // Map Y points south, while the model's lateral axis points north.
+    let target = glam::Vec2::new(axis[0], -axis[1]).normalize_or(glam::Vec2::X);
+    let hull = glam::Vec2::new(forward.x, forward.y).normalize();
+    let yaw = (hull.perp_dot(target), hull.dot(target));
+    ground_part_matrices(slope_type, pose, half_sizes, yaw, barrel_pitch)
+}
+
+fn ground_part_matrices(
+    slope_type: u8,
+    pose: GroundPose,
+    half_sizes: [f32; 2],
+    (sin, cos): (f32, f32),
+    barrel_pitch: i8,
+) -> [Mat4; 3] {
     let body = match pose.tunnel_tilt {
         Some(angle) => crate::util::voxel_pose::tunnel_locomotor_matrix(
             voxel_facing_step(pose.body_facing),
@@ -279,10 +319,6 @@ pub fn ground_unit_pose_matrices(
             turret_offset_units(pose.turret_offset[2]),
         ],
     );
-    let relative = i32::from(voxel_facing_step(turret_facing))
-        - i32::from(voxel_facing_step(pose.body_facing));
-    let (sin, cos) = crate::util::native_trig::native_sin_cos_by_step(relative)
-        .expect("relative five-bit facing fits table");
     let turret = affine::rotate_z(translated, sin, cos);
     let pivot = turret.w_axis.truncate();
     let barrel = affine::translate(turret, (-pivot).to_array());
@@ -447,7 +483,7 @@ fn voxel_draw_rotation_for_state(slope_type: u8, blend: Option<VxlSlopeBlend>, s
             result
         });
     }
-    static ROTATIONS: std::sync::OnceLock<[[Mat4; 32]; 17]> = std::sync::OnceLock::new();
+    static ROTATIONS: std::sync::OnceLock<[[Mat4; 32]; SLOPE_ROWS]> = std::sync::OnceLock::new();
     let rotations = ROTATIONS.get_or_init(|| {
         std::array::from_fn(|slope| {
             std::array::from_fn(|facing| {
@@ -458,11 +494,9 @@ fn voxel_draw_rotation_for_state(slope_type: u8, blend: Option<VxlSlopeBlend>, s
             })
         })
     });
-    rotations[if slope_type < 17 {
-        usize::from(slope_type)
-    } else {
-        0
-    }][usize::from(step)]
+    rotations
+        .get(usize::from(slope_type))
+        .unwrap_or(&rotations[0])[usize::from(step)]
 }
 
 /// The double at `0x00B1D008`: model units per lepton
@@ -557,7 +591,7 @@ pub fn barrel_pivot_screen_offset(
         return (0.0, 0.0);
     }
     let slope = slope_blend.map_or_else(
-        || compute_slope_rotation(if slope_type < 17 { slope_type } else { 0 }),
+        || compute_slope_rotation(slope_type),
         compute_slope_blend_rotation,
     );
     let hull = affine::matrix_product(slope, voxel_body_facing(voxel_facing_step(body_facing)))
@@ -660,6 +694,9 @@ const FP_SCALE: f32 = (1 << FP_SHIFT) as f32; // 65536.0
 pub struct VxlRenderParams {
     /// HVA animation frame index (0-based). Use 0 for idle pose.
     pub frame: u32,
+    /// Keep a stationary section on frame zero's raster grid when
+    /// animated parts change the cropped image's center.
+    pub anchor_section: Option<usize>,
     /// One physical VXL section, or every section. VoxelAnim DrawIt749DCE
     /// submits its signed VoxelIndex to7540F0; ordinary Techno draws submit
     /// all sections. This does not change the first-section lighting owner.
@@ -724,6 +761,7 @@ impl Default for VxlRenderParams {
         );
         Self {
             frame: 0,
+            anchor_section: None,
             section: None,
             facing: 0,
             slope_type: 0,
@@ -1027,6 +1065,30 @@ pub fn native_draw_bounds_from_extents(minimum: [f32; 2], maximum: [f32; 2]) -> 
     Some(result)
 }
 
+/// Section `index` of a model at animation frame `frame`: from its voxel grid
+/// to model space.
+pub fn section_transform(limb: &VxlLimb, hva: Option<&HvaFile>, frame: u32, index: usize) -> Mat4 {
+    // Section scale: maps grid coordinates to model-space units.
+    let side = |low: usize, size: u8| {
+        if size > 0 {
+            (limb.bounds[low + 3] - limb.bounds[low]) / f32::from(size)
+        } else {
+            1.0
+        }
+    };
+    let scale = Mat4::from_scale(Vec3::new(
+        side(0, limb.size_x),
+        side(1, limb.size_y),
+        side(2, limb.size_z),
+    ));
+    let translate =
+        Mat4::from_translation(Vec3::new(limb.bounds[0], limb.bounds[1], limb.bounds[2]));
+    let bone = hva
+        .and_then(|hva| hva.get_transform(frame, index as u32))
+        .unwrap_or(&limb.transform);
+    translate * hva_to_mat4(bone, limb.scale) * scale
+}
+
 /// Precompute per-limb transforms, voxel grids, lighting pages, and footprints.
 ///
 /// This is Phase 1 of the VXL render pipeline. It builds the combined
@@ -1086,36 +1148,7 @@ pub fn prepare_limb_data(
                 .lighting
                 .pages(limb.normals_mode, draw_rotation, params.light);
 
-        // Section scale: maps grid coordinates to model-space units.
-        let sx: f32 = if limb.size_x > 0 {
-            (limb.bounds[3] - limb.bounds[0]) / limb.size_x as f32
-        } else {
-            1.0
-        };
-        let sy: f32 = if limb.size_y > 0 {
-            (limb.bounds[4] - limb.bounds[1]) / limb.size_y as f32
-        } else {
-            1.0
-        };
-        let sz: f32 = if limb.size_z > 0 {
-            (limb.bounds[5] - limb.bounds[2]) / limb.size_z as f32
-        } else {
-            1.0
-        };
-
-        let section_scale: Mat4 = Mat4::from_scale(Vec3::new(sx, sy, sz));
-        let section_translate: Mat4 =
-            Mat4::from_translation(Vec3::new(limb.bounds[0], limb.bounds[1], limb.bounds[2]));
-
-        let bone_mat: Mat4 = match hva {
-            Some(h) => match h.get_transform(params.frame, limb_idx as u32) {
-                Some(raw) => hva_to_mat4(raw, limb.scale),
-                None => hva_to_mat4(&limb.transform, limb.scale),
-            },
-            None => hva_to_mat4(&limb.transform, limb.scale),
-        };
-
-        let section_transform: Mat4 = section_translate * bone_mat * section_scale;
+        let section_transform = section_transform(limb, hva, params.frame, limb_idx);
         let combined: Mat4 = draw_matrix * section_transform;
 
         let footprint: f32 = compute_voxel_footprint(&combined, scale);

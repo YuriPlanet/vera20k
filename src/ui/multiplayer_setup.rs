@@ -23,6 +23,9 @@ use vera20k_gui::shell::combobox::ComboPopup;
 use vera20k_gui::shell::list::{ListMetrics, ListScrollPart, ShellListGeometry};
 use vera20k_gui::shell::trackbar::TrackbarRange;
 
+mod campaign;
+pub use campaign::CampaignLayout;
+
 pub const VISIBLE_SETUP_ROWS: usize = 8;
 /// The most rows and headers VERA's roster ([`SetupDialog::modern`]) shows
 /// at once ([`roster_page`]), and the controls it numbers by them.
@@ -57,6 +60,12 @@ pub const AUTO_READY: u16 = 0x7F1E;
 /// VERA-only: over the local guest's own ready star, in a room whose guests
 /// do not accept by themselves; a click accepts or takes the ready back.
 pub const READY_STAR: u16 = 0x7F1F;
+pub const LAN_AI_FILE:u16=0x7F21;
+pub const LAN_AI_REVIEW:u16=0x7F22;
+pub const LAN_AI_ACCEPT:u16=0x7F23;
+pub const LAN_AI_OFF:u16=0x7F24;
+pub const COPY_ADDRESS: u16 = 0x7F25;
+pub const LAN_AI_CONTROLS:[u16;4]=[LAN_AI_FILE,LAN_AI_REVIEW,LAN_AI_ACCEPT,LAN_AI_OFF];
 /// VERA-only, in an online room: Lobby, to the public lobby while the room
 /// goes on hidden (docs/en/lobby-protocol.md "Visiting the lobby").
 pub const LOBBY: u16 = 0x7F16;
@@ -620,8 +629,12 @@ pub const FIX_ORIGINAL_BUGS: u16 = 0x7F1C;
 pub const VERA_PATHFINDING: u16 = 0x7F1D;
 /// The room's Unit Rebalance ([`HostRules`](crate::skirmish_launch::HostRules)).
 pub const UNIT_REBALANCE: u16 = 0x7F20;
-/// The room's Allow Automation switch ([`HostRules`](crate::skirmish_launch::HostRules)).
-pub const ALLOW_AUTOMATION: u16 = 0x7F21;
+/// The room's Dropships ([`HostRules`](crate::skirmish_launch::HostRules)).
+pub const DROPSHIP_LOADOUT: u16 = 0x7F26;
+/// The room's Computer Takeover
+/// ([`GameOptions`](crate::sim::game_options::GameOptions::computer_takeover)),
+/// where it can have it ([`SetupView::offers_takeover`]).
+pub const COMPUTER_TAKEOVER: u16 = 0x7F28;
 /// The room's Superweapon Limit, a trackbar in VERA's Game Options only
 /// ([`HostRules`](crate::skirmish_launch::HostRules)).
 pub const SUPERWEAPON_LIMIT: u16 = 0x7F14;
@@ -658,7 +671,7 @@ pub const SESSION_CHECKBOX_LABELS: [&str; 5] = {
         labels::NO_HARVESTER_AUTO_ATTACK_LABEL,
     ]
 };
-pub const ROOM_CHECKBOXES: [u16; 11] = [
+pub const ROOM_CHECKBOXES: [u16; 12] = [
     BRIDGES,
     ALLYING,
     NO_YURI,
@@ -669,11 +682,12 @@ pub const ROOM_CHECKBOXES: [u16; 11] = [
     BUILDING_QUEUE,
     FIX_ORIGINAL_BUGS,
     UNIT_REBALANCE,
-    ALLOW_AUTOMATION,
+    DROPSHIP_LOADOUT,
+    COMPUTER_TAKEOVER,
 ];
 /// Their labels in VERA's language files; the retail string table has none
 /// for them.
-pub const ROOM_CHECKBOX_LABELS: [&str; 11] = [
+pub const ROOM_CHECKBOX_LABELS: [&str; ROOM_CHECKBOXES.len()] = [
     "VERA:DestroyableBridges",
     "VERA:InGameAllying",
     "VERA:NoYuri",
@@ -684,7 +698,8 @@ pub const ROOM_CHECKBOX_LABELS: [&str; 11] = [
     "VERA:BuildingProductionQueue",
     crate::ui::skirmish_shell::game_options::FIX_ORIGINAL_BUGS_LABEL,
     crate::ui::skirmish_shell::game_options::UNIT_REBALANCE_LABEL,
-    crate::ui::skirmish_shell::game_options::ALLOW_AUTOMATION_LABEL,
+    crate::ui::skirmish_shell::game_options::DROPSHIP_LOADOUT_LABEL,
+    "VERA:ComputerTakeover",
 ];
 /// The trackbars VERA's room moves into Game Options; Difficulty stays.
 pub const OPTION_TRACKBARS: [u16; 3] = [SPEED, CREDITS, UNITS];
@@ -693,6 +708,29 @@ pub const OPTION_TRACKBARS: [u16; 3] = [SPEED, CREDITS, UNITS];
 pub const OPTION_CAPTIONS: [u16; 3] = [0x7F30, 0x7F31, 0x7F32];
 pub const SUPERWEAPON_LIMIT_CAPTION: u16 = 0x7F33;
 pub const TECH_LEVEL_CAPTION: u16 = 0x7F35;
+/// The room's crate and Tiberium economy trackbars, on Game Options' second
+/// page ([`HostRules`](crate::skirmish_launch::HostRules)).
+pub const CRATE_MAXIMUM: u16 = 0x7F2A;
+pub const CRATE_MINIMUM: u16 = 0x7F2B;
+pub const CRATE_REGEN: u16 = 0x7F2C;
+pub const TIBERIUM_VALUE_PERCENT: u16 = 0x7F2D;
+pub const TIBERIUM_GROWTH_PERCENT: u16 = 0x7F2E;
+pub const ECONOMY_TRACKBARS: [u16; 5] = [
+    CRATE_MAXIMUM,
+    CRATE_MINIMUM,
+    CRATE_REGEN,
+    TIBERIUM_VALUE_PERCENT,
+    TIBERIUM_GROWTH_PERCENT,
+];
+pub const ECONOMY_CAPTIONS: [u16; 5] = [0x7F3A, 0x7F3B, 0x7F3C, 0x7F3D, 0x7F3E];
+/// Their labels in VERA's language files, as Skirmish's economy page has them.
+pub const ECONOMY_CAPTION_LABELS: [&str; 5] = [
+    "VERA:CrateMaximum",
+    "VERA:CrateMinimum",
+    "VERA:CrateRegen",
+    "VERA:TiberiumValuePercent",
+    "VERA:TiberiumGrowthPercent",
+];
 /// [`CHECKBOXES`]' captions.
 const CHECKBOX_LABELS: [&str; 5] = [
     "GUI:ShortGame",
@@ -817,11 +855,16 @@ pub const WOL_GUEST_PAGE: MenuPageSpec = MenuPageSpec {
 /// it, C2's Page place on WOL.
 const GAME_OPTIONS_BUTTON: MenuPageButtonSpec =
     MenuPageButtonSpec::new(GAME_OPTIONS, 0, "GUI:GameOptions", "");
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+const COPY_ADDRESS_BUTTON: MenuPageButtonSpec =
+    MenuPageButtonSpec::new(COPY_ADDRESS, 0, "VERA:CopyAddress", "VERA:CopyAddressTooltip");
 const MODERN_HOST_PAGE: MenuPageSpec = MenuPageSpec {
     stacked: &[
         HOST_PAGE.stacked[0],
         HOST_PAGE.stacked[1],
         GAME_OPTIONS_BUTTON.at(2 * HOST_PAGE.stacked[1].dlu_top - HOST_PAGE.stacked[0].dlu_top),
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        COPY_ADDRESS_BUTTON.at(3 * HOST_PAGE.stacked[1].dlu_top - 2 * HOST_PAGE.stacked[0].dlu_top),
     ],
     ..HOST_PAGE
 };
@@ -1185,6 +1228,7 @@ pub fn game_options_controls(page: RoomBox) -> Vec<u16> {
         RoomBox::MoreOptions => ROOM_CHECKBOXES
             .into_iter()
             .chain([SUPERWEAPON_LIMIT])
+            .chain(ECONOMY_TRACKBARS)
             .collect(),
     }
 }
@@ -1205,6 +1249,14 @@ fn on_game_options_page(view: &SetupView, page: RoomBox, id: u16) -> bool {
         SUPERWEAPON_LIMIT_CAPTION => {
             page == RoomBox::MoreOptions && view.trackbar_shows(SUPERWEAPON_LIMIT)
         }
+        id if ECONOMY_CAPTIONS.contains(&id) => {
+            page == RoomBox::MoreOptions
+                && view.trackbar_shows(ECONOMY_TRACKBARS[ECONOMY_CAPTIONS
+                    .iter()
+                    .position(|caption| *caption == id)
+                    .unwrap_or(0)])
+        }
+        COMPUTER_TAKEOVER if !view.offers_takeover => false,
         id => game_options_controls(page).contains(&id),
     }
 }
@@ -1259,8 +1311,11 @@ pub struct SetupView {
     /// [`SESSION_CHECKBOXES`]' states.
     pub session_checks: [bool; 5],
     /// [`ROOM_CHECKBOXES`]' states.
-    pub room_checks: [bool; 11],
+    pub room_checks: [bool; ROOM_CHECKBOXES.len()],
     pub vera_pathfinding: bool,
+    /// The room can have Computer Takeover: a local room, or one whose lobby
+    /// takes it.
+    pub offers_takeover: bool,
     /// Indexed by the row on the page, up to [`SetupDialog::rows_per_page`].
     pub row_icons: [Option<SetupRowIcon>; MODERN_SETUP_ROWS],
     /// VERA's header rows, by the row on the page.
@@ -1328,9 +1383,10 @@ impl SetupView {
         }
         match id {
             BACK | CHAT | CHAT_LOG | GAME_OPTIONS => true,
+            COPY_ADDRESS => self.dialog.host && self.dialog.modern && !self.dialog.wol(),
             LOBBY => self.lobby_enabled,
             START => self.dialog.host && self.start_rules_ready && self.players_ready,
-            CHOOSE_MAP => self.dialog.host && !self.campaign,
+            CHOOSE_MAP => self.dialog.host && (!self.campaign || self.dialog.wol()),
             PAGE => self.dialog.wol(),
             PREVIOUS_ROWS => self.first_row > 0,
             NEXT_ROWS => self.first_row + self.page_len < self.row_count,
@@ -1343,6 +1399,9 @@ impl SetupView {
             }
             ACCEPT => !self.dialog.host && self.accept_enabled,
             AUTO_READY => self.dialog.host && self.auto_ready.switchable,
+            id if LAN_AI_CONTROLS.contains(&id) => self.dialog.modern && !self.dialog.wol()
+                && !self.campaign && (id!=LAN_AI_FILE || self.dialog.host)
+                && cfg!(any(target_os="windows",target_os="linux",target_os="macos")),
             // Ready again takes what Accept takes; the ready star is always
             // the player's own to take back.
             READY_STAR => self.ready_star.is_some_and(|row| {
@@ -1350,6 +1409,7 @@ impl SetupView {
                     || self.row_icons[row].as_ref().is_some_and(|icon| icon.accepted)
             }),
             0x54E | BASES if self.short_game_locked => false,
+            COMPUTER_TAKEOVER if !self.offers_takeover => false,
             id if CHECKBOXES.contains(&id)
                 || id == VERA_PATHFINDING
                 || SESSION_CHECKBOXES.contains(&id)
@@ -1375,12 +1435,14 @@ impl SetupView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SetupAction {
     Start,
+    LanAutomation(u16),
     Accept,
     /// The local guest's ready star ([`READY_STAR`]): Accept, or Not ready
     /// once accepted.
     ToggleReady,
     Back,
     ChooseMap,
+    UseMission(crate::ui::skirmish_shell::map_browser::MissionPick),
     Select {
         control: u16,
         value: i32,
@@ -1406,6 +1468,9 @@ pub enum SetupAction {
     /// VERA's Game Options box over the room opens on, or turns to, a page,
     /// or closes (`None`).
     GameOptions(Option<RoomBox>),
+    /// Copy the LAN host room's join address to the OS clipboard without
+    /// rendering it onscreen.
+    CopyAddress,
     /// Lobby in an online room: the public lobby, the room keeping this
     /// player's place.
     Lobby,
@@ -1728,6 +1793,7 @@ const OPTION_LABELS: [(u16, &str); 3] = [
 
 #[derive(Debug, Clone)]
 pub struct MultiplayerSetupLayout {
+    pub campaign: Option<CampaignLayout>,
     pub page: MenuPageLayout,
     /// Whether VERA's send key sits beside the room's chat edit, narrowing
     /// that edit. Off keeps the native room layout.
@@ -1775,17 +1841,24 @@ pub struct MultiplayerSetupLayout {
     send_key: Option<RectPx>,
     pub chat: RectPx,
     pub chat_log: RectPx,
+    /// The LAN AI buttons' own row over the chat edit, where the edit is too
+    /// narrow to hold them beside its text.
+    ai_row: Option<RectPx>,
     /// In the room, or in [`Self::game_options`] when it is `Some`, with
     /// the trackbars of [`OPTION_TRACKBARS`] and [`Self::option_labels`].
     pub checkboxes: [RectPx; 5],
     /// [`SESSION_CHECKBOXES`], on Game Options' first page.
     pub session_checkboxes: [RectPx; 5],
     /// [`ROOM_CHECKBOXES`], on Game Options' second page.
-    pub room_checkboxes: [RectPx; 11],
+    pub room_checkboxes: [RectPx; ROOM_CHECKBOXES.len()],
     /// [`TECH_LEVEL`]'s label, on Game Options' first page.
     pub tech_level_label: RectPx,
     /// [`SUPERWEAPON_LIMIT`]'s label, on Game Options' second page.
     pub superweapon_limit_label: RectPx,
+    /// [`ECONOMY_CAPTIONS`]' labels, on Game Options' second page.
+    pub economy_labels: [(&'static str, RectPx); ECONOMY_CAPTIONS.len()],
+    /// [`ECONOMY_TRACKBARS`]' rects, on Game Options' second page.
+    pub economy_trackbars: [(u16, RectPx); ECONOMY_TRACKBARS.len()],
     /// VERA's team bar under the roster, with the Teams count's label, the
     /// host's Room size's, and the host's Quick Team Setup, in a room with
     /// teams, and Bulk Seat Actions.
@@ -1796,7 +1869,7 @@ pub struct MultiplayerSetupLayout {
     pub seat_menu: Option<RectPx>,
     /// The team bar's Auto-ready checkbox, the host's, over its lists.
     pub auto_ready: Option<RectPx>,
-    pub trackbars: [(u16, RectPx); 8],
+    pub trackbars: [(u16, RectPx); 8 + ECONOMY_TRACKBARS.len()],
     pub labels: Vec<(&'static str, RectPx)>,
     pub option_labels: [(&'static str, RectPx); 3],
     pub game_options: Option<GameOptionsLayout>,
@@ -1868,6 +1941,7 @@ impl MultiplayerSetupLayout {
         // C9's at 166.
         let icon_y = |row: usize| 36 + row as i32 * 26;
         let mut layout = Self {
+            campaign: None,
             page,
             touch_send: true,
             roster: false,
@@ -1899,11 +1973,14 @@ impl MultiplayerSetupLayout {
             send_key: None,
             chat: at(CHAT),
             chat_log: at(CHAT_LOG),
+            ai_row: None,
             checkboxes: CHECKBOXES.map(at),
             session_checkboxes: [RectPx::new(0, 0, 0, 0); 5],
-            room_checkboxes: [RectPx::new(0, 0, 0, 0); 11],
+            room_checkboxes: [RectPx::new(0, 0, 0, 0); ROOM_CHECKBOXES.len()],
             tech_level_label: RectPx::new(0, 0, 0, 0),
             superweapon_limit_label: RectPx::new(0, 0, 0, 0),
+            economy_labels: [("", RectPx::new(0, 0, 0, 0)); ECONOMY_CAPTIONS.len()],
+            economy_trackbars: [(0, RectPx::new(0, 0, 0, 0)); ECONOMY_TRACKBARS.len()],
             team_bar: None,
             teams_label: RectPx::new(0, 0, 0, 0),
             room_size_label: RectPx::new(0, 0, 0, 0),
@@ -1919,6 +1996,11 @@ impl MultiplayerSetupLayout {
                 (SUPERWEAPON_LIMIT, RectPx::new(0, 0, 0, 0)),
                 (TECH_LEVEL, RectPx::new(0, 0, 0, 0)),
                 (ROOM_SIZE, RectPx::new(0, 0, 0, 0)),
+                (CRATE_MAXIMUM, RectPx::new(0, 0, 0, 0)),
+                (CRATE_MINIMUM, RectPx::new(0, 0, 0, 0)),
+                (CRATE_REGEN, RectPx::new(0, 0, 0, 0)),
+                (TIBERIUM_VALUE_PERCENT, RectPx::new(0, 0, 0, 0)),
+                (TIBERIUM_GROWTH_PERCENT, RectPx::new(0, 0, 0, 0)),
             ],
             labels: LABELS
                 .iter()
@@ -1961,6 +2043,9 @@ impl MultiplayerSetupLayout {
     /// team bar.
     pub fn wide_ground(&self) -> RectPx {
         let pad = (4.0 * self.page.scale.factor()).round() as i32;
+        if let Some(panels) = self.campaign {
+            return self.page.scale.scale_rect(panels.ground()).outset(pad);
+        }
         let (area, log, edit) = (self.roster_area, self.chat_log, self.chat);
         let labels = self.labels.iter().map(|(_, rect)| rect.y);
         let y = labels.chain([area.y]).min().unwrap_or(area.y);
@@ -1981,7 +2066,28 @@ impl MultiplayerSetupLayout {
     }
 
     /// The chat edit leaves room for the LAN send button when it is shown.
+    fn lan_ai_row(&self,dialog:SetupDialog)->Option<(RectPx,i32)> {
+        if !dialog.modern || dialog.wol() || self.campaign.is_some()
+            || !cfg!(any(target_os="windows",target_os="linux",target_os="macos")) {
+            return None;
+        }
+        if let Some(row)=self.ai_row {return Some((row,row.w/4));}
+        let unit=self.ai_button_width();
+        (unit>0 && self.chat.w>=unit*5).then_some((self.chat,unit))
+    }
+    fn ai_button_width(&self)->i32 {self.page.scale.scale_rect(RectPx::new(0,0,64,0)).w}
+    pub fn lan_ai_rect(&self,dialog:SetupDialog,id:u16)->Option<RectPx> {
+        let (rect,unit)=self.lan_ai_row(dialog)?;
+        if id==LAN_AI_FILE && !dialog.host {return None;}
+        let index=LAN_AI_CONTROLS.iter().position(|candidate|*candidate==id)? as i32;
+        let gap=self.page.scale.scale_rect(RectPx::new(0,0,3,0)).w.max(1);
+        Some(RectPx::new(rect.x+rect.w-unit*(4-index),rect.y,unit-gap,rect.h))
+    }
+
     pub fn chat_text(&self, dialog: SetupDialog) -> RectPx {
+        if let Some((rect,unit))=self.lan_ai_row(dialog).filter(|_|self.ai_row.is_none()) {
+            return RectPx::new(rect.x,rect.y,rect.w-unit*4,rect.h);
+        }
         // The room's chat row is the same online and on the LAN: `chat` is
         // already narrowed for the key beside it.
         if self.roster {
@@ -2099,6 +2205,33 @@ impl MultiplayerSetupLayout {
         }
         self.tech_level_label = scale.scale_rect(tech_level.0);
         self.superweapon_limit_label = scale.scale_rect(form_row(0).0);
+        // The five economy sliders share two compact columns below the room
+        // checkboxes, above the page and OK buttons.
+        let economy_slot = |index: usize| {
+            let (col, row) = match index {
+                0 => (0, 0),
+                1 => (1, 0),
+                2 => (0, 1),
+                3 => (1, 1),
+                _ => (0, 2),
+            };
+            let x = if col == 0 { 24 } else { 226 };
+            let y = 202 + 28 * row;
+            (popup(x, y + 2, 92, 17), popup(x + 96, y, 100, 21))
+        };
+        for (index, &id) in ECONOMY_TRACKBARS.iter().enumerate() {
+            let (label, track) = economy_slot(index);
+            self.economy_labels[index] = (ECONOMY_CAPTION_LABELS[index], label);
+            self.economy_trackbars[index] = (id, track);
+        }
+        let economy_rects = self.economy_trackbars;
+        for (id, bar) in &mut self.trackbars {
+            if ECONOMY_TRACKBARS.contains(id) {
+                if let Some((_, rect)) = economy_rects.iter().find(|(each, _)| each == id) {
+                    *bar = *rect;
+                }
+            }
+        }
         // Two columns of checkboxes on each page, the left one over the art.
         // The first page has the native five, then beside them the four
         // C2 keeps hidden, Bases next to Short Game, which it ties to it, and
@@ -2118,9 +2251,9 @@ impl MultiplayerSetupLayout {
             *checkbox = column(false, 154, index as i32);
         }
         // The second page: Destroyable Bridges, In-game Allying, Terrain
-        // Deformation, Building Production Queue and Unit Rebalance on the
-        // left, then the four bans and, in the wider column their labels need,
-        // Fix Original Gameplay Bugs and Allow Automation on the right.
+        // Deformation, Building Production Queue, Unit Rebalance and
+        // Dropships on the left, then the four bans and, in the wider column its label needs,
+        // Fix Original Gameplay Bugs on the right, over Computer Takeover.
         let more = |left, index| column(left, 70, index);
         self.room_checkboxes = [
             more(true, 0),
@@ -2133,6 +2266,7 @@ impl MultiplayerSetupLayout {
             more(true, 3),
             more(false, 4),
             more(true, 4),
+            more(true, 5),
             more(false, 5),
         ];
         self.game_options = Some(GameOptionsLayout {
@@ -2216,6 +2350,16 @@ impl MultiplayerSetupLayout {
         self.chat.w += input_extension + input_gap_rounding;
         if lan {
             self.send_key = self.emote.take();
+            // The host's team bar leaves a chat edit of about 270 authored
+            // pixels: the buttons take a row off the log's foot instead.
+            if cfg!(any(target_os = "windows", target_os = "linux", target_os = "macos"))
+                && self.chat.w < self.ai_button_width() * 5
+            {
+                let gap = scale.scale_rect(RectPx::new(0, 0, 0, CHAT_INPUT_GAP)).h;
+                self.chat_log.h -= self.chat.h + gap;
+                let y = self.chat_log.y + self.chat_log.h + gap;
+                self.ai_row = Some(RectPx::new(self.chat_log.x, y, self.chat_log.w, self.chat.h));
+            }
         }
         // The status line along the bottom from the window's left edge.
         self.page.status_help = scale.derive_rect(self.page.status_help, |line| {
@@ -2319,6 +2463,9 @@ impl MultiplayerSetupLayout {
 
     /// Where VERA's roster's entries fit ([`roster_page`]).
     pub fn roster_frame(&self) -> RosterFrame {
+        if let Some(panels) = self.campaign {
+            return panels.roster_frame();
+        }
         RosterFrame {
             bottom: self.roster_bottom,
             pairs: self.roster && self.roster_columns.pairs(),
@@ -2327,7 +2474,7 @@ impl MultiplayerSetupLayout {
     /// VERA's team bar for the room: with or without teams, and with or
     /// without the host's Room size ([`Self::arrange_team_bar`]).
     pub fn fit_team_bar(&mut self, dialog: SetupDialog, teams: bool, room_size: bool) {
-        if self.roster {
+        if self.roster && self.campaign.is_none() {
             self.arrange_team_bar(teams, dialog.host, room_size);
         }
     }
@@ -2340,6 +2487,10 @@ impl MultiplayerSetupLayout {
         places: &[RosterPlace],
         headers: &[Option<SetupHeader>; MODERN_SETUP_ROWS],
     ) {
+        if let Some(panels) = self.campaign {
+            panels.arrange_rows(self, places);
+            return;
+        }
         let scale = self.page.scale;
         let rect = |x, y, w, h| scale.scale_rect(RectPx::new(x, y, w, h));
         if places.iter().any(|place| place.span != RosterSpan::Full) {
@@ -2563,6 +2714,13 @@ impl MultiplayerSetupLayout {
             VERA_PATHFINDING => self.game_options.map(|popup| popup.pathfinding),
             SUPERWEAPON_LIMIT_CAPTION => self.game_options.map(|_| self.superweapon_limit_label),
             TECH_LEVEL_CAPTION => self.game_options.map(|_| self.tech_level_label),
+            id if ECONOMY_CAPTIONS.contains(&id) => self.game_options.and_then(|_| {
+                ECONOMY_CAPTIONS
+                    .iter()
+                    .position(|caption| *caption == id)
+                    .and_then(|index| self.economy_labels.get(index))
+                    .map(|(_, rect)| *rect)
+            }),
             CAMPAIGN_SERIES => Some(self.mode_label),
             CAMPAIGN_STAGE => Some(self.map_label),
             TEAM_MENU => self.team_menu,
@@ -2626,12 +2784,17 @@ impl MultiplayerSetupLayout {
     }
     /// Whether the chat drawer is open over the roster.
     pub fn chat_log_expanded(&self) -> bool {
+        if self.campaign.is_some() {
+            return false;
+        }
         let resting_height = self
             .page
             .scale
             .scale_rect(RectPx::new(0, 0, 10, CHAT_LOG_REST_H))
             .h;
-        self.chat_log.h > resting_height
+        // A row of AI buttons at the foot is part of the same panel.
+        let bottom = self.ai_row.map_or(self.chat_log.y + self.chat_log.h, |row| row.y + row.h);
+        bottom - self.chat_log.y > resting_height
     }
     /// VERA's roster's scroll geometry: its scrollbar shows when its
     /// entries do not all fit.
@@ -2689,6 +2852,7 @@ fn page_spec(dialog: SetupDialog) -> NodeSpec {
     let buttons = rows
         .map(team_join)
         .chain([PREVIOUS_ROWS, NEXT_ROWS, EMOTE])
+        .chain(LAN_AI_CONTROLS)
         .chain(dialog.page().buttons().map(|button| button.id));
     let list = |id| {
         node(NodeKind::List, id)
@@ -2698,6 +2862,10 @@ fn page_spec(dialog: SetupDialog) -> NodeSpec {
     let button = |id| match id {
         PREVIOUS_ROWS => node(NodeKind::Button, id).label("VERA:Previous"),
         NEXT_ROWS => node(NodeKind::Button, id).label("VERA:Next"),
+        LAN_AI_FILE=>node(NodeKind::Button,id).label("VERA:LanAiFile"),
+        LAN_AI_REVIEW=>node(NodeKind::Button,id).label("VERA:LanAiReview"),
+        LAN_AI_ACCEPT=>node(NodeKind::Button,id).label("VERA:LanAiAccept"),
+        LAN_AI_OFF=>node(NodeKind::Button,id).label("VERA:LanAiOff"),
         id => node(NodeKind::Button, id),
     };
     let help = tooltip_key(dialog, CHAT).unwrap_or_default();
@@ -2923,7 +3091,9 @@ fn painted_rect(
     let icon = |row: usize| view.row_icons[row].as_ref();
     let rect = match id {
         ROSTER_PAGE_LINE => (view.pages.len() > 1).then_some(layout.roster_page_label),
-        TEAM_BAR_BOX => layout.team_bar.filter(|_| view.team_bar()),
+        TEAM_BAR_BOX => layout
+            .team_bar
+            .filter(|_| layout.campaign.is_none() && view.team_bar()),
         TEAMS_CAPTION => bar(TEAM_COUNT).map(|_| layout.teams_label),
         ROOM_SIZE_CAPTION => bar(ROOM_SIZE).map(|_| layout.room_size_label),
         COOPERATIVE_TEXT => view
@@ -2937,7 +3107,7 @@ fn painted_rect(
             .contains(&id) =>
         {
             let (_, x) = DIFFICULTY_WORDS[usize::from(id - DIFFICULTY_LABEL)];
-            (view.cooperative || view.campaign)
+            (view.cooperative || view.campaign && layout.campaign.is_none())
                 .then(|| layout.page.scale.scale_rect(RectPx::new(x, 190, 75, 20)))
         }
         id => {
@@ -3031,7 +3201,8 @@ fn game_options_spec() -> NodeSpec {
         .chain(ROOM_CHECKBOXES);
     let trackbars = OPTION_TRACKBARS
         .into_iter()
-        .chain([TECH_LEVEL, SUPERWEAPON_LIMIT]);
+        .chain([TECH_LEVEL, SUPERWEAPON_LIMIT])
+        .chain(ECONOMY_TRACKBARS);
     let caption = |id, key| {
         node(NodeKind::Text, id)
             .label(key)
@@ -3055,6 +3226,12 @@ fn game_options_spec() -> NodeSpec {
             SUPERWEAPON_LIMIT_CAPTION,
             labels::SUPERWEAPON_LIMIT_LABEL,
         ))
+        .children(
+            ECONOMY_CAPTIONS
+                .into_iter()
+                .zip(ECONOMY_CAPTION_LABELS)
+                .map(|(id, key)| caption(id, key)),
+        )
 }
 
 /// VERA's missing-map offer, in paint order: its text, Download (greyed
@@ -3073,6 +3250,9 @@ fn map_offer_spec() -> NodeSpec {
 /// one, Previous and Next on a roster of pages while they lead to
 /// one, and VERA's roster's scrollbar.
 fn control_rect(view: &SetupView, layout: &MultiplayerSetupLayout, id: u16) -> Option<RectPx> {
+    if LAN_AI_CONTROLS.contains(&id) {
+        return (!view.campaign).then(||layout.lan_ai_rect(view.dialog,id)).flatten();
+    }
     if let Some(rect) = painted_rect(view, layout, id) {
         return rect;
     }
@@ -3311,6 +3491,15 @@ fn props(
                 SetupColumn::Player => {
                     // Keep the name clear of the status, rank and ping icons.
                     props.push((Prop::TextInset, Value::Rect(layout.name_inset(view, row))));
+                }
+                SetupColumn::Country if layout.campaign.is_some() => {
+                    // A reused Side cell may still have the previous map's flag inset.
+                    let inset = if opens {
+                        RectPx::new(5, 0, COMBO_ARROW_RESERVE + 2, 0)
+                    } else {
+                        RectPx::default()
+                    };
+                    props.push((Prop::TextInset, Value::Rect(inset)));
                 }
                 SetupColumn::Country
                     if view
@@ -3586,6 +3775,7 @@ pub fn action(view: &SetupView, page: RoomBox, event: PageEvent) -> Option<Setup
     Some(match event {
         PageEvent::Activated(control) => match control {
             START => SetupAction::Start,
+            id if LAN_AI_CONTROLS.contains(&id) && view.enabled(id)=>SetupAction::LanAutomation(id),
             ACCEPT if view.dialog.modern => SetupAction::ToggleReady,
             ACCEPT => SetupAction::Accept,
             READY_STAR => SetupAction::ToggleReady,
@@ -3598,6 +3788,7 @@ pub fn action(view: &SetupView, page: RoomBox, event: PageEvent) -> Option<Setup
             GAME_OPTIONS => SetupAction::GameOptions(Some(RoomBox::GameOptions)),
             GAME_OPTIONS_OK => SetupAction::GameOptions(None),
             GAME_OPTIONS_PAGE => SetupAction::GameOptions(Some(page.other_page())),
+            COPY_ADDRESS => SetupAction::CopyAddress,
             LOBBY => SetupAction::Lobby,
             MAP_OFFER_DOWNLOAD => SetupAction::MapOffer { download: true },
             MAP_OFFER_LEAVE => SetupAction::MapOffer { download: false },
@@ -3659,8 +3850,18 @@ pub fn tooltip_key(dialog: SetupDialog, control: u16) -> Option<String> {
     if control == UNIT_REBALANCE {
         return Some(game_options::UNIT_REBALANCE_HELP.into());
     }
-    if control == ALLOW_AUTOMATION {
-        return Some(game_options::ALLOW_AUTOMATION_HELP.into());
+    if control == DROPSHIP_LOADOUT {
+        return Some(game_options::DROPSHIP_LOADOUT_HELP.into());
+    }
+    if control == COMPUTER_TAKEOVER {
+        return Some(
+            if dialog.wol() {
+                "VERA:ComputerTakeoverOnlineHelp"
+            } else {
+                "VERA:ComputerTakeoverHelp"
+            }
+            .into(),
+        );
     }
     let host = dialog.host;
     if control == AUTO_READY {
@@ -3668,6 +3869,9 @@ pub fn tooltip_key(dialog: SetupDialog, control: u16) -> Option<String> {
     }
     if control == READY_STAR {
         return Some("VERA:ReadyStarHelp".into());
+    }
+    if control == COPY_ADDRESS {
+        return Some("VERA:CopyAddressTooltip".into());
     }
     if dialog.wol() {
         match control {

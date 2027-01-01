@@ -25,6 +25,13 @@ fn snapshot(description: &str, timestamp: u64) -> Vec<u8> {
 #[test]
 #[cfg(not(feature = "phobos"))]
 fn conversion_overwrites_only_the_selected_slot_and_keeps_its_path() {
+    crate::test_fixture::on_game_stack(
+        conversion_overwrites_only_the_selected_slot_and_keeps_its_path_body,
+    );
+}
+
+#[cfg(not(feature = "phobos"))]
+fn conversion_overwrites_only_the_selected_slot_and_keeps_its_path_body() {
     use super::save_migration::SaveMigrationError;
 
     let repository = fixture("migration-overwrite");
@@ -96,6 +103,13 @@ fn conversion_overwrites_only_the_selected_slot_and_keeps_its_path() {
 #[test]
 #[cfg(not(feature = "phobos"))]
 fn conversion_preserves_the_replaced_slot_and_takes_the_current_rules() {
+    crate::test_fixture::on_game_stack(
+        conversion_preserves_the_replaced_slot_and_takes_the_current_rules_body,
+    );
+}
+
+#[cfg(not(feature = "phobos"))]
+fn conversion_preserves_the_replaced_slot_and_takes_the_current_rules_body() {
     use super::save_migration::SaveMigrationError;
     use crate::sim::snapshot::migration;
 
@@ -105,8 +119,10 @@ fn conversion_preserves_the_replaced_slot_and_takes_the_current_rules() {
     let expected_rules = header.rules_hash;
     header.rules_hash ^= 1;
     let prefix = crate::util::save_codec::serialize(&header).unwrap();
+    let stored_header_len =
+        released.len() - GameSnapshot::read_stored_header(released).unwrap().1.len();
     let mut wrong_rules = released.to_vec();
-    wrong_rules[..prefix.len()].copy_from_slice(&prefix);
+    wrong_rules[..stored_header_len].copy_from_slice(&prefix[..stored_header_len]);
 
     let repository = fixture("conversion-replaced-slot");
     let source = repository.write_named("old.sav", &wrong_rules).unwrap();
@@ -189,7 +205,10 @@ fn creation_collision_and_missing_overwrite_leave_previous_save() {
     let collision = repository
         .write_player_slot(None, Some("ridge"), 42, 7, &replacement)
         .unwrap_err();
-    assert_eq!(collision.io_error().kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(
+        collision.io_error().kind(),
+        std::io::ErrorKind::AlreadyExists
+    );
     let missing = repository.directory().join("removed-row.bin");
     assert!(
         repository

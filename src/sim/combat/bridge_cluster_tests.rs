@@ -257,3 +257,140 @@ fn nested_death_bridge_continuation_finishes_before_parent_area_returns() {
         );
     }
 }
+
+/// One bomb against a tank on a high bridge and a tank below it. The original
+/// hurts and rocks one of them; Phobos reaches both.
+#[test]
+fn a_wide_blast_hurts_and_rocks_tanks_on_and_under_a_bridge_with_phobos() {
+    use crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
+    use crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS as DECK;
+
+    let input = serde_json::json!({
+        "anchor_overlay": 24, "bridge_patch": true, "damage": 100, "destroyable": false,
+        "flags": BRIDGE_FLAG_STRUCTURAL, "impact_z": 0, "level": 0, "no_damage": false,
+        "seed": 1, "strength": 1500,
+    });
+    let mut rules = RuleSet::from_ini(&IniFile::from_str(
+        "[InfantryTypes]\n[AircraftTypes]\n[BuildingTypes]\n\
+         [VehicleTypes]\n0=TANK\n\
+         [TANK]\nStrength=300\nArmor=heavy\nSpeed=6\nPrimary=SHOT\n\
+         Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+         [SHOT]\nDamage=100\nProjectile=SHELL\nWarhead=WH\n[SHELL]\nArcing=yes\n\
+         [WH]\nCellSpread=3\nPercentAtMax=.5\nRocker=yes\nMaxDebris=0\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .unwrap();
+    rules.supply_loaded_voxel_for_test("TANK");
+    for (phobos, impact_z, hurt) in [
+        (false, 0, [true, false]),
+        (false, DECK, [false, true]),
+        (true, 0, [true, true]),
+        (true, DECK, [true, true]),
+    ] {
+        rules.set_phobos_for_test(phobos);
+        let mut sim = world(&rules, &input);
+        let mut shot = detonation(&mut sim, &input);
+        shot.impact.z = impact_z;
+        // Neither stands on the impact itself, where a blast rocks nothing.
+        let [below, above] = [(10, 21, 0), (11, 20, DECK)].map(|(x, y, z)| {
+            let id = sim
+                .spawn_object("TANK", "Americans", x, y, 0, &rules)
+                .expect("tank");
+            sim.remove_entity_occupancy(id);
+            let (entity, status) = sim
+                .substrate
+                .entities
+                .get_mut_with_status_for_test(id)
+                .unwrap();
+            let at = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
+            status.set_on_bridge_for_test(z != 0);
+            entity.position.set_z_for_test((z / 104) as u8);
+            entity.position.put_location(DriveCoord { z, ..at });
+            assert!(sim.mark_entity_put(id, crate::sim::world::UninitContext::new(&rules)));
+            id
+        });
+
+        let mut run = world_receiver::ReceiverRun::default();
+        world_receiver::commit_projectiles(&mut sim, &mut run, &[shot], &rules, None);
+        run.finish();
+        let entities = &sim.substrate.entities;
+        let health = |id| entities.get_with_core(id).unwrap().1.health().current();
+        let harmed = [below, above].map(|id| health(id) < 300);
+        let rocked = [below, above].map(|id| entities.rocking(id).is_some());
+        assert_eq!(harmed, hurt, "damage, phobos={phobos} z={impact_z}");
+        assert_eq!(rocked, hurt, "rocking, phobos={phobos} z={impact_z}");
+    }
+}
+
+/// A shell bursts at a Rocketeer that is leaving the ground. It is airborne
+/// and still in its cell's list, so the original hurts it twice. Phobos
+/// (`0x489710`) hurts it once. A burst on the ground looks at the cell alone.
+#[test]
+fn a_blast_hurts_a_rocketeer_taking_off_once_with_phobos() {
+    let mut rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+        "[InfantryTypes]\n0=ROCK\n[VehicleTypes]\n[AircraftTypes]\n[BuildingTypes]\n\
+         [ROCK]\nStrength=300\nArmor=none\nSpeed=9\nMovementZone=Fly\nSpeedType=Hover\n\
+         JumpJet=yes\nJumpjetSpeed=30\nJumpjetClimb=20\nJumpjetAccel=10\nJumpjetTurnRate=10\n\
+         JumpjetHeight=500\nJumpjetNoWobbles=yes\nPrimary=SHOT\n\
+         Locomotor={92612C46-F71F-11d1-AC9F-006008055BB5}\n\
+         [SHOT]\nDamage=100\nProjectile=SHELL\nWarhead=WH\n[SHELL]\nArcing=yes\n\
+         [WH]\nCellSpread=1\nPercentAtMax=1\nMaxDebris=0\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .unwrap();
+    for (phobos, impact_z, lost) in [
+        (false, 120, 200),
+        (true, 120, 100),
+        (false, 0, 100),
+        (true, 0, 100),
+    ] {
+        rules.set_phobos_for_test(phobos);
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 1);
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        sim.resolve_type_handles(&rules);
+        let id = sim
+            .spawn_object("ROCK", "Americans", 10, 20, 0, &rules)
+            .unwrap();
+        sim.queue_command(crate::sim::command::CommandEnvelope::new(
+            sim.interner.get("Americans").unwrap(),
+            sim.session.tick(),
+            crate::sim::command::Command::Move {
+                entity_id: id,
+                target_rx: 16,
+                target_ry: 20,
+            },
+        ));
+        for _ in 0..8 {
+            let due = sim.take_due_commands();
+            sim.advance_tick(&due, Some(&rules), None, None, 67);
+        }
+        let at = {
+            let rocketeer = sim.substrate.entities.get(id).unwrap();
+            crate::sim::movement::ground_pose::position_world_coord(&rocketeer.position)
+        };
+        assert_eq!(at.z, 120, "it is leaving the ground");
+        let shot = ProjectileDetonation {
+            projectile_id: 1,
+            source_id: RAD_NO_ATTACKER,
+            target: ProjectileTarget::Cell { rx: 10, ry: 20 },
+            impact: ProjectileCoord::new(at.x, at.y, impact_z),
+            payload: ProjectilePayload::new(
+                100,
+                sim.interner.intern("WH"),
+                Some(sim.interner.intern("SHELL")),
+                false,
+            )
+            .with_installed_weapon(Some(sim.interner.intern("SHOT"))),
+            reason: ProjectileDetonationReason::ReachedTarget,
+        };
+        let mut run = world_receiver::ReceiverRun::default();
+        world_receiver::commit_projectiles(&mut sim, &mut run, &[shot], &rules, None);
+        run.finish();
+        let (_, core) = sim.substrate.entities.get_with_core(id).unwrap();
+        assert_eq!(
+            300 - core.health().current(),
+            lost,
+            "phobos={phobos} z={impact_z}"
+        );
+    }
+}

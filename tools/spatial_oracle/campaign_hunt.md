@@ -56,7 +56,7 @@ The stock producer is recorded separately in
 `095EB2AC` → `05C6450C` → `05C6397C` elapsed/enable chain reaches Action6 for
 YuriCountry. Its selected Wave4 Team `06C0E3DC` has the retained TaskForce of
 three YTNK. Country9 has no initial Foot units, so the connected Rust test in
-[`trigger_runtime_all_to_hunt_tests.rs`](../../src/sim/trigger_runtime_all_to_hunt_tests.rs)
+[`trigger_all_to_hunt_tests.rs`](../../src/sim/team_script_vm/interplay_tests/trigger_all_to_hunt_tests.rs)
 explicitly supplies the already-arrived Wave4 team before running the production
 trigger/Team/Hunt owners. The cropped no-target scene and this native join are
 separate evidence boundaries; neither claims a complete native campaign replay.

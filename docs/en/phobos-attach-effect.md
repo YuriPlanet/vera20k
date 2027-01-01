@@ -23,8 +23,8 @@ Cloakable=no                        ; the carrier gains cloak ability
 ForceDecloak=no                     ; attach decloaks the carrier
 Unkillable=no                       ; clamps lethal damage; the carrier survives
 PenetratesIronCurtain=no
-AllowTransfer=                      ; retained; no transfer site consumes it
-AllowTransfer.Convert=              ; retained; no transfer site consumes it
+AllowTransfer=                      ; a type conversion keeps the effect; default no for the type's own, yes for others
+AllowTransfer.Convert=              ; overrides AllowTransfer for a type conversion
 Animation=                          ; AnimType shown on the carrier
 Animation.ResetOnReapply=no         ; refresh kills and recreates the AnimClass
 Animation.TemporalAction=none       ; none/hides/temporal/paused/pausedtemporal
@@ -254,6 +254,10 @@ the previous choice in place. All four keys follow `[General] Phobos=`.
   OutOfRange after T32/T33 and before T34 (`0x6FC5C7`).
 - Presentation: the tint block feeds the existing damage-tint lane; a
   carrier's `ForceDecloak` runs through the stock cloak transitions.
+- `sim/world/fly_process.rs`: an aircraft's speed. As in Phobos (`0x4CDA78`),
+  `SpeedMultiplier`, the house's speed bonus, a speed crate and a rank with
+  `FASTER` reach aircraft as well as ground units. A speed crate gives an
+  aircraft its multiplier only with Ares on; the original leaves aircraft out.
 
 With `ApplyPerTargetEffectsOnDetonate=yes`, special impacts such as mind control apply effects before their main action. A positive `CellSpread` checks each nearby ground or airborne target once.
 
@@ -261,8 +265,12 @@ With `ApplyPerTargetEffectsOnDetonate=yes`, special impacts such as mind control
 
 - `LaserTrail.Type` is retained as the raw key text: VERA20K has no
   LaserTrail catalog or trail owner yet, so no trail is drawn.
-- `AllowTransfer` is retained (`Nullable<bool>`, `AllowTransfer.Convert`
-  alongside) but no transfer site consumes it yet.
+- `AllowTransfer` and `AllowTransfer.Convert` apply to a type conversion
+  only: the old type's own effects leave unless the key keeps them or the new
+  type attaches them too, effects from elsewhere stay unless the key or
+  `AffectTypes`/`IgnoreTypes`/`AffectsTarget` rules the new type out, and the
+  new type's `AttachEffect.AttachTypes` list attaches. No effect moves from
+  one techno to another yet.
 - `Duration.ApplyFirepowerMult` and `Duration.ApplyArmorMultOnTarget` fold
   the invoking Techno's current firepower and the target's current armor into
   `RefreshDuration`, including an override duration. A refreshed animation
@@ -270,9 +278,9 @@ With `ApplyPerTargetEffectsOnDetonate=yes`, special impacts such as mind control
   `Animation.TemporalAction` in its temporal pass; and a cumulative list
   whose `CumulativeAnimations.RestartOnChange=no` changes the existing
   AnimClass's type in place while keeping the percentage through `End`.
-  `DiscardOn.OwnerChange.IgnoreRevertOnExit` reads the transport-exit revert
-  latch, but nothing in VERA20K currently sets `Passengers.SyncOwner_RevertOnExit`,
-  so that arm stays dormant until the producer lands.
+  `DiscardOn.OwnerChange.IgnoreRevertOnExit` reads the transport-exit
+  revert latch, which `Passengers.SyncOwner` holds across the owner restore
+  when a passenger leaves a transport.
 - The duration armor factor now folds the unit armor, the owner country's
   category armor, the unconditional AttachEffect product and the STRONGER rank
   stage; construction also multiplies the new type's own unrestricted

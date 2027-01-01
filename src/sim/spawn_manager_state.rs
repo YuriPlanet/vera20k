@@ -311,6 +311,44 @@ impl SpawnManagerState {
             .chain(self.slots.iter().filter_map(SpawnSlot::spawn))
     }
 
+    /// Empty slot `index` and start regenerating its child.
+    fn regenerate_slot(&mut self, index: usize, frame: i32) {
+        let slot = &mut self.slots[index];
+        slot.spawn = None;
+        slot.state = SpawnSlotState::Regenerating;
+        slot.timer = CdTimer::started(frame, self.regen_rate as i32);
+    }
+
+    /// Regenerate the slot `child` still fills, if any.
+    pub fn release_child(&mut self, child: u64, frame: i32) {
+        if let Some(index) = self.slots.iter().position(|slot| slot.spawn == Some(child)) {
+            self.regenerate_slot(index, frame);
+        }
+    }
+
+    /// Empty slot `index`, which regenerates its child, and answer the slot
+    /// as it was.
+    pub fn vacate_slot(&mut self, index: usize, frame: i32) -> SpawnSlot {
+        let slot = self.slots[index];
+        self.regenerate_slot(index, frame);
+        self.slots[index].is_missile_spawn = false;
+        slot
+    }
+
+    /// `count` more slots, each to get its first child `regen_rate` frames
+    /// after `frame`.
+    pub fn add_regenerating_slots(&mut self, count: usize, frame: i32, regen_rate: u32) {
+        self.slots.extend((0..count).map(|_| SpawnSlot {
+            timer: CdTimer::started(frame, regen_rate as i32),
+            ..SpawnSlot::regenerating(frame, false)
+        }));
+    }
+
+    /// Take the last slot off the pool.
+    pub fn pop_slot(&mut self) -> Option<SpawnSlot> {
+        self.slots.pop()
+    }
+
     /// The ManagerMode (`+0x70`).
     pub fn mode(&self) -> SpawnManagerMode {
         self.mode
@@ -464,7 +502,9 @@ pub const LAUNCH_DELAY_FRAMES_MISSILE_PARENT: i32 = 9;
 pub const DOCK_HEIGHT_EPSILON_LEPTONS: i32 = 0x14;
 /// Adjacent-cell direction of the cell a launched aircraft holds (`0x006B75F0`).
 pub const ADJACENT_DIR_ON_LAUNCH: u8 = 0;
-/// Adjacent-cell direction a waiting aircraft holds (`0x006B76BE`).
+/// Adjacent-cell direction a waiting aircraft holds (`0x006B76BE`). Phobos
+/// (hook `0x006B769F`) keeps it at the launch's cell
+/// ([`SpawnHost::holds_at_launch_cell`]).
 pub const ADJACENT_DIR_WHILE_HELD: u8 = 4;
 
 /// Where the manager sends a child (`Assign_Destination(dest, 1)`, vt+0x480).
@@ -524,6 +564,9 @@ pub trait SpawnFill: SpawnPool {
 pub trait SpawnHost: SpawnQuery + SpawnFill {
     /// The pool's type is Rules' `CMislType=` (`0x006B74BC`, `0x006B7513`).
     fn pool_is_cmisl(&self) -> bool;
+    /// Phobos `SpawnManagerClass_AI_InitDestination` plays: aircraft wait for
+    /// the rest of the wing at the cell their launch gave them.
+    fn holds_at_launch_cell(&self) -> bool;
     /// The owner's locomotor Is_Moving (ILocomotion `+0x10`, `0x006B731E`).
     fn owner_is_moving(&mut self) -> bool;
     /// The owner's locomotor Is_Moving_Now (ILocomotion `+0x80`, `0x006B7349`).
@@ -625,10 +668,12 @@ pub fn visit_slot(host: &mut impl SpawnHost, index: usize, frame: i32) {
                     host.manager().slots[index].state = ComingHome;
                 }
                 Some(_) => {
-                    host.set_destination(
-                        child,
-                        SpawnDestination::Adjacent(ADJACENT_DIR_WHILE_HELD),
-                    );
+                    let direction = if host.holds_at_launch_cell() {
+                        ADJACENT_DIR_ON_LAUNCH
+                    } else {
+                        ADJACENT_DIR_WHILE_HELD
+                    };
+                    host.set_destination(child, SpawnDestination::Adjacent(direction));
                     host.queue_mission(child, MissionType::Move);
                 }
             }
@@ -882,12 +927,7 @@ pub fn pointer_expired_arms(host: &mut impl SpawnQuery, expired: u64) -> Option<
         if host.child_health(expired) > 0 && !host.child_tracked(expired) && !missile {
             return None;
         }
-        let manager = host.manager();
-        let regen = manager.regen_rate as i32;
-        let slot = &mut manager.slots[index];
-        slot.spawn = None;
-        slot.state = SpawnSlotState::Regenerating;
-        slot.timer = CdTimer::started(frame, regen);
+        host.manager().regenerate_slot(index, frame);
         return None;
     }
     host.is_owner(expired)

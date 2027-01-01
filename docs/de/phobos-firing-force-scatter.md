@@ -44,10 +44,23 @@ und nach jedem Schuss der Strafe- und letzten Bomben-States auf, stets mit der
 hinter die Aufrufe zurück, wenn
 `AircraftTypeExt::FiringForceScatter.Get(RulesExt::Global()->
 AircraftFiringForceScatter)` false ist. VERA liest dieselbe Kette aus Typ und
-Global in `rules::phobos_firing_force_scatter`; `CombatStrike::scatter` kehrt
-bei false zurück, bevor es die Zelle berührt.
+Global in `rules::phobos_firing_force_scatter`; bei false lässt
+der Angriff in `combat::aircraft_release` die Zelle unberührt.
 
 Der Schalter steuert nur das Streuen, das ein Flugzeugangriff auf seiner
 Zielzelle erzwingt. Streuen durch Schaden, Platzierung, Gebäudeverkauf oder
 andere Quellen bleibt unverändert; der Angriff feuert weiterhin, verbraucht
 Munition und läuft durch dieselben Missionszustände.
+
+## Welche Einheiten der Zelle ausweichen
+
+Ein Flugzeugangriff, ein langsamer Schuss eines Infanteristen (etwa eine
+Granate) und ein überrollendes Fahrzeug vor der Einfahrt bitten eine Zelle um
+das Ausweichen, ohne es zu erzwingen. Im Original bewegt eine einzige
+Elite-Einheit dann alle in der Zelle. Mit Phobos entscheidet jede Einheit für
+sich (`CellClass_ScatterContent_Scatter`, Hook `0x00481778`): Wer auf seinem
+Rang die Fähigkeit `SCATTER` hat, weicht aus; die übrigen Einheiten eines
+menschlichen Spielers nur mit `[CombatDamage] PlayerScatter=yes`, die eines
+Computers nur, wenn dessen IQ `[IQ] Scatter=` erreicht. Auch eine
+Elite-Einheit ohne `SCATTER` bleibt stehen. Aufrufe, die es erzwingen, etwa
+das Räumen einer Fabrikausfahrt, bewegen weiterhin jede Einheit.

@@ -90,12 +90,14 @@ fn nonharvester_free_unit_commits_harvest_through_paid_refinery_completion() {
         no_harvester_auto_attack: false,
         upgrade_crate_limit: 0,
         extra_upgrade_crates: false,
+        computer_takeover: false,
         ally_change_allowed: true,
         bans: Default::default(),
         teams: None,
         auto_balance: false,
         queue: Vec::new(),
         host_rules: Default::default(),
+        seat_credits: Vec::new(),
     };
     let mut scene = load_session(&root, map_name, 0x1234_5678, launch).unwrap();
     // Observation cadence only; every gameplay frame still uses the real runtime.

@@ -10,7 +10,6 @@
 //! Otherwise every listed object takes the weapon's `AmbientDamage` in list
 //! order, and the target coordinate is returned for the particle system.
 
-use crate::map::entities::EntityCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::weapon_type::WeaponType;
@@ -146,7 +145,7 @@ pub(crate) fn line_damage(
                 }
                 target_hit |= is_target;
                 // 0x0070C88A..0x0070C9EC: a building's distance is zero.
-                let distance = if entity.category() == EntityCategory::Structure {
+                let distance = if entity.category().is_structure() {
                     LineDistance::Finite(Fpu::load_i32(0))
                 } else {
                     let location =

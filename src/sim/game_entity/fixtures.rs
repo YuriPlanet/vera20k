@@ -21,7 +21,7 @@ impl GameEntity {
         construction_frame: u32,
     ) -> (Self, crate::sim::entity_store::HotRow) {
         Self::construct(ActorInit {
-            identity: crate::sim::world::world_spawn::SpawnIdentity::for_test(stable_id),
+            identity: crate::sim::world::world_spawn_state::SpawnIdentity::for_test(stable_id),
             cell: (rx, ry),
             z,
             facing,
@@ -105,20 +105,20 @@ impl GameEntity {
 
     /// Install a parked Phobos shield snapshot fixture.
     pub fn set_saved_shield_for_test(&mut self, type_name: &str, hp: i32, strength: i32) {
-        self.seldom.saved_shield = Some(Box::new(crate::sim::shield::ShieldState::new(
+        self.seldom.saved_shield = Some(Box::new(crate::sim::shield_state::ShieldState::new(
             type_name.to_owned(),
             hp,
             strength,
         )));
     }
 
-    pub fn saved_shield_for_test(&self) -> Option<&crate::sim::shield::ShieldState> {
+    pub fn saved_shield_for_test(&self) -> Option<&crate::sim::shield_state::ShieldState> {
         self.seldom.saved_shield.as_deref()
     }
 
-    pub(in crate::sim) fn tracking_facts_mut_for_test(
+    pub fn tracking_facts_mut_for_test(
         &mut self,
-    ) -> &mut crate::sim::house_tracking::TrackingFacts {
+    ) -> &mut crate::sim::house_tracking_state::TrackingFacts {
         &mut self.seldom.tracking_facts
     }
 
@@ -140,11 +140,11 @@ impl GameEntity {
     }
 
     /// A fixture's delay.
-    pub(crate) fn set_chrono_warp_delay(&mut self, frames: i32) {
+    pub fn set_chrono_warp_delay(&mut self, frames: i32) {
         self.seldom.chrono_warp_delay.store(frames);
     }
 
-    pub(crate) fn door_timer_fields(&self) -> (i32, i32, i32) {
+    pub fn door_timer_fields(&self) -> (i32, i32, i32) {
         self.door.timer_fields()
     }
 
@@ -153,7 +153,7 @@ impl GameEntity {
     }
 
     /// A fixture's pending entry.
-    pub(crate) fn set_pending_entry(&mut self, target: Option<u64>) {
+    pub fn set_pending_entry(&mut self, target: Option<u64>) {
         match target {
             Some(building) => {
                 let note = self.note_names();
@@ -165,17 +165,13 @@ impl GameEntity {
 
     /// The frame this entity was constructed at, used by [`EntityStore::insert`]
     /// when seeding default SoA hot columns for fixture-constructed entities.
-    pub(in crate::sim) fn construction_frame_hint(&self) -> u32 {
+    pub fn construction_frame_hint(&self) -> u32 {
         self.seldom.radar_combat_flash.start_frame().max(0) as u32
     }
 
-    pub(crate) fn set_building_upgrades_for_test(
-        &mut self,
-        count: i8,
-        types: [Option<InternedId>; 3],
-    ) {
+    pub fn set_building_upgrades_for_test(&mut self, count: i8, types: [Option<InternedId>; 3]) {
         self.building.building_upgrades =
-            crate::sim::building_upgrades::BuildingUpgrades::fixture(count, types);
+            crate::sim::building_upgrades_state::BuildingUpgrades::fixture(count, types);
     }
 
     /// A fixture's spot: held, or released for `None`.
@@ -207,37 +203,37 @@ impl GameEntity {
 
     /// Fixtures install an old-layout bomb into the compatibility map the
     /// historical writer emits; the live world never calls this.
-    pub(crate) fn seed_legacy_bomb_for_test(&self, bomb: crate::sim::bomb::Bomb) {
+    pub fn seed_legacy_bomb_for_test(&self, bomb: crate::sim::bomb_state::Bomb) {
         legacy_bomb_wire::seed(self.stable_id, bomb);
     }
 
     /// Fixtures install an old-layout slave manager into the same compatibility
     /// map; the historical writer and the converter read it back.
-    pub(crate) fn seed_legacy_slave_for_test(
+    pub fn seed_legacy_slave_for_test(
         &self,
-        manager: crate::sim::slave_manager::SlaveManager,
+        manager: crate::sim::slave_manager_state::SlaveManager,
     ) {
         legacy_slave_wire::seed(self.stable_id, manager);
     }
 
     /// Fixtures install an old-layout miner into the compatibility map the
     /// historical writer emits; the live world never calls this.
-    pub(crate) fn seed_legacy_miner_for_test(&self, miner: crate::sim::miner::Miner) {
+    pub fn seed_legacy_miner_for_test(&self, miner: crate::sim::miner::miner_state::Miner) {
         legacy_miner_wire::seed(self.stable_id, miner);
     }
 
     pub fn set_capture_manager_for_test(
         &mut self,
-        manager: Box<crate::sim::capture_manager::CaptureManagerState>,
+        manager: Box<crate::sim::capture_manager_state::CaptureManagerState>,
     ) {
         self.install_capture_manager(manager);
     }
 
     /// Fixtures install an old-layout spawn manager into the same compatibility
     /// map; the historical writer and the converter read it back.
-    pub(crate) fn seed_legacy_spawn_for_test(
+    pub fn seed_legacy_spawn_for_test(
         &self,
-        manager: crate::sim::spawn_manager::SpawnManagerState,
+        manager: crate::sim::spawn_manager_state::SpawnManagerState,
     ) {
         legacy_spawn_wire::seed(self.stable_id, manager);
     }
@@ -282,7 +278,7 @@ impl GameEntity {
         self.fall_mut().set_falling_for_test(falling);
     }
 
-    pub(crate) fn set_fall_rate_for_test(&mut self, rate: i32) {
+    pub fn set_fall_rate_for_test(&mut self, rate: i32) {
         self.fall_mut().set_rate_for_test(rate);
     }
 
@@ -290,7 +286,7 @@ impl GameEntity {
         self.seldom.tether.set_for_test(partner);
     }
 
-    pub fn set_slave_for_test(&mut self, link: crate::sim::slave_manager::SlaveLink) {
+    pub fn set_slave_for_test(&mut self, link: crate::sim::slave_manager_state::SlaveLink) {
         self.seldom.slave.set_link_for_test(link);
     }
 
@@ -299,9 +295,9 @@ impl GameEntity {
     }
 
     /// A fixture infantryman's raw crush-immunity byte.
-    pub(crate) fn set_infantry_deploy_crush_immunity(&mut self, raw: u8) {
+    pub fn set_infantry_deploy_crush_immunity(&mut self, raw: u8) {
         assert_eq!(self.category, EntityCategory::Infantry);
-        self.seldom.native_crush_immunity = crate::sim::deploy::CrushImmunity::from_raw(raw);
+        self.seldom.native_crush_immunity = crate::sim::deploy_state::CrushImmunity::from_raw(raw);
     }
 
     /// The building's construction body for tests.
@@ -328,7 +324,7 @@ impl GameEntity {
         self.seldom.native_unique_id = native_unique_id;
     }
 
-    pub(crate) fn set_techno_ctor_random_word_for_test(&mut self, word: u16) {
+    pub fn set_techno_ctor_random_word_for_test(&mut self, word: u16) {
         self.seldom.techno_ctor_random_word = word;
     }
 
@@ -353,12 +349,14 @@ impl GameEntity {
     }
 
     /// The infantry state (fear, prone) a fixture reads.
-    pub fn infantry_for_test(&self) -> Option<crate::sim::infantry::InfantryRuntime> {
+    pub fn infantry_for_test(&self) -> Option<crate::sim::infantry_state::InfantryRuntime> {
         self.infantry
     }
 
     /// The infantry state a fixture stages.
-    pub fn infantry_mut_for_test(&mut self) -> Option<&mut crate::sim::infantry::InfantryRuntime> {
+    pub fn infantry_mut_for_test(
+        &mut self,
+    ) -> Option<&mut crate::sim::infantry_state::InfantryRuntime> {
         self.infantry.as_mut()
     }
 
@@ -388,7 +386,7 @@ impl GameEntity {
         self.seldom.weapon_burst = burst;
     }
 
-    pub fn tesla_charger_for_test(&self) -> crate::sim::tesla_charging::TeslaCharger {
+    pub fn tesla_charger_for_test(&self) -> crate::sim::tesla_charging_state::TeslaCharger {
         self.seldom.tesla_charger
     }
 
@@ -439,28 +437,32 @@ impl GameEntity {
 
     pub fn install_infantry_for_test(
         &mut self,
-        infantry: Option<crate::sim::infantry::InfantryRuntime>,
+        infantry: Option<crate::sim::infantry_state::InfantryRuntime>,
     ) {
         self.infantry = infantry;
     }
 }
 
 impl Seldom {
-    pub fn drop_credit_for_test(&self) -> &crate::sim::locomotor_lift::DropCredit {
+    pub fn drop_credit_for_test(&self) -> &crate::sim::locomotor_lift_state::DropCredit {
         &self.drop_credit
     }
 
-    pub fn drop_credit_mut_for_test(&mut self) -> &mut crate::sim::locomotor_lift::DropCredit {
+    pub fn drop_credit_mut_for_test(
+        &mut self,
+    ) -> &mut crate::sim::locomotor_lift_state::DropCredit {
         &mut self.drop_credit
     }
 
-    pub fn sight_refresh_timers_for_test(&self) -> &crate::sim::vision::SightRefreshTimers {
+    pub fn sight_refresh_timers_for_test(
+        &self,
+    ) -> &crate::sim::vision::shroud_knowledge_state::SightRefreshTimers {
         &self.sight_refresh_timers
     }
 
     pub fn sight_refresh_timers_mut_for_test(
         &mut self,
-    ) -> &mut crate::sim::vision::SightRefreshTimers {
+    ) -> &mut crate::sim::vision::shroud_knowledge_state::SightRefreshTimers {
         &mut self.sight_refresh_timers
     }
 
@@ -476,21 +478,25 @@ impl Seldom {
         &mut self.weapon_burst
     }
 
-    pub fn sight_for_test(&self) -> &crate::sim::vision::SightFacts {
+    pub fn sight_for_test(&self) -> &crate::sim::vision::shroud_knowledge_state::SightFacts {
         &self.sight
     }
 
-    pub fn sight_mut_for_test(&mut self) -> &mut crate::sim::vision::SightFacts {
+    pub fn sight_mut_for_test(
+        &mut self,
+    ) -> &mut crate::sim::vision::shroud_knowledge_state::SightFacts {
         &mut self.sight
     }
 }
 
 impl BuildingPart {
-    pub fn pending_c4_detonation_for_test(&self) -> crate::sim::c4_plant::C4Detonation {
+    pub fn pending_c4_detonation_for_test(&self) -> crate::sim::c4_plant_state::C4Detonation {
         self.pending_c4_detonation
     }
 
-    pub fn building_powered_center_for_test(&self) -> crate::sim::powered_unit::PoweredCenter {
+    pub fn building_powered_center_for_test(
+        &self,
+    ) -> crate::sim::powered_unit_state::PoweredCenter {
         self.building_powered_center
     }
 

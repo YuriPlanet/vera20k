@@ -46,7 +46,7 @@ fn house_count(houses: &Houses, owner: InternedId, type_id: InternedId) -> i32 {
 }
 
 fn house_label(interner: &StringInterner, houses: &Houses, house: InternedId) -> String {
-    let name = interner.resolve(house);
+    let name = houses.display_name(house, interner);
     let index = houses
         .index_of(house)
         .map_or_else(|| "?".to_string(), |index| index.to_string());
@@ -176,7 +176,7 @@ pub(crate) fn on_owner_change(
         return;
     };
     let is_chapel = entities.get(stable_id).is_some_and(|entity| {
-        entity.category() == EntityCategory::Structure && entity.type_ref() == type_id
+        entity.category().is_structure() && entity.type_ref() == type_id
     });
     if !is_chapel {
         return;

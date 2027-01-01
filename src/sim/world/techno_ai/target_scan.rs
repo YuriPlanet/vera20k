@@ -100,6 +100,11 @@ pub(super) trait ScanHost {
     fn clear_spawn_targets(&mut self);
     /// Assign_Target (vt+0x3C8).
     fn assign_target(&mut self, target: Option<TargetKind>);
+    /// The scan's `pick` once assigned: another target, or none, where a Wasm
+    /// module's `TargetChanged` decision may replace it.
+    fn settled_pick(&self, pick: TargetKind) -> Option<TargetKind> {
+        Some(pick)
+    }
     /// Greatest_Threat (vt+0x3C4) with this mask around the scan anchor.
     fn greatest_threat(&mut self, mask: ScanMission) -> Option<TargetKind>;
     /// The type's `DistributedFire=` (`+0x6B0`, through vt+0x84).
@@ -160,7 +165,9 @@ pub(super) fn retaliate_and_scan<H: ScanHost>(host: &mut H, mask: ScanMission) -
             host.assign_target(pick);
         }
         let weapon_index = host.select_weapon(host.target());
-        let techno_pick = pick.filter(|pick| host.is_techno(*pick));
+        let techno_pick = pick
+            .and_then(|pick| host.settled_pick(pick))
+            .filter(|pick| host.is_techno(*pick));
         let weapon = host.weapon(weapon_index);
         if let (Some(pick), Some(weapon)) = (techno_pick, weapon)
             && !host.inaccurate(weapon)
@@ -187,12 +194,11 @@ pub(crate) fn scan(
     // Kratos `Wreck` (`kratos_freeze`): a frozen object neither scans for a
     // target nor retaliates, the target half of `OnUpdate_Freeze`'s clear.
     if rules.kratos()
-        && sim
-            .substrate
-            .entities
-            .get(id)
-            .and_then(|entity| entity_object_type(&sim.interner, entity, rules))
-            .is_some_and(|object| object.kratos_freeze().frozen())
+        && sim.substrate.entities.get(id).is_some_and(|entity| {
+            entity.kratos_ae_frozen()
+                || entity_object_type(&sim.interner, entity, rules)
+                    .is_some_and(|object| object.kratos_freeze().frozen())
+        })
     {
         return false;
     }
@@ -229,7 +235,7 @@ pub fn passive_acquire_step(
     let Some((slot, entity)) = sim.substrate.entities.get_in_hot_slot(id) else {
         return;
     };
-    if entity.category() == EntityCategory::Aircraft
+    if entity.category().is_aircraft()
         && attack_move_paused(
             &sim.interner,
             sim.map.resolved_terrain.as_ref(),
@@ -263,8 +269,7 @@ fn attack_move_paused(
     on_bridge: bool,
     rules: &RuleSet,
 ) -> bool {
-    if entity.category() != EntityCategory::Aircraft || !entity.seldom.mega_mission.is_attack_move()
-    {
+    if !entity.category().is_aircraft() || !entity.seldom.mega_mission.is_attack_move() {
         return false;
     }
     let extended = interner
@@ -667,7 +672,7 @@ fn passive_acquire_gate(
     if mission != MissionType::Guard {
         return false;
     }
-    let (slot, _) = combat_weapon::deploy_weapon(obj, entity.veterancy.rank());
+    let (slot, _) = combat_weapon::deploy_weapon(entity, obj, rules);
     let area_fire =
         combat_weapon::get_weapon_against(entity, obj, slot, entities, rules, interner, target)
             .is_some_and(|weapon| weapon.area_fire);
@@ -740,7 +745,7 @@ fn parked_on_move(
             return Some(true);
         }
     }
-    (entity.category() == EntityCategory::Unit
+    (entity.category().is_unit()
         && obj.is_simple_deployer
         && on_own_cell()
         && !planning_has_remaining_nodes(planning, entity.stable_id()))
@@ -781,7 +786,7 @@ pub(super) fn passive_scanner_type<'a>(
     if !obj.can_passive_acquire {
         return None;
     }
-    if entity.category() == EntityCategory::Structure
+    if entity.category().is_structure()
         && obj.can_be_occupied
         && entity.passenger_role().occupants().is_empty()
     {
@@ -790,7 +795,7 @@ pub(super) fn passive_scanner_type<'a>(
     if capture_manager_is_full(entities, interner, entity.stable_id(), rules) {
         return None;
     }
-    if entity.category() == EntityCategory::Infantry
+    if entity.category().is_infantry()
         && obj.engineer
         && owner_is_human(session, houses, entity.owner())
     {
@@ -888,7 +893,12 @@ pub(super) fn select_weapon(
         rules,
         firer,
         obj,
-        &combat_weapon::attacker_facts(firer, entities.mission_at(slot), obj),
+        &combat_weapon::attacker_facts_with_gattling_stage(
+            firer,
+            entities.mission_at(slot),
+            obj,
+            entities.gattling_at(slot).stage(),
+        ),
         target.as_ref(),
         entities,
         terrain_objects,
@@ -1486,6 +1496,14 @@ impl<'r> ScanHost for WorldScan<'_, 'r> {
             weapon,
             true,
         )
+    }
+
+    fn settled_pick(&self, pick: TargetKind) -> Option<TargetKind> {
+        let decided = self
+            .sim
+            .trigger_runtime
+            .module_decides(vera20k_wasm_ext_abi::triggers::EVENT_TARGET_CHANGED);
+        if decided { self.target() } else { Some(pick) }
     }
 
     /// The SpawnManager `+0x2D0` that `Retaliate_And_Scan @ 0x00709820` tests.

@@ -75,6 +75,39 @@ fn text_dependencies_must_match_locally_and_never_travel_with_room_inis() {
 }
 
 #[test]
+fn encrypted_included_room_ini_preserves_encrypted_mod_rejection_reason() {
+    use crate::util::content_crypt::testing::{install_xor, seal};
+
+    install_xor();
+    let dir = TestDirectory::new("encrypted-room-include");
+    std::fs::write(
+        dir.path().join("rulesmd.ini"),
+        "[#include]\n1=secret.ini\n[General]\nValue=root\n",
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("artmd.ini"), "[Art]\nA=1\n").unwrap();
+    std::fs::write(dir.path().join("aimd.ini"), "[AI]\nA=1\n").unwrap();
+    std::fs::write(
+        dir.path().join("secret.ini"),
+        seal(b"[General]\nValue=secret\n", 64, 0x2a),
+    )
+    .unwrap();
+    let assets = AssetManager::from_loose_root_with_ares_for_test(dir.path());
+    let error = RoomIniPack::capture(&assets, "", true)
+        .err()
+        .expect("encrypted included INI must be refused");
+    let message = error.to_string();
+    assert!(
+        message.contains("encrypted mod"),
+        "expected encrypted mod reason, got: {message}"
+    );
+    assert!(
+        !message.contains("too large"),
+        "encrypted include error must not collapse into size limit: {message}"
+    );
+}
+
+#[test]
 fn include_expansion_uses_the_hosts_present_and_missing_files() {
     let open = |label: &str, extra: bool| {
         let dir = TestDirectory::new(label);

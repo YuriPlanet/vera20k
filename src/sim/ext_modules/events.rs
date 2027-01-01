@@ -94,7 +94,11 @@
 //! - `Commanded` on each actor of a command the receiver
 //!   (EventClass::Execute 0x004C6CB0) applied, and `OrderRefused` (global)
 //!   for one it refused, player commands and module orders alike, after the
-//!   receiver in the command step (`ext_modules::orders`).
+//!   receiver in the command step (`ext_modules::orders`). The local
+//!   provisional `OrderSucceeded` (1056, global) is the one success receipt
+//!   for a command with no actor subjects (house-wide queue, place, take and
+//!   the like); actor commands never raise it, and only a StandardPlayer
+//!   seat can listen to it: `raises` answers no.
 //!
 //! Polling events (appendix 4.4): `PropertyPoll`, `HousePowerPoll` (the
 //! trigger's house's `PowerOutput` minus `PowerDrain`), `ModifierCountPoll`
@@ -124,14 +128,23 @@
 //!   is due and read the types of that phase's objects alone (RFC 15.1
 //!   item 1 wants a side column). A type-bound trigger's `Timer` reads every
 //!   object's type when due.
-//! - The other 4.3 events answer `Unsupported`: `HitByWarhead` and
-//!   `HitTarget` (no raise point apart from `TakeDamage` that knows the
-//!   immune hit or the shooter's weapon), `SpawnFire`, `MissionChanged`
+//! - `HitByWarhead` and `HitTarget` miss a `Webby=` hit that webs its
+//!   infantry, which leaves the receiver before any damage; `HitTarget` also
+//!   misses hits without a projectile (`ModuleEvent::hits`).
+//! - The other 4.3 events answer `Unsupported`: `SpawnFire`, `MissionChanged`
 //!   (`ext_modules::control`),
-//!   `ProjectileIncoming`,
-//!   `HouseTransfer` (before ChangeOwner, which would have to recheck),
-//!   the modifier events and `ProductionCancelled` (House Abandon 0x004FAA10
-//!   also settles every delivery).
+//!   `HouseTransfer` (before ChangeOwner, which would have to recheck) and
+//!   the modifier events.
+//! - StandardPlayer-only economic lifecycle events: `ProductionCancelled`
+//!   (1025) is raised after a real native `AbandonProduction` refund credits
+//!   the owner (`AbandonTail`), with the exact held product serial, owner
+//!   house, product type, refund and remaining balance. `Sold` (1066) and
+//!   `SaleRefund` (1067) are raised at the native refund credit of a completed
+//!   building sale or Ares repair-depot unit sale. `RepairToggled` (1068) is
+//!   raised after the native ToggleRepair command actually flips an own
+//!   building's RepairByte. All are global for a StandardPlayer seat only;
+//!   foreign houses, hidden objects, illegal payloads and compatibility or
+//!   non-standard listeners are filtered.
 
 use super::SimExtModulesExt;
 use super::triggers::SimExtTriggers;
@@ -139,8 +152,8 @@ use std::collections::BTreeSet;
 
 use vera20k_wasm_ext::triggers::{
     ACTION_MODULE, EVENT_ATTACKED_BY, EVENT_BIRTH, EVENT_CRUSHED, EVENT_DETONATED,
-    EVENT_DISTANCE_POLL, EVENT_FATAL_DAMAGE, EVENT_FIRE, EVENT_HOUSE_POWER_POLL,
-    EVENT_HOUSE_TRANSFERRED, EVENT_INI_ENTRY, EVENT_INI_KEY, EVENT_KILLED,
+    EVENT_DISTANCE_POLL, EVENT_FATAL_DAMAGE, EVENT_FIRE, EVENT_HIT_BY_WARHEAD, EVENT_HIT_TARGET,
+    EVENT_HOUSE_POWER_POLL, EVENT_HOUSE_TRANSFERRED, EVENT_INI_ENTRY, EVENT_INI_KEY, EVENT_KILLED,
     EVENT_MODIFIER_COUNT_POLL, EVENT_MODIFIER_EXPIRE, EVENT_MODIFIER_STACKS, EVENT_MODIFIER_START,
     EVENT_MODULE, EVENT_PASSENGER_ADDED, EVENT_PASSENGER_REMOVED, EVENT_PROPERTY_POLL,
     EVENT_SUPER_WEAPON_LAUNCHED, EVENT_TAKE_DAMAGE, EVENT_TIMER, EVENT_TRANSPORT_ENTERED,
@@ -148,11 +161,15 @@ use vera20k_wasm_ext::triggers::{
 };
 use vera20k_wasm_ext::triggers::{
     EVENT_CLOAKED, EVENT_COMMANDED, EVENT_DECLOAKED, EVENT_DEPLOYED, EVENT_EXPERIENCE_GAINED,
-    EVENT_ORDER_REFUSED, EVENT_PROMOTED, EVENT_TARGET_CHANGED,
+    EVENT_ORDER_REFUSED, EVENT_ORDER_SUCCEEDED, EVENT_ORDER_DISPATCHED, EVENT_FACTORY_PRODUCT_ABANDONED, EVENT_PROJECTILE_INCOMING, EVENT_PROMOTED,
+    EVENT_BOMB_EXPLODED, EVENT_C4_EXPLODED, EVENT_ENGINEER_REPAIRED, EVENT_C4_PLANTED, EVENT_GRINDER_REFUND,
+    EVENT_PRODUCTION_CANCELLED, EVENT_REPAIR_TOGGLED, EVENT_SALE_REFUND, EVENT_SOLD,
+    EVENT_SUICIDE_DETONATED, EVENT_TARGET_CHANGED,
 };
 use vera20k_wasm_ext::{Invalid, Status, VarScope, property_id, property_name};
 
 use super::triggers::variable_scope;
+use super::triggers::EVENT_SPIED_BY;
 use super::{Host, ModuleEvent, Ref, decode_ref, house_ref, techno_type};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
@@ -176,8 +193,11 @@ use crate::sim::world::{FrameEffects, Simulation};
 
 /// New delivered events this engine raises (appendix 4.3, and the INI
 /// module event of RFC 0001 section 6h).
-const DELIVERED: [i32; 27] = [
+const DELIVERED: [i32; 30] = [
+    EVENT_PROJECTILE_INCOMING,
     EVENT_TAKE_DAMAGE,
+    EVENT_HIT_BY_WARHEAD,
+    EVENT_HIT_TARGET,
     EVENT_DETONATED,
     EVENT_CRUSHED,
     EVENT_TARGET_CHANGED,
@@ -358,6 +378,16 @@ impl Host<'_, '_> {
             | EVENT_SUPER_WEAPON_LAUNCHED
             | EVENT_HOUSE_POWER_POLL
             | EVENT_ORDER_REFUSED => TriggerScope::Global,
+            // Subject-bearing StandardPlayer events are initially house-wide;
+            // bind_trigger may narrow an eligible trigger to object scope.
+            EVENT_ORDER_SUCCEEDED | EVENT_ORDER_DISPATCHED | EVENT_FACTORY_PRODUCT_ABANDONED
+            | EVENT_PRODUCTION_CANCELLED | EVENT_SOLD | EVENT_SALE_REFUND | EVENT_REPAIR_TOGGLED
+            | EVENT_GRINDER_REFUND | EVENT_SUICIDE_DETONATED | EVENT_BOMB_EXPLODED
+            | EVENT_C4_PLANTED | EVENT_C4_EXPLODED | EVENT_ENGINEER_REPAIRED
+            | EVENT_KILLED | EVENT_TRANSPORT_ENTERED | EVENT_TRANSPORT_EXITED | EVENT_SPIED_BY
+            | EVENT_HOUSE_TRANSFERRED | EVENT_DEPLOYED | EVENT_BIRTH
+            | EVENT_PASSENGER_ADDED | EVENT_PASSENGER_REMOVED | EVENT_COMMANDED
+                if self.is_standard_player() => TriggerScope::Global,
             // A registered module event: object or global as registered.
             EVENT_MODULE => match self.sim.ext_modules().ini().event_is_global(def.id) {
                 Some(true) => TriggerScope::Global,
@@ -391,13 +421,16 @@ impl Host<'_, '_> {
             | vera20k_wasm_ext::decide::EVENT_MOVE_FRAME
             | vera20k_wasm_ext::decide::EVENT_PATH_FOUND
             | vera20k_wasm_ext::decide::EVENT_APPROACH_POINT => object,
-            // `Fire`, `Launch` and `Detonated` also bind the weapon, warhead
-            // and projectile type; `ProjectileFrame` binds the projectile type.
+            // `Fire`, `Launch`, `Detonated` and the hits also bind the weapon,
+            // warhead and projectile type; `ProjectileFrame` binds the projectile type.
             EVENT_FIRE
             | EVENT_DETONATED
+            | EVENT_HIT_BY_WARHEAD
+            | EVENT_HIT_TARGET
             | vera20k_wasm_ext::decide::EVENT_LAUNCH
             | vera20k_wasm_ext::decide::EVENT_PROJECTILE_FRAME => TriggerScope::Object { weapon: true },
             EVENT_TAKE_DAMAGE
+            | EVENT_PROJECTILE_INCOMING
             | EVENT_ATTACKED_BY
             | EVENT_CRUSHED
             | EVENT_FATAL_DAMAGE

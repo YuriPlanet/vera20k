@@ -15,7 +15,6 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::persistence::options::audio::{AudioVolume, apply_volume, set_volume};
 use crate::app::persistence::options::launcher::moved;
-#[cfg(target_os = "android")]
 use crate::app::persistence::options::persist_options_profile;
 use crate::app::persistence::options::persist_options_profile_mut;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
@@ -81,6 +80,9 @@ pub(crate) fn dispatch_launcher_preview_event(
         E::LeftSupportPowerScaleSelected(scale) => {
             settings.choose_left_support_power_scale(scale);
         }
+        E::ChatBoxTopLeftSelected(choice) => {
+            settings.choose_chat_box_top_left(choice);
+        }
         // Applied at once, like Full Screen: the window moves to the picked
         // screen (or back to the system's choice) before the page is accepted.
         E::DisplaySelected(display) => {
@@ -121,6 +123,7 @@ pub(crate) fn dispatch_launcher_preview_event(
             frontend
                 .skirmish_shell_state
                 .set_selected_copilot(settings.copilot().to_owned());
+            persist_options_profile(config, settings);
         }
         E::SetWindowSizeRequested => platform.restore_launch_window(),
         // Profile changes need the complete dialog, including pending slider edits.
@@ -155,6 +158,13 @@ pub(crate) fn dispatch_launcher_preview_event(
         // Baked into a battle's colour tables when it loads, like the sprite
         // atlas that reads them.
         E::HouseColorStrengthChanged(strength) => settings.choose_house_color_strength(strength),
+        E::WheelZoomStepChanged(step) => settings.choose_wheel_zoom_step(step),
+        E::WheelZoomSmoothnessChanged(smoothness) => {
+            settings.choose_wheel_zoom_smoothness(smoothness)
+        }
+        E::EvaNotificationCompensationChanged(level) => {
+            settings.choose_eva_notification_compensation(level)
+        }
         #[cfg(target_os = "android")]
         E::PlacementOffsetChanged(offset) => settings.choose_placement_offset(offset),
         E::ScorePreview(volume) => {
@@ -223,6 +233,9 @@ fn apply_box(
         }
         C::LockCursor => platform.choose_cursor_lock(on),
         C::VeraIcon => show_vera_icon(platform, config, settings, on),
+        // Privacy choices survive even if the game exits before the dialog closes.
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        C::DiscordPresence => persist_options_profile(config, settings),
         C::VSync => App::sync_present_mode(platform, &mut renderer.gpu, settings),
         // Live state only; no profile stores it, so each launch starts hidden.
         C::PerformanceStats => renderer.performance_overlay.set_visible(on),
@@ -245,13 +258,14 @@ fn apply_box(
         // scenario's rules read it, so a running match keeps what it started
         // with and every peer, save and replay plays the same rules.
         C::BuildingProductionQueue => process_assets.set_building_production_queue(on),
-        // VERA improvement (docs/en/vera-ai.md): a rule switch as the Building
-        // Production Queue is; the next offline scenario reads it.
-        C::OriginalAi => process_assets.set_original_ai(on),
         // Allow Wasm client automation in offline skirmish; online rooms decide
         // this per room (`HostRules::automation_allowed`).
-        C::AutomationAllowed => process_assets.set_automation_allowed(on),
-        // Experimental, a rule switch as Original AI is: the next offline
+        // Saved at once: a permission taken back must not return after a crash.
+        C::AutomationAllowed => {
+            process_assets.set_automation_allowed(on);
+            persist_options_profile(config, settings);
+        }
+        // Experimental rule switch. The next offline
         // scenario reads it, and only while its master switch is on.
         C::ExperimentalMaster | C::PerFactoryQueues => {
             process_assets.set_per_factory_queues(settings.effective_per_factory_queues());
@@ -530,7 +544,7 @@ pub(crate) fn dispatch_launcher_parent_result(
                 );
             }
         }
-        // VERA's own. Written first: Use This Mod leaves the game from the
+        // VERA's own. Written first: Play leaves the game from the
         // Mods page, whose Back builds the parent again.
         LauncherParentResult::Mods => {
             persist_options_profile_mut(config, settings);

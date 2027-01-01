@@ -33,11 +33,13 @@ Thumbs.db
 *.pcx
 *.log
 *.txt
+!crates/wasm-ext/src/fixtures/property-ids-mid29.txt
 !tools/requirements-test.txt
 !tools/telemetry-dashboard/vendor/THREE-LICENSE.txt
 !/LICENSES/*.txt
 !/src/render/fonts/*.txt
 !/src/i18n/vera20k.*.subtitles.txt
+!/src/i18n/vera20k.*.builtin-subtitles-*.txt
 !.github/release/macos/requirements.txt
 !.github/release/icon.png
 !.github/release/logo.png
@@ -51,6 +53,7 @@ Thumbs.db
 !/tests/maps/*.map
 !/src/map/bundled/*.map
 !/data/Maps/Arctic_Circle_16_Ice_Passages.map
+!/data/Mods/BullionVault/*.png
 # Text INI scenario maps that map observation and the oracles load.
 !/tools/map_observation/examples/*.map
 !/tools/*_oracle/**/*.map

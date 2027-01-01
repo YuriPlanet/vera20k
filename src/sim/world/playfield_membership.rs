@@ -3,13 +3,10 @@
 
 #[cfg(all(test, tests_sim_world_p_s))]
 use super::Simulation;
-use super::UninitContext;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
-
-pub(crate) use vera20k_sim_world::sim::world::playfield_membership_state::PlayfieldMembership;
 
 /// FootAI4DA63B..670, after Techno/radiation and before Process: an
 /// unadmitted BalloonHover Foot enters when its physical Cell is inside.
@@ -80,14 +77,10 @@ pub(super) fn establish_entity_playfield_membership_on_unlimbo(
     entities: &mut EntityStore,
     terrain: Option<&ResolvedTerrainGrid>,
     stable_id: u64,
-    context: UninitContext<'_>,
 ) {
-    let Some(member) = entity_playfield_membership_mode_one(
-        playfield_bounds,
-        &*entities,
-        stable_id,
-        context.terrain().or(terrain),
-    ) else {
+    let Some(member) =
+        entity_playfield_membership_mode_one(playfield_bounds, &*entities, stable_id, terrain)
+    else {
         return;
     };
     if let Some(status) = entities.status_mut(stable_id) {

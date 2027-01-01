@@ -918,3 +918,187 @@ fn mission_repair(sim: &mut Simulation, id: u64, rules: &RuleSet) -> i32 {
         .dispatch_timer()
         .delay()
 }
+
+#[test]
+fn fix_original_bugs_tank_exit_blocks_ra2_depot_enter_only_inside_factory() {
+    for (ra2, fix, inside) in [
+        (true, false, true),
+        (true, true, true),
+        (true, true, false),
+        (false, true, true),
+    ] {
+        let Some(mut rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art()
+        else {
+            return;
+        };
+        rules.set_ra2_for_test(ra2);
+        let mut sim = rival_arena_with_size(&rules, 2, ARENA);
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
+        rules.general.fix_original_bugs = fix;
+        let factory = spawn(&mut sim, &rules, "GAWEAP", "Americans", 12, 12);
+        let depot = spawn(&mut sim, &rules, "GADEPT", "Americans", 22, 10);
+        let y = if inside { 12 } else { 18 };
+        let tank = sim.with_object_placement_scope(|sim| {
+            spawn(sim, &rules, "MTNK", "Americans", 14, y)
+        });
+        if inside {
+            sim.mark_war_factory_spawn_contact_for_test(&rules, factory, tank);
+        }
+        let enter = crate::sim::command::Command::clicked_mission(
+            tank,
+            MissionType::Enter,
+            TargetKind::Entity(depot),
+        );
+        assert_eq!(
+            sim.apply_command("Americans", &enter, Some(&rules)),
+            !(ra2 && fix && inside),
+            "ra2={ra2} fix={fix} inside={inside}"
+        );
+    }
+}
+
+#[test]
+fn fix_original_bugs_tank_exit_ra2_depot_order_during_production_exit() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::retail_ini_fixture::{art_registry, retail_archive_bytes};
+    use crate::sim::command::Command;
+    use crate::sim::production::ProductionCategory;
+    use crate::sim::world::TickLane;
+    use crate::util::ra2_launch;
+
+    let (Some(ini), Some(art)) = (
+        retail_archive_bytes("rules.ini"),
+        retail_archive_bytes("art.ini"),
+    ) else {
+        return;
+    };
+    let ini = IniFile::from_bytes(&ini).unwrap();
+    let art = IniFile::from_bytes(&art).unwrap();
+    ra2_launch::set_override(true);
+    let result = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art);
+    ra2_launch::clear_override();
+    let mut rules = result.unwrap();
+    rules.install_art_data(art_registry(&art));
+    assert!(rules.ra2());
+
+    for fix in [false, true] {
+        rules.general.fix_original_bugs = fix;
+        for interrupt in [false, true] {
+            let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 2);
+            intern_rule_type_ids(&mut sim.interner, &rules);
+            resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
+            let owner = sim.interner.intern("Americans");
+            sim.houses
+                .get_mut(&owner)
+                .unwrap()
+                .economy_mut()
+                .set_credits_for_test(10_000);
+            sim.session.set_current_house_for_test(Some(owner));
+            sim.session.set_game_mode(
+                crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
+            );
+            sim.session.game_options_mut_for_test().game_speed = 3;
+            for (kind, x, y) in [
+                ("GACNST", 3, 3),
+                ("GAPOWR", 7, 3),
+                ("GAPOWR", 10, 3),
+                ("GAPOWR", 13, 3),
+                ("GAPILE", 3, 8),
+                ("GAREFN", 17, 3),
+            ] {
+                spawn(&mut sim, &rules, kind, "Americans", x, y);
+            }
+            spawn(&mut sim, &rules, "NACNST", "Russians", 26, 24);
+            let factory = spawn(&mut sim, &rules, "GAWEAP", "Americans", 12, 12);
+            let depot = spawn(&mut sim, &rules, "GADEPT", "Americans", 22, 10);
+            let grid = path_grid_snapshot(&sim.map.path_grid);
+            sim.advance_tick(&[], Some(&rules), grid.as_deref(), None, 33);
+            let type_id = sim.interner.get("MTNK").unwrap();
+            assert!(sim.apply_command(
+                "Americans",
+                &Command::QueueProduction { type_id },
+                Some(&rules)
+            ));
+            let tank = sim
+                .production
+                .factories()
+                .view(owner, ProductionCategory::Vehicle)
+                .and_then(|v| v.object)
+                .and_then(|o| o.entity_id)
+                .expect("paid Grizzly");
+            let advance = |sim: &mut Simulation| {
+                let due = take_due_commands(&sim.session, &mut sim.pending_commands);
+                let visits = sim.production.factories().strip_visits_for_test(owner);
+                let mut effects = FrameEffects::default().with_production_strip(&visits);
+                sim.advance_app_frame(&due, &rules, 67, TickLane::Ordinary, &mut effects)
+                    .unwrap();
+            };
+            let pose = |sim: &Simulation| {
+                let p = &sim.substrate.entities.get(tank).unwrap().position;
+                (
+                    p.rx(),
+                    p.ry(),
+                    p.sub_x().to_num::<i32>(),
+                    p.sub_y().to_num::<i32>(),
+                )
+            };
+            assert!(sim.substrate.entities.in_limbo(tank));
+            assert!(
+                (0..1200).any(|_| {
+                    advance(&mut sim);
+                    !sim.substrate.entities.in_limbo(tank)
+                }),
+                "Grizzly never appeared in the factory"
+            );
+            let bay = (14, 12, 0, 224);
+            assert_eq!(pose(&sim), bay);
+            assert_eq!(
+                sim.substrate
+                    .entities
+                    .get(tank)
+                    .unwrap()
+                    .seldom
+                    .radio_contacts
+                    .slot(0),
+                Some(factory)
+            );
+            if interrupt {
+                let enter =
+                    Command::clicked_mission(tank, MissionType::Enter, TargetKind::Entity(depot));
+                sim.apply_command("Americans", &enter, Some(&rules));
+            }
+            for _ in 0..70 {
+                advance(&mut sim);
+            }
+            let stuck = interrupt && !fix;
+            assert_eq!(
+                pose(&sim) == bay,
+                stuck,
+                "factory exit: fix={fix} interrupt={interrupt}"
+            );
+            assert!(sim.apply_command(
+                "Americans",
+                &Command::Move {
+                    entity_id: tank,
+                    target_rx: 6,
+                    target_ry: 13
+                },
+                Some(&rules)
+            ));
+            for _ in 0..230 {
+                advance(&mut sim);
+            }
+            let expected = if stuck {
+                (6, 13, 0, 224)
+            } else {
+                (6, 13, 128, 128)
+            };
+            assert_eq!(
+                pose(&sim),
+                expected,
+                "side exit: fix={fix} interrupt={interrupt}"
+            );
+        }
+    }
+}

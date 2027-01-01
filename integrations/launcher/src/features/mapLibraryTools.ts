@@ -31,7 +31,7 @@ export const MAX_RECENT_MAPS = 20;
 const RECENT_MAPS_STORAGE_KEY = 'vera20k_recent_maps_v1';
 
 const MAP_EXTENSIONS = ['.map', '.mpr', '.yrm'] as const;
-const REPLAY_EXTENSIONS = ['.json.gz', '.json'] as const;
+const REPLAY_EXTENSIONS = ['.vrep', '.json.gz', '.json'] as const;
 
 export function isSupportedMapPath(pathOrName: string): boolean {
   const lower = pathOrName.trim().toLowerCase();
@@ -122,11 +122,11 @@ export function buildDropOverlayModel(
       title: defaultHeadline,
       subtitle: pickLang(
         lang,
-        'Supports .map, .yrm, .mpr maps, .json.gz replays, or a retail RA2 / YR folder',
-        '支持 .map / .yrm / .mpr 地图、.json.gz 录像或原版 RA2 / YR 目录',
-        'Unterstützt .map, .yrm, .mpr-Karten, .json.gz-Replays oder einen RA2/YR-Ordner',
-        'รองรับแผนที่ .map, .yrm, .mpr รีเพลย์ .json.gz หรือโฟลเดอร์เกม RA2 / YR ต้นฉบับ',
-        'Hỗ trợ bản đồ .map, .yrm, .mpr, phát lại .json.gz hoặc thư mục RA2 / YR gốc'
+        'Supports .map, .yrm, .mpr maps, .vrep / .json.gz replays, or a retail RA2 / YR folder',
+        '支持 .map / .yrm / .mpr 地图、.vrep / .json.gz 录像或原版 RA2 / YR 目录',
+        'Unterstützt .map, .yrm, .mpr-Karten, .vrep / .json.gz-Replays oder einen RA2/YR-Ordner',
+        'รองรับแผนที่ .map, .yrm, .mpr รีเพลย์ .vrep / .json.gz หรือโฟลเดอร์เกม RA2 / YR ต้นฉบับ',
+        'Hỗ trợ bản đồ .map, .yrm, .mpr, phát lại .vrep / .json.gz hoặc thư mục RA2 / YR gốc'
       ),
       detail: null,
       highlightMaps: true,

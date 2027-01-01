@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use vera20k_util::util::lookup_hash::{LookupMap, LookupSet};
 
-use super::model::{Force, Kind, Profile, Profiles, distance_sq};
+use super::model::{Force, Kind, Profile, Profiles, TechSite, distance_sq};
 use crate::map::entities::EntityCategory;
 use crate::rules::mission_data::MissionType;
 use crate::sim::intern::InternedId;
@@ -31,7 +31,9 @@ pub(crate) struct Own {
     pub cell: (u16, u16),
     pub hp: i32,
     pub mission: Option<MissionType>,
-    /// A member of a team (a map's own AI team): not the commander's.
+    /// A member of a team (a map's own AI team), or with `KeepCaptureFate=`
+    /// a captured unit on its way into its own Grinder or Bio Reactor: not
+    /// the commander's.
     pub in_team: bool,
     pub category: EntityCategory,
     pub ammo_full: bool,
@@ -107,6 +109,33 @@ pub(super) struct Formation {
 
 const SECTOR: u16 = 24;
 type Cell = (u16, u16);
+
+/// A local index for planners that query many positions in the same think.
+/// It includes individual formation members as well as strategic sightings.
+pub(super) struct ContactGrid<'a> {
+    rows: std::collections::BTreeMap<Cell, Vec<&'a Seen>>,
+}
+
+impl<'a> ContactGrid<'a> {
+    pub(super) fn new(contacts: impl Iterator<Item = &'a Seen>) -> Self {
+        let mut rows = std::collections::BTreeMap::<Cell, Vec<&Seen>>::new();
+        for unit in contacts {
+            rows.entry((unit.cell.0 / SECTOR, unit.cell.1 / SECTOR))
+                .or_default().push(unit);
+        }
+        Self { rows }
+    }
+
+    pub(super) fn within(&self, at: Cell, radius: i32) -> impl Iterator<Item = &'a Seen> + '_ {
+        let r = u16::try_from(radius.max(0)).unwrap_or(u16::MAX);
+        let lo = (at.0.saturating_sub(r) / SECTOR, at.1.saturating_sub(r) / SECTOR);
+        let hi = (at.0.saturating_add(r) / SECTOR, at.1.saturating_add(r) / SECTOR);
+        self.rows.range(lo..=hi)
+            .filter(move |((_, y), _)| (lo.1..=hi.1).contains(y))
+            .flat_map(|(_, units)| units.iter().copied())
+            .filter(move |unit| distance_sq(unit.cell, at) <= radius.saturating_mul(radius))
+    }
+}
 
 /// Contacts that share a report still have exact positions. The whole
 /// group of commanders uses this index to check raids at buildings,
@@ -239,7 +268,7 @@ impl FrameWorldIndex {
                     Vec::new()
                 },
                 invulnerable: crate::sim::superweapon::invulnerability::is_invulnerable(
-                    entity.invulnerability(),
+                    object.invulnerability().as_ref(),
                     frame,
                 ),
             };
@@ -335,6 +364,14 @@ pub(crate) struct View {
 }
 
 impl View {
+    #[cfg(all(test, tests_sim_commander))]
+    pub(super) fn add_grouped_contact(&mut self, unit: Seen) {
+        let members = Arc::make_mut(&mut self.formation.members);
+        let sector = (unit.cell.0 / SECTOR, unit.cell.1 / SECTOR);
+        members.sectors.entry(sector).or_default().push(members.rows.len() as u32);
+        members.rows.push((unit.id, Some(unit)));
+    }
+
     /// Before any enemy has built a yard, face the nearest rival MCV.
     /// Without a sighting use the closest other start, never slot order.
     pub(super) fn rival_start(&self) -> Option<Cell> {
@@ -505,6 +542,26 @@ impl View {
             let cell = (entity.position.rx(), entity.position.ry());
             let simple_deployer =
                 multi_tactics && crate::sim::commander_bridge::deploys_in_place(sim, entity, rules);
+            let cargo: Vec<_> = if profile.open_topped || profile.gunner {
+                // The hold lists the last aboard first.
+                entity
+                    .passenger_role()
+                    .cargo()
+                    .map(|cargo| {
+                        cargo
+                            .passengers()
+                            .iter()
+                            .rev()
+                            .filter_map(|&id| entities.get(id))
+                            .map(|passenger| passenger.type_ref())
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            } else if garrisons && profile.occupy_fire {
+                occupants(entities, entity).collect()
+            } else {
+                Vec::new()
+            };
             own.push(Own {
                 id: entity.stable_id(),
                 type_id: entity.type_ref(),
@@ -513,7 +570,7 @@ impl View {
                 } else if multi_tactics && profile.spy {
                     Kind::Other
                 } else {
-                    profile.kind
+                    profile.field_kind(profiles, entity.type_ref(), &cargo)
                 },
                 cell,
                 hp: hot.health().current(),
@@ -531,36 +588,22 @@ impl View {
                     }),
                 on_bridge: status.on_bridge(),
                 passengers: entity.passenger_role().passenger_count(),
-                cargo: if profile.open_topped || profile.gunner {
-                    // The hold lists the last aboard first.
-                    entity
-                        .passenger_role()
-                        .cargo()
-                        .map(|cargo| {
-                            cargo
-                                .passengers()
-                                .iter()
-                                .rev()
-                                .filter_map(|&id| entities.get(id))
-                                .map(|passenger| passenger.type_ref())
-                                .collect()
-                        })
-                        .unwrap_or_default()
-                } else if garrisons && profile.occupy_fire {
-                    occupants(entities, entity).collect()
+                cargo,
+                // A flying vehicle can still be attached to the war
+                // factory. Keep ordinary aircraft at their pads eligible.
+                docked: if profile.flies {
+                    entity.seldom.tether.partner()
+                        .or_else(|| entity.seldom.radio_contacts.slot(0))
+                        .and_then(|id| entities.get(id))
+                        .filter(|b| b.owner() == owner && b.category().is_structure())
+                        .and_then(|b| profiles.get(b.type_ref()))
+                        .is_some_and(|b| super::supply::producer_matches(b, entity.category()))
                 } else {
-                    Vec::new()
-                },
-                docked: !profile.flies
-                    && (entity.seldom.tether.partner().is_some()
-                        || entity
-                            .seldom
-                            .radio_contacts
-                            .slot(0)
+                    entity.seldom.tether.partner().is_some()
+                        || entity.seldom.radio_contacts.slot(0)
                             .and_then(|contact| entities.get(contact))
-                            .is_some_and(|contact| {
-                                contact.category() == EntityCategory::Structure
-                            })),
+                            .is_some_and(|contact| contact.category().is_structure())
+                },
                 deployed: entity.infantry_deploy_doing()
                     || entity
                         .mission_leaf
@@ -579,7 +622,7 @@ impl View {
                     .and_then(|d| d.house())
                     .is_some_and(|house| house != owner && !relations.allied(house)),
                 invulnerable: crate::sim::superweapon::invulnerability::is_invulnerable(
-                    entity.invulnerability(),
+                    object.invulnerability().as_ref(),
                     binary_frame,
                 ),
             });
@@ -630,7 +673,11 @@ impl View {
                 }
             }
             let site = (contact.id, contact.cell);
-            if row.tech && !relations.allied(contact.owner) {
+            if row.tech && !relations.allied(contact.owner)
+                && !(relations.enemy(contact.owner)
+                    && profiles.get(contact.type_id).is_some_and(|p| p.tech_site == Some(TechSite::Outpost))
+                    && house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen))
+            {
                 tech.push(site);
             }
             if row.hut {
@@ -661,7 +708,7 @@ impl View {
             .filter(|&cell| !rules.ra2() || cell != (0, 0))
             .or_else(|| {
                 own.iter()
-                    .find(|object| object.category == EntityCategory::Structure)
+                    .find(|object| object.category.is_structure())
                     .map(|object| object.cell)
             })
             .or_else(|| own.first().map(|object| object.cell))?;
@@ -676,7 +723,7 @@ impl View {
         }
         let map_size = (sim.fog().width(), sim.fog().height());
         Some(Self {
-            frame: sim.session().binary_frame(),
+            frame: sim.session().battle_frame(),
             owner,
             enemies: relations.enemies,
             own,

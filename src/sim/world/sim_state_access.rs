@@ -221,6 +221,12 @@ pub fn restore_replay_startup(
 }
 
 impl Simulation {
+    /// Take the seed a loaded match went on with, before its saved world
+    /// replaces this one, which was rebuilt from the match's first seed.
+    pub fn resume_loaded_seed(&mut self, seed: u64) {
+        self.session.record_random_seed(seed);
+    }
+
     /// Init_Random_Number_System52FC20. The caller supplies the resolved
     /// clock/override seed. Both Scenario and this simulation's Main are
     /// reseeded; MapGen is untouched.
@@ -439,6 +445,15 @@ impl Simulation {
 
     pub fn projectiles(&self) -> &crate::sim::projectile::ProjectileStore {
         &self.projectiles
+    }
+
+    /// Object `id`'s experience, for a module's `Rank` and `AddExperience`.
+    pub fn veterancy_mut(
+        &mut self,
+        id: u64,
+    ) -> Option<&mut crate::sim::combat::veterancy::Veterancy> {
+        let entity = self.substrate.entities.get_mut(id)?;
+        Some(&mut entity.veterancy)
     }
 
     pub fn waves(&self) -> &crate::sim::wave::WaveStore {
@@ -950,7 +965,11 @@ impl Simulation {
     /// Harness exemption of `house` from the defeat scan
     /// ([`HouseState::make_multiplay_passive`]); false when it is unknown.
     pub fn make_house_multiplay_passive(&mut self, house: InternedId) -> bool {
-        make_house_multiplay_passive(&mut self.houses, house)
+        let changed = make_house_multiplay_passive(&mut self.houses, house);
+        if changed {
+            self.interner.bind_house_passivity(house, true);
+        }
+        changed
     }
 }
 
@@ -1104,7 +1123,7 @@ pub fn bomb_defuse_for_test(
     bombs: &mut crate::sim::bomb::BombList,
     carrier: u64,
 ) {
-    crate::sim::world::Simulation::bomb_defuse(&mut *bombs, &mut *sounds, carrier);
+    bombs.defuse(sounds, carrier);
 }
 
 impl Simulation {
@@ -1241,6 +1260,7 @@ impl Simulation {
         bomb_attach_for_test(
             &mut self.substrate,
             &self.interner,
+            &self.houses,
             &self.house_alliances,
             &mut self.sound_events,
             self.map.resolved_terrain.as_ref(),
@@ -1257,6 +1277,7 @@ impl Simulation {
 pub fn bomb_attach_for_test(
     substrate: &mut crate::sim::world::ObjectSubstrate,
     interner: &crate::sim::intern::StringInterner,
+    houses: &crate::sim::houses::Houses,
     alliances: &HouseAlliances,
     sounds: &mut crate::sim::world::FrameChannel<crate::sim::world::SimSoundEvent>,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -1269,6 +1290,7 @@ pub fn bomb_attach_for_test(
     crate::sim::bomb::bomb_attach(
         substrate,
         interner,
+        houses,
         alliances,
         sounds,
         terrain,
@@ -1423,6 +1445,13 @@ impl Simulation {
         substrate_mut_for_test(&mut self.substrate)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn particle_systems_mut_for_test(
+        &mut self,
+    ) -> &mut crate::sim::particles::ParticleSystemStore {
+        &mut self.substrate.particle_systems
+    }
+
     /// The world-owned harvester record of `id`.
     pub fn miner(&self, id: u64) -> Option<&crate::sim::miner::Miner> {
         self.substrate.miners.get(id)
@@ -1572,6 +1601,15 @@ impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn resolved_terrain_mut_for_test(&mut self) -> &mut Option<ResolvedTerrainGrid> {
         &mut self.map.resolved_terrain
+    }
+
+    /// Install/remove a canonical path-grid fixture, including intentional
+    /// absence for Unknown-vs-Unreachable contract tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn path_grid_mut_for_test(
+        &mut self,
+    ) -> &mut Option<std::sync::Arc<crate::sim::pathfinding::PathGrid>> {
+        &mut self.map.path_grid
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -1771,7 +1809,7 @@ impl Simulation {
     pub fn solidify_ice_for_test(&mut self, rules: &RuleSet) {
         super::ice::solidify_ice(
             self.playfield_bounds,
-            &self.substrate.entities,
+            &self.substrate,
             &self.interner,
             &self.session,
             &mut self.scenario_rng,
@@ -2017,6 +2055,7 @@ impl Simulation {
     /// `0x1180` value authority after row-major OverlayPack marking.
     pub fn install_resolved_terrain_for_new_map(&mut self, resolved_terrain: ResolvedTerrainGrid) {
         self.approach_threat_memos.clear();
+        self.map.ice_charges.clear();
         install_resolved_terrain_for_new_map(
             &mut self.terrain_objects,
             &mut self.houses,

@@ -20,7 +20,7 @@ use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint};
 
 /// A supplied `Find_Path` answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum SuppliedPath {
+pub enum SuppliedPath {
     /// AL = 1 after writing these words to Foot+5E0.
     Found(Vec<u8>),
     /// AL = 1 with no writes, as the Walk decoder's direct code-2 controls.
@@ -33,7 +33,7 @@ pub(crate) enum SuppliedPath {
 
 /// One substituted call, with the caller's arguments.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum FreshCallRecord {
+pub enum FreshCallRecord {
     CanEnter {
         cell: (i16, i16),
         direction: i32,
@@ -90,7 +90,7 @@ thread_local! {
 }
 
 /// Install the supplied answers for one replayed row.
-pub(crate) fn install(codes: Vec<u8>, paths: Vec<SuppliedPath>) {
+pub fn install(codes: Vec<u8>, paths: Vec<SuppliedPath>) {
     SEAM.with(|seam| {
         *seam.borrow_mut() = Some(Seam {
             codes: codes.into(),
@@ -107,14 +107,14 @@ pub(crate) fn install(codes: Vec<u8>, paths: Vec<SuppliedPath>) {
 
 /// Walk's response corpus executes the real Scatter and Override bodies.
 /// Keep recording their boundaries without substituting those effects.
-pub(crate) fn install_with_live_effects(codes: Vec<u8>, paths: Vec<SuppliedPath>) {
+pub fn install_with_live_effects(codes: Vec<u8>, paths: Vec<SuppliedPath>) {
     install(codes, paths);
     SEAM.with(|seam| seam.borrow_mut().as_mut().unwrap().live_effects = true);
 }
 
 /// A composed native comparison supplies only Find_Path's route, allowing
 /// the real Unit admission owner to classify the marked world and occupants.
-pub(crate) fn install_path_only(paths: Vec<SuppliedPath>) {
+pub fn install_path_only(paths: Vec<SuppliedPath>) {
     install(Vec::new(), paths);
     SEAM.with(|seam| {
         let mut seam = seam.borrow_mut();
@@ -126,7 +126,7 @@ pub(crate) fn install_path_only(paths: Vec<SuppliedPath>) {
 
 /// A composed native comparison that supplies only Find_Nearby_Passable_Cell's
 /// answers; `None` is the null cell. Find_Path searches for real.
-pub(crate) fn install_nearby_only(answers: Vec<Option<(u16, u16)>>) {
+pub fn install_nearby_only(answers: Vec<Option<(u16, u16)>>) {
     install_path_only(Vec::new());
     SEAM.with(|seam| {
         let mut seam = seam.borrow_mut();
@@ -137,7 +137,7 @@ pub(crate) fn install_nearby_only(answers: Vec<Option<(u16, u16)>>) {
 }
 
 /// Remove the seam, returning the records and any unused answers.
-pub(crate) fn finish() -> (Vec<FreshCallRecord>, usize) {
+pub fn finish() -> (Vec<FreshCallRecord>, usize) {
     SEAM.with(|seam| {
         seam.borrow_mut().take().map_or((Vec::new(), 0), |seam| {
             (
@@ -152,7 +152,7 @@ pub(crate) fn finish() -> (Vec<FreshCallRecord>, usize) {
 }
 
 /// A `CoreNull` answer arms this for the core search of the same call.
-pub(crate) fn arm_core_null() {
+pub fn arm_core_null() {
     SEAM.with(|seam| {
         if let Some(seam) = seam.borrow_mut().as_mut() {
             seam.core_null = true;
@@ -161,7 +161,7 @@ pub(crate) fn arm_core_null() {
 }
 
 /// True once per armed `CoreNull`: the core search answers NULL.
-pub(crate) fn take_core_null() -> bool {
+pub fn take_core_null() -> bool {
     SEAM.with(|seam| {
         seam.borrow_mut()
             .as_mut()
@@ -169,7 +169,7 @@ pub(crate) fn take_core_null() -> bool {
     })
 }
 
-pub(crate) fn supplied_can_enter(cell: (i16, i16), direction: i32, height: i32) -> Option<u8> {
+pub fn supplied_can_enter(cell: (i16, i16), direction: i32, height: i32) -> Option<u8> {
     SEAM.with(|seam| {
         let mut seam = seam.borrow_mut();
         let seam = seam.as_mut()?;
@@ -189,10 +189,7 @@ pub(crate) fn supplied_can_enter(cell: (i16, i16), direction: i32, height: i32) 
 
 /// The supplied answer for one Find_Nearby_Passable_Cell call, recorded with
 /// its arguments; `None` when no answers are installed.
-pub(crate) fn supplied_nearby_cell(
-    seed: (i32, i32),
-    args: NearbyArgs,
-) -> Option<Option<(u16, u16)>> {
+pub fn supplied_nearby_cell(seed: (i32, i32), args: NearbyArgs) -> Option<Option<(u16, u16)>> {
     SEAM.with(|seam| {
         let mut seam = seam.borrow_mut();
         let seam = seam.as_mut()?;
@@ -218,7 +215,7 @@ pub(crate) fn supplied_nearby_cell(
     })
 }
 
-pub(crate) fn supplied_path(cell: (i32, i32), urgency: u8) -> Option<SuppliedPath> {
+pub fn supplied_path(cell: (i32, i32), urgency: u8) -> Option<SuppliedPath> {
     SEAM.with(|seam| {
         let mut seam = seam.borrow_mut();
         let seam = seam.as_mut().filter(|seam| !seam.live_paths)?;
@@ -230,7 +227,7 @@ pub(crate) fn supplied_path(cell: (i32, i32), urgency: u8) -> Option<SuppliedPat
 }
 
 /// Additional read/callback ordering in the live-effects Walk corpus.
-pub(crate) fn observe_live(call: FreshCallRecord) {
+pub fn observe_live(call: FreshCallRecord) {
     SEAM.with(|seam| {
         if let Some(seam) = seam.borrow_mut().as_mut()
             && seam.live_effects
@@ -242,7 +239,7 @@ pub(crate) fn observe_live(call: FreshCallRecord) {
 
 /// Record a substituted call; true when a seam is installed, so the caller
 /// skips the callee body.
-pub(crate) fn substitute(call: FreshCallRecord) -> bool {
+pub fn substitute(call: FreshCallRecord) -> bool {
     SEAM.with(|seam| {
         seam.borrow_mut().as_mut().is_some_and(|seam| {
             seam.records.push(call);

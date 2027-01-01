@@ -67,8 +67,6 @@ use crate::sim::world::owner_is_human;
 use crate::sim::world::shroud_refresh::house_maps;
 use crate::util::native_x87::NativeF32Bits;
 
-pub(crate) use vera20k_sim_world::sim::spy_infiltration_state::DisplayProductionTo;
-
 #[cfg(any(test, feature = "test-support"))]
 #[path = "spy_infiltration_tests.rs"]
 pub mod spy_infiltration_tests;
@@ -128,7 +126,7 @@ pub struct AresInfiltrationArms {
 /// `Available_Money` (the money interface's slot `+0x18`) loaded as an
 /// integer (`FILD`), times `[General] SpyMoneyStealPercent=` (`FMUL` of the
 /// stored float), truncated by `Math::ftol` (`0x007C5F00`), all in PC53/chop.
-pub(crate) fn stolen_money(available: i32, percent: NativeF32Bits) -> i32 {
+pub fn stolen_money(available: i32, percent: NativeF32Bits) -> i32 {
     use crate::util::native_x87::MaskedX87Chop53 as X87;
     X87::ftol_i32_low_masked(X87::mul(X87::load_i32(available), X87::load_f32(percent)))
 }
@@ -358,7 +356,7 @@ fn announce_infiltration(
 ///   `*Veterancy` keys, then House+1FC
 ///   ([`crate::sim::house_state::HouseState::grant_ares_spy_veterancy`]).
 /// - `RevealProduction` and `RevealRadar`: the spy's house joins the
-///   building's [`DisplayProductionTo`].
+///   building's [`DisplayProductionTo`](vera20k_sim_world::sim::spy_infiltration_state::DisplayProductionTo).
 ///
 /// No arm draws random numbers or detaches anything; the power outage,
 /// the Super's timers and the C4 fuse are its timer writes.
@@ -514,7 +512,7 @@ pub(crate) fn ares_infiltrated_by(
         .get_mut(&infiltrator)
         .is_some_and(|house| house.grant_ares_spy_veterancy(veterancy));
     // RevealProduction, then RevealRadar: both add the spy's house to
-    // DisplayProductionTo ([`DisplayProductionTo`] has the radar
+    // DisplayProductionTo ([`DisplayProductionTo`](vera20k_sim_world::sim::spy_infiltration_state::DisplayProductionTo) has the radar
     // residual).
     arms.production_revealed = spy.reveal_production;
     arms.radar_revealed = spy.reveal_radar;

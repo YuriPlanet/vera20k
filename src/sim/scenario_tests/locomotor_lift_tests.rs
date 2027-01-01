@@ -761,6 +761,130 @@ fn assert_drop_bullet_lifetimes(
     )), "the still-represented first Bullet receives its target's fatal expiry");
 }
 
+/// A tree alone takes crush damage. Once infantry leads the list, the drop
+/// clears the whole list before checking the landing cell.
+#[test]
+fn retail_magnetron_drop_clears_a_tree_only_when_infantry_leads() {
+    use crate::map::overlay::TerrainObject;
+    use crate::sim::occupancy::CellObjectMember;
+    use crate::sim::terrain_spawn::construct_terrain_objects;
+
+    let Some(rules) = retail_rules() else {
+        return;
+    };
+    for walker in [false, true] {
+        // Both sides issue player orders, including the drive after landing.
+        let (mut sim, _) = arena(&rules);
+        let russians = sim.test_parts().interner.get("Russians").unwrap();
+        let house = sim.test_parts_mut().houses.get_mut(&russians).unwrap();
+        house.set_is_human_for_test(true);
+        house.set_player_control_for_test(true);
+        house.set_current_iq_for_test(0);
+        let object = TerrainObject {
+            rx: 13,
+            ry: 16,
+            name: "TREE01".into(),
+        };
+        assert_eq!(
+            construct_terrain_objects(&mut sim, &[object], &rules, false),
+            1
+        );
+        let grid = sim.path_grid_snapshot().unwrap();
+        let tree = sim.terrain_objects().id_at((13, 16)).unwrap();
+        assert_eq!(sim.raw_cell_occupation().ground_bits(13, 16), 0x10);
+
+        let magnetron = spawn(&mut sim, &rules, "TELE", "Americans", 10, 16);
+        let tank = spawn(&mut sim, &rules, "MTNK", "Russians", 16, 16);
+        let health = sim.entities().health(tank).unwrap().current();
+        let engineer = walker.then(|| {
+            let id = spawn(&mut sim, &rules, "ENGINEER", "Russians", 13, 14);
+            order(
+                &mut sim,
+                "Russians",
+                Command::Move {
+                    entity_id: id,
+                    target_rx: 13,
+                    target_ry: 16,
+                },
+            );
+            id
+        });
+        order(
+            &mut sim,
+            "Americans",
+            Command::Attack {
+                attacker_id: magnetron,
+                target_id: tank,
+            },
+        );
+        assert!(run_until(&mut sim, &rules, &grid, 600, |sim| {
+            let held = entity(sim, tank);
+            held.lift().source() == Some(magnetron)
+                && (held.position.rx(), held.position.ry()) == (13, 16)
+        }));
+        let mut head = sim.first_ground_cell_object((13, 16));
+        if let Some(id) = engineer {
+            assert_eq!(
+                head,
+                Some(CellObjectMember::Entity(id)),
+                "Engineer at {:?}",
+                entity(&sim, id).position
+            );
+            head = sim.next_cell_object(CellObjectMember::Entity(id));
+        }
+        assert_eq!(head, Some(CellObjectMember::Terrain(tree)));
+        let americans = sim.test_parts().interner.get("Americans").unwrap();
+        let kills = sim.test_parts().houses[&americans].stats().units_killed();
+        move_away(&mut sim, magnetron);
+        run_until(&mut sim, &rules, &grid, 110, |_| false);
+
+        let Some(id) = engineer else {
+            assert!(!sim.entities().contains(tank));
+            assert_eq!(sim.terrain_objects().id_at((13, 16)), Some(tree));
+            assert_eq!(sim.terrain_objects().get(tree).unwrap().health(), 200);
+            assert_eq!(sim.raw_cell_occupation().ground_bits(13, 16) & 0x1f, 0x10);
+            continue;
+        };
+        assert!(!sim.entities().contains(id));
+        assert_eq!(sim.terrain_objects().id_at((13, 16)), None);
+        assert!(sim.terrain_objects().get(tree).is_none());
+        assert_eq!(sim.raw_cell_occupation().ground_bits(13, 16) & 0x1f, 0);
+        assert_eq!(
+            sim.resolved_terrain()
+                .unwrap()
+                .cell(13, 16)
+                .unwrap()
+                .terrain_object_occupation,
+            None
+        );
+        assert_eq!(
+            sim.test_parts().houses[&americans].stats().units_killed(),
+            kills + 1,
+            "only the Engineer counts"
+        );
+        assert_eq!(sim.entities().health(tank).unwrap().current(), health);
+        let drive = entity(&sim, tank).locomotor.as_ref().unwrap();
+        assert_eq!(drive.active_kind(), LocomotorKind::Drive);
+        assert!(drive.piggyback().is_none());
+        order(
+            &mut sim,
+            "Russians",
+            Command::Move {
+                entity_id: tank,
+                target_rx: 16,
+                target_ry: 16,
+            },
+        );
+        assert!(
+            run_until(&mut sim, &rules, &grid, 180, |sim| {
+                let pos = &entity(sim, tank).position;
+                (pos.rx(), pos.ry()) == (16, 16)
+            }),
+            "the tank can drive out of the cleared cell"
+        );
+    }
+}
+
 /// Let go mid-flight, by a move order (the firer's own destination,
 /// `0x004D9509`) or by the Magnetron's death (the receiver's UnInit, whose
 /// Foot body lets go, `0x004DE5F0`), the tank is centred on its cell, falls,

@@ -52,6 +52,9 @@
 //!    Manage_Build_Queue (`sim::ai_build_need`). Phobos
 //!    `[General] AIFireSale=`/`AIAllToHunt=` gate only these two last-legs
 //!    calls; `AIFireSaleDelay=` arms a per-house timer on the first reach.
+//!    VERA: a computer that plays for a player who may come back
+//!    ([`HouseState::player_may_return`]) doesn't give their base up: it
+//!    neither sells everything nor sends everyone hunting, here or in step 4.
 //!
 //! Evidence: `tools/ai_strategy_oracle.py` runs the Update block, whole
 //! Strategy with the original UpdateAngerNodes, Fire_Sale and All_To_Hunt;
@@ -165,15 +168,18 @@ fn bias_base_center_to_spawn(sim: &mut Simulation, rules: &RuleSet, owner: Inter
     let mut yards = 0usize;
     let mut nearest: Option<(u16, u16)> = None;
     let mut nearest_distance = 131_072_i64;
-    for (_, entity, core) in sim.substrate.entities.iter_with_core() {
+    for &id in sim
+        .substrate
+        .entities
+        .owned_ids(owner, EntityCategory::Structure)
+    {
+        let Some((entity, core)) = sim.substrate.entities.get_with_core(id) else {
+            continue;
+        };
         let status = core.status();
         // `ConYards` holds `BuildingClass` objects; a unit whose type carries
         // `ConstructionYard=` is not one of them.
-        if entity.owner() != owner
-            || entity.category() != EntityCategory::Structure
-            || !status.is_object_alive()
-            || status.in_limbo()
-        {
+        if !status.is_object_alive() || status.in_limbo() {
             continue;
         }
         let Some(ty) = sim.interner.object_type(entity.type_ref(), rules) else {
@@ -276,7 +282,13 @@ fn building_strategy(
     ]
     .into_iter()
     .all(|domain| !module_claims(&sim.houses, &sim.ext_modules, owner, domain));
-    if emergency && !directs_collapse {
+    // VERA: a base its player may come back to is not the computer's to give up.
+    let holds_out = directs_collapse
+        || sim
+            .houses
+            .get(&owner)
+            .is_some_and(HouseState::player_may_return);
+    if emergency && !holds_out {
         sell_off_and_hunt(sim, rules, owner, "state four", registry, frame_effects);
     }
 
@@ -286,7 +298,7 @@ fn building_strategy(
     // runs Manage_Build_Queue. Original RA2 (game.exe `0x004E8C53..0x004E8CD4`)
     // sets slot 0 only for a house with a tracked building (`+0x230`, the
     // `+0x2F0` here), and asks the same again before it sells and hunts.
-    let no_factory = !directs_collapse
+    let no_factory = !holds_out
         && policy.runs_ai_strategy()
         && sim.houses.get(&owner).is_some_and(|house| {
             house.strategy_emergency().mode() != 3
@@ -352,7 +364,7 @@ fn sell_off_and_hunt(
 ) {
     log::debug!(
         "{} sells off and hunts ({why})",
-        sim.interner.resolve(owner)
+        sim.house_display_name(owner)
     );
     // VERA: a Wasm module's claims take the sale (`Production`) and the
     // hunt (`Forces`) from the native AI (RFC 0001 6i).
@@ -431,7 +443,10 @@ fn phobos_last_legs_actions(
                 vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
             )
         {
-            log::debug!("{} sells off on its last legs", sim.interner.resolve(owner));
+            log::debug!(
+                "{} sells off on its last legs",
+                sim.house_display_name(owner)
+            );
             fire_sale(sim, rules, owner, registry, frame_effects);
         }
     }
@@ -556,8 +571,8 @@ fn pick_enemy(
         if let Some(enemy) = houses.get(&owner).and_then(|house| house.enemy_house()) {
             log::info!(
                 "Enemy seed: {} takes {} as its enemy",
-                interner.resolve(owner),
-                interner.resolve(enemy)
+                houses.display_name(owner, interner),
+                houses.display_name(enemy, interner)
             );
         }
     }
@@ -713,22 +728,61 @@ fn commander_has_live_mcv(
     if !house.commander_expands_bases(rules) {
         return false;
     }
-    entities.iter_with_core().any(|(_, entity, core)| {
-        entity.owner() == owner
-            && entity.category() == EntityCategory::Unit
-            && entity.is_ai_alive_with(core.status(), core.health())
-            && !core.status().in_limbo()
-            && interner
-                .object_type(entity.type_ref(), rules)
-                .and_then(|ty| ty.deploys_into.as_deref())
-                .and_then(|name| {
-                    rules.object_in_category(
-                        crate::rules::object_type::ObjectCategory::Building,
-                        name,
+    entities
+        .owned_ids(owner, EntityCategory::Unit)
+        .iter()
+        .any(|&id| {
+            entities.get_with_core(id).is_some_and(|(entity, core)| {
+                entity.is_ai_alive_with(core.status(), core.health())
+                    && !core.status().in_limbo()
+                    && interner
+                        .object_type(entity.type_ref(), rules)
+                        .and_then(|ty| ty.deploys_into.as_deref())
+                        .and_then(|name| {
+                            rules.object_in_category(
+                                crate::rules::object_type::ObjectCategory::Building,
+                                name,
+                            )
+                        })
+                        .is_some_and(|yard| yard.build_const_eligible())
+            })
+        })
+}
+
+/// The adaptive commander's emergency sales leave its occupied Battle
+/// Bunkers and their crews in place. Civilian garrisons still change hands.
+pub(crate) fn keeps_manned_bunker(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    type_tech_levels: &crate::sim::world::TypeTechLevels,
+    rules: &RuleSet,
+    id: u64,
+) -> bool {
+    let Some(building) = entities.get(id) else {
+        return false;
+    };
+    if building.passenger_role().occupants().is_empty() {
+        return false;
+    }
+    let Some(house) = houses.get(&building.owner()) else {
+        return false;
+    };
+    house.plays_commander()
+        && house
+            .ai_rules(rules)
+            .vera_brain_tuning()
+            .is_some_and(|tuning| tuning.keep_manned_bunkers)
+        && interner
+            .object_type(building.type_ref(), rules)
+            .is_some_and(|object| {
+                object.can_be_occupied
+                    && !crate::sim::passenger::uses_civilian_garrison_ownership(
+                        type_tech_levels,
+                        building,
+                        object,
                     )
-                })
-                .is_some_and(|yard| yard.build_const_eligible())
-    })
+            })
 }
 
 /// IHouse `Fire_Sale @ 0x005013A0`: with any building counted (`+0x2F0`),
@@ -757,11 +811,20 @@ pub(crate) fn fire_sale(
         else {
             break;
         };
+        // VERA: a Battle Bunker keeps its crew (`KeepMannedBunkers=`).
         let sells = sim
             .substrate
             .entities
             .core_of(id)
-            .is_some_and(|core| !core.status().in_limbo() && core.is_alive());
+            .is_some_and(|core| !core.status().in_limbo() && core.is_alive())
+            && !keeps_manned_bunker(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
+                &sim.type_tech_levels,
+                rules,
+                id,
+            );
         if sells {
             sell_back(sim, rules, id, SellOrder::Computer, registry, frame_effects);
         }
@@ -830,7 +893,18 @@ pub(crate) fn all_to_hunt(
             sim.commit_direct_damage_receiver(rules, registry, event, frame_effects);
             continue;
         }
-        if techno.category() == EntityCategory::Structure {
+        if techno.category().is_structure() {
+            // VERA: a Battle Bunker keeps its crew (`KeepMannedBunkers=`).
+            if keeps_manned_bunker(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.houses,
+                &sim.type_tech_levels,
+                rules,
+                id,
+            ) {
+                continue;
+            }
             // RESIDUAL (invisible): native sells only a building with
             // occupants (0x005014F9); this also clears an empty building's
             // CurrentFireIdx.

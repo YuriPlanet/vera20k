@@ -2,6 +2,7 @@
 //! turret animation and storage, which `building_art` advances.
 
 use crate::rules::object_type::ObjectType;
+use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_tiberium_storage_state::TiberiumStore;
 use crate::sim::superweapon::invulnerability_state::InvulnerabilityState;
 use crate::util::native_x87::{MaskedX87Chop53 as X87, NativeF32Bits, NativeF64Bits};
@@ -36,8 +37,9 @@ pub struct BuildingArt {
     /// Building+6EA, constructor43B996 true; distinct from operational6C8.
     /// Its other native writers (ChangeOwner 4484C6, ReadScenarioBuildings
     /// 44FC80, GoOnline 452260, EnableStuff 452410, DisableStuff 452480) also
-    /// share the light/gap/animation owner. Dormant CloakGenerator and
-    /// LaserFencePost tails require their separate mechanisms.
+    /// share the light/gap/animation owner. Their CloakGenerator tails
+    /// belong to `world::cloak_generator`; the dormant LaserFencePost tail
+    /// requires its separate mechanism.
     stuff_enabled: bool,
     /// Building+6E4: OnConstructionComplete's one-time allocation guard.
     actually_placed: bool,
@@ -528,6 +530,18 @@ impl Default for BuildingStorage {
 }
 
 impl BuildingStorage {
+    /// `StorageClass::GetAmount` / `GetTotalAmount` as Phobos DigitalDisplay
+    /// reads it (`Ext/Techno/Body.Visuals.cpp:580-588`): one slot's integer
+    /// amount, or the total when `slot` is `None`.
+    pub fn display_amount(self, slot: Option<usize>) -> i32 {
+        match slot {
+            Some(slot) if slot < crate::sim::ares_tiberium_storage_state::STORAGE_SLOTS => {
+                X87::ftol_i32_low_masked(X87::load_f32(self.amounts[slot]))
+            }
+            Some(_) => 0,
+            None => self.total(),
+        }
+    }
     /// `StorageClass::GetTotalAmount @ 0x006C9650` of these four slots, through
     /// its one port (`TiberiumStore::total_amount`).
     pub fn total(self) -> i32 {
@@ -577,4 +591,17 @@ impl BuildingStorage {
             refinery_tier,
         }
     }
+}
+
+/// Every frame [`firestorm_body_frame`] can answer for `object` beyond the
+/// ordinary ones, for a consumer that must hold an image before DrawBody
+/// asks for it: an Ares `Firestorm.Wall` section's connection frames. A
+/// stock `FirestormWall=` type keeps frame 0.
+pub fn firestorm_body_frames(object: &ObjectType, rules: &RuleSet) -> impl Iterator<Item = u16> {
+    rules
+        .ares_form()
+        .then(|| crate::sim::ares_firestorm_state::firewall_body_frames(object))
+        .flatten()
+        .into_iter()
+        .flatten()
 }

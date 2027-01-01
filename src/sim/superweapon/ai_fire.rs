@@ -164,7 +164,8 @@ impl AiFireArm {
             | SuperWeaponKind::SonarPulse
             | SuperWeaponKind::EMPulse
             | SuperWeaponKind::Firestorm
-            | SuperWeaponKind::DropPod => Self::None,
+            | SuperWeaponKind::DropPod
+            | SuperWeaponKind::PsychicGas => Self::None,
         }
     }
 }
@@ -248,6 +249,7 @@ pub(crate) fn try_fire(
     ) {
         return;
     }
+    let mut held_converter = false;
     for name in &rules.super_weapon_order {
         let Some(sw) = rules.super_weapon(name) else {
             continue;
@@ -265,6 +267,29 @@ pub(crate) fn try_fire(
         }
         if !super::is_charged(&sim.super_weapons, owner, sw_type_id) {
             continue;
+        }
+        // The commander takes the first usable charged converter in rules
+        // order. Other converters can still target enemies during assembly.
+        if sw.kind == SuperWeaponKind::GeneticConverter
+            && sim.houses.get(&owner).is_some_and(|h| h.plays_commander())
+        {
+            use crate::sim::commander_state::{MUTATION_TIMEOUT, STAGE_MUTATION};
+            let instance = &sim.super_weapons[&owner][&sw_type_id];
+            let gathering = !held_converter
+                && !sw.use_charge_drain
+                && instance.is_active()
+                && !instance.is_suspended()
+                && sim.houses[&owner].vera_commander().is_some_and(|c| {
+                    c.army.orders.values().any(|o| {
+                        o.kind == STAGE_MUTATION
+                            && sim.session.battle_frame().saturating_sub(o.frame) < MUTATION_TIMEOUT
+                    })
+                });
+            // Playback still consumes every hold in older recordings.
+            if sim.computer_inputs.hold_converter(owner, sw_type_id, gathering) {
+                held_converter = true;
+                continue;
+            }
         }
         // VERA AI drops its paratroopers itself, where it sees fit, before
         // any target search draws on the RNG (`ParaDrops=`,
@@ -529,9 +554,7 @@ pub(super) fn manual_cameo_refusal(
     unstoppable: bool,
 ) -> Option<super::AresCameoRefusal> {
     use super::AresCameoRefusal as R;
-    let manual_disabled = rules
-        .super_weapon_target_policy(&sw.id)
-        .is_some_and(|policy| policy.auto_fire() && !policy.manual_fire());
+    let manual_disabled = manual_fire_disabled(rules, sw);
     if !native_can_fire && !manual_disabled {
         Some(R::NotReady)
     } else if !can_afford {
@@ -543,6 +566,15 @@ pub(super) fn manual_cameo_refusal(
     } else {
         unstoppable.then_some(R::Unstoppable)
     }
+}
+
+pub(super) fn manual_fire_disabled(
+    rules: &RuleSet,
+    sw: &crate::rules::superweapon_type::SuperWeaponType,
+) -> bool {
+    rules
+        .super_weapon_target_policy(&sw.id)
+        .is_some_and(|policy| policy.auto_fire() && !policy.manual_fire())
 }
 
 /// Shared automatic launch100382D0 for House AI and SPECIAL_PLACE. Target
@@ -563,6 +595,35 @@ pub(super) fn fire_extension_automatic(
     let Some(policy) = rules.super_weapon_target_policy(&sw.id) else {
         return false;
     };
+    // Keep the sidebar's manual constraints, but a stop needs no new
+    // target search or funds. House AI never schedules a periodic stop.
+    if sim
+        .super_weapons
+        .get(&owner)
+        .and_then(|supers| supers.get(&sw_id))
+        .is_some_and(|inst| inst.draining_paid_battery(sw))
+    {
+        if manual
+            && !sim.houses.get(&owner).is_some_and(|house| {
+                policy
+                    .constraints()
+                    .allows_manual_fire(house.target_constraints_observations())
+            })
+        {
+            return false;
+        }
+        return sim.fire_super_weapon_selected(
+            rules,
+            owner,
+            sw_id,
+            preferred_building,
+            (0, 0),
+            registry,
+            effects,
+            super::SuperWeaponTargetSource::SelectedAutomatic,
+            None,
+        );
+    }
     if !super::money::can_afford(&sim.houses, owner, sw) {
         return false;
     }
@@ -635,7 +696,7 @@ pub(super) fn fire_extension_automatic(
     );
     // AutoFire10038373..10038386 returns Fire_SW's AL via bridge100385A0.
     // Native Fire_SW4FAE50 returns1 even when ClickFire declines; the Rust
-    // transaction above instead reports whether it called Launch. A selected
+    // launch path above reports whether it called Launch. A selected
     // but now-unready event is handled, not a CannotFire selector refusal.
     true
 }
@@ -987,8 +1048,8 @@ fn potential_targets(
     let infantry = mask.intersects(T::INFANTRY);
     let units = mask.intersects(T::UNIT);
     entity_store.values_filtered(move |category| match (buildings, infantry, units) {
-        (true, false, false) => category == EntityCategory::Structure,
-        (false, true, false) => category == EntityCategory::Infantry,
+        (true, false, false) => category.is_structure(),
+        (false, true, false) => category.is_infantry(),
         (false, _, true) => category.is_foot(),
         _ => true,
     })
@@ -1355,12 +1416,12 @@ fn ares_spread_target(
     let entities = entity_store;
     let infantry = |member: &CellObjectMember| {
         counted(entity_store, member, |entity, _| {
-            entity.category() == EntityCategory::Infantry
+            entity.category().is_infantry()
         })
     };
     let foot = |member: &CellObjectMember| {
         counted(entity_store, member, |entity, _| {
-            entity.category() != EntityCategory::Structure
+            !entity.category().is_structure()
         })
     };
     let mask = policy.automatic().target;
@@ -1557,7 +1618,7 @@ fn rally_value(
     let values = &rules.general.ai_ion_cannon_values;
     let value = |list: &[i32]| house.difficulty_value(list);
     // Every Techno of these classes has a type.
-    let Some(ty) = ty.filter(|_| category != EntityCategory::Aircraft) else {
+    let Some(ty) = ty.filter(|_| !category.is_aircraft()) else {
         return 1;
     };
     match category {
@@ -1614,11 +1675,11 @@ fn ion_cannon_value(
 ) -> i32 {
     let values = &rules.general.ai_ion_cannon_values;
     let value = |list: &[i32]| house.difficulty_value(list);
-    let Some(ty) = ty.filter(|_| category != EntityCategory::Aircraft) else {
+    let Some(ty) = ty.filter(|_| !category.is_aircraft()) else {
         return 1;
     };
     if strength > rules.general.ion_cannon_damage {
-        return if category == EntityCategory::Structure {
+        return if category.is_structure() {
             3
         } else {
             1
@@ -1853,7 +1914,7 @@ fn genetic_mutator_target(
     let is_infantry = |member: &CellObjectMember| match member {
         CellObjectMember::Entity(id) => entities
             .get(*id)
-            .is_some_and(|object| object.category() == EntityCategory::Infantry),
+            .is_some_and(|object| object.category().is_infantry()),
         CellObjectMember::Terrain(_) => false,
     };
     let centres = entities.values_of_category(EntityCategory::Infantry).rev();
@@ -1921,12 +1982,12 @@ fn psychic_dominator_target(
     let is_foot = |member: &CellObjectMember| match member {
         CellObjectMember::Entity(id) => entities
             .get(*id)
-            .is_some_and(|object| object.category() != EntityCategory::Structure),
+            .is_some_and(|object| !object.category().is_structure()),
         CellObjectMember::Terrain(_) => false,
     };
     let feet: Vec<&GameEntity> = entities
         .values()
-        .filter(|object| object.category() != EntityCategory::Structure)
+        .filter(|object| !object.category().is_structure())
         .collect();
     densest_spread_cell(
         playfield_bounds,
