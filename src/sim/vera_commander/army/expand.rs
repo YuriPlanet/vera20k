@@ -744,6 +744,10 @@ pub(super) fn expansion_ore_site(
     // An empty survey means there is no remote field left. The
     // harvester and bridge planners use the same remaining bales.
     let mut best: Option<(i32, u16, u16)> = None;
+    // An already paid-for yard can serve a smaller gap. Keep the stricter
+    // test for ordering another vehicle and never duplicate a direct site.
+    let exploring = mcv_id.is_some() && matches!(route, OreRoute::Land(_));
+    let separation = if exploring { 16 } else { REMOTE_ORE_MIN_DIST };
     for &ore_cell in &state.ore {
         // Select the travel mode before ranking. A nearer mainland field
         // must not hide a separate island, or count as serving one.
@@ -766,8 +770,8 @@ pub(super) fn expansion_ore_site(
             }
         };
         if own_anchors.iter().any(|&anchor| {
-            distance_sq(ore_cell, anchor) < REMOTE_ORE_MIN_DIST * REMOTE_ORE_MIN_DIST
-                && (matches!(route, OreRoute::Land(_)) || reach.is_some_and(|r| reaches(sim, r, anchor, 3)))
+            distance_sq(ore_cell, anchor) < separation * separation
+                && reach.is_none_or(|r| reaches(sim,r,anchor,3))
         }) {
             continue;
         }
@@ -794,7 +798,9 @@ pub(super) fn expansion_ore_site(
             && matches!(route, OreRoute::Land(_))
         {
             let enemy_d = distance_sq(ore_cell, enemy);
-            if i64::from(home_d) * 3 > i64::from(enemy_d) * 4 {
+            if i64::from(home_d) * 3 > i64::from(enemy_d) * 4 && (!exploring
+                || view.contacts().any(|e| (e.kind.fights() || e.kind==Kind::Defense)
+                    && distance_sq(e.cell,ore_cell)<24*24)) {
                 continue;
             }
         }
@@ -1367,7 +1373,17 @@ pub(super) fn manage_mcv(
                         mcv.cell,
                         0,
                         10,
-                    ),
+                    ).filter(|&at| !tuning.next_gen || yards.len()<2 || yards.iter()
+                        .all(|yard| distance_sq(at,yard.cell) >= 12*12))
+                        .or_else(|| {
+                            // A redundant yard should extend usable territory.
+                            // Stay mobile if every direction is already covered.
+                            let anchor = yards.iter().min_by_key(|y|distance_sq(mcv.cell,y.cell))?;
+                            let site = deployable_mcv_cell(sim,rules,reach,Some(mcv.id),
+                                building_ty,anchor.cell,14,22)?;
+                            (yards.iter().all(|y|distance_sq(site,y.cell)>=12*12)
+                                && !view.contacts().any(|e|distance_sq(e.cell,site)<14*14)).then_some(site)
+                        }),
                     "backup construction yard",
                 )
             }

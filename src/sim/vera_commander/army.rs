@@ -1459,6 +1459,9 @@ pub(crate) fn think_keeping(
     });
     if tuning.next_gen {
         oil_post::intercept(sim, view, profiles, state, orders, &mut resting);
+        if !tuning.turtle {
+            tech_rides::secure_power(sim,rules,view,profiles,state,orders,&mut resting);
+        }
     }
     if let Some(posts) = &posts {
         oil_post::defend(sim, view, profiles, posts, state, orders, &mut resting);

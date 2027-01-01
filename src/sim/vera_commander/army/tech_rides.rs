@@ -1025,3 +1025,45 @@ pub(super) fn accepts(sim: &Simulation, rules: &RuleSet, carrier: InternedId, pa
     }
     PassengerCargo::size_fits_transport(0, unit.size, car.passengers, car.size_limit)
 }
+
+// Take the approach to a neutral power before the engineer has to cross
+// it. Do not send the rest of the opening army after a lost race.
+pub(super) fn secure_power(
+    sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles,
+    state: &mut ArmyState, orders: &mut Orders<'_>, busy: &mut BTreeSet<u64>,
+) {
+    if view.frame > 2700 || !view.own.iter().any(|u|
+        profiles.get(u.type_id).is_some_and(|p|p.construction_yard))
+        || view.contacts().any(|e| e.kind.fights() && distance_sq(e.cell,view.base_center)<18*18)
+    { return; }
+    let Some((_,site)) = view.tech.iter().copied().filter(|&(id,cell)| {
+        priority(sim,rules,view.owner,id)==Some(0) && !hut_given_up(state,id,view.frame)
+            && view.contact(id).is_none()
+            && !view.contacts().any(|e| e.kind==Kind::Defense && distance_sq(e.cell,cell)<=100)
+            && view.contacts().filter(|e| e.kind.fights() && distance_sq(e.cell,cell)<=100).take(4).count()<4
+    }).min_by_key(|&(id,c)|(distance_sq(view.base_center,c),id)) else {return};
+    let mut escort=Vec::new();
+    for u in view.army() {
+        if !matches!(u.kind,Kind::Vehicle|Kind::Infantry) || busy.contains(&u.id)
+            || orders.held(u.id) || u.docked || u.deployed || u.deploy_transitioning || u.passengers>0
+            || !can_walk_to_site(sim,profiles,u,site) {continue;}
+        let Some(p)=profiles.get(u.type_id) else {continue};
+        if p.flies || p.naval || p.spy || p.c4 || p.parasite || p.passengers>0 || !p.hits_ground()
+            || p.speed<=0 || u.hp < p.hp/2 {continue;}
+        let eta=isqrt(distance_sq(u.cell,site))*256/p.speed.max(1);
+        if eta>1600 {continue;}
+        escort.push((eta,u));
+    }
+    escort.sort_by_key(|&(eta,u)|(eta,u.id));
+    for kind in [Kind::Vehicle,Kind::Infantry] {
+        for &(_,u) in escort.iter().filter(|(_,u)|u.kind==kind).take(2) {
+            let at=toward(site,view.base_center,if kind==Kind::Vehicle {3} else {5});
+            let Some(dest)=reach_of(sim,profiles,u).and_then(|r|reach_cell(sim,r,at,4)) else {continue};
+            if distance_sq(site,u.cell)>7*7 && !matches!(u.mission,Some(MissionType::Attack)) {
+                orders.attack_move(state,&[u],dest);
+            }
+            orders.hold(u.id);
+            busy.insert(u.id);
+        }
+    }
+}
