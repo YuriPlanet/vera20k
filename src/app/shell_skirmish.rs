@@ -715,6 +715,11 @@ fn open_skirmish_game_options(
         viewer_gifts: options_profile.viewer_gifts_option(),
         building_production_queue: options_profile.building_production_queue(),
         auto_repair: options_profile.auto_repair(),
+        crate_maximum: options_profile.crate_maximum(),
+        crate_minimum: options_profile.crate_minimum(),
+        crate_regen_minutes: options_profile.crate_regen_minutes(),
+        tiberium_value_percent: options_profile.tiberium_value_percent(),
+        tiberium_growth_percent: options_profile.tiberium_growth_percent(),
         session: *skirmish_shell.session(),
         short_game: skirmish_shell.short_game(),
     };
@@ -781,6 +786,18 @@ pub fn close_skirmish_game_options(
         rules.dropship_loadout,
         rules.retail_pathfinding,
         rules.building_production_queue,
+    ) || (
+        settings.crate_maximum(),
+        settings.crate_minimum(),
+        settings.crate_regen_minutes(),
+        settings.tiberium_value_percent(),
+        settings.tiberium_growth_percent(),
+    ) != (
+        rules.crate_maximum,
+        rules.crate_minimum,
+        rules.crate_regen_minutes,
+        rules.tiberium_value_percent,
+        rules.tiberium_growth_percent,
     );
     let mut changed = shared_rules_changed
         || settings.skirmish_cheats() != rules.skirmish_cheats
@@ -799,6 +816,13 @@ pub fn close_skirmish_game_options(
     settings.set_unit_rebalance(rules.unit_rebalance);
     settings.set_dropship_loadout(rules.dropship_loadout);
     settings.set_production_queue_limit(rules.production_queue_limit);
+    settings.set_crate_and_tiberium_settings(
+        rules.crate_maximum,
+        rules.crate_minimum,
+        rules.crate_regen_minutes,
+        rules.tiberium_value_percent,
+        rules.tiberium_growth_percent,
+    );
     settings.set_skirmish_rule_switches(rules.building_production_queue, rules.auto_repair);
     if shared_rules_changed {
         process_assets.set_superweapon_limit(i32::from(rules.superweapon_limit));
@@ -807,6 +831,13 @@ pub fn close_skirmish_game_options(
         process_assets.set_unit_rebalance(rules.unit_rebalance);
         process_assets.set_dropship_loadout(rules.dropship_loadout);
         process_assets.set_production_queue_limit(rules.production_queue_limit);
+        process_assets.set_crate_and_tiberium_settings(
+            rules.crate_maximum,
+            rules.crate_minimum,
+            rules.crate_regen_minutes,
+            rules.tiberium_value_percent,
+            rules.tiberium_growth_percent,
+        );
         process_assets.set_retail_pathfinding(rules.retail_pathfinding);
         process_assets.set_building_production_queue(rules.building_production_queue);
     }

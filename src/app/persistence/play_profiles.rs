@@ -33,10 +33,12 @@ use crate::ui::main_menu_dialogs::options::{
 use crate::ui::skirmish_shell::{SkirmishProfileChoice, SkirmishShellState};
 use crate::util::ini_writer::set_ini_values;
 use crate::util::play_profiles::{
-    ADVANCED_PROFILE_ID, ActiveModProfile, CLASSIC_YR_PROFILE_ID, DEFAULT_PROFILE_ID,
-    MOD_PROFILE_ID, MenuPlan, OptionsControlKey, PlayProfile, ProfileBaseline, SETTING_SPECS,
-    SKIRMISH_SANDBOX_PROFILE_ID, SettingSpec, SettingValue, SkirmishControlKey, UiElement,
+    ADVANCED_PROFILE_ID, ActiveModProfile, CLASSIC_YR_PROFILE_ID, CRATE_COUNT_STEPS,
+    CRATE_REGEN_STEPS, DEFAULT_PROFILE_ID, MOD_PROFILE_ID, MenuPlan, OptionsControlKey,
+    PlayProfile, ProfileBaseline, SETTING_SPECS, SKIRMISH_SANDBOX_PROFILE_ID,
+    TIBERIUM_PERCENT_STEPS, SettingSpec, SettingValue, SkirmishControlKey, UiElement,
     is_built_in_preset_id, is_modified_from_default, is_regular_baseline_file,
+    nearest_step,
     list_profiles_with_mod, load_exact_profile, load_exact_profile_with_mod, load_profile,
     load_profile_with_mod, profile_exists_on_disk, resolve_deletable_profile_path, save_baseline,
     save_profile, setting_spec, try_load_baseline, unique_copy_name, unique_custom_id,
@@ -439,6 +441,13 @@ pub fn sync_process_assets_from_options(
     process_assets.set_unit_rebalance(options.unit_rebalance());
     process_assets.set_dropship_loadout(options.dropship_loadout());
     process_assets.set_production_queue_limit(options.production_queue_limit());
+    process_assets.set_crate_and_tiberium_settings(
+        options.crate_maximum(),
+        options.crate_minimum(),
+        options.crate_regen_minutes(),
+        options.tiberium_value_percent(),
+        options.tiberium_growth_percent(),
+    );
     process_assets.set_retail_pathfinding(options.retail_pathfinding());
     process_assets.set_building_production_queue(options.building_production_queue());
     process_assets.set_per_factory_queues(options.effective_per_factory_queues());
@@ -2029,6 +2038,26 @@ pub fn read_live_setting(
         "SkirmishCheats" => SettingValue::Bool(options.box_ticked(C::AllowCheats)),
         "BuildingProductionQueue" => SettingValue::Bool(options.building_production_queue()),
         "AutoRepair" => SettingValue::Bool(options.auto_repair()),
+        "CrateMaximum" => SettingValue::Int(nearest_step(
+            &CRATE_COUNT_STEPS,
+            options.crate_maximum(),
+        )),
+        "CrateMinimum" => SettingValue::Int(nearest_step(
+            &CRATE_COUNT_STEPS,
+            options.crate_minimum(),
+        )),
+        "CrateRegen" => SettingValue::Int(nearest_step(
+            &CRATE_REGEN_STEPS,
+            options.crate_regen_minutes(),
+        )),
+        "TiberiumValuePercent" => SettingValue::Int(nearest_step(
+            &TIBERIUM_PERCENT_STEPS,
+            i32::from(options.tiberium_value_percent()),
+        )),
+        "TiberiumGrowthPercent" => SettingValue::Int(nearest_step(
+            &TIBERIUM_PERCENT_STEPS,
+            i32::from(options.tiberium_growth_percent()),
+        )),
         "Sidebar" => SettingValue::Choice(sidebar_to_choice(options.sidebar()).to_owned()),
         "SidebarColumns" => SettingValue::Int(options.sidebar_columns().ini_value()),
         "HealthBars" => {
@@ -2199,6 +2228,35 @@ pub fn write_live_setting(
         "AutoRepair" => {
             if let Some(on) = value.as_bool() {
                 options.tick_box(C::AutoRepair, on);
+            }
+        }
+        "CrateMaximum" => {
+            if let Some(value) = value.as_int() {
+                options.set_crate_maximum(nearest_step(&CRATE_COUNT_STEPS, value));
+            }
+        }
+        "CrateMinimum" => {
+            if let Some(value) = value.as_int() {
+                options.set_crate_minimum(nearest_step(&CRATE_COUNT_STEPS, value));
+            }
+        }
+        "CrateRegen" => {
+            if let Some(value) = value.as_int() {
+                options.set_crate_regen_minutes(nearest_step(&CRATE_REGEN_STEPS, value));
+            }
+        }
+        "TiberiumValuePercent" => {
+            if let Some(value) = value.as_int() {
+                options.set_tiberium_value_percent(
+                    nearest_step(&TIBERIUM_PERCENT_STEPS, value) as u16
+                );
+            }
+        }
+        "TiberiumGrowthPercent" => {
+            if let Some(value) = value.as_int() {
+                options.set_tiberium_growth_percent(
+                    nearest_step(&TIBERIUM_PERCENT_STEPS, value) as u16
+                );
             }
         }
         "Sidebar" => {
@@ -4871,5 +4929,53 @@ mod tests {
             &mut skirmish,
         );
         assert_eq!(options.eva_notification_compensation(), 3);
+    }
+
+    #[test]
+    fn crate_and_tiberium_settings_are_portable_play_profile_steps() {
+        let mut options = RetailOptionsProfile::default();
+        let mut skirmish = SessionOptions::default();
+
+        for (key, default) in [
+            ("CrateMaximum", 0),
+            ("CrateMinimum", 0),
+            ("CrateRegen", 0),
+            ("TiberiumValuePercent", 100),
+            ("TiberiumGrowthPercent", 100),
+        ] {
+            assert_eq!(
+                read_live_setting(key, &options, &skirmish),
+                Some(SettingValue::Int(default)),
+                "{key}"
+            );
+        }
+
+        for (key, value, expected) in [
+            ("CrateMaximum", 40, 32),
+            ("CrateMinimum", 5, 4),
+            ("CrateRegen", 7, 5),
+            ("TiberiumValuePercent", 180, 200),
+            ("TiberiumGrowthPercent", 0, 0),
+        ] {
+            write_live_setting(key, &SettingValue::Int(value), &mut options, &mut skirmish);
+            assert_eq!(
+                read_live_setting(key, &options, &skirmish),
+                Some(SettingValue::Int(expected)),
+                "{key}"
+            );
+        }
+        assert_eq!(options.crate_maximum(), 32);
+        assert_eq!(options.crate_minimum(), 4);
+        assert_eq!(options.crate_regen_minutes(), 5);
+        assert_eq!(options.tiberium_value_percent(), 200);
+        assert_eq!(options.tiberium_growth_percent(), 0);
+
+        write_live_setting(
+            "CrateMaximum",
+            &SettingValue::Int(999),
+            &mut options,
+            &mut skirmish,
+        );
+        assert_eq!(options.crate_maximum(), 255);
     }
 }
