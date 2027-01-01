@@ -9,17 +9,18 @@ use super::*;
 use crate::sim::world::damage_consequences::DamageConsequences;
 
 /// How an impact reaches the area receivers. A missing attacker alone
-/// cannot distinguish a trigger explosion from an explicit detonation.
+/// cannot distinguish a direct area-damage call from an explicit detonation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AreaDamageKind {
-    /// DoExplosionAt (0x006E250B) calls DamageArea directly with
-    /// affectsTiberium=true. DamageArea_NullDamage (0x004892BE) gates
-    /// entry but does not run BulletClass_Detonate (0x0046920B).
-    TriggerExplosion,
-    /// Preserve VERA's existing effects outside action 42. C4 cell blasts
-    /// (0x0051A6C1/79E/7D3), gas (0x00481E33/89), napalm (0x00482836)
-    /// and HunterSeeker (0x1004DDBD via 0x1000ABF0) also call DamageArea
-    /// directly. Their effect parity is outside the action 42 fix.
+    /// A direct `MapClass::DamageArea` (`0x00489280`) caller that never enters
+    /// Ares' `BulletClass_Detonate` (`0x0046920B`) hook: TAction 42's
+    /// `DoExplosionAt` (0x006E250B), C4 cell blasts (0x0051A6C1/79E/7D3), gas
+    /// crates (0x00481E33/89), napalm crates (0x00482836) and HunterSeeker
+    /// (0x1004DDBD via 0x1000ABF0). `DamageArea_NullDamage` (0x004892BE)
+    /// only gates entry; it does not run the detonation effects.
+    Direct { affects_tiberium: bool },
+    /// An explicit detonation or superweapon payload that runs Ares'
+    /// `WarheadTypeExt::Detonate` boundary around the area damage.
     WithAresEffects { affects_tiberium: bool },
 }
 
@@ -50,7 +51,7 @@ pub fn apply_area_damage(
     effects: &mut FrameEffects<'_>,
 ) -> AreaDamageApply {
     let (affects_tiberium, apply_ares_effects) = match kind.into() {
-        AreaDamageKind::TriggerExplosion => (true, false),
+        AreaDamageKind::Direct { affects_tiberium } => (affects_tiberium, false),
         AreaDamageKind::WithAresEffects { affects_tiberium } => (affects_tiberium, true),
     };
     if apply_ares_effects {
