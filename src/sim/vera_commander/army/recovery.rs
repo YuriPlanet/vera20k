@@ -90,9 +90,15 @@ fn lethal_focus(sim: &Simulation, rules: &RuleSet, view: &View, u: &Own, p: &Pro
         if !under_fire(sim, rules, e, u) { continue; }
         let Some(w) = weapon_between(sim, rules, e.id, u.id) else { continue };
         let Some(last) = sim.entities().last_fire_frame(e.id) else { continue };
-        let age = i64::from(view.frame).saturating_sub(last.frame());
+        let now = sim.session().binary_frame();
+        let age = i64::from(now).saturating_sub(last.frame());
+        if last.frame() < 0 || sim.entities().rearm_timer(e.id)
+            .is_none_or(|r| r.remaining(now as i32) > 45)
+            || sim.entities().get(e.id).is_none_or(|unit| unit.ammo().is_some_and(|a| a.current()==0))
+            || i64::from(distance_sq(e.cell,u.cell))*256*256 < i64::from(w.minimum_range_leptons.max(0)).pow(2)
+        { continue; }
         let cycle = i64::from(w.rof.max(1));
-        if age < 0 || age > cycle + 15 || cycle - age > 45 || w.damage <= 0
+        if age < 0 || age > cycle + 15 || w.damage <= 0
             || w.suicide || w.is_mag_beam { continue; }
         let Some(wh) = rules.weapon_warhead(w) else { continue };
         if wh.parasite || wh.psychedelic { continue; }
@@ -100,7 +106,7 @@ fn lethal_focus(sim: &Simulation, rules: &RuleSet, view: &View, u: &Own, p: &Pro
         let hit = (v.clamp(0., 10.) * f64::from(w.damage)) as i64;
         if hit <= 0 { continue; }
         shooters += 1;
-        damage = damage.saturating_add(hit * i64::from(w.burst.clamp(1, 8)));
+        damage = damage.saturating_add(hit);
         if imminent_loss(u.hp,p.hp,shooters,damage) { return true; }
     }
     false
@@ -2164,4 +2170,39 @@ fn a_stalled_paid_patient_needs_an_actual_free_handoff_before_leaving() {
             }
         }
     }
+}
+
+#[test]
+fn crossfire_checks_real_locks_and_cooldowns() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::combat::TargetKind;
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[VehicleTypes]\n0=HULL\n[HULL]\nStrength=400\nSpeed=5\nArmor=heavy\nPrimary=Cannon\n[Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n[Cannon]\nDamage=140\nRange=7\nMinimumRange=2\nROF=55\nProjectile=Shell\nWarhead=AP\n[Shell]\nAG=yes\n",
+    )).unwrap();
+    let mut sim = rival_arena_with_size(&rules,7,64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner=sim.interner().get("Russians").unwrap();
+    let tank=sim.spawn_object("HULL","Russians",25,22,0,&rules).unwrap();
+    let a=sim.spawn_object("HULL","Americans",20,22,0,&rules).unwrap();
+    let b=sim.spawn_object("HULL","Americans",21,24,0,&rules).unwrap();
+    let close=sim.spawn_object("HULL","Americans",24,22,0,&rules).unwrap();
+    let profiles=Profiles::new(sim.interner(),&rules);
+    let danger=|sim:&Simulation| {
+        let view=View::read(sim,&rules,&profiles,owner,false,false).unwrap();
+        let u=view.unit(tank).unwrap();
+        lethal_focus(sim,&rules,&view,u,profiles.get(u.type_id).unwrap())
+    };
+    sim.entities_mut_for_test().health_mut_for_test(tank).unwrap().set_for_test(265);
+    let now=sim.session().binary_frame();
+    for foe in [a,close,b] {
+        assert!(!danger(&sim));
+        sim.entities_mut_for_test().attack_target_mut_for_test(foe).unwrap()
+            .set_for_test(Some(TargetKind::Entity(tank)));
+        assert!(!danger(&sim));
+        sim.entities_mut_for_test().last_fire_frame_mut(foe).unwrap().set_for_test(i64::from(now));
+    }
+    assert!(danger(&sim));
+    sim.entities_mut_for_test().rearm_timer_mut_for_test(b).unwrap().start(now as i32,50);
+    assert!(!danger(&sim));
 }
