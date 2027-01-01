@@ -147,6 +147,12 @@ impl<'a> LiveSlot<'a> {
     pub fn parasite(&self) -> &crate::sim::combat::parasite_state::FootParasite {
         self.store.parasite_at(self.slot)
     }
+
+    /// The object's production start price (Techno+300).
+    #[inline]
+    pub fn production_start_price(&self) -> i32 {
+        self.store.production_start_price_at(self.slot)
+    }
 }
 
 impl EntityStore {
