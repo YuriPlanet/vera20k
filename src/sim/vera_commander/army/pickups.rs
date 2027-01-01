@@ -6,11 +6,6 @@ type Cell = (u16, u16);
 const MOST_REFUSED: u8 = 8;
 
 pub(super) fn live(sim: &Simulation, rules: &RuleSet) -> Vec<Cell> {
-    // Production and dispatch share this list. A map or trigger can leave
-    // a crate overlay even when random crates are switched off.
-    if !sim.session().game_options().crates {
-        return Vec::new();
-    }
     let Some(grid) = sim.overlay_grid() else {
         return vec![];
     };
@@ -90,11 +85,22 @@ fn amphibious_runner(p: &Profile) -> bool {
 
 /// A remote pickup is a reason to unlock a collector independently
 /// of the fleet's target. Check the real vehicle and factory coastline.
+// A map can place or spawn crates even when random crates are disabled.
+// Existing units can collect them. Only budget special recruits for a
+// game that replenishes crates.
+fn recruitment_targets(sim: &Simulation, rules: &RuleSet) -> Vec<Cell> {
+    if sim.session().game_options().crates {
+        live(sim, rules)
+    } else {
+        Vec::new()
+    }
+}
+
 pub(crate) fn remote_pickups(
     sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles, ty: InternedId,
 ) -> usize {
     let Some(runner) = profiles.get(ty).filter(|p| amphibious_runner(p)) else { return 0 };
-    live(sim, rules).into_iter().filter(|&cell| {
+    recruitment_targets(sim, rules).into_iter().filter(|&cell| {
         can_step(sim, profiles, ty, cell)
             && (needs_water_access(sim, cell) || !on_home_land(sim, view.base_center, cell))
             && reach_at(sim, runner.zone, cell).is_some_and(|r| view.own.iter().any(|u|
@@ -114,7 +120,7 @@ pub(crate) fn wants_boat(
     profiles: &Profiles,
     state: &ArmyState,
 ) -> bool {
-    let cells = live(sim, rules);
+    let cells = recruitment_targets(sim, rules);
     if cells.is_empty() {
         return false;
     }
@@ -607,7 +613,7 @@ fn teleport_exposure_includes_the_exit_order() {
 // Only remote land pickups justify training specialists. Keep at most
 // two on the roster and count pending production before requesting more.
 pub(crate) fn remote_land(sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles, blink: bool) -> usize {
-    live(sim, rules).into_iter().filter(|&cell| {
+    recruitment_targets(sim, rules).into_iter().filter(|&cell| {
         distance_sq(cell, view.base_center) > 16 * 16
             && admits_collector(sim, cell) && !needs_water_access(sim, cell)
             && (blink || on_home_land(sim, view.base_center, cell))

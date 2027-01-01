@@ -734,9 +734,9 @@ fn crate_runs_respect_water_islands_and_passengers() {
 }
 
 #[test]
-fn crate_runs_use_live_overlay_flags_and_take_the_nearest_free_unit() {
+fn existing_units_collect_map_crates_even_with_random_crates_disabled() {
     let mut a = arena();
-    a.sim.session_mut_for_test().game_options_mut_for_test().crates = true;
+    a.sim.session_mut_for_test().game_options_mut_for_test().crates = false;
     let slot = a.sim.crate_authority_mut_for_test().slot_mut_for_test(0);
     slot.cell_x = 20;
     slot.cell_y = 30;
@@ -804,7 +804,7 @@ fn crate_runs_request_an_extra_empty_craft_even_just_offshore() {
     assert!(!super::super::pickups::wants_boat(
         &a.sim, &a.rules, &view, &a.profiles, &ArmyState::default(),
     ));
-    assert!(super::super::pickups::live(&a.sim, &a.rules).is_empty());
+    assert_eq!(super::super::pickups::live(&a.sim, &a.rules), [(31, 30)]);
 }
 
 #[test]
