@@ -84,6 +84,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Firing animation updates](phobos-firing-anim-update.md) (`[AudioVisual] FiringAnim.Update`, `[WeaponType] Anim.Update`)
 - [Laser Z adjust](phobos-laser-z-adjust.md) (`[AudioVisual] LaserZAdjust`, `[WeaponType] LaserZAdjust`)
 - Shipyard aim: shots and attack lines at a building go to the point its `TargetCoordOffset=` names (the three Shipyards in the retail rules) instead of its centre
+- [Laser trails](phobos-laser-trail.md) (`[LaserTrailTypes]`, `LaserTrailN.*`, `LaserTrail.Types`)
 - [Landing animations and crash spin](phobos-fly-landing-and-crash-spin.md)
 - [Jumpjet climb and turning](phobos-jumpjet-climb.md)
 - Jumpjet tilt: a landed Jumpjet vehicle leans with the slope it stands on and rocks when a blast shakes it. The points its shots start from follow. A shot-down one still rolls and pitches only with `TiltCrashJumpjet=yes`

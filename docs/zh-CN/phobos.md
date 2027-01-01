@@ -78,6 +78,7 @@ lang: zh-CN
 - [开火动画更新](phobos-firing-anim-update.md)（`[AudioVisual] FiringAnim.Update`、`[WeaponType] Anim.Update`）
 - [激光 Z 深调整](phobos-laser-z-adjust.md)（`[AudioVisual] LaserZAdjust`、`[WeaponType] LaserZAdjust`）
 - 船厂瞄准点：射向建筑的炮弹和攻击指示线瞄准其 `TargetCoordOffset=` 指定的点（原版规则中为三座船厂），而不是建筑中心
+- [激光尾迹（LaserTrail）](phobos-laser-trail.md)（`[LaserTrailTypes]`、`LaserTrailN.*`、`LaserTrail.Types`）
 - [降落动画和坠毁时的旋转](phobos-fly-landing-and-crash-spin.md)
 - [跳跃喷气单位的爬升和转向](phobos-jumpjet-climb.md)
 - Jumpjet 倾斜：降落后的 Jumpjet 车辆随所在坡面倾斜，受爆炸震动时会摇晃，射击的发出点也随之变化。被击落时仍只有设置了 `TiltCrashJumpjet=yes` 的单位会翻滚

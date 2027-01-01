@@ -157,6 +157,9 @@ const KEYS_OUTSIDE_THE_DIGEST: &[&str] = &[
     "NoCursor.HotSpot",
     // Phobos's unit description, which only a tooltip shows.
     "UIDescription",
+    // Phobos LaserTrail ART attachments and VoxelAnim trails: visual effects only.
+    "LaserTrail.Types",
+    "LaserTrail0.Type",
 ];
 
 #[test]

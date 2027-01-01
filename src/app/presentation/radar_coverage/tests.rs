@@ -1665,6 +1665,7 @@ fn saved_world_reset_drops_previous_contacts_identity_and_orders_even_at_a_later
         superweapon_sidebar_required_significance: 0,
         software_cursor: None,
         ra2_shell_cursor: None,
+        hide_laser_trail_effects: false,
     });
     let (mut old, _) = Match::with_radar();
     let id = old.spawn("ARRAY", "Americans", [32, 32]);
