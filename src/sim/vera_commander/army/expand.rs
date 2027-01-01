@@ -373,7 +373,7 @@ pub(crate) fn deployable_mcv_cell(
     min_radius: i32,
     max_radius: i32,
 ) -> Option<(u16, u16)> {
-    yard_site(sim, rules, reach, mcv_id, building_ty, target, min_radius..=max_radius, None)
+    yard_site(sim, rules, reach, mcv_id, building_ty, target, min_radius..=max_radius, None, |_|true)
 }
 
 // Leave the one-cell clearance OpenSiteTest requires around the future
@@ -409,6 +409,7 @@ fn yard_site(
     sim: &Simulation, rules: &RuleSet, reach: Option<Reach>, mcv_id: Option<u64>,
     building_ty: &ObjectType, target: (u16,u16), radius: std::ops::RangeInclusive<i32>,
     refinery: Option<&ObjectType>,
+    usable: impl Fn((u16,u16))->bool,
 ) -> Option<(u16,u16)> {
     let (min_radius, max_radius) = (*radius.start(), *radius.end());
     let terrain = sim.resolved_terrain()?;
@@ -426,7 +427,7 @@ fn yard_site(
         for x in x0..=x1 {
             let cell = (x, y);
             let d_sq = distance_sq(cell, target);
-            if d_sq < min_sq || d_sq > max_sq {
+            if d_sq < min_sq || d_sq > max_sq || !usable(cell) {
                 continue;
             }
             if best.is_some_and(|(best_d, _, _)| d_sq >= best_d) {
@@ -832,7 +833,9 @@ pub(super) fn expansion_ore_site(
             continue;
         }
         if let Some(site) =
-            yard_site(sim, rules, reach, mcv_id, building_ty, ore_cell, 4..=10, refinery)
+            yard_site(sim, rules, reach, mcv_id, building_ty, ore_cell, 4..=10, refinery, |at| {
+                !exploring || own_anchors.iter().all(|&c| distance_sq(at,c)>=12*12)
+            })
         {
             if !matches!(route, OreRoute::Land(_))
                 && (matches!(route, OreRoute::Ferry { hover, .. } if !reaches(sim, hover, site, 0))
@@ -1363,6 +1366,7 @@ pub(super) fn manage_mcv(
                 ore_trip = true;
                 (Some(site), "remote ore expansion")
             } else {
+                ore_trip = tuning.next_gen && yards.len()>=2;
                 (
                     deployable_mcv_cell(
                         sim,
@@ -1379,10 +1383,9 @@ pub(super) fn manage_mcv(
                             // A redundant yard should extend usable territory.
                             // Stay mobile if every direction is already covered.
                             let anchor = yards.iter().min_by_key(|y|distance_sq(mcv.cell,y.cell))?;
-                            let site = deployable_mcv_cell(sim,rules,reach,Some(mcv.id),
-                                building_ty,anchor.cell,14,22)?;
-                            (yards.iter().all(|y|distance_sq(site,y.cell)>=12*12)
-                                && !view.contacts().any(|e|distance_sq(e.cell,site)<14*14)).then_some(site)
+                            yard_site(sim,rules,reach,Some(mcv.id),building_ty,anchor.cell,14..=22,None,|at|
+                                yards.iter().all(|y|distance_sq(at,y.cell)>=12*12)
+                                && !view.contacts().any(|e|distance_sq(e.cell,at)<14*14))
                         }),
                     "backup construction yard",
                 )

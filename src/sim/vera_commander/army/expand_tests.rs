@@ -548,9 +548,11 @@ fn ore_yard_needs_room_for_a_second_foundation() {
         house.play_ai_profile(AiProfile::Adaptive, &rules, 0, 0);
         flood(&mut sim, &rules, SIZE, (20..40).flat_map(|x| (20..40).map(move |y| (x,y)))
             .filter(|&(x,y)| x < 29 || y < 29 || x >= 29+w as u16+rw as u16+gap || y >= 29+h.max(rh) as u16));
-        let site = |other| super::yard_site(&sim, &rules, None, None, yard, (30,30), 0..=0, other);
+        let site = |other| super::yard_site(&sim, &rules, None, None, yard, (30,30), 0..=0, other, |_|true);
         assert!(site(None).is_some());
         assert_eq!(site(Some(refinery)).is_some(), gap == 1);
+        assert_eq!(super::yard_site(&sim,&rules,None,None,yard,(30,29),1..=1,None,
+            |at| at==(30,30)),Some((30,30)));
         if gap == 1 {
             sim.spawn_object("NACNST","Russians",29,29,0,&rules).unwrap();
             crate::sim::commander_bridge::fixtures::place_ore(&mut sim, [(29+w as u16,29)]);

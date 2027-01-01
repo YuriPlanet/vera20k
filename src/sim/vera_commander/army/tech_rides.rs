@@ -1040,23 +1040,25 @@ pub(super) fn secure_power(
         priority(sim,rules,view.owner,id)==Some(0) && !hut_given_up(state,id,view.frame)
             && view.contact(id).is_none()
             && !view.contacts().any(|e| e.kind==Kind::Defense && distance_sq(e.cell,cell)<=100)
-            && view.contacts().filter(|e| e.kind.fights() && distance_sq(e.cell,cell)<=100).take(4).count()<4
+            && view.contacts().filter(|e| e.kind.fights() && distance_sq(e.cell,cell)<=100).take(7).count()<7
     }).min_by_key(|&(id,c)|(distance_sq(view.base_center,c),id)) else {return};
     let mut escort=Vec::new();
     for u in view.army() {
         if !matches!(u.kind,Kind::Vehicle|Kind::Infantry) || busy.contains(&u.id)
-            || orders.held(u.id) || u.docked || u.deployed || u.deploy_transitioning || u.passengers>0
+            || orders.held(u.id) || !oil_post::available(view,state,u) || u.deployed || u.passengers>0
             || !can_walk_to_site(sim,profiles,u,site) {continue;}
         let Some(p)=profiles.get(u.type_id) else {continue};
         if p.flies || p.naval || p.spy || p.c4 || p.parasite || p.passengers>0 || !p.hits_ground()
+            || !p.hits_land || p.only_submerged
+            || (p.deploys || p.simple_deployer) && p.walking_vs.iter().all(|&v| v<=0)
             || p.speed<=0 || u.hp < p.hp/2 {continue;}
-        let eta=isqrt(distance_sq(u.cell,site))*256/p.speed.max(1);
-        if eta>1600 {continue;}
+        let eta=isqrt(distance_sq(u.cell,site))*256/vera20k_util::util::fixed_math::ra2_speed_to_leptons_per_frame(p.speed).max(1);
+        if eta>1750 {continue;}
         escort.push((eta,u));
     }
     escort.sort_by_key(|&(eta,u)|(eta,u.id));
     for kind in [Kind::Vehicle,Kind::Infantry] {
-        for &(_,u) in escort.iter().filter(|(_,u)|u.kind==kind).take(2) {
+        for &(_,u) in escort.iter().filter(|(_,u)|u.kind==kind).take(if kind==Kind::Vehicle {5} else {2}) {
             let at=toward(site,view.base_center,if kind==Kind::Vehicle {3} else {5});
             let Some(dest)=reach_of(sim,profiles,u).and_then(|r|reach_cell(sim,r,at,4)) else {continue};
             if distance_sq(site,u.cell)>7*7 && !matches!(u.mission,Some(MissionType::Attack)) {
