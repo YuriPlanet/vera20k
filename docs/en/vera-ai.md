@@ -369,8 +369,10 @@ In a LAN game, turns between command frames run at the next one.
   Before buying a ferry, the adaptive commander checks for walls around
   land objectives. An available vehicle can drive through a crushable
   fence between open cells or fire a wall-breaking weapon. A suitable
-  carrier can take an engineer, unload outside the blast area, then fire
-  its own weapon. The engineer waits for a walkable entrance.
+  carrier can take an engineer and unload at a safe distance. The empty
+  vehicle tries to drive through first, even if it has no weapon. If it
+  cannot, it can use a wall-breaking weapon instead. The engineer waits
+  for a walkable entrance.
   Its factories weigh the
   enemy's fliers as a front of their own, by their share of the enemy units
   it knows, so a fleet of Kirovs draws anti-aircraft by its size

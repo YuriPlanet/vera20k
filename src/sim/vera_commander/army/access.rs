@@ -10,7 +10,7 @@ pub(super) fn neighbours((x, y): Cell) -> impl Iterator<Item = Cell> {
         .filter_map(move |(a, b)| Some((x.checked_add_signed(a)?, y.checked_add_signed(b)?)))
 }
 
-fn barrier<'r>(
+pub(super) fn barrier<'r>(
     sim: &Simulation,
     rules: &'r RuleSet,
     owner: InternedId,
@@ -200,9 +200,6 @@ pub(super) fn clear(
     else {
         return;
     };
-    let Some(flags) = barrier(sim, rules, view.owner, at) else {
-        return;
-    };
     let Some((_, _, _, id, run)) = view
         .army()
         .filter_map(|unit| {
@@ -224,23 +221,8 @@ pub(super) fn clear(
             {
                 return None;
             }
-            let mut run = can_crush(sim, rules, unit, flags)
-                .then(|| run_up(sim, rules, ps, unit, at))
-                .flatten();
+            let run = planned_drive(sim, rules, ps, state, unit, at);
             let last = state.orders.get(&unit.id);
-            if let Some((a, b)) = run
-                && let Some(order) = last
-                && order.kind == DRIVE_THROUGH
-                && [cell_key(a), cell_key(b)].contains(&order.target)
-            {
-                if unit.mission == Some(MissionType::Move)
-                    && unit.cell != decode_cell_key(order.target)
-                {
-                    run = Some((unit.cell, decode_cell_key(order.target)));
-                } else {
-                    run = None;
-                }
-            }
             if run.is_none() && (p.bridge_blow <= 0 || !p.hits_land || p.only_submerged) {
                 return None;
             }
@@ -267,6 +249,56 @@ pub(super) fn clear(
     let Some(unit) = view.unit(id) else {
         return;
     };
+    issue(state, orders, unit, at, run);
+    orders.hold(id);
+    busy.insert(id);
+}
+
+pub(super) fn drive(
+    sim: &Simulation,
+    rules: &RuleSet,
+    ps: &Profiles,
+    unit: &Own,
+    at: Cell,
+) -> Option<(Cell, Cell)> {
+    let flags = barrier(sim, rules, sim.entities().get(unit.id)?.owner(), at)?;
+    can_crush(sim, rules, unit, flags)
+        .then(|| run_up(sim, rules, ps, unit, at))
+        .flatten()
+}
+
+pub(super) fn planned_drive(
+    sim: &Simulation,
+    rules: &RuleSet,
+    ps: &Profiles,
+    state: &ArmyState,
+    unit: &Own,
+    at: Cell,
+) -> Option<(Cell, Cell)> {
+    let mut run = drive(sim, rules, ps, unit, at);
+    let last = state.orders.get(&unit.id);
+    if let Some((a, b)) = run
+        && let Some(order) = last
+        && order.kind == DRIVE_THROUGH
+        && [cell_key(a), cell_key(b)].contains(&order.target)
+    {
+        if unit.mission == Some(MissionType::Move) && unit.cell != decode_cell_key(order.target) {
+            run = Some((unit.cell, decode_cell_key(order.target)));
+        } else {
+            run = None;
+        }
+    }
+
+    run
+}
+
+pub(super) fn issue(
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    unit: &Own,
+    at: Cell,
+    run: Option<(Cell, Cell)>,
+) {
     match run {
         Some((from, _)) if unit.cell != from => orders.move_to_exact(state, unit, from),
         Some((_, to)) => {
@@ -285,6 +317,4 @@ pub(super) fn clear(
         }
         None => orders.fire_at_cell(state, &[unit], at),
     }
-    orders.hold(id);
-    busy.insert(id);
 }

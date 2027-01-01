@@ -1131,7 +1131,33 @@ fn one_carrier_can_unload_open_the_wall_and_complete_the_capture() {
     else {
         return;
     };
-    let rules = &retail.rules;
+    deliver_engineer(&retail.rules, true, true);
+}
+
+#[test]
+fn a_crushing_transport_drives_through_with_or_without_a_gun() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+    let Some((root, art)) = crate::rules::retail_ini_fixture::retail_rules_and_art() else {
+        return;
+    };
+    for (armed, change) in [
+        (
+            false,
+            "[FV]\nCrusher=yes\nPrimary=none\nSecondary=none\nWeapon1=none\nEliteWeapon1=none\nGunner=no\n",
+        ),
+        (true, "[FV]\nCrusher=yes\n"),
+    ] {
+        let mut layers = RulesLayerStack::new(root.clone());
+        layers.push(RulesLayerKind::Scenario, IniFile::from_str(change));
+        let mut rules =
+            RuleSet::from_processed_rules(&layers.process_with_fixed_art(&art).unwrap()).unwrap();
+        rules.install_art_data(crate::rules::retail_ini_fixture::art_registry(&art));
+        deliver_engineer(&rules, armed, false);
+    }
+}
+
+fn deliver_engineer(rules: &RuleSet, armed: bool, shoot: bool) {
     let (mut sim, site) = enclosed_site(rules);
     let unit = sim
         .spawn_object("FV", "Americans", 15, 29, 0, rules)
@@ -1142,6 +1168,13 @@ fn one_carrier_can_unload_open_the_wall_and_complete_the_capture() {
     let ps = Profiles::new(sim.interner(), rules);
     let owner = sim.interner().get("Americans").unwrap();
     let mut state = ArmyState::default();
+    assert_eq!(
+        ps.get(sim.interner().get("FV").unwrap())
+            .unwrap()
+            .bridge_blow
+            > 0,
+        armed
+    );
     let mut boarded = false;
     let mut fired = false;
     let mut capture = false;
@@ -1183,7 +1216,7 @@ fn one_carrier_can_unload_open_the_wall_and_complete_the_capture() {
                     Command::CaptureBuilding {
                         target_building_id, ..
                     } => {
-                        assert!(fired);
+                        assert_eq!(fired, shoot);
                         assert_eq!(site, target_building_id);
                         capture = true;
                     }
@@ -1194,6 +1227,6 @@ fn one_carrier_can_unload_open_the_wall_and_complete_the_capture() {
         }
         sim.advance_tick(&[], Some(rules), None, Some(rules.overlay_registry()), 67);
     }
-    assert!(boarded && fired && capture);
+    assert!(boarded && capture);
     assert_eq!(sim.entities().get(site).unwrap().owner(), owner);
 }
