@@ -82,16 +82,18 @@ fn saved_rules_restore_only_into_a_game_read_the_same_way() {
         owner
     };
     let (stock, ares) = (owner(false), owner(true));
-    for (from, into, restores) in [
-        (&stock, &stock, true),
-        (&ares, &ares, true),
-        (&ares, &stock, false),
-        (&stock, &ares, false),
-    ] {
-        assert_eq!(
-            into.project_saved_scenario_rules(from.saved_scenario_rules().unwrap())
-                .is_ok(),
-            restores
-        );
+    let restore = |from: &NativeRulesProcessOwner, into: &NativeRulesProcessOwner| {
+        into.project_saved_scenario_rules(from.saved_scenario_rules().unwrap())
+    };
+    assert!(restore(&stock, &stock).is_ok());
+    assert!(restore(&ares, &ares).is_ok());
+    // The error says which way the save was made; the load box tells the
+    // player which setting to go back to.
+    for (from, into, saved_with_ares) in [(&ares, &stock, true), (&stock, &ares, false)] {
+        assert!(matches!(
+            restore(from, into),
+            Err(crate::rules::error::RulesError::SavedAresMismatch { saved_with_ares: saved })
+                if saved == saved_with_ares
+        ));
     }
 }
