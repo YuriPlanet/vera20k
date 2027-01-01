@@ -449,6 +449,10 @@ the debug information separately and strip it from the shipped program:
 | macOS | `vera20k.dSYM` | `atos -o vera20k.dSYM/Contents/Resources/DWARF/vera20k -arch arm64 -l LOAD_ADDRESS 0xADDRESS` |
 | Linux | `vera20k.debug` (from `objcopy --only-keep-debug`) | `addr2line -e vera20k.debug -f -C 0xADDRESS` |
 
+Linux archives currently give function names without line numbers. Cargo strips
+the line tables while it links the x64 game, and the ARM64 game is built without
+them because its runner most likely runs out of memory with them.
+
 The archive is uploaded as the workflow artifact
 `symbols-vera20k-<version>-<platform>-<stamp>-<sha>` and kept for 90 days.
 Workflow artifacts follow the repository's access; in this public repository

@@ -2,9 +2,11 @@
 
 Called at the end of `.github/release/pgo.py`: the shipping build carries line
 tables (`-Cdebuginfo=1`), so Windows leaves a PDB beside the executable, macOS
-leaves a dSYM bundle, and Linux embeds DWARF that `objcopy` moves into a
-separate `.debug` file before the shipped executable is stripped. The symbol
-files are uploaded as separate workflow artifacts and never enter an installer.
+leaves a dSYM bundle, and Linux embeds debug data that `objcopy` copies into a
+separate `.debug` file before the shipped executable is stripped. Linux files
+hold function names only: Cargo strips the x64 game's line tables at the link,
+and the ARM64 game is built without them. The symbol files are uploaded as
+separate workflow artifacts and never enter an installer.
 """
 
 import argparse
