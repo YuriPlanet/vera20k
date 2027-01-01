@@ -16,10 +16,10 @@
 //!   search), `Taunt`, `ReverseEngineer`, `ReturnWarhead`,
 //!   `PenetratesTransport` and `ConvertN`.
 //! - `DetonateOnAllMapObjects` is implemented in
-//!   `world_receiver::apply_detonate_on_all_map_objects`; `UnlimboDetonate`
-//!   is implemented in `world_receiver::apply_unlimbo_detonate` with the
+//!   `world_receiver::plan_detonate_on_all_map_objects`; `UnlimboDetonate`
+//!   is planned by `world_receiver::plan_unlimbo_detonate` with the
 //!   limbo-launch owner attach in `world_fire`. `Detonate`'s earlier
-//!   `CreateGap` arm is implemented in `shroud_refresh`; `InterceptBullets`
+//!   `CreateGap` arm is planned in `shroud_refresh`; `InterceptBullets`
 //!   is still not ported. `Reveal`, `TransactMoney`, `SpawnsCrate`, `LaunchSW`
 //!   and their display keys are.
 //! - `UnlimboDetonate.KeepSelected` keeps its hidden limbo-launcher selection
@@ -138,23 +138,47 @@ pub(super) fn at_impact(rules: &RuleSet, warhead: &WarheadType) -> bool {
 /// threat-weighted retreat search ([`building_undeploy_leave_cell`]); otherwise
 /// it stays on the building cell (offset by one cell for wide/tall
 /// foundations).
-fn apply_building_sell_or_undeploy(
-    world: &mut Simulation,
-    run: &mut ReceiverRun<'_>,
-    rules: &RuleSet,
-    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    warhead: &WarheadType,
-    target_id: u64,
-) {
-    let Some(entity) = world.substrate.entities.get(target_id) else {
-        return;
+enum BuildingAction {
+    None,
+    Sell,
+    Undeploy { archive_target: Option<(u16, u16)> },
+}
+
+struct BuildingActionCtx<'a> {
+    entities: &'a EntityStore,
+    interner: &'a StringInterner,
+    houses: &'a Houses,
+    house_alliances: &'a HouseAlliances,
+    ares_firestorm: &'a crate::sim::ares_firestorm::FirestormHouses,
+    rules: &'a RuleSet,
+    session: &'a crate::sim::scenario_session::ScenarioSession,
+    map: &'a crate::sim::world::WorldMap,
+    terrain_objects: &'a crate::sim::terrain_object::TerrainObjectStore,
+    occupancy: &'a crate::sim::occupancy::OccupancyGrid,
+    raw_cell_occupation: &'a crate::sim::occupancy::RawCellOccupationGrid,
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    rng: &'a mut SimRng,
+    warhead: &'a WarheadType,
+}
+
+/// Phobos `WarheadTypeExt::ApplyBuildingUndeploy` (`Detonate.cpp:287..377`):
+/// `BuildingSell` has priority; otherwise `BuildingUndeploy` starts the same
+/// `Sell(1)` (`SellOrder::Computer`) path after setting the building's archive
+/// target. With `BuildingUndeploy.Leave=yes`, the target is chosen by the
+/// threat-weighted retreat search ([`building_undeploy_leave_cell`]); otherwise
+/// it stays on the building cell (offset by one cell for wide/tall
+/// foundations).
+fn plan_building_action(ctx: &mut BuildingActionCtx<'_>, target_id: u64) -> BuildingAction {
+    let Some(entity) = ctx.entities.get(target_id) else {
+        return BuildingAction::None;
     };
     if !entity.category().is_structure() {
-        return;
+        return BuildingAction::None;
     }
     let type_ref = entity.type_ref();
-    let Some(object) = world.object_type(type_ref, rules) else {
-        return;
+    let Some(object) = ctx.interner.object_type(type_ref, ctx.rules) else {
+        return BuildingAction::None;
     };
     let is_strange = object.is_1x1_with_undeploy();
     let undeploys = object.undeploys_into.is_some();
@@ -162,49 +186,43 @@ fn apply_building_sell_or_undeploy(
     let (width, height) = object.foundation.dimensions();
     let width = i32::from(width);
     let height = i32::from(height);
-    let mission = world
-        .substrate
+    let mission = ctx
         .entities
         .get_with_hot(target_id)
         .and_then(|(_, hot)| hot.mission().effective().known());
 
-    if warhead.building_sell {
-        if (production::can_sell_building(world, rules, target_id) && !is_strange)
-            || warhead.building_sell_ignore_unsellable
+    if ctx.warhead.building_sell {
+        if (production::can_sell_building(
+            ctx.entities,
+            ctx.interner,
+            ctx.ares_firestorm,
+            ctx.rules,
+            target_id,
+        ) && !is_strange)
+            || ctx.warhead.building_sell_ignore_unsellable
         {
-            if let Some(entity) = world.substrate.entities.get_mut(target_id) {
-                entity.set_archive_target(None);
-            }
-            production::sell_back(
-                world,
-                rules,
-                target_id,
-                production::SellOrder::Computer,
-                overlay_registry,
-                run.effects(),
-            );
+            return BuildingAction::Sell;
         }
-        return;
+        return BuildingAction::None;
     }
-    if !warhead.building_undeploy
+    if !ctx.warhead.building_undeploy
         || !undeploys
         || matches!(
             mission,
             Some(crate::sim::mission::MissionType::Construction)
                 | Some(crate::sim::mission::MissionType::Selling)
         )
-        || (construction_yard && !world.session.game_options().mcv_redeploy)
+        || (construction_yard && !ctx.session.game_options().mcv_redeploy)
     {
-        return;
+        return BuildingAction::None;
     }
     let cell = crate::sim::deploy::building_own_map_cell(
-        world
-            .substrate
-            .entities
+        ctx.entities
             .get(target_id)
             .expect("building was read above"),
-        world.map.resolved_terrain.as_ref(),
+        ctx.map.resolved_terrain.as_ref(),
     );
+    let mut archive_target = None;
     if let Some((rx, ry)) = cell {
         let mut cx = i32::from(rx);
         let mut cy = i32::from(ry);
@@ -212,27 +230,18 @@ fn apply_building_sell_or_undeploy(
             cx = cx.saturating_add(1);
             cy = cy.saturating_add(1);
         }
-        if warhead.building_undeploy_leave
+        if ctx.warhead.building_undeploy_leave
             && let Some((leave_x, leave_y)) =
-                building_undeploy_leave_cell(world, target_id, rules, width, height, cx, cy)
+                building_undeploy_leave_cell(ctx, target_id, width, height, cx, cy)
         {
             cx = i32::from(leave_x);
             cy = i32::from(leave_y);
         }
         if let (Ok(cx), Ok(cy)) = (u16::try_from(cx), u16::try_from(cy)) {
-            if let Some(entity) = world.substrate.entities.get_mut(target_id) {
-                entity.set_archive_target(Some(crate::sim::combat::TargetKind::Cell(cx, cy)));
-            }
+            archive_target = Some((cx, cy));
         }
     }
-    production::sell_back(
-        world,
-        rules,
-        target_id,
-        production::SellOrder::Computer,
-        overlay_registry,
-        run.effects(),
-    );
+    BuildingAction::Undeploy { archive_target }
 }
 
 /// Phobos `BuildingUndeploy.Leave` (`Detonate.cpp:314..370`): scan armed,
@@ -241,9 +250,8 @@ fn apply_building_sell_or_undeploy(
 /// random when none), move 14 cells opposite the threat and snap to a
 /// passable footprint of `width + 2` by `height + 2` cells.
 fn building_undeploy_leave_cell(
-    world: &mut Simulation,
+    ctx: &mut BuildingActionCtx<'_>,
     target_id: u64,
-    rules: &RuleSet,
     width: i32,
     height: i32,
     own_x: i32,
@@ -251,17 +259,17 @@ fn building_undeploy_leave_cell(
 ) -> Option<(u16, u16)> {
     use crate::util::direction_tables::facing16_from_delta;
     let (building_owner, building_coord, dest_speed_type, dest_movement_zone) = {
-        let (building, status) = world.substrate.entities.get_with_status(target_id)?;
-        let object = world.object_type(building.type_ref(), rules)?;
+        let (building, status) = ctx.entities.get_with_status(target_id)?;
+        let object = ctx.interner.object_type(building.type_ref(), ctx.rules)?;
         let coord = crate::sim::movement::ground_pose::object_location(
             building,
             status.on_bridge(),
-            world.map.resolved_terrain.as_ref(),
+            ctx.map.resolved_terrain.as_ref(),
         );
         let destination = object
             .undeploys_into
             .as_deref()
-            .and_then(|name| rules.object(name))?;
+            .and_then(|name| ctx.rules.object(name))?;
         (
             building.owner(),
             coord,
@@ -270,9 +278,9 @@ fn building_undeploy_leave_cell(
         )
     };
     let mut record = [0_i32; 16];
-    let terrain = world.map.resolved_terrain.as_ref();
+    let terrain = ctx.map.resolved_terrain.as_ref();
     let scan_radius = 20 * 256_i32;
-    for (_, entity, core) in world.substrate.entities.iter_with_core() {
+    for (_, entity, core) in ctx.entities.iter_with_core() {
         if entity.stable_id() == target_id {
             continue;
         }
@@ -285,13 +293,13 @@ fn building_undeploy_leave_cell(
         {
             continue;
         }
-        if world
+        if ctx
             .house_alliances
-            .is_allied(&world.interner, building_owner, entity.owner())
+            .is_allied(ctx.interner, building_owner, entity.owner())
         {
             continue;
         }
-        let Some(item_type) = world.interner.object_type(entity.type_ref(), rules) else {
+        let Some(item_type) = ctx.interner.object_type(entity.type_ref(), ctx.rules) else {
             continue;
         };
         if !item_type
@@ -332,11 +340,11 @@ fn building_undeploy_leave_cell(
         }
     }
     if costs == 0 {
-        dir = world.scenario_rng.next_range_i32_inclusive(0, 15);
+        dir = ctx.rng.next_range_i32_inclusive(0, 15);
     }
     let radian = -(((dir - 4) as f64 / 16.0) * std::f64::consts::TAU);
-    let dx = (14.0 * radian.cos()) as i16 as i32;
-    let dy = (14.0 * radian.sin()) as i16 as i32;
+    let dx = (14.0 * libm::cos(radian)) as i16 as i32;
+    let dy = (14.0 * libm::sin(radian)) as i16 as i32;
     let seed = (own_x.wrapping_sub(dx), own_y.wrapping_add(dy));
     let query = crate::sim::find_nearby_cell::NearbyArgs::plain(
         crate::sim::find_nearby_cell::PassabilityArgs {
@@ -348,17 +356,17 @@ fn building_undeploy_leave_cell(
         crate::sim::find_nearby_cell::NearbyFootprint::new(width + 2, height + 2),
     );
     let found = crate::sim::find_nearby_cell::nearby_passable_cell(
-        world.playfield_bounds(),
-        world.playfield_size_height(),
-        &world.substrate.occupancy,
-        &world.substrate.raw_cell_occupation,
-        &world.substrate.entities,
-        &world.terrain_objects,
-        world.map.zone_grid.as_ref(),
-        world.map.path_grid.as_deref(),
+        ctx.playfield_bounds,
+        ctx.playfield_size_height,
+        ctx.occupancy,
+        ctx.raw_cell_occupation,
+        ctx.entities,
+        ctx.terrain_objects,
+        ctx.map.zone_grid.as_ref(),
+        ctx.map.path_grid.as_deref(),
         terrain,
-        world.map.overlay_grid.as_ref(),
-        world.session.binary_frame(),
+        ctx.map.overlay_grid.as_ref(),
+        ctx.session.binary_frame(),
         seed,
         query,
     );
@@ -369,7 +377,11 @@ fn building_undeploy_leave_cell(
             && seed.1 >= 0
             && seed.0 <= i32::from(i16::MAX)
             && seed.1 <= i32::from(i16::MAX)
-            && world.map_cell_in_bounds((seed.0 as i16, seed.1 as i16)))
+            && crate::sim::world::map_cell_in_bounds(
+                ctx.playfield_bounds,
+                ctx.playfield_size_height,
+                (seed.0 as i16, seed.1 as i16),
+            ))
         .then(|| (seed.0 as u16, seed.1 as u16))
     })
 }
@@ -382,117 +394,14 @@ fn building_undeploy_leave_cell(
 /// is the hook's house; a direct `DamageArea` without one takes the owner's
 /// (`0x489286`). Returns `Crit_Active`, which the damage-animation selection
 /// reads.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn detonate(
-    world: &mut Simulation,
-    run: &mut ReceiverRun<'_>,
-    rules: &RuleSet,
-    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    warhead: &WarheadType,
-    warhead_ref: InternedId,
-    source_id: u64,
-    source_house: Option<InternedId>,
-    impact: ProjectileCoord,
-    intended_target: Option<u64>,
-    source_damage: i32,
-    effects: &mut DeathEffects,
-) -> bool {
-    detonate_with_details(
-        world,
-        run,
-        rules,
-        overlay_registry,
-        warhead,
-        warhead_ref,
-        source_id,
-        source_house,
-        impact,
-        intended_target,
-        source_damage,
-        effects,
-        None,
-        None,
-    )
-}
-
-/// [`detonate`] with the bullet's captured firepower multiplier and the
-/// receiver's distance-to-epicenter when the native caller has one.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn detonate_with_details(
-    world: &mut Simulation,
-    run: &mut ReceiverRun<'_>,
-    rules: &RuleSet,
-    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    warhead: &WarheadType,
-    warhead_ref: InternedId,
-    source_id: u64,
-    source_house: Option<InternedId>,
-    impact: ProjectileCoord,
-    intended_target: Option<u64>,
-    source_damage: i32,
-    effects: &mut DeathEffects,
-    bullet_firepower_multiplier: Option<crate::util::native_x87::NativeF64Bits>,
-    distance_leptons: Option<i32>,
-) -> bool {
-    detonate_impl(
-        world,
-        run,
-        rules,
-        overlay_registry,
-        warhead,
-        warhead_ref,
-        source_id,
-        source_house,
-        impact,
-        intended_target,
-        source_damage,
-        effects,
-        false,
-        bullet_firepower_multiplier,
-        distance_leptons,
-    )
-}
-
-/// Phobos `TechnoClass_ReceiveDamage_Shield` hook (`Ext/Techno/Hooks.ReceiveDamage.cpp:40..46`):
-/// with `ApplyPerTargetEffectsOnDetonate=no`, the per-target pass runs from
+///
+/// `receiver_hook` is Phobos `TechnoClass_ReceiveDamage_Shield`
+/// (`Ext/Techno/Hooks.ReceiveDamage.cpp:40..46`): with
+/// `ApplyPerTargetEffectsOnDetonate=no`, the per-target pass runs from
 /// `ReceiveDamage` for the damaged target alone, with `coords = {0,0,0}`,
 /// fresh crit/return dice, and no detonation-level prefix.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn detonate_from_receiver(
-    world: &mut Simulation,
-    run: &mut ReceiverRun<'_>,
-    rules: &RuleSet,
-    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    warhead: &WarheadType,
-    warhead_ref: InternedId,
-    target_id: u64,
-    source_id: u64,
-    source_house: Option<InternedId>,
-    damage: i32,
-    effects: &mut DeathEffects,
-    distance_leptons: i32,
-) -> bool {
-    detonate_impl(
-        world,
-        run,
-        rules,
-        overlay_registry,
-        warhead,
-        warhead_ref,
-        source_id,
-        source_house,
-        ProjectileCoord::new(0, 0, 0),
-        Some(target_id),
-        damage,
-        effects,
-        true,
-        None,
-        Some(distance_leptons),
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn detonate_impl(
+pub(crate) fn detonate(
     world: &mut Simulation,
     run: &mut ReceiverRun<'_>,
     rules: &RuleSet,
@@ -523,7 +432,29 @@ fn detonate_impl(
         if let Some(firing_house) = house
             && warhead.create_gap != 0
         {
-            world.apply_warhead_create_gap(firing_house, impact, warhead.create_gap, rules);
+            match crate::sim::world::shroud_refresh::plan_warhead_create_gap(
+                &world.session,
+                &world.houses,
+                &world.house_alliances,
+                &world.interner,
+                firing_house,
+                impact,
+                warhead.create_gap,
+            ) {
+                crate::sim::world::shroud_refresh::WarheadCreateGapAction::None => {}
+                crate::sim::world::shroud_refresh::WarheadCreateGapAction::Clear {
+                    current,
+                    center,
+                    radius,
+                } => {
+                    world.fog.apply_create_gap_circle(current, center, radius);
+                }
+                crate::sim::world::shroud_refresh::WarheadCreateGapAction::Reshroud(targets) => {
+                    for other in targets {
+                        world.house_maps().reshroud(Some(other), rules);
+                    }
+                }
+            }
         }
         if let Some(firing_house) = house
             && warhead.reveal != 0
@@ -540,7 +471,32 @@ fn detonate_impl(
                         as u16,
                 );
                 let radius = warhead.reveal.clamp(0, i32::from(u16::MAX)) as u16;
-                world.reveal_warhead_around(firing_house, cell, radius, rules, run.effects());
+                let scope_depth = world.object_placement_scope_depth();
+                let playfield_bounds = world.playfield_bounds();
+                let playfield_size_height = world.playfield_size_height();
+                crate::sim::world::shroud_refresh::reveal_warhead_around(
+                    scope_depth,
+                    &world.substrate.occupancy,
+                    &mut world.substrate.entities,
+                    &mut world.substrate.discovery_follow_ups,
+                    &world.interner,
+                    &world.session,
+                    &mut world.fog,
+                    &mut world.houses,
+                    world.map.resolved_terrain.as_ref(),
+                    &mut world.dirty_cells,
+                    &mut world.power_states,
+                    &world.trigger_runtime,
+                    &world.house_alliances,
+                    &world.reveal_viewers,
+                    playfield_bounds,
+                    playfield_size_height,
+                    firing_house,
+                    cell,
+                    radius,
+                    rules,
+                    run.effects(),
+                );
             }
         }
         // Phobos `WarheadTypeExt::Detonate`'s per-house prefix (`Detonate.cpp:49..154`):
@@ -621,7 +577,35 @@ fn detonate_impl(
                     crate::util::lepton::lepton_to_cell(impact.y)
                         .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
                 );
-                world.place_warhead_spawn_crate(rules, registry, cell, powerup);
+                let playfield_bounds = world.playfield_bounds();
+                let playfield_size_height = world.playfield_size_height();
+                crate::sim::crates::place_warhead_spawn_crate(
+                    playfield_bounds,
+                    playfield_size_height,
+                    &mut world.substrate,
+                    &mut world.interner,
+                    &mut world.terrain_objects,
+                    &world.ore_growth_config,
+                    &mut world.ore_growth_state,
+                    &world.session,
+                    &world.debug_tools,
+                    &mut world.object_placement_scope,
+                    &mut world.scenario_rng,
+                    &mut world.native_unique_ids,
+                    &mut world.load_objects,
+                    &mut world.lifecycle_test_events,
+                    &mut world.sound_events,
+                    &mut world.lighting_sources,
+                    &mut world.projectiles,
+                    &world.houses,
+                    &mut world.map,
+                    &mut world.dirty_cells,
+                    &mut world.alpha_shapes,
+                    rules,
+                    registry,
+                    cell,
+                    powerup,
+                );
             }
         }
         if let Some(firing_house) = house
@@ -813,7 +797,31 @@ fn detonate_impl(
                         target.seldom.mind_control.mark_unit_mind_controlled();
                     }
                     if let Some(anim) = warhead.change_owner_mind_control_anim.as_deref() {
-                        world.attach_warhead_mind_control_ring(target_id, anim, rules);
+                        let scope_depth = world.object_placement_scope_depth();
+                        crate::sim::capture_manager::attach_control_ring(
+                            scope_depth,
+                            &mut world.substrate,
+                            &mut world.interner,
+                            &mut world.terrain_objects,
+                            &world.ore_growth_config,
+                            &mut world.ore_growth_state,
+                            &world.session,
+                            &mut world.scenario_rng,
+                            &mut world.native_unique_ids,
+                            &mut world.lifecycle_test_events,
+                            &mut world.sound_events,
+                            &mut world.projectiles,
+                            &mut world.map.resolved_terrain,
+                            &world.map.shared_cell_dummy,
+                            &mut world.map.overlay_grid,
+                            &mut world.map.smudge_grid,
+                            &mut world.dirty_cells,
+                            &mut world.alpha_shapes,
+                            target_id,
+                            anim,
+                            rules,
+                            Some(&world.houses),
+                        );
                     }
                 } else {
                     world.change_owner_with_rules(
@@ -872,17 +880,63 @@ fn detonate_impl(
             }
         }
         if building_action {
-            apply_building_sell_or_undeploy(
-                world,
-                run,
-                rules,
-                overlay_registry,
-                warhead,
+            let playfield_bounds = world.playfield_bounds();
+            let playfield_size_height = world.playfield_size_height();
+            let action = plan_building_action(
+                &mut BuildingActionCtx {
+                    entities: &world.substrate.entities,
+                    interner: &world.interner,
+                    houses: &world.houses,
+                    house_alliances: &world.house_alliances,
+                    ares_firestorm: &world.ares_firestorm,
+                    rules,
+                    session: &world.session,
+                    map: &world.map,
+                    terrain_objects: &world.terrain_objects,
+                    occupancy: &world.substrate.occupancy,
+                    raw_cell_occupation: &world.substrate.raw_cell_occupation,
+                    playfield_bounds,
+                    playfield_size_height,
+                    rng: &mut world.scenario_rng,
+                    warhead,
+                },
                 target_id,
             );
+            match action {
+                BuildingAction::None => {}
+                BuildingAction::Sell => {
+                    if let Some(entity) = world.substrate.entities.get_mut(target_id) {
+                        entity.set_archive_target(None);
+                    }
+                    production::sell_back(
+                        world,
+                        rules,
+                        target_id,
+                        production::SellOrder::Computer,
+                        overlay_registry,
+                        run.effects(),
+                    );
+                }
+                BuildingAction::Undeploy { archive_target } => {
+                    if let Some((cx, cy)) = archive_target
+                        && let Some(entity) = world.substrate.entities.get_mut(target_id)
+                    {
+                        entity
+                            .set_archive_target(Some(crate::sim::combat::TargetKind::Cell(cx, cy)));
+                    }
+                    production::sell_back(
+                        world,
+                        rules,
+                        target_id,
+                        production::SellOrder::Computer,
+                        overlay_registry,
+                        run.effects(),
+                    );
+                }
+            }
         }
         if removes_disguise {
-            world.clear_disguise(target_id);
+            crate::sim::cloak_disguise::clear_disguise(&mut world.substrate.entities, target_id);
         }
         if reverse_engineer && let Some(firing_house) = house {
             let target_type = world
@@ -891,7 +945,20 @@ fn detonate_impl(
                 .get(target_id)
                 .map(|target| target.type_ref());
             if let Some(target_type) = target_type {
-                world.warhead_reverse_engineer(firing_house, target_type, rules);
+                crate::sim::reverse_engineering::warhead_reverse_engineer(
+                    &world.substrate.entities,
+                    &world.interner,
+                    &world.type_tech_levels,
+                    &world.production,
+                    &world.session,
+                    &world.debug_tools,
+                    &mut world.houses,
+                    &world.trigger_runtime,
+                    &world.ext_modules,
+                    firing_house,
+                    target_type,
+                    rules,
+                );
             }
         }
         // Phobos `ApplyReturnWarhead` (`Detonate.cpp:234..235`, `620..654`):
@@ -907,37 +974,174 @@ fn detonate_impl(
             } else {
                 roll.return_buffer.unwrap_or(0.0)
             };
-            apply_return_warhead(
-                world,
-                run,
-                rules,
-                overlay_registry,
-                warhead,
+            let action = plan_return_warhead(
+                ReturnWarheadCtx {
+                    entities: &world.substrate.entities,
+                    interner: &mut world.interner,
+                    houses: &world.houses,
+                    house_alliances: &world.house_alliances,
+                    terrain: world.map.resolved_terrain.as_ref(),
+                    rules,
+                    warhead,
+                },
                 source_id,
                 target_house,
                 target_id,
                 dice,
-                effects,
             );
+            match action {
+                ReturnWarheadAction::None => {}
+                ReturnWarheadAction::Detonation(detonation) => {
+                    let commit =
+                        commit_projectiles(world, run, &[detonation], rules, overlay_registry);
+                    effects.append(commit.effects);
+                    effects
+                        .under_attack_events
+                        .extend(commit.under_attack_events);
+                }
+                ReturnWarheadAction::Receiver(event) => {
+                    let mut pings = Vec::new();
+                    let nested = commit_receiver(
+                        world,
+                        run,
+                        event.into(),
+                        rules,
+                        overlay_registry,
+                        &mut pings,
+                    )
+                    .0;
+                    effects.append(nested);
+                    effects.under_attack_events.append(&mut pings);
+                }
+            }
         }
         // Phobos `ApplyPenetratesTransport` (`Detonate.cpp:237..238`,
         // `792..933`): after ReturnWarhead and before Taunt.
-        if penetrates_transport && source_damage != 0 {
-            apply_penetrates_transport(
-                world,
-                run,
+        if penetrates_transport
+            && source_damage != 0
+            && let Some(plan) = plan_penetrates_transport(
+                &world.substrate.entities,
+                &world.interner,
+                world.map.resolved_terrain.as_ref(),
+                &mut world.scenario_rng,
                 rules,
-                overlay_registry,
                 warhead,
-                warhead_ref,
                 target_id,
-                source_id,
-                target_house,
                 impact,
                 source_damage,
                 distance_leptons,
-                effects,
-            );
+            )
+        {
+            let global_level = rules.crit_globals().penetrates_transport_level;
+            let single = plan.single_index;
+            let mut aborted = false;
+            let mut gunner_removed = false;
+            for index in 0..plan.passengers.len() {
+                if single.is_some_and(|single| single != index) {
+                    continue;
+                }
+                let pax_id = plan.passengers[index];
+                let Some((pax_strength, pax_level)) =
+                    world.substrate.entities.get(pax_id).and_then(|pax| {
+                        world
+                            .interner
+                            .object_type(pax.type_ref(), rules)
+                            .map(|object| {
+                                (
+                                    object.strength,
+                                    object.penetrates_transport_level.unwrap_or(global_level),
+                                )
+                            })
+                    })
+                else {
+                    if single.is_some() {
+                        aborted = true;
+                        break;
+                    }
+                    continue;
+                };
+                if warhead.penetrates_transport_level <= pax_level {
+                    if single.is_some() {
+                        aborted = true;
+                        break;
+                    }
+                    continue;
+                }
+                let raw_damage = if plan.fatal {
+                    pax_strength
+                } else {
+                    plan.adjusted_damage
+                };
+                crate::sim::movement::ground_pose::foot_set_location(
+                    &mut world.substrate.entities,
+                    pax_id,
+                    plan.target_coord,
+                    rules,
+                    &world.interner,
+                );
+                let event = EntityDamageEvent::direct_receiver(
+                    pax_id,
+                    raw_damage,
+                    plan.distance,
+                    source_id,
+                    target_house,
+                    warhead_ref,
+                    super::receiver_call::ReceiverCallFlags {
+                        ignore_defenses: plan.fatal,
+                        arg6: true,
+                    },
+                );
+                let mut pings = Vec::new();
+                let nested = commit_receiver(
+                    world,
+                    run,
+                    event.into(),
+                    rules,
+                    overlay_registry,
+                    &mut pings,
+                )
+                .0;
+                effects.append(nested);
+                effects.under_attack_events.append(&mut pings);
+                let dead = world
+                    .substrate
+                    .entities
+                    .health(pax_id)
+                    .is_none_or(|health| health.current() <= 0);
+                if dead && index == 0 && plan.target_is_gunner && plan.target_is_foot {
+                    gunner_removed = true;
+                }
+            }
+            if !aborted {
+                let remaining_head = world
+                    .substrate
+                    .entities
+                    .get(target_id)
+                    .and_then(|target| target.passenger_role().cargo())
+                    .and_then(|cargo| cargo.passengers().first().copied());
+                if let Some(first_passenger) = remaining_head {
+                    if gunner_removed && plan.target_is_gunner && plan.target_is_foot {
+                        crate::sim::passenger::receive_gunner(
+                            &world.interner,
+                            &world.session,
+                            &mut world.scenario_rng,
+                            &mut world.substrate,
+                            &world.houses,
+                            rules,
+                            target_id,
+                            first_passenger,
+                        );
+                    }
+                } else if let Some(sound) = plan.clean_sound {
+                    world
+                        .sound_events
+                        .emit(crate::sim::world::SimSoundEvent::VocAtCoord {
+                            sound_id: rules.sound_name(sound),
+                            coordinate: plan.target_coord,
+                            flags: 0,
+                        });
+                }
+            }
         }
         // Phobos `Taunt` (`Detonate.cpp:240`): override the surviving target's
         // mission to Attack its attacker, except for an Ares driver-killed
@@ -1082,6 +1286,18 @@ fn detonate_impl(
     active
 }
 
+struct PenetratesPlan<'a> {
+    passengers: Vec<u64>,
+    target_is_foot: bool,
+    target_is_gunner: bool,
+    target_coord: crate::sim::components::DriveCoord,
+    adjusted_damage: i32,
+    fatal: bool,
+    distance: i32,
+    single_index: Option<usize>,
+    clean_sound: Option<&'a str>,
+}
+
 /// Phobos `WarheadTypeExt::ApplyPenetratesTransport` (`Detonate.cpp:792..933`):
 /// damage the passengers of a transport target. The transport's own type
 /// level (or `[CombatDamage] PenetratesTransport.Level`) and the passenger
@@ -1091,58 +1307,51 @@ fn detonate_impl(
 /// position gunner from a `Gunner=yes` foot transport and hands the gunner
 /// slot to the remaining head passenger; an emptied hold plays `CleanSound`.
 #[allow(clippy::too_many_arguments)]
-fn apply_penetrates_transport(
-    world: &mut Simulation,
-    run: &mut ReceiverRun<'_>,
+fn plan_penetrates_transport<'a>(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
+    rng: &mut SimRng,
     rules: &RuleSet,
-    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    warhead: &WarheadType,
-    warhead_ref: InternedId,
+    warhead: &'a WarheadType,
     target_id: u64,
-    source_id: u64,
-    source_house: Option<InternedId>,
     impact: ProjectileCoord,
     source_damage: i32,
     distance_leptons: Option<i32>,
-    effects: &mut DeathEffects,
-) {
+) -> Option<PenetratesPlan<'a>> {
     let global_level = rules.crit_globals().penetrates_transport_level;
-    let Some((target, target_status)) = world.substrate.entities.get_with_status(target_id) else {
-        return;
-    };
-    let Some(target_object) = world.interner.object_type(target.type_ref(), rules) else {
-        return;
-    };
+    let (target, target_status) = entities.get_with_status(target_id)?;
+    let target_object = interner.object_type(target.type_ref(), rules)?;
     let passengers: Vec<u64> = target
         .passenger_role()
         .cargo()
         .map(|cargo| cargo.passengers().to_vec())
         .unwrap_or_default();
     if passengers.is_empty() {
-        return;
+        return None;
     }
     let target_level = target_object
         .penetrates_transport_level
         .unwrap_or(global_level);
     if warhead.penetrates_transport_level <= target_level {
-        return;
+        return None;
     }
     let target_is_foot = !target.category().is_structure();
     let target_is_gunner = target_object.gunner;
     let target_coord = crate::sim::movement::ground_pose::object_get_coords(
         target,
         target_status.on_bridge(),
-        world.map.resolved_terrain.as_ref(),
+        terrain,
     );
     let pass_through_multiplier = target_object.penetrates_transport_pass_through_multiplier;
     let fatal_rate_multiplier = target_object.penetrates_transport_fatal_rate_multiplier;
     let damage_multiplier = target_object.penetrates_transport_damage_multiplier;
     let pass_through = warhead.penetrates_transport_pass_through * pass_through_multiplier;
-    if pass_through < 1.0 && world.scenario_rng.random_double() > pass_through {
-        return;
+    if pass_through < 1.0 && rng.random_double() > pass_through {
+        return None;
     }
     let fatal_rate = warhead.penetrates_transport_fatal_rate * fatal_rate_multiplier;
-    let fatal = fatal_rate > 0.0 && world.scenario_rng.random_double() <= fatal_rate;
+    let fatal = fatal_rate > 0.0 && rng.random_double() <= fatal_rate;
     let distance = distance_leptons
         .filter(|&distance| distance >= 0)
         .unwrap_or_else(|| {
@@ -1155,243 +1364,127 @@ fn apply_penetrates_transport(
         * warhead.penetrates_transport_damage_multiplier
         * damage_multiplier)
         .ceil() as i32;
-    let mut gunner_removed = false;
-    let apply_to = |world: &mut Simulation,
-                    run: &mut ReceiverRun<'_>,
-                    effects: &mut DeathEffects,
-                    pax_id: u64,
-                    raw_damage: i32|
-     -> bool {
-        crate::sim::movement::ground_pose::foot_set_location(
-            &mut world.substrate.entities,
-            pax_id,
-            target_coord,
-            rules,
-            &world.interner,
-        );
-        let event = EntityDamageEvent::direct_receiver(
-            pax_id,
-            raw_damage,
-            distance,
-            source_id,
-            source_house,
-            warhead_ref,
-            super::receiver_call::ReceiverCallFlags {
-                ignore_defenses: fatal,
-                arg6: true,
-            },
-        );
-        let mut pings = Vec::new();
-        let nested = commit_receiver(
-            world,
-            run,
-            event.into(),
-            rules,
-            overlay_registry,
-            &mut pings,
-        )
-        .0;
-        effects.append(nested);
-        effects.under_attack_events.append(&mut pings);
-        world
-            .substrate
-            .entities
-            .health(pax_id)
-            .is_none_or(|health| health.current() <= 0)
-    };
-    if warhead.penetrates_transport_damage_all {
-        for (index, &pax_id) in passengers.iter().enumerate() {
-            let Some(pax) = world.substrate.entities.get(pax_id) else {
-                continue;
-            };
-            let Some(pax_object) = world.interner.object_type(pax.type_ref(), rules) else {
-                continue;
-            };
-            let pax_level = pax_object
-                .penetrates_transport_level
-                .unwrap_or(global_level);
-            if warhead.penetrates_transport_level <= pax_level {
-                continue;
-            }
-            let raw_damage = if fatal {
-                pax_object.strength
-            } else {
-                adjusted_damage
-            };
-            let dead = apply_to(world, run, effects, pax_id, raw_damage);
-            if dead && index == 0 && target_is_gunner && target_is_foot {
-                gunner_removed = true;
-            }
-        }
+    let single_index = if warhead.penetrates_transport_damage_all {
+        None
     } else {
-        let index = world
-            .scenario_rng
-            .next_range_i32_inclusive(0, passengers.len() as i32 - 1) as usize;
-        let pax_id = passengers[index];
-        let (pax_strength, pax_level) = {
-            let Some(pax) = world.substrate.entities.get(pax_id) else {
-                return;
-            };
-            let Some(pax_object) = world.interner.object_type(pax.type_ref(), rules) else {
-                return;
-            };
-            (
-                pax_object.strength,
-                pax_object
-                    .penetrates_transport_level
-                    .unwrap_or(global_level),
-            )
-        };
-        if warhead.penetrates_transport_level <= pax_level {
-            return;
-        }
-        let raw_damage = if fatal { pax_strength } else { adjusted_damage };
-        let dead = apply_to(world, run, effects, pax_id, raw_damage);
-        if dead && index == 0 && target_is_gunner && target_is_foot {
-            gunner_removed = true;
-        }
-    }
-    let remaining_head = world
-        .substrate
-        .entities
-        .get(target_id)
-        .and_then(|target| target.passenger_role().cargo())
-        .and_then(|cargo| cargo.passengers().first().copied());
-    if let Some(first_passenger) = remaining_head {
-        if gunner_removed && target_is_gunner && target_is_foot {
-            crate::sim::passenger::receive_gunner(
-                &world.interner,
-                &world.session,
-                &mut world.scenario_rng,
-                &mut world.substrate,
-                &world.houses,
-                rules,
-                target_id,
-                first_passenger,
-            );
-        }
-    } else if let Some(sound) = warhead.penetrates_transport_clean_sound.as_deref() {
-        world
-            .sound_events
-            .emit(crate::sim::world::SimSoundEvent::VocAtCoord {
-                sound_id: rules.sound_name(sound),
-                coordinate: target_coord,
-                flags: 0,
-            });
-    }
+        Some(rng.next_range_i32_inclusive(0, passengers.len() as i32 - 1) as usize)
+    };
+    Some(PenetratesPlan {
+        passengers,
+        target_is_foot,
+        target_is_gunner,
+        target_coord,
+        adjusted_damage,
+        fatal,
+        distance,
+        single_index,
+        clean_sound: warhead.penetrates_transport_clean_sound.as_deref(),
+    })
+}
+
+enum ReturnWarheadAction {
+    None,
+    Detonation(ProjectileDetonation),
+    Receiver(EntityDamageEvent),
+}
+
+struct ReturnWarheadCtx<'a> {
+    entities: &'a EntityStore,
+    interner: &'a mut StringInterner,
+    houses: &'a Houses,
+    house_alliances: &'a HouseAlliances,
+    terrain: Option<&'a ResolvedTerrainGrid>,
+    rules: &'a RuleSet,
+    warhead: &'a WarheadType,
 }
 
 /// Phobos `WarheadTypeExt::ApplyReturnWarhead` (`Ext/WarheadType/Detonate.cpp:620..654`).
 #[allow(clippy::too_many_arguments)]
-fn apply_return_warhead(
-    world: &mut Simulation,
-    run: &mut ReceiverRun<'_>,
-    rules: &RuleSet,
-    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    warhead: &WarheadType,
+fn plan_return_warhead(
+    ctx: ReturnWarheadCtx<'_>,
     source_id: u64,
     firing_house: Option<InternedId>,
     target_id: u64,
     dice: f64,
-    effects: &mut DeathEffects,
-) {
-    let Some(name) = warhead.return_warhead.as_deref() else {
-        return;
+) -> ReturnWarheadAction {
+    let Some(name) = ctx.warhead.return_warhead.as_deref() else {
+        return ReturnWarheadAction::None;
     };
-    if warhead.return_warhead_chance < dice {
-        return;
+    if ctx.warhead.return_warhead_chance < dice {
+        return ReturnWarheadAction::None;
     }
-    let Some(target) = world.substrate.entities.get(target_id) else {
-        return;
+    let Some(target) = ctx.entities.get(target_id) else {
+        return ReturnWarheadAction::None;
     };
     let target_owner = target.owner();
     let target_category = target.category();
     let target_type_ref = target.type_ref();
     let target_is_strange = target_category.is_structure()
-        && world
+        && ctx
             .interner
-            .object_type(target_type_ref, rules)
+            .object_type(target_type_ref, ctx.rules)
             .is_some_and(|object| object.is_1x1_with_undeploy());
-    let land = world.map.resolved_terrain.as_ref().and_then(|terrain| {
+    let land = ctx.terrain.and_then(|terrain| {
         terrain
             .cell(target.position.rx(), target.position.ry())
             .and_then(|cell| LandType::from_index(cell.land_type))
     });
     if let Some(owner) = firing_house
         && !crate::sim::combat::can_target_house(
-            warhead.return_warhead_affects_house,
+            ctx.warhead.return_warhead_affects_house,
             owner,
             target_owner,
-            &world.houses,
-            &world.house_alliances,
-            &world.interner,
+            ctx.houses,
+            ctx.house_alliances,
+            ctx.interner,
         )
     {
-        return;
+        return ReturnWarheadAction::None;
     }
-    if !cell_eligible(land, warhead.return_warhead_affects_target, None, false)
+    if !cell_eligible(land, ctx.warhead.return_warhead_affects_target, None, false)
         || !techno_eligible(
             target_category,
             target_is_strange,
-            warhead.return_warhead_affects_target,
+            ctx.warhead.return_warhead_affects_target,
         )
     {
-        return;
+        return ReturnWarheadAction::None;
     }
-    let Some(return_warhead) = rules.warhead(name) else {
-        return;
+    let Some(return_warhead) = ctx.rules.warhead(name) else {
+        return ReturnWarheadAction::None;
     };
-    let return_warhead_ref = world.interner.intern(name);
-    if warhead.return_warhead_full_detonation {
-        let Some((source, source_status)) = world.substrate.entities.get_with_status(source_id)
-        else {
-            return;
+    let return_warhead_ref = ctx.interner.intern(name);
+    if ctx.warhead.return_warhead_full_detonation {
+        let Some((source, source_status)) = ctx.entities.get_with_status(source_id) else {
+            return ReturnWarheadAction::None;
         };
         let coord = crate::sim::movement::ground_pose::object_get_coords(
             source,
             source_status.on_bridge(),
-            world.map.resolved_terrain.as_ref(),
+            ctx.terrain,
         );
-        let detonation = ProjectileDetonation {
+        return ReturnWarheadAction::Detonation(ProjectileDetonation {
             projectile_id: source_id,
             source_id: target_id,
             target: ProjectileTarget::Entity(source_id),
             impact: ProjectileCoord::new(coord.x, coord.y, coord.z),
             payload: ProjectilePayload::new(
-                warhead.return_warhead_damage,
+                ctx.warhead.return_warhead_damage,
                 return_warhead_ref,
                 None,
                 return_warhead.bright,
             ),
             reason: ProjectileDetonationReason::AttachEffectShot,
-        };
-        let commit = commit_projectiles(world, run, &[detonation], rules, overlay_registry);
-        effects.append(commit.effects);
-        effects
-            .under_attack_events
-            .extend(commit.under_attack_events);
-    } else {
-        let event = EntityDamageEvent::area(
-            source_id,
-            warhead.return_warhead_damage,
-            0,
-            target_id,
-            Some(target_owner),
-            return_warhead_ref,
-        );
-        let mut pings = Vec::new();
-        let nested = commit_receiver(
-            world,
-            run,
-            event.into(),
-            rules,
-            overlay_registry,
-            &mut pings,
-        )
-        .0;
-        effects.append(nested);
-        effects.under_attack_events.append(&mut pings);
+        });
     }
+    ReturnWarheadAction::Receiver(EntityDamageEvent::area(
+        source_id,
+        ctx.warhead.return_warhead_damage,
+        0,
+        target_id,
+        Some(target_owner),
+        return_warhead_ref,
+    ))
 }
 
 /// `DetonateOnOneUnit`'s target gate (`Detonate.cpp:203..207`): a live,

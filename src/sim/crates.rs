@@ -611,50 +611,67 @@ fn place_overlay_and_init_timer(
     Ok(Some(accepted))
 }
 
-impl crate::sim::world::Simulation {
-    /// Phobos warhead `SpawnsCrate.Types`: `MapClass::PlacePowerupCrate` at
-    /// the detonation cell with the selected `[Powerups]` slot.
-    pub(crate) fn place_warhead_spawn_crate(
-        &mut self,
-        rules: &RuleSet,
-        registry: &OverlayTypeRegistry,
-        cell: (i16, i16),
-        powerup: u8,
-    ) -> bool {
-        let bounds = self.playfield_bounds();
-        let height = self.playfield_size_height();
-        match place_crate(
-            bounds,
-            height,
-            &mut self.substrate,
-            &mut self.interner,
-            &mut self.terrain_objects,
-            &self.ore_growth_config,
-            &mut self.ore_growth_state,
-            &self.session,
-            &self.debug_tools,
-            &mut self.object_placement_scope,
-            &mut self.scenario_rng,
-            &mut self.native_unique_ids,
-            &mut self.load_objects,
-            &mut self.lifecycle_test_events,
-            &mut self.sound_events,
-            &mut self.lighting_sources,
-            &mut self.projectiles,
-            &self.houses,
-            &mut self.map,
-            &mut self.dirty_cells,
-            &mut self.alpha_shapes,
-            rules,
-            registry,
-            cell,
-            Some(powerup),
-        ) {
-            Ok(placed) => placed,
-            Err(error) => {
-                log::error!("Warhead crate placement failed: {error}");
-                false
-            }
+/// Phobos warhead `SpawnsCrate.Types`: `MapClass::PlacePowerupCrate` at
+/// the detonation cell with the selected `[Powerups]` slot.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn place_warhead_spawn_crate(
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &mut StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    ore_growth_config: &OreGrowthConfig,
+    ore_growth_state: &mut OreGrowthState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    object_placement_scope: &mut ObjectPlacementScope,
+    rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
+    load_objects: &mut LoadObjectLifecycle,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    sounds: &mut FrameChannel<SimSoundEvent>,
+    lighting_sources: &mut LightingSources,
+    projectiles: &mut ProjectileStore,
+    houses: &Houses,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    alpha_shapes: &mut AlphaShapes,
+    rules: &RuleSet,
+    registry: &OverlayTypeRegistry,
+    cell: (i16, i16),
+    powerup: u8,
+) -> bool {
+    match place_crate(
+        playfield_bounds,
+        playfield_size_height,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        debug_tools,
+        object_placement_scope,
+        rng,
+        native_unique_ids_slot,
+        load_objects,
+        lifecycle_test_events,
+        sounds,
+        lighting_sources,
+        projectiles,
+        houses,
+        map,
+        dirty_cells,
+        alpha_shapes,
+        rules,
+        registry,
+        cell,
+        Some(powerup),
+    ) {
+        Ok(placed) => placed,
+        Err(error) => {
+            log::error!("Warhead crate placement failed: {error}");
+            false
         }
     }
 }

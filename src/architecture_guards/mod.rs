@@ -782,7 +782,10 @@ fn engine_per_client_reads_have_pinned_callers() {
                 ("sim/world/object_sight.rs", 4),
                 ("sim/world/object_turn.rs", 1),
                 ("sim/world/planning.rs", 2),
-                ("sim/world/shroud_refresh.rs", 13),
+                // Phobos warhead CreateGap and Reveal (Detonate.cpp:51..80,
+                // 156..199) select the local player's shroud map: per-client
+                // shroud state, outside the shared simulation hash.
+                ("sim/world/shroud_refresh.rs", 15),
                 ("sim/world/sim_combat_commit.rs", 1),
                 ("sim/world/sim_frame_upkeep.rs", 1),
                 ("sim/world/sim_house_ownership.rs", 3),
@@ -963,6 +966,10 @@ fn engine_per_client_reads_have_pinned_callers() {
                 ("sim/combat/parasite.rs", 1),
                 // Survivors of a selected unit are selected in its place.
                 ("sim/combat/receiver_death.rs", 1),
+                // Phobos UnlimboDetonate.KeepSelected records whether the
+                // limbo launcher was selected on this client; the selection
+                // memo is per-client and outside the shared hash.
+                ("sim/combat/world_fire.rs", 1),
                 ("sim/combat/world_receiver/entity_phases.rs", 1),
                 // The column's own readers and its save record.
                 ("sim/entity_store/components.rs", 2),

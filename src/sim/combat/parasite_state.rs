@@ -223,12 +223,8 @@ struct FootParasiteWire<T> {
     launch_lock: u32,
     paralysis: CdTimer,
     limbo_reselect: bool,
-    #[serde(default, skip_serializing_if = "limbo_selected_is_false")]
+    #[serde(default)]
     limbo_selected: bool,
-}
-
-fn limbo_selected_is_false(value: &bool) -> bool {
-    !*value
 }
 
 impl serde::Serialize for FootParasite {

@@ -1979,44 +1979,6 @@ pub(crate) fn attach_control_ring(
     }
 }
 
-impl Simulation {
-    /// Phobos `ApplyOwnerChange`'s `ChangeOwner.MindControlAnim`: attach the
-    /// configured ring animation exactly like a capture ring (`attach_control_ring`
-    /// already applies `MindControlRingOffset=` / building `Height=`).
-    pub(crate) fn attach_warhead_mind_control_ring(
-        &mut self,
-        target_id: u64,
-        anim_name: &str,
-        rules: &RuleSet,
-    ) {
-        let scope_depth = self.object_placement_scope_depth();
-        attach_control_ring(
-            scope_depth,
-            &mut self.substrate,
-            &mut self.interner,
-            &mut self.terrain_objects,
-            &self.ore_growth_config,
-            &mut self.ore_growth_state,
-            &self.session,
-            &mut self.scenario_rng,
-            &mut self.native_unique_ids,
-            &mut self.lifecycle_test_events,
-            &mut self.sound_events,
-            &mut self.projectiles,
-            &mut self.map.resolved_terrain,
-            &self.map.shared_cell_dummy,
-            &mut self.map.overlay_grid,
-            &mut self.map.smudge_grid,
-            &mut self.dirty_cells,
-            &mut self.alpha_shapes,
-            target_id,
-            anim_name,
-            rules,
-            Some(&self.houses),
-        );
-    }
-}
-
 /// Unit UpdateDisguise's attached-ring tail746A9C..746B19. Read the
 /// capture owner's existing +2C8 link and the shared House50B6F0 predicate;
 /// neither allocation nor controller/owner identity changes here.

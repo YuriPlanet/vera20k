@@ -291,6 +291,9 @@ fn detonate_once(
         intended,
         0,
         &mut effects,
+        false,
+        None,
+        None,
     );
     run.finish();
 }
@@ -735,6 +738,9 @@ fn crit_anim_on_affected_targets_keeps_the_phobos_invoker_and_house() {
         Some(target),
         0,
         &mut effects,
+        false,
+        None,
+        None,
     );
     run.finish();
     let anim = sim
@@ -839,6 +845,9 @@ fn crit_active_chance_anims_keep_the_phobos_invoker_and_house() {
         Some(target),
         0,
         &mut effects,
+        false,
+        None,
+        None,
     );
     run.finish();
     let anim = sim

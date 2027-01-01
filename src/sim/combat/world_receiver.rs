@@ -461,7 +461,9 @@ pub(crate) fn collect_area(
     if warhead.affects_underground {
         append_underground_area_receivers(
             &mut result,
-            world,
+            &world.substrate.entities,
+            &world.session,
+            world.map.resolved_terrain.as_ref(),
             cell,
             air_impact,
             impact_z,
@@ -474,7 +476,13 @@ pub(crate) fn collect_area(
         .merge_building_damage
         .unwrap_or_else(|| rules.crit_globals().merge_building_damage())
     {
-        merge_building_area_receivers(&mut result, world, warhead, rules);
+        merge_building_area_receivers(
+            &mut result,
+            &world.substrate.entities,
+            &world.interner,
+            warhead,
+            rules,
+        );
     }
     result
 }
@@ -485,7 +493,8 @@ pub(crate) fn collect_area(
 /// CellSpread multipliers, at distance 0, when the warhead/global key is on.
 fn merge_building_area_receivers(
     result: &mut combat_aoe::AoEDamageResult,
-    world: &Simulation,
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &crate::sim::intern::StringInterner,
     warhead: &WarheadType,
     rules: &RuleSet,
 ) {
@@ -498,13 +507,13 @@ fn merge_building_area_receivers(
         let combat_aoe::AreaDamageReceiver::Entity(event) = receiver else {
             continue;
         };
-        let Some((entity, core)) = world.substrate.entities.get_with_core(event.target_id) else {
+        let Some((entity, core)) = entities.get_with_core(event.target_id) else {
             continue;
         };
         if !entity.category().is_structure() || !core.status().is_object_alive() {
             continue;
         }
-        let Some(object) = world.interner.object_type(entity.type_ref(), rules) else {
+        let Some(object) = interner.object_type(entity.type_ref(), rules) else {
             continue;
         };
         if object.invisible_in_game {
@@ -530,7 +539,7 @@ fn merge_building_area_receivers(
             receivers.push(receiver);
             continue;
         };
-        let Some((entity, _)) = world.substrate.entities.get_with_core(event.target_id) else {
+        let Some((entity, _)) = entities.get_with_core(event.target_id) else {
             receivers.push(combat_aoe::AreaDamageReceiver::Entity(event));
             continue;
         };
@@ -539,8 +548,7 @@ fn merge_building_area_receivers(
             receivers.push(combat_aoe::AreaDamageReceiver::Entity(event));
             continue;
         }
-        let invisible = world
-            .interner
+        let invisible = interner
             .object_type(entity.type_ref(), rules)
             .is_some_and(|object| object.invisible_in_game);
         if invisible || !emitted.insert(event.target_id) {
@@ -571,7 +579,9 @@ fn merge_building_area_receivers(
 #[allow(clippy::too_many_arguments)]
 fn append_underground_area_receivers(
     result: &mut combat_aoe::AoEDamageResult,
-    world: &Simulation,
+    entities: &crate::sim::entity_store::EntityStore,
+    session: &crate::sim::scenario_session::ScenarioSession,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     cell: (u16, u16),
     air_impact: Option<combat_aoe::AoEAirImpact>,
     impact_z: i32,
@@ -579,7 +589,6 @@ fn append_underground_area_receivers(
     warhead: &WarheadType,
     origin: (u64, Option<InternedId>, InternedId),
 ) {
-    let terrain = world.map.resolved_terrain.as_ref();
     let impact = air_impact.or_else(|| {
         combat_aoe::air_impact_from_layer_z(
             terrain,
@@ -595,9 +604,9 @@ fn append_underground_area_receivers(
     };
     let impact_point = impact.world_point(cell.0, cell.1);
     let spread_leptons = super::cell_spread::splash_threshold_leptons(warhead.cell_spread_f64);
-    let frame = world.session.binary_frame() as i32;
+    let frame = session.binary_frame() as i32;
     let (source_id, source_house, warhead_ref) = origin;
-    for (_, entity, core) in world.substrate.entities.iter_with_core() {
+    for (_, entity, core) in entities.iter_with_core() {
         if entity.movement_layer_or_ground() != crate::sim::sim_geo::MovementLayer::Underground {
             continue;
         }
@@ -610,9 +619,7 @@ fn append_underground_area_receivers(
         {
             continue;
         }
-        if world
-            .substrate
-            .entities
+        if entities
             .invulnerability(entity.stable_id())
             .is_some_and(|state| state.is_active(frame))
         {
@@ -797,6 +804,9 @@ pub(crate) fn apply_area_damage_in_run(
             area_target,
             0,
             &mut effects,
+            false,
+            None,
+            None,
         )
     } else {
         false
@@ -1795,19 +1805,22 @@ fn commit_entity(
                 .get(receiver_event.attacker_id)
                 .map(|attacker| attacker.owner())
                 .or(receiver_event.source_house);
-            super::crit::detonate_from_receiver(
+            super::crit::detonate(
                 world,
                 run,
                 rules,
                 overlay_registry,
                 warhead,
                 receiver_event.warhead_ref,
-                receiver_event.target_id,
                 receiver_event.attacker_id,
                 source_house,
+                ProjectileCoord::new(0, 0, 0),
+                Some(receiver_event.target_id),
                 receiver_event.damage,
                 death,
-                receiver_event.distance_leptons,
+                true,
+                None,
+                Some(receiver_event.distance_leptons),
             );
         }
         {
@@ -2286,7 +2299,41 @@ fn commit_entity(
                 on_firer_allowed: warhead.kill_weapon_on_firer_affects_target,
             };
             if spec.target_weapon.is_some() || spec.on_firer_weapon.is_some() {
-                apply_kill_weapons(world, event, &spec, rules, overlay_registry, run.effects());
+                let shots = plan_kill_weapon_shots(
+                    &world.substrate.entities,
+                    &world.interner,
+                    &world.houses,
+                    &world.house_alliances,
+                    world.map.resolved_terrain.as_ref(),
+                    event,
+                    &spec,
+                    rules,
+                );
+                for shot in shots {
+                    let cell = (
+                        crate::util::lepton::lepton_to_cell(shot.impact.x)
+                            .clamp(i32::from(i16::MIN), i32::from(i16::MAX))
+                            as i16,
+                        crate::util::lepton::lepton_to_cell(shot.impact.y)
+                            .clamp(i32::from(i16::MIN), i32::from(i16::MAX))
+                            as i16,
+                    );
+                    world.detonate_weapon_at_cell(
+                        rules,
+                        overlay_registry,
+                        crate::sim::world::InPlaceDetonation {
+                            weapon: Some(shot.weapon),
+                            warhead: None,
+                            cell,
+                            target: Some(shot.target_id),
+                            source: shot.source_id,
+                            firing_house: shot.firing_house,
+                            damage: None,
+                            impact: Some(shot.impact),
+                        },
+                        run.effects(),
+                    );
+                }
             }
         }
         if health.entered_techno_death {
@@ -3808,7 +3855,7 @@ fn emit_detonation_receivers<'r>(
                 .get(detonation.projectile_id)
                 .is_some()
                 .then_some(detonation.payload.firepower_multiplier());
-            let crit_active = super::crit::detonate_with_details(
+            let crit_active = super::crit::detonate(
                 world,
                 run,
                 rules,
@@ -3824,6 +3871,7 @@ fn emit_detonation_receivers<'r>(
                 },
                 detonation.payload.base_damage,
                 &mut out.effects,
+                false,
                 bullet_firepower,
                 None,
             );
@@ -3861,7 +3909,7 @@ fn emit_detonation_receivers<'r>(
                     .get(current.projectile_id)
                     .is_some()
                     .then_some(current.payload.firepower_multiplier());
-                crit_active = super::crit::detonate_with_details(
+                crit_active = super::crit::detonate(
                     world,
                     run,
                     rules,
@@ -3877,6 +3925,7 @@ fn emit_detonation_receivers<'r>(
                     },
                     current.payload.base_damage,
                     &mut out.effects,
+                    false,
                     bullet_firepower,
                     None,
                 );
@@ -4228,16 +4277,63 @@ pub(crate) fn commit_projectiles(
                     | crate::sim::projectile::ProjectileDetonationReason::TargetExpired
             )
         {
-            apply_detonate_on_all_map_objects(
-                world,
-                run,
+            let targets = plan_detonate_on_all_map_objects(
+                &world.substrate.entities,
+                &world.projectiles,
+                &world.interner,
+                &world.houses,
+                &world.house_alliances,
+                &world.session,
+                world.map.resolved_terrain.as_ref(),
                 rules,
-                overlay_registry,
                 detonation,
                 warhead,
-                &mut emit,
-                &mut under_attack_events,
             );
+            let source_house = receiver_helpers::detonation_source_house(
+                &world.substrate.entities,
+                &world.projectiles,
+                detonation,
+                rules,
+            );
+            for (target_id, coord) in targets {
+                if warhead.detonate_on_all_map_objects_full {
+                    let nested = ProjectileDetonation {
+                        projectile_id: target_id,
+                        source_id: detonation.source_id,
+                        target: ProjectileTarget::Entity(target_id),
+                        impact: ProjectileCoord::new(coord.x, coord.y, coord.z),
+                        payload: detonation.payload,
+                        reason: crate::sim::projectile::ProjectileDetonationReason::CritWarhead,
+                    };
+                    let commit = commit_projectiles(world, run, &[nested], rules, overlay_registry);
+                    #[cfg(any(test, feature = "test-support"))]
+                    emit.damage_events.extend(commit.damage_events);
+                    emit.effects.append(commit.effects);
+                    under_attack_events.extend(commit.under_attack_events);
+                } else {
+                    // Phobos `DetonateOnAllMapObjects.Full=no` calls
+                    // `DamageAreaWithTarget(target coords, (Health * DamageMultiplier) >> 8,
+                    // Owner, WH, true, pOwner, target)`.
+                    let (nested_effects, _, _) = apply_area_damage_in_run(
+                        world,
+                        run,
+                        rules,
+                        overlay_registry,
+                        ProjectileCoord::new(coord.x, coord.y, coord.z),
+                        detonation.payload.area_damage(),
+                        warhead,
+                        true,
+                        (
+                            detonation.source_id,
+                            source_house,
+                            detonation.payload.warhead,
+                        ),
+                        Some(target_id),
+                        &mut under_attack_events,
+                    );
+                    emit.effects.append(nested_effects);
+                }
+            }
             run.shot = outer_shot;
             if represented_bullet
                 && let Some(event) = ModuleEvent::detonated(
@@ -4458,15 +4554,115 @@ pub(crate) fn commit_projectiles(
                     | crate::sim::projectile::ProjectileDetonationReason::TargetExpired
             )
         {
-            apply_unlimbo_detonate(
-                world,
-                run,
+            if let Some(plan) = plan_unlimbo_detonate(UnlimboPlanCtx {
+                substrate: &world.substrate,
+                interner: &world.interner,
+                terrain_objects: &world.terrain_objects,
+                map: &world.map,
+                session: &world.session,
+                playfield_bounds: world.playfield_bounds(),
+                playfield_size_height: world.playfield_size_height(),
                 rules,
-                overlay_registry,
                 warhead,
                 detonation,
-                &mut emit.effects,
-            );
+            }) {
+                if let Some((entity, status)) =
+                    world.substrate.entities.get_mut_with_status(plan.owner_id)
+                {
+                    status.on_bridge_mut().store(plan.on_bridge);
+                    if let Some(locomotor) = entity.locomotor.as_mut() {
+                        locomotor.store_ground_layer(plan.on_bridge);
+                    }
+                }
+                let placed = plan.placement_coord.is_some()
+                    && world
+                        .reveal_constructed_object_at_coord_with_overlay_context(
+                            plan.owner_id,
+                            plan.coord,
+                            plan.facing,
+                            crate::sim::world::lifecycle::PlacementEvidence::EvaluateMark,
+                            rules,
+                            overlay_registry,
+                            run.effects(),
+                        )
+                        .is_some();
+                if placed {
+                    if plan.is_in_air
+                        && let Some(entity) = world.substrate.entities.get_mut(plan.owner_id)
+                    {
+                        entity.begin_free_fall();
+                        entity.mark_on_parachuted();
+                    }
+                    let requested = if warhead.unlimbo_detonate_keep_target {
+                        match detonation.target {
+                            ProjectileTarget::Entity(target_id) => {
+                                Some(crate::sim::combat::TargetKind::Entity(target_id))
+                            }
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    };
+                    let _ = world.assign_target_represented(
+                        plan.owner_id,
+                        requested,
+                        rules,
+                        run.effects(),
+                    );
+                    if let Some(owner) = world.substrate.entities.parasite_mut(plan.owner_id) {
+                        owner.set_limbo_selected(false);
+                    }
+                    if plan.hidden_selected {
+                        world
+                            .substrate
+                            .entities
+                            .set_selected_without_waking(plan.owner_id, true);
+                    }
+                } else {
+                    if let Some(owner) = world.substrate.entities.parasite_mut(plan.owner_id) {
+                        owner.set_limbo_selected(false);
+                    }
+                    crate::sim::movement::ground_pose::foot_set_location(
+                        &mut world.substrate.entities,
+                        plan.owner_id,
+                        plan.coord,
+                        rules,
+                        &world.interner,
+                    );
+                    let health = world
+                        .substrate
+                        .entities
+                        .health(plan.owner_id)
+                        .map_or(0, |health| health.current());
+                    if health > 0 {
+                        let c4_ref = world.interner.intern(&rules.bridge_warheads.c4_name);
+                        let event = EntityDamageEvent::direct_receiver(
+                            plan.owner_id,
+                            health,
+                            0,
+                            crate::sim::combat::RAD_NO_ATTACKER,
+                            Some(plan.owner_owner),
+                            c4_ref,
+                            super::receiver_call::ReceiverCallFlags {
+                                ignore_defenses: true,
+                                arg6: false,
+                            },
+                        );
+                        let mut pings = Vec::new();
+                        let nested = commit_receiver(
+                            world,
+                            run,
+                            event.into(),
+                            rules,
+                            overlay_registry,
+                            &mut pings,
+                        )
+                        .0;
+                        emit.effects.append(nested);
+                        emit.effects.under_attack_events.append(&mut pings);
+                    }
+                }
+            }
         }
         run.shot = outer_shot;
         // Wasm module `Detonated` (RFC 0001 appendix 4.3) once the whole
@@ -4491,25 +4687,41 @@ pub(crate) fn commit_projectiles(
     }
 }
 
+struct UnlimboPlanCtx<'a> {
+    substrate: &'a crate::sim::world::ObjectSubstrate,
+    interner: &'a crate::sim::intern::StringInterner,
+    terrain_objects: &'a crate::sim::terrain_object::TerrainObjectStore,
+    map: &'a crate::sim::world::WorldMap,
+    session: &'a crate::sim::scenario_session::ScenarioSession,
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    rules: &'a RuleSet,
+    warhead: &'a WarheadType,
+    detonation: &'a ProjectileDetonation,
+}
+
+struct UnlimboPlan {
+    owner_id: u64,
+    owner_owner: InternedId,
+    is_in_air: bool,
+    placement_coord: Option<crate::sim::components::DriveCoord>,
+    coord: crate::sim::components::DriveCoord,
+    on_bridge: bool,
+    hidden_selected: bool,
+    facing: u8,
+}
+
 /// Phobos `BulletClass_Logics_Extras` `UnlimboDetonate`
 /// (`Ext/Bullet/Hooks.DetonateLogics.cpp:553..643`): a limboed bullet owner
 /// unlimbos at the detonation point (or a nearby passable cell unless
 /// `ForceLocation`), keeping or clearing its target, falling from the air for
 /// an airborne target, or dying to C4 damage when placement is refused.
-fn apply_unlimbo_detonate(
-    world: &mut Simulation,
-    run: &mut ReceiverRun<'_>,
-    rules: &RuleSet,
-    overlay_registry: Option<&OverlayTypeRegistry>,
-    warhead: &WarheadType,
-    detonation: &ProjectileDetonation,
-    effects: &mut DeathEffects,
-) {
-    let owner_id = detonation.source_id;
+fn plan_unlimbo_detonate(ctx: UnlimboPlanCtx<'_>) -> Option<UnlimboPlan> {
+    let owner_id = ctx.detonation.source_id;
     if owner_id == 0 {
-        return;
+        return None;
     }
-    let Some((owner_type_ref, owner_owner, owner_in_limbo, owner_health)) = world
+    let (owner_type_ref, owner_owner, owner_in_limbo, owner_health) = ctx
         .substrate
         .entities
         .get_with_core(owner_id)
@@ -4520,20 +4732,15 @@ fn apply_unlimbo_detonate(
                 core.status().in_limbo(),
                 core.health().current(),
             )
-        })
-    else {
-        return;
-    };
+        })?;
     if !owner_in_limbo || owner_health <= 0 {
-        return;
+        return None;
     }
-    let Some(owner_object) = world.interner.object_type(owner_type_ref, rules) else {
-        return;
-    };
+    let owner_object = ctx.interner.object_type(owner_type_ref, ctx.rules)?;
     let speed_type = owner_object.speed_type;
     let movement_zone = owner_object.movement_zone;
-    let is_in_air = match detonation.target {
-        ProjectileTarget::Entity(target_id) => world
+    let is_in_air = match ctx.detonation.target {
+        ProjectileTarget::Entity(target_id) => ctx
             .substrate
             .entities
             .get_with_status(target_id)
@@ -4542,24 +4749,24 @@ fn apply_unlimbo_detonate(
                     && crate::sim::movement::air_movement::is_high_flying(
                         target,
                         status,
-                        world.map.resolved_terrain.as_ref(),
-                        Some((rules, &world.interner)),
+                        ctx.map.resolved_terrain.as_ref(),
+                        Some((ctx.rules, ctx.interner)),
                     )
             }),
         _ => false,
     };
     let impact_coord = crate::sim::components::DriveCoord {
-        x: detonation.impact.x,
-        y: detonation.impact.y,
-        z: detonation.impact.z,
+        x: ctx.detonation.impact.x,
+        y: ctx.detonation.impact.y,
+        z: ctx.detonation.impact.z,
     };
-    let terrain = world.map.resolved_terrain.as_ref();
+    let terrain = ctx.map.resolved_terrain.as_ref();
     let mut on_bridge = false;
     let mut placement_coord = None;
-    if warhead.unlimbo_detonate_force_location {
+    if ctx.warhead.unlimbo_detonate_force_location {
         let center = (
-            crate::util::lepton::lepton_to_cell(detonation.impact.x),
-            crate::util::lepton::lepton_to_cell(detonation.impact.y),
+            crate::util::lepton::lepton_to_cell(ctx.detonation.impact.x),
+            crate::util::lepton::lepton_to_cell(ctx.detonation.impact.y),
         );
         if let (Ok(rx), Ok(ry)) = (u16::try_from(center.0), u16::try_from(center.1)) {
             on_bridge = crate::sim::world::cell_has_bridge_head(terrain, (rx, ry));
@@ -4567,8 +4774,8 @@ fn apply_unlimbo_detonate(
         placement_coord = Some(impact_coord);
     } else {
         let center = (
-            crate::util::lepton::lepton_to_cell(detonation.impact.x),
-            crate::util::lepton::lepton_to_cell(detonation.impact.y),
+            crate::util::lepton::lepton_to_cell(ctx.detonation.impact.x),
+            crate::util::lepton::lepton_to_cell(ctx.detonation.impact.y),
         );
         let query = crate::sim::find_nearby_cell::NearbyArgs::plain(
             crate::sim::find_nearby_cell::PassabilityArgs {
@@ -4580,17 +4787,17 @@ fn apply_unlimbo_detonate(
             crate::sim::find_nearby_cell::NearbyFootprint::new(1, 1),
         );
         let found = crate::sim::find_nearby_cell::nearby_passable_cell(
-            world.playfield_bounds(),
-            world.playfield_size_height(),
-            &world.substrate.occupancy,
-            &world.substrate.raw_cell_occupation,
-            &world.substrate.entities,
-            &world.terrain_objects,
-            world.map.zone_grid.as_ref(),
-            world.map.path_grid.as_deref(),
+            ctx.playfield_bounds,
+            ctx.playfield_size_height,
+            &ctx.substrate.occupancy,
+            &ctx.substrate.raw_cell_occupation,
+            &ctx.substrate.entities,
+            ctx.terrain_objects,
+            ctx.map.zone_grid.as_ref(),
+            ctx.map.path_grid.as_deref(),
             terrain,
-            world.map.overlay_grid.as_ref(),
-            world.session.binary_frame(),
+            ctx.map.overlay_grid.as_ref(),
+            ctx.session.binary_frame(),
             center,
             query,
         );
@@ -4601,7 +4808,7 @@ fn apply_unlimbo_detonate(
                 x: deck.x,
                 y: deck.y,
                 z: if is_in_air {
-                    detonation.impact.z
+                    ctx.detonation.impact.z
                 } else {
                     deck.z
                 },
@@ -4609,99 +4816,22 @@ fn apply_unlimbo_detonate(
         }
     }
     let coord = placement_coord.unwrap_or(impact_coord);
-    if let Some((entity, status)) = world.substrate.entities.get_mut_with_status(owner_id) {
-        status.on_bridge_mut().store(on_bridge);
-        if let Some(locomotor) = entity.locomotor.as_mut() {
-            locomotor.store_ground_layer(on_bridge);
-        }
-    }
-    let hidden_selected = world.substrate.entities.parasite(owner_id).limbo_selected();
-    let facing = world
+    let hidden_selected = ctx.substrate.entities.parasite(owner_id).limbo_selected();
+    let facing = ctx
         .substrate
         .entities
-        .body_facing_dir(owner_id, world.session.binary_frame())
+        .body_facing_dir(owner_id, ctx.session.binary_frame())
         .unwrap_or(0);
-    let placed = placement_coord.is_some()
-        && world
-            .reveal_constructed_object_at_coord_with_overlay_context(
-                owner_id,
-                coord,
-                facing,
-                crate::sim::world::lifecycle::PlacementEvidence::EvaluateMark,
-                rules,
-                overlay_registry,
-                run.effects(),
-            )
-            .is_some();
-    if placed {
-        if is_in_air && let Some(entity) = world.substrate.entities.get_mut(owner_id) {
-            entity.begin_free_fall();
-            entity.mark_on_parachuted();
-        }
-        let requested = if warhead.unlimbo_detonate_keep_target {
-            match detonation.target {
-                ProjectileTarget::Entity(target_id) => {
-                    Some(crate::sim::combat::TargetKind::Entity(target_id))
-                }
-                _ => None,
-            }
-        } else {
-            None
-        };
-        let _ = world.assign_target_represented(owner_id, requested, rules, run.effects());
-        if let Some(owner) = world.substrate.entities.parasite_mut(owner_id) {
-            owner.set_limbo_selected(false);
-        }
-        if hidden_selected {
-            world
-                .substrate
-                .entities
-                .set_selected_without_waking(owner_id, true);
-        }
-    } else {
-        if let Some(owner) = world.substrate.entities.parasite_mut(owner_id) {
-            owner.set_limbo_selected(false);
-        }
-        crate::sim::movement::ground_pose::foot_set_location(
-            &mut world.substrate.entities,
-            owner_id,
-            coord,
-            rules,
-            &world.interner,
-        );
-        let health = world
-            .substrate
-            .entities
-            .health(owner_id)
-            .map_or(0, |health| health.current());
-        if health > 0 {
-            let c4_ref = world.interner.intern(&rules.bridge_warheads.c4_name);
-            let event = EntityDamageEvent::direct_receiver(
-                owner_id,
-                health,
-                0,
-                crate::sim::combat::RAD_NO_ATTACKER,
-                Some(owner_owner),
-                c4_ref,
-                super::receiver_call::ReceiverCallFlags {
-                    ignore_defenses: true,
-                    arg6: false,
-                },
-            );
-            let mut pings = Vec::new();
-            let nested = commit_receiver(
-                world,
-                run,
-                event.into(),
-                rules,
-                overlay_registry,
-                &mut pings,
-            )
-            .0;
-            effects.append(nested);
-            effects.under_attack_events.append(&mut pings);
-        }
-    }
+    Some(UnlimboPlan {
+        owner_id,
+        owner_owner,
+        is_in_air,
+        placement_coord,
+        coord,
+        on_bridge,
+        hidden_selected,
+        facing,
+    })
 }
 
 /// Phobos `DetonateOnAllMapObjects` (`Ext/Bullet/Hooks.DetonateLogics.cpp:80..214`):
@@ -4710,24 +4840,22 @@ fn apply_unlimbo_detonate(
 /// (Aircraft, Building, Infantry, Unit), or the `AffectTypes` list's order;
 /// `IgnoreTypes`, `RequireVerses`, `AffectsHouse` and `Full` are honored.
 #[allow(clippy::too_many_arguments)]
-fn apply_detonate_on_all_map_objects(
-    world: &mut Simulation,
-    run: &mut ReceiverRun<'_>,
+fn plan_detonate_on_all_map_objects(
+    entities: &crate::sim::entity_store::EntityStore,
+    projectiles: &crate::sim::projectile::ProjectileStore,
+    interner: &crate::sim::intern::StringInterner,
+    houses: &crate::sim::houses::Houses,
+    house_alliances: &crate::sim::house_diplomacy::HouseAlliances,
+    session: &crate::sim::scenario_session::ScenarioSession,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     rules: &RuleSet,
-    overlay_registry: Option<&OverlayTypeRegistry>,
     detonation: &ProjectileDetonation,
     warhead: &WarheadType,
-    emit: &mut CombatEmit,
-    under_attack_events: &mut Vec<UnderAttackEvent>,
-) {
+) -> Vec<(u64, crate::sim::components::DriveCoord)> {
     use crate::map::entities::EntityCategory;
     use crate::rules::phobos_crit::AffectedTarget;
-    let source_house = receiver_helpers::detonation_source_house(
-        &world.substrate.entities,
-        &world.projectiles,
-        detonation,
-        rules,
-    );
+    let source_house =
+        receiver_helpers::detonation_source_house(entities, projectiles, detonation, rules);
     let affects_target = warhead.detonate_on_all_map_objects_affects_target;
     let category_allowed = |category: EntityCategory| match category {
         EntityCategory::Aircraft => affects_target.contains(AffectedTarget::AIRCRAFT),
@@ -4738,12 +4866,11 @@ fn apply_detonate_on_all_map_objects(
     let mut targets: Vec<u64> = Vec::new();
     if !warhead.detonate_on_all_map_objects_affect_types.is_empty() {
         for type_name in &warhead.detonate_on_all_map_objects_affect_types {
-            for (_, entity, _) in world.substrate.entities.iter_with_core() {
+            for (_, entity, _) in entities.iter_with_core() {
                 if !category_allowed(entity.category()) {
                     continue;
                 }
-                let matches = world
-                    .interner
+                let matches = interner
                     .object_type(entity.type_ref(), rules)
                     .is_some_and(|object| object.id.eq_ignore_ascii_case(type_name));
                 if matches && !targets.contains(&entity.stable_id()) {
@@ -4761,18 +4888,19 @@ fn apply_detonate_on_all_map_objects(
             if !category_allowed(category) {
                 continue;
             }
-            for (_, entity, _) in world.substrate.entities.iter_with_core() {
+            for (_, entity, _) in entities.iter_with_core() {
                 if entity.category() == category {
                     targets.push(entity.stable_id());
                 }
             }
         }
     }
+    let mut selected = Vec::new();
     for target_id in targets {
-        let Some((entity, status)) = world.substrate.entities.get_with_status(target_id) else {
+        let Some((entity, status)) = entities.get_with_status(target_id) else {
             continue;
         };
-        let core_alive = world.substrate.entities.is_live_on_map(target_id);
+        let core_alive = entities.is_live_on_map(target_id);
         if !core_alive
             || status.in_limbo()
             || !status.is_object_alive()
@@ -4780,7 +4908,7 @@ fn apply_detonate_on_all_map_objects(
         {
             continue;
         }
-        let Some(object) = world.interner.object_type(entity.type_ref(), rules) else {
+        let Some(object) = interner.object_type(entity.type_ref(), rules) else {
             continue;
         };
         if warhead
@@ -4795,9 +4923,9 @@ fn apply_detonate_on_all_map_objects(
                 warhead.detonate_on_all_map_objects_affects_house,
                 house,
                 entity.owner(),
-                &world.houses,
-                &world.house_alliances,
-                &world.interner,
+                houses,
+                house_alliances,
+                interner,
             )
         {
             continue;
@@ -4814,7 +4942,7 @@ fn apply_detonate_on_all_map_objects(
                     warhead.percent_at_max_f64,
                     verses,
                     0,
-                    world.session.no_damage(),
+                    session.no_damage(),
                     rules.combat_damage.max_damage,
                 ) != 0
             };
@@ -4825,46 +4953,11 @@ fn apply_detonate_on_all_map_objects(
         let coord = crate::sim::movement::ground_pose::object_get_coords(
             entity,
             status.on_bridge(),
-            world.map.resolved_terrain.as_ref(),
+            terrain,
         );
-        if warhead.detonate_on_all_map_objects_full {
-            let nested = ProjectileDetonation {
-                projectile_id: target_id,
-                source_id: detonation.source_id,
-                target: ProjectileTarget::Entity(target_id),
-                impact: ProjectileCoord::new(coord.x, coord.y, coord.z),
-                payload: detonation.payload,
-                reason: crate::sim::projectile::ProjectileDetonationReason::CritWarhead,
-            };
-            let commit = commit_projectiles(world, run, &[nested], rules, overlay_registry);
-            #[cfg(any(test, feature = "test-support"))]
-            emit.damage_events.extend(commit.damage_events);
-            emit.effects.append(commit.effects);
-            under_attack_events.extend(commit.under_attack_events);
-        } else {
-            // Phobos `DetonateOnAllMapObjects.Full=no` calls
-            // `DamageAreaWithTarget(target coords, (Health * DamageMultiplier) >> 8,
-            // Owner, WH, true, pOwner, target)`.
-            let (nested_effects, _, _) = apply_area_damage_in_run(
-                world,
-                run,
-                rules,
-                overlay_registry,
-                ProjectileCoord::new(coord.x, coord.y, coord.z),
-                detonation.payload.area_damage(),
-                warhead,
-                true,
-                (
-                    detonation.source_id,
-                    source_house,
-                    detonation.payload.warhead,
-                ),
-                Some(target_id),
-                under_attack_events,
-            );
-            emit.effects.append(nested_effects);
-        }
+        selected.push((target_id, coord));
     }
+    selected
 }
 
 #[cfg(all(test, tests_sim_combat_d_z))]
@@ -4884,17 +4977,32 @@ struct KillWeaponSpec {
 /// hook `0x702672`): detonate `KillWeapon` at the damaged target and
 /// `KillWeapon.OnFirer` at its attacker, honoring house/target filters and the
 /// victim type's `SuppressKillWeapons` list.
-fn apply_kill_weapons(
-    world: &mut Simulation,
+struct KillWeaponShot<'a> {
+    weapon: &'a crate::rules::weapon_type::WeaponType,
+    target_id: u64,
+    source_id: Option<u64>,
+    firing_house: Option<InternedId>,
+    impact: ProjectileCoord,
+}
+
+/// Phobos `TechnoExt::ApplyKillWeapon` (`Ext/Techno/WeaponHelpers.cpp:232..254`,
+/// hook `0x702672`): decide the `KillWeapon` shots at the damaged target and
+/// `KillWeapon.OnFirer` at its attacker, honoring house/target filters and the
+/// victim type's `SuppressKillWeapons` list.
+#[allow(clippy::too_many_arguments)]
+fn plan_kill_weapon_shots<'a>(
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    houses: &crate::sim::houses::Houses,
+    house_alliances: &crate::sim::house_diplomacy::HouseAlliances,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     event: &EntityDamageEvent,
     spec: &KillWeaponSpec,
-    rules: &RuleSet,
-    overlay_registry: Option<&OverlayTypeRegistry>,
-    effects: &mut FrameEffects<'_>,
-) {
+    rules: &'a RuleSet,
+) -> Vec<KillWeaponShot<'a>> {
     let target_id = event.target_id;
     let source_id = (event.attacker_id != RAD_NO_ATTACKER
-        && world.substrate.entities.get(event.attacker_id).is_some())
+        && entities.get(event.attacker_id).is_some())
     .then_some(event.attacker_id);
     let Some((
         target_owner,
@@ -4906,44 +5014,33 @@ fn apply_kill_weapons(
         filter_names,
         source_owner,
         source_coord,
-    )) = world
-        .substrate
-        .entities
+    )) = entities
         .get_with_status(target_id)
         .map(|(target, target_status)| {
-            let target_type = world.interner.object_type(target.type_ref(), rules);
+            let target_type = interner.object_type(target.type_ref(), rules);
             let target_category = target.category();
             let target_is_strange = target_category.is_structure()
                 && target_type.is_some_and(|object| object.is_1x1_with_undeploy());
             let target_coord = crate::sim::movement::ground_pose::object_get_coords(
                 target,
                 target_status.on_bridge(),
-                world.map.resolved_terrain.as_ref(),
+                terrain,
             );
             let suppress = target_type.is_some_and(|object| object.suppress_kill_weapons);
             let filter_names = target_type
                 .map(|object| object.suppress_kill_weapon_types.clone())
                 .unwrap_or_default();
             let has_filters = !filter_names.is_empty();
-            let source_owner = source_id.and_then(|id| {
-                world
-                    .substrate
-                    .entities
-                    .get(id)
-                    .map(|source| source.owner())
-            });
+            let source_owner =
+                source_id.and_then(|id| entities.get(id).map(|source| source.owner()));
             let source_coord = source_id.and_then(|id| {
-                world
-                    .substrate
-                    .entities
-                    .get_with_status(id)
-                    .map(|(source, source_status)| {
-                        crate::sim::movement::ground_pose::object_get_coords(
-                            source,
-                            source_status.on_bridge(),
-                            world.map.resolved_terrain.as_ref(),
-                        )
-                    })
+                entities.get_with_status(id).map(|(source, source_status)| {
+                    crate::sim::movement::ground_pose::object_get_coords(
+                        source,
+                        source_status.on_bridge(),
+                        terrain,
+                    )
+                })
             });
             (
                 target.owner(),
@@ -4958,7 +5055,7 @@ fn apply_kill_weapons(
             )
         })
     else {
-        return;
+        return Vec::new();
     };
     let source_house = source_owner.or(event.source_house);
     let suppressed = |name: &str| {
@@ -4968,13 +5065,7 @@ fn apply_kill_weapons(
                     .iter()
                     .any(|filter| filter.eq_ignore_ascii_case(name)))
     };
-    let mut shots: Vec<(
-        &crate::rules::weapon_type::WeaponType,
-        u64,
-        Option<u64>,
-        Option<InternedId>,
-        ProjectileCoord,
-    )> = Vec::new();
+    let mut shots = Vec::new();
     if let Some(name) = spec.target_weapon.as_deref()
         && let Some(weapon) = rules.weapon(name)
         && !suppressed(name)
@@ -4983,20 +5074,20 @@ fn apply_kill_weapons(
                 spec.target_house,
                 house,
                 target_owner,
-                &world.houses,
-                &world.house_alliances,
-                &world.interner,
+                houses,
+                house_alliances,
+                interner,
             )
         })
         && super::crit::techno_eligible(target_category, target_is_strange, spec.target_allowed)
     {
-        shots.push((
+        shots.push(KillWeaponShot {
             weapon,
             target_id,
             source_id,
-            source_house,
-            ProjectileCoord::new(target_coord.x, target_coord.y, target_coord.z),
-        ));
+            firing_house: source_house,
+            impact: ProjectileCoord::new(target_coord.x, target_coord.y, target_coord.z),
+        });
     }
     if let Some(name) = spec.on_firer_weapon.as_deref()
         && let Some(weapon) = rules.weapon(name)
@@ -5008,43 +5099,21 @@ fn apply_kill_weapons(
             spec.on_firer_house,
             source_owner,
             target_owner,
-            &world.houses,
-            &world.house_alliances,
-            &world.interner,
+            houses,
+            house_alliances,
+            interner,
         )
         && super::crit::techno_eligible(target_category, target_is_strange, spec.on_firer_allowed)
     {
-        shots.push((
+        shots.push(KillWeaponShot {
             weapon,
-            source_id,
-            Some(source_id),
-            None,
-            ProjectileCoord::new(source_coord.x, source_coord.y, source_coord.z),
-        ));
+            target_id: source_id,
+            source_id: Some(source_id),
+            firing_house: None,
+            impact: ProjectileCoord::new(source_coord.x, source_coord.y, source_coord.z),
+        });
     }
-    for (weapon, target_id, source_id, firing_house, impact) in shots {
-        let cell = (
-            crate::util::lepton::lepton_to_cell(impact.x)
-                .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
-            crate::util::lepton::lepton_to_cell(impact.y)
-                .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
-        );
-        world.detonate_weapon_at_cell(
-            rules,
-            overlay_registry,
-            crate::sim::world::InPlaceDetonation {
-                weapon: Some(weapon),
-                warhead: None,
-                cell,
-                target: Some(target_id),
-                source: source_id,
-                firing_house,
-                damage: None,
-                impact: Some(impact),
-            },
-            effects,
-        );
-    }
+    shots
 }
 
 #[cfg(all(test, tests_sim_combat_d_z))]
