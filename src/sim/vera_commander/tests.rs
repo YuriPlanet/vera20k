@@ -6809,7 +6809,7 @@ fn a_profitable_third_field_waits_for_radar_and_lab() {
     let (mut sim, owner) = field_arena(&rules, &[(31, 31), (20, 42)], &[(31, 35), (8, 24)]);
     sim.session_mut_for_test().set_binary_frame_for_test(3600);
     sim.houses_mut_for_test().get_mut(&owner).unwrap()
-        .economy_mut_for_test().set_credits_for_test(10000);
+        .economy_mut_for_test().set_credits_for_test(5000);
     let tuning = BrainTuning {
         next_gen: true, smart_macro: true, radar_frames: 15000, lab_frames: 15000,
         refinery_at_ore: true, refineries_per_field: true, refinery_needs_ore: true,

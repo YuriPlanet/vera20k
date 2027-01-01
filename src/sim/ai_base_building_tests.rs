@@ -857,7 +857,7 @@ fn war_factory_rules(extra: &str) -> RuleSet {
              [Countries]\n0=Americans\n[Americans]\nSide=Allied\n\
              [InfantryTypes]\n[AircraftTypes]\n[VehicleTypes]\n\
              [BuildingTypes]\n0=YARD\n1=WEAP\n2=POWR\n3=BARR\n\
-             [YARD]\nStrength=1000\nConstructionYard=yes\nOwner=Americans\n\
+             [YARD]\nStrength=1000\nConstructionYard=yes\nFactory=BuildingType\nOwner=Americans\n\
              [WEAP]\nStrength=1000\nFactory=UnitType\nOwner=Americans\nTechLevel=1\n{extra}\n\
              [POWR]\nStrength=1000\nOwner=Americans\n\
              [BARR]\nStrength=1000\nOwner=Americans\n\
@@ -954,9 +954,10 @@ fn planned_with_existing(
 fn a_third_war_factory_waits_only_for_a_supported_tech_path() {
     use crate::rules::vera_ai::AiProfile;
     let profile = AiProfile::Adaptive;
-    for (path, built, count) in [(true, false, 2), (true, true, 3), (false, false, 3)] {
-        let rules = war_factory_rules(if path { "[AI]\nBuildConst=YARD\nBuildWeapons=WEAP\nBuildTech=BARR\n[BARR]\nTechLevel=1" } else { "" });
-        assert_eq!(planned_with_existing(&rules, profile, 30000, 2, built), count, "{path} {built}");
+    for (level, built, count) in [(1, false, 2), (1, true, 3), (-1, false, 3), (0, false, 3)] {
+        let lab = format!("[AI]\nBuildConst=YARD\nBuildWeapons=WEAP\nBuildTech=BARR\n[BARR]\nTechLevel={level}\nPrerequisite=POWR");
+        let rules = war_factory_rules(if level == 0 { "" } else { &lab });
+        assert_eq!(planned_with_existing(&rules, profile, 30000, 2, built), count, "{level} {built}");
     }
 }
 

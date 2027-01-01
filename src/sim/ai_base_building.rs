@@ -1806,7 +1806,19 @@ fn vera_extra_factory(
         && crate::sim::ai_buildable::first_buildable_from_array(
             rules, &rules.build_tech_types, interner.resolve(house.house_type_id()),
             house.side_index(), session.game_options().super_weapons,
-        ).is_some()
+        ).is_some_and(|lab| {
+            use crate::sim::production::{RequirementStatus, requirements_met};
+            // The radar may still be missing. Ignore that prerequisite,
+            // but respect disabled types, scenario bans and build limits.
+            matches!(requirements_met(
+                &substrate.entities, interner, type_tech_levels, session, debug_tools,
+                houses, rules, owner, house, lab,
+            ), RequirementStatus::Complete | RequirementStatus::Overridden)
+                && can_build(
+                    &substrate.entities, interner, type_tech_levels, production, session,
+                    debug_tools, houses, triggers, ext_modules, rules, owner, lab, true, false,
+                ) == CanBuild::Yes
+        })
         && !substrate.entities.live_slots().any(|slot| {
             slot.owner() == owner && slot.category().is_structure()
                 && !slot.status().in_limbo() && !slot.status().is_dying()

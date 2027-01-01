@@ -2032,11 +2032,11 @@ fn think_with_cache(
     // over time, so a low cash balance between deliveries is normal.
     let opening_tech = || {
         if !tuning.next_gen || !tuning.smart_macro || factories.war_factories == 0
-            || refineries < REFINERIES_FIRST || slave_miner_economy
+            || refineries < first_refineries || (!land_reach && factories.naval_yards == 0)
         {
             return None;
         }
-        let income = harvesters >= REFINERIES_FIRST && !situation.income_inactive;
+        let income = !slave_miner_economy && harvesters >= REFINERIES_FIRST && !situation.income_inactive;
         let index = wanted_building_with_context(
             sim, rules, &view, profiles, Some(&roster),
             false, true, true, false, false, factories.airfields,
@@ -2045,7 +2045,10 @@ fn think_with_cache(
         let unlock = rules.build_radar_types.iter().chain(&rules.build_tech_types)
             .any(|name| name.eq_ignore_ascii_case(&ty.id));
         let funded = money >= 2 * LAB_CREDITS && sim.cost_of(owner, ty, rules) <= money - LAB_CREDITS;
-        (unlock && (income || funded)).then_some(index)
+        // Even between loads, prefer this unlock over another fixed
+        // refinery. The landing and income recovery paths run separately.
+        let expanding = !slave_miner_economy && refinery().is_some();
+        (unlock && (income || funded || expanding)).then_some(index)
     };
     let wanted_before = state.wanted_building;
     // Spare power (`PowerMargin=`): a power plant first while on low power,
