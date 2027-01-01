@@ -47,6 +47,15 @@ impl RuleSet {
     /// [`Self::kratos`], [`Self::npatch`]) also count the keys only these
     /// readers read.
     pub fn from_processed_rules(processed: &ProcessedRulesLayers) -> Result<Self, RulesError> {
+        Self::boxed_from_processed_rules(processed).map(|rules| *rules)
+    }
+
+    /// [`Self::from_processed_rules`], boxed as soon as the rules are put
+    /// together, for loads with deep frames of their own. Unoptimized, each step
+    /// that hands them up by value keeps several whole copies in its frame.
+    pub(crate) fn boxed_from_processed_rules(
+        processed: &ProcessedRulesLayers,
+    ) -> Result<Box<Self>, RulesError> {
         let _ares_way = crate::rules::ares_switch::read_ares_way(
             processed.native_registry_state().reads_ares_way(),
         );
@@ -263,7 +272,7 @@ impl RuleSet {
             .filter(|&handle| self.object_by_handle(handle).id == id)
     }
 
-    fn project(processed: &ProcessedRulesLayers) -> Result<Self, RulesError> {
+    fn project(processed: &ProcessedRulesLayers) -> Result<Box<Self>, RulesError> {
         processed.validate_saved_state()?;
         let mut rules = Self::from_projected_ini(
             processed,
@@ -1653,7 +1662,7 @@ impl RuleSet {
     fn from_projected_ini(
         processed: &ProcessedRulesLayers,
         country_side_registry: ProjectedCountrySideRegistry,
-    ) -> Result<Self, RulesError> {
+    ) -> Result<Box<Self>, RulesError> {
         let ini = processed.ini();
         let production: ProductionRules = ProductionRules::from_ini(ini);
         let mut general: GeneralRules = GeneralRules::from_ini(ini);
@@ -2118,7 +2127,7 @@ impl RuleSet {
             &mut combat_damage,
             &mut warhead_types,
         );
-        let mut rules = RuleSet {
+        let mut rules = Box::new(RuleSet {
             object_list,
             object_index,
             serial: next_rule_set_serial(),
@@ -2306,7 +2315,7 @@ impl RuleSet {
             // The boundary-sensitive RulesLayerStack hash.
             source_ini_hash: processed.content_hash(),
             match_cheat: None,
-        };
+        });
         rules.rebuild_animation_sequences();
         rules.bind_dropship_sides();
         Ok(rules)
