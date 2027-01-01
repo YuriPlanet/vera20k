@@ -362,8 +362,16 @@ In a LAN game, turns between command frames run at the next one.
   `vera_ai_adaptive.ini`; the historical commanders keep it off) mends
   first the bridge that opens the most: the way to the enemy, then a bridge
   that joins its home to an ore field it knows, one of its refineries or
-  its miners, however far from its base. It can send an engineer directly to
-  the repair hut, even across unexplored terrain. Its factories weigh the
+  its miners, or a technology building. With a zone map, it waits for
+  a refinery, a vehicle factory and 1,500 credits for a resource route
+  or 2,500 for a purely military route. It can send an engineer directly
+  to the repair hut, even across unexplored terrain.
+  Before buying a ferry, the adaptive commander checks for walls around
+  land objectives. An available vehicle can drive through a crushable
+  fence between open cells or fire a wall-breaking weapon. A suitable
+  carrier can take an engineer, unload outside the blast area, then fire
+  its own weapon. The engineer waits for a walkable entrance.
+  Its factories weigh the
   enemy's fliers as a front of their own, by their share of the enemy units
   it knows, so a fleet of Kirovs draws anti-aircraft by its size
   (`AirFront=`), and weigh the army's edge on each front by its square

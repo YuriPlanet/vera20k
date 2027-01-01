@@ -1351,6 +1351,10 @@ fn think_with_cache(
             && safe_for_engineer(&view, tuning.next_gen, cell)
             && home_infantry_reach.is_none_or(|home| {
                 army::tech_rides::site_reach(sim, home.zone(), cell) == Some(home)
+                    || (tuning.next_gen && !tuning.turtle
+                        && army::tech_rides::can_deliver_through_wall(
+                            sim, rules, &view, profiles, &state.army, &roster, cell,
+                        ))
             })
     };
     let pending_engineers = if tuning.next_gen {

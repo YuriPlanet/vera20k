@@ -494,6 +494,155 @@ pub(super) fn preferred_power(
         .map(|&(id, _)| id)
 }
 
+// Test the empty hull. A passenger can temporarily turn the weapon into
+// a repair tool. Only fire after the passenger is physically outside.
+fn armed_car(p: &Profile) -> bool {
+    p.kind == Kind::Vehicle
+        && !p.flies
+        && !p.naval
+        && p.speed > 0
+        && p.passengers > 0
+        && !p.no_manual_enter
+        && (!p.open_topped || p.gunner)
+        && p.bridge_blow > 0
+        && p.hits_land
+        && !p.only_submerged
+        && p.ground_range > p.splash + 2
+}
+
+pub(in super::super) fn can_deliver_through_wall(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    ps: &Profiles,
+    state: &ArmyState,
+    roster: &crate::sim::commander_bridge::PlayerBuildRoster<'_>,
+    site: Cell,
+) -> bool {
+    use super::super::supply;
+    use crate::sim::ai_unit_choice::UnitChoiceKind;
+    if state.tech_ride.is_some() || !safe(view, site) {
+        return false;
+    }
+    let Some(home) = infantry_reach_near(sim, view.base_center) else {
+        return false;
+    };
+    let Some(at) = access::opening(sim, rules, view, home, site) else {
+        return false;
+    };
+    if !safe(view, at) {
+        return false;
+    }
+    supply::supplied(sim, view, ps, |u| {
+        u.passengers == 0
+            && distance_sq(u.cell, view.base_center) <= 25 * 25
+            && !committed_to_trip(view, state, u)
+            && !insertion::reserved(state, u.id)
+            && !state.boarding.values().any(|&(to, _)| to == u.id)
+            && !out_with_attack(state, u.id)
+    })
+    .filter(|&id| ps.get(id).is_some_and(armed_car))
+    .any(|car| {
+        ps.production_candidates(UnitChoiceKind::Infantry)
+            .iter()
+            .any(|&(_, id, index)| {
+                ps.profile_at(index).kind == Kind::Engineer
+                    && accepts(sim, rules, car, id)
+                    && sim
+                        .interner()
+                        .object_type(id, rules)
+                        .is_some_and(|b| roster.can_build(sim, rules, b))
+            })
+    })
+}
+
+// On this bank, leave room for the passenger outside the blast radius.
+// Use the actual ground route on both sides of the passenger door.
+fn outside_wall(
+    sim: &Simulation,
+    view: &View,
+    ps: &Profiles,
+    car: &Own,
+    foot: Reach,
+    at: Cell,
+) -> Option<Cell> {
+    let p = ps.get(car.type_id)?;
+    if !armed_car(p) || !safe(view, at) {
+        return None;
+    }
+    let road = reach_of(sim, ps, car)?;
+    let radius = p.ground_range.min(7) as i16;
+    let clear = |c: Cell| {
+        reach_at(sim, foot.zone(), c) == Some(foot)
+            && sim
+                .occupancy()
+                .first_building_on_layer(c.0, c.1, MovementLayer::Ground)
+                .is_none()
+    };
+    (-radius..=radius)
+        .flat_map(|dx| (-radius..=radius).map(move |dy| (dx, dy)))
+        .filter_map(|(x, y)| Some((at.0.checked_add_signed(x)?, at.1.checked_add_signed(y)?)))
+        .filter(|&c| {
+            let d = distance_sq(at, c);
+            d >= (p.splash + 3).pow(2)
+                && d <= i32::from(radius).pow(2)
+                && reaches(sim, road, c, 0)
+                && clear(c)
+                && safe(view, c)
+                && access::neighbours(c).all(clear)
+        })
+        .min_by_key(|&c| (distance_sq(view.base_center, c), c))
+}
+
+fn wait_for_rider(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    ps: &Profiles,
+    state: &ArmyState,
+    orders: &mut Orders<'_>,
+) {
+    use super::super::supply;
+    let Some(rider) = supply::pending(sim, view)
+        .find(|&id| ps.get(id).is_some_and(|p| p.kind == Kind::Engineer))
+        .or_else(|| {
+            view.own
+                .iter()
+                .find(|u| u.kind == Kind::Engineer && supply::leaving(sim, view, ps, u))
+                .map(|u| u.type_id)
+        })
+    else {
+        return;
+    };
+    let Some(foot) = infantry_reach_near(sim, view.base_center) else {
+        return;
+    };
+    let Some(wall) = view
+        .tech
+        .iter()
+        .filter(|&&(id, c)| safe(view, c) && !hut_given_up(state, id, view.frame))
+        .find_map(|&(_, site)| access::opening(sim, rules, view, foot, site))
+    else {
+        return;
+    };
+    if let Some(car) = view
+        .army()
+        .filter(|u| {
+            u.passengers == 0
+                && !orders.held(u.id)
+                && distance_sq(u.cell, view.base_center) <= 18 * 18
+                && oil_post::available(view, state, u)
+                && ps.get(u.type_id).is_some_and(armed_car)
+                && fits_type(sim, rules, u, rider)
+                && unit_reaches(sim, ps, u, wall, 1)
+                && safe(view, wall)
+        })
+        .min_by_key(|u| distance_sq(u.cell, view.base_center))
+    {
+        orders.hold(car.id);
+    }
+}
+
 fn plan(
     sim: &Simulation,
     rules: &RuleSet,
@@ -525,10 +674,11 @@ fn plan(
             let walk = site_reach(sim, foot.zone(), c) == Some(foot);
             let dist = distance_sq(eng.cell, c);
             let rank = priority(sim, rules, view.owner, id);
-            if (!walk && (access::opening(sim, rules, view, foot, c).is_some()
-                || reach::site_hut(sim, view, state, foot, c).is_some()))
+            let breach = (!walk).then(|| access::opening(sim, rules, view, foot, c)).flatten();
+            let by_road = walk || breach.is_some();
+            if (!by_road && reach::site_hut(sim, view, state, foot, c).is_some())
                 || (walk && dist < 35 * 35)
-                || (!walk && rank.is_none())
+                || (!by_road && rank.is_none())
                 || !safe(view, c)
                 || hut_given_up(state, id, view.frame)
                 || state.hut_trips.values().any(|t| t.hut == id)
@@ -566,16 +716,19 @@ fn plan(
                 if p.no_manual_enter
                     || p.passengers < 1
                     || !fits(sim, rules, car, eng)
-                    || (walk && (pickup > 12 * 12 || p.flies || p.naval || p.speed <= 0))
-                    || (!walk && (car.kind != Kind::Transport || !crosses(p)))
+                    || (by_road && (pickup > 12 * 12 || p.flies || p.naval || p.speed <= 0))
+                    || (!by_road && (car.kind != Kind::Transport || !crosses(p)))
                     || (!p.flies
                         && !reach_of(sim, profiles, car)
                             .is_some_and(|r| reaches(sim, r, eng.cell, 1)))
-                    || landing(sim, view, profiles, car, c).is_none()
+                    || match breach {
+                        Some(at) => outside_wall(sim, view, profiles, car, foot, at).is_none(),
+                        None => landing(sim, view, profiles, car, c).is_none(),
+                    }
                 {
                     continue;
                 }
-                let key = (walk, rank.unwrap_or(2), dist, pickup, car.id, eng.id, id);
+                let key = (by_road, rank.unwrap_or(2), dist, pickup, car.id, eng.id, id);
                 if best.is_none_or(|(k, _)| key < k) {
                     best = Some((
                         key,
@@ -608,6 +761,7 @@ pub(super) fn manage_tech_ride(
         .take()
         .or_else(|| plan(sim, rules, view, profiles, state, orders))
     else {
+        wait_for_rider(sim, rules, view, profiles, state, orders);
         return;
     };
     let Some(car) = view.unit(ride.carrier).filter(|c| !c.in_team) else {
@@ -635,7 +789,14 @@ pub(super) fn manage_tech_ride(
         .map(|t| t.1)
         .filter(|&c| !ride.returning && age < 1800 && safe(view, c));
     if loaded {
-        let dest = goal.and_then(|c| landing(sim, view, profiles, car, c));
+        let dest = goal.and_then(|c| {
+            if let Some(foot) = infantry_reach_near(sim, view.base_center)
+                && let Some(at) = access::opening(sim, rules, view, foot, c)
+            {
+                return outside_wall(sim, view, profiles, car, foot, at);
+            }
+            landing(sim, view, profiles, car, c)
+        });
         // A contested door or landing cell can disappear for a few
         // observations. Keep the passenger aboard at a safe pickup point
         // instead of immediately unloading and boarding the same pair.
@@ -679,6 +840,22 @@ pub(super) fn manage_tech_ride(
         .filter(|e| !e.in_team && !orders.held(e.id))
     {
         if ride.loaded {
+            if let Some(c) = goal
+                && let Some(foot) = reach_of(sim, profiles, eng)
+                && let Some(at) = access::opening(sim, rules, view, foot, c)
+                && let Some(p) = profiles.get(car.type_id).filter(|p| armed_car(p))
+                && car.passengers == 0 && safe(view, at) && safe(view, eng.cell)
+                && distance_sq(eng.cell, at) <= 11 * 11
+                && distance_sq(eng.cell, at) > (p.splash + 1).pow(2)
+            {
+                if car.mission != Some(MissionType::Unload) {
+                    orders.fire_at_cell(state, &[car], at);
+                }
+                orders.hold(eng.id);
+                orders.hold(car.id);
+                state.tech_ride = Some(ride);
+                return;
+            }
             if let Some(cell) = goal.filter(|&at| can_walk_to_site(sim, profiles, eng, at)) {
                 orders.capture(state, eng, ride.target);
                 state.hut_trips.insert(

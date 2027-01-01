@@ -4,7 +4,7 @@
 use super::*;
 type Cell = (u16, u16);
 
-fn neighbours((x, y): Cell) -> impl Iterator<Item = Cell> {
+pub(super) fn neighbours((x, y): Cell) -> impl Iterator<Item = Cell> {
     [(-1, 0), (1, 0), (0, -1), (0, 1)]
         .into_iter()
         .filter_map(move |(a, b)| Some((x.checked_add_signed(a)?, y.checked_add_signed(b)?)))
@@ -172,6 +172,11 @@ pub(super) fn clear(
     let sites = view
         .tech
         .iter()
+        .filter(|&&(id, _)| {
+            state
+                .tech_ride
+                .is_none_or(|r| r.returning || r.target != id)
+        })
         .map(|&(_, at)| (true, at))
         .chain(state.ore.iter().map(|&at| (false, at)));
     let Some((_, _, at)) = sites
