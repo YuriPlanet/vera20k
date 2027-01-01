@@ -644,7 +644,8 @@ mod tests {
                 .is_none()
         );
         editor.set_search("crate".into(), str::to_owned);
-        assert_eq!(editor.rows().len(), 2);
+        // UpgradeCrateLimit, ExtraUpgradeCrates, then the three crate economy sliders.
+        assert_eq!(editor.rows().len(), 5);
         assert!(editor.rows().iter().all(|row| !row.is_heading()));
         editor.set_search("MinimapBeacons".into(), str::to_owned);
         assert_eq!(editor.rows().len(), 1);

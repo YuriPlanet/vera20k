@@ -1419,6 +1419,36 @@ fn widget_text(
         SUPERWEAPON_LIMIT => crate::ui::skirmish_shell::game_options::superweapon_limit_text(
             crate::rules::personal_rules::admitted_superweapon_limit(bar.value),
         ),
+        CRATE_MAXIMUM | CRATE_MINIMUM => {
+            crate::ui::skirmish_shell::game_options::crate_count_text(
+                crate::util::play_profiles::step_value(
+                    &crate::util::play_profiles::CRATE_COUNT_STEPS,
+                    bar.value,
+                ),
+            )
+        }
+        CRATE_REGEN => crate::ui::skirmish_shell::game_options::crate_regen_text(
+            crate::util::play_profiles::step_value(
+                &crate::util::play_profiles::CRATE_REGEN_STEPS,
+                bar.value,
+            ),
+        ),
+        TIBERIUM_VALUE_PERCENT => {
+            crate::ui::skirmish_shell::game_options::tiberium_value_text(
+                crate::util::play_profiles::step_value(
+                    &crate::util::play_profiles::TIBERIUM_PERCENT_STEPS,
+                    bar.value,
+                ) as u16,
+            )
+        }
+        TIBERIUM_GROWTH_PERCENT => {
+            crate::ui::skirmish_shell::game_options::tiberium_growth_text(
+                crate::util::play_profiles::step_value(
+                    &crate::util::play_profiles::TIBERIUM_PERCENT_STEPS,
+                    bar.value,
+                ) as u16,
+            )
+        }
         _ => return None,
     })
 }
@@ -1440,6 +1470,8 @@ fn option_ids(view: &SetupView, layout: &MultiplayerSetupLayout) -> Vec<u16> {
             SUPERWEAPON_LIMIT,
             GAME_OPTIONS_PAGE,
         ]);
+        ids.extend(ECONOMY_CAPTIONS);
+        ids.extend(ECONOMY_TRACKBARS);
     }
     let shown = view
         .trackbars

@@ -1095,6 +1095,8 @@ fn resume_player_file(
             let parasite_default: &[u8] = &[0, 0, 8, 0];
             // The Phobos Jumpjet override read state defaults to nine `None`s.
             let jumpjet_default: &[u8] = &[0; 9];
+            // No target yet for the Phobos Gattling rate-down reset (`LastTargetID`).
+            let rate_down_no_target: &[u8] = &[0xFF; 4];
             // The Kratos AttachEffect fields default to an empty per-entity
             // state and an empty rules catalog (`Some(catalog)`).
             let ae_state_default = crate::sim::snapshot::migration::KRATOS_AE_STATE_DEFAULT;
@@ -1103,7 +1105,8 @@ fn resume_player_file(
             // constructor fills: an unstarted clock, a Phobos `[CrateRules]`
             // default (`UnitCrateVehicleCap=50`, `FreeMCV.CreditsThreshold=1500`),
             // the stock `MissingCameo=XXICON.SHP` name, the third `[Colors]`
-            // entry `TimerBlinkColorScheme=5`, or the Kratos AttachEffect
+            // entry `TimerBlinkColorScheme=5`, the Phobos rate-down
+            // `LastTargetID=0xFFFFFFFF` sentinel, or the Kratos AttachEffect
             // defaults (`KratosAeState::default`, `Some(KratosAeCatalog::default)`).
             let mut expected = std::collections::BTreeMap::new();
             for (_, fill) in GameSnapshot::inserted_field_fills(&original, header.layout).unwrap() {
@@ -1116,6 +1119,7 @@ fn resume_player_file(
                         || fill == deploy_anim_yes
                         || fill == parasite_default
                         || fill == jumpjet_default
+                        || fill == rate_down_no_target
                         || fill == ae_state_default
                         || fill == ae_catalog_default
                         || fill.iter().all(|&byte| byte == 0),
