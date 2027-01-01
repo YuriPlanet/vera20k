@@ -4529,8 +4529,17 @@ fn apply_unlimbo_detonate(
         z: detonation.impact.z,
     };
     let terrain = world.map.resolved_terrain.as_ref();
-    let coord = if warhead.unlimbo_detonate_force_location {
-        impact_coord
+    let mut on_bridge = false;
+    let mut placement_coord = None;
+    if warhead.unlimbo_detonate_force_location {
+        let center = (
+            crate::util::lepton::lepton_to_cell(detonation.impact.x),
+            crate::util::lepton::lepton_to_cell(detonation.impact.y),
+        );
+        if let (Ok(rx), Ok(ry)) = (u16::try_from(center.0), u16::try_from(center.1)) {
+            on_bridge = crate::sim::world::cell_has_bridge_head(terrain, (rx, ry));
+        }
+        placement_coord = Some(impact_coord);
     } else {
         let center = (
             crate::util::lepton::lepton_to_cell(detonation.impact.x),
@@ -4561,37 +4570,44 @@ fn apply_unlimbo_detonate(
             query,
         );
         if let Some(cell) = found {
-            let ground = crate::sim::projectile::cell_ground_coord(terrain, cell.0, cell.1);
-            crate::sim::components::DriveCoord {
-                x: ground.x,
-                y: ground.y,
+            on_bridge = crate::sim::world::cell_has_bridge_head(terrain, cell);
+            let deck = crate::sim::projectile::cell_target_coord(terrain, cell.0, cell.1);
+            placement_coord = Some(crate::sim::components::DriveCoord {
+                x: deck.x,
+                y: deck.y,
                 z: if is_in_air {
                     detonation.impact.z
                 } else {
-                    ground.z
+                    deck.z
                 },
-            }
-        } else {
-            impact_coord
+            });
         }
-    };
+    }
+    let coord = placement_coord.unwrap_or(impact_coord);
+    if let Some((entity, status)) = world.substrate.entities.get_mut_with_status(owner_id) {
+        status.on_bridge_mut().store(on_bridge);
+        if let Some(locomotor) = entity.locomotor.as_mut() {
+            locomotor.store_ground_layer(on_bridge);
+        }
+    }
     let hidden_selected = world.substrate.entities.parasite(owner_id).limbo_selected();
     let facing = world
         .substrate
         .entities
         .body_facing_dir(owner_id, world.session.binary_frame())
         .unwrap_or(0);
-    let placed = world
-        .reveal_constructed_object_at_coord_with_overlay_context(
-            owner_id,
-            coord,
-            facing,
-            crate::sim::world::lifecycle::PlacementEvidence::EvaluateMark,
-            rules,
-            overlay_registry,
-            run.effects(),
-        )
-        .is_some();
+    let placed = placement_coord.is_some()
+        && world
+            .reveal_constructed_object_at_coord_with_overlay_context(
+                owner_id,
+                coord,
+                facing,
+                crate::sim::world::lifecycle::PlacementEvidence::EvaluateMark,
+                rules,
+                overlay_registry,
+                run.effects(),
+            )
+            .is_some();
     if placed {
         if is_in_air && let Some(entity) = world.substrate.entities.get_mut(owner_id) {
             entity.begin_free_fall();
@@ -4658,6 +4674,7 @@ fn apply_unlimbo_detonate(
             )
             .0;
             effects.append(nested);
+            effects.under_attack_events.append(&mut pings);
         }
     }
 }

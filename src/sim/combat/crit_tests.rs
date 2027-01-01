@@ -1776,6 +1776,57 @@ fn phobos_unlimbo_detonate_returns_a_limboed_owner_to_the_map() {
 }
 
 #[test]
+fn phobos_unlimbo_detonate_ignores_an_unrepresented_detonation() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         UnlimboDetonate=yes\n",
+        "",
+        "",
+        "Russians",
+    );
+    sim.techno_limbo_with_context(firer, crate::sim::world::UninitContext::new(&rules));
+    shoot(&mut sim, &rules, "WH", firer, target, 0);
+    let (_, status) = sim.entities().get_with_status(firer).expect("firer");
+    assert!(
+        status.in_limbo(),
+        "a synthetic detonation without a represented bullet does not unlimbo its source"
+    );
+}
+
+#[test]
+fn phobos_unlimbo_detonate_places_owner_on_a_bridge_cell() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         UnlimboDetonate=yes\n",
+        "",
+        "",
+        "Russians",
+    );
+    {
+        let terrain = sim.map.resolved_terrain.as_mut().expect("terrain");
+        for y in 18..=22 {
+            for x in 20..=24 {
+                terrain
+                    .cell_mut_for_test(x, y)
+                    .expect("bridge cell")
+                    .bridge_facts
+                    .raw_flags |= crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
+            }
+        }
+    }
+    sim.techno_limbo_with_context(firer, crate::sim::world::UninitContext::new(&rules));
+    shoot_live(&mut sim, &rules, "WH", firer, target, 0, 9003);
+    let (_, status) = sim.entities().get_with_status(firer).expect("firer");
+    assert!(!status.in_limbo(), "owner returns to the map");
+    assert!(
+        status.on_bridge(),
+        "UnlimboDetonate restores the owner onto the bridge deck"
+    );
+}
+
+#[test]
 fn phobos_create_gap_clears_the_current_players_revealed_cells() {
     let (mut sim, rules, firer, target) = scene(
         "",
@@ -1867,4 +1918,85 @@ fn phobos_detonate_on_all_map_objects_hits_distant_enemy_units() {
     );
     assert!(health(&sim, target) < target_before);
     assert_eq!(health(&sim, firer), firer_before, "allies are not affected");
+}
+
+#[test]
+fn phobos_detonate_on_all_map_objects_ignores_an_unrepresented_detonation() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "CellSpread=0\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         DetonateOnAllMapObjects=yes\nDetonateOnAllMapObjects.Full=no\n\
+         DetonateOnAllMapObjects.AffectsTarget=units\n\
+         DetonateOnAllMapObjects.AffectsHouse=enemies\n",
+        "",
+        "",
+        "Russians",
+    );
+    let distant = sim
+        .spawn_object("TARGET", "Russians", 28, 28, 0, &rules)
+        .expect("distant target");
+    let distant_before = health(&sim, distant);
+    shoot(&mut sim, &rules, "WH", firer, target, 100);
+    assert_eq!(
+        health(&sim, distant),
+        distant_before,
+        "a synthetic detonation without a represented bullet does not run all-map damage"
+    );
+}
+
+#[test]
+fn phobos_spawns_crate_runs_before_launch_sw() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let (mut sim, rules, firer, target) = scene_with_firer(
+        "",
+        "SpawnsCrate0.Type=Money\nSpawnsCrate0.Weight=1\n\
+         SpawnsCrate1.Type=Unit\nSpawnsCrate1.Weight=1\n\
+         LaunchSW=0\nLaunchSW.IgnoreInhibitors=yes\nLaunchSW.IgnoreDesignators=yes\n",
+        "",
+        "[SuperWeaponTypes]\n0=Strike\n[Strike]\nType=GenericWarhead\nIsPowered=no\nRechargeTime=1\n\
+         SW.Warhead=RWH\nSW.Damage=1\n\
+         [Warheads]\n1=RWH\n[RWH]\nCrit.Chance=100%\nCrit.ExtraDamage=10\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [OverlayTypes]\n0=WOOD\n[WOOD]\nCrate=yes\n\
+         [CrateRules]\nCrateImg=WOOD\nWoodCrateImg=WOOD\nWaterCrateImg=WOOD\n",
+        "",
+        "Russians",
+    );
+    let owner = sim.entities().get(firer).expect("firer").owner();
+    sim.construct_house_supers_for_test(&rules, owner);
+    sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+    sim.session.game_options_mut_for_test().crates = true;
+    let (seed, expected) = (0u64..10_000)
+        .find_map(|seed| {
+            let mut probe = crate::sim::rng::SimRng::new(seed);
+            let first = probe.random_double();
+            let first_low = first < 0.5;
+            let later: Vec<f64> = (0..4).map(|_| probe.random_double()).collect();
+            ((0..4).all(|i| (later[i] < 0.5) != first_low))
+                .then_some((seed, if first_low { 0u8 } else { 1u8 }))
+        })
+        .expect("seed with opposite later crate draws");
+    sim.scenario_rng = crate::sim::rng::SimRng::new(seed);
+    let target_before = health(&sim, target);
+    let registry = rules.overlay_registry();
+    let detonation = detonation(&mut sim, "WH", firer, target, 0);
+    let mut run = ReceiverRun::default();
+    commit_projectiles(&mut sim, &mut run, &[detonation], &rules, Some(registry));
+    run.finish();
+    assert!(
+        health(&sim, target) < target_before,
+        "LaunchSW launched GenericWarhead and its nested crit damage"
+    );
+    let cells: Vec<_> = sim.crate_authority().occupied_cells().collect();
+    assert_eq!(cells.len(), 1, "SpawnsCrate placed one crate");
+    let cell = sim
+        .map
+        .overlay_grid
+        .as_ref()
+        .expect("overlay grid")
+        .cell(cells[0].0, cells[0].1);
+    assert_eq!(
+        cell.overlay_data, expected,
+        "SpawnsCrate draws its weighted crate before LaunchSW consumes RNG"
+    );
 }
