@@ -594,7 +594,8 @@ fn coastal_raid_rejects_inland_sites_and_guarded_approaches() {
     use crate::sim::vera_commander::view::Seen;
     let a = arena();
     let mut view = a.view();
-    let raid = |v:&View|super::super::coastal_raid(&a.sim,v,&a.profiles,a.profiles.get(a.key("DEST")).unwrap(),Some((42,40)));
+    let free = Default::default();
+    let raid = |v:&View|super::super::coastal_raid(&a.sim,v,&a.profiles,a.profiles.get(a.key("DEST")).unwrap(),Some(((42,40), &free)));
     view.seen.push(Seen {id:60,owner:a.enemy,type_id:a.key("POWR"),kind:Kind::Building,
         cell:(65,40),hp:750,on_bridge:false,cargo:vec![],invulnerable:false});
     assert!(raid(&view).is_none());
@@ -876,4 +877,33 @@ fn a_quiet_home_post_does_not_reverse_the_fleet() {
         &BrainTuning { next_gen: true, ..on() }, &mut ArmyState::default(), &mut orders,
         &ships, &[], &mut Vec::new());
     assert!(commands(orders).is_empty());
+}
+
+#[test]
+fn coastal_ships_do_not_share_occupied_or_newly_ordered_gun_positions() {
+    use crate::sim::vera_commander::view::Seen;
+    let a = arena();
+    let mut view = a.view();
+    let hull = a.profiles.get(a.key("DEST")).unwrap();
+    let ship = a.own(10, "DEST", Kind::Naval, (42,40));
+    view.seen.push(Seen {id:60,owner:a.enemy,type_id:a.key("POWR"),kind:Kind::Building,
+        cell:(53,40),hp:750,on_bridge:false,cargo:vec![],invulnerable:false});
+    let mut orders = Orders::new(view.owner, 1, view.frame);
+    let shot = |v: &View, orders: &Orders<'_>| {
+        let taken = super::super::strikes::claimed_water(&a.sim, v, &a.profiles, orders, &ship);
+        super::super::coastal_raid(&a.sim, v, &a.profiles, hull, Some((ship.cell, &taken))).map(|r| r.1)
+    };
+    let first = shot(&view, &orders).unwrap();
+    assert_ne!(first, ship.cell);
+    view.own.push(a.own(11, "DEST", Kind::Naval, first));
+    let second = shot(&view, &orders).unwrap();
+    assert_ne!(first, second);
+    let other = a.own(12, "DEST", Kind::Naval, (42,43));
+    orders.move_to_exact(&mut ArmyState::default(), &other, second);
+    view.own.push(other);
+    let next = shot(&view, &orders);
+    assert_ne!(next, Some(second));
+    assert_ne!(next, Some(first));
+    view.own.clear();
+    assert_eq!(shot(&view, &orders), Some(first));
 }

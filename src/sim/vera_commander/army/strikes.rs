@@ -1688,8 +1688,9 @@ pub(super) fn reposition(
             && contacts::in_range(selected_weapon(sim,rules,ship,e), ship,e))
     {
         let arcs = coastal_fire(view,profiles,hull);
+        let taken = claimed_water(sim, view, profiles, orders, ship);
         let reach = (gun.range_leptons / 256).clamp(1,24);
-        if let Some(at) = closer_shot(ship.cell, site.cell, reach, gun.minimum_range_leptons, &arcs, wet) {
+        if let Some(at) = closer_shot(ship.cell, site.cell, reach, gun.minimum_range_leptons, &arcs, &taken, wet) {
             orders.move_to_exact(state, ship, at);
             return true;
         }
@@ -1708,7 +1709,7 @@ pub(super) fn reposition(
             let weapon = selected_weapon(sim, rules, ship, e)?;
             if weapon.spawner || weapon.never_use || weapon.damage <= 0
                 || weapon.range_leptons < 256 { return None; }
-            let at = opening(ship.cell, e.cell, weapon.range_leptons / 256, &arcs, wet)?;
+            let at = opening(ship.cell, e.cell, weapon.range_leptons / 256, &arcs, &taken, wet)?;
             if !outside_minimum(at, e.cell, weapon.minimum_range_leptons) {
                 return None;
             }
@@ -1823,15 +1824,47 @@ pub(super) fn exposed(view: &View, profiles: &Profiles, ship: &Profile, at: (u16
 
 // Test the approach before ranking endpoints. A covered near bank
 // does not rule out a shot from farther along the same stretch of coast.
+// A hull can move past another ship. Only its final gun position must be free.
+// Include orders accepted earlier this think, before navigation has applied them.
+type WaterPosts = std::collections::BTreeSet<(u16, u16)>;
+
+pub(super) fn claimed_water(
+    sim: &Simulation, view: &View, profiles: &Profiles, orders: &Orders<'_>, ship: &Own,
+) -> WaterPosts {
+    use crate::sim::components::NavTargetRef;
+    let hull = |id| profiles.get(id).is_some_and(|p| p.naval_vehicle || p.kind == Kind::Naval);
+    let mut taken = WaterPosts::new();
+    for unit in view.own.iter().filter(|u| u.id != ship.id && hull(u.type_id)) {
+        taken.insert(unit.cell);
+        if let Some(NavTargetRef::Cell { rx, ry }) =
+            sim.entities().get(unit.id).and_then(|e| e.navigation.nav_com())
+        {
+            taken.insert((rx, ry));
+        }
+    }
+    taken.extend(view.allies.iter().filter(|u| hull(u.type_id)).map(|u| u.cell));
+    for order in orders.groups().iter().flatten() {
+        if let Command::Move { entity_id, target_rx, target_ry } = order.payload
+            && entity_id != ship.id
+            && view.own.iter().any(|u| u.id == entity_id && hull(u.type_id))
+        {
+            taken.insert((target_rx, target_ry));
+        }
+    }
+    taken.remove(&ship.cell);
+    taken
+}
+
 fn opening(
     from: (u16, u16),
     target: (u16, u16),
     range: i32,
     guns: &[FireArc],
+    taken: &WaterPosts,
     wet: impl Fn((u16, u16)) -> bool,
 ) -> Option<(u16, u16)> {
     firing_water(from, target, range, |at| {
-        wet(at) && clear_water(at, guns) && safe_course(from, at, guns, &wet)
+        !taken.contains(&at) && wet(at) && clear_water(at, guns) && safe_course(from, at, guns, &wet)
     })
 }
 
@@ -1843,12 +1876,13 @@ fn outside_minimum(at: (u16, u16), target: (u16, u16), minimum: i32) -> bool {
 // still be in the same whole-cell range band as the rejected shot.
 fn closer_shot(
     from: (u16, u16), target: (u16, u16), range: i32, minimum: i32, guns: &[FireArc],
+    taken: &WaterPosts,
     wet: impl Fn((u16, u16)) -> bool,
 ) -> Option<(u16, u16)> {
     let old = distance_sq(from, target);
     firing_water(from, target, range, |at| {
         distance_sq(at, target) < old && outside_minimum(at, target, minimum)
-            && wet(at) && clear_water(at, guns)
+            && !taken.contains(&at) && wet(at) && clear_water(at, guns)
             && safe_course(from, at, guns, &wet)
     })
 }
@@ -1858,11 +1892,11 @@ fn closer_shot(
 fn retry_uses_a_closer_cell_even_in_the_same_range_band() {
     let wet = |c| matches!(c, (15,16) | (14,16));
     let target = (10,10);
-    assert_eq!(opening((15,16),target,8,&[],wet), Some((15,16)));
-    assert_eq!(opening((15,16),target,7,&[],wet), None);
-    assert_eq!(closer_shot((15,16),target,8,0,&[],wet), Some((14,16)));
-    assert_eq!(closer_shot((15,16),target,8,0,&[((13,16),1)],wet), None);
-    assert_eq!(closer_shot((15,16),target,8,1900,&[],wet), None);
+    assert_eq!(opening((15,16),target,8,&[],&WaterPosts::new(),wet), Some((15,16)));
+    assert_eq!(opening((15,16),target,7,&[],&WaterPosts::new(),wet), None);
+    assert_eq!(closer_shot((15,16),target,8,0,&[],&WaterPosts::new(),wet), Some((14,16)));
+    assert_eq!(closer_shot((15,16),target,8,0,&[((13,16),1)],&WaterPosts::new(),wet), None);
+    assert_eq!(closer_shot((15,16),target,8,1900,&[],&WaterPosts::new(),wet), None);
 }
 
 // Sail beyond the edge of the firing arc. The nearest point outside
@@ -1924,13 +1958,15 @@ pub(crate) fn coastal_raid(
     view: &View,
     profiles: &Profiles,
     ship: &Profile,
-    origin: Option<(u16, u16)>,
+    origin: Option<((u16, u16), &WaterPosts)>,
 ) -> Option<(u64, (u16, u16))> {
     if !raider(ship) {
         return None;
     }
     let guns = coastal_fire(view, profiles, ship);
-    let from = origin.or_else(|| {
+    let free = WaterPosts::new();
+    let taken = origin.map_or(&free, |(_, taken)| taken);
+    let from = origin.map(|(at, _)| at).or_else(|| {
         view.own
             .iter()
             .filter(|u| profiles.get(u.type_id).is_some_and(|p| p.naval_factory))
@@ -1951,7 +1987,7 @@ pub(crate) fn coastal_raid(
             {
                 return None;
             }
-            let at = opening(from, target.cell, ship.ground_range, &guns, |(x, y)| {
+            let at = opening(from, target.cell, ship.ground_range, &guns, taken, |(x, y)| {
                 map.zone_at(x, y, MovementLayer::Ground) == sea.component()
             })?;
             Some((
@@ -2152,7 +2188,8 @@ fn lead_component(
             remaining.push(unit);
             continue;
         }
-        if let Some((id, at)) = coastal_raid(sim, view, profiles, ship, Some(unit.cell))
+        let taken = claimed_water(sim, view, profiles, orders, unit);
+        if let Some((id, at)) = coastal_raid(sim, view, profiles, ship, Some((unit.cell, &taken)))
             && let Some(target) = view.contact(id)
         {
             if naval.len() == 1 {
@@ -2169,7 +2206,7 @@ fn lead_component(
                 if let Some(gun) = selected_weapon(sim,_rules,unit,target)
                     && gun.range_leptons >= 256
                     && let Some(post) = opening(unit.cell,target.cell,gun.range_leptons / 256,
-                        &coastal_fire(view,profiles,ship), |c| counterbattery::same_sea(sim,unit.cell,c))
+                        &coastal_fire(view,profiles,ship), &taken, |c| counterbattery::same_sea(sim,unit.cell,c))
                 {
                     orders.move_to_exact(state,unit,post);
                 }
@@ -2399,7 +2436,8 @@ fn lead_component(
                             && let Some(gun) = selected_weapon(sim,_rules,unit,contact)
                             && gun.range_leptons >= 256
                             && let Some(goal) = opening(unit.cell, contact.cell, gun.range_leptons/256,
-                                &coastal_fire(view,profiles,p),|c|counterbattery::same_sea(sim,unit.cell,c))
+                                &coastal_fire(view,profiles,p), &claimed_water(sim, view, profiles, orders, unit),
+                                |c|counterbattery::same_sea(sim,unit.cell,c))
                         {
                             orders.move_to_exact(state,unit,goal);
                         }
@@ -2537,15 +2575,15 @@ fn a_covered_near_bank_leaves_a_flank_until_reinforcements_arrive() {
     let goal = (53, 40);
     let from = (39, 40);
     let gun = ((49, 36), 6);
-    let at = opening(from, goal, 8, &[gun], sea).unwrap();
+    let at = opening(from, goal, 8, &[gun], &WaterPosts::new(), sea).unwrap();
     assert!(at.1 > 40 && clear_water(at, &[gun]));
     assert!(distance_sq(at, goal) <= 64);
     let guns = [gun, ((50, 44), 9)];
-    assert!(opening(at, goal, 8, &guns, sea).is_none());
+    assert!(opening(at, goal, 8, &guns, &WaterPosts::new(), sea).is_none());
     let out = escape(at, &guns, sea).unwrap();
     assert!(sea(out) && clear_water(out, &guns));
-    assert!(opening(out, goal, 8, &guns, sea).is_none());
-    assert!(opening(out, goal, 8, &[gun], sea).is_some());
+    assert!(opening(out, goal, 8, &guns, &WaterPosts::new(), sea).is_none());
+    assert!(opening(out, goal, 8, &[gun], &WaterPosts::new(), sea).is_some());
 }
 
 #[cfg(all(test, tests_sim_commander))]
