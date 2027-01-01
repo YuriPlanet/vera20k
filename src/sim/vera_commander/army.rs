@@ -63,6 +63,7 @@ mod sniper;
 pub(super) mod specialists;
 mod kite;
 mod home_guard;
+pub(super) mod line_guard;
 pub(crate) use home_guard::air_raid;
 use home_guard::{post_air_guard, post_air_guard_ships};
 pub(super) mod last_stand;
@@ -1471,7 +1472,7 @@ pub(crate) fn think_keeping(
         fields::guard(sim, rules, view, profiles, state, orders, &mut resting);
     }
     if tuning.deploy_infantry {
-        deploy_infantry(sim, view, profiles, tuning, state, orders, log);
+        deploy_infantry(sim, view, profiles, tuning, state, orders, log, &mut resting);
     }
     if tuning.next_gen && state.mode != Mode::Retreat {
         sniper::kite(sim, view, profiles, state, orders);
@@ -5247,7 +5248,8 @@ fn repair_vehicles(
 /// GI against vehicles and aircraft) deploys where an enemy its deployed
 /// weapon hurts more is in reach, and holds there while one is: the army's
 /// orders pass it by meanwhile. With no such enemy near it takes its orders
-/// again, and an order to move on undeploys it. A retreat takes all of it.
+/// again unless posted to the home screen. A retreat takes all of it.
+#[allow(clippy::too_many_arguments, reason = "commander inputs and units reserved this think")]
 fn deploy_infantry(
     sim: &Simulation,
     view: &View,
@@ -5256,6 +5258,7 @@ fn deploy_infantry(
     state: &mut ArmyState,
     orders: &mut Orders<'_>,
     log: &mut Vec<String>,
+    resting: &mut BTreeSet<u64>,
 ) {
     if state.mode == Mode::Retreat {
         return;
@@ -5304,6 +5307,7 @@ fn deploy_infantry(
             room
         });
     }
+    let mut available = Vec::new();
     for unit in view.own.iter().filter(|unit| {
         unit.kind == Kind::Infantry
             && !unit.in_team
@@ -5350,6 +5354,9 @@ fn deploy_infantry(
                     .is_some_and(|their| profile.deploy_gain(their) > 0)
         });
         if !in_reach {
+            if tuning.next_gen && tuning.home_guard_percent > 0 && line_guard::guard(profile) {
+                available.push(unit);
+            }
             continue;
         }
         orders.hold(unit.id);
@@ -5358,6 +5365,9 @@ fn deploy_infantry(
             *deploying.entry(unit.type_id).or_default() += 1;
             place.get_or_insert(unit.cell);
         }
+    }
+    if !available.is_empty() {
+        line_guard::post(sim, view, profiles, state, orders, resting, available);
     }
     if let Some(place) = place {
         let mix: Vec<String> = deploying
