@@ -1146,6 +1146,13 @@ fn think_with_cache(
     let roster = crate::sim::commander_bridge::PlayerBuildRoster::of(sim, rules, owner);
     let mut orders = army::Orders::new(owner, sim.session().tick(), frame)
         .with_commander_control(tuning.commander_control);
+    // At spawn a single rally across the truck can invalidate a legal
+    // deployment during the engine's turn animation.
+    if controls_forces && tuning.next_gen && tuning.expand_bases
+        && army::expand::open_yard(sim, rules, &view, profiles, &mut state.army, &mut orders)
+    {
+        return (orders.into_groups(), log);
+    }
     if controls_forces && tuning.next_gen && !tuning.turtle && (tuning.multi_tactics || tuning.air_drops) {
         orders.begin_jobs(&state.army, &view);
     }
@@ -1903,7 +1910,11 @@ fn think_with_cache(
                 money >= LAB_CREDITS
             }
     };
-    let (wants_radar, wants_lab) = if land_reach {
+    // Once the opening economy can pay for technology and still
+    // finance a defense, spare cash need not wait for another factory.
+    let funded = tuning.next_gen && tuning.smart_macro && land_reach
+        && money >= 2 * LAB_CREDITS && tech_time(0);
+    let (wants_radar, wants_lab) = if land_reach && !funded {
         // A protected economy can race to the lab. Fortifications and
         // aircraft are also reasons to unlock specialist counters early.
         let adapt = tuning.next_gen
@@ -2388,6 +2399,17 @@ fn think_with_cache(
                 .or_else(|| field_first().then(refinery).flatten())
                 .or_else(extend_navy)
                 .or(mcv_prerequisite)
+                .or_else(|| {
+                    if !funded {
+                        return None;
+                    }
+                    let index = tech()?;
+                    let ty = rules.building_type_at(index)?;
+                    let unlock = rules.build_radar_types.iter().chain(&rules.build_tech_types)
+                        .any(|name| name.eq_ignore_ascii_case(&ty.id));
+                    (unlock && sim.cost_of(owner, ty, rules) <= money - LAB_CREDITS)
+                        .then_some(index)
+                })
                 .or_else(oil_post)
                 .or_else(|| {
                     if !tuning.next_gen || !tuning.smart_macro || !econ_ready

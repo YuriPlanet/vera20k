@@ -303,6 +303,56 @@ pub(crate) fn can_deploy_at(
     )
 }
 
+/// Give a starting yard one deployment cycle before dispatching the
+/// starting force. A packed yard later in the game keeps its route.
+/// If the initial footprint is obstructed, only its occupants step out.
+pub(crate) fn open_yard(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    profiles: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+) -> bool {
+    if view.frame >= 90 || view.own.iter().any(|u| u.kind.building()) {
+        return false;
+    }
+    let Some(truck) = view.own.iter().find(|u| u.kind == Kind::Mcv && !u.in_team && !u.docked)
+    else { return false };
+    let Some(yard) = mcv_deploy_building(sim, rules, truck.type_id).filter(|t| t.construction_yard)
+    else { return false };
+    if state.orders.get(&truck.id).is_some_and(|order| order.kind != super::DEPLOY_MCV) {
+        return false;
+    }
+    if can_deploy_at(sim, rules, yard, truck.cell, Some(&LiftedUnit::of(sim, truck.id))) {
+        orders.deploy_mcv(state, truck);
+        return true;
+    }
+    let origin = mcv_deploy_origin(truck.cell);
+    let inside = |cell: (u16, u16)| yard.foundation.contains_cell_offset(
+        ((cell.0 as i16).wrapping_sub(origin.0), (cell.1 as i16).wrapping_sub(origin.1)),
+    );
+    let mut exits = Vec::new();
+    for unit in &view.own {
+        if unit.id == truck.id || unit.docked || unit.in_team || !inside(unit.cell)
+            || profiles.get(unit.type_id).is_none_or(|p| p.flies)
+        {
+            continue;
+        }
+        let Some(reach) = reach_of(sim, profiles, unit) else { continue };
+        let away = (-4i16..=4).flat_map(|x| (-4i16..=4).map(move |y| (x, y)))
+            .filter_map(|(x, y)| Some((unit.cell.0.checked_add_signed(x)?, unit.cell.1.checked_add_signed(y)?)))
+            .filter(|&at| !inside(at) && !exits.contains(&at)
+                && !view.own.iter().any(|u| u.cell == at) && reaches(sim, reach, at, 0))
+            .min_by_key(|&at| distance_sq(unit.cell, at));
+        if let Some(at) = away {
+            exits.push(at);
+            orders.move_to_exact(state, unit, at);
+        }
+    }
+    !exits.is_empty()
+}
+
 /// Finds the nearest reachable cell within `min_radius..=max_radius` of `target`
 /// where `building_ty` can deploy cleanly.
 pub(crate) fn deployable_mcv_cell(

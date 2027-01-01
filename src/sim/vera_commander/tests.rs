@@ -6671,3 +6671,28 @@ fn a_bridge_trip_does_not_staff_a_tech_capture() {
     assert!(covers_tech(Some(19), &sites));
     assert!(!covers_tech(Some(23), &sites));
 }
+
+#[test]
+fn funded_opening_advances_technology_after_the_first_factory_and_income() {
+    let rules = field_rules();
+    let index = |name| rules.building_type_index(name);
+    let want = |credits, next_gen, docks| {
+        let (mut sim, owner) = field_arena(&rules, &[], docks);
+        sim.session_mut_for_test().set_binary_frame_for_test(1800);
+        sim.houses_mut_for_test().get_mut(&owner).unwrap()
+            .economy_mut_for_test().set_credits_for_test(credits);
+        let profiles = model::Profiles::new(sim.interner(), &rules);
+        let mut state = CommanderState::default();
+        let tuning = BrainTuning {
+            next_gen, smart_macro: true, radar_frames: 15000, lab_frames: 15000,
+            ..Default::default()
+        };
+        think(&sim, &rules, &profiles, &tuning, owner, &mut state, Dice::new(1), true);
+        state.wanted_building
+    };
+    let docks = [(29, 32), (20, 40)];
+    assert_eq!(want(20_000, true, &docks), index("GARADR"));
+    assert_ne!(want(20_000, false, &docks), index("GARADR"));
+    assert_ne!(want(2_000, true, &docks), index("GARADR"));
+    assert_eq!(want(20_000, true, &docks[..1]), index("GAREFN"));
+}
