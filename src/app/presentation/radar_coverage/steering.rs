@@ -2,7 +2,7 @@
 //! the player's prior reports, the vehicle's orders and allied assignments.
 
 use super::{
-    Emitter, ObjectRecord,
+    Emitter, MAX_AIR_TRACKS, ObjectRecord,
     ground::{Cover, arc_reach},
     sweep,
 };
@@ -12,7 +12,8 @@ use std::collections::BTreeMap;
 
 const STEP: u16 = 2048; // 32 voxel bearings.
 const TURN: u32 = 512;
-const SWEEP: u32 = 256; // One full revolution in 256 simulation ticks.
+const SWEEP: u32 = 256; // Air search and single surveys take 256 ticks per turn.
+const SPIN_TICKS: u64 = 384;
 const REVIEW: u32 = 20;
 const WIDTH_STEP: u32 = 3;
 const GUARD: u32 = 90;
@@ -32,7 +33,7 @@ pub(super) struct AirReport {
 
 #[derive(Clone, Copy)]
 struct AirAim {
-    id: u64,
+    aircraft: [Option<u64>; MAX_AIR_TRACKS],
     bearing: u16,
     elevation: u8,
     degrees: u16,
@@ -63,7 +64,7 @@ impl Sector {
 pub(in crate::app::presentation) enum Mode {
     Auto,
     Spin,
-    Forward,
+    AirTrack,
     Hold,
 }
 
@@ -93,19 +94,19 @@ pub(super) struct Assignment<'a> {
     pub sector: Sector,
     pub scanning: bool,
     pub continuous: bool,
-    pub aircraft: Option<u64>,
+    pub aircraft: [Option<u64>; MAX_AIR_TRACKS],
 }
 
 pub(super) struct Situation<'a> {
     pub frame: u32,
     pub now: f64,
     pub online: bool,
-    pub hull: u16,
     pub route: Option<u16>,
     pub base: Option<[f32; 2]>,
     pub emitter: Emitter,
     pub neighbours: &'a [Assignment<'a>],
     pub terrain: Option<&'a Cover>,
+    pub relief: Option<&'a super::Relief>,
     pub altitude: f32,
     pub air: &'a [AirReport],
 }
@@ -137,7 +138,7 @@ pub(in crate::app::presentation) struct Tracker {
     pub tilt: Option<u8>,
     pub elevation: u8,
     target_elevation: u8,
-    aircraft: Option<u64>,
+    aircraft: [Option<u64>; MAX_AIR_TRACKS],
     pub degrees: u16,
     maximum: u16,
     /// Width of the assigned post, independent of a survey or the motor's travel.
@@ -191,7 +192,7 @@ impl Tracker {
             tilt: None,
             elevation: REST_TILT,
             target_elevation: REST_TILT,
-            aircraft: None,
+            aircraft: [None; MAX_AIR_TRACKS],
             degrees: maximum,
             maximum,
             watch_width: maximum,
@@ -208,7 +209,7 @@ impl Tracker {
     }
 
     /// Only a held compass direction is an operator setting. Auto and
-    /// Forward derive bearings from each vehicle's own situation.
+    /// Air Track derive bearings from each vehicle's own situation.
     pub fn steering_order(&self) -> Order {
         if self.mode == Mode::Hold {
             Order::Point(self.desired)
@@ -238,7 +239,7 @@ impl Tracker {
     fn target_width(&self) -> u16 {
         if let Some(fixed) = self.width {
             fixed
-        } else if self.pass.as_ref().is_some_and(|pass| !pass.manual) {
+        } else if self.searching_air() || self.pass.as_ref().is_some_and(|pass| !pass.manual) {
             self.maximum.min(60)
         } else if self.scanning() {
             self.maximum.min(90)
@@ -260,7 +261,7 @@ impl Tracker {
         self.online = false;
         self.swept = 0;
         self.pass = None;
-        self.aircraft = None;
+        self.aircraft = [None; MAX_AIR_TRACKS];
         self.tracking = false;
         self.moving = false;
         self.elevation = 0;
@@ -282,16 +283,77 @@ impl Tracker {
         self.drawn_bearing.unwrap_or(self.bearing)
     }
 
+    fn searching_air(&self) -> bool {
+        self.mode == Mode::AirTrack && !self.following_air() && self.pass.is_none()
+    }
+
+    fn rotating(&self) -> bool {
+        self.mode == Mode::Spin || self.searching_air()
+    }
+
     pub fn scanning(&self) -> bool {
-        self.pass.is_some() || self.mode == Mode::Spin
+        self.pass.is_some() || self.rotating()
     }
 
     pub fn turning(&self) -> bool {
         self.online && (self.scanning() || self.desired != self.bearing)
     }
 
+    pub(super) fn tracked_aircraft(&self) -> [Option<u64>; MAX_AIR_TRACKS] {
+        self.aircraft
+    }
+
+    /// Dedicated air search and established tracks use the full air range.
+    /// A fixed aperture still determines the base range.
+    pub fn air_reach(&self) -> f32 {
+        1.5 * arc_reach(self.widths()[2])
+    }
+
+    /// Only a dedicated air search may initiate a distant radar return.
+    /// Electronic steering keeps an established track when the panel lags.
+    pub(super) fn receives_air(
+        &self,
+        emitter: Emitter,
+        relief: &super::Relief,
+        id: u64,
+        at: [f32; 3],
+    ) -> bool {
+        if !self.online || self.pass.as_ref().is_some_and(|pass| pass.manual) {
+            return false;
+        }
+        let [x, y, _] = at;
+        let range = emitter.distance([x, y]);
+        if range > self.air_reach() {
+            return false;
+        }
+        if !self.aircraft.contains(&Some(id)) {
+            if self.mode != Mode::AirTrack {
+                return false;
+            }
+            // Include the angle swept since the last picture, even across
+            // north. A fast jet can cross the beam between two frames.
+            let bearing = direction([x - emitter.center[0], y - emitter.center[1]]);
+            let half = (u32::from(self.degrees) * 65536 + 360) / 720;
+            let behind = self.bearing.wrapping_add(half as u16).wrapping_sub(bearing);
+            if range >= 0.85 && u32::from(behind) > 2 * half + self.swept {
+                return false;
+            }
+        }
+        emitter.clear_to_air(relief, at)
+    }
+
+    pub fn air_track_count(&self) -> usize {
+        self.aircraft.iter().flatten().count()
+    }
+
     pub fn following_air(&self) -> bool {
-        self.aircraft.is_some()
+        self.air_track_count() != 0
+    }
+
+    /// Auto resumes ground coverage when the lock is lost. Dedicated
+    /// Air Track keeps the ground clear even between aircraft.
+    pub(super) fn air_only(&self) -> bool {
+        self.mode == Mode::AirTrack || self.following_air()
     }
 
     pub fn tilting(&self) -> bool {
@@ -301,12 +363,12 @@ impl Tracker {
     pub fn status(&self) -> &'static str {
         if !self.online {
             "NO LINK"
+        } else if self.searching_air() {
+            "Air search"
         } else if self.scanning() {
             "SWEEP"
         } else if self.following_air() {
             "AIR"
-        } else if self.mode == Mode::Forward {
-            "FORWARD"
         } else if self.turning() {
             "TURNING"
         } else if self.mode == Mode::Hold {
@@ -336,7 +398,11 @@ impl Tracker {
             }
             Order::Point(_) | Order::Mode(_) => {
                 self.pass = None;
-                self.aircraft = None;
+                // A switch between automatic and dedicated air tracking
+                // must not lose an aircraft beyond the initial search range.
+                if !matches!(order, Order::Mode(Mode::Auto | Mode::AirTrack)) {
+                    self.aircraft = [None; MAX_AIR_TRACKS];
+                }
                 self.tracking = false;
                 self.moving = false;
                 self.reacquire_until = 0.;
@@ -383,59 +449,97 @@ impl Tracker {
                 degrees: self.width.unwrap_or(self.watch_width),
             },
             scanning: self.pass.is_some(),
-            continuous: self.mode == Mode::Spin,
+            continuous: self.rotating(),
             aircraft: self.aircraft,
         }
     }
 
-    // Prefer an existing track to a closer newcomer. A second truck can
-    // watch another aircraft or cover the ground under the flyover.
+    // Keep the same beam on each aircraft through crossings. A free beam
+    // picks up the nearest unassigned return, with stable ID breaking ties.
     fn air_aim(&self, here: &Situation<'_>) -> Option<AirAim> {
-        if !here.online || self.mode != Mode::Auto || self.pass.as_ref().is_some_and(|p| p.manual) {
+        if !here.online
+            || !matches!(self.mode, Mode::Auto | Mode::AirTrack)
+            || self.pass.as_ref().is_some_and(|p| p.manual)
+        {
             return None;
         }
-        let [x, y] = here.emitter.center;
         let widths = self.widths();
-        let (id, delta, height, range) = here
-            .air
-            .iter()
-            .filter_map(|report| {
-                let [tx, ty, tz] = report.at;
-                let delta = [tx - x, ty - y];
-                let range = delta[0].hypot(delta[1]);
-                if range > arc_reach(widths[2])
-                    || here.terrain.is_some_and(|mask| !mask.sees([tx, ty]))
+        let mut tracks = [None; MAX_AIR_TRACKS];
+        let mut nearest: [Option<(f32, AirReport)>; MAX_AIR_TRACKS] = [None; MAX_AIR_TRACKS];
+        for &report in here.air {
+            let [x, y, _] = report.at;
+            let range = here.emitter.distance([x, y]);
+            let slot = self.aircraft.iter().position(|&id| id == Some(report.id));
+            if here
+                .neighbours
+                .iter()
+                .any(|a| a.aircraft.contains(&Some(report.id)))
+            {
+                continue;
+            }
+            // Auto only gets extended range after acquiring a track.
+            if self.mode == Mode::AirTrack || slot.is_some() {
+                if range > self.air_reach()
                     || here
-                        .neighbours
-                        .iter()
-                        .any(|a| a.aircraft == Some(report.id))
+                        .relief
+                        .is_some_and(|r| !here.emitter.clear_to_air(r, report.at))
                 {
-                    return None;
+                    continue;
                 }
-                Some((report.id, delta, (tz - here.altitude) / 256., range))
-            })
-            .min_by(|a, b| {
-                (Some(a.0) != self.aircraft)
-                    .cmp(&(Some(b.0) != self.aircraft))
-                    .then_with(|| a.3.total_cmp(&b.3))
-                    .then_with(|| a.0.cmp(&b.0))
-            })?;
-        // Keep azimuth steady through the blind spot directly overhead.
-        let bearing = if range < 0.85 {
-            self.desired
-        } else {
-            direction(delta)
-        };
-        let angle = height.atan2(range.max(0.5)).to_degrees();
-        // The face is raked slightly above the beam centre even in level search.
-        let elevation = (angle + 6.).round().clamp(21., f32::from(MAX_TILT)) as u8;
+            } else if range > arc_reach(widths[2])
+                || here.terrain.is_some_and(|mask| !mask.sees([x, y]))
+            {
+                continue;
+            }
+            if let Some(index) = slot {
+                tracks[index] = Some((range, report));
+            } else if let Some(index) = nearest
+                .iter()
+                .position(|other| other.is_none_or(|(r, p)| (range, report.id) < (r, p.id)))
+            {
+                nearest[index..].rotate_right(1);
+                nearest[index] = Some((range, report));
+            }
+        }
+        let mut fresh = nearest.into_iter().flatten();
+        for track in &mut tracks {
+            if track.is_none() {
+                *track = fresh.next();
+            }
+        }
+
+        // Centre the physical face between the outermost tracks. Unwrap
+        // bearings around the first track so crossing north stays smooth.
+        let [x, y] = here.emitter.center;
+        let mut anchor = None;
+        let (mut left, mut right) = (0, 0);
+        let mut tilt = 0.;
+        let mut count = 0.;
+        let mut farthest = 0_f32;
+        for (range, report) in tracks.into_iter().flatten() {
+            let [tx, ty, tz] = report.at;
+            let bearing = if range < 0.85 {
+                self.desired
+            } else {
+                direction([tx - x, ty - y])
+            };
+            let offset = i32::from(bearing.wrapping_sub(*anchor.get_or_insert(bearing)) as i16);
+            left = left.min(offset);
+            right = right.max(offset);
+            let angle = ((tz - here.altitude) / 256.)
+                .atan2(range.max(0.5))
+                .to_degrees();
+            tilt += (angle + 6.).clamp(21., f32::from(MAX_TILT));
+            count += 1.;
+            farthest = farthest.max(range);
+        }
         Some(AirAim {
-            id,
-            bearing,
-            elevation,
+            aircraft: tracks.map(|track| track.map(|(_, report)| report.id)),
+            bearing: anchor?.wrapping_add(((left + right) / 2) as u16),
+            elevation: (tilt / count).round() as u8,
             degrees: widths
                 .into_iter()
-                .find(|&w| range <= self.safe_reach(w))
+                .find(|&w| farthest <= self.safe_reach(w))
                 .unwrap_or(widths[2]),
         })
     }
@@ -464,10 +568,15 @@ impl Tracker {
         self.online = here.online;
         let aim = self.air_aim(&here);
         let was_airborne = self.following_air();
-        self.aircraft = aim.map(|p| p.id);
+        self.aircraft = aim.map(|p| p.aircraft).unwrap_or_default();
         self.target_elevation = if here.online {
+            let search_tilt = if self.mode == Mode::AirTrack {
+                21
+            } else {
+                REST_TILT
+            };
             self.tilt
-                .unwrap_or_else(|| aim.map_or(REST_TILT, |p| p.elevation))
+                .unwrap_or_else(|| aim.map_or(search_tilt, |p| p.elevation))
         } else {
             0
         };
@@ -514,16 +623,27 @@ impl Tracker {
             self.pass = None;
             self.moving = false;
         }
-        if self.mode == Mode::Spin {
-            self.swept = dt.saturating_mul(SWEEP).min(65536);
-            self.bearing = self.bearing.wrapping_add(dt.wrapping_mul(SWEEP) as u16);
+        if self.rotating() {
+            let travel = if self.mode == Mode::Spin {
+                // Subtract absolute phases so fractional steps add up to an
+                // exact revolution even if the renderer skips some ticks.
+                let phase = |tick: u32| u64::from(tick) * 65536 / SPIN_TICKS;
+                phase(frame) - phase(frame - dt)
+            } else {
+                u64::from(dt) * u64::from(SWEEP)
+            };
+            self.swept = travel.min(65536) as u32;
+            self.bearing = self.bearing.wrapping_add(travel as u16);
             self.desired = self.bearing;
         } else if let Some(pass) = self.pass.take() {
             self.advance_pass(pass, dt, &here, reports);
         } else {
             match self.mode {
-                Mode::Auto => self.automatic(&here, first, aim, reports.map(|(_, at)| at)),
-                Mode::Forward => self.desired = here.hull,
+                Mode::Auto | Mode::AirTrack => {
+                    // Air Track searches continuously above when there is
+                    // no fix, so only Auto can enter the ground survey.
+                    self.automatic(&here, first, aim, reports.map(|(_, at)| at))
+                }
                 Mode::Hold => {}
                 Mode::Spin => unreachable!(),
             }

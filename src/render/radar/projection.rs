@@ -1,9 +1,10 @@
 //! CPU-side primary-radar projection and final aperture copy frame.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::map::playfield::PlayfieldBounds;
 use crate::map::terrain::{PlayfieldPresentationGeometry, TerrainGrid};
+use crate::render::overlay_atlas::OverlayRadarColors;
 
 use super::current_cell::CurrentRadarCellAuthority;
 use super::geometry::NativeRadarSurfaceGeometry;
@@ -90,7 +91,7 @@ impl MinimapPlayfieldProjection {
         grid: &TerrainGrid,
         resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
         overlay_data: &[MinimapOverlayDatum],
-        overlay_radar_colors: &HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
+        overlay_radar_colors: &OverlayRadarColors,
         theater_name: &str,
         bounds: Option<PlayfieldBounds>,
         current_cell_authority: Option<CurrentRadarCellAuthority<'_>>,

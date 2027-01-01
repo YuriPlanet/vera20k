@@ -107,9 +107,6 @@ pub enum TriggerEffect {
         duration: i32,
         frame: i32,
     },
-    /// A synchronous trigger receiver already published changed bridge state.
-    /// The frame owner includes this receipt in its existing terrain refresh.
-    BridgeStateChanged,
     /// Ordered native100/117 request. The app owns media, audio and clocks;
     /// 117 acquires a scenario hold only when its queued clip is drawn.
     RadarMovie {
@@ -652,9 +649,32 @@ pub struct TriggerRuntime {
 /// Draw-free transfer of the outgoing Scenario's local values into a fresh
 /// Scenario. TriggerRuntime remains authoritative; saved restoration does not
 /// use this transfer. ClearScene6851F0 clears globals, but retains these slots.
-#[derive(Debug)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "Vec<u32>", into = "Vec<u32>")]
 pub struct RetainedLocalVariables {
     set: BTreeSet<u32>,
+}
+
+impl TryFrom<Vec<u32>> for RetainedLocalVariables {
+    type Error = &'static str;
+
+    fn try_from(indices: Vec<u32>) -> Result<Self, Self::Error> {
+        if indices.len() > 100
+            || indices.iter().any(|&index| index >= 100)
+            || indices.windows(2).any(|pair| pair[0] >= pair[1])
+        {
+            return Err("invalid co-op local variable indices");
+        }
+        Ok(Self {
+            set: indices.into_iter().collect(),
+        })
+    }
+}
+
+impl From<RetainedLocalVariables> for Vec<u32> {
+    fn from(locals: RetainedLocalVariables) -> Self {
+        locals.set.into_iter().collect()
+    }
 }
 
 impl PartialEq for TriggerRuntime {
@@ -720,7 +740,9 @@ impl TriggerRuntime {
         self.indexes.object_attachments.clear();
         self.indexes.team_attachments.clear();
         self.indexes.tag_attachments.clear();
-        self.indexes.tag_attachments.resize_with(self.tags.len(), Vec::new);
+        self.indexes
+            .tag_attachments
+            .resize_with(self.tags.len(), Vec::new);
         for (&attachment, &tag) in &self.attachments {
             match attachment {
                 TagAttachment::Object(id) => {
@@ -740,7 +762,9 @@ impl TriggerRuntime {
             self.indexes.tag_cells.entry(tag).or_default().push(cell);
         }
         self.indexes.trigger_parent_tag.clear();
-        self.indexes.trigger_parent_tag.resize(self.triggers.len(), None);
+        self.indexes
+            .trigger_parent_tag
+            .resize(self.triggers.len(), None);
         for (tag_index, tag) in self.tags.iter().enumerate() {
             if let Some(tag) = tag {
                 for &trigger in &tag.triggers {
@@ -773,12 +797,16 @@ impl TriggerRuntime {
             let tag = self.indexes.object_attachments.get(&subject).copied();
             debug_assert_eq!(
                 tag,
-                self.attachments.get(&TagAttachment::Object(subject)).copied(),
+                self.attachments
+                    .get(&TagAttachment::Object(subject))
+                    .copied(),
                 "object_attachments index diverged for object {subject}"
             );
             tag
         } else {
-            self.attachments.get(&TagAttachment::Object(subject)).copied()
+            self.attachments
+                .get(&TagAttachment::Object(subject))
+                .copied()
         }
     }
 

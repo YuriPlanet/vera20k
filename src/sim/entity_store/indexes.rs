@@ -14,9 +14,26 @@ use super::{
 };
 use crate::util::lookup_hash::LookupMap;
 
+/// In-place type conversion applies only to mobile actors. A building keeps
+/// its type until removal or replacement, so both lists have the same writers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum OwnedList {
+    Category(EntityCategory),
+    Building(InternedId),
+}
+
+fn owned_lists(entity: &GameEntity) -> impl Iterator<Item = (InternedId, OwnedList)> {
+    let owner = entity.owner();
+    let category = entity.category();
+    std::iter::once((owner, OwnedList::Category(category))).chain(
+        (category.is_structure())
+            .then(|| (owner, OwnedList::Building(entity.type_ref()))),
+    )
+}
+
 #[derive(Clone, Debug, Default)]
 pub(super) struct Indexes {
-    owned: LookupMap<(InternedId, EntityCategory), Vec<u64>>,
+    owned: LookupMap<(InternedId, OwnedList), Vec<u64>>,
     /// Bucket, enter order and stable ID in tracker query order.
     airborne: BTreeSet<(u16, u64, u64)>,
     /// An animation can be cleared before it expires. Its expiry may visit
@@ -25,38 +42,74 @@ pub(super) struct Indexes {
 }
 
 impl Indexes {
-    pub(super) fn add(&mut self, id: u64, entity: &GameEntity) {
-        self.list_owned(id, (entity.owner(), entity.category()));
-        self.airborne.extend(airborne_entry(entity));
+    pub(super) fn add(
+        &mut self,
+        id: u64,
+        entity: &GameEntity,
+        foot_air: crate::sim::game_entity::foot_air_state::FootAirState,
+        grapple_anim: Option<u64>,
+    ) {
+        self.list_owned(id, entity);
+        self.airborne.extend(airborne_entry(foot_air, id));
         self.anim_holders
             .extend(entity.held_anims().map(|anim| (anim, id)));
+        if let Some(anim) = grapple_anim {
+            self.anim_holders.insert((anim, id));
+        }
     }
 
-    pub(super) fn remove(&mut self, id: u64, entity: &GameEntity) {
-        self.unlist_owned(id, (entity.owner(), entity.category()));
-        if let Some(entry) = airborne_entry(entity) {
+    pub(super) fn remove(
+        &mut self,
+        id: u64,
+        entity: &GameEntity,
+        foot_air: crate::sim::game_entity::foot_air_state::FootAirState,
+        grapple_anim: Option<u64>,
+    ) {
+        self.unlist_owned(id, entity);
+        if let Some(entry) = airborne_entry(foot_air, id) {
             self.airborne.remove(&entry);
         }
         for anim in entity.held_anims() {
             self.anim_holders.remove(&(anim, id));
         }
-    }
-
-    /// Put `id` on the `key` owner's list, in order. Ids mostly arrive
-    /// ascending, so this mostly appends.
-    fn list_owned(&mut self, id: u64, key: (InternedId, EntityCategory)) {
-        let ids = self.owned.entry(key).or_default();
-        if let Err(index) = ids.binary_search(&id) {
-            ids.insert(index, id);
+        if let Some(anim) = grapple_anim {
+            self.anim_holders.remove(&(anim, id));
         }
     }
 
-    /// Take `id` off the `key` owner's list.
-    fn unlist_owned(&mut self, id: u64, key: (InternedId, EntityCategory)) {
-        if let Some(ids) = self.owned.get_mut(&key)
-            && let Ok(index) = ids.binary_search(&id)
-        {
-            ids.remove(index);
+    pub(super) fn note_anim_holders(
+        &mut self,
+        holder: u64,
+        held_anims: impl IntoIterator<Item = u64>,
+        grapple_anim: Option<u64>,
+    ) {
+        self.anim_holders
+            .extend(held_anims.into_iter().map(|anim| (anim, holder)));
+        if let Some(anim) = grapple_anim {
+            self.anim_holders.insert((anim, holder));
+        }
+    }
+
+    /// IDs mostly arrive in ascending order, so this usually appends.
+    fn list_owned(&mut self, id: u64, entity: &GameEntity) {
+        for key in owned_lists(entity) {
+            let ids = self.owned.entry(key).or_default();
+            if let Err(index) = ids.binary_search(&id) {
+                ids.insert(index, id);
+            }
+        }
+    }
+
+    fn unlist_owned(&mut self, id: u64, entity: &GameEntity) {
+        for key in owned_lists(entity) {
+            if let Some(ids) = self.owned.get_mut(&key)
+                && let Ok(index) = ids.binary_search(&id)
+            {
+                ids.remove(index);
+                if ids.is_empty() {
+                    self.owned.remove(&key);
+                }
+            }
         }
     }
 }
@@ -83,15 +136,6 @@ impl EntityStore {
     ) -> Option<u64> {
         self.write_held_anim(holder, |entity, authority| {
             entity.hold_attached_effect_anim(index, anim, authority)
-        })
-        .flatten()
-    }
-
-    pub fn begin_parasite_grapple(&mut self, holder: u64, anim: Option<u64>) -> Option<()> {
-        self.write_held_anim(holder, |entity, authority| {
-            entity
-                .parasite_if_stored_mut()?
-                .begin_grapple(anim, authority)
         })
         .flatten()
     }
@@ -142,10 +186,25 @@ impl EntityStore {
         });
         debug_assert!(
             !crate::sim::live_read_check_enabled()
-                || self
-                    .par_select(|_, entity| entity.held_anims().any(|held| held == anim))
+                || (self
+                    .par_select(|_, entity| {
+                        entity.held_anims().any(|held| held == anim)
+                    })
                     .iter()
-                    .all(|holder| holders.binary_search(holder).is_ok()),
+                    .all(|holder| holders.binary_search(holder).is_ok())
+                    && self
+                        .cols
+                        .parasite
+                        .iter()
+                        .zip(self.cols.slots.ids())
+                        .filter_map(|(parasite, &id)| {
+                            parasite
+                                .class()
+                                .and_then(|class| class.grapple_anim())
+                                .filter(|&held| held == anim)
+                                .map(|_| id)
+                        })
+                        .all(|holder| holders.binary_search(&holder).is_ok())),
             "an entity holds Anim {anim} without a noted pair"
         );
         holders
@@ -163,15 +222,10 @@ impl EntityStore {
             if let Some(e) = self.cols.entities[idx].as_mut()
                 && e.owner() != new_owner
             {
-                let (old_owner, category) = (e.owner(), e.category());
+                self.cols.indexes.unlist_owned(stable_id, e);
                 e.set_owner_from_store(new_owner, OwnerChangeAuthority::issue());
                 self.cols.owners[idx] = new_owner;
-                self.cols
-                    .indexes
-                    .unlist_owned(stable_id, (old_owner, category));
-                self.cols
-                    .indexes
-                    .list_owned(stable_id, (new_owner, category));
+                self.cols.indexes.list_owned(stable_id, e);
                 self.looks.note(stable_id, self.cols.slots.len());
                 self.owner_changes = self.owner_changes.wrapping_add(1);
             }
@@ -187,7 +241,7 @@ impl EntityStore {
             .cols
             .indexes
             .owned
-            .get(&(owner, category))
+            .get(&(owner, OwnedList::Category(category)))
             .map_or(&[][..], Vec::as_slice);
         debug_assert!(
             !crate::sim::live_read_check_enabled()
@@ -200,6 +254,30 @@ impl EntityStore {
         ids
     }
 
+    /// Buildings of a single type in stable ID order. Membership includes
+    /// every stored building, leaving placement and mission checks to callers.
+    pub fn owned_building_ids(&self, owner: InternedId, kind: InternedId) -> &[u64] {
+        let ids = self
+            .cols
+            .indexes
+            .owned
+            .get(&(owner, OwnedList::Building(kind)))
+            .map_or(&[][..], Vec::as_slice);
+        debug_assert!(
+            !crate::sim::live_read_check_enabled()
+                || ids.iter().copied().eq(self
+                    .iter_sorted()
+                    .filter(|(_, entity)| {
+                        entity.owner() == owner
+                            && entity.category().is_structure()
+                            && entity.type_ref() == kind
+                    })
+                    .map(|(id, _)| id)),
+            "building index disagrees with the entities of {owner:?} for {kind:?}"
+        );
+        ids
+    }
+
     /// Write `stable_id`'s AircraftTracker membership, its bucket (`None`:
     /// not tracked) and enter order, and the airborne set with it. The
     /// tracker's Add, Remove and Update (`Simulation::aircraft_tracker_add`
@@ -208,16 +286,42 @@ impl EntityStore {
         let Some(idx) = self.slot(stable_id) else {
             return;
         };
-        self.blocker_changes.mark(idx);
-        self.touched.note(stable_id, self.cols.slots.len());
-        self.cols.rest.wake(idx);
-        let Some(entity) = self.cols.entities[idx].as_mut() else {
+        // The old airborne entry comes from the column row before the
+        // write; a quiet write (unstored, `None` bucket, enter order
+        // equal to the stable id) changes neither the row nor the set.
+        self.remove_airborne_entry(stable_id, idx);
+        if !self.set_air_membership_from_store(
+            stable_id,
+            bucket,
+            enter_order,
+            AirMembershipAuthority::issue(),
+        ) {
             return;
-        };
-        if let Some(entry) = airborne_entry(entity) {
+        }
+        self.insert_airborne_entry(stable_id, bucket, enter_order);
+    }
+
+    /// Drop `stable_id`'s airborne entry, if its current foot-air row
+    /// names one. Used before a column write that replaces the row.
+    pub(super) fn remove_airborne_entry(&mut self, stable_id: u64, slot: usize) {
+        let foot_air = self.cols.foot_air[slot]
+            .as_deref()
+            .copied()
+            .unwrap_or_else(|| {
+                crate::sim::game_entity::foot_air_state::FootAirState::new(stable_id)
+            });
+        if let Some(entry) = airborne_entry(foot_air, stable_id) {
             self.cols.indexes.airborne.remove(&entry);
         }
-        entity.set_air_membership_from_store(bucket, enter_order, AirMembershipAuthority::issue());
+    }
+
+    /// Insert `stable_id`'s airborne entry for a written bucket.
+    pub(super) fn insert_airborne_entry(
+        &mut self,
+        stable_id: u64,
+        bucket: Option<u16>,
+        enter_order: u64,
+    ) {
         if let Some(bucket) = bucket {
             self.cols
                 .indexes
@@ -253,12 +357,14 @@ impl EntityStore {
     /// bucket's entries come from the airborne set, which debug builds check
     /// against a walk of every entity on every call (the live-read check).
     /// The ids are read as the caller takes them, from the store it borrows,
-    /// so the copy needs no list of its own.
+    /// so the copy needs no list of its own. With `phobos` the buckets are
+    /// [`phobos_air_query_bucket_order`](crate::sim::occupancy_buckets::phobos_air_query_bucket_order)'s.
     pub fn airborne_in_query_order(
         &self,
         center_cell: &crate::sim::sim_geo::CellRef<'_>,
         radius_cells: i32,
         map_extent: (u16, u16),
+        phobos: bool,
     ) -> impl Iterator<Item = u64> + use<'_> {
         //412B6E calls Cell vt+48;413A30 truncates the returned XYZ's
         // X/Y toward zero and packs16. Read the resolved live Cell rather
@@ -275,14 +381,28 @@ impl EntityStore {
             !crate::sim::live_read_check_enabled() || *airborne == self.walk_airborne(),
             "the airborne set disagrees with the entities"
         );
-        crate::sim::occupancy_buckets::air_spatial_query_bucket_order(
-            center.0,
-            center.1,
-            radius_cells,
-            map_extent.0,
-            map_extent.1,
-        )
-        .flat_map(move |bucket| {
+        let stock = (!phobos).then(|| {
+            crate::sim::occupancy_buckets::air_spatial_query_bucket_order(
+                center.0,
+                center.1,
+                radius_cells,
+                map_extent.0,
+                map_extent.1,
+            )
+        });
+        let patched = phobos.then(|| {
+            crate::sim::occupancy_buckets::phobos_air_query_bucket_order(
+                (point.x >> 8, point.y >> 8),
+                radius_cells,
+                map_extent.0,
+                map_extent.1,
+            )
+        });
+        let buckets = stock.into_iter().flatten();
+        let buckets = buckets.chain(patched.into_iter().flatten());
+        // No aircraft in the air, no bucket to read.
+        let buckets = buckets.take_while(|_| !airborne.is_empty());
+        buckets.flat_map(move |bucket| {
             airborne
                 .range((bucket, 0, 0)..=(bucket, u64::MAX, u64::MAX))
                 .map(|&(_, _, id)| id)
@@ -292,13 +412,29 @@ impl EntityStore {
     /// `(bucket, enter order, stable_id)` of every stored entity the tracker
     /// holds.
     fn walk_airborne(&self) -> BTreeSet<(u16, u64, u64)> {
-        self.values().filter_map(airborne_entry).collect()
+        self.cols
+            .slots
+            .live_indices()
+            .filter_map(|index| {
+                let id = self.cols.slots.ids()[index];
+                let foot_air = self.cols.foot_air[index]
+                    .as_deref()
+                    .copied()
+                    .unwrap_or_else(|| {
+                        crate::sim::game_entity::foot_air_state::FootAirState::new(id)
+                    });
+                airborne_entry(foot_air, id)
+            })
+            .collect()
     }
 }
 
-/// `entity`'s entry in the airborne set, if the AircraftTracker holds it.
-fn airborne_entry(entity: &GameEntity) -> Option<(u16, u64, u64)> {
-    entity
+/// `foot_air`'s entry in the airborne set, if the AircraftTracker holds it.
+fn airborne_entry(
+    foot_air: crate::sim::game_entity::foot_air_state::FootAirState,
+    id: u64,
+) -> Option<(u16, u64, u64)> {
+    foot_air
         .air_spatial_bucket()
-        .map(|bucket| (bucket, entity.air_spatial_enter_order(), entity.stable_id()))
+        .map(|bucket| (bucket, foot_air.air_spatial_enter_order(), id))
 }

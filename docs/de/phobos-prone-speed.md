@@ -22,6 +22,10 @@ ProneSpeed=                   ; double, default: the [General] value Crawls= sel
 
 Die globalen Schlüssel wählen den Multiplikator anhand des `Crawls=` Art-Flags des Typs aus; der InfantryType-Schlüssel überschreibt beide, sofern vorhanden. Jeder dieser Schlüssel ist eine Phobos-Eingabe und schaltet die Erweiterung für sich ein, während `[General] Phobos=no` sie unabhängig von den Schlüsseln ausgeschaltet hält.
 
+## Gehtempo
+
+Mit eingeschaltetem Phobos erreicht eine gehende Einheit jeden Punkt ihres Wegs mit ihrer eigenen Geschwindigkeit, ohne dass ein Schlüssel nötig ist. Das Original setzt sie dorthin, sobald sie bis auf 16 Leptonen heran ist (15 beim Mech-Locomotor). Das überspringt das Ende jeder Zelle und spart ein Bild. Gewöhnliche Infanterie (`Speed=4`) braucht deshalb geradeaus über offenes Gelände etwa 4 % länger. Einheiten, die mehr als 16 Leptonen je Bild zurücklegen, etwa Hunde und Terrordrohnen, behalten ihr Tempo ungefähr bei (`WalkLocomotionClass_ProcessMoving_SlowdownDistance`, Hook `0x0075BD70`; `MechLocomotionClass_ProcessMoving_SlowdownDistance`, Hook `0x005B11DD`).
+
 ## Native Seite
 
 `InfantryClass::GetMovementSpeed @ 0x00521D80` liest das Prone-Byte (`InfantryClass+0x6DB`, `0x00521D8A`) und verzweigt dann auf das `Crawls=`-Byte des Typs (`Type+0xEBD`, `0x00521D9A`):

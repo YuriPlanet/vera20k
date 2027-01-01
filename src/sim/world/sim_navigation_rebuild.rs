@@ -36,8 +36,6 @@ use crate::sim::world::sim_construction::resolve_rule_animation_lists;
 /// the path grid. Source of truth is the marked structures themselves
 /// (`navigation::structure_movement_cells`). A full navigation rebuild
 /// resets it; synchronous Mark/Recalc publication updates affected cells.
-/// Frame-end structure publication reconciles the union of this set and
-/// the current one, skipping cells already current.
 #[derive(Clone, Debug, Default)]
 pub struct StructureNavigationCells(BTreeSet<(u16, u16)>);
 
@@ -299,59 +297,23 @@ fn rebuild_dynamic_navigation_with_mode(
     true
 }
 
-/// Publish marked-structure footprint changes into the path view only.
-/// Native cell occupation marks are read live by the pathfinder, and the
-/// zone map is built from terrain movement classes, which structures do
-/// not change; zone IDs therefore stay as they are.
-fn publish_structure_navigation(
-    playfield_bounds: Option<PlayfieldBounds>,
-    entities: &EntityStore,
-    interner: &StringInterner,
-    zone_grid_slot: &mut Option<ZoneGrid>,
-    path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
-    structure_navigation_cells: &mut crate::sim::world::StructureNavigationCells,
-    resolved_terrain: Option<&ResolvedTerrainGrid>,
-    bridge_state: Option<&BridgeRuntimeState>,
-    overlays: Option<&OverlayGrid>,
-    rules: &RuleSet,
-) {
-    let Some(terrain) = resolved_terrain else {
-        return;
-    };
-    let current: BTreeSet<_> =
-        navigation::structure_movement_cells(entities, interner, rules, terrain).collect();
-    let candidates: Vec<_> = current
-        .union(structure_navigation_cells.cells())
-        .copied()
-        .collect();
-    publish_recalculated_cells_with_presence(
-        playfield_bounds,
-        entities,
-        interner,
-        zone_grid_slot,
-        path_grid_slot,
-        structure_navigation_cells,
-        resolved_terrain,
-        bridge_state,
-        overlays,
-        rules,
-        &candidates,
-        &current,
-    );
-}
-
 /// What the frame's end owes navigation ([`finalize_frame_overlays_and_navigation`]),
 /// left as data by the owners whose changes it reads: a zone and path rebuild
-/// after the land changed (an ice run's Recalc_Ice) or a bridge changed state,
-/// and a structure-footprint republish after a structure was destroyed (its
-/// Mark(REMOVE) already published its own cells). Applied once when the frame
-/// completes, which also reports the bridge and structure changes in the
-/// tick's result. Derived frame output, never saved or hashed.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// after the land changed (an ice run's Recalc_Ice), plus bridge and structure
+/// events reported in the tick's result. Bridge drivers publish their own
+/// zones and paths synchronously, and Mark(REMOVE) publishes a destroyed
+/// building's cells itself, so neither triggers a frame-end rescan or rebuild.
+/// A suspended frame carries the value in its continuation so a snapshot
+/// resumes with the same frame-end work; never hashed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct NavigationRequests {
     pub(super) land: bool,
     pub(super) bridges: bool,
     pub(super) structures: bool,
+    /// Monotonic counters let a phase detect events that happened during it
+    /// without treating a frame-wide sticky flag as its own change.
+    bridge_events: u64,
+    structure_events: u64,
 }
 
 impl NavigationRequests {
@@ -360,14 +322,36 @@ impl NavigationRequests {
         self.land = true;
     }
 
-    /// A bridge changed state: rebuild zones and paths.
+    /// A bridge changed state: report it in the tick result.
     pub(crate) fn bridge_changed(&mut self) {
         self.bridges = true;
+        self.bridge_events = self.bridge_events.wrapping_add(1);
     }
 
-    /// A structure was destroyed: republish structure footprints.
+    /// A structure was destroyed: report it in the tick result.
     pub(crate) fn structure_left(&mut self) {
         self.structures = true;
+        self.structure_events = self.structure_events.wrapping_add(1);
+    }
+
+    /// Events counted since the frame's requests were last taken.
+    pub(crate) fn bridge_generation(&self) -> u64 {
+        self.bridge_events
+    }
+
+    /// Structure removals counted since the frame's requests were last taken.
+    pub(crate) fn structure_generation(&self) -> u64 {
+        self.structure_events
+    }
+
+    /// Fold `other` (for example a suspended frame's saved requests) into
+    /// these requests.
+    pub(super) fn merge(&mut self, other: Self) {
+        self.land |= other.land;
+        self.bridges |= other.bridges;
+        self.structures |= other.structures;
+        self.bridge_events = self.bridge_events.wrapping_add(other.bridge_events);
+        self.structure_events = self.structure_events.wrapping_add(other.structure_events);
     }
 
     /// The frame's requests, leaving none.
@@ -399,8 +383,6 @@ pub fn finalize_frame_overlays_and_navigation(
     rules: &RuleSet,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     land_changed: bool,
-    bridge_state_changed: bool,
-    structures_changed: bool,
 ) -> Vec<OverlayEntry> {
     let mut overlay_updates = Vec::new();
     let mut navigation_cells = Vec::new();
@@ -432,7 +414,7 @@ pub fn finalize_frame_overlays_and_navigation(
         }
     }
 
-    if land_changed || bridge_state_changed {
+    if land_changed {
         // Overlay passability changes on the same frame must also refresh
         // `ZoneGrid`'s retained classes before a post-user-load rebuild reads
         // them instead of cleared `Cell+0x4C` bytes.
@@ -448,50 +430,20 @@ pub fn finalize_frame_overlays_and_navigation(
         // Ice (`land_changed`) and same-frame overlay passability changes
         // already updated `PathGrid` / retained `ZoneGrid` movement classes
         // earlier in the frame, so they must force a full zone rebuild rather
-        // than reusing stale labels. Pure `bridge_state_changed` frames keep
-        // the incremental reuse path when `PathGrid` and bridge inputs match.
-        let _ = if land_changed || overlays_changed {
-            rebuild_dynamic_navigation_full(
-                playfield_bounds,
-                entities,
-                interner,
-                zone_grid_slot,
-                path_grid_slot,
-                structure_navigation_cells,
-                resolved_terrain.as_ref(),
-                bridge_state,
-                overlay_grid.as_ref(),
-                rules,
-            )
-        } else {
-            rebuild_dynamic_navigation(
-                playfield_bounds,
-                entities,
-                interner,
-                zone_grid_slot,
-                path_grid_slot,
-                structure_navigation_cells,
-                resolved_terrain.as_ref(),
-                bridge_state,
-                overlay_grid.as_ref(),
-                rules,
-            )
-        };
+        // than reusing stale labels.
+        let _ = rebuild_dynamic_navigation_full(
+            playfield_bounds,
+            entities,
+            interner,
+            zone_grid_slot,
+            path_grid_slot,
+            structure_navigation_cells,
+            resolved_terrain.as_ref(),
+            bridge_state,
+            overlay_grid.as_ref(),
+            rules,
+        );
     } else {
-        if structures_changed {
-            publish_structure_navigation(
-                playfield_bounds,
-                entities,
-                interner,
-                zone_grid_slot,
-                path_grid_slot,
-                structure_navigation_cells,
-                resolved_terrain.as_ref(),
-                bridge_state,
-                overlay_grid.as_ref(),
-                rules,
-            );
-        }
         publish_recalculated_cells(
             playfield_bounds,
             entities,
@@ -510,6 +462,13 @@ pub fn finalize_frame_overlays_and_navigation(
 }
 
 impl Simulation {
+    /// A structure left its marked footprint; the owner of its removal has
+    /// already published the affected cells, so this only reports the tick's
+    /// component change.
+    pub(crate) fn record_structure_left(&mut self) {
+        self.navigation_requests.structure_left();
+    }
+
     /// Publish completed structure/overlay/terrain Recalcs (`CellClass::RecalcAttributes`
     /// @ `0x0047D2B0`) through the one-cell navigation owner. Zone IDs are not
     /// touched: gamemd's non-wall Mark (`0x005FC570`) and ReduceTiberium

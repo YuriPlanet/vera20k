@@ -848,6 +848,11 @@ pub struct ScenarioSession {
     /// Values changed only by admitted TIMING / PROCESS_TIME events. Startup
     /// installs their roster once; a new scenario discards the old measurements.
     network_command_timing: Option<crate::sim::command_queue::NetworkCommandTiming>,
+    /// VERA: the frame at which each player's game last said that its player
+    /// is here, by command source ([`crate::sim::stand_in`]); `None` for one
+    /// who said that they leave for now. Empty until the first such sign.
+    #[serde(default)]
+    player_signs: BTreeMap<i8, Option<u32>>,
     /// VERA shared control: the House index each command sender (network
     /// source) controls, when players share Houses. Empty otherwise: every
     /// sender is then its House index, as in gamemd. Launch installs it once.
@@ -1156,6 +1161,16 @@ impl ScenarioSession {
     /// played only where the match plays its room's options.
     pub const fn extra_upgrade_crates(&self) -> bool {
         self.rule_policy.uses_room_options() && self.game_options.extra_upgrade_crates
+    }
+
+    /// VERA's Computer Takeover ([`GameOptions::computer_takeover`]), played
+    /// only between people, where the match plays its room's options, and never
+    /// in a tournament game, whose result names who left.
+    pub fn computer_takeover(&self) -> bool {
+        self.rule_policy.uses_room_options()
+            && self.game_options.computer_takeover
+            && self.execution_topology().is_lockstep()
+            && !self.wol_tournament_game()
     }
 
     pub const fn lighting(&self) -> &ScenarioLightingState {
@@ -1470,6 +1485,11 @@ impl ScenarioSession {
         matches!(self.game_mode, ScenarioGameMode::Skirmish)
     }
 
+    /// A local network room's match.
+    pub const fn is_lan_match(&self) -> bool {
+        matches!(self.game_mode, ScenarioGameMode::Lan)
+    }
+
     /// A match between lobby seats, offline or over a network. Campaign
     /// missions keep their triggers and teams outside an action recording.
     pub const fn is_battle(&self) -> bool {
@@ -1583,6 +1603,7 @@ impl ScenarioSession {
         if !lockstep {
             self.network_max_ahead_frames = None;
             self.network_command_timing = None;
+            self.player_signs.clear();
             self.control_authority = ControlAuthority::default();
         }
     }
@@ -1621,12 +1642,30 @@ impl ScenarioSession {
             ahead as u16,
             houses,
         ));
+        self.player_signs.clear();
     }
 
     pub fn network_command_timing(
         &self,
     ) -> Option<&crate::sim::command_queue::NetworkCommandTiming> {
         self.network_command_timing.as_ref()
+    }
+
+    pub(crate) fn player_signs(&self) -> &BTreeMap<i8, Option<u32>> {
+        &self.player_signs
+    }
+
+    /// Every player still in the match counts as heard at `frame`.
+    pub(crate) fn start_player_signs(&mut self, frame: u32) {
+        let players = self
+            .network_command_timing
+            .iter()
+            .flat_map(|timing| timing.admitted_sources());
+        self.player_signs = players.map(|player| (player, Some(frame))).collect();
+    }
+
+    pub(crate) fn note_player_sign(&mut self, player: i8, sign: Option<u32>) {
+        self.player_signs.insert(player, sign);
     }
 
     /// EventClass::Add @0x00652230 (gamemd.exe instructions65223A..652258):
@@ -1742,7 +1781,7 @@ impl ScenarioSession {
     fn control_grant_source_house(&self, houses: &Houses, source: i8) -> Option<usize> {
         let index = self.network_source_house(source)?;
         let house = houses.order().get(index)?;
-        (houses.get(house)?.is_human() && !self.observers.contains(house)).then_some(index)
+        (houses.get(house)?.is_player_seat() && !self.observers.contains(house)).then_some(index)
     }
 
     pub(crate) fn control_scope_for_source(
@@ -1891,6 +1930,7 @@ impl ScenarioSession {
         if let Some(timing) = self.network_command_timing.as_mut() {
             timing.retire_source(house);
         }
+        self.player_signs.remove(&house);
     }
 
     /// EventClass::Execute4C800C / 4C80B1. Transport validates source headers;
@@ -2314,6 +2354,11 @@ impl ScenarioSession {
             b"network-command-timing-v1".hash(hasher);
             timing.hash(hasher);
         }
+        // Only in a match whose players say that they are here.
+        if !s.player_signs.is_empty() {
+            b"scenario-player-signs-v1".hash(hasher);
+            s.player_signs.hash(hasher);
+        }
         s.start_header.hash(hasher);
         // observer_houses, like current_house, selects process-local presentation
         // and accepted outcome, and skips the observer's terminal score draw
@@ -2531,6 +2576,9 @@ impl ScenarioSession {
         if opts.extra_upgrade_crates {
             b"extra-upgrade-crates-v1".hash(hasher);
         }
+        if opts.computer_takeover {
+            b"computer-takeover-v1".hash(hasher);
+        }
     }
 
     /// Scenario+34B4 (`[Basic] IgnoreGlobalAITriggers=`): the computer's
@@ -2562,6 +2610,19 @@ impl ScenarioSession {
     /// Scenario+34A8, which the Firestorm ice chain's Grow and Solidify read.
     pub const fn ice_growth_enabled(&self) -> bool {
         self.ice_growth != 0
+    }
+
+    /// Weak patches belong to the map. Its size and first start survive
+    /// player loads even when the process replaces the random seed.
+    pub fn ice_layout_seed(&self) -> u32 {
+        let size = (u32::from(self.map_width) << 16) | u32::from(self.map_height);
+        let (x, y) = self
+            .mp_start_waypoints
+            .values()
+            .next()
+            .copied()
+            .unwrap_or_default();
+        size.rotate_left(7) ^ (u32::from(x) << 16) ^ u32::from(y)
     }
 
     /// Execute97@6DD8EE and its shared6E3B20 entry: ignore all operands.
@@ -2630,6 +2691,7 @@ impl ScenarioSession {
             observers: Vec::new(),
             network_max_ahead_frames: None,
             network_command_timing: None,
+            player_signs: BTreeMap::new(),
             shared_house_sources: Vec::new(),
             control_authority: ControlAuthority::default(),
             view: LocalViewIdentity::default(),

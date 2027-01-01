@@ -15,6 +15,7 @@ use super::{
 use crate::app::match_runtime::session::MatchSession;
 use crate::app::services_protocol::TranslatedLine;
 use crate::ui::chat_translation::{ChatLanguage, ChatReply};
+use crate::util::match_exit;
 use crate::util::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, ensure};
 use serde_json::{Value, json};
@@ -167,8 +168,9 @@ impl LiveService {
             revision: 0,
             room: RoomAgreement::default(),
             start_preparation: None,
-            locally_refused_start: false,
+            given_up_start: None,
             player_id: String::new(),
+            session_id: String::new(),
             member_ids: BTreeMap::new(),
             pending: None,
             match_id: None,
@@ -187,8 +189,12 @@ impl LiveService {
             finish_winners: None,
             finish_decided: None,
             finish_opponents_left: false,
+            finish_can_return: false,
             network_quality: None,
-            relay_timeout: RELAY_TIMEOUT,
+            vera_lobby: true,
+            untold_exits: Default::default(),
+            telling_exit: None,
+            relay_timeout: super::RELAY_ADMISSION_TIMEOUT,
             outdated_notice: None,
             left_for_match: false,
             ladder_lookup: None,
@@ -263,6 +269,10 @@ impl LiveService {
         self.player_id = player_id;
     }
 
+    pub fn set_session_id(&mut self, session_id: String) {
+        self.session_id = session_id;
+    }
+
     pub fn member_id(&self, lowercase_name: &str) -> Option<&String> {
         self.member_ids.get(lowercase_name)
     }
@@ -317,12 +327,40 @@ impl LiveService {
         self.start_preparation = preparation;
     }
 
-    pub fn locally_refused_start(&self) -> bool {
-        self.locally_refused_start
+    /// The start this game gave up ([`Self::give_up_start`]), until the lobby
+    /// says it ended.
+    pub fn given_up_start(&self) -> Option<&str> {
+        self.given_up_start.as_deref()
     }
 
-    pub fn take_locally_refused_start(&mut self) -> bool {
-        std::mem::take(&mut self.locally_refused_start)
+    /// Whether the lobby may still be preparing the start this game gave up:
+    /// neither its answer to the `finish` nor its echo is here yet.
+    pub fn giving_up_start(&self) -> bool {
+        self.given_up_start.is_some() && self.finishing.is_some()
+    }
+
+    /// Give up a start: the existing authenticated `finish` cancels it for
+    /// everyone while the lobby still prepares it. Once its match has begun,
+    /// only this game is out of it.
+    pub fn give_up_start(&mut self, match_id: String, now: Instant) {
+        if !self.spawned {
+            self.given_up_start = Some(match_id.clone());
+        }
+        self.hold_match(Some(match_id));
+        self.begin_finish(now);
+    }
+
+    /// The lobby ended a start. True when it is the one this game gave up:
+    /// the `finish` for it is then done, though its reply is still being read
+    /// or was lost, and the room's map check and next start need not wait.
+    pub fn given_up_start_ended(&mut self) -> bool {
+        let Some(match_id) = self.given_up_start.take() else {
+            return false;
+        };
+        if self.match_id.as_ref() == Some(&match_id) {
+            self.room_came_back();
+        }
+        true
     }
 
     pub fn pending(&self) -> Option<&PendingStart> {
@@ -351,6 +389,7 @@ impl LiveService {
             relay_reported: false,
             probes_started: false,
             latencies_reported: false,
+            began: false,
             resume_pings,
             report: None,
         });
@@ -373,30 +412,41 @@ impl LiveService {
     /// Record that online latency probes have started for the pending match
     /// and advance its admission deadline.
     pub fn mark_pending_probes_started(&mut self, now: Instant) {
-        let timeout = self.relay_timeout;
         if let Some(pending) = self.pending.as_mut() {
             pending.probes_started = true;
-            pending.deadline = now + timeout;
+            // Once all players connect, the lobby allows three ten-second
+            // probe attempts, independent of the initial admission window.
+            pending.deadline = now + RELAY_TIMEOUT;
         }
     }
 
-    /// Validate `timing_confirmed` against the pending admission.
-    pub fn validate_timing_confirmed(&self, match_id: &str) -> anyhow::Result<()> {
+    /// Validate `timing_confirmed` against the pending admission, whose match
+    /// the lobby has then begun.
+    pub fn validate_timing_confirmed(&mut self, match_id: &str) -> anyhow::Result<()> {
         let pending = self
             .pending
-            .as_ref()
+            .as_mut()
             .ok_or_else(|| anyhow::anyhow!("no pending match"))?;
         anyhow::ensure!(
             pending.match_id == match_id && pending.latencies_reported,
             "timing was not measured for this start"
         );
+        pending.began = true;
         Ok(())
     }
 
+    /// Whether the lobby has begun the pending start's match.
+    pub fn pending_began(&self) -> bool {
+        self.pending.as_ref().is_some_and(|pending| pending.began)
+    }
+
     /// Service the pending relay handshake transport and take it once ready.
+    /// While this game is still `departing` from its previous match, that
+    /// one's transport has the place this one is to take.
     pub fn take_ready_pending_relay(
         &mut self,
         now_bucket: u32,
+        departing: bool,
     ) -> Option<(crate::net::udp::LanUdpTransport, String)> {
         let pending = self.pending.as_mut()?;
         let transport = pending.transport.as_mut()?;
@@ -404,7 +454,7 @@ impl LiveService {
         // 10054 (ICMP port unreachable while the relay restarts) or a passing
         // ENOBUFS/ENETUNREACH clears while the handshake keeps retrying.
         transport.service(now_bucket);
-        if !transport.relay_ready() {
+        if departing || !transport.relay_ready() {
             return None;
         }
         let transport = pending.transport.take().expect("ready pending relay");
@@ -437,16 +487,21 @@ impl LiveService {
         Some(pending.match_id.clone())
     }
 
-    /// A fresh custom-room start (`back_to_room` without `resume_pings`) that
-    /// fails admission locally cancels the lobby's pending match via `finish`
-    /// (`abortPending`) without leaving the room. Resumed matches are already
-    /// playing on the lobby and must not be forfeited by a failed reconnect.
-    pub fn pending_abort_match_id(&self) -> Option<String> {
+    /// A fresh custom-room start (without `resume_pings`) that fails
+    /// admission locally cancels the lobby's pending match via `finish`
+    /// (`abortPending`) without leaving the room: a launcher's `back_to_room`
+    /// match, or one from this game's own room (`keeps_room`). Resumed matches
+    /// are already playing on the lobby and must not be forfeited by a failed
+    /// reconnect.
+    pub fn pending_abort_match_id(&self, keeps_room: bool) -> Option<String> {
+        let keeps_room = if self.spawned {
+            self.back_to_room
+        } else {
+            keeps_room
+        };
         self.pending
             .as_ref()
-            .filter(|pending| {
-                self.spawned && self.back_to_room && pending.resume_pings.is_none()
-            })
+            .filter(|pending| keeps_room && pending.resume_pings.is_none())
             .map(|pending| pending.match_id.clone())
     }
 
@@ -561,15 +616,18 @@ impl LiveService {
     }
 
     /// Configure an external launch's worker state before adopting its bearer.
+    /// `room` tells a match in a room of VERA's lobby (`[Relay] Room`).
     pub fn configure_spawned(
         &mut self,
         back_to_room: bool,
         admission_timeout: Duration,
         player_id: String,
         watch: bool,
+        room: bool,
         match_id: &str,
     ) {
         self.spawned = true;
+        self.vera_lobby = room;
         self.back_to_room = back_to_room;
         self.relay_timeout = admission_timeout;
         self.player_id = player_id;
@@ -806,6 +864,62 @@ impl LiveService {
         !self.spawned && self.match_id.is_some() && self.finishing.is_none()
     }
 
+    /// This player's seat in an online match, for the note on how that ends
+    /// ([`match_exit`]). A match this game watches is no match of its player's.
+    pub fn seat(&self) -> Option<match_exit::Seat<'_>> {
+        use match_exit::Stage;
+        let watches = self.watching.is_some() || self.was_spawned_watch;
+        let (match_id, stage) = match (&self.match_id, &self.pending) {
+            (Some(match_id), _) if self.finishing.is_some() => (match_id, Stage::Over),
+            (Some(match_id), _) => (match_id, Stage::Load),
+            (None, Some(pending)) if !watches => (&pending.match_id, Stage::Start),
+            _ => return None,
+        };
+        self.vera_lobby.then_some(match_exit::Seat {
+            lobby: &self.lobby,
+            match_id,
+            session_id: &self.session_id,
+            stage,
+        })
+    }
+
+    /// Tell the lobby how matches ended that games here went away from, one
+    /// after the other: a lobby that does not take the first hears no more.
+    /// What is not told now is told by a later session.
+    pub fn tell_exits(&mut self, exits: Vec<match_exit::Exit>) {
+        if self.vera_lobby {
+            self.untold_exits = exits.into();
+            self.tell_next_exit();
+        }
+    }
+
+    fn tell_next_exit(&mut self) {
+        self.telling_exit = self.untold_exits.pop_front().map(|exit| {
+            let payload = json!({
+                "match_id": exit.match_id,
+                "session_id": exit.session_id,
+                "ended": exit.ended.word(),
+                "during": exit.during.word(),
+            });
+            (self.command_with_id("match_exit", payload), exit.match_id)
+        });
+    }
+
+    /// The match of this `match_exit`, which the lobby took. The next goes out.
+    pub fn exit_told(&mut self, id: u64) -> Option<String> {
+        let (_, match_id) = self.telling_exit.take_if(|(telling, _)| *telling == id)?;
+        self.tell_next_exit();
+        Some(match_id)
+    }
+
+    /// The lobby did not take this `match_exit`.
+    pub fn exit_refused(&mut self, id: u64) {
+        let refused = self.telling_exit.take_if(|(telling, _)| *telling == id);
+        if refused.is_some() {
+            self.untold_exits.clear();
+        }
+    }
+
     /// A lobby `game_started` is already committed for every member. If this
     /// game cannot adopt it, the existing authenticated `finish` cancels that
     /// exact pending match for everyone. Leave targets a room, not a match.
@@ -822,7 +936,7 @@ impl LiveService {
         {
             return Ok(());
         }
-        self.locally_refused_start = false;
+        self.given_up_start = None;
         let match_id = payload["match_id"]
             .as_str()
             .context("missing start match")?;
@@ -834,27 +948,34 @@ impl LiveService {
         });
         self.start_preparation = None;
         if result.is_err() {
-            self.locally_refused_start = true;
-            self.hold_match(Some(match_id));
-            self.begin_finish(Instant::now());
+            self.give_up_start(match_id, Instant::now());
         }
         result
     }
 
-    /// Keep the network report of the lobby match whose transport just
-    /// returned, for its `finish`; a finish already sent stays as it was.
+    /// The player leaves a launcher's match for now: its `finish` says that
+    /// they can return.
+    pub fn leave_for_now(&mut self) {
+        self.finish_can_return = true;
+    }
+
+    /// Keep the network report of the match whose transport just returned, for
+    /// its `finish`; a finish already sent stays as it was. Neither a watched
+    /// match nor a start cancelled before the map loads holds a match here.
     pub fn keep_network_report(&mut self, report: Value) {
-        if self.match_unfinished() {
+        if self.vera_lobby && self.match_id.is_some() && self.finishing.is_none() {
             self.network_quality = Some(report);
         }
     }
 
     /// The lobby's `finish` is `{match_id}`, with `back_to_room` when the
     /// player returns to the room it kept and `network_quality` when the match
-    /// played; a spawned match adds its local result for the launcher
-    /// (docs/en/spawn.md), and a lobby match that ended its local result,
-    /// `winners` and `ended_ago`, the whole seconds since its result was
-    /// decided at `now`, for the ranked ladder (docs/en/lobby-protocol.md).
+    /// played; a spawned match adds its local result, `can_return` when its
+    /// player left for now and, for a launcher's own game service,
+    /// `opponents_left` (docs/en/spawn.md), and a lobby match that ended its
+    /// local result, `winners` and `ended_ago`, the whole
+    /// seconds since its result was decided at `now`, for the ranked ladder
+    /// (docs/en/lobby-protocol.md).
     pub(super) fn finish_payload(&self, match_id: &str, now: Instant) -> Value {
         let mut payload = json!({"match_id":match_id});
         if self.back_to_room {
@@ -865,7 +986,11 @@ impl LiveService {
         }
         if self.spawned {
             payload["result"] = json!(self.finish_result.unwrap_or("quit"));
-            payload["opponents_left"] = json!(self.finish_opponents_left);
+            if !self.vera_lobby {
+                payload["opponents_left"] = json!(self.finish_opponents_left);
+            } else if self.finish_can_return {
+                payload["can_return"] = json!(true);
+            }
         } else if let Some(result) = self.finish_result {
             payload["result"] = json!(result);
             if let Some(winners) = &self.finish_winners {
@@ -888,6 +1013,18 @@ impl LiveService {
             self.finishing = None;
             self.hold_match(None);
             self.left_for_match = false;
+        }
+    }
+
+    /// The room came back, which the lobby allows only once it has every
+    /// player's `finish`. So this game's is done, though its reply is still
+    /// being read or was lost, and the room's map check and next start need
+    /// not wait for it.
+    pub fn room_came_back(&mut self) {
+        if !self.spawned
+            && let Some(id) = self.finishing.as_ref().map(|finish| finish.request_id)
+        {
+            self.finish_completed(id);
         }
     }
 
@@ -914,18 +1051,24 @@ impl LiveService {
         if !matches!(failure, http::CommandFailure::Rejected(_)) {
             return false;
         }
-        // VERA20k Online's lobby refuses a launched game's `opponents_left`,
-        // which a launcher's own game service may take. A lobby from before
-        // leaving was timed by the game refuses `ended_ago`, one from before
-        // team ladders `winners`, one from before match reports
-        // `network_quality` and one from before rooms came back
-        // `back_to_room`: the finish goes again without the first of these,
-        // and then as before. A refused finish committed nothing, so its
-        // request ID can carry the smaller payload.
+        // A service that a launcher names without a room may not take
+        // `opponents_left`, and VERA's lobby does not. A lobby from before
+        // Computer Takeover refuses `can_return`, one from before leaving was
+        // timed by the game `ended_ago`, one from before team ladders
+        // `winners`, one from before match reports `network_quality` and one
+        // from before rooms came back `back_to_room`: the finish goes again
+        // without the first of these, and then as before. A refused finish
+        // committed nothing, so its request ID can carry the smaller payload.
         let Some(payload) = finish.payload.as_object_mut() else {
             return false;
         };
-        for field in ["opponents_left", "ended_ago", "winners", "network_quality"] {
+        for field in [
+            "opponents_left",
+            "can_return",
+            "ended_ago",
+            "winners",
+            "network_quality",
+        ] {
             if payload.remove(field).is_some() {
                 // Schema adaptation against a lobby that rejects an optional field
                 // should retry immediately rather than backing off 2s/4s (especially
@@ -952,6 +1095,11 @@ impl LiveService {
     /// answering its own leave for its started match.
     pub fn room_closed(&mut self) -> bool {
         !std::mem::take(&mut self.left_for_match)
+    }
+
+    /// Whether this game's leave of its room waits for the lobby's answer.
+    pub fn leaving(&self) -> bool {
+        self.leaving.is_some()
     }
 
     pub fn begin_leave(&mut self, now: Instant) {
@@ -1003,8 +1151,12 @@ impl LiveService {
     }
 
     pub fn clear_cleanup(&mut self) {
+        if self.match_id.is_some() {
+            match_exit::signed_out();
+        }
         self.room.published_options = None;
-        self.locally_refused_start = false;
+        self.given_up_start = None;
+        self.network_quality = None;
         self.finishing = None;
         self.leaving = None;
         self.left_for_match = false;

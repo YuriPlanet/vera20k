@@ -123,6 +123,10 @@ impl TeamRoster for TeamScriptVm {
         Self::member_team_loadable(self, entity_id)
     }
 
+    fn member_team_focuses(&self, entity_id: u64, target: TargetKind) -> bool {
+        Self::member_team_focuses(self, entity_id, target.into())
+    }
+
     fn member_team_type(&self, entity_id: u64) -> Option<TeamTypeDefinition> {
         Self::member_team_type(self, entity_id).copied()
     }
@@ -500,6 +504,8 @@ impl TeamRoster for TeamScriptVm {
         interner: &StringInterner,
         terrain_objects: &TerrainObjectStore,
         alliances: &HouseAlliances,
+        houses: &crate::sim::houses::Houses,
+        bombs: &crate::sim::bomb::BombList,
         terrain: Option<&ResolvedTerrainGrid>,
         overlays: Option<&OverlayGrid>,
         binary_frame: u32,
@@ -516,6 +522,8 @@ impl TeamRoster for TeamScriptVm {
             terrain_objects,
             alliances,
             self,
+            houses,
+            bombs,
             terrain,
             overlays,
             binary_frame,

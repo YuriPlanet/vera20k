@@ -181,6 +181,7 @@ fn shared_house_partner(
 pub struct PreparedCoopResult {
     pub model: CoopScoreModel,
     pub saved_carry_over: Option<crate::sim::campaign_carry_over::CampaignCarryOver>,
+    locals: crate::sim::trigger_runtime::RetainedLocalVariables,
     pub next_scenario: usize,
     pub next_map: Option<String>,
     pub can_continue: bool,
@@ -213,13 +214,11 @@ pub fn prepare_result(
         can_continue,
         elapsed,
     )?;
-    let saved_carry_over = victory
-        .then(|| {
-            sim_runtime
-                .runtime()
-                .map(|runtime| runtime.simulation.save_campaign_carry_over())
-        })
-        .flatten();
+    let simulation = &sim_runtime.runtime()?.simulation;
+    let saved_carry_over = victory.then(|| simulation.save_campaign_carry_over());
+    // A retry inherits the just-finished mission's locals even when the
+    // campaign record still belongs to an earlier victory.
+    let locals = simulation.retain_local_variables_for_fresh_load();
     let next_scenario = multiplayer_shell_runtime.scenario_index();
     let next_map = maps
         .catalog()
@@ -242,6 +241,7 @@ pub fn prepare_result(
     Some(PreparedCoopResult {
         model,
         saved_carry_over,
+        locals,
         next_scenario,
         next_map,
         can_continue,
@@ -268,6 +268,7 @@ pub fn finish_open_result(
         prepared.can_continue,
         prepared.next_scenario,
         prepared.saved_carry_over,
+        prepared.locals,
     )?;
     if let Err(error) = session
         .admit_cooperative_round_countries(|slot| multiplayer_shell_runtime.cooperative_admit_country(slot))
@@ -811,7 +812,7 @@ mod tests {
     use super::*;
     use crate::app::match_runtime::session::NetworkReturnContext;
     use crate::skirmish_modes::MpModeClass;
-    use std::net::{Ipv4Addr, SocketAddrV4};
+    use std::net::{Ipv4Addr, SocketAddr};
 
     #[test]
     fn cooperative_result_progress_only_runs_for_a_playing_connection() {
@@ -828,7 +829,7 @@ mod tests {
         let class = Some(MpModeClass::Cooperative);
         assert!(runs_cooperative_progress(&session, SessionMode::Wol, class));
         session
-            .admit_local_network_watcher(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 30_010))
+            .admit_local_network_watcher(SocketAddr::from((Ipv4Addr::LOCALHOST, 30_010)))
             .unwrap();
         assert!(!runs_cooperative_progress(
             &session,

@@ -120,7 +120,7 @@ fn neighbour_cell(center: (i32, i32), direction: usize) -> (u16, u16) {
 /// answers `[General] IRepairStep`, every other type `0x00712120`
 /// `[General] RepairStep`.
 fn repair_step(category: EntityCategory, rules: &RuleSet) -> i32 {
-    if category == EntityCategory::Infantry {
+    if category.is_infantry() {
         rules.general.infantry_repair_step
     } else {
         rules.general.repair_step
@@ -202,7 +202,7 @@ impl Simulation {
         let Some(object) = self.object_type(entity.type_ref(), rules) else {
             return false;
         };
-        let proof_default = entity.category() != EntityCategory::Infantry;
+        let proof_default = !entity.category().is_infantry();
         if object
             .techno_combat()
             .tiberium()
@@ -481,7 +481,7 @@ pub(crate) fn ares_spill_tiberium(
         return;
     }
     let stored = stored_bales(entity, substrate.miners.get(id)).count() as i32;
-    if entity.category() == EntityCategory::Structure || stored <= 0 || session.harvester_immune() {
+    if entity.category().is_structure() || stored <= 0 || session.harvester_immune() {
         return;
     }
     let storage = object.storage;

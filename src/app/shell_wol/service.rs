@@ -224,6 +224,7 @@ impl WolVisit {
                     self.last_error = None;
                     self.selected_server = 0;
                     self.locales.clear();
+                    self.clear_locale_queue();
                     // 0x0078061B..0x0078065F.
                     self.squad_id = 0;
                     self.squad_own_pending = false;
@@ -268,6 +269,7 @@ impl WolVisit {
                 self.lobby_campaign_rooms = accepted.campaign_rooms;
                 self.lobby_official_rulesets = accepted.official_rulesets;
                 self.lobby_auto_ready_option = accepted.auto_ready_option;
+                self.lobby_computer_takeover = accepted.computer_takeover;
                 self.lobby_chat_box = accepted.chat_box;
                 self.lobby_start_prompt = accepted.start_prompt;
                 self.authenticated = true;
@@ -1163,9 +1165,7 @@ fn connect_succeeded(
     // 0x00786964..0x007869E3: the ladder requests need the ladder service
     // ([0xAC1170]); none is modelled, so none is sent.
     let visit = owners.wol.as_mut().expect("WOL visit");
-    visit.requests.push(WolServiceRequest::RequestLocales {
-        names: vec![nickname],
-    });
+    visit.request_locales(vec![nickname]);
     visit.awaiting = Awaiting::Locale {
         deadline: Instant::now() + WAIT_LIMIT,
     };
@@ -1261,9 +1261,7 @@ pub(super) fn send_locale(wol: Option<&mut WolVisit>, nickname: &str, locale: i3
     };
     let key = nickname.to_ascii_lowercase();
     visit.requests.push(WolServiceRequest::SetLocale(locale));
-    visit.requests.push(WolServiceRequest::RequestLocales {
-        names: vec![nickname.to_owned()],
-    });
+    visit.request_locales(vec![nickname.to_owned()]);
     if visit.locales.remove(&key).is_some() {
         visit.locales.insert(key, locale);
     }
@@ -1651,6 +1649,7 @@ mod tests {
                 campaign_rooms: true,
                 official_rulesets: false,
                 auto_ready_option: false,
+                computer_takeover: true,
                 chat_box: true,
                 start_prompt: false,
             }))),
@@ -1658,6 +1657,7 @@ mod tests {
         );
         assert!(visit.authenticated);
         assert!(visit.lobby_campaign_rooms);
+        assert!(visit.lobby_computer_takeover);
         assert!(visit.lobby_chat_box);
         assert!(!visit.chat_box_in_match(), "only in one of the lobby's matches");
         visit.in_game = true;

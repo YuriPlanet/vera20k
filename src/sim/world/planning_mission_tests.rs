@@ -15,7 +15,10 @@ use crate::sim::world::world_commands::encode_megamission_record;
 
 fn scene() -> Option<(Simulation, crate::rules::ruleset::RuleSet, InternedId)> {
     let retail = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")?;
-    let rules = retail.rules;
+    Some(planning_arena(retail.rules))
+}
+
+fn planning_arena(rules: crate::rules::ruleset::RuleSet) -> (Simulation, crate::rules::ruleset::RuleSet, InternedId) {
     let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 638120, 64);
     intern_rule_type_ids(&mut sim.interner, &rules);
     resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
@@ -28,7 +31,7 @@ fn scene() -> Option<(Simulation, crate::rules::ruleset::RuleSet, InternedId)> {
             owner, 0, None, true, 50_000, 10,
         ));
     sim.session.set_current_house_for_test(Some(owner));
-    Some((sim, rules, owner))
+    (sim, rules, owner)
 }
 
 #[test]
@@ -179,7 +182,10 @@ fn commit(sim: &mut Simulation, rules: &crate::rules::ruleset::RuleSet, owner: I
     assert!(sim.apply_command("Americans", &command.payload, Some(rules)));
 }
 
-fn step(sim: &mut Simulation, rules: &crate::rules::ruleset::RuleSet) {
+fn step(
+    sim: &mut Simulation,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> super::super::SimFrameOutput {
     let commands = take_due_commands(&sim.session, &mut sim.pending_commands);
     sim.advance_app_frame(
         &commands,
@@ -188,7 +194,603 @@ fn step(sim: &mut Simulation, rules: &crate::rules::ruleset::RuleSet) {
         super::super::TickLane::Ordinary,
         &mut Default::default(),
     )
+    .unwrap()
+}
+
+fn connect_node(
+    sim: &mut Simulation,
+    rules: &crate::rules::ruleset::RuleSet,
+    owner: InternedId,
+    actor: u64,
+    node: u64,
+) {
+    let record = planning_connect_record_to_node(
+        sim.entities(),
+        &sim.session,
+        &sim.houses,
+        &sim.planning,
+        owner,
+        actor,
+        node,
+    )
     .unwrap();
+    assert!(sim.apply_command(
+        "Americans",
+        &Command::PlanningRecord { record },
+        Some(rules)
+    ));
+}
+
+#[test]
+fn stationary_patrol_acquires_a_mind_control_target() {
+    let Some((mut sim, rules, owner)) = scene() else {
+        return;
+    };
+    let yuri = sim
+        .spawn_object("YURIPR", "Americans", 12, 12, 0, &rules)
+        .unwrap();
+    planned(
+        &mut sim,
+        &rules,
+        owner,
+        Command::Move {
+            entity_id: yuri,
+            target_rx: 12,
+            target_ry: 12,
+        },
+    );
+    let node = sim.planning.paths[&yuri].nodes[0];
+    connect_node(&mut sim, &rules, owner, yuri, node);
+    commit(&mut sim, &rules, owner);
+    for _ in 0..12 {
+        step(&mut sim, &rules);
+    }
+    let target = sim
+        .spawn_object("HTNK", "Russians", 15, 12, 0, &rules)
+        .unwrap();
+    crate::sim::arena_fixture::discover(&mut sim, target);
+    for _ in 0..120 {
+        step(&mut sim, &rules);
+        if sim
+            .entities()
+            .get(target)
+            .unwrap()
+            .seldom
+            .mind_control
+            .controller()
+            == Some(yuri)
+        {
+            assert_eq!(sim.planning.paths[&yuri].loop_start, Some(0));
+            return;
+        }
+    }
+    panic!(
+        "stationary patrol did not acquire a target: {:?} {:?}",
+        sim.entities().mission(yuri),
+        sim.planning.paths.get(&yuri)
+    );
+}
+
+#[test]
+fn stationary_aegis_patrol_keeps_firing_at_aircraft() {
+    let Some((_, rules, _)) = scene() else { return };
+    let mut shots = [Vec::new(), Vec::new()];
+    for (mode, frames) in shots.iter_mut().enumerate() {
+        let mut sim = crate::sim::arena_fixture::rival_water_arena(&rules, 1284, 64);
+        sim.fog = crate::sim::vision::FogState::new(64, 64);
+        let owner = sim.interner.get("Americans").unwrap();
+        sim.session.set_current_house_for_test(Some(owner));
+        let ship = sim
+            .spawn_object("AEGIS", "Americans", 24, 24, 0, &rules)
+            .unwrap();
+        if mode == 1 {
+            planned(
+                &mut sim,
+                &rules,
+                owner,
+                Command::Move {
+                    entity_id: ship,
+                    target_rx: 24,
+                    target_ry: 24,
+                },
+            );
+            let node = sim.planning.paths[&ship].nodes[0];
+            connect_node(&mut sim, &rules, owner, ship, node);
+            commit(&mut sim, &rules, owner);
+        }
+        for _ in 0..12 {
+            step(&mut sim, &rules);
+        }
+        let zep = sim
+            .spawn_object_at_height("ZEP", "Russians", 30, 24, 0, 6, &rules)
+            .unwrap();
+        crate::sim::arena_fixture::discover(&mut sim, zep);
+        for frame in 0..90 {
+            let output = step(&mut sim, &rules);
+            if output
+                .fire_events
+                .iter()
+                .any(|event| event.attacker_id == ship)
+            {
+                frames.push(frame);
+            }
+        }
+    }
+    assert!(
+        !shots[0].is_empty() && shots[1].len() > shots[0].len(),
+        "guard, patrol: {shots:?}"
+    );
+}
+
+#[test]
+fn passenger_keeps_a_shared_plan_through_boarding_and_plants_c4_after_unload() {
+    use crate::sim::{combat::TargetKind, mission::MissionType};
+    let Some((mut sim, rules, owner)) = scene() else {
+        return;
+    };
+    let tanya = sim
+        .spawn_object("TANY", "Americans", 12, 12, 0, &rules)
+        .unwrap();
+    let bus = sim
+        .spawn_object("FV", "Americans", 16, 12, 0, &rules)
+        .unwrap();
+    let helper = sim
+        .spawn_object("TANY", "Americans", 10, 15, 0, &rules)
+        .unwrap();
+    let target = sim
+        .spawn_object("GAPOWR", "Russians", 25, 12, 0, &rules)
+        .unwrap();
+    let enter = Command::clicked_mission(tanya, MissionType::Enter, TargetKind::Entity(bus));
+    assert!(sim.apply_command("Americans", &enter, Some(&rules)));
+    planned(
+        &mut sim,
+        &rules,
+        owner,
+        Command::Move {
+            entity_id: tanya,
+            target_rx: 22,
+            target_ry: 12,
+        },
+    );
+    let node = sim.planning.paths[&tanya].nodes[0];
+    for _ in 0..300 {
+        step(&mut sim, &rules);
+        if sim.entities().in_limbo(tanya) {
+            break;
+        }
+    }
+    assert!(sim.entities().in_limbo(tanya));
+    // The exterior node must still be clickable while its owner is aboard.
+    let coord = sim.planning_draw_graph(owner, None, None).nodes[0].coord;
+    let (x, y) = crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);
+    assert_eq!(
+        sim.planning_hover_node(owner, &[helper], [x as i32, y as i32]),
+        Some(node)
+    );
+    connect_node(&mut sim, &rules, owner, helper, node);
+    planned(
+        &mut sim,
+        &rules,
+        owner,
+        Command::PlantC4 {
+            attacker_id: helper,
+            target_building_id: target,
+        },
+    );
+    assert_eq!(
+        sim.planning.paths[&tanya].nodes,
+        sim.planning.paths[&helper].nodes
+    );
+    commit(&mut sim, &rules, owner);
+    assert!(sim.apply_command(
+        "Americans",
+        &Command::Stop { entity_id: helper },
+        Some(&rules)
+    ));
+    assert!(sim.apply_command(
+        "Americans",
+        &Command::Move {
+            entity_id: bus,
+            target_rx: 22,
+            target_ry: 12
+        },
+        Some(&rules)
+    ));
+    for _ in 0..300 {
+        step(&mut sim, &rules);
+        if sim.entities().get(bus).unwrap().position.rx() == 22 {
+            break;
+        }
+    }
+    assert_eq!(sim.entities().get(bus).unwrap().position.rx(), 22);
+    assert_eq!(
+        sim.planning.paths[&tanya].nodes.len(),
+        2,
+        "a passenger waits in cargo"
+    );
+    assert!(sim.apply_command(
+        "Americans",
+        &Command::UnloadPassengers { transport_id: bus },
+        Some(&rules)
+    ));
+    for _ in 0..700 {
+        step(&mut sim, &rules);
+        if sim
+            .entities()
+            .get(target)
+            .unwrap()
+            .building
+            .pending_c4_detonation
+            .pending()
+            .is_some()
+        {
+            assert!(!sim.entities().in_limbo(tanya));
+            return;
+        }
+    }
+    panic!(
+        "passenger did not resume: {:?} {:?}",
+        sim.entities().mission(tanya),
+        sim.planning.paths.get(&tanya)
+    );
+}
+
+#[test]
+fn planning_enter_notifies_on_success_and_refuses_a_later_move() {
+    use crate::sim::world::LifecycleOutput::PlanningAppendRefused;
+    use crate::sim::{combat::TargetKind, mission::MissionType};
+    let Some((mut sim, rules, owner)) = scene() else {
+        return;
+    };
+    let engineer = sim
+        .spawn_object("ENGINEER", "Americans", 12, 12, 0, &rules)
+        .unwrap();
+    let ifv = sim
+        .spawn_object("FV", "Americans", 16, 12, 0, &rules)
+        .unwrap();
+    let move_to = |target_rx| Command::Move {
+        entity_id: engineer,
+        target_rx,
+        target_ry: 12,
+    };
+    planned(&mut sim, &rules, owner, move_to(14));
+    sim.lifecycle_outputs.clear_for_test();
+    planned(
+        &mut sim,
+        &rules,
+        owner,
+        Command::clicked_mission(engineer, MissionType::Enter, TargetKind::Entity(ifv)),
+    );
+    assert!(sim.lifecycle_outputs.as_slice().contains(
+        &crate::sim::world::LifecycleOutput::PlanningFramePassQueued {
+            owner,
+            message: PlanningAppendMessage::PostTerminatingCommand,
+        }
+    ));
+    assert!(
+        !sim.lifecycle_outputs
+            .as_slice()
+            .iter()
+            .any(|output| matches!(output, PlanningAppendRefused { .. }))
+    );
+    sim.lifecycle_outputs.clear_for_test();
+    let record = sim
+        .encode_planning_order_record(owner, &move_to(18), None)
+        .unwrap();
+    sim.apply_command(
+        "Americans",
+        &Command::PlanningRecord { record },
+        Some(&rules),
+    );
+    assert!(
+        sim.lifecycle_outputs
+            .as_slice()
+            .contains(&PlanningAppendRefused {
+                owner,
+                message: PlanningAppendMessage::PostTerminatingCommand,
+            })
+    );
+    assert_eq!(sim.planning.paths[&engineer].nodes.len(), 2);
+}
+
+#[test]
+fn single_enter_loop_reboards_after_the_carrier_unloads() {
+    for passenger_type in ["ENGINEER", "E1"] {
+        check_ifv_reboarding(passenger_type);
+    }
+}
+
+fn check_ifv_reboarding(passenger_type: &str) {
+    use crate::sim::{combat::TargetKind, mission::MissionType};
+    let Some((mut sim, rules, owner)) = scene() else {
+        return;
+    };
+    let passenger = sim
+        .spawn_object(passenger_type, "Americans", 12, 12, 0, &rules)
+        .unwrap();
+    let bus = sim
+        .spawn_object("FV", "Americans", 16, 12, 0, &rules)
+        .unwrap();
+    planned(
+        &mut sim,
+        &rules,
+        owner,
+        Command::clicked_mission(passenger, MissionType::Enter, TargetKind::Entity(bus)),
+    );
+    let node = sim.planning.paths[&passenger].nodes[0];
+    connect_node(&mut sim, &rules, owner, passenger, node);
+    commit(&mut sim, &rules, owner);
+    for loaded in [true, false, true] {
+        if !loaded {
+            assert!(sim.apply_command(
+                "Americans",
+                &Command::UnloadPassengers { transport_id: bus },
+                Some(&rules)
+            ));
+        }
+        for _ in 0..400 {
+            step(&mut sim, &rules);
+            if sim.entities().in_limbo(passenger) == loaded {
+                break;
+            }
+        }
+        assert_eq!(
+            sim.entities().in_limbo(passenger),
+            loaded,
+            "{:?} {:?}",
+            sim.entities().mission(passenger),
+            sim.planning.paths.get(&passenger)
+        );
+        assert_eq!(sim.planning.paths[&passenger].loop_start, Some(0));
+    }
+    // Delete the live self-loop with its actor aboard. A later unload
+    // must not regenerate the Enter order or retain a dangling highlight.
+    let record = sim
+        .encode_plan_node_delete_record_for_node(owner, node)
+        .unwrap();
+    assert!(sim.apply_command(
+        "Americans",
+        &Command::PlanningRecord { record },
+        Some(&rules)
+    ));
+    assert!(!sim.planning_node_exists(node));
+    assert!(sim.apply_command(
+        "Americans",
+        &Command::UnloadPassengers { transport_id: bus },
+        Some(&rules)
+    ));
+    for _ in 0..400 {
+        step(&mut sim, &rules);
+    }
+    assert!(!sim.entities().in_limbo(passenger));
+    assert!(sim.planning_paths(owner).is_empty());
+}
+
+#[test]
+fn defense_joins_attack_loop_and_skips_distant_targets_to_shoot_the_listed_tank() {
+    check_defense_loop(None);
+}
+
+#[test]
+fn defense_loop_survives_skipped_network_dispatch_frames() {
+    for rate in [1, 5] {
+        check_defense_loop(std::num::NonZeroU8::new(rate));
+    }
+}
+
+fn check_defense_loop(send_rate: Option<std::num::NonZeroU8>) {
+    use crate::sim::combat::TargetKind;
+    use crate::sim::world::{
+        FrameEffects, NetworkCommandBoundary, NetworkCommandError, NetworkCommandQueues,
+        NetworkQueueContext, NetworkQueuePass, TickLane,
+    };
+
+    // Exercise the actual SkipDispatch path, including late-event retirement
+    // on the next send frame. The fixture supplies no external commands.
+    struct SendBoundary(u32);
+    impl NetworkCommandBoundary for SendBoundary {
+        fn exchange_commands(
+            &mut self,
+            context: NetworkQueueContext,
+            _: &mut NetworkCommandQueues<'_>,
+        ) -> Result<Option<NetworkQueuePass>, NetworkCommandError> {
+            let pass = if context.frame == 0 || !context.frame.is_multiple_of(self.0) {
+                NetworkQueuePass::SkipDispatch
+            } else {
+                NetworkQueuePass::Dispatch
+            };
+            Ok(Some(pass))
+        }
+
+        fn record_frame_checksum(&mut self, _: u32, _: u32) {}
+
+        fn compare_frame_info(
+            &self,
+            _: &CommandRecord,
+            _: i32,
+        ) -> Result<bool, NetworkCommandError> {
+            Ok(true)
+        }
+    }
+
+    // Exercise the command boundary even on workers without retail assets.
+    let (mut sim, rules, owner) = scene().unwrap_or_else(|| {
+        let ini = crate::sim::arena_fixture::clear_ground_ini(
+            "[Countries]\n0=Americans\n1=Russians\n\
+             [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+             [VehicleTypes]\n0=MTNK\n1=HTNK\n[InfantryTypes]\n0=E2\n\
+             [BuildingTypes]\n0=GAPILL\n[Warheads]\n0=AP\n\
+             [GAPILL]\nStrength=400\nPrimary=Gun\nSight=10\nIsBaseDefense=yes\n\
+             [MTNK]\nStrength=300\nSpeed=6\nPrimary=Gun\nSight=8\n\
+             [HTNK]\nStrength=500\nSpeed=6\nArmor=heavy\n\
+             [E2]\nStrength=125\nSpeed=4\nArmor=none\n\
+             [Gun]\nDamage=20\nROF=30\nSpeed=100\nRange=5\nProjectile=Shell\nWarhead=AP\n\
+             [Shell]\nAG=yes\nInviso=yes\n\
+             [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        );
+        planning_arena(crate::rules::ruleset::RuleSet::from_ini(&ini).unwrap())
+    });
+    let interval = send_rate.map_or(5, |rate| u32::from(rate.get()));
+    let mut boundary = SendBoundary(interval);
+    if let Some(rate) = send_rate {
+        let rival = sim.interner.get("Russians").unwrap();
+        sim.houses
+            .insert_for_test(crate::sim::house_state::HouseState::new(
+                rival, 0, None, true, 0, 10,
+            ));
+        sim.session
+            .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Wol);
+        sim.session.install_network_timing(10);
+        sim.session.install_network_command_timing(1, rate, [0, 1]);
+    }
+    let turret = sim
+        .spawn_object("GAPILL", "Americans", 12, 12, 0, &rules)
+        .unwrap();
+    let leader = sim
+        .spawn_object("MTNK", "Americans", 8, 8, 0, &rules)
+        .unwrap();
+    let near = sim
+        .spawn_object("HTNK", "Russians", 15, 12, 0, &rules)
+        .unwrap();
+    let decoy = sim
+        .spawn_object("E2", "Russians", 13, 12, 0, &rules)
+        .unwrap();
+    for target in [near, decoy] {
+        crate::sim::arena_fixture::discover(&mut sim, target);
+    }
+    let targets = [
+        sim.spawn_object("HTNK", "Russians", 26, 12, 0, &rules)
+            .unwrap(),
+        sim.spawn_object("HTNK", "Russians", 27, 12, 0, &rules)
+            .unwrap(),
+        near,
+    ];
+    // A one-off attack before the cycle still uses the regular send boundary.
+    let approach = sim
+        .spawn_object("HTNK", "Russians", 25, 12, 0, &rules)
+        .unwrap();
+    for target in std::iter::once(approach).chain(targets) {
+        planned(
+            &mut sim,
+            &rules,
+            owner,
+            Command::Attack {
+                attacker_id: leader,
+                target_id: target,
+            },
+        );
+    }
+    let node = sim.planning.paths[&leader].nodes[0];
+    let loop_head = sim.planning.paths[&leader].nodes[1];
+    connect_node(&mut sim, &rules, owner, leader, loop_head);
+    let coord = sim.planning_draw_graph(owner, None, None).nodes[0].coord;
+    let (x, y) = crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);
+    let point = [x as i32, y as i32];
+    assert_eq!(
+        sim.planning_press_refusal(&[turret], point, Some(&rules)),
+        None
+    );
+    assert_eq!(sim.planning_hover_node(owner, &[turret], point), Some(node));
+    connect_node(&mut sim, &rules, owner, turret, node);
+    assert_eq!(sim.planning.paths[&turret].loop_start, Some(1));
+    // Only the building can now be responsible for the order flashes.
+    assert!(sim.apply_command(
+        "Americans",
+        &Command::Stop { entity_id: leader },
+        Some(&rules)
+    ));
+    commit(&mut sim, &rules, owner);
+    let due = sim.session.generated_event_frame() - sim.session.binary_frame();
+    let mut approach_flash = None;
+    let mut first_flash = [None; 3];
+    for frame in 0..100 {
+        let output = sim
+            .advance_app_frame(
+                &[],
+                &rules,
+                33,
+                TickLane::Ordinary,
+                &mut FrameEffects::empty().with_network_commands(&mut boundary),
+            )
+            .unwrap();
+        assert!(output.tick.frame_committed && output.network_failure.is_none());
+        if sim.entities().flashing(approach).unwrap().frames() > 0 {
+            approach_flash.get_or_insert(frame);
+        }
+        for (index, target) in targets.iter().enumerate() {
+            if sim.entities().flashing(*target).unwrap().frames() > 0 {
+                first_flash[index].get_or_insert(frame);
+            }
+        }
+        if let Some(shot) = output
+            .fire_events
+            .iter()
+            .find(|shot| shot.attacker_id == turret)
+        {
+            assert_eq!(shot.target, TargetKind::Entity(near));
+            assert_eq!(approach_flash, Some(due));
+            let [first, second, third] = first_flash.map(Option::unwrap);
+            // An unreachable target advances on a later send boundary, just
+            // like the initial order. No loop leg can jump ahead of dispatch.
+            let flashes = [due, first, second, third];
+            assert!(flashes.windows(2).all(|pair| pair[0] < pair[1]), "{flashes:?}");
+            assert!(flashes.iter().all(|&frame| frame.is_multiple_of(interval)), "{flashes:?}");
+            return;
+        }
+    }
+    panic!(
+        "turret did not fire: {:?} {:?}",
+        sim.entities().mission(turret),
+        sim.planning.paths.get(&turret)
+    );
+}
+
+#[test]
+fn engineer_single_repair_loop_waits_for_damage_and_is_consumed_once() {
+    let Some((mut sim, rules, owner)) = scene() else {
+        return;
+    };
+    let power = sim
+        .spawn_object("GAPOWR", "Americans", 17, 12, 0, &rules)
+        .unwrap();
+    let engineer = sim
+        .spawn_object("ENGINEER", "Americans", 12, 12, 0, &rules)
+        .unwrap();
+    let full = sim.entities().health(power).unwrap().current();
+    let damage = |sim: &mut Simulation, hp| {
+        sim.substrate
+            .entities
+            .health_mut_for_test(power)
+            .unwrap()
+            .set_for_test(hp)
+    };
+    damage(&mut sim, full / 2);
+    planned(
+        &mut sim,
+        &rules,
+        owner,
+        Command::CaptureBuilding {
+            engineer_id: engineer,
+            target_building_id: power,
+        },
+    );
+    let node = sim.planning.paths[&engineer].nodes[0];
+    connect_node(&mut sim, &rules, owner, engineer, node);
+    damage(&mut sim, full);
+    commit(&mut sim, &rules, owner);
+    for _ in 0..180 {
+        step(&mut sim, &rules);
+    }
+    assert!(sim.entities().is_object_alive(engineer));
+    damage(&mut sim, full / 2);
+    for _ in 0..400 {
+        step(&mut sim, &rules);
+        if !sim.entities().is_object_alive(engineer) {
+            break;
+        }
+    }
+    assert_eq!(sim.entities().health(power).unwrap().current(), full);
+    assert!(!sim.entities().is_object_alive(engineer));
 }
 
 #[test]

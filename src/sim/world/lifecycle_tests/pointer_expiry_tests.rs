@@ -723,6 +723,66 @@ fn gsi_05_03_duplicate_uninit_repeats_direct_expiry_and_queue_but_finalizes_once
     );
 }
 
+/// Whether a ship with `SensorsSight=` (or without) keeps a target of `house`
+/// when that goes out of sight. Losing it cuts the ship's scan timer short.
+fn keeps_a_departed(house: &str, phobos: bool, sensors: u8, target: &str, gone: bool) -> bool {
+    let mut rules = crate::rules::ruleset::RuleSet::from_ini(
+        &crate::sim::arena_fixture::clear_ground_ini(&format!(
+            "[VehicleTypes]\n0=SUB\n1=SQD\n[BuildingTypes]\n0=HUT\n\
+             [SUB]\nStrength=600\nArmor=heavy\nSight=5\nSensorsSight={sensors}\n\
+             [SQD]\nStrength=200\nArmor=heavy\nSight=5\n\
+             [HUT]\nStrength=200\nArmor=wood\n"
+        )),
+    )
+    .unwrap();
+    rules.set_phobos_for_test(phobos);
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 11);
+    sim.fog = crate::sim::vision::FogState::new(32, 32);
+    let hunter = sim
+        .spawn_object("SUB", "Americans", 10, 10, 0, &rules)
+        .unwrap();
+    let prey = sim.spawn_object(target, house, 12, 10, 0, &rules).unwrap();
+    let house = sim.substrate.entities.get(hunter).unwrap().owner();
+    assert_eq!(sim.fog.has_sensor_for_house(house, 12, 10), sensors > 0);
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(hunter)
+        .unwrap()
+        .set_for_test(Some(TargetKind::Entity(prey)));
+    sim.session.set_binary_frame_for_test(105);
+    sim.substrate
+        .entities
+        .passive_scan_mut_for_test(hunter)
+        .unwrap()
+        .timer_mut_for_test()
+        .arm(100, 30);
+    if gone {
+        sim.uninit_with_rules(prey, &rules);
+    } else {
+        let _ = sim.techno_limbo_with_rules(prey, &rules);
+    }
+    let kept = sim.substrate.entities.attack_target_of(hunter) == Some(TargetKind::Entity(prey));
+    let scan = sim.substrate.entities.passive_scan(hunter).unwrap();
+    assert_eq!(scan.timer().start_frame() == 100, kept);
+    kept
+}
+
+/// Phobos (hook at `0x005F530B`) has a unit that leaves the map alive, such as
+/// a squid that grabs a ship, announce that it is only out of sight, so ships
+/// that detect it keep it as their target.
+#[test]
+fn with_phobos_a_unit_that_leaves_the_map_stays_the_target_of_who_detects_it() {
+    assert!(keeps_a_departed("Russians", true, 5, "SQD", false));
+    assert!(!keeps_a_departed("Russians", false, 5, "SQD", false));
+    assert!(!keeps_a_departed("Russians", true, 0, "SQD", false));
+    // A building is announced as removed, and so is a unit that is deleted.
+    assert!(!keeps_a_departed("Russians", true, 5, "HUT", false));
+    assert!(!keeps_a_departed("Russians", true, 5, "SQD", true));
+    // One of its own house needs no sensors.
+    assert!(keeps_a_departed("Americans", true, 0, "SQD", false));
+    assert!(!keeps_a_departed("Americans", false, 0, "SQD", false));
+}
+
 /// UnInit records the destruction once; the tracking leaves with the
 /// destructor at the drain, once however often the object was queued.
 #[test]
@@ -758,4 +818,56 @@ fn lifecycle_authority_uninit_records_once_and_the_drain_removes_the_tracking() 
         sim.houses.get(&owner).unwrap().tracking().units_for_test(),
         0
     );
+}
+
+/// A unit whose saved target is the one it is shooting, when that target
+/// leaves the map alive (it boards a transport). The stock Restore
+/// (`0x00707A51`) aims at it again; Ares' hook at 0x707A47 forgets it first,
+/// and forgets no other saved target.
+#[test]
+fn ares_restores_no_attack_on_the_target_that_just_left() {
+    for (ares, saved, restored) in [(false, 2, Some(2)), (true, 2, None), (true, 3, Some(3))] {
+        let mut rules = receiver_authority_rules();
+        rules.set_ares_for_test(ares);
+        let mut sim = Simulation::with_seed(0x1234);
+        for id in 1..=3 {
+            insert_entity(&mut sim, id, EntityCategory::Unit);
+        }
+        let _ = sim.try_reveal_entity(2, request(9, 11, PlacementEvidence::MarkSucceeded));
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(1)
+            .unwrap()
+            .set_for_test(Some(TargetKind::Entity(2)));
+        let (listener, mission) = sim.substrate.entities.get_mut_with_mission(1).unwrap();
+        listener
+            .seldom
+            .suspended_attack_target
+            .set_for_test(Some(TargetKind::Entity(saved)));
+        mission.apply_test_fixture(MissionTestFixture {
+            current: MissionId::from_known(MissionType::Attack),
+            suspended: MissionId::from_known(MissionType::Hunt),
+            queued: MissionId::NONE,
+            movement_bypass_latch: 0,
+            handler_state: 0,
+            mission_start_frame: 0,
+            ai_counter: 0,
+            dispatch_timer: MissionDispatchTimer::at_frame(0),
+        });
+        sim.techno_limbo_with_rules(2, &rules);
+        let (listener, listener_hot) = sim.substrate.entities.get_with_hot(1).unwrap();
+        assert_eq!(
+            listener_hot.mission().current().known(),
+            Some(MissionType::Hunt)
+        );
+        assert_eq!(
+            sim.substrate.entities.attack_target_of(1),
+            restored.map(TargetKind::Entity),
+            "Ares {ares}, saved {saved}"
+        );
+        assert_eq!(
+            listener.seldom.suspended_attack_target.target(),
+            (saved == 3).then_some(TargetKind::Entity(3))
+        );
+    }
 }

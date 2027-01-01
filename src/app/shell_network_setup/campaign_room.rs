@@ -15,7 +15,7 @@ use crate::app::match_bootstrap::PreparedCampaignStart;
 pub use crate::app::match_protocol::campaign_room::{
     CampaignRoom, PlayingSource, stage_player_limit,
 };
-use crate::app::match_runtime::session::{MatchSession, SessionMode};
+use crate::app::match_runtime::session::{CampaignResume, MatchSession, SessionMode};
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_network_setup::NetworkSetupProtocol;
@@ -674,7 +674,42 @@ pub(super) fn set_difficulty(
     Ok(())
 }
 
-pub fn resume_after_wol_result<'a>(
+/// The room its host gets back opens on `room`'s mission, with its difficulty
+/// and carry-over. The host starts it.
+pub fn reopen_on(
+    game_config: Option<&GameConfig>,
+    renderer: &RendererState,
+    route: ShellRoute,
+    multiplayer_setup: &mut MultiplayerSetupOwner,
+    protocol: &mut Option<NetworkSetupProtocol>,
+    wol: &mut Option<WolVisit>,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    session: &mut MatchSession,
+    session_mode: SessionMode,
+    process_assets: &ProcessAssets,
+    strings: &Strings,
+    room: CampaignRoom,
+) -> Result<()> {
+    verify_current(game_config, process_assets, &room)?;
+    committed_room(
+        renderer,
+        route,
+        multiplayer_setup,
+        protocol,
+        wol,
+        dialogs,
+        shell_layout,
+        session,
+        session_mode,
+        strings,
+        Some(room),
+    )
+}
+
+/// As [`reopen_on`] for a room the lobby gave back, which starts a mission
+/// its players voted for by itself while they are the same.
+pub fn resume_in_wol_room<'a>(
     game_config: Option<&GameConfig>,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
@@ -689,17 +724,12 @@ pub fn resume_after_wol_result<'a>(
     session_mode: SessionMode,
     process_assets: &ProcessAssets,
     strings: &Strings,
-    room: CampaignRoom,
+    resume: CampaignResume,
     reopened_players: impl ExactSizeIterator<Item = &'a str> + Clone,
 ) -> Result<()> {
-    verify_current(game_config, process_assets, &room)?;
-    let auto_start = same_players(&room, reopened_players)
-        && session.network_setup().is_some_and(|launch| {
-            same_players(&room, launch.humans.iter().map(|human| human.name.as_str()))
-        });
-    // Keep the selected stage and carry-over in the reopened room even
-    // when a missing player means the host must start it again manually.
-    committed_room(
+    let auto_start = starts_itself(&resume, session, reopened_players);
+    reopen_on(
+        game_config,
         renderer,
         route,
         multiplayer_setup,
@@ -709,8 +739,9 @@ pub fn resume_after_wol_result<'a>(
         shell_layout,
         session,
         session_mode,
+        process_assets,
         strings,
-        Some(room),
+        resume.room,
     )?;
     if auto_start {
         super::actions::request_campaign_start(
@@ -732,6 +763,21 @@ pub fn resume_after_wol_result<'a>(
         )?;
     }
     Ok(())
+}
+
+/// Whether a reopened room starts its mission without its host: only one the
+/// players voted for, and only while they are all back and nobody else is.
+fn starts_itself<'a>(
+    resume: &CampaignResume,
+    session: &MatchSession,
+    reopened_players: impl ExactSizeIterator<Item = &'a str> + Clone,
+) -> bool {
+    resume.voted
+        && same_players(&resume.room, reopened_players)
+        && session.network_setup().is_some_and(|launch| {
+            let seated = launch.humans.iter().map(|human| human.name.as_str());
+            same_players(&resume.room, seated)
+        })
 }
 
 fn same_players<'a>(
@@ -1572,5 +1618,56 @@ mod tests {
         let retry = room.with_roster(session.campaign_launch_humans(), stage);
         assert_eq!(retry.player_names().collect::<Vec<_>>(), ["ZHost"]);
         assert!(retry.validate_stage_count(stage).is_err());
+    }
+
+    /// A voted mission starts once its players, and nobody else, are back in
+    /// their seats. One whose start was called off waits for the host.
+    #[test]
+    fn only_a_voted_mission_with_its_own_players_starts_by_itself() {
+        use crate::app::match_runtime::session::NetworkReturnContext;
+
+        let manifest =
+            CampaignManifest::read("campaign.ini", &b"[Stage First]\nMap=first.map\n"[..]).unwrap();
+        let launch = two_player_launch();
+        let room = CampaignRoom::new(
+            "match".into(),
+            "First".into(),
+            manifest.digest.clone(),
+            "a".repeat(64),
+            "b".repeat(64),
+            1,
+            2,
+            1,
+            Vec::new(),
+            Default::default(),
+        )
+        .with_roster(launch.humans.iter(), &manifest.stages[0]);
+        let seated = |players: usize| {
+            let mut launch = launch.clone();
+            launch.humans.truncate(players);
+            let mut session = MatchSession::default();
+            session.enter_network(NetworkReturnContext::Wol);
+            session
+                .accept_network_setup(launch, true, None, false)
+                .unwrap();
+            session
+        };
+        for (voted, seats, players, starts) in [
+            (true, 2, &["zhost", "aguest"][..], true),
+            (false, 2, &["zhost", "aguest"], false),
+            (true, 1, &["zhost", "aguest"], false),
+            (true, 2, &["zhost"], false),
+            (true, 2, &["zhost", "newguest"], false),
+        ] {
+            let resume = CampaignResume {
+                room: room.clone(),
+                voted,
+            };
+            assert_eq!(
+                starts_itself(&resume, &seated(seats), players.iter().copied()),
+                starts,
+                "voted {voted}, {seats} seated, {players:?} back"
+            );
+        }
     }
 }

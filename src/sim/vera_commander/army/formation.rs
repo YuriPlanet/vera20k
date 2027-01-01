@@ -4,6 +4,14 @@ use super::*;
 use crate::sim::commander_state::{TeamPosture, TeamRole};
 use crate::sim::vera_commander::team::{TeamBrief, team_scaled_odds};
 
+pub(super) fn has_siege_pair(group: &[&Own], profiles: &Profiles, tuning: &BrainTuning) -> bool {
+    group
+        .iter()
+        .filter(|unit| profiles.get(unit.type_id).is_some_and(|p| p.siege_breaker(tuning)))
+        .nth(1)
+        .is_some()
+}
+
 /// Coarse front proposal computed from one commander's own sightings alone,
 /// published into [`crate::sim::commander_state::TeamReport`] without leaking
 /// any enemy entity IDs or fog data.
@@ -305,6 +313,7 @@ pub(super) fn gather_with_team(
         let force = force_of(&group, profiles);
         let mobile = group.iter().filter(|u| u.kind != Kind::Infantry).count();
         let center = centroid(&group).unwrap_or(state.rally);
+        let start = way_start(sim, &group, center);
         let minimum = i64::from(tuning.min_attack_value);
         let screening = state.strategy.approach == Approach::Defend
             && force.value < i64::from(tuning.full_attack_value);
@@ -328,7 +337,7 @@ pub(super) fn gather_with_team(
                 let fire = dangers.defense_fire_at(profiles, &force);
                 let reach = group_reach(sim, profiles, &group);
                 let direct =
-                    army_way_with_fire(sim, dangers, &fire, force.hp, reach, center, sector)?;
+                    army_way_with_fire(sim, dangers, &fire, force.hp, reach, start, sector)?;
                 Some(tactics::maybe_flank_way_with_fire(
                     sim,
                     memory,
@@ -340,7 +349,7 @@ pub(super) fn gather_with_team(
                     reach,
                     state.lean,
                     &group,
-                    center,
+                    start,
                     sector,
                     direct,
                 ))
@@ -377,7 +386,7 @@ pub(super) fn gather_with_team(
             state.guard = guard;
             state.via = via;
             state.route = turns;
-            state.step = toward(center, via.unwrap_or(sector), tuning.step_cells);
+            state.step = toward(start, via.unwrap_or(sector), tuning.step_cells);
             state.step_frame = frame;
             let launched = |unit: &&Own| state.wave.contains(&unit.id);
             let marching: Vec<_> = main.iter().copied().filter(launched).collect();
@@ -405,6 +414,7 @@ pub(super) fn gather_with_team(
             .collect();
         let force = force_of(&group, profiles);
         let center = centroid(&group).unwrap_or(state.rally);
+        let start = way_start(sim, &group, center);
         let gathered = frame.saturating_sub(state.mode_frame);
         // The odds each rule asks for, raised by the doubt that attacks
         // which went badly left, and moved a little by the leaning.
@@ -466,18 +476,14 @@ pub(super) fn gather_with_team(
         let siege_units = tuning.next_gen
             && gathered >= gather_frames
             && force.value >= 2 * minimum
-            && group
-                .iter()
-                .filter(|unit| {
-                    profiles.get(unit.type_id).is_some_and(|p| {
-                        (p.siege_range >= 8 || p.drains_buildings) && p.rate_vs_buildings() > 0
-                    })
-                })
-                .take(2)
-                .count()
-                == 2;
+            && has_siege_pair(&group, profiles, tuning);
+        let cleanup = tuning.next_gen && view.contact(target.id).is_some_and(|site| {
+            !site.invulnerable && profiles.get(site.type_id).is_some_and(|p| {
+                group.iter().any(|u| profiles.get(u.type_id).is_some_and(|g| g.rate_vs(p) > 0))
+            })
+        }) && exposed_remnant(sim, memory, profiles, target.id, frame);
         let could_solo = if tuning.next_gen {
-            could_opening || siege_units || (could_ready && prepared())
+            cleanup || could_opening || siege_units || (could_ready && prepared())
         } else {
             could_ready
         };
@@ -516,7 +522,7 @@ pub(super) fn gather_with_team(
                 let fire = dangers.defense_fire_at(profiles, &force);
                 let reach = group_reach(sim, profiles, &group);
                 let direct =
-                    army_way_with_fire(sim, dangers, &fire, force.hp, reach, center, target.cell)?;
+                    army_way_with_fire(sim, dangers, &fire, force.hp, reach, start, target.cell)?;
                 Some(tactics::maybe_flank_way_with_fire(
                     sim,
                     memory,
@@ -528,7 +534,7 @@ pub(super) fn gather_with_team(
                     reach,
                     state.lean,
                     &group,
-                    center,
+                    start,
                     target.cell,
                     direct,
                 ))
@@ -607,8 +613,15 @@ pub(super) fn gather_with_team(
                 && force.value >= minimum * 3 / 4
                 && mobile >= 3;
             let siege = siege_units && raw_odds >= 45;
+            // A concentrated amphibious or flying wave may outfight the
+            // defenses on its route even when the whole enemy army would win.
+            let crossing = tuning.next_gen && tuning.group_forces && gathered >= gather_frames
+                && force.value >= minimum && raw_odds >= 45 && mobile >= 10
+                && crossing_wave(&group, profiles, center)
+                && force.value >= defense.value
+                && prepared();
             let solo = if tuning.next_gen {
-                opening || siege || (ready && prepared())
+                (cleanup && defense.value == 0) || opening || siege || crossing || (ready && prepared())
             } else {
                 ready
             };
@@ -805,7 +818,7 @@ pub(super) fn gather_with_team(
                 state.guard = guard;
                 state.via = via;
                 state.route = turns;
-                state.step = toward(center, via.unwrap_or(target.cell), tuning.step_cells);
+                state.step = toward(start, via.unwrap_or(target.cell), tuning.step_cells);
                 state.step_frame = frame;
             } else if want_hold_log {
                 let trust_note = if tuning.trust_odds && state.distrust > 0 {
@@ -864,9 +877,16 @@ pub(super) fn gather_with_team(
                 }
                 state.target = None;
                 state.target_cell = cell;
-                state.via = None;
-                state.route.clear();
-                state.step = toward(center, cell, tuning.step_cells);
+                state.route = dangers
+                    .filter(|_| tuning.next_gen)
+                    .and_then(|dangers| army_way(sim, profiles, dangers, main, center, cell))
+                    .map_or_else(Vec::new, |way| turns_before_end(&way));
+                state.via = state.route.first().copied();
+                state.step = toward(
+                    way_start(sim, main, center),
+                    state.via.unwrap_or(cell),
+                    tuning.step_cells,
+                );
                 state.step_frame = frame;
                 launch(state, memory, main, frame);
             }
@@ -1092,4 +1112,30 @@ pub(super) fn choose_target(
         .map(|(_, target)| target)
         .collect();
     near_best(scored, lean)
+}
+
+// A surviving opponent may have just a shipyard or a few unguarded
+// buildings. Never infer weakness from the opening scout's first sighting.
+pub(super) fn exposed_remnant(sim: &Simulation, memory: &Memory, profiles: &Profiles, id: u64, frame: u32) -> bool {
+    let Some(site) = memory.objects.get(&id) else { return false };
+    if frame < 18_000 || site.lost || !site.building || frame.saturating_sub(site.seen) > 90 {
+        return false;
+    }
+    // Each commander survey replaces the contacts and clears old exploration
+    // timestamps. Only use a current survey and a house that has lost buildings.
+    if memory.destroyed <= memory.destroyed_units
+        || sim.houses().get(&site.owner).is_none_or(|house| house.stats().buildings_lost() == 0)
+    {
+        return false;
+    }
+    let mut remaining = 0;
+    for b in memory.objects.values().filter(|b| b.owner == site.owner && b.building && !b.lost) {
+        let Some(p) = profiles.get(b.type_id) else { return false };
+        if p.is_insignificant || p.is_wall || p.capturable_tech {
+            continue;
+        }
+        remaining += 1;
+        if remaining > 3 { return false; }
+    }
+    remaining > 0
 }

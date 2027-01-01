@@ -93,7 +93,7 @@ fn lazy_track_constructor_projects_original_null_head_coordinates() {
             let _ = loco.install_ship_state_for_test(None);
         };
         assert_eq!(
-            navigation_coordinate(&actor, None).unwrap(),
+            navigation_coordinate(&actor, None, None).unwrap(),
             coord(&row["coordinate"])
         );
         checked += 1;
@@ -149,13 +149,18 @@ fn world_queries_match_all_original_foot_coordinate_rows_and_snapshot() {
                 vec![],
                 vec![TubeFact::explicit((0, 0), exit, 0, vec![0])],
             ));
-            e.set_low_bridge_tube_state(Some(LowBridgeTubeMovementState::for_test(
-                TubeId(0),
-                0,
-                NULL_COORD,
-            )));
         }
         sim.substrate.entities.insert(e);
+        if input["tube"].is_array() {
+            sim.substrate.entities.set_low_bridge_tube_state(
+                1,
+                Some(LowBridgeTubeMovementState::for_test(
+                    TubeId(0),
+                    0,
+                    NULL_COORD,
+                )),
+            );
+        }
         assert_eq!(
             foot_navigation_coordinate(
                 &sim.substrate.entities,
@@ -213,17 +218,12 @@ fn world_queries_match_all_original_foot_coordinate_rows_and_snapshot() {
 fn hover_reads_its_location_z_and_at_coord_ignores_tube_exit() {
     let raw = DriveCoord::cell(5, 5, 37);
     let mut e = entity(1, LocomotorKind::Hover, raw, NULL_COORD);
-    assert_eq!(navigation_coordinate(&e, None).unwrap().z, 37);
+    assert_eq!(navigation_coordinate(&e, None, None).unwrap().z, 37);
     // Exact Object Z already includes height; an object without one stands
     // on its coarse level.
     e.position.set_exact_z_leptons_for_test(None);
     e.position.set_z_for_test(1);
-    assert_eq!(navigation_coordinate(&e, None).unwrap().z, 104);
-    e.set_low_bridge_tube_state(Some(LowBridgeTubeMovementState::for_test(
-        TubeId(0),
-        0,
-        NULL_COORD,
-    )));
+    assert_eq!(navigation_coordinate(&e, None, None).unwrap().z, 104);
     let terrain = ResolvedTerrainGrid::from_cells_with_tubes(
         1,
         1,
@@ -231,7 +231,16 @@ fn hover_reads_its_location_z_and_at_coord_ignores_tube_exit() {
         vec![TubeFact::explicit((0, 0), (9, 10), 0, vec![0])],
     );
     assert_eq!(
-        navigation_coordinate(&e, Some(&terrain)).unwrap(),
+        navigation_coordinate(
+            &e,
+            Some(LowBridgeTubeMovementState::for_test(
+                TubeId(0),
+                0,
+                NULL_COORD,
+            )),
+            Some(&terrain)
+        )
+        .unwrap(),
         DriveCoord::cell(9, 10, 0)
     );
     let at = crate::sim::movement::at_coord::AtCoordQuery::from_entity(&e).unwrap();
@@ -248,7 +257,7 @@ fn raw_copy_classes_have_foot_coordinates_but_no_at_coord_match() {
     ] {
         let current = DriveCoord::cell(8, 6, 917);
         let e = entity(1, kind, current, NULL_COORD);
-        assert_eq!(navigation_coordinate(&e, None).unwrap(), current);
+        assert_eq!(navigation_coordinate(&e, None, None).unwrap(), current);
         assert!(crate::sim::movement::at_coord::AtCoordQuery::from_entity(&e).is_none());
     }
 }
@@ -308,17 +317,20 @@ fn production_drive_reaim_reads_retained_target_head() {
 fn missing_foot_receiver_is_an_error_and_tube_does_not_hide_missing_descriptor() {
     let mut e = entity(1, LocomotorKind::Drive, NULL_COORD, NULL_COORD);
     e.locomotor = None;
-    assert!(navigation_coordinate(&e, None).is_err());
-    e.set_low_bridge_tube_state(Some(LowBridgeTubeMovementState::for_test(
-        TubeId(0),
-        0,
-        NULL_COORD,
-    )));
+    assert!(navigation_coordinate(&e, None, None).is_err());
     e.locomotor = None;
     assert!(
-        navigation_coordinate(&e, None)
-            .unwrap_err()
-            .contains("TubeClass")
+        navigation_coordinate(
+            &e,
+            Some(LowBridgeTubeMovementState::for_test(
+                TubeId(0),
+                0,
+                NULL_COORD,
+            )),
+            None
+        )
+        .unwrap_err()
+        .contains("TubeClass")
     );
 }
 
@@ -391,5 +403,5 @@ fn flight_queries_follow_live_altitude_producers_and_keep_jumpjet_exact_z() {
         DriveCoord { z: 604, ..base },
         NULL_COORD,
     );
-    assert_eq!(navigation_coordinate(&jumpjet, None).unwrap().z, 604);
+    assert_eq!(navigation_coordinate(&jumpjet, None, None).unwrap().z, 604);
 }

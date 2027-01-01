@@ -4,6 +4,7 @@
 
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::command::HouseController;
 use crate::sim::intern::InternedId;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::UninitContext;
@@ -30,6 +31,22 @@ impl Simulation {
         {
             teams.run_without_scripts_for_test();
         }
+    }
+
+    /// `owner`'s player hands their House to `controller`, without a frame.
+    pub fn hand_house_over_for_test(
+        &mut self,
+        owner: InternedId,
+        controller: HouseController,
+        rules: &RuleSet,
+    ) -> bool {
+        self.hand_house_over(
+            owner,
+            owner,
+            controller,
+            rules,
+            &mut super::FrameEffects::default(),
+        )
     }
 
     pub fn trigger_runtime_mut_for_test(&mut self) -> &mut TriggerRuntime {

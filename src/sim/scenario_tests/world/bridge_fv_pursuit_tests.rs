@@ -235,8 +235,10 @@ fn retained_behind_animations(scene: &HeadlessScenario) -> AmbientAnims {
         .filter_map(|(id, anim)| {
             let owner_retains_anim = anim
                 .owner_entity()
-                .and_then(|owner| sim.test_parts().substrate.entities.get(owner))
-                .is_some_and(|owner| owner.behind_anim() == Some(*id));
+                .is_some_and(|owner| {
+                    sim.test_parts().substrate.entities.rare_links(owner).behind_anim
+                        == Some(*id)
+                });
             (owner_retains_anim
                 && sim
                     .resolve(anim.type_id())

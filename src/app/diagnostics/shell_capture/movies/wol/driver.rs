@@ -270,6 +270,7 @@ impl WolCapture {
                                     campaign_rooms: false,
                                     official_rulesets: false,
                                     auto_ready_option: false,
+                                    computer_takeover: false,
                                     chat_box: false,
                                     start_prompt: false,
                                 })),
@@ -562,6 +563,7 @@ impl WolCapture {
                             campaign_rooms: false,
                             official_rulesets: false,
                             auto_ready_option: false,
+                            computer_takeover: false,
                             chat_box: false,
                             start_prompt: false,
                         })),
@@ -872,6 +874,9 @@ impl WolCapture {
                         == [
                             WolServiceRequest::LadderRecords(listed.clone()),
                             WolServiceRequest::HighScores(listed),
+                            WolServiceRequest::RequestLocales {
+                                names: vec!["Alpha".into()],
+                            },
                         ],
                     "the joined channel's users were not looked up: {requests:?}"
                 );
@@ -898,12 +903,17 @@ impl WolCapture {
                     .collect();
                 entry::wol_service_event(host, WolServiceEvent::Created(Ok(members)));
                 let requests = self.requests(host, frame)?;
+                let mut expected = vec![
+                    WolServiceRequest::LadderRecords(listed.clone()),
+                    WolServiceRequest::HighScores(listed),
+                ];
+                if self.target.clan_match() {
+                    expected.push(WolServiceRequest::RequestLocales {
+                        names: vec![PEER.into()],
+                    });
+                }
                 ensure!(
-                    requests
-                        == [
-                            WolServiceRequest::LadderRecords(listed.clone()),
-                            WolServiceRequest::HighScores(listed),
-                        ],
+                    requests == expected,
                     "the created channel's users were not looked up: {requests:?}"
                 );
                 ensure!(

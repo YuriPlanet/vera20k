@@ -36,10 +36,11 @@ pub fn default_order_voice_event(
     sim: &mut Simulation,
     rules: &RuleSet,
     entity_id: u64,
+    target: Option<crate::sim::combat::TargetKind>,
     voices_enabled: bool,
 ) -> Option<GameSoundEvent> {
     let sound_id =
-        sim.order_voice_request(rules, entity_id, "VoiceSpecialAttack", None, voices_enabled)?;
+        sim.order_voice_request(rules, entity_id, "VoiceSpecialAttack", target, voices_enabled)?;
     Some(GameSoundEvent::UnitMoveOrder {
         speaker_id: entity_id,
         sound_id: rules.sound_name(sound_id),
@@ -412,9 +413,14 @@ pub fn dispatch_sim_sound_events_gated(
                     sub_y,
                     world_z_leptons,
                 );
-                GameSoundEvent::VocAt {
-                    sound_id,
-                    source: Some(SoundSource::new((sx, sy), (rx, ry))),
+                let source = SoundSource::new((sx, sy), (rx, ry));
+                if audible_to.is_some() {
+                    GameSoundEvent::OwnCue { sound_id, source }
+                } else {
+                    GameSoundEvent::VocAt {
+                        sound_id,
+                        source: Some(source),
+                    }
                 }
             }
             SimSoundEvent::TacticalVocAt {
@@ -518,12 +524,15 @@ pub fn dispatch_sim_sound_events_gated(
                 continue;
             }
             SimSoundEvent::SuperWeaponLaunched { owner, sw_type, .. }
+            | SimSoundEvent::SuperWeaponLaunchedByTrigger { owner, sw_type, .. }
             | SimSoundEvent::NuclearLaunchFinished { owner, sw_type } => {
                 use crate::rules::superweapon_type::SuperWeaponKind;
                 let Some(sw) = rules.super_weapon(sim.interner().resolve(sw_type)) else {
                     continue;
                 };
-                if let SimSoundEvent::SuperWeaponLaunched { world, .. } = sim_event {
+                if let SimSoundEvent::SuperWeaponLaunched { world, .. }
+                | SimSoundEvent::SuperWeaponLaunchedByTrigger { world, .. } = sim_event
+                {
                     // The nuclear case emits its own stock activation and cleanup.
                     // An accepted Ares handler emits its SWTypeExt facts instead.
                     if sw.kind == SuperWeaponKind::MultiMissile || (ares && sw.ares_eva().is_some())
@@ -556,6 +565,12 @@ pub fn dispatch_sim_sound_events_gated(
                             source: SoundSource::from_coordinate(coordinate),
                         });
                     }
+                }
+                if matches!(
+                    sim_event,
+                    SimSoundEvent::SuperWeaponLaunchedByTrigger { .. }
+                ) {
+                    continue;
                 }
                 let Some(ready) = launch_drops_ready_line(sw.kind)
                     .filter(|_| owner_is_local(sim.interner(), owner, local_owner_name))
@@ -907,6 +922,50 @@ pub fn dispatch_sim_sound_events_gated(
             SimSoundEvent::AresSuperWeaponActivated { .. }
             | SimSoundEvent::AresLightningStormApproaching { .. }
             | SimSoundEvent::AresSuperWeaponAborted { .. } => continue,
+            SimSoundEvent::PhobosSuperWeaponLinkedAcquired { owner, sw_type } => {
+                if local_owner_name
+                    .is_none_or(|name| !sim.interner().resolve(owner).eq_ignore_ascii_case(name))
+                {
+                    continue;
+                }
+                let Some(event) = rules
+                    .super_weapon(sim.interner().resolve(sw_type))
+                    .and_then(|sw| rules.phobos_super_weapon_metadata(&sw.id))
+                    .and_then(|metadata| metadata.activated.eva_linked_sw_acquired.as_deref())
+                else {
+                    continue;
+                };
+                match superweapon_activation_eva(Some(event), sim, local_owner_name) {
+                    Some(event) => event,
+                    None => continue,
+                }
+            }
+            SimSoundEvent::PhobosSuperWeaponActivated { owner, sw_type } => {
+                let Some(local) = local_owner_name.and_then(|name| sim.interner().get(name)) else {
+                    continue;
+                };
+                let audience = if owner == local {
+                    crate::rules::phobos_superweapon::PhobosActivatedAudience::Owner
+                } else if sim
+                    .house_alliances()
+                    .is_allied(sim.interner(), owner, local)
+                {
+                    crate::rules::phobos_superweapon::PhobosActivatedAudience::Allies
+                } else {
+                    crate::rules::phobos_superweapon::PhobosActivatedAudience::Enemies
+                };
+                let Some(event) = rules
+                    .super_weapon(sim.interner().resolve(sw_type))
+                    .and_then(|sw| rules.phobos_super_weapon_metadata(&sw.id))
+                    .and_then(|metadata| metadata.activated.eva(audience))
+                else {
+                    continue;
+                };
+                match superweapon_activation_eva(Some(event), sim, local_owner_name) {
+                    Some(event) => event,
+                    None => continue,
+                }
+            }
             // 100731FD..10073236: IsAlliedWith(PlayerPtr) on the owner.
             SimSoundEvent::AresAlliedRadarEvent { owner, radar } => {
                 let local = local_owner_name.and_then(|name| {
@@ -1189,8 +1248,13 @@ pub fn dispatch_sim_sound_events_gated(
             // its AddMessage plays the only sound.
             SimSoundEvent::LightningStormRefused { .. }
             | SimSoundEvent::PsychicDominatorRefused { .. } => continue,
-            SimSoundEvent::AresSuperWeaponFinished { owner, sw_type, .. } => {
-                if !owner_is_local(sim.interner(), owner, local_owner_name) {
+            SimSoundEvent::AresSuperWeaponFinished {
+                owner,
+                sw_type,
+                by_trigger,
+                ..
+            } => {
+                if by_trigger || !owner_is_local(sim.interner(), owner, local_owner_name) {
                     continue;
                 }
                 let Some(event) = rules
@@ -1406,6 +1470,7 @@ pub fn ares_superweapon_messages(
                 owner,
                 sw_type,
                 message: true,
+                ..
             }
             | SimSoundEvent::AresLightningStormApproaching { owner, sw_type } => {
                 line(sw_type, M::Launch, Some(owner))
@@ -1416,6 +1481,26 @@ pub fn ares_superweapon_messages(
             // SW_PsychicDominator::AbortFire10070780: only for IsPlayer.
             SimSoundEvent::AresSuperWeaponAborted { owner, sw_type } if Some(owner) == local => {
                 line(sw_type, M::Abort, Some(owner))
+            }
+            SimSoundEvent::PhobosSuperWeaponActivated { owner, sw_type } => {
+                let local = local?;
+                let audience = if owner == local {
+                    crate::rules::phobos_superweapon::PhobosActivatedAudience::Owner
+                } else if sim.house_alliances().is_allied(interner, owner, local) {
+                    crate::rules::phobos_superweapon::PhobosActivatedAudience::Allies
+                } else {
+                    crate::rules::phobos_superweapon::PhobosActivatedAudience::Enemies
+                };
+                Some(HudMessage::PhobosSuperWeaponMessage {
+                    owner,
+                    sw_type,
+                    audience,
+                })
+            }
+            SimSoundEvent::PhobosSuperWeaponLinkedAcquired { owner, sw_type }
+                if Some(owner) == local =>
+            {
+                Some(HudMessage::PhobosSuperWeaponLinkedAcquired { owner, sw_type })
             }
             _ => None,
         })
@@ -2162,6 +2247,44 @@ mod tests {
         );
     }
 
+    /// A sound for one player alone, such as the repair wrench's click, reaches
+    /// them as a cue of their own; one for everybody is part of the battle.
+    #[test]
+    fn a_sound_for_one_player_alone_is_their_own_cue() {
+        use crate::sim::house_state::HouseState;
+
+        let rules = dispatch_rules();
+        let mut sim = Simulation::new();
+        let player = sim.intern("Americans");
+        sim.register_house(HouseState::new(player, 0, Some(player), true, 0, 10));
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(player));
+        for (audible_to, own) in [(Some([player, player]), true), (None, false)] {
+            let mut output = SoundEventQueue::new();
+            dispatch_sim_sound_events(
+                [SimSoundEvent::VocAt {
+                    sound_id: crate::rules::ruleset::SoundName::Static("Click"),
+                    audible_to,
+                    rx: 3,
+                    ry: 4,
+                    sub_x: SimFixed::from_num(128),
+                    sub_y: SimFixed::from_num(128),
+                    world_z_leptons: 0,
+                }],
+                sim.client_world(),
+                &rules,
+                Some("Americans"),
+                &mut |_| panic!("a click has no radar gate"),
+                &mut output,
+                None,
+            );
+            let events = output.drain();
+            assert_eq!(events.len(), 1);
+            assert_eq!(matches!(events[0], GameSoundEvent::OwnCue { .. }), own);
+            assert_eq!(events[0].source().map(|place| place.cell()), Some((3, 4)));
+        }
+    }
+
     /// `SuperClass::Launch` cases 1, 9 and 11 against the captured
     /// `iron_curtain_launch`, `genetic_launch` and `psychic_launch` lines.
     /// Case 0's branch-dependent order is exercised through the actual order above.
@@ -2520,7 +2643,7 @@ mod tests {
             output
                 .drain()
                 .iter()
-                .any(|e| matches!(e, GameSoundEvent::VocAt { sound_id, .. } if sound_id.name_in(&rules) == name))
+                .any(|e| e.sound_id(Some(rules.sound_names())) == name)
         };
 
         // Before scenario start, unseated All-view stays silent.

@@ -12,9 +12,7 @@ use crate::ui::game_screen::GameScreen;
 use crate::ui::shell::descriptor::DialogResourceId;
 use crate::ui::shell::menu_page::MenuPageSpec;
 use crate::ui::shell::slide::{ShellFrameWave, SlideColumn};
-use crate::ui::shell::static_reveal::{
-    HEADING_KIND1, PresentedKind1Static, STATUS_LINE_KIND1,
-};
+use crate::ui::shell::static_reveal::{HEADING_KIND1, PresentedKind1Static, STATUS_LINE_KIND1};
 use crate::ui::shell::warning_monitor::WarningMonitor;
 
 /// Why an external network launch (docs/en/spawn.md) is at the main menu. It
@@ -38,6 +36,8 @@ pub enum ShellSlideKind {
     MovieList,
     Replays,
     Mods,
+    MixMods,
+    GetMods,
     PlayProfiles,
     Skirmish,
     Campaign,
@@ -66,9 +66,7 @@ pub enum ShellSlideKind {
 
 impl ShellSlideKind {
     /// The slide kind for a campaign score dialog variant.
-    pub fn campaign_score(
-        dialog: crate::ui::campaign_score_shell::CampaignScoreDialog,
-    ) -> Self {
+    pub fn campaign_score(dialog: crate::ui::campaign_score_shell::CampaignScoreDialog) -> Self {
         match dialog {
             crate::ui::campaign_score_shell::CampaignScoreDialog::Victory => Self::CampaignScore,
             crate::ui::campaign_score_shell::CampaignScoreDialog::CampaignEnd => Self::CampaignEnd,
@@ -84,6 +82,8 @@ impl ShellSlideKind {
             ShellSlideKind::MovieList => 0x0129,
             ShellSlideKind::Replays => crate::ui::replays_shell::DIALOG.0,
             ShellSlideKind::Mods => crate::ui::mods_shell::DIALOG.0,
+            ShellSlideKind::MixMods => crate::ui::mix_mods_shell::DIALOG.0,
+            ShellSlideKind::GetMods => crate::ui::get_mods_shell::DIALOG.0,
             ShellSlideKind::PlayProfiles => crate::ui::play_profiles_shell::DIALOG.0,
             ShellSlideKind::Skirmish => 0x0102,
             ShellSlideKind::Campaign => 0x0094,
@@ -185,6 +185,15 @@ impl ShellChromeOwner {
     }
 
     pub fn set_screen(&mut self, screen: GameScreen) {
+        if std::mem::discriminant(&self.screen) != std::mem::discriminant(&screen) {
+            let label = match &screen {
+                GameScreen::MainMenu => "screen/main_menu",
+                GameScreen::Loading => "screen/loading",
+                GameScreen::InGame => "screen/in_game",
+                GameScreen::MissionResult { .. } => "screen/mission_result",
+            };
+            crate::util::crash::breadcrumb(label, 0);
+        }
         self.screen = screen;
     }
 

@@ -40,7 +40,6 @@ Die anderen Gameplay-Reste der Kette dokumentieren. Sie benötigen einen Mod-Key
 
 | Rest | Haken | Wo |
 |---|---|---|
-| Fliegende Träger: Gespawnte Flugzeuge behalten ihr Start-Z und der Spawn-Manager richtet sie auf seine Zelle | `0x414338`, `0x6B783B` | [ares-techno-hooks.md](ares-techno-hooks.md) |
 | Capture Manager und Parasit auf jedem Waffenslot (TechnoClass Init_1), mit den Parasiten-Slot-Hooks | `0x6F407D`, `0x629804`, `0x62A020`, `0x62A7B1` | [ares-techno-hooks.md](ares-techno-hooks.md) |
 | Gunner zeitlicher Tausch | `0x74642C`, `0x74653C` | [ares-techno-hooks.md](ares-techno-hooks.md) |
 | Schwebe `DeployToLand` Landung | `0x513EAA`, `0x514A21`, `0x514DFE` | [ares-techno-hooks.md](ares-techno-hooks.md) |
@@ -75,7 +74,6 @@ Offen: ein Paar, dessen zwei Typen sich in TurretCount oder IsGattling untersche
 - Das Ares-Kampagnenmenü (uimd.ini `[UISettings]` `CampaignList`, `Campaign1`..`Campaign4`, die Kampagnenschlüssel `DebugOnly`/`HoverSound`/`Summary`) und unbegrenzte Spielerfarben (`[Colors] Count` über 8). Die Standardeinstellungen von Ares stimmen mit der Engine überein. Siehe [ares-sidebar-ui-hooks.md](ares-sidebar-ui-hooks.md).
 - Ares' MapSnapshot-Tastaturbefehl (Hook `0x533058`); FPSCounter, TogglePower und die Debug-Befehle befinden sich in [ares-commands.md](ares-commands.md).
 - Die Front-End-Hooks gehören zu den unberührten unten: die Skirmish-MultiEngineer-Option und die uimd.ini-Einstellungen. Die DLL-Installation (Prüfsummen, Speicherstrom, Kopierschutz, Protokoll, Swizzling, Start und Befehlszeile) befindet sich in [ares-skipped-hooks.md](ares-skipped-hooks.md).
-- Overlay-Radarfarben (OverlayTypeClass_GetRadarColor, `1006ACC0`, Hook `0x5FED00`): Ares gibt das `RadarColor`-Feld des OverlayType zurück, in dem VERA die SHP-Frame-Header-Farbe für die Kartenvorschau liest. Der Rest von `Misc/RMG.cpp` befindet sich in [ares-rmg.md](ares-rmg.md).
 
 ## So geht es weiter
 

@@ -94,6 +94,7 @@ pub use crate::sim::ext_state::{
 };
 
 use crate::sim::ext_state::recorded::BotOperation;
+use crate::skirmish_launch::BotSeatPolicy;
 pub mod actions;
 mod bots;
 mod cells;
@@ -101,8 +102,29 @@ pub mod chains;
 pub mod claims;
 pub mod client_outbox;
 pub mod client_reads;
+mod standard_reads;
+pub use standard_reads::BatchReadIndex;
+pub mod snapshot_view;
+pub mod ingress;
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+pub mod offline_async;
+/// Trusted local player-proxy preview; not a Wasm import or room activation.
+pub mod player_proxy;
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+pub mod bridge_policy;
+
+/// Offline checkpoint envelope family, not a valid Wasm binary.
+pub(super) const ASYNC_CHECKPOINT_PREFIX: &[u8] = b"VERA.ASYNC.CP";
+/// Reserved inert slot identity. A missing worker fails closed (the export
+/// traps); an active marker alone is not a valid checkpoint.
+pub(super) const ASYNC_SLOT_MARKER: &[u8] = &[
+    0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 96, 0, 0, 3, 2, 1, 0, 5, 3, 1, 0, 1, 7, 21, 2, 6, 109, 101, 109, 111, 114, 121, 2, 0, 8, 111, 110, 95, 102, 114, 97, 109, 101, 0, 0, 10, 5, 1, 3, 0, 0, 11, 0, 15, 14, 118, 101, 114, 97, 46, 97, 115, 121, 110, 99, 46, 114, 49, 55,
+];
+
 pub mod decide;
 mod events;
+#[cfg(all(test, tests_sim_ext))]
+mod find_tests;
 pub mod held;
 mod ini_start;
 pub mod ini_triggers;
@@ -273,6 +295,10 @@ fn module_label(source: ModuleSource, name: Option<&str>) -> String {
             name.unwrap_or("module"),
             u16::from(seat) + 1
         ),
+        ModuleSource::ModLayer(_) => match name {
+            Some(label) => format!("the {label} module"),
+            None => format!("the {source:?} module"),
+        },
         source => format!("the {source:?} module"),
     }
 }
@@ -284,6 +310,16 @@ fn module_label(source: ModuleSource, name: Option<&str>) -> String {
 #[derive(Default)]
 pub(crate) struct ExtRuntime {
     pub(crate) slots: Vec<Slot>,
+    /// Only trusted native observers can read this bounded runtime journal.
+    /// It never feeds a deterministic guest or saved/hash state.
+    pub(in crate::sim::ext_modules) receipt_journal: ingress::ReceiptJournal,
+    /// What a StandardPlayer seat may read of the match's rules, built once.
+    rules_gate: Option<client_reads::ClientRulesGate>,
+    /// The observation each StandardPlayer seat took in the frame it names:
+    /// a second call in that frame gets the same bytes, not another scan.
+    seat_snapshots: std::collections::BTreeMap<u8, (u32, std::sync::Arc<[u8]>)>,
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    async_workers: std::collections::BTreeMap<u8, offline_async::Controller>,
     /// (frame, lines shown) for [`MAX_SHOWN_LOG_LINES`]; it only limits
     /// what the players see.
     pub(crate) shown_log: (u32, u32),
@@ -297,7 +333,7 @@ pub(crate) struct ExtRuntime {
     pub(crate) decide: decide::DecideState,
     /// (frame, notifications sent) per source, for
     /// [`MAX_NOTIFIES_PER_FRAME`].
-    pub(crate) notify_count: [(u32, u32); 2],
+    pub(crate) notify_count: std::collections::BTreeMap<ModuleSource, (u32, u32)>,
     /// What each bot did for its own house ([`BotHelp`]), in slot order.
     pub(crate) bot_help: Vec<(ModuleSource, BotHelp)>,
     /// The bots whose calls run, outermost first, each slot out of
@@ -326,10 +362,15 @@ impl ExtRuntimeBackend for ExtRuntime {
         self.bot_help.clone()
     }
 
-    fn snapshot_slots(&self) -> Vec<SavedSlot> {
+    fn record_order_receipt(&mut self, receipt: crate::sim::ext_state::OrderReceipt) {
+        self.receipt_journal.push(receipt);
+    }
+
+    fn snapshot_slots(&self) -> Result<Vec<SavedSlot>, String> {
         self.slots
             .iter()
-            .map(|slot| SavedSlot {
+            .map(|slot| {
+                let saved = SavedSlot {
                 source: slot.source,
                 name: slot.name.as_deref().map(str::to_owned),
                 bytes: slot.module.bytes().to_vec(),
@@ -343,6 +384,15 @@ impl ExtRuntimeBackend for ExtRuntime {
                 memory_seats: slot.memory_seats,
                 orders: slot.orders.clone(),
                 digests: slot.digests.clone(),
+                };
+                if slot.module.bytes() == ASYNC_SLOT_MARKER && slot.disabled.is_none() {
+                    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+                    if let ModuleSource::Bot(seat) = slot.source {
+                        if let Some(c) = self.async_workers.get(&seat) { return c.save_slot(saved); }
+                    }
+                    return Err("async slot has no settled worker checkpoint".into());
+                }
+                Ok(saved)
             })
             .collect()
     }
@@ -640,6 +690,9 @@ pub struct Host<'a, 'f> {
     pub orders: &'a mut Vec<orders::PendingOrder>,
     /// The merged rules text (`rules_get`).
     pub rules_ini: Option<&'a IniFile>,
+    /// Lazy read index for a real module call only. Direct/native harness
+    /// hosts may mutate Simulation between reads and leave this disabled.
+    pub read_batch: Option<BatchReadIndex>,
 }
 
 impl Host<'_, '_> {
@@ -742,6 +795,43 @@ impl Host<'_, '_> {
         }
     }
 
+    /// Whether this call is a guest the host selected as a standard player.
+    pub(super) fn is_standard_player(&self) -> bool {
+        match self.source {
+            ModuleSource::Bot(seat) => {
+                let modules = self.sim.ext_modules();
+                // At vera_init the bot already has its host-selected import
+                // world, but the launch has yet to create the house claims.
+                modules.claims().bot_policy_of_seat(seat)
+                    .is_some_and(BotSeatPolicy::is_standard_player)
+                    || ext_runtime(modules).is_some_and(|runtime| {
+                        runtime.calling.iter().any(|bot| bot.standard_for(self.source))
+                    })
+            }
+            _ => false,
+        }
+    }
+
+    /// The seat's simulation-vision read gate; `None` for legacy bots, mods
+    /// and map modules.
+    fn standard_view(&self) -> Option<standard_reads::StandardSeatView<'_>> {
+        if !self.is_standard_player() {
+            return None;
+        }
+        let index = self.seat_house()?;
+        standard_reads::StandardSeatView::new(self.sim, self.rules, index)
+            .map(|view| view.with_callback_batch(self.read_batch.as_ref()))
+    }
+
+    /// Conservatively drop callback facts before a mutation that can enter
+    /// trigger machinery. StandardPlayer otherwise cannot write world/rules;
+    /// accepted orders are queued, not applied during this guest callback.
+    fn invalidate_read_batch(&mut self) {
+        if let Some(batch) = self.read_batch.as_mut() {
+            *batch = standard_reads::BatchReadIndex::default();
+        }
+    }
+
     /// Counts a call with which the calling bot helped its own house
     /// ([`BotHelp`]); nothing for the mod's and the map's modules.
     fn count_bot_help(&mut self, count: impl FnOnce(&mut BotHelp)) {
@@ -791,6 +881,32 @@ impl Host<'_, '_> {
                 .is_some_and(|trigger| trigger.source() != self.source))
     }
 
+    /// Whether `reference` is a module trigger this call's bot made. A
+    /// standard bot gets `Refused` for every other reference, so it cannot
+    /// use trigger handles to probe object existence.
+    fn standard_owns_trigger(&self, reference: i64) -> bool {
+        matches!(decode_ref(reference), Ok(Some(Ref::Object(serial)))
+            if self
+                .sim
+                .trigger_runtime()
+                .module_triggers()
+                .get(serial)
+                .is_some_and(|trigger| trigger.source() == self.source))
+    }
+
+    /// A standard bot may bind an event subscription to a public TechnoType
+    /// (delivery is filtered to its own actors) or to one of its own objects.
+    fn standard_binding_allowed(&self, reference: i64) -> Result<bool, Invalid> {
+        Ok(match decode_ref(reference)? {
+            Some(Ref::Type {
+                kind: NAME_TECHNO_TYPE,
+                ..
+            }) => true,
+            Some(Ref::Object(id)) => self.owns_object(id),
+            _ => false,
+        })
+    }
+
     /// What this call's reads (`get`, `find`, `var_get`, filter clauses)
     /// go through: the simulation, read-only, with no client gate.
     pub fn reader(&self) -> Reader<'_> {
@@ -819,6 +935,7 @@ impl Host<'_, '_> {
             houses: self.sim.houses(),
             resolved_terrain: self.sim.resolved_terrain(),
             overlay_grid: self.sim.overlay_grid(),
+            path_grid: self.sim.path_grid(),
             zone_grid: self.sim.zone_grid(),
             power_states: self.sim.power_states(),
             super_weapons: self.sim.super_weapons(),
@@ -863,6 +980,8 @@ pub struct Reader<'a> {
     pub(crate) houses: &'a Houses,
     pub(crate) resolved_terrain: Option<&'a crate::map::resolved_terrain::ResolvedTerrainGrid>,
     pub(crate) overlay_grid: Option<&'a crate::sim::overlay_grid::OverlayGrid>,
+    /// Current canonical ground path grid for safe placement previews.
+    pub(crate) path_grid: Option<&'a crate::sim::pathfinding::PathGrid>,
     pub(crate) zone_grid: Option<&'a crate::sim::pathfinding::zone::ZoneGrid>,
     pub(crate) power_states: &'a PowerStates,
     pub(crate) super_weapons: &'a std::collections::BTreeMap<
@@ -1136,10 +1255,37 @@ impl SimHost for Host<'_, '_> {
     }
 
     fn has_kind(&mut self, table: i32, id: i32) -> bool {
+        if table == TABLE_PROPERTY
+            && property_name(id).is_some_and(vera20k_wasm_ext::standard_only_property)
+        {
+            return self.is_standard_player();
+        }
+        if table == vera20k_wasm_ext::triggers::TABLE_EVENT
+            && matches!(id, vera20k_wasm_ext::triggers::EVENT_ORDER_SUCCEEDED
+                | vera20k_wasm_ext::triggers::EVENT_ORDER_DISPATCHED
+                | vera20k_wasm_ext::triggers::EVENT_FACTORY_PRODUCT_ABANDONED
+                | vera20k_wasm_ext::triggers::EVENT_PRODUCTION_CANCELLED
+                | vera20k_wasm_ext::triggers::EVENT_SOLD
+                | vera20k_wasm_ext::triggers::EVENT_SALE_REFUND
+                | vera20k_wasm_ext::triggers::EVENT_REPAIR_TOGGLED
+                | vera20k_wasm_ext::triggers::EVENT_GRINDER_REFUND
+                | vera20k_wasm_ext::triggers::EVENT_SUICIDE_DETONATED
+                | vera20k_wasm_ext::triggers::EVENT_BOMB_EXPLODED
+                | vera20k_wasm_ext::triggers::EVENT_C4_PLANTED
+                | vera20k_wasm_ext::triggers::EVENT_C4_EXPLODED
+                | vera20k_wasm_ext::triggers::EVENT_ENGINEER_REPAIRED)
+        {
+            return self.is_standard_player();
+        }
         has_kind(self.rules, table, id)
     }
 
     fn lookup(&mut self, kind: i32, name: &str) -> Result<(i32, Status), Invalid> {
+        // Map AI TeamTypes and the raw string table are simulation-only; their
+        // names and ordinals are not standard-seat reader data.
+        if self.is_standard_player() && (kind == NAME_STRING || kind == NAME_TEAM_TYPE) {
+            return Ok((-1, Status::Refused));
+        }
         Ok(lookup_name(
             self.sim.trigger_runtime(),
             self.sim.ext_modules(),
@@ -1151,6 +1297,12 @@ impl SimHost for Host<'_, '_> {
     }
 
     fn name_of(&mut self, kind: i32, id: i32) -> Result<(String, Status), Invalid> {
+        // The string table also holds host bot metadata and other seat data.
+        // Map AI TeamTypes are likewise simulation-only. A standard player
+        // gets stable public name kinds, not raw strings or team definitions.
+        if self.is_standard_player() && (kind == NAME_STRING || kind == NAME_TEAM_TYPE) {
+            return Ok((String::new(), Status::Refused));
+        }
         name_of_id(
             self.sim.trigger_runtime(),
             self.sim.ext_modules(),
@@ -1160,7 +1312,67 @@ impl SimHost for Host<'_, '_> {
         )
     }
 
+    fn snapshot_capture(&mut self) -> Result<(std::sync::Arc<[u8]>, Status), Invalid> {
+        let none = || std::sync::Arc::from([]);
+        if !self.is_standard_player() {
+            return Ok((none(), Status::Unsupported));
+        }
+        let ModuleSource::Bot(seat) = self.source else {
+            return Ok((none(), Status::Unsupported));
+        };
+        let frame = self.sim.session().binary_frame();
+        if let Some((taken, bytes)) = ext_runtime(self.sim.ext_modules())
+            .and_then(|runtime| runtime.seat_snapshots.get(&seat))
+            && *taken == frame
+        {
+            return Ok((bytes.clone(), Status::Ok));
+        }
+        match snapshot_view::capture_standard_snapshot(self.sim, self.rules, seat)? {
+            Ok(snapshot) => {
+                let bytes: std::sync::Arc<[u8]> = snapshot.encode().into();
+                ext_runtime_mut(self.sim.ext_modules_mut())
+                    .seat_snapshots
+                    .insert(seat, (frame, bytes.clone()));
+                Ok((bytes, Status::Ok))
+            }
+            Err(status) => Ok((none(), status)),
+        }
+    }
+
     fn get(&mut self, reference: i64, prop: i32) -> Result<(i64, Status), Invalid> {
+        if self.is_standard_player() {
+            let name = property_name(prop).unwrap_or_default();
+            let decoded = decode_ref(reference)?;
+            // The host's seat identity is the seat's own public identity.
+            if name == "SeatHouse" && matches!(decoded, Some(Ref::Global)) {
+                return Ok((self.seat_house().map_or(0, house_ref), Status::Ok));
+            }
+            // String properties of public types and globals get their ID the
+            // same way as for any module, but only after this reference is
+            // known to be public (never a house's bot metadata).
+            let public_text = if matches!(
+                decoded,
+                Some(Ref::Type { .. }) | Some(Ref::Global)
+            ) || (matches!(decoded, Some(Ref::House(_))) && name == "Name")
+            {
+                self.reader().property_text(decoded.expect("matched Some above"), name)?
+            } else {
+                None
+            };
+            if let Some(text) = public_text {
+                return Ok(match text {
+                    Ok(text) => (
+                        i64::from(self.sim.ext_modules_mut().ini_mut().intern(&text)),
+                        Status::Ok,
+                    ),
+                    Err(status) => (0, status),
+                });
+            }
+            let Some(view) = self.standard_view() else {
+                return Ok((0, Status::Gone));
+            };
+            return view.get(reference, prop);
+        }
         if let Some(answer) = self.trigger_property(reference, prop, None) {
             return Ok(answer);
         }
@@ -1184,6 +1396,9 @@ impl SimHost for Host<'_, '_> {
     }
 
     fn set(&mut self, reference: i64, prop: i32, value: i64) -> Result<Status, Invalid> {
+        if self.is_standard_player() {
+            return Ok(Status::Refused);
+        }
         let result = self.write_property_checked(reference, prop, value)?;
         if result == Status::Ok && property_name(prop) != Some("Enabled") {
             self.sim
@@ -1309,10 +1524,22 @@ impl SimHost for Host<'_, '_> {
     }
 
     fn find(&mut self, query: &Query, cap: usize) -> Result<(FindPage, Status), Invalid> {
+        if self.is_standard_player() {
+            let Some(view) = self.standard_view() else {
+                return Ok((FindPage::default(), Status::Refused));
+            };
+            return view.find(query, cap);
+        }
         self.reader().find(query, cap)
     }
 
     fn var_get(&mut self, scope: i64, var: i32) -> Result<(i64, Status), Invalid> {
+        if self.is_standard_player() {
+            let Some(view) = self.standard_view() else {
+                return Ok((0, Status::Refused));
+            };
+            return view.var_get(scope, var);
+        }
         self.reader().read_var(scope, var)
     }
 
@@ -1330,6 +1557,9 @@ impl SimHost for Host<'_, '_> {
         params: &ActionParams,
         text: &str,
     ) -> Result<(i64, Status), Invalid> {
+        if self.is_standard_player() {
+            return Ok((0, Status::Refused));
+        }
         // A bot runs `AddMoney` on its own house and `AttachRoutine` /
         // `DetachRoutine` on its own units (RFC 0001 6j; seat ownership is
         // checked inside `attach_routine` / `detach_routine` after parameter
@@ -1397,31 +1627,62 @@ impl SimHost for Host<'_, '_> {
         &mut self,
         def: &vera20k_wasm_ext::TriggerDef,
     ) -> Result<(i64, Status), Invalid> {
+        self.invalidate_read_batch();
         self.create_trigger(def)
     }
 
     fn trigger_remove(&mut self, trigger: i64) -> Result<Status, Invalid> {
+        if self.is_standard_player() && !self.standard_owns_trigger(trigger) {
+            return Ok(Status::Refused);
+        }
         if self.source.is_bot() && self.others_trigger(trigger) {
             return Ok(Status::Refused);
         }
+        self.invalidate_read_batch();
         self.remove_trigger(trigger)
     }
 
     fn trigger_bind(&mut self, trigger: i64, reference: i64) -> Result<Status, Invalid> {
+        if self.is_standard_player()
+            && (!self.standard_owns_trigger(trigger)
+                || !self.standard_binding_allowed(reference)?)
+        {
+            return Ok(Status::Refused);
+        }
         if self.source.is_bot() && self.others_trigger(trigger) {
             return Ok(Status::Refused);
         }
+        self.invalidate_read_batch();
         self.bind_trigger(trigger, reference, true)
     }
 
     fn trigger_unbind(&mut self, trigger: i64, reference: i64) -> Result<Status, Invalid> {
+        if self.is_standard_player()
+            && (!self.standard_owns_trigger(trigger)
+                || !self.standard_binding_allowed(reference)?)
+        {
+            return Ok(Status::Refused);
+        }
         if self.source.is_bot() && self.others_trigger(trigger) {
             return Ok(Status::Refused);
         }
+        self.invalidate_read_batch();
         self.bind_trigger(trigger, reference, false)
     }
 
     fn rules_get(&mut self, section: &str, key: &str) -> Result<(Option<String>, Status), Invalid> {
+        if self.is_standard_player() {
+            return Ok(match self.rules_ini {
+                Some(ini) => {
+                    let runtime = ext_runtime_mut(self.sim.ext_modules_mut());
+                    let gate = runtime
+                        .rules_gate
+                        .get_or_insert_with(|| client_reads::ClientRulesGate::from_ini(ini));
+                    client_reads::rules_get_from_ini(ini, Some(gate), section, key)?
+                }
+                None => (None, Status::Unsupported),
+            });
+        }
         Ok(match self.rules_ini {
             Some(ini) => (rules::raw_rules_value(ini, section, key), Status::Ok),
             None => (None, Status::Unsupported),
@@ -1480,6 +1741,10 @@ impl SimHost for Host<'_, '_> {
         Ok(status)
     }
 
+    fn order_at(&mut self, frame: u32, ordinal: u32, order: &Order) -> Result<(i64, Status), Invalid> {
+        self.queue_order_at(frame, ordinal, order)
+    }
+
     /// `send_notify` (RFC 0001 section 10): `to` is a house reference or 0
     /// for the observers; a house that does not exist is `Gone`. Past
     /// [`MAX_NOTIFIES_PER_FRAME`] this frame `Refused`. The notification
@@ -1493,7 +1758,10 @@ impl SimHost for Host<'_, '_> {
             return Ok(Status::Gone);
         }
         let frame = self.sim.session().binary_frame();
-        let count = &mut ext_runtime_mut(self.sim.ext_modules_mut()).notify_count[source as usize];
+        let count = ext_runtime_mut(self.sim.ext_modules_mut())
+            .notify_count
+            .entry(self.source)
+            .or_insert((frame, 0));
         if count.0 != frame {
             *count = (frame, 0);
         }
@@ -1530,6 +1798,10 @@ const READABLE: &[&str] = &[
     "LowPower",
     "IsDefeated",
     "IsHuman",
+    "Side",
+    "IsCivilian",
+    "Kills",
+    "Losses",
     "Rank",
     "Mission",
     "Ammo",
@@ -1578,6 +1850,11 @@ const READABLE: &[&str] = &[
     "DoorOpen",
     "Animating",
     "ImageOverride",
+    // StandardPlayer public object observations: the live weapon a slot
+    // currently selects (dynamic gunner / occupant included) and an
+    // occupied building's garrison firing reach.
+    "ActiveWeapon",
+    "OccupiedReach",
     // Projectiles (projectiles.rs, appendix 7.4).
     "VX",
     "VY",
@@ -1629,6 +1906,7 @@ const READABLE: &[&str] = &[
     // Superweapons (supers.rs).
     "Ready",
     "ChargePercent",
+    "RechargeTime",
     // Types and rules (props.rs).
     "Soylent",
     "Speed",
@@ -1656,6 +1934,9 @@ const READABLE: &[&str] = &[
     "Conventional",
     "Rocker",
     "InfDeath",
+    "Inaccurate",
+    "Arcing",
+    "Shadow",
     // Globals (cells.rs).
     "Difficulty",
     "MissionTimer",
@@ -1695,10 +1976,36 @@ const READABLE: &[&str] = &[
     "Passable.Float",
     "Passable.Amphibious",
     "Passable.FloatBeach",
+    // Provisional Fast Track 470..488 (candidate; upstream may renumber),
+    // without the reserved 474 and 475.
+    "SuperNukeTarget",
+    "SuperEmpTarget",
+    "SuperPreferredTarget",
+    "SuperPreferredKind",
+    "SuperSuspended",
+    "SuperChargeDrainState",
+    "SuperOneTime",
+    "SuperCanLose",
+    "SuperChargeOwner",
+    "SuperBuildingChargeCount",
+    "HouseHasWon",
+    "HouseHasLost",
+    "HouseOutcome",
+    "HouseOutcomeTimerLeft",
+    "HouseLeftGame",
+    "HouseToDie",
+    "HouseCiviliansEvacuated",
 ];
 
 /// Appendix 7.2's modifiable properties: `PROPERTIES` from the first to the
 /// last name.
+// All appendix 7.2 names in this range are recognized for `modify`, but only
+// `Stat::wired_property` entries have a Host handler. Seven legacy names are
+// intentionally unwired and return Unsupported for both get and modify until
+// their native owners exist: TargetPriorityMultiplier (44),
+// DamageReceivedExtra (47), ReflectDamagePercent (48), RevengeWeapon (49),
+// PenetratesForceShield (60), LaserTrailType (64), PowerOutage (65). They are
+// not in READABLE and `has_kind(TABLE_PROPERTY)` is false for them.
 const MODIFIABLE: (&str, &str) = ("ArmorMultiplier", "PowerOutage");
 
 fn property_id_range((first, last): (&str, &str)) -> std::ops::RangeInclusive<i32> {
@@ -1878,7 +2185,7 @@ impl Reader<'_> {
                 Some(ammo) => i64::from(ammo.current()),
                 None => return (0, Status::Unsupported),
             },
-            "Online" if entity.category() == EntityCategory::Structure => {
+            "Online" if entity.category().is_structure() => {
                 i64::from(entity.building_online())
             }
             "Online" => return (0, Status::Unsupported),
@@ -1919,6 +2226,20 @@ impl Reader<'_> {
         let (output, drain) = power.map_or((0, 0), |p| p.effective_totals());
         let value = match name {
             "Index" => index as i64,
+            "Side" => i64::from(house.side_index()),
+            // Native `HouseTypeClass` side equals the `Civilian` side:
+            // `house_type_is_civilian` keeps the country lookup separate
+            // from `HouseState::side_index` (which has display fallbacks).
+            "IsCivilian" => i64::from(crate::sim::world::house_type_is_civilian(
+                self.interner,
+                self.houses,
+                id,
+                self.rules,
+            )),
+            // Score-screen totals: units + buildings killed/lost. Own-only
+            // through the seat/client gates; never a foreign house read.
+            "Kills" => i64::from(house.stats().kills()),
+            "Losses" => i64::from(house.stats().losses()),
             "Money" => i64::from(house.economy().available_money()),
             "PowerOutput" => i64::from(output),
             "PowerDrain" => i64::from(drain),
@@ -1997,8 +2318,19 @@ impl Reader<'_> {
     /// from the store's owner and category index; with a type, only from the
     /// categories that have a type of that name.
     fn find_objects(&self, query: &Query, cap: usize) -> Result<(FindPage, Status), Invalid> {
+        let mut super_weapon_query = false;
         let wanted = match decode_ref(query.type_ref)? {
             None => None,
+            Some(Ref::Type {
+                kind: NAME_SUPER_WEAPON,
+                ..
+            }) => {
+                // SuperWeapon TypeRef on an Objects query is a typed parameter
+                // for the append-only SuperAffected/SuperCaptureEligible
+                // properties, not an object type filter.
+                super_weapon_query = true;
+                None
+            }
             Some(reference) => {
                 let found = match reference {
                     Ref::Type {
@@ -2018,6 +2350,23 @@ impl Reader<'_> {
                 })?)
             }
         };
+        if super_weapon_query {
+            for clause in &query.clauses {
+                let allowed = match clause.subject {
+                    vera20k_wasm_ext::ClauseSubject::Property(prop) => matches!(
+                        property_name(prop),
+                        Some("SuperAffected" | "SuperCaptureEligible" | "Owner")
+                    ),
+                    _ => false,
+                };
+                if !allowed {
+                    return Err(Invalid(
+                        "SuperWeapon Objects query only supports SuperAffected/SuperCaptureEligible/Owner property clauses"
+                            .to_owned(),
+                    ));
+                }
+            }
+        }
         let owner = match query.owner {
             0 => None,
             owner => match self.house(owner)? {
@@ -2048,7 +2397,16 @@ impl Reader<'_> {
                         .type_handle_in_category(category.into(), &object.id)
                         .is_some()
                 }) {
-                    let ids = store.owned_ids(owner, category);
+                    // A production decision can afford only a small page.
+                    // Exact building queries should pay for the requested
+                    // type even when the house owns thousands of other buildings.
+                    let ids = match (category, wanted) {
+                        (EntityCategory::Structure, Some((_, object))) => self
+                            .interner
+                            .get(&object.id)
+                            .map_or(&[][..], |kind| store.owned_building_ids(owner, kind)),
+                        _ => store.owned_ids(owner, category),
+                    };
                     *list = &ids[ids.partition_point(|&id| id < after)..];
                 }
             }
@@ -2416,7 +2774,12 @@ impl SimExtRuntime for Simulation {
         source: ModuleSource,
         bytes: &[u8],
     ) -> Result<(), String> {
-        let module = SimModule::load(bytes, source.limits()).map_err(|e| e.to_string())?;
+        let module = load_bot(
+            module_policy(self.ext_modules().claims(), source),
+            bytes,
+            source.limits(),
+        )
+        .map_err(|e| e.to_string())?;
         for slot in ext_slots(self.ext_modules()) {
             let (first, second) = match slot.source < source {
                 true => (&slot.module, &module),
@@ -2577,8 +2940,17 @@ impl SimExtRuntime for Simulation {
         self.poll_module_events(rules, frame_effects);
         self.raise_module_timers(rules, frame_effects);
         self.ext_modules_mut().messages_mut().prune(frame);
+        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+        offline_async::drive(self, rules);
         for index in 0..ext_slots(self.ext_modules()).len() {
             if ext_slots(self.ext_modules())[index].disabled.is_some() {
+                continue;
+            }
+            #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+            if ext_slots(self.ext_modules())[index].module.bytes() == ASYNC_SLOT_MARKER
+                && matches!(ext_slots(self.ext_modules())[index].source, ModuleSource::Bot(seat)
+                    if ext_runtime(self.ext_modules()).is_some_and(|rt| rt.async_workers.contains_key(&seat)))
+            {
                 continue;
             }
             if !ext_slots(self.ext_modules())[index].started {
@@ -2723,6 +3095,7 @@ impl SimExtRuntime for Simulation {
             name: slot.name.as_deref(),
             orders: &mut slot.orders,
             rules_ini: rules_ini.as_ref(),
+            read_batch: source.is_bot().then(standard_reads::BatchReadIndex::default),
         };
         let result = f(&mut slot.module, &mut host);
         // Nested calls put their slots back before returning, and no call
@@ -2789,25 +3162,84 @@ fn insert_ext_slot(
     position
 }
 
+/// The policy the host chose for `source`'s seat; every module but a bot has
+/// the ordinary one.
+fn module_policy(claims: &claims::DomainClaims, source: ModuleSource) -> BotSeatPolicy {
+    match source {
+        ModuleSource::Bot(seat) => claims.bot_policy_of_seat(seat).unwrap_or_default(),
+        _ => BotSeatPolicy::Compatibility,
+    }
+}
+
+/// Loads a module for a seat of `policy`. Only a standard player's guest gets
+/// the Copilot imports; every other module loads exactly as `rules.wasm` does.
+fn load_bot(
+    policy: BotSeatPolicy,
+    bytes: &[u8],
+    limits: vera20k_wasm_ext::Limits,
+) -> Result<SimModule, vera20k_wasm_ext::LoadError> {
+    match policy {
+        BotSeatPolicy::StandardPlayer => SimModule::load_copilot(bytes, limits),
+        BotSeatPolicy::Compatibility => SimModule::load(bytes, limits),
+    }
+}
+
 /// Instantiates the modules a save carried and puts back their state.
 /// An error means this game cannot continue the save.
 pub fn restore_ext_modules(
+    session: &crate::sim::scenario_session::ScenarioSession,
     entities: &mut EntityStore,
     houses: &mut crate::sim::houses::Houses,
     triggers: &mut TriggerRuntime,
     ext_modules: &mut crate::sim::ext_modules::ExtModules,
 ) -> Result<(), String> {
-    for saved in ext_modules.take_pending_slots() {
+    let slots = ext_modules.take_pending_slots();
+    // Pre-A4 active markers have no guest or checkpoint; never run them
+    // as synchronous AI. Stopped markers can retain their disabled status.
+    if slots.iter().any(|saved| saved.bytes.as_slice() == ASYNC_SLOT_MARKER
+        && (saved.disabled.is_none() || !saved.orders.is_empty() || !saved.source.is_bot())) {
+        return Err("legacy async marker has no restorable checkpoint".into());
+    }
+    for saved in &slots {
+        if (saved.bytes.starts_with(ASYNC_CHECKPOINT_PREFIX) || saved.bytes.as_slice() == ASYNC_SLOT_MARKER)
+            && slots.iter().filter(|other| other.source == saved.source).count() != 1 {
+            return Err("duplicate saved async module source".into());
+        }
+    }
+    for saved in slots {
         let limits = saved.source.limits().with_seats(saved.memory_seats);
-        let module = SimModule::restore(&saved.bytes, limits, &saved.state)
-            .map_err(|e| format!("{:?} module: {e}", saved.source))?;
+        let is_checkpoint = saved.bytes.starts_with(ASYNC_CHECKPOINT_PREFIX);
+        let module = if is_checkpoint {
+            #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+            {
+                let marker = SimModule::load(ASYNC_SLOT_MARKER, limits)
+                    .map_err(|e| format!("async marker: {e}"))?;
+                let (seat, controller) = offline_async::restore_controller(session, houses, ext_modules.claims(), &saved)?;
+                ext_runtime_mut(ext_modules).async_workers.insert(seat, controller);
+                marker
+            }
+            #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+            { return Err("offline async checkpoints are unavailable on this platform".into()); }
+        } else {
+            match module_policy(ext_modules.claims(), saved.source) {
+                BotSeatPolicy::StandardPlayer => {
+                    SimModule::restore_copilot(&saved.bytes, limits, &saved.state)
+                }
+                BotSeatPolicy::Compatibility => {
+                    SimModule::restore(&saved.bytes, limits, &saved.state)
+                }
+            }
+                .map_err(|e| format!("{:?} module: {e}", saved.source))?
+        };
         ext_slots_mut(ext_modules).push(Slot {
             source: saved.source,
             name: saved.name.map(std::sync::Arc::from),
             code_digest: bot_code_digest(saved.source, &module),
             module,
-            rng: saved.rng,
-            started: saved.started,
+            rng: if is_checkpoint {
+                SimRng::new(session.seed() ^ (0x5645_5241_0000_0000 | saved.source.tag()))
+            } else { saved.rng },
+            started: !is_checkpoint && saved.started,
             disabled: saved.disabled,
             last_frame_ops: saved.last_frame_ops,
             frame_budget: saved.frame_budget.clamp(1, FRAME_BUDGET),
@@ -2896,10 +3328,16 @@ fn clear_stopped_bot_house_queues(
 
 /// Stops a module for good. Its completed effects stay (RFC section 3).
 pub fn disable_ext_module(sim: &mut Simulation, index: usize, export: Export, fault: Fault) {
+    let frame = sim.session().binary_frame();
     let slot = &mut ext_slots_mut(sim.ext_modules_mut())[index];
     let reason = match slot.source {
         ModuleSource::Bot(_) => format!(
             "{} stopped in {}: {fault}; the native AI takes over its house",
+            module_label(slot.source, slot.name.as_deref()),
+            export.name()
+        ),
+        ModuleSource::ModLayer(_) => format!(
+            "{} stopped in {}: {fault}",
             module_label(slot.source, slot.name.as_deref()),
             export.name()
         ),
@@ -2909,8 +3347,11 @@ pub fn disable_ext_module(sim: &mut Simulation, index: usize, export: Export, fa
     slot.disabled = Some(reason.clone());
     // Its queued orders, triggers and queued records go with it (RFC
     // section 3).
-    slot.orders.clear();
     let source = slot.source;
+    let cancelled = ingress::cancelled_orders(source, frame, std::mem::take(&mut slot.orders));
+    for receipt in cancelled {
+        ext_runtime_mut(sim.ext_modules_mut()).receipt_journal.push(receipt);
+    }
     // Its house domain claims; the native AI takes them back (RFC 6i).
     // The seats stay seats (`claims::SEAT_SIGHT`), so the seat list does
     // not change here; a house claimed earlier in this object pass is

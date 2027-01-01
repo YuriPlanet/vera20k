@@ -486,8 +486,8 @@ describe('Modular frontend architecture, event delegation, and targeted live DOM
       gamesTotal: 100,
     });
 
-    // 3a. Open Lobbies telemetry patch updates room ping RTT in-place while preserving lobby rows
-    app.state.online.stats = makeStats(42, 12, 28);
+    // 3a. Open Lobbies telemetry patch updates gameplay ping in-place while preserving lobby rows
+    app.state.online.stats = makeStats(42, 12, 1365);
     app.state.online.liveChannels = [
       {
         id: 'chan-1',
@@ -497,24 +497,39 @@ describe('Modular frontend architecture, event delegation, and targeted live DOM
         tournament: 1,
         flags: 0,
         game_flags: 0,
-        ping: 0,
+        ping: 28,
         name: 'Euro Tourney',
         ex_info: '',
       },
     ];
+    app.state.online.liveMatches = [{ match_id: 'watch-1', name: 'Watch' }];
+    app.state.online.liveRunning = [{ match_id: 'run-1', name: 'Running' }];
     app.setTopSection('multiplayer', 'lobbies');
     const stage = document.getElementById('main-stage')!;
     const roomRowBefore = stage.querySelector<HTMLElement>('[data-lobby-row="chan-1"]')!;
     expect(roomRowBefore).not.toBeNull();
     expect(roomRowBefore.querySelector('[data-lobby-ping]')?.textContent).toContain('28ms');
 
+    for (const id of ['watch-1', 'run-1']) {
+      expect(stage.querySelector(`[data-lobby-ping="${id}"]`)?.textContent).toBe('—');
+    }
+
     app.state.online.stats = makeStats(58, 16, 19);
     expect(app.patchOpenLobbiesTelemetryDom(stage)).toBe(true);
+    expect(roomRowBefore.querySelector('[data-lobby-ping]')?.textContent).toBe('28ms');
+    app.state.online.liveChannels[0].ping = 1365;
+    expect(app.patchOpenLobbiesTelemetryDom(stage)).toBe(true);
     expect(stage.querySelector('[data-lobby-row="chan-1"]')).toBe(roomRowBefore);
-    expect(roomRowBefore.querySelector('[data-lobby-ping]')?.textContent).toContain('19ms');
+    expect(roomRowBefore.querySelector('[data-lobby-ping]')?.textContent).toBe('1365ms');
+
+    app.state.online.liveMatches = [];
+    app.state.online.liveRunning = [];
+    app.state.online.liveChannels = [];
+    app.state.online.initialSnapshotPending = false;
+    app.renderAll();
+    expect(stage.querySelector('[data-lobby-ping="__verabot-open-lobby__"]')?.textContent).toBe('—');
 
     // 3b. Empty-lobbies state (`initialSnapshotPending` with 0 channels) patches online & in-game counts in-place
-    app.state.online.liveChannels = [];
     app.state.online.initialSnapshotPending = true;
     app.renderAll();
     const createBtnBefore = document.getElementById('empty-lobby-create')!;

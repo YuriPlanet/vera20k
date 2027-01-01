@@ -224,11 +224,14 @@ pub fn flag_house_to_die(houses: &mut Houses, binary_frame: u32, owner: Interned
 }
 
 /// `0x005E2BA0`: the human (`+0x1EC`), undefeated (`+0x1F5`) Houses other
-/// than `owner`.
+/// than `owner`. VERA: one the computer plays until its player is back is
+/// still theirs.
 pub(crate) fn other_undefeated_humans(houses: &Houses, owner: InternedId) -> usize {
     houses
         .iter()
-        .filter(|(id, house)| **id != owner && house.is_human() && !house.is_defeated())
+        .filter(|(id, house)| {
+            **id != owner && (house.is_human() || house.player_may_return()) && !house.is_defeated()
+        })
         .count()
 }
 
@@ -670,7 +673,7 @@ fn outcome_viewpoints(session: &ScenarioSession, houses: &Houses) -> Vec<Interne
             .order()
             .iter()
             .copied()
-            .filter(|owner| houses[owner].is_human())
+            .filter(|owner| houses[owner].is_player_seat())
             .collect()
     } else {
         session
@@ -683,7 +686,7 @@ fn outcome_viewpoints(session: &ScenarioSession, houses: &Houses) -> Vec<Interne
 
 /// The defeat gate's test (`0x004F8E92..0x004F8F77`): a house neither
 /// defeated nor `MultiplayPassive=` whose counts say it holds nothing.
-fn house_holds_nothing(
+pub(crate) fn house_holds_nothing(
     entities: &EntityStore,
     interner: &StringInterner,
     session: &ScenarioSession,
@@ -695,6 +698,12 @@ fn house_holds_nothing(
         return false;
     };
     if house.is_defeated() || house.multiplay_passive() {
+        return false;
+    }
+    if crate::sim::house_tracking::phobos_limbo_keep_alive_count(
+        houses, owner, interner, rules,
+    ) > 0
+    {
         return false;
     }
     // Pure lazy type lookups: retail consumes exactly three entries;
@@ -718,14 +727,15 @@ fn house_holds_nothing(
             // The existing Foot registry has the same candidate set; its
             // different inter-class order cannot change this pure boolean.
             (0..entities.foot_registry_len()).any(|index| {
-                entities
-                    .foot_registry_at(index)
-                    .and_then(|id| entities.get_with_status(id))
-                    .is_some_and(|(entity, status)| {
-                        entity.category() == category
-                            && entity.owner() == owner
-                            && (!status.in_limbo() || entity.parasite().class().is_some())
-                    })
+                let Some(id) = entities.foot_registry_at(index) else {
+                    return false;
+                };
+                let Some((entity, status)) = entities.get_with_status(id) else {
+                    return false;
+                };
+                entity.category() == category
+                    && entity.owner() == owner
+                    && (!status.in_limbo() || entities.parasite(id).class().is_some())
             })
         },
     )
@@ -782,7 +792,7 @@ fn mplayer_defeated(
     if session.rule_policy().permits_paranoid_reactions()
         && rules.general.paranoid
         && houses.get(&owner).is_some_and(|house| {
-            house.current_iq() == rules.general.max_iq_levels && !house.is_human()
+            house.current_iq() == rules.general.max_iq_levels && !house.is_player_seat()
         })
     {
         computer_paranoid(
@@ -865,7 +875,9 @@ fn mplayer_defeated(
     // local planning/input above remains tied to the actual client.
     // Source: original gamemd.exe4FC1B0..4FC328.
     let represented_view = if session.execution_topology().is_lockstep() {
-        houses.get(&owner).is_some_and(|house| house.is_human())
+        houses
+            .get(&owner)
+            .is_some_and(|house| house.is_player_seat())
     } else {
         session.current_house() == Some(owner)
     };
@@ -1039,7 +1051,9 @@ pub(crate) fn only_ai_play(session: &ScenarioSession, houses: &Houses) -> bool {
     (session.execution_topology().is_lockstep() || !session.observer_houses().is_empty())
         && !houses.order().iter().any(|owner| {
             !session.is_observer_house(*owner)
-                && houses.get(owner).is_some_and(|house| house.is_human())
+                && houses
+                    .get(owner)
+                    .is_some_and(|house| house.is_player_seat())
         })
 }
 
@@ -1066,12 +1080,16 @@ fn multiplayer_decision(
     // IsHumanPlayer (+0x1EC) or PlayerControl (+0x1ED), so any non-observer
     // living passive human House (such as sim-bench harnesses) still counts.
     // Seated lobby observers enter MPlayer_Defeated on frame 1; pure AI-only
-    // observer matches are kept running by `only_ai_play` below.
+    // observer matches are kept running by `only_ai_play` below. VERA: a
+    // player's House the computer plays in their place still counts.
     let living_humans = houses
         .order()
         .iter()
         .filter(|owner| houses.get(owner).is_some_and(|house| !house.is_defeated()))
-        .filter(|owner| houses[owner].is_controlled_by_human(session.rule_policy()))
+        .filter(|owner| {
+            let house = &houses[owner];
+            house.is_controlled_by_human(session.rule_policy()) || house.is_player_seat()
+        })
         .count();
     let all_allied = alive.iter().all(|left| {
         alive.iter().all(|right| {
@@ -1094,7 +1112,7 @@ fn multiplayer_decision(
         && (all_allied || alive.len() == 1)
         && houses
             .values()
-            .any(|house| !house.is_defeated() && house.is_human());
+            .any(|house| !house.is_defeated() && house.is_player_seat());
     Some(
         outcome_viewpoints(session, houses)
             .into_iter()
@@ -1591,7 +1609,7 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get(id) else {
             return false;
         };
-        if entity.category() != crate::map::entities::EntityCategory::Structure {
+        if !entity.category().is_structure() {
             return false;
         }
         let first_owner = entity.initial_owner();
@@ -1693,7 +1711,7 @@ fn blown_up_with(
         if status.in_limbo() {
             return false;
         }
-        let building = entity.category() == crate::map::entities::EntityCategory::Structure;
+        let building = entity.category().is_structure();
         return match subset {
             HouseBlowupSubset::Buildings => building,
             HouseBlowupSubset::Land | HouseBlowupSubset::Naval => {
@@ -1746,7 +1764,7 @@ pub(crate) fn techno_original_owner(entities: &EntityStore, id: u64) -> Option<I
 /// `missing_side_matches_negative_one_house`,
 /// `tools/garrison_oracle/allegiance.json`). `HouseState::side_index` is
 /// not asked: its fallbacks name a side for a country without one.
-pub(crate) fn house_type_is_civilian(
+pub fn house_type_is_civilian(
     interner: &StringInterner,
     houses: &Houses,
     house: InternedId,

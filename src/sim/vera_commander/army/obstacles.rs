@@ -4,7 +4,6 @@
 use super::Reach;
 use super::super::model::{Profiles, distance_sq};
 use super::super::view::{Own, View};
-use crate::map::entities::EntityCategory;
 use crate::rules::locomotor_type::MovementZone;
 use crate::rules::object_type::FactoryType;
 use crate::rules::ruleset::RuleSet;
@@ -104,7 +103,7 @@ impl<'a> StructureAvoidance<'a> {
         let Some((target, core)) = self.entities.get_with_core(entity_id) else {
             return false;
         };
-        target.category() == EntityCategory::Structure
+        target.category().is_structure()
             && core.is_alive()
             && !self
                 .interner
@@ -129,7 +128,7 @@ impl<'a> StructureAvoidance<'a> {
             let Some((building, core)) = self.entities.get_with_core(occ.entity_id) else {
                 continue;
             };
-            if building.category() != EntityCategory::Structure || !core.is_alive() {
+            if !building.category().is_structure() || !core.is_alive() {
                 continue;
             }
             let obj = self.interner.object_type(building.type_ref(), self.rules);
@@ -215,7 +214,7 @@ impl<'a> StructureAvoidance<'a> {
                 self.entities
                     .get_with_core(occ.entity_id)
                     .is_some_and(|(e, core)| {
-                        e.category() == EntityCategory::Structure && core.is_alive()
+                        e.category().is_structure() && core.is_alive()
                     })
             })
         })
@@ -246,7 +245,7 @@ impl<'a> StructureAvoidance<'a> {
     pub(crate) fn snap_cell_for_unit(&self, unit: &Own, cell: (u16, u16)) -> Option<(u16, u16)> {
         // Halting in place (`unit.cell == cell`, e.g. `fill_carriers` on a
         // factory bib or Service Depot) never walks into a building.
-        if unit.cell == cell || unit.category == EntityCategory::Aircraft {
+        if unit.cell == cell || unit.category.is_aircraft() {
             return Some(cell);
         }
         let zone = self
@@ -256,7 +255,7 @@ impl<'a> StructureAvoidance<'a> {
         if zone == MovementZone::Fly {
             return Some(cell);
         }
-        let infantry = unit.category == EntityCategory::Infantry;
+        let infantry = unit.category.is_infantry();
         let block = self.classify_cell(cell.0, cell.1, infantry);
         if !block.is_blocked() {
             return Some(cell);

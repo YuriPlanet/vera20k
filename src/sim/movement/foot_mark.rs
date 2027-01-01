@@ -148,7 +148,7 @@ impl Simulation {
         substrate
             .entities
             .get(id)
-            .is_some_and(|entity| entity.category() != EntityCategory::Structure)
+            .is_some_and(|entity| !entity.category().is_structure())
     }
 }
 
@@ -377,7 +377,7 @@ pub(crate) fn foot_pick_up(
             return None;
         }
         let category = entity.category();
-        let raw_pick = (category != EntityCategory::Infantry
+        let raw_pick = (!category.is_infantry()
             && substrate.entities.foot_occupation_enabled_at(slot))
         .then(|| (category, ground_pose::position_world_coord(&entity.position)));
         Some((cell, layer, raw_pick))
@@ -623,7 +623,7 @@ pub(crate) fn foot_place_down(
         &mut *lifecycle_test_events,
         LifecycleTestEvent::RawOccupationListLinked,
     );
-    if category != EntityCategory::Infantry
+    if !category.is_infantry()
         && Simulation::foot_mark_raw(
             &mut *substrate,
             &*path_grid_slot,
@@ -691,7 +691,7 @@ pub(crate) fn unit_mark_up_raw_cleared(
         return Vec::new();
     };
     let status = entities.status_at(slot);
-    if entity.category() != EntityCategory::Unit
+    if !entity.category().is_unit()
         || status.in_limbo()
         || !status.cell_marked()
         || !entities.foot_occupation_enabled_at(slot)
@@ -737,7 +737,7 @@ impl Simulation {
         };
         let category = entity.category();
         if !substrate.entities.foot_occupation_enabled_at(slot)
-            || category == EntityCategory::Infantry
+            || category.is_infantry()
         {
             return false;
         }

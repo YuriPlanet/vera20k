@@ -694,7 +694,7 @@ fn condition_holds(
     let Some(enemy) = enemy else {
         return match trigger.condition {
             -1 => true,
-            1 => owned_count_holds(houses, trigger, owner),
+            1 => owned_count_holds(interner, rules, houses, trigger, owner),
             _ => false,
         };
     };
@@ -705,8 +705,8 @@ fn condition_holds(
     };
     match trigger.condition {
         -1 => true,
-        0 => owned_count_holds(houses, trigger, enemy),
-        1 => owned_count_holds(houses, trigger, owner),
+        0 => owned_count_holds(interner, rules, houses, trigger, enemy),
+        1 => owned_count_holds(interner, rules, houses, trigger, owner),
         2 | 3 => {
             let (output, drain) = power();
             power_condition_holds(trigger.condition, output, drain)
@@ -736,7 +736,7 @@ fn condition_holds(
         } else {
             civilian_side_house(interner, houses, rules)
         }
-        .is_some_and(|house| owned_count_holds(houses, trigger, house)),
+        .is_some_and(|house| owned_count_holds(interner, rules, houses, trigger, house)),
         _ => false,
     }
 }
@@ -774,14 +774,27 @@ pub(crate) fn compare(mask: &[u8; 32], value: i32) -> bool {
 /// (`HouseTracking::active_count`: `+0x5564`, `+0x5578`, `+0x558C`,
 /// `+0x5550` by class) compares; a trigger without a type counts 0.
 fn owned_count_holds(
+    interner: &StringInterner,
+    rules: &RuleSet,
     houses: &Houses,
     trigger: &TeamAiTriggerDefinition,
     house: InternedId,
 ) -> bool {
     let count = match (trigger.object_type, houses.get(&house)) {
-        (Some(TeamMemberTypeIdentity { category, id }), Some(house)) => house
-            .tracking()
-            .active_count(EntityCategory::from(category), id),
+        (Some(TeamMemberTypeIdentity { category, id }), Some(state)) => {
+            let category = EntityCategory::from(category);
+            let mut count = state.tracking().active_count(category, id);
+            if rules.phobos()
+                && category == EntityCategory::Structure
+                && interner.object_type(id, rules).is_some_and(|object| {
+                    object.category == crate::rules::object_type::ObjectCategory::Building
+                        && object.legal_target
+                })
+            {
+                count = count.saturating_add(state.phobos_limbo_building_count(id));
+            }
+            count
+        }
         _ => 0,
     };
     compare(&trigger.comparison_mask, count)

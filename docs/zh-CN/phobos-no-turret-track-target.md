@@ -32,6 +32,10 @@ NoTurret.TrackTarget=      ; 可空布尔；未设置时继承 [General]
 - 使用 `OmniFire=yes` 武器并设置 `OmniFire.TurnToTarget=yes` 的 Jumpjet，通过 `UnitClass_UpdateFiring_OmniFireTurnToTarget`（`0x00736E6E`）遵循同一设置。普通的 Jumpjet `FACING` 分支仍只在 `Cruising` 之外更新 locomotion 朝向。
 - 当 `[General] Phobos=no` 或选项开关为 **Off** 时，键仍被保留但没有效果。
 
+## 受 EMP 影响时的炮塔
+
+开启 Phobos 后，受 EMP 影响的载具不再接受新的炮塔朝向。已经开始的转动会转完。原版仍会把炮塔转回车体方向；只是失去控制中心的遥控坦克，在 Phobos 下也照样转回（`UnitClass_UpdateRotation_TurretFacing_EMP`，hook `0x00736990`）。
+
 ## 原生位置
 
 - `NoTurret.TrackTarget` 分别读入 `RulesExt::Global()->NoTurret_TrackTarget` 和 `UnitTypeExt::NoTurret_TrackTarget`；后者是 `Nullable<bool>`，未设置时回退到全局。

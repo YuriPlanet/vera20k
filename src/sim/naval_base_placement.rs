@@ -5,7 +5,6 @@
 //! either path would add gates and ordering that
 //! `HouseClass__AI_FindBasePlacement` does not execute.
 
-use crate::map::entities::EntityCategory;
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
@@ -173,7 +172,7 @@ fn live_build_const(
     yard: &crate::sim::game_entity::GameEntity,
     status: crate::sim::entity_store::HotStatus,
 ) -> bool {
-    yard.category() == EntityCategory::Structure
+    yard.category().is_structure()
         && yard.seldom.type_facts.build_const_eligible()
         && status.is_object_alive()
         && !status.in_limbo()

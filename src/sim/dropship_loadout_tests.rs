@@ -646,7 +646,7 @@ fn offline_countdown_expires_at_the_stored_game_speed() {
             phase_world("DropshipCountdown=5\nDropshipStartCountdown=0\n");
         sim.session.game_options_mut_for_test().game_speed = speed;
         assert!(sim.session.network_command_timing().is_none());
-        assert_eq!(sim.dropship_frames_per_second(), rate);
+        assert_eq!(sim.match_frames_per_second(), rate);
         sim.commit_dropship_loadout(one, &[e1()], &rules);
         // Five real seconds of frames, each as long as the pacer makes it.
         let frames = 5000_u32.div_ceil(1000 / rate);
@@ -722,7 +722,7 @@ fn synchronized_network_rate_overrides_stored_game_speed() {
     sim.session
         .install_network_command_timing(0, std::num::NonZeroU8::new(5).unwrap(), [0, 1]);
     sim.session.configure_sequenced_clock(45);
-    assert_eq!(sim.dropship_frames_per_second(), 45);
+    assert_eq!(sim.match_frames_per_second(), 45);
     sim.commit_dropship_loadout(one, &[e1()], &rules);
     // 22 ms a frame: 228 frames of choosing, then 91 to the start.
     step(&mut sim, &rules, 227);
@@ -845,6 +845,172 @@ fn a_player_who_leaves_or_loses_the_connection_is_confirmed_at_once() {
             &[e1(), mtnk()]
         );
     }
+}
+
+/// What a game says for a player still choosing: the picks it last sent.
+fn say_still_choosing(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    sender: i8,
+    house: InternedId,
+    picks: &[u8],
+) {
+    let before = sim.dropship_picks(house);
+    assert_eq!(
+        send(sim, rules, sender, house, drafted(picks, picks)),
+        Ok(())
+    );
+    assert_eq!(sim.dropship_picks(house), before, "it changes no pick");
+}
+
+/// So many frames of the phase take `seconds`.
+fn frames(sim: &Simulation, seconds: u32) -> u32 {
+    (seconds * 1000).div_ceil(1000 / sim.match_frames_per_second())
+}
+
+#[test]
+fn a_player_who_dropped_out_does_not_hold_the_others_for_the_whole_countdown() {
+    let general = "DropshipCountdown=120\nDropshipStartCountdown=0\n";
+    let (mut sim, rules, one, two) = phase_world(general);
+    sim.draft_dropship_slots(two, &[0, 255, 1], &rules);
+    for _ in 0..4 {
+        let wait = frames(&sim, 5);
+        step(&mut sim, &rules, wait);
+        say_still_choosing(&mut sim, &rules, 0, one, &[]);
+        say_still_choosing(&mut sim, &rules, 1, two, &[0, 255, 1]);
+    }
+    // The second is not heard again, and the first is ready.
+    sim.commit_dropship_loadout(one, &[e1()], &rules);
+    let wait = frames(&sim, 30) - 1;
+    step(&mut sim, &rules, wait);
+    assert!(choosing(&sim, &rules));
+    assert!(!sim.session.dropship_loadouts().has_committed(two));
+    step(&mut sim, &rules, 1);
+    assert!(!sim.dropship_phase_active());
+    // The picks so far go into battle.
+    let loadouts = sim.session.dropship_loadouts();
+    assert_eq!(loadouts.loadout(two, 0), &[e1(), mtnk()]);
+    assert_eq!(loadouts.choosing, []);
+}
+
+#[test]
+fn a_player_who_still_chooses_or_is_back_in_time_is_waited_for() {
+    let general = "DropshipCountdown=120\nDropshipStartCountdown=0\n";
+    let (mut sim, rules, one, two) = phase_world(general);
+    sim.commit_dropship_loadout(one, &[e1()], &rules);
+    // Heard every five seconds, once only after 29, and then no more.
+    for silence in [5, 5, 29, 5, 5] {
+        let wait = frames(&sim, silence);
+        step(&mut sim, &rules, wait);
+        assert!(choosing(&sim, &rules));
+        say_still_choosing(&mut sim, &rules, 1, two, &[]);
+    }
+    let wait = frames(&sim, 30) - 1;
+    step(&mut sim, &rules, wait);
+    assert!(choosing(&sim, &rules));
+    step(&mut sim, &rules, 1);
+    assert!(!sim.dropship_phase_active());
+}
+
+/// A player whose game has said nothing so far, as one still loading, counts
+/// from the start of the phase.
+#[test]
+fn a_player_nobody_has_heard_yet_is_waited_for_as_long() {
+    let general = "DropshipCountdown=120\nDropshipStartCountdown=0\n";
+    for ready_at in [10, 50] {
+        let (mut sim, rules, one, two) = phase_world(general);
+        say_still_choosing(&mut sim, &rules, 0, one, &[]);
+        let wait = frames(&sim, ready_at);
+        step(&mut sim, &rules, wait);
+        sim.commit_dropship_loadout(one, &[e1()], &rules);
+        let left = frames(&sim, 30).saturating_sub(wait);
+        if left > 0 {
+            step(&mut sim, &rules, left - 1);
+        }
+        assert!(choosing(&sim, &rules), "ready after {ready_at} s");
+        step(&mut sim, &rules, 1);
+        assert!(!sim.dropship_phase_active(), "ready after {ready_at} s");
+        assert_eq!(sim.session.dropship_loadouts().loadout(two, 0), []);
+    }
+}
+
+/// A recording is refused where its checksums do not match, and one made
+/// before games said that their player still chooses says so nowhere.
+#[test]
+fn the_checksum_is_as_it_was_until_a_game_says_that_its_player_chooses() {
+    #[derive(Default)]
+    struct Bytes(Vec<u8>);
+    impl Hasher for Bytes {
+        fn write(&mut self, bytes: &[u8]) {
+            self.0.extend(bytes);
+        }
+        fn finish(&self) -> u64 {
+            0
+        }
+    }
+    let hashed = |sim: &Simulation| {
+        let mut bytes = Bytes::default();
+        sim.session.dropship_loadouts().hash(&mut bytes);
+        bytes.0
+    };
+    let (mut sim, _, one, _) = phase_world("");
+    let before = hashed(&sim);
+    sim.session.dropship_loadouts_mut().still_choosing(one);
+    // One entry and the length of its list, which an empty one leaves out.
+    let entry = size_of::<(InternedId, u32)>();
+    assert_eq!(hashed(&sim)[..before.len()], before);
+    assert_eq!(
+        hashed(&sim).len(),
+        before.len() + size_of::<usize>() + entry
+    );
+}
+
+/// Offline, in direct play and in older recordings no game says that its
+/// player still chooses, and nobody else's silence means anything there.
+#[test]
+fn silence_means_nothing_where_no_game_says_that_its_player_chooses() {
+    let general = "DropshipCountdown=120\nDropshipStartCountdown=0\n";
+    let (mut sim, rules, one, two) = phase_world(general);
+    for (base, picks) in [(&[][..], &[0][..]), (&[0], &[0, 1])] {
+        assert_eq!(send(&mut sim, &rules, 1, two, drafted(base, picks)), Ok(()));
+    }
+    sim.commit_dropship_loadout(one, &[e1()], &rules);
+    let wait = frames(&sim, 120) - 1;
+    step(&mut sim, &rules, wait);
+    assert!(choosing(&sim, &rules));
+    step(&mut sim, &rules, 1);
+    assert!(!sim.dropship_phase_active());
+
+    // Nor does it while everybody still has their choice to make.
+    let (mut sim, rules, one, _) = phase_world(general);
+    say_still_choosing(&mut sim, &rules, 0, one, &[]);
+    let wait = frames(&sim, 60);
+    step(&mut sim, &rules, wait);
+    assert!(choosing(&sim, &rules));
+}
+
+#[test]
+fn one_teammate_who_still_chooses_is_enough_for_a_shared_house() {
+    let general = "DropshipCountdown=120\nDropshipStartCountdown=0\n";
+    let (mut sim, rules, one, two) = shared_world(general);
+    assert_eq!(send(&mut sim, &rules, 0, one, drafted(&[], &[0])), Ok(()));
+    assert_eq!(send(&mut sim, &rules, 2, two, continued(&[], &[])), Ok(()));
+    // Player 0 is gone, player 1 is not.
+    for _ in 0..12 {
+        let wait = frames(&sim, 5);
+        step(&mut sim, &rules, wait);
+        say_still_choosing(&mut sim, &rules, 1, one, &[0]);
+    }
+    assert!(choosing(&sim, &rules));
+    let loadouts = sim.session.dropship_loadouts();
+    assert_eq!(loadouts.records_heard(0), 1);
+    assert_eq!(loadouts.records_heard(1), 0, "such a draft is no change");
+    let saved: crate::sim::scenario_session::ScenarioSession =
+        save_codec::deserialize(&save_codec::serialize(&sim.session).unwrap()).unwrap();
+    assert_eq!(saved.dropship_loadouts(), loadouts);
+    let wait = frames(&sim, 30);
+    step(&mut sim, &rules, wait);
+    assert!(!sim.dropship_phase_active());
 }
 
 /// Players 0 and 1 share House one, player 2 has House two.
@@ -1658,5 +1824,37 @@ fn ships_are_not_offered_when_the_loadout_lands_at_the_start() {
         let candidates = sim.dropship_candidates(&rules, house);
         assert!(candidates.contains(&e1()), "{delivery}");
         assert_eq!(candidates.contains(&mtnk()), offered, "{delivery}");
+    }
+}
+
+/// Game Options' Dropships box gives two dropships only where a mod, a mode
+/// and a map set no count: a map with its own dropship team and triggers must
+/// not sell more units than it brings.
+#[test]
+fn the_dropships_box_yields_to_every_count_a_mod_a_mode_or_a_map_sets() {
+    use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+    let count = |on: bool, root: &str, mode: &str, map: &str| {
+        let mut personal = crate::rules::personal_rules::PersonalRules::default();
+        personal.set_dropship_loadout(on);
+        let root = IniFile::from_str(&format!("{RULES}{root}"));
+        let mut layers = RulesLayerStack::new(personal.scenario_root(&root).into_owned());
+        let map = IniFile::from_str(map);
+        layers.push(RulesLayerKind::GameMode, IniFile::from_str(mode));
+        layers.push(RulesLayerKind::Scenario, map.clone());
+        let rules = RuleSet::from_rules_layers(&layers).unwrap();
+        DropshipLoadouts::from_basic(&parse_basic_section(&map), &rules, &[]).starting_dropships()
+    };
+    assert_eq!(count(false, "", "", ""), 0);
+    assert_eq!(count(true, "", "", ""), 2);
+    assert_eq!(count(true, "", "", "[Basic]\nName=Plain\n"), 2);
+    for ships in [0, 1, 3] {
+        let general = format!("[General]\nDropshipCount={ships}\n");
+        assert_eq!(count(true, &general, "", ""), ships, "a mod's");
+        assert_eq!(count(true, "", &general, ""), ships, "a mode's");
+        assert_eq!(count(true, "", "", &general), ships, "a map's");
+        for key in ["StartingDropships", "DropshipLoadout.StartingDropships"] {
+            let basic = format!("[Basic]\n{key}={ships}\n");
+            assert_eq!(count(true, "", "", &basic), ships, "a map's {key}");
+        }
     }
 }

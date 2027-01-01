@@ -3,8 +3,8 @@
 //! `tools/spatial_oracle/fly_process.json`, `fly_map_edge.json` and
 //! `fly_stop.json`.
 
-use super::fly_landing_trigger;
 use super::{FlyMapEdge, fly_map_edge, rear_approach_destination};
+use super::{fly_landing_trigger, paid_fly_speed};
 use crate::map::entities::EntityCategory;
 use crate::map::playfield::PlayfieldBounds;
 use crate::rules::art_data::ArtRegistry;
@@ -1357,6 +1357,46 @@ fn no_landing_suppresses_the_landing_trigger_for_extended_aircraft() {
     }
 }
 
+/// Phobos `0x4CF3F9`: in the last 768 leptons of a cruise the level is the
+/// destination's height over the ground, less the deck when the aircraft is
+/// in the destination's cell and that cell has a bridge.
+#[test]
+fn a_cruise_onto_a_bridge_cell_drops_the_deck_height_with_phobos() {
+    for (dx, dy, height, bridge, cruise, phobos, expected) in [
+        (0, 0, 900, true, true, false, 900),
+        (0, 0, 900, true, true, true, 484),
+        (0, 0, 416, true, true, true, 0),
+        (0, 0, 415, true, true, true, 415),
+        (0, 0, 900, false, true, true, 900),
+        (128, 0, 900, true, true, true, 900),
+        (0, 128, 900, true, true, true, 900),
+        (768, 0, 900, true, true, true, 1500),
+        (0, 0, 900, true, false, true, 1500),
+    ] {
+        // Speed 0 keeps the aircraft at the middle of (60, 64).
+        let (mut sim, mut rules) = fixture(&serde_json::json!({
+            "destination": [15488 + dx, 16512 + dy, height],
+            "cruise": cruise, "locked": true, "ini_speed": 0,
+        }));
+        rules.set_phobos_for_test(phobos);
+        install_common_raw_terrain(&mut sim, 128, 128, 0, bridge.then_some((60, 64)));
+        sim.tick_air_movement_with_cell_lists_one(
+            AIRCRAFT,
+            &rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
+        let aircraft = sim.substrate.entities.get(AIRCRAFT).unwrap();
+        let fly = aircraft.locomotor.as_ref().unwrap().fly_runtime().unwrap();
+        assert_eq!(
+            fly.target_height(),
+            expected,
+            "({dx}, {dy}) height {height} bridge {bridge} cruise {cruise} Phobos {phobos}"
+        );
+    }
+}
+
 #[test]
 fn landing_coordinate_uses_ninth_contact() {
     let ini = crate::sim::arena_fixture::clear_ground_ini(
@@ -1416,4 +1456,111 @@ fn retail_airfield_keeps_all_four_pad_positions() {
         offsets,
         [(0, -128, 0), (0, 128, 0), (256, -128, 0), (256, 128, 0)]
     );
+}
+
+/// Phobos `0x4CDA78`: a Fly's paid speed takes the house, crate and `FASTER`
+/// factors, truncated once at the end; the stock one takes none.
+#[test]
+fn paid_fly_speed_takes_the_ground_speed_factors_with_phobos() {
+    for (phobos, faster, rank, crate_factor, fraction, expected) in [
+        // Speed=12 is 30 leptons a frame.
+        (false, true, 100, 1.2, 1.0, 30),
+        (true, true, 0, 1.0, 1.0, 30),
+        (true, true, 100, 1.0, 1.0, 36),
+        (true, false, 100, 1.0, 1.0, 30),
+        (true, false, 0, 1.2, 1.0, 36),
+        // 30 * 0.75 * 1.44 = 32.4; truncating 22.5 first would give 31.
+        (true, true, 100, 1.2, 0.75, 32),
+    ] {
+        let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\nPhobos={phobos}\nVeteranSpeed=1.2\n[AircraftTypes]\n0=ORCA\n\
+             [ORCA]\nStrength=150\nSpeed=12\n{}",
+            if faster {
+                "VeteranAbilities=FASTER\n"
+            } else {
+                ""
+            }
+        )))
+        .unwrap();
+        assert_eq!(rules.phobos(), phobos);
+        let sim = Simulation::new();
+        let mut plane = GameEntity::test_default_of_category(
+            1,
+            "ORCA",
+            "Americans",
+            1,
+            1,
+            EntityCategory::Aircraft,
+        );
+        let mut locomotor =
+            LocomotorState::for_test_kind(crate::rules::locomotor_type::LocomotorKind::Fly);
+        locomotor.set_current_fly_speed_for_test(SimFixed::from_num(fraction));
+        plane.locomotor = Some(locomotor);
+        plane.veterancy.set_rank_for_test(rank);
+        assert!(
+            plane
+                .foot_speed
+                .accept_speed_crate(NativeF64Bits::from_bits(f64::to_bits(crate_factor)))
+        );
+        assert_eq!(
+            paid_fly_speed(&sim.houses, &plane, rules.object("ORCA"), &rules),
+            expected,
+            "Phobos={phobos} FASTER={faster} rank {rank} crate {crate_factor} at {fraction}"
+        );
+    }
+}
+
+/// A veteran whose type has `VeteranAbilities=FASTER` cruises at
+/// `VeteranSpeed=` times its speed with Phobos on, and as a rookie without.
+#[cfg(tests_sim_world_a_b)]
+#[test]
+fn a_faster_veteran_aircraft_cruises_faster_with_phobos() {
+    for (phobos, rank, cruise) in [(false, 100, 30), (true, 0, 30), (true, 100, 36)] {
+        let (mut sim, rules, registry) =
+            crate::sim::world::entry_test_fixture::fixture_with_rules(&format!(
+                "[General]\nPhobos={phobos}\nVeteranSpeed=1.2\n\
+                 [HORNET]\nVeteranAbilities=FASTER\n"
+            ));
+        let owner = sim.interner.intern("Americans");
+        sim.houses
+            .register(crate::sim::house_state::HouseState::new(
+                owner, 0, None, true, 0, 10,
+            ));
+        sim.session.set_current_house_for_test(Some(owner));
+        sim.session.set_game_mode(
+            crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
+        );
+        sim.session.game_options_mut_for_test().short_game = false;
+        let plane = sim
+            .spawn_object_with_overlay_registry("HORNET", "Americans", 8, 15, 0, &rules, &registry)
+            .unwrap();
+        let entity = sim.substrate.entities.get_mut(plane).unwrap();
+        entity.veterancy.set_rank_for_test(rank);
+        let order = crate::sim::command::Command::Move {
+            entity_id: plane,
+            target_rx: 22,
+            target_ry: 15,
+        };
+        assert!(sim.apply_command("Americans", &order, Some(&rules)));
+        let grid = path_grid_snapshot(&sim.map.path_grid);
+        let place = |sim: &Simulation| {
+            ground_pose::position_world_coord(&sim.entities().get(plane).unwrap().position)
+        };
+        let mut fastest = 0;
+        for _ in 0..120 {
+            let before = place(&sim);
+            let due = take_due_commands(&sim.session, &mut sim.pending_commands);
+            sim.advance_tick(&due, Some(&rules), grid.as_deref(), Some(&registry), 67);
+            let after = place(&sim);
+            fastest = fastest.max(crate::sim::cell_kernel::native_xy_distance(
+                after.x - before.x,
+                after.y - before.y,
+            ));
+        }
+        // The step's trigonometry may lose a lepton.
+        assert!(
+            (cruise - 1..=cruise).contains(&fastest),
+            "Phobos={phobos} rank {rank}: {fastest} of {cruise}"
+        );
+    }
 }

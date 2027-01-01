@@ -7,7 +7,6 @@ use super::{
 };
 use crate::app::input::entity_pick::HoverTargetKindWithId;
 use crate::app::types::HoverTargetKind;
-use crate::map::entities::EntityCategory;
 use crate::sim::combat::TargetKind;
 use crate::sim::command::Command;
 use crate::sim::world::ControlProjection;
@@ -53,7 +52,7 @@ pub(super) fn infantry_garrisons_with(
     ) && sim
         .entities()
         .get(building_id)
-        .filter(|target| target.category() == EntityCategory::Structure)
+        .filter(|target| target.category().is_structure())
         .and_then(|target| sim.interner().object_type(target.type_ref(), rules))
         .is_some_and(|object| object.can_be_occupied)
         && object_key_action_with(
@@ -124,14 +123,10 @@ pub(super) fn garrison_entry_orders(
 ///   asks it.
 ///
 /// A player's deployed `Deployer=` infantryman (Doing 27..30) answers NoMove
-/// (2) for a Move before the rows (`0x0051EB81..0x0051EBD7`).
-///
-/// RESIDUAL: Ctrl+Alt skips the rows also where its guard rung refuses (an
-/// Aircraft, `0x007001B4..0x007001BA`) and Alt's Move answers, or where the
-/// campaign shroud rung rewrites it; natively the rows that take Alt's Move
-/// take those. Cursor and click skip them alike. Trigger: Ctrl+Alt by an
-/// Aircraft over a friendly object it may enter, or over a shrouded carrier
-/// in a campaign; rare.
+/// (2) for a Move before the rows (`0x0051EB81..0x0051EBD7`). When Ctrl+Alt's
+/// guard rung refuses (an Aircraft, `0x007001B4..0x007001BA`) or the campaign
+/// shroud rung rewrites its answer (`object_key_action_with` returns `Move` or
+/// `NoMove`), the passenger rows that take Alt's Move still run.
 ///
 /// [`Simulation::entry_click_action`]: crate::sim::world::Simulation::entry_click_action
 #[cfg(test)]
@@ -230,14 +225,11 @@ fn entry_action_with(
         && sim
             .entities()
             .get(actor_id)
-            .is_some_and(|actor| actor.category() == EntityCategory::Unit)
+            .is_some_and(|actor| actor.category().is_unit())
         && sim
             .entities()
             .get(target_id)
-            .is_some_and(|target| target.category() == EntityCategory::Structure);
-    if modifier == OrderModifier::GuardArea && !ra2_unit_guard_area {
-        return None;
-    }
+            .is_some_and(|target| target.category().is_structure());
     let key = object_key_action_with(
         sim,
         control,
@@ -248,7 +240,10 @@ fn entry_action_with(
         modifier,
         force_move_key,
     );
-    let force_fire = modifier == OrderModifier::ForceFire;
+    let force_fire = matches!(
+        modifier,
+        OrderModifier::ForceFire | OrderModifier::GuardArea
+    );
     let (base, moves) = match key {
         Some(ObjectKeyAction::ToggleSelect) => return None,
         Some(ObjectKeyAction::GuardArea) => {
@@ -276,7 +271,7 @@ fn entry_action_with(
     };
     let deployed_deployer_moves = moves
         && sim.entities().get(actor_id).is_some_and(|actor| {
-            actor.category() == EntityCategory::Infantry
+            actor.category().is_infantry()
                 && control.can_order(actor.owner())
                 && actor.infantry_deploy_doing()
                 && sim
@@ -542,7 +537,7 @@ pub(super) fn engineer_capture_orders(
         let Some(actor) = sim.entities().get(id) else {
             return true;
         };
-        if actor.category() != EntityCategory::Infantry
+        if !actor.category().is_infantry()
             || !sim
                 .interner()
                 .object_type(actor.type_ref(), rules)

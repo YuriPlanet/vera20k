@@ -14,7 +14,7 @@ use super::spark::{
 use crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
-use crate::map::voxel_slope::slope_matrix;
+use crate::map::voxel_slope::{ramp_row, slope_matrix};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_rect::{CellRef, get_cellclass_fallback_leptons};
 use crate::sim::movement::ground_pose::{corrected_deck_z, z_at_height};
@@ -316,7 +316,8 @@ impl<'a> SparkCollisionWorld<'a> {
             CellRef::Real(cell) => cell.slope_type,
             CellRef::Dummy { cell } => cell.snapshot().slope_type,
         };
-        slope_matrix(slope_type).ok_or(SparkWorldError::UnsupportedSlope(slope_type))
+        slope_matrix(ramp_row(slope_type, self.rules.phobos()))
+            .ok_or(SparkWorldError::UnsupportedSlope(slope_type))
     }
 
     fn building_collision(&self, rx: u16, ry: u16) -> Result<Option<bool>, SparkWorldError> {
@@ -595,7 +596,8 @@ pub(super) mod tests {
         }
         assert_eq!(slope_matrix(1).unwrap()[0].bits(), 0x3f5f3968);
         assert_eq!(slope_matrix(16).unwrap()[10].bits(), 0x3f5f397a);
-        assert_eq!(slope_matrix(21), None);
+        // The four rows after the original table are the Phobos ramps.
+        assert_eq!(slope_matrix(25), None);
     }
 
     #[test]

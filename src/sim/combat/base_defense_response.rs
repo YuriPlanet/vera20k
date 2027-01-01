@@ -864,4 +864,3 @@ impl crate::sim::world::Simulation {
         )
     }
 }
-

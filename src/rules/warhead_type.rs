@@ -515,7 +515,6 @@ pub struct WarheadType {
     /// Phobos `WarheadTypeExt::MindControl_Anim` (`MindControl.Anim=`): the
     /// ring animation this warhead gives a captured object; `None` uses
     /// `[CombatDamage] ControlledAnimationType`.
-    #[cfg(feature = "phobos")]
     pub mind_control_anim: Option<String>,
     /// Phobos AttachEffect attach/remove lists and the reflected-damage
     /// suppressor this warhead carries.
@@ -539,10 +538,21 @@ pub struct WarheadType {
     /// Phobos `ApplyPerTargetEffectsOnDetonate` (`Body.cpp:442`,
     /// `Nullable<bool>`); `None` inherits `[CombatDamage]`.
     pub apply_per_target_effects_on_detonate: Option<bool>,
+    /// Phobos `SuppressRevengeWeapons=` (`Valueable<bool>`, default false):
+    /// a killing hit with this warhead fires no target RevengeWeapon.
+    pub suppress_revenge_weapons: bool,
+    /// Phobos `SuppressRevengeWeapons.Types=` (`ValueableVector<
+    /// WeaponTypeClass*>`, default empty): revenge weapon names suppressed;
+    /// empty suppresses every revenge weapon.
+    pub suppress_revenge_weapon_types: Vec<String>,
     /// Phobos animation-list enhancement settings (`AnimList.*`,
     /// `SplashList.*`, `CreateAnimsOnZeroDamage`, `Conventional.IgnoreUnits`).
     /// Read in every build; applied only while the Phobos switch is on.
     pub phobos_anim: crate::rules::phobos_warhead_anim::PhobosWarheadAnimRules,
+    /// Kratos `AttachEffectTypes`/`AttachEffectChances`/`AttachToSource`/
+    /// `GetEffectTypes`/`GetEffectChances`/`AttachFullAirspace` and the
+    /// warhead attachment flags (`WarheadTypeExt::TypeData`).
+    pub kratos_attach_effect: crate::rules::kratos_attach_effect::KratosAeWarhead,
     /// Kratos `DamageText.*` resolved against the global `[AudioVisual]`
     /// settings and this warhead's `InfDeath=` group.
     pub kratos_damage_text: crate::rules::kratos_damage_text::DamageTextData,
@@ -1129,6 +1139,12 @@ impl WarheadType {
             shield: crate::rules::phobos_shields::ShieldWarheadRules::from_section(section),
             crit: crate::rules::phobos_crit::CritRules::from_section(section),
             attach_effect: WarheadAttachEffectRules::from_section(section),
+            kratos_attach_effect: crate::rules::kratos_switch::kratos_read(|| {
+                crate::rules::kratos_attach_effect::KratosAeWarhead::read(
+                    section,
+                    &crate::rules::kratos_attach_effect::KratosAeWarhead::default(),
+                )
+            }),
             affects_ground: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_bool("AffectsGround", true)
             }),
@@ -1159,19 +1175,48 @@ impl WarheadType {
             apply_per_target_effects_on_detonate: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_bool("ApplyPerTargetEffectsOnDetonate", None)
             }),
+            suppress_revenge_weapons: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("SuppressRevengeWeapons", false)
+            }),
+            suppress_revenge_weapon_types: crate::rules::phobos_switch::phobos_read(|| {
+                section
+                    .read_list("SuppressRevengeWeapons.Types", 0x800)
+                    .map(|tokens| {
+                        tokens
+                            .into_iter()
+                            .filter(|token| {
+                                !token.eq_ignore_ascii_case("none")
+                                    && !token.eq_ignore_ascii_case("<none>")
+                            })
+                            .map(str::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            }),
             phobos_anim: crate::rules::phobos_warhead_anim::PhobosWarheadAnimRules::from_section(
                 section,
             ),
             jumpjet_override: crate::rules::jumpjet_params::JumpjetOverride::from_section(section),
-            #[cfg(feature = "phobos")]
             // The name resolves at the capture site; an unknown later-layer
             // name replaces an earlier valid one, where Phobos keeps it.
-            mind_control_anim: section.read_phobos_nullable_with("MindControl.Anim", None, |raw| {
-                Some(raw.to_owned())
+            mind_control_anim: crate::rules::phobos_switch::phobos_read(|| {
+                section
+                    .read_phobos_nullable_with("MindControl.Anim", None, |raw| Some(raw.to_owned()))
             }),
             kratos_damage_text: kratos_damage_text_globals
                 .for_warhead(audio_visual, section),
         }
+    }
+
+    /// Phobos `SuppressRevengeWeapons` / `.Types`: whether this warhead's kill
+    /// suppresses `weapon`.
+    pub fn suppresses_revenge_weapon(&self, weapon: &str) -> bool {
+        self.suppress_revenge_weapons
+            && (self.suppress_revenge_weapon_types.is_empty()
+                || self
+                    .suppress_revenge_weapon_types
+                    .iter()
+                    .any(|listed| listed.eq_ignore_ascii_case(weapon)))
     }
 
     /// The resolved Kratos `DamageText` configuration of this warhead.
@@ -2648,5 +2693,23 @@ mod tests {
         }
         let neutral = rules("FixtureOnly=1", "AffectsNeutral=no\n");
         assert!(!neutral.warhead("W").unwrap().affects_neutral);
+    }
+
+    /// The Kratos warhead reader also reads Ares' `AllowZeroDamage` and
+    /// `EffectsRequireDamage`; its copies must leave those shared keys to Ares
+    /// and not select Kratos by themselves.
+    #[test]
+    fn shared_ares_warhead_keys_still_select_ares_with_kratos_reader() {
+        use crate::rules::ruleset::RuleSet;
+
+        let _ares = crate::rules::ares_switch::read_ares_way(true);
+        for warhead in ["AllowZeroDamage=yes\n", "EffectsRequireDamage=yes\n"] {
+            let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+                "[General]\nFixtureOnly=1\n[Warheads]\n0=W\n[W]\n{warhead}"
+            )))
+            .expect("shared warhead fixture");
+            assert!(rules.ares(), "{warhead} selects Ares in Auto");
+            assert!(!rules.kratos(), "{warhead} must not select Kratos");
+        }
     }
 }

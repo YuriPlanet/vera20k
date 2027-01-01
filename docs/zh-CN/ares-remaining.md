@@ -42,7 +42,6 @@ lang: zh-CN
 
 | 残留 | 钩子 | 位置 |
 |---|---|---|
-| 飞行航母：生成的飞机保持发射时的 Z 值，生成管理器把它们对准所在单元格 | `0x414338`, `0x6B783B` | [ares-techno-hooks.md](ares-techno-hooks.md) |
 | 任意武器槽上的捕获管理器与寄生虫（TechnoClass Init_1），以及寄生虫槽的钩子 | `0x6F407D`, `0x629804`, `0x62A020`, `0x62A7B1` | [ares-techno-hooks.md](ares-techno-hooks.md) |
 | 炮手的时间交换 | `0x74642C`, `0x74653C` | [ares-techno-hooks.md](ares-techno-hooks.md) |
 | 悬停单位 `DeployToLand` 的着陆 | `0x513EAA`, `0x514A21`, `0x514DFE` | [ares-techno-hooks.md](ares-techno-hooks.md) |
@@ -77,7 +76,6 @@ lang: zh-CN
 - Ares 的战役菜单（uimd.ini `[UISettings]` 的 `CampaignList`、`Campaign1`..`Campaign4`，以及战役键 `DebugOnly`/`HoverSound`/`Summary`）与不限数量的玩家颜色（`[Colors] Count` 大于 8）。Ares 的默认值与引擎一致。见 [ares-sidebar-ui-hooks.md](ares-sidebar-ui-hooks.md)。
 - Ares 的 MapSnapshot 键盘命令（钩子 `0x533058`）；FPSCounter、TogglePower 与调试命令在 [ares-commands.md](ares-commands.md) 中。
 - 下面“未触及”清单里的前端钩子：遭遇战的 MultiEngineer 选项与 uimd.ini 设置。DLL 管道（校验和、存档流、复制保护、日志、swizzling、启动与命令行）见 [ares-skipped-hooks.md](ares-skipped-hooks.md)。
-- 覆盖层雷达颜色（OverlayTypeClass_GetRadarColor、`1006ACC0`、钩子 `0x5FED00`）：Ares 返回 OverlayType 的 `RadarColor` 字段，而 VERA 为地图预览读取的是 SHP 帧头颜色。`Misc/RMG.cpp` 的其余部分见 [ares-rmg.md](ares-rmg.md)。
 
 ## 如何继续
 

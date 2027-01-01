@@ -26,7 +26,7 @@ use crate::render::beacon_art::BeaconArt;
 use crate::render::bridge_atlas::BridgeAtlas;
 use crate::render::building_zshape::BuildingZShape;
 use crate::render::entity_atlas_growth::{EntityAtlasCheck, EntityAtlasGrowth, GrowthSource};
-use crate::render::overlay_atlas::OverlayAtlas;
+use crate::render::overlay_atlas::{OverlayAtlas, OverlayRadarColors};
 use crate::render::palette_textures::PaletteSet;
 use crate::render::pixel_fx_sparkles::PixelFxCells;
 use crate::render::radar::anim::RadarAnimState;
@@ -146,6 +146,10 @@ impl MatchAtlases {
         self.end_game_banner = install.end_game_banner;
         self.sw_sidebar_art = install.sw_sidebar_art;
         self.software_cursor = install.software_cursor;
+    }
+
+    pub fn replace_selection_overlay(&mut self, overlay: SelectionOverlay) {
+        self.selection_overlay = Some(overlay);
     }
 
     pub fn install_post_map_gpu(
@@ -397,7 +401,7 @@ impl MatchAtlases {
         self.beacon_art.as_ref()
     }
 
-    pub(crate) fn selection_overlay(&self) -> Option<&SelectionOverlay> {
+    pub fn selection_overlay(&self) -> Option<&SelectionOverlay> {
         self.selection_overlay.as_ref()
     }
 
@@ -421,7 +425,7 @@ pub struct MapTerrainPresentation {
     overlays: crate::app::presentation::overlay_index::OverlayRenderIndex,
     terrain_objects: Vec<TerrainObject>,
     overlay_names: BTreeMap<crate::rules::overlay_types::OverlayId, String>,
-    overlay_radar_colors: HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
+    overlay_radar_colors: OverlayRadarColors,
     theater_name: String,
     theater_ext: String,
 }
@@ -433,7 +437,7 @@ impl Default for MapTerrainPresentation {
             overlays: Default::default(),
             terrain_objects: Vec::new(),
             overlay_names: BTreeMap::new(),
-            overlay_radar_colors: HashMap::new(),
+            overlay_radar_colors: OverlayRadarColors::default(),
             theater_name: "TEMPERATE".to_string(),
             theater_ext: "tem".to_string(),
         }
@@ -448,7 +452,7 @@ impl MapTerrainPresentation {
         overlays: Vec<OverlayEntry>,
         terrain_objects: Vec<TerrainObject>,
         overlay_names: BTreeMap<crate::rules::overlay_types::OverlayId, String>,
-        overlay_radar_colors: HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
+        overlay_radar_colors: OverlayRadarColors,
         theater_name: String,
         theater_ext: String,
     ) {
@@ -500,9 +504,7 @@ impl MapTerrainPresentation {
         &self.overlay_names
     }
 
-    pub fn overlay_radar_colors(
-        &self,
-    ) -> &HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]> {
+    pub fn overlay_radar_colors(&self) -> &OverlayRadarColors {
         &self.overlay_radar_colors
     }
 
@@ -1008,6 +1010,45 @@ impl SidebarPresentation {
         self.active_sidebar_tab = tab.normalize(self.sidebar_layout_spec.six_tabs);
     }
 
+    /// The tab a tab command switches to, or `None` when it has no entries.
+    /// With the experimental six tabs 3, 4 and 5 are Vehicles, Aircraft and
+    /// Naval. The layout's own mode decides, not the player's option: a layout
+    /// that keeps four tabs keeps their one unit tab, 3.
+    pub(crate) fn command_tab(&self, index: i32) -> Option<SidebarTab> {
+        let model = &self.sidebar_projection.model;
+        if !self.sidebar_layout_spec.six_tabs {
+            return model.selectable_tab(index);
+        }
+        let unit_tab = match index {
+            3 => SidebarTab::Vehicle,
+            4 => SidebarTab::Aircraft,
+            5 => SidebarTab::Naval,
+            _ => return model.selectable_tab(index),
+        };
+        model.six_tab_has_entries(unit_tab).then_some(unit_tab)
+    }
+
+    /// The tab index the unit-tab key (R) selects. With the experimental six
+    /// tabs it cycles: the next enabled one of Vehicles (3), Aircraft (4) and
+    /// Naval (5) after the current one, `back` (Shift) going the other way, or
+    /// the first enabled one from any other tab. Otherwise the unit tab, 3.
+    pub fn unit_tab_cycle_index(&self, back: bool) -> i32 {
+        const CYCLE: [i32; 3] = [3, 4, 5];
+        if !self.sidebar_layout_spec.six_tabs {
+            return 3;
+        }
+        let enabled = |index: &i32| self.command_tab(*index).is_some();
+        let current = self.active_sidebar_tab.tab_index() as i32;
+        let Some(at) = CYCLE.iter().position(|&index| index == current) else {
+            return CYCLE.into_iter().find(enabled).unwrap_or(3);
+        };
+        (1..CYCLE.len())
+            .map(|step| if back { CYCLE.len() - step } else { step })
+            .map(|step| CYCLE[(at + step) % CYCLE.len()])
+            .find(enabled)
+            .unwrap_or(current)
+    }
+
     pub(crate) fn layout_spec(&self) -> &SidebarChromeLayoutSpec {
         &self.sidebar_layout_spec
     }
@@ -1211,6 +1252,7 @@ pub struct MatchEffectsPresentation {
     unit_motion: crate::app::presentation::unit_motion::UnitMotion,
     lighting: crate::app::presentation::lighting::MatchLighting,
     line_trails: crate::app::presentation::line_trails::LineTrails,
+    laser_trails: crate::app::presentation::laser_trails::LaserTrails,
     lasers: crate::app::presentation::lasers::Lasers,
     talk_bubble: crate::app::presentation::talk_bubble::TalkBubble,
     electric_bolts: crate::app::presentation::electric_bolts::ElectricBolts,
@@ -1242,6 +1284,7 @@ impl MatchEffectsPresentation {
             unit_motion: Default::default(),
             lighting: Default::default(),
             line_trails: Default::default(),
+            laser_trails: Default::default(),
             lasers: Default::default(),
             talk_bubble: Default::default(),
             electric_bolts: Default::default(),
@@ -1271,6 +1314,24 @@ impl MatchEffectsPresentation {
         self.airstrike_shades = Default::default();
         self.pixel_fx.clear_on_load();
         self.line_trails.clear_on_load();
+        self.laser_trails.clear_on_load();
+    }
+
+    /// Phobos `LaserTrailClass::Serialize` state owned by live presentation
+    /// objects, frozen for the player save envelope.
+    pub fn saved_laser_trails(&self) -> Option<crate::sim::snapshot::SavedLaserTrails> {
+        self.laser_trails.saved_state()
+    }
+
+    /// Install the saved Phobos trail state after a load resets the effects
+    /// owner. The simulation and rules validate ids and resolve trail types.
+    pub fn restore_saved_laser_trails(
+        &mut self,
+        saved: &crate::sim::snapshot::SavedLaserTrails,
+        sim: &crate::sim::world::Simulation,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) {
+        self.laser_trails.restore_saved(saved, sim, rules);
     }
 
     pub fn reset_pause_and_narrative(&mut self) {
@@ -1314,6 +1375,24 @@ impl MatchEffectsPresentation {
 
     pub fn lasers_mut(&mut self) -> &mut crate::app::presentation::lasers::Lasers {
         &mut self.lasers
+    }
+
+    /// Phobos LaserTrail history and the three effect stores it submits
+    /// segments to, borrowed together for the per-tick update.
+    pub fn laser_trail_parts_mut(
+        &mut self,
+    ) -> (
+        &mut crate::app::presentation::laser_trails::LaserTrails,
+        &mut crate::app::presentation::lasers::Lasers,
+        &mut crate::app::presentation::electric_bolts::ElectricBolts,
+        &mut crate::app::presentation::radiation_beams::RadiationBeams,
+    ) {
+        (
+            &mut self.laser_trails,
+            &mut self.lasers,
+            &mut self.electric_bolts,
+            &mut self.radiation_beams,
+        )
     }
 
     pub fn talk_bubble(&self) -> &crate::app::presentation::talk_bubble::TalkBubble {
@@ -1528,6 +1607,7 @@ pub struct MatchDisplayToggles {
     show_power_plant_enhancer_range: bool,
     show_weeds_counter: bool,
     type_select_use_ifv_mode: bool,
+    hide_laser_trail_effects: bool,
     weeds_counter_ui: crate::rules::phobos_weeds_counter::WeedsCounterUi,
     in_game_options: InGameOptionsState,
 }
@@ -1541,6 +1621,7 @@ impl MatchDisplayToggles {
         show_power_plant_enhancer_range: bool,
         show_weeds_counter: bool,
         type_select_use_ifv_mode: bool,
+        hide_laser_trail_effects: bool,
     ) -> Self {
         Self {
             superweapon_building_timers: false,
@@ -1553,6 +1634,7 @@ impl MatchDisplayToggles {
             show_power_plant_enhancer_range,
             show_weeds_counter,
             type_select_use_ifv_mode,
+            hide_laser_trail_effects,
             weeds_counter_ui: Default::default(),
             in_game_options,
         }
@@ -1595,6 +1677,12 @@ impl MatchDisplayToggles {
 
     pub fn type_select_use_ifv_mode(&self) -> bool {
         self.type_select_use_ifv_mode
+    }
+
+    /// Phobos `[Phobos] HideLaserTrailEffects`: loaded once at startup and
+    /// held for the match, like the native client-global option.
+    pub fn hide_laser_trail_effects(&self) -> bool {
+        self.hide_laser_trail_effects
     }
 
     pub fn weeds_counter_ui(&self) -> crate::rules::phobos_weeds_counter::WeedsCounterUi {

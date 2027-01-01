@@ -93,7 +93,7 @@ fn assert_retail_embedded_shadow(expected_type: &str, expected_frame_count: u16)
     let art = rules.art().resolve_metadata_entry(type_id, &object.image);
     let occupants = entity.passenger_role().occupants().count();
     let hot = sim.entities().hot_of(entity.stable_id()).unwrap();
-    let body_frame = if entity.category() == crate::map::entities::EntityCategory::Unit {
+    let body_frame = if entity.category().is_unit() {
         i32::from(
             crate::sim::animation::resolve_shp_vehicle_body_frame(
                 rules
@@ -212,7 +212,7 @@ fn assert_retail_embedded_shadow(expected_type: &str, expected_frame_count: u16)
         entity,
         crate::render::locomotor_visual::HighTerrainLift::Native,
     );
-    let structure = entity.category() == crate::map::entities::EntityCategory::Structure;
+    let structure = entity.category().is_structure();
     let (screen_x, screen_y) = if structure {
         crate::render::locomotor_visual::building_art_anchor(raw_screen.0, raw_screen.1)
     } else {

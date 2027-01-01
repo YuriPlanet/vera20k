@@ -30,6 +30,8 @@ mod 的 `rulesmd.ini` 或地图可以设置它。联机对局中每位玩家都�
 - 在地面上时，移动器的朝向不再复制到机身。起飞就从机身当前的朝向开始，机身再按 `JumpjetTurnRate=` 转向航线。
 - 卸载时，喷气机机身按自己的 `ROT=` 转向出口方向，不再一步到位。乘客仍照旧下车，各自按下车那一刻的机身朝向离开。
 
+开启 Phobos 时，即使不开本选项，卸载转向也是逐渐的，移动器的朝向会随机身一起转动（虚表项 `0x7ECDB4`），因此下次起飞会保持该朝向。
+
 未作改动：飞行中的转向，以及其他命令在地面上让喷气机转向的情形（如简单部署器、小队脚本动作 42）。
 
 代码：`src/sim/movement/jumpjet_flight.rs` 中的 `update_coordinates_and_altitude`，以及 `src/sim/transport_unload.rs` 中的 `unit_mission_unload`。

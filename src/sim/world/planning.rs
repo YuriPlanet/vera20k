@@ -782,6 +782,15 @@ pub(crate) fn planning_has_remaining_nodes(
 }
 
 impl Simulation {
+    pub(crate) fn planning_has_remaining_nodes(&self, actor: u64) -> bool {
+        planning_has_remaining_nodes(&self.planning, actor)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn start_planning_path_with_node_for_test(&mut self, actor: u64, node: u64) {
+        start_planning_path_with_node_for_test(&mut self.planning, actor, node);
+    }
+
     /// ClearScene6370B0 and TechnoLoad70BF79 discard active YR planning:
     /// `Planning__ResetState @ 0x006370B0` runs `PlanningTokenClass::Clear
     /// @ 0x00636120` on each token, frees it and zeroes AC4B84.
@@ -829,6 +838,26 @@ pub(crate) fn start_empty_planning_path_for_test(
         actor,
         PlanningPath {
             nodes: Vec::new(),
+            pending: -1,
+            loop_start: None,
+            loop_changed: false,
+            executing: true,
+            current: None,
+        },
+    );
+}
+
+/// Give `actor` an executing planning path that still has a pending node.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn start_planning_path_with_node_for_test(
+    planning: &mut crate::sim::world::planning::PlanningState,
+    actor: u64,
+    node: u64,
+) {
+    planning.paths.insert(
+        actor,
+        PlanningPath {
+            nodes: vec![node],
             pending: -1,
             loop_start: None,
             loop_changed: false,
@@ -1944,7 +1973,7 @@ fn build_planning_draw_graph(
         // queued waypoints so Planning Mode shows where selected units are
         // headed.
         let area_guard_idle = mission == Some(MissionType::AreaGuard)
-            && (entity.category() == EntityCategory::Structure
+            && (entity.category().is_structure()
                 || (entity.navigation.nav_com().is_none()
                     && hot.attack_target().target().is_none()));
         let draw_action =
@@ -1969,7 +1998,7 @@ fn build_planning_draw_graph(
             && if mission == Some(MissionType::Attack) {
                 hot.attack_target().target().is_some()
             } else {
-                entity.category() != EntityCategory::Structure
+                !entity.category().is_structure()
                     && (entity.navigation.nav_com_aux().is_some()
                         || entity.navigation.nav_com().is_some())
             };
@@ -2138,15 +2167,8 @@ pub(crate) fn planning_node_at_cell(
 }
 
 impl Simulation {
-    /// PlanMgr 0x00638E60's hover AC4CCC: the node under `point`
-    /// ([`Self::planning_node_id_at_screen`]'s half-open 16x16 box), kept only
-    /// when Planning__GetInvalidNodeReason admits it for `selected`. A refused
-    /// node goes to AC4C3C, which nothing reads. Residuals: the press-held
-    /// node AC4C38 gate is not kept (it only holds between an admitted press
-    /// and its release); 638E60 re-runs the gate only when the node under the
-    /// mouse changes, while this re-checks it each frame against the current
-    /// selection; and it hit-tests the first node in AC4C18 before its owner
-    /// test, while this finds the first own node (allied plans only).
+    /// Eligibility on entering a node. The client retains an admitted
+    /// hover across selection changes until the cursor leaves that node.
     pub fn planning_hover_node(
         &self,
         owner: InternedId,
@@ -2169,15 +2191,8 @@ impl Simulation {
     }
 }
 
-/// PlanMgr 0x00638E60's hover AC4CCC: the node under `point`
-/// ([`planning_node_id_at_screen`]'s half-open 16x16 box), kept only
-/// when Planning__GetInvalidNodeReason admits it for `selected`. A refused
-/// node goes to AC4C3C, which nothing reads. Residuals: the press-held
-/// node AC4C38 gate is not kept (it only holds between an admitted press
-/// and its release); 638E60 re-runs the gate only when the node under the
-/// mouse changes, while this re-checks it each frame against the current
-/// selection; and it hit-tests the first node in AC4C18 before its owner
-/// test, while this finds the first own node (allied plans only).
+/// On first hover, the original game tests the
+/// first node before the owner check; here we find the first editable node.
 pub fn planning_hover_node(
     entities: &EntityStore,
     voxel_anims: &VoxelAnimStore,
@@ -2256,6 +2271,11 @@ fn planning_invalid_node_reason(
 }
 
 impl Simulation {
+    /// Selection gate for a newly hit, editable node.
+    pub fn planning_accepts_hover(&self, selected: &[u64], node: u64) -> bool {
+        planning_invalid_node_reason(&self.planning, selected, node).is_none()
+    }
+
     /// PlanMgr 0x0063A8E0 on the left release: a node under it that 63AC70
     /// refuses consumes the release (0x0063AA65..0x0063AA7E), which then
     /// neither connects nor orders.
@@ -3321,7 +3341,11 @@ pub(super) fn apply_planning_record(
                 .and_then(|actor| planning.paths.get(actor))
                 .and_then(|path| {
                     let index = path.nodes.iter().position(|id| *id == node)?;
-                    path.node_at(i32::try_from(index + 1).ok()?)
+                    // A single-node loop wraps to itself. The entire node
+                    // (including repeated occurrences) is about to disappear.
+                    (1..=path.nodes.len())
+                        .filter_map(|offset| path.node_at(i32::try_from(index + offset).ok()?))
+                        .find(|&next| next != node)
                 });
             let members: Vec<_> = planning.nodes[&node]
                 .live_members
@@ -3406,7 +3430,7 @@ fn planning_append(
     // a building path cannot queue a Move, Area Guard or mission it cannot run.
     if rules.phobos()
         && rules.general.building_waypoints
-        && entity.category() == EntityCategory::Structure
+        && entity.category().is_structure()
         && !matches!(order.order, MegaMissionOrder::Attack { .. })
     {
         return PlanningAppend::Refused;
@@ -3685,7 +3709,7 @@ fn planning_connect(
     // unarmed airfield cannot execute the copied attack loop. Each retask
     // breaks pad zero and restarts Mission_Repair's shared reload delay.
     if rules.fixes_original_bugs()
-        && entity.category() == EntityCategory::Structure
+        && entity.category().is_structure()
         && interner
             .object_type(entity.type_ref(), rules)
             .is_some_and(|ty| {
@@ -3986,7 +4010,7 @@ pub(crate) fn planning_enter_idle(
     // Phobos extended missions: an aircraft out of rounds returns to its
     // airfield instead of consuming the next waypoint. The airfield's release
     // resumes the path after rearming (`docking::airfield_reload`).
-    if entity.category() == crate::map::entities::EntityCategory::Aircraft
+    if entity.category().is_aircraft()
         && entity.ammo().is_some_and(|ammo| ammo.current() == 0)
         && interner
             .object_type(entity.type_ref(), rules)
@@ -3999,7 +4023,7 @@ pub(crate) fn planning_enter_idle(
     {
         return false;
     }
-    let admitted = if entity.category() == crate::map::entities::EntityCategory::Aircraft {
+    let admitted = if entity.category().is_aircraft() {
         aircraft_arrival
     } else {
         !entity.is_warping_in()

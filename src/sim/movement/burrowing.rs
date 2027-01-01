@@ -49,8 +49,9 @@ fn source_cell(
     cells: &NativeCellQuery<'_>,
     id: u64,
 ) -> Result<CellCoord, String> {
+    let active_tube = entities.active_tube(id);
     let actor = entities.get(id).ok_or("retired burrowing Unit")?;
-    let point = foot_coordinate::navigation_coordinate(actor, Some(cells.terrain()))?;
+    let point = foot_coordinate::navigation_coordinate(actor, active_tube, Some(cells.terrain()))?;
     Ok(((point.x / 256) as i16, (point.y / 256) as i16))
 }
 
@@ -465,8 +466,10 @@ pub(super) fn burrowing_setter_destination(
         navigation.clear_nav_queue();
         let cells =
             NativeCellQuery::canonical(terrain.ok_or("burrowing retask requires map cells")?);
+        let active_tube = entities.active_tube(id);
         let mut current = ground_pose::entity_navigation_cell_identity(
             entities.get(id).ok_or("retired burrowing Unit")?,
+            active_tube,
             &cells,
             Some((rules, interner)),
         )?;

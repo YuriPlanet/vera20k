@@ -6,7 +6,6 @@ use super::{
     place_production_with_overlays, placement_preview_for_owner_with_overlays,
     ready_buildings_for_owner,
 };
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid};
 use crate::rules::ini_parser::IniFile;
 use crate::rules::overlay_types::OverlayTypeRegistry;
@@ -157,7 +156,7 @@ fn ready_and_place(
                 && entity.type_ref() == type_ref
                 && entity.position.rx() == rx
                 && entity.position.ry() == ry
-                && entity.category() == EntityCategory::Structure
+                && entity.category().is_structure()
         })
         .map(|entity| entity.stable_id())
         .expect("placed building should exist")
@@ -207,7 +206,7 @@ fn unit_ids(sim: &Simulation, owner: &str, type_id: &str) -> Vec<u64> {
         .entities
         .values()
         .filter(|entity| {
-            entity.category() == EntityCategory::Unit
+            entity.category().is_unit()
                 && sim
                     .interner
                     .resolve(entity.owner())
@@ -1541,7 +1540,7 @@ fn a_hover_pad_grand_opening_spawns_its_pad_aircraft() {
         .substrate
         .entities
         .values()
-        .find(|entity| entity.category() == EntityCategory::Aircraft)
+        .find(|entity| entity.category().is_aircraft())
         .expect("one PadAircraft");
     assert_eq!(sim.interner.resolve(plane.type_ref()), "ORCA");
     assert_eq!(

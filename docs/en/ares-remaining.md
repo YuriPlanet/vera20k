@@ -60,7 +60,6 @@ data.
 
 | Residual | Hooks | Where |
 |---|---|---|
-| Flying carriers: spawned aircraft keep their launch Z, and the spawn manager aims them at its cell | `0x414338`, `0x6B783B` | [ares-techno-hooks.md](ares-techno-hooks.md) |
 | Capture manager and parasite on any weapon slot (TechnoClass Init_1), with the parasite slot hooks | `0x6F407D`, `0x629804`, `0x62A020`, `0x62A7B1` | [ares-techno-hooks.md](ares-techno-hooks.md) |
 | Gunner temporal swap | `0x74642C`, `0x74653C` | [ares-techno-hooks.md](ares-techno-hooks.md) |
 | Hover `DeployToLand` landing | `0x513EAA`, `0x514A21`, `0x514DFE` | [ares-techno-hooks.md](ares-techno-hooks.md) |
@@ -119,10 +118,6 @@ Resurrection's nine pairs) have no such pair.
   option. The DLL plumbing
   (checksums, save stream, copy protection, log, swizzling, start and command
   line) is in [ares-skipped-hooks.md](ares-skipped-hooks.md).
-- Overlay radar colours (OverlayTypeClass_GetRadarColor, `1006ACC0`, hook `0x5FED00`):
-  Ares returns the OverlayType's `RadarColor` field where VERA reads the SHP frame
-  header colour for the map preview. The rest of `Misc/RMG.cpp` is in
-  [ares-rmg.md](ares-rmg.md).
 
 ## How to continue
 

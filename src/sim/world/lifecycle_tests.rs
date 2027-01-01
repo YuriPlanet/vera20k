@@ -86,7 +86,7 @@ pub(super) fn insert_entity(sim: &mut Simulation, stable_id: u64, category: Enti
         category,
         0,
         5,
-        category != EntityCategory::Infantry,
+        !category.is_infantry(),
     );
     sim.substrate
         .entities

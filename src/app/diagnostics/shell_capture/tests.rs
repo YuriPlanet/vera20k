@@ -196,6 +196,11 @@ fn lan_desync_pair_writes_real_prefixes_without_online_credentials() {
         PathBuf::from(format!("{}.prefix.json", output.display()))
     );
     values[1] = "lan-live-desync-guest".into();
+    assert!(parse_launch_args(values.clone()).is_ok());
+    let end = values.len();
+    values[end - 1] = "[::1]:31050".into();
+    assert!(parse_launch_args(values.clone()).is_err());
+    values[end - 3] = "[::1]:31000".into();
     assert!(parse_launch_args(values).is_ok());
 }
 
@@ -308,6 +313,18 @@ fn options_hover_checkpoints_round_trip_their_names() {
             ShellCaptureCheckpoint::OptionsSettings(category)
         );
         assert_eq!(checkpoint.as_str(), name);
+    }
+}
+
+#[test]
+fn get_mods_checkpoints_start_from_the_mods_page() {
+    for &(name, target) in movies::GET_MODS_CHECKPOINTS {
+        let checkpoint = ShellCaptureCheckpoint::parse(name).expect("Get Mods checkpoint");
+        assert_eq!(checkpoint.as_str(), name);
+        assert_eq!(
+            checkpoint.movies_target(),
+            Some(movies::MoviesTarget::GetMods(target))
+        );
     }
 }
 
@@ -676,7 +693,6 @@ fn ready_snapshot() -> MainMenuCaptureSnapshot {
         shell_failed: false,
         single_player_active: false,
         skirmish_active: false,
-        legacy_skirmish_setup_active: false,
         modal_open: false,
         quit_active: false,
         first_paint_slide_active: false,

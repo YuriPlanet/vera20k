@@ -84,7 +84,9 @@
 //! `[AudioVisual] RadialIndicatorVisibility`), the ready-to-next-mission
 //! moving check (`[General] ReadyToNextMission.MovingCheck`), building
 //! waypoints (`[General] BuildingWaypoints`), cloning power
-//! (a BuildingType's `Cloning.Powered`) and the building burst charge
+//! (a BuildingType's `Cloning.Powered`), cloning initial health (a TechnoType's
+//! `InitialStrength` and a BuildingType's `InitialStrength.Cloning`) and the
+//! building burst charge
 //! (a BuildingType ART's `IsAnimDelayedBurst`), the unit
 //! destroy-animation pick (`[General] DestroyAnim.Random` and a TechnoType's
 //! `DestroyAnim.Random`), the optional
@@ -208,23 +210,56 @@
 //! `AircraftWeapon.KickOutPassengers`), the firing-anim update
 //! (`[AudioVisual] FiringAnim.Update` and a WeaponType's `Anim.Update`),
 //! the laser Z adjust (`[AudioVisual] LaserZAdjust` and a WeaponType's
-//! `LaserZAdjust`), and the warhead combat-light rules
+//! `LaserZAdjust`), the build limit group keys (`[General]`
+//! `BuildLimitGroup.ContentIfAnyMatch`/`BuildLimitGroup.NotBuildableIfQueueMatch`
+//! and a TechnoType's `BuildLimitGroup.Types`, `Nums`, `Factor`,
+//! `ContentIfAnyMatch`, `NotBuildableIfQueueMatch`, `ExtraLimit.Types`,
+//! `ExtraLimit.Nums`, `ExtraLimit.MaxCount` and `ExtraLimit.MaxNum`), and the
+//! warhead combat-light rules
 //! (`[AudioVisual] CombatLightDetailLevel`/`CombatLightDetailLevel.CheckColored`
 //! and a WarheadType's `CombatLightDetailLevel`,
 //! `CombatLightDetailLevel.CheckColored`, `CombatLightChance` and `CLIsBlack`),
 //! and the Temporal/Psychedelic options (`[CombatDamage] Temporal.ApplyVersus`,
 //! `Temporal.ApplyMultiplier` and `Psychedelic.StackingMode`, and a
 //! WarheadType's `Temporal.ApplyVersus`, `Temporal.ApplyMultiplier` and
-//! `Psychedelic.StackingMode`). Phobos also reads the Ares-owned
+//! `Psychedelic.StackingMode`), the extended Gattling rate-down keys (a
+//! TechnoType's `RateDown.Delay`, `RateDown.Reset`, `RateDown.Cover.Value` and
+//! `RateDown.Cover.AmmoBelow`), and the transport/passenger keys
+//! (`PassengerDeletion.*` with its `[General]` defaults, a TechnoType's
+//! `OpenTopped.*`/`ReloadInTransport`/`Passengers.SyncOwner*` with their
+//! `[General]` defaults, `Ammo.Shared*`, and a TechnoType's `OpenTransport.*`
+//! with its `[CombatDamage]` `OpenTransport.RangeBonus`/
+//! `OpenTransport.DamageMultiplier` defaults, plus `[CombatDamage]`
+//! `OpenToppedDamageMultiplier`/`OpenToppedRangeBonus`/
+//! `OpenToppedWarpDistance`). Phobos also reads the
+//! Ares-owned
 //! `Damage.Deployed` through its own parser for Temporal helpers; that read is
 //! kept out of the switch recorder so the Ares key still belongs to Ares.
 //! Phobos also turns on from the mind-control threat delay (`[General]` and a
-//! WarheadType's `MindControl.ThreatDelay`), nonprovocative warheads
+//! WarheadType's `MindControl.ThreatDelay`), mind-control sizing, range and
+//! link visibility (`[General]` `MindControl.IgnoreSize`,
+//! `MindControlLink.VisibleToHouse`, `MultiMindControl.ReleaseVictim`,
+//! `Convert.ResetMindControl`, `[CombatDamage] Overload.ParticleSysCount`,
+//! a TechnoType's `MindControlRangeLimit`, `MindControl.IgnoreSize`,
+//! `MindControlSize`, `MindControlLink.VisibleToHouse`,
+//! `MultiMindControl.ReleaseVictim`, `Convert.ResetMindControl` and
+//! `Overload.Count`/`Damage`/`Frames`/`DeathSound`/`ParticleSys`/
+//! `ParticleSysCount`, and a WarheadType's `MindControl.Anim`),
+//! nonprovocative warheads
 //! (`Nonprovocative`), allied berserk
-//! (`[CombatDamage] AllowBerzerkOnAllies`) and the dropship loadout's
-//! `[Basic] DropshipLoadout.*` keys (`rules::phobos_dropship_loadout`),
-//! whereas `AllowParallelAIQueues`, which Ares reads too, turns neither
-//! switch on.
+//! (`[CombatDamage] AllowBerzerkOnAllies`), custom TechnoType tint
+//! (`Tint.Color`, `Tint.Intensity` and `Tint.VisibleToHouses`), the
+//! auto-target and revenge weapon keys (a TechnoType's
+//! `AutoFire`/`AutoTargetOwnPosition` and `.TargetSelf`/`.Self` aliases and
+//! `RevengeWeapon` with its `RevengeWeapon.AffectsHouse`/
+//! `RevengeWeapon.AffectsHouses` aliases, plus a WarheadType's
+//! `SuppressRevengeWeapons` and `.Types`), weapon selection and voices
+//! (`MultiWeapon`, `VoiceWeaponNAttack`, `VoiceEliteWeaponNAttack` and
+//! `VoiceIFVRepair`), warp weapons (`WarpInWeapon`, `WarpInMinRangeWeapon`,
+//! `WarpInWeapon.UseDistanceAsDamage` and `WarpOutWeapon`) and the dropship
+//! loadout's `[Basic] DropshipLoadout.*` keys
+//! (`rules::phobos_dropship_loadout`), whereas `AllowParallelAIQueues`, which
+//! Ares reads too, turns neither switch on.
 //! A semantic `Locomotor=` alias is a Phobos input value rather than an INI
 //! key: the shared locomotor resolver notes `[Locomotor] Alias` when it selects
 //! one, and the resolver's owner clears the aliases again if the master switch
@@ -464,7 +499,13 @@ const ART_PHOBOS_KEYS: &[&str] = &[
 ];
 
 fn art_phobos_key_prefix(key: &str) -> bool {
-    const PREFIXES: &[&str] = &["Translucency.Keyframe", "Translucency.Cloaked.Keyframe"];
+    const PREFIXES: &[&str] = &[
+        "Translucency.Keyframe",
+        "Translucency.Cloaked.Keyframe",
+        // TechnoType `LaserTrailN.Type/FLH/IsOnTurret` and projectile or
+        // VoxelAnim `LaserTrail.Types`.
+        "LaserTrail",
+    ];
     PREFIXES.iter().any(|prefix| {
         key.as_bytes()
             .get(..prefix.len())
@@ -474,6 +515,21 @@ fn art_phobos_key_prefix(key: &str) -> bool {
 
 /// The first `(section, key)` in `art` whose key a Phobos ART reader owns.
 fn art_phobos_input(art: &crate::rules::ini_parser::IniFile) -> Option<(String, String)> {
+    // `[LaserTrailTypes]` is a Phobos-defined registry section; its presence
+    // is itself a Phobos input even if no attachment key is authored yet.
+    if let Some(name) = art
+        .section_names()
+        .into_iter()
+        .find(|name| name.eq_ignore_ascii_case("LaserTrailTypes"))
+        && let Some(section) = art.section(name)
+    {
+        let key = section
+            .keys()
+            .next()
+            .map(str::to_owned)
+            .unwrap_or_else(|| "<section>".to_owned());
+        return Some((name.to_string(), key));
+    }
     if let Some(found) = ART_PHOBOS_KEYS.iter().find_map(|wanted| {
         art.section_names().into_iter().find_map(|name| {
             art.section(&name)
@@ -566,6 +622,27 @@ mod tests {
         assert_eq!(art_phobos_input(&stock), None);
         assert!(
             !PhobosInputs::from_passes_with_art(&KeyReads::default(), PhobosSetting::Auto, &stock)
+                .decide(None, &KeyReads::default())
+        );
+    }
+
+    #[test]
+    fn laser_trail_art_keys_and_registry_section_select_phobos() {
+        for art in [
+            IniFile::from_str("[LaserTrailTypes]\n0=TRAIL\n"),
+            IniFile::from_str("[MTNK]\nLaserTrail0.Type=TRAIL\n"),
+            IniFile::from_str("[V3ROCKET]\nLaserTrail.Types=TRAIL\n"),
+        ] {
+            assert!(
+                PhobosInputs::from_passes_with_art(&KeyReads::default(), PhobosSetting::Auto, &art)
+                    .decide(None, &KeyReads::default()),
+                "LaserTrail ART data must turn Phobos on"
+            );
+        }
+        // The player's Off setting still wins.
+        let art = IniFile::from_str("[LaserTrailTypes]\n0=TRAIL\n");
+        assert!(
+            !PhobosInputs::from_passes_with_art(&KeyReads::default(), PhobosSetting::Off, &art)
                 .decide(None, &KeyReads::default())
         );
     }

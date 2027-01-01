@@ -181,11 +181,17 @@ pub enum SkirmishControlKey {
     Pathfinding,
     BuildingProductionQueue,
     AutoRepair,
+    DropshipLoadout,
+    CrateMaximum,
+    CrateMinimum,
+    CrateRegen,
+    TiberiumValuePercent,
+    TiberiumGrowthPercent,
 }
 
 impl SkirmishControlKey {
     /// Every control Skirmish Game Options knows how to display, in canonical order.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 23] = [
         Self::SuperweaponLimit,
         Self::TechLevel,
         Self::UpgradeCrateLimit,
@@ -203,6 +209,12 @@ impl SkirmishControlKey {
         Self::UnitRebalance,
         Self::BuildingProductionQueue,
         Self::AutoRepair,
+        Self::DropshipLoadout,
+        Self::CrateMaximum,
+        Self::CrateMinimum,
+        Self::CrateRegen,
+        Self::TiberiumValuePercent,
+        Self::TiberiumGrowthPercent,
     ];
 
     /// Baseline four everyday Skirmish checkboxes used by standalone
@@ -242,6 +254,12 @@ impl SkirmishControlKey {
             Self::Pathfinding => "Pathfinding",
             Self::BuildingProductionQueue => "BuildingProductionQueue",
             Self::AutoRepair => "AutoRepair",
+            Self::DropshipLoadout => "DropshipLoadout",
+            Self::CrateMaximum => "CrateMaximum",
+            Self::CrateMinimum => "CrateMinimum",
+            Self::CrateRegen => "CrateRegen",
+            Self::TiberiumValuePercent => "TiberiumValuePercent",
+            Self::TiberiumGrowthPercent => "TiberiumGrowthPercent",
         }
     }
 
@@ -259,6 +277,11 @@ impl SkirmishControlKey {
                 | Self::TechLevel
                 | Self::UpgradeCrateLimit
                 | Self::ProductionQueueLimit
+                | Self::CrateMaximum
+                | Self::CrateMinimum
+                | Self::CrateRegen
+                | Self::TiberiumValuePercent
+                | Self::TiberiumGrowthPercent
         )
     }
 
@@ -281,6 +304,12 @@ impl SkirmishControlKey {
             Self::Pathfinding => "VERA:Pathfinding",
             Self::BuildingProductionQueue => "VERA:BuildingProductionQueue",
             Self::AutoRepair => "VERA:AutoRepair",
+            Self::DropshipLoadout => "VERA:DropshipLoadoutOption",
+            Self::CrateMaximum => "VERA:CrateMaximum",
+            Self::CrateMinimum => "VERA:CrateMinimum",
+            Self::CrateRegen => "VERA:CrateRegen",
+            Self::TiberiumValuePercent => "VERA:TiberiumValuePercent",
+            Self::TiberiumGrowthPercent => "VERA:TiberiumGrowthPercent",
         }
     }
 
@@ -303,6 +332,12 @@ impl SkirmishControlKey {
             Self::Pathfinding => "VERA:PathfindingHelp",
             Self::BuildingProductionQueue => "VERA:BuildingProductionQueueHelp",
             Self::AutoRepair => "VERA:AutoRepairHelp",
+            Self::DropshipLoadout => "VERA:DropshipLoadoutOptionHelp",
+            Self::CrateMaximum => "VERA:CrateMaximumHelp",
+            Self::CrateMinimum => "VERA:CrateMinimumHelp",
+            Self::CrateRegen => "VERA:CrateRegenHelp",
+            Self::TiberiumValuePercent => "VERA:TiberiumValuePercentHelp",
+            Self::TiberiumGrowthPercent => "VERA:TiberiumGrowthPercentHelp",
         }
     }
 }
@@ -673,6 +708,12 @@ impl UiElement {
         Self::Rule(SkirmishControlKey::UnitRebalance),
         Self::Rule(SkirmishControlKey::BuildingProductionQueue),
         Self::Rule(SkirmishControlKey::AutoRepair),
+        Self::Rule(SkirmishControlKey::DropshipLoadout),
+        Self::Rule(SkirmishControlKey::CrateMaximum),
+        Self::Rule(SkirmishControlKey::CrateMinimum),
+        Self::Rule(SkirmishControlKey::CrateRegen),
+        Self::Rule(SkirmishControlKey::TiberiumValuePercent),
+        Self::Rule(SkirmishControlKey::TiberiumGrowthPercent),
         Self::Options(OptionsControlKey::EnhancementsPage),
         Self::Options(OptionsControlKey::ExperimentalPage),
         Self::Options(OptionsControlKey::ExtensionsPage),
@@ -805,7 +846,13 @@ const VERA_RULES_ELEMENTS: &[UiElement] = &[
     UiElement::Rule(SkirmishControlKey::Pathfinding),
     UiElement::Rule(SkirmishControlKey::BuildingProductionQueue),
     UiElement::Rule(SkirmishControlKey::AutoRepair),
+    UiElement::Rule(SkirmishControlKey::DropshipLoadout),
     UiElement::Rule(SkirmishControlKey::SkirmishCheats),
+    UiElement::Rule(SkirmishControlKey::CrateMaximum),
+    UiElement::Rule(SkirmishControlKey::CrateMinimum),
+    UiElement::Rule(SkirmishControlKey::CrateRegen),
+    UiElement::Rule(SkirmishControlKey::TiberiumValuePercent),
+    UiElement::Rule(SkirmishControlKey::TiberiumGrowthPercent),
 ];
 
 const LOBBY_TOOLS_ELEMENTS: &[UiElement] = &[
@@ -1127,6 +1174,43 @@ pub fn admitted_production_queue_limit(total: i32) -> i32 {
     }
 }
 
+/// Crate count steps of the Skirmish Game Options sliders and Play Profiles:
+/// 0 keeps the scenario's own `[CrateRules]` value.
+pub const CRATE_COUNT_STEPS: [i32; 10] = [0, 1, 2, 4, 8, 16, 32, 64, 128, 255];
+/// Average minutes between crate regenerations; 0 keeps the scenario's own.
+pub const CRATE_REGEN_STEPS: [i32; 7] = [0, 1, 2, 3, 5, 10, 15];
+/// Tiberium value and growth/spread speed percentages: 100 keeps the
+/// scenario's own rules; 0 growth stops both growth and spread.
+pub const TIBERIUM_PERCENT_STEPS: [i32; 8] = [0, 25, 50, 75, 100, 150, 200, 300];
+
+/// Snap a value to the nearest step, so a hand-edited `VERA.INI` value still
+/// maps to a legal Play Profile setting and slider position.
+pub fn nearest_step(steps: &[i32], value: i32) -> i32 {
+    steps
+        .iter()
+        .copied()
+        .min_by_key(|step| (i64::from(*step) - i64::from(value)).abs())
+        .unwrap_or(value)
+}
+
+/// Slider position of `value` among `steps`, clamped to the ends.
+pub fn step_position(steps: &[i32], value: i32) -> i32 {
+    let nearest = nearest_step(steps, value);
+    steps
+        .iter()
+        .position(|step| *step == nearest)
+        .unwrap_or(0) as i32
+}
+
+/// A step value from a slider position, clamped to the ends.
+pub fn step_value(steps: &[i32], position: i32) -> i32 {
+    steps
+        .get(position.max(0) as usize)
+        .copied()
+        .or_else(|| steps.last().copied())
+        .unwrap_or(0)
+}
+
 /// Allowed value domain of a portable setting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingKind {
@@ -1306,6 +1390,16 @@ pub const SETTING_SPECS: &[SettingSpec] = &[
         skirmish_control: Some(SkirmishControlKey::UnitRebalance),
     },
     SettingSpec {
+        key: "DropshipLoadout",
+        label_key: "VERA:DropshipLoadoutOption",
+        help_key: "VERA:DropshipLoadoutOptionHelp",
+        category: SettingCategory::SkirmishRules,
+        scope: SettingScope::Skirmish,
+        kind: SettingKind::Bool,
+        default: SettingDefault::Bool(false),
+        skirmish_control: Some(SkirmishControlKey::DropshipLoadout),
+    },
+    SettingSpec {
         key: "VeraPathfinding",
         label_key: "VERA:Pathfinding",
         help_key: "VERA:PathfindingHelp",
@@ -1395,6 +1489,56 @@ pub const SETTING_SPECS: &[SettingSpec] = &[
         default: SettingDefault::Bool(false),
         skirmish_control: Some(SkirmishControlKey::AutoRepair),
     },
+    SettingSpec {
+        key: "CrateMaximum",
+        label_key: "VERA:CrateMaximum",
+        help_key: "VERA:CrateMaximumHelp",
+        category: SettingCategory::SkirmishRules,
+        scope: SettingScope::Skirmish,
+        kind: SettingKind::Steps(&CRATE_COUNT_STEPS),
+        default: SettingDefault::Int(0),
+        skirmish_control: Some(SkirmishControlKey::CrateMaximum),
+    },
+    SettingSpec {
+        key: "CrateMinimum",
+        label_key: "VERA:CrateMinimum",
+        help_key: "VERA:CrateMinimumHelp",
+        category: SettingCategory::SkirmishRules,
+        scope: SettingScope::Skirmish,
+        kind: SettingKind::Steps(&CRATE_COUNT_STEPS),
+        default: SettingDefault::Int(0),
+        skirmish_control: Some(SkirmishControlKey::CrateMinimum),
+    },
+    SettingSpec {
+        key: "CrateRegen",
+        label_key: "VERA:CrateRegen",
+        help_key: "VERA:CrateRegenHelp",
+        category: SettingCategory::SkirmishRules,
+        scope: SettingScope::Skirmish,
+        kind: SettingKind::Steps(&CRATE_REGEN_STEPS),
+        default: SettingDefault::Int(0),
+        skirmish_control: Some(SkirmishControlKey::CrateRegen),
+    },
+    SettingSpec {
+        key: "TiberiumValuePercent",
+        label_key: "VERA:TiberiumValuePercent",
+        help_key: "VERA:TiberiumValuePercentHelp",
+        category: SettingCategory::SkirmishRules,
+        scope: SettingScope::Skirmish,
+        kind: SettingKind::Steps(&TIBERIUM_PERCENT_STEPS),
+        default: SettingDefault::Int(100),
+        skirmish_control: Some(SkirmishControlKey::TiberiumValuePercent),
+    },
+    SettingSpec {
+        key: "TiberiumGrowthPercent",
+        label_key: "VERA:TiberiumGrowthPercent",
+        help_key: "VERA:TiberiumGrowthPercentHelp",
+        category: SettingCategory::SkirmishRules,
+        scope: SettingScope::Skirmish,
+        kind: SettingKind::Steps(&TIBERIUM_PERCENT_STEPS),
+        default: SettingDefault::Int(100),
+        skirmish_control: Some(SkirmishControlKey::TiberiumGrowthPercent),
+    },
     // --- HUD & Widgets ---
     SettingSpec {
         key: "Sidebar",
@@ -1444,16 +1588,6 @@ pub const SETTING_SPECS: &[SettingSpec] = &[
         key: "HdRadar",
         label_key: "VERA:HdRadar",
         help_key: "VERA:HdRadarHelp",
-        category: SettingCategory::HudAndWidgets,
-        scope: SettingScope::Local,
-        kind: SettingKind::Bool,
-        default: SettingDefault::Bool(false),
-        skirmish_control: None,
-    },
-    SettingSpec {
-        key: "SmoothSidebar",
-        label_key: "VERA:SmoothSidebar",
-        help_key: "VERA:SmoothSidebarHelp",
         category: SettingCategory::HudAndWidgets,
         scope: SettingScope::Local,
         kind: SettingKind::Bool,
@@ -1766,6 +1900,16 @@ pub const SETTING_SPECS: &[SettingSpec] = &[
         scope: SettingScope::Local,
         kind: SettingKind::Bool,
         default: SettingDefault::Bool(false),
+        skirmish_control: None,
+    },
+    SettingSpec {
+        key: "TeammateCursors",
+        label_key: "VERA:TeammateCursors",
+        help_key: "VERA:TeammateCursorsHelp",
+        category: SettingCategory::HudAndWidgets,
+        scope: SettingScope::Local,
+        kind: SettingKind::Bool,
+        default: SettingDefault::Bool(true),
         skirmish_control: None,
     },
 ];
@@ -2358,6 +2502,7 @@ impl PlayProfile {
         settings.insert("TerrainDeformation".to_owned(), SettingValue::Bool(false));
         settings.insert("FixOriginalBugs".to_owned(), SettingValue::Bool(false));
         settings.insert("UnitRebalance".to_owned(), SettingValue::Bool(false));
+        settings.insert("DropshipLoadout".to_owned(), SettingValue::Bool(false));
         settings.insert("SkirmishCheats".to_owned(), SettingValue::Bool(false));
         settings.insert("AutoRepair".to_owned(), SettingValue::Bool(false));
         settings.insert(
@@ -2630,23 +2775,24 @@ impl PlayProfile {
         Ok(profile)
     }
 
-    /// Recognize the last two portable setting lists without putting
+    /// Recognize earlier portable setting lists without putting
     /// retired values into the active profile, the editor or share codes.
     fn previous_mod_fingerprints(&self, raw: &BTreeMap<String, serde_json::Value>) -> Vec<String> {
         use OptionsControlKey::*;
         let mut fingerprints = Vec::new();
         let mut previous = self.clone();
-        // The most recent list still included OriginalAI. Match the
-        // regular parser's case folding and last valid value.
-        for (key, value) in raw {
-            if key.eq_ignore_ascii_case("OriginalAI")
-                && let Some(value) = normalize_bool(value)
+        // Reconstruct each prior list, newest first. As in the regular
+        // parser, the last valid spelling of each key wins.
+        for retired in ["SmoothSidebar", "OriginalAI"] {
+            if let Some(value) = raw
+                .iter()
+                .rev()
+                .filter(|(key, _)| key.eq_ignore_ascii_case(retired))
+                .find_map(|(_, value)| normalize_bool(value))
             {
-                previous.settings.insert("OriginalAI".to_owned(), value);
+                previous.settings.insert(retired.to_owned(), value);
+                fingerprints.push(previous.overlay_fingerprint());
             }
-        }
-        if previous.settings.len() != self.settings.len() {
-            fingerprints.push(previous.overlay_fingerprint());
         }
 
         // Earlier builds also included these five global controls.
@@ -4800,5 +4946,23 @@ mod tests {
         std::fs::write(&plain_path, &plain).unwrap();
         assert_eq!(read_bounded_bytes(&plain_path, 256).unwrap(), Some(plain));
         assert_eq!(read_bounded_bytes(&plain_path, 255).unwrap(), None);
+    }
+
+    #[test]
+    fn stepped_setting_helpers_clamp_to_both_ends() {
+        const STEPS: [i32; 4] = [0, 25, 100, 300];
+
+        assert_eq!(nearest_step(&STEPS, i32::MIN), 0);
+        assert_eq!(nearest_step(&STEPS, -50), 0);
+        assert_eq!(nearest_step(&STEPS, 40), 25);
+        assert_eq!(nearest_step(&STEPS, 999), 300);
+
+        assert_eq!(step_position(&STEPS, -50), 0);
+        assert_eq!(step_position(&STEPS, 100), 2);
+        assert_eq!(step_position(&STEPS, 999), 3);
+
+        assert_eq!(step_value(&STEPS, -5), 0);
+        assert_eq!(step_value(&STEPS, 2), 100);
+        assert_eq!(step_value(&STEPS, i32::MAX), 300);
     }
 }

@@ -1,5 +1,6 @@
 import { roomPreferences } from '../state/playPreferences';
 import {
+  cancelQuickMatchQueue,
   createLobbyRoom,
   downloadRoomMap,
   fetchLobbyLeaderboard,
@@ -8,6 +9,7 @@ import {
   fetchOnlineMapCatalog,
   fetchRememberedAccount,
   fetchRejoinOffer,
+  forgetRejoin,
   rejoinSavedMatch,
   isTauriRuntime,
   joinLobbyRoom,
@@ -35,7 +37,7 @@ import {
   isWhisperOrMention,
   type AudioCueKind,
 } from '../features/audioCues';
-import { selectQuickMatchLocalMaps } from '../features/liveHudAndQm';
+import { QUICK_MATCH_GAVE_WAY, selectQuickMatchLocalMaps } from '../features/liveHudAndQm';
 import { openConfirmModal } from '../features/modals';
 import {
   LOBBY_COLORS,
@@ -56,6 +58,7 @@ import {
   pickQuickMatchMapIndex,
   resolveOnlineGameModeForEdition,
   resolveQuickMatchPicks,
+  seatCreditsFor,
 } from '../features/onlineCompat';
 import { badgeFromOs, badgeFromWolPoints } from '../features/rankBadges';
 import { translateTargetCode } from '../features/rmgAndChat';
@@ -63,6 +66,8 @@ import type { SettingsTab } from '../features/settingsModal';
 import {
   aiDifficultyToOs,
   aiDifficultyToWireName,
+  byRoomRow,
+  countStartsNeeded,
   pickFreeColorIndex,
   roomStartOwners,
   wireNameToAiDifficulty,
@@ -74,11 +79,14 @@ import {
   getStockRoomModeById,
   type ChatMessage,
   type HostMapDraft,
+  type QuickMatchPairing,
+  type ResumableMatchInfo,
   type RoomSeat,
 } from '../state/catalog';
 import { persistConfig, recordRecentMap } from '../state/persistence';
-import { allParticipantsReady, participantReadiness, resetRoomReports } from '../features/roomReadiness';
+import { allParticipantsReady, participantReadiness, resetRoomReports, withoutNotices } from '../features/roomReadiness';
 import { createRoomNotices } from '../features/roomNotices';
+import { playText } from '../features/playText';
 import {
   L,
   getActiveRoomMode,
@@ -86,9 +94,11 @@ import {
   isLiveOnline,
   mapText,
   state,
+  tr,
 } from '../state/store';
 import { formatTimeFromEpoch, showToast } from '../ui/dom';
 import {
+  CHANNEL_KEYED,
   badgeNameFromIndex,
   clearLiveRoomState,
   countryIndexToLabel,
@@ -109,7 +119,7 @@ import {
   speedLabelToCode,
 } from '../ui/rosterAndLobbyFormat';
 import type { OnlineAuthTab } from '../views/modals/authAndPlayerModals';
-import { closeModal, openModal } from '../views/modals/modalHost';
+import { closeModal, isModalOpen, openModal } from '../views/modals/modalHost';
 
 export interface LiveTickDirtyFlags {
   roomLiveDirty?: boolean;
@@ -128,6 +138,7 @@ export interface OnlineControllerDeps {
   openAccountModal: (initialTab?: SettingsTab) => void;
   openOnlineAuthModal: (initialTab?: OnlineAuthTab) => void;
   openCreateRoomModal: (opts?: { preselectedMap?: HostMapDraft | null }) => void;
+  openJoinPasswordModal: (roomName: string, joined?: () => void) => void;
   getInstalledEngineVersionString: () => string | null;
   refreshUpdates: (silent?: boolean) => Promise<unknown>;
   ensureQuickMatchProbeReady: () => Promise<void>;
@@ -143,6 +154,9 @@ export interface OnlineControllerDeps {
 
 const ONLINE_CATALOG_RETRY_COOLDOWN_MS = 30_000;
 
+/** The room that the host's launcher opens for a match. */
+const quickMatchRoomName = (match: QuickMatchPairing) => `${match.host.name}'s_game`;
+
 export function createOnlineController(deps: OnlineControllerDeps) {
   const {
     renderAll,
@@ -152,6 +166,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     openAccountModal,
     openOnlineAuthModal,
     openCreateRoomModal,
+    openJoinPasswordModal,
     getInstalledEngineVersionString,
     refreshUpdates,
     ensureQuickMatchProbeReady,
@@ -219,25 +234,85 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     return out;
   }
 
+  function hostRoster() {
+    const r = state.activeRoom;
+    const rm = state.online.room;
+    const mode = getActiveRoomMode();
+    const modeDef = resolveOnlineGameModeForEdition(mode.id, state.engine.liveProbeJson, rm.roomEdition);
+    const humanSeats = r.seats.filter((s) => !s.isAi);
+    const aiSeats = !rm.isQuickMatch && modeDef.allowsAi ? r.seats.filter((s) => s.isAi) : [];
+    const teams = r.teamsCount >= 2 && mode.class !== 'FreeForAll' && mode.class !== 'Cooperative' && !rm.isQuickMatch;
+    return { mode, modeDef, humanSeats, aiSeats, teams };
+  }
+
+  // Validate the seats that will actually be published. Spectators need rows,
+  // shared human armies need one start, and each computer keeps its own army.
+  function checkedHostMap(probe: RoomMapProbeResult | null): RoomMapProbeResult {
+    if (onlineRoomModFolder() && getSelectableCountries().length === 0) {
+      throw new Error(playText('noModCountries'));
+    }
+    if (
+      !probe || probe !== state.online.room.localMapProbe ||
+      !Number.isInteger(probe.byteLength) || probe.byteLength < 1 || probe.byteLength > 8 * 1024 * 1024 ||
+      !Number.isInteger(probe.maxStartWaypoints) || probe.maxStartWaypoints < 1
+    ) {
+      // A later attempt must be able to reprobe the same selection.
+      if (probe && probe === state.online.room.localMapProbe) state.online.room.localMapProbe = null;
+      throw new Error(L(
+        'Choose a valid map before sharing room settings.',
+        '请先选择有效地图再同步房间设置。',
+        'Wähle eine gültige Karte, um die Raumeinstellungen zu teilen.',
+        'เลือกแผนที่ที่ถูกต้องก่อนแชร์การตั้งค่าห้อง',
+        'Chọn bản đồ hợp lệ trước khi chia sẻ cài đặt phòng.'
+      ));
+    }
+    const { mode, modeDef, humanSeats, aiSeats, teams } = hostRoster();
+    const people = [...humanSeats, ...state.activeRoom.spectators];
+    if (
+      !people.length || people.length + aiSeats.length > 30 ||
+      new Set(people.map((p) => p.name.toLowerCase())).size !== people.length
+    ) {
+      throw new Error(L(
+        'Check the room roster. Players, computers and spectators share 30 seats.',
+        '请检查房间名单。玩家、电脑和观众共用 30 个席位。',
+        'Prüfe die Raumbelegung. Spieler, Computer und Zuschauer teilen sich 30 Plätze.',
+        'ตรวจสอบรายชื่อในห้อง ผู้เล่น คอมพิวเตอร์ และผู้ชมใช้ที่นั่งร่วมกัน 30 ที่',
+        'Kiểm tra danh sách phòng. Người chơi, máy và khán giả dùng chung 30 chỗ.'
+      ));
+    }
+    const owners = roomStartOwners([...humanSeats, ...aiSeats], mode);
+    const needed = teams && modeDef.allies_allowed
+      ? countStartsNeeded(owners.map((s) => s.team))
+      : owners.length;
+    const capacity = Math.min(probe.maxStartWaypoints, 30);
+    if (needed > capacity) throw new Error(tr().room.tooManyStarts(needed, capacity));
+    return probe;
+  }
+
+  function roomCountry(label: string) {
+    const index = isCountryBannedInRoom(label) ? -1 : countryLabelToIndex(label);
+    return { country: Math.max(0, index), country_random: index < 0 };
+  }
+
   function buildHostOptionsPayload(buildOpts?: { omitAutoReady?: boolean }): Record<string, unknown> {
     const r = state.activeRoom;
     const rm = state.online.room;
     const probe = rm.localMapProbe;
-    const mode = getActiveRoomMode();
-    const modeDef = resolveOnlineGameModeForEdition(mode.id, state.engine.liveProbeJson, rm.roomEdition);
+    const { mode, modeDef, humanSeats, aiSeats, teams } = hostRoster();
     const modeIsFfa = !modeDef.allies_allowed || r.teamsCount === 0;
-    const humanSeats = r.seats.filter((s) => !s.isAi);
-    const aiSeats = !rm.isQuickMatch && modeDef.allowsAi ? r.seats.filter((s) => s.isAi) : [];
+    // launch.humans is in network source order. Compact its independent
+    // raw rows without changing who leads a shared start.
+    const humansByRow = [...humanSeats].sort(byRoomRow);
+    const humanRows = new Map(humansByRow.map((seat, row) => [seat, row]));
     const allHumans = [
-      ...humanSeats.map((s, idx) => ({
+      ...humanSeats.map((s) => ({
         name: s.name,
-        raw_slot_index: idx,
+        raw_slot_index: humanRows.get(s)!,
         role: { Player: { group: 0 } },
         slot: {
           color_index: s.colorIdx,
           color_random: Boolean(s.colorRandom),
-          country: isCountryBannedInRoom(s.country) ? 0 : Math.max(0, countryLabelToIndex(s.country)),
-          country_random: s.country === 'Random' || isCountryBannedInRoom(s.country),
+          ...roomCountry(s.country),
           start_position: s.start > 0 ? { Position: s.start - 1 } : 'Auto',
           team: !modeIsFfa && r.teamsCount >= 2 && s.team >= 0 ? { Team: s.team } : 'None',
         },
@@ -260,8 +335,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     const opponents = aiSeats.map((ai, i) => ({
       color_index: ai.colorIdx,
       color_random: Boolean(ai.colorRandom),
-      country: isCountryBannedInRoom(ai.country) ? 0 : Math.max(0, countryLabelToIndex(ai.country)),
-      country_random: ai.country === 'Random' || isCountryBannedInRoom(ai.country),
+      ...roomCountry(ai.country),
       difficulty: aiDifficultyToWireName(ai.aiDifficulty),
       raw_slot_index: humanSeats.length + i,
       start_position: ai.start > 0 ? { Position: ai.start - 1 } : 'Auto',
@@ -281,7 +355,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     // row on an explicit start constructs a House, in the engine's colour
     // order. Random players and observers keep independent entries.
     const claimedStarts = new Set<number>();
-    const humanNodes = allHumans.flatMap((human) => {
+    const byRow = [...allHumans].sort((a, b) => a.raw_slot_index - b.raw_slot_index);
+    const humanNodes = byRow.flatMap((human) => {
       const start = human.slot.start_position;
       if (mode.shared_start_positions && human.role !== 'Observer' && typeof start === 'object') {
         if (claimedStarts.has(start.Position)) return [];
@@ -365,12 +440,27 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         !rm.isQuickMatch && typeof prevOpts.tiberium_grows === 'boolean' ? prevOpts.tiberium_grows : true,
       unit_count: r.options.unitCount,
     };
-    if (r.teamsCount >= 2 && mode.class !== 'FreeForAll' && mode.class !== 'Cooperative' && !rm.isQuickMatch) {
+    if (teams) {
       opts.teams = Math.min(15, r.teamsCount);
     }
     if (!rm.isQuickMatch) {
+      if (mode.class !== 'Cooperative') {
+        // Leaving players and gaps disappear when the launcher rebuilds raw rows.
+        // Only House owners can carry an assignment into the new roster.
+        const ownerRows = new Set(humanNodes.filter((node) => !node.observer).map((node) => node.source_order));
+        const credits = [...humansByRow, ...aiSeats].flatMap((seat, row) => {
+          const grant = seat.seatCredits;
+          if (!grant || (!seat.isAi && !ownerRows.has(row))) return [];
+          if (grant.player !== (seat.isAi ? undefined : seat.name)) return [];
+          return [{ row, ...grant }];
+        });
+        if (credits.length) opts.seat_credits = credits;
+      }
       if (r.options.noHarvesterAutoAttack) {
         opts.no_harvester_auto_attack = true;
+      }
+      if (r.options.computerTakeover) {
+        opts.computer_takeover = true;
       }
       const crateLimit = normalizeUpgradeCrateLimit(r.options.upgradeCrateLimit);
       if (crateLimit >= 2) {
@@ -475,6 +565,28 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     return isQuickMatch ? null : state.user.activeMod;
   }
 
+  function refreshRoomMod(): void {
+    const room = state.online.room;
+    room.localMapProbe = null;
+    room.localMapProbeModeId = null;
+    room.roomProbe = null;
+    room.pendingReadyPayload = null;
+    if (!isLiveOnline() || !room.inRoom || room.isQuickMatch) return;
+    // Changing just the rules may leave the lobby revision unchanged. Retire
+    // in-flight replies by replacing the report maps, preserving other players.
+    const me = state.online.nickname || state.user.name;
+    room.mapStatusMap = { ...room.mapStatusMap };
+    room.readyMap = { ...room.readyMap };
+    delete room.mapStatusMap[me];
+    delete room.readyMap[me];
+    room.localSync = null;
+    room.readyTogglePending = false;
+    const seat = state.activeRoom.seats.find(s => s.isMe);
+    if (seat) seat.ready = false;
+    if (room.isHost) void publishHostOptions(false);
+    else if (room.hostOptions) void syncGuestMapAndReady(room.revision, room.hostOptions, true);
+  }
+
   function roomForProbe(options: Record<string, unknown> | null): ProbeRoom | null {
     const ruleset = state.online.room.officialRuleset;
     const launch = options?.launch;
@@ -482,10 +594,24 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     return { official_ruleset: ruleset, options };
   }
 
-  async function ensureHostMapProbed(): Promise<RoomMapProbeResult | null> {
+  function hostMapTarget() {
     const rm = state.online.room;
+    const modFolder = onlineRoomModFolder();
+    const { channelId, hostName } = rm;
     const isOfficialTarget = !rm.localMapPath && Boolean(rm.officialMapFileName);
     const mapPath = isOfficialTarget ? rm.officialMapFileName : resolveDefaultRoomMapPath();
+    const current = () =>
+      state.online.connected && state.online.room === rm && rm.inRoom && rm.isHost &&
+      modFolder === onlineRoomModFolder() &&
+      rm.channelId === channelId && rm.hostName === hostName &&
+      isOfficialTarget === (!rm.localMapPath && Boolean(rm.officialMapFileName)) &&
+      mapPath === (isOfficialTarget ? rm.officialMapFileName : resolveDefaultRoomMapPath());
+    return { isOfficialTarget, mapPath, current };
+  }
+
+  async function ensureHostMapProbed(target = hostMapTarget()): Promise<RoomMapProbeResult | null> {
+    const rm = state.online.room;
+    const { isOfficialTarget, mapPath } = target;
     if (!mapPath || !state.engine.veraBin) return null;
     const activeMode = getActiveRoomMode();
     const modeDef = resolveOnlineGameModeForEdition(
@@ -519,6 +645,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
             mapPath,
             modeDef.id
           );
+      // A slower probe must not replace a newer map or a different host's selection.
+      if (!target.current() || activeMode.id !== getActiveRoomMode().id) return null;
       if (isOfficialTarget) {
         rm.localMapPath = null;
         rm.officialMapFileName = mapPath;
@@ -530,17 +658,15 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       rm.localMapProbeModeId = modeDef.id;
       return probed;
     } catch (err) {
-      showToast(
+      throw new Error(
         L(
           `Map probe failed: ${String(err)}`,
           `地图校验失败：${String(err)}`,
           `Kartenprüfung fehlgeschlagen: ${String(err)}`,
           `ตรวจสอบแผนที่ล้มเหลว: ${String(err)}`,
           `Kiểm tra bản đồ thất bại: ${String(err)}`
-        ),
-        'warning'
+        )
       );
-      return null;
     }
   }
 
@@ -588,7 +714,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         'warning'
       );
     }
-    if (!current()) return null;
+    if (!current() || onlineRoomModFolder() !== modFolder) return null;
     rm.roomProbe = { key, result, error };
     return result;
   }
@@ -602,6 +728,72 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       : {};
   }
 
+  // A rejected map selection may be repaired by a seat edit. Keep its upload
+  // until the lobby accepts settings for that same room and local file.
+  let pendingHostUpload: ReturnType<typeof hostMapTarget> | null = null;
+  /** The settings as the lobby last sent them, on which every player reports. */
+  let announcedOptions: Record<string, unknown> | null = null;
+  /** The lobby's number for those settings, or for the entry into a room that has
+   * sent none yet. Settings with a lower number were overtaken on the way. */
+  let announcedAt = 0;
+
+  let publishing: Promise<unknown> = Promise.resolve();
+  /** Send settings once those before them have arrived. Older settings that
+   * arrive last would stay in the room, and without a player who has joined
+   * since, the lobby would tell nobody. A request without an answer holds up
+   * the next settings for three seconds at most, and once they have gone out
+   * it is not sent again. */
+  function sendHostOptions(options: Record<string, unknown>, publication: { sent: boolean }, current: () => boolean) {
+    const sent = publishing.then(() => {
+      publication.sent = current();
+      return publication.sent ? sendLobbyCommand('options', { options }) : null;
+    });
+    publishing = publishing.then(() =>
+      Promise.race([sent.catch(() => {}), new Promise((resolve) => setTimeout(resolve, 3000))])
+    );
+    return sent;
+  }
+
+  /** Send the room's own map to the lobby. A failed upload stays pending, so
+   * the next accepted settings or the room's Retry button sends it again. */
+  async function uploadPendingMap(): Promise<void> {
+    const rm = state.online.room;
+    const upload = pendingHostUpload;
+    const path = upload?.mapPath;
+    const wanted = () => Boolean(upload?.current()) && rm.localMapPath === path;
+    if (!upload || !path || !wanted()) return;
+    pendingHostUpload = null;
+    rm.mapUploading = true;
+    rm.mapUploadFailed = null;
+    applyLiveTickDomPatches({ roomLiveDirty: true });
+    try {
+      await uploadRoomMap(path);
+    } catch (err) {
+      // Choosing another map ends an upload on purpose. So does the match's
+      // start, after which the room can still come back needing this map.
+      if (wanted()) {
+        pendingHostUpload ??= upload;
+        rm.mapUploadFailed = path;
+        if (!rm.startPending && !rm.activeMatchId) {
+          showToast(playText('mapUploadFailed').replace('{error}', () => String(err)), 'warning');
+        }
+      }
+    } finally {
+      rm.mapUploading = false;
+      applyLiveTickDomPatches({ roomLiveDirty: true });
+    }
+  }
+
+  async function retryMapUpload(): Promise<void> {
+    const target = hostMapTarget();
+    if (state.online.room.mapUploading || !target.mapPath || target.isOfficialTarget) return;
+    pendingHostUpload = target;
+    await uploadPendingMap();
+  }
+
+  const mapDigestOf = (options: Record<string, unknown>) =>
+    String(((options.map_metadata || {}) as Record<string, unknown>).source_sha256 || '').toLowerCase();
+
   async function publishHostOptions(
     uploadMapIfNeeded = false,
     publishOpts?: { omitAutoReady?: boolean }
@@ -610,41 +802,54 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       return;
     }
     const rm = state.online.room;
-    const prevStartSuppressed = rm.startSuppressedAutoReady;
-    rm.startSuppressedAutoReady = Boolean(publishOpts?.omitAutoReady);
-    const hadMapTarget = Boolean(
-      (!rm.localMapPath && rm.officialMapFileName) || resolveDefaultRoomMapPath()
-    );
-    const probed = await ensureHostMapProbed();
-    if (state.engine.veraBin && hadMapTarget && !probed) {
-      if (publishOpts?.omitAutoReady) rm.startSuppressedAutoReady = prevStartSuppressed;
+    const target = hostMapTarget();
+    if (!pendingHostUpload?.current()) pendingHostUpload = null;
+    if (uploadMapIfNeeded && target.mapPath && !target.isOfficialTarget) pendingHostUpload ??= target;
+    const upload = pendingHostUpload;
+    const publication = (rm.unpublished = { sent: false });
+    if (uploadMapIfNeeded) {
+      // The host has picked a map. A report still under way would put the old one back.
+      latestSync++;
+      rm.localSync = null;
+    }
+    try {
+      const probe = await ensureHostMapProbed(target);
+      if (!target.current()) return;
+      checkedHostMap(probe);
+    } catch (error) {
+      if (!target.current()) return;
+      showToast(error instanceof Error ? error.message : String(error), 'warning');
       return;
     }
+    const prevStartSuppressed = rm.startSuppressedAutoReady;
+    rm.startSuppressedAutoReady = Boolean(publishOpts?.omitAutoReady);
     const payload = buildHostOptionsPayload(publishOpts);
     const accepted = state.online.room.hostOptions;
     state.online.room.hostOptions = payload;
     try {
-      let res: Awaited<ReturnType<typeof sendLobbyCommand>>;
+      let res: Awaited<ReturnType<typeof sendHostOptions>>;
       try {
-        res = await sendLobbyCommand('options', { options: payload });
+        res = await sendHostOptions(payload, publication, target.current);
       } catch (err) {
         if (state.online.room.hostOptions === payload) state.online.room.hostOptions = accepted;
         if (publishOpts?.omitAutoReady) rm.startSuppressedAutoReady = prevStartSuppressed;
+        if (rm.unpublished !== publication) return; // Newer settings took their place.
         throw err;
       }
+      if (!res) return;
+      if (rm.unpublished === publication) rm.unpublished = null;
       applyLobbyEvents(res);
-      if (uploadMapIfNeeded && state.online.room.localMapPath) {
-        state.online.room.mapUploading = true;
-        applyLiveTickDomPatches({ roomLiveDirty: true });
-        try {
-          await uploadRoomMap(state.online.room.localMapPath);
-        } catch {
-          // Library maps or already uploaded maps may already be available
-        } finally {
-          state.online.room.mapUploading = false;
-          applyLiveTickDomPatches({ roomLiveDirty: true });
-        }
+      // The lobby sends out only settings that changed. The host still has to
+      // report on the ones this publication found there, such as a reopened room's.
+      // A report on settings with another map would put that map back.
+      const me = state.online.nickname || state.user.name;
+      const checked = rm.localSync ? rm.localSync === 'syncing' || rm.localSync === 'downloading' : rm.mapStatusMap[me] === 1;
+      if (!rm.unpublished && rm.hostOptions === payload && announcedOptions && !checked &&
+        mapDigestOf(announcedOptions) === mapDigestOf(payload)) {
+        rm.hostOptions = announcedOptions;
+        void syncGuestMapAndReady(rm.revision, announcedOptions, true);
       }
+      if (upload && pendingHostUpload === upload) await uploadPendingMap();
     } catch (err) {
       showToast(String(err), 'warning');
     }
@@ -670,8 +875,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         : {
             color_index: observer ? OBSERVER_COLOR_INDEX : me?.colorIdx ?? 2,
             color_random: observer ? false : Boolean(me?.colorRandom),
-            country: me ? Math.max(0, countryLabelToIndex(me.country)) : 0,
-            country_random: me ? me.country === 'Random' : false,
+            ...roomCountry(me?.country ?? 'Random'),
             start_position: me && me.start > 0 ? { Position: me.start - 1 } : 'Auto',
             team: !observer && r.teamsCount > 0 && me && me.team >= 0 ? { Team: me.team } : 'None',
           };
@@ -720,7 +924,9 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     // A retry can also supersede a slow map fetch within the same revision.
     const reports = rm.mapStatusMap;
     const attempt = ++latestSync;
-    const current = () => attempt === latestSync && reports === rm.mapStatusMap && rm.inRoom && state.online.connected;
+    const modFolder = onlineRoomModFolder();
+    const current = () => attempt === latestSync && reports === rm.mapStatusMap &&
+      rm.inRoom && state.online.connected && onlineRoomModFolder() === modFolder;
     const localName = state.online.nickname || state.user.name;
     const progress = (phase: typeof rm.localSync) => {
       rm.localSync = phase;
@@ -729,7 +935,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     };
     progress('syncing');
     const meta = (hostOptions.map_metadata || {}) as Record<string, unknown>;
-    const targetSha = String(meta.source_sha256 || '').toLowerCase();
+    const targetSha = mapDigestOf(hostOptions);
     const launch = (hostOptions.launch || {}) as Record<string, unknown>;
     const modeId = Number(((launch.mode as Record<string, unknown> | undefined)?.id ?? 1));
     const rawSelectedMap = typeof launch.selected_map_file === 'string' ? launch.selected_map_file.trim() : '';
@@ -932,8 +1138,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       !payload ||
       payload.revision !== rm.revision ||
       rm.localSync !== null ||
-      rm.mapStatusMap[localName] !== 1 ||
-      rm.compatibility.has(localName)
+      rm.mapStatusMap[localName] !== 1
     ) {
       return;
     }
@@ -1000,7 +1205,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     if (displayName) {
       r.mapId = guessFeaturedMapId(displayName);
     }
-    const targetSha = String(meta.source_sha256 || '').toLowerCase();
+    const targetSha = mapDigestOf(hostOptions);
     const rawSelected = typeof launch.selected_map_file === 'string' ? launch.selected_map_file.trim() : '';
     const nextOfficialMap =
       Boolean(meta.official) && isSafeBareLogicalMapName(rawSelected) ? rawSelected : null;
@@ -1064,6 +1269,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     r.options.bridgesDestroyable = Boolean(opts.bridges_destroyable ?? true);
     r.options.allyChangeAllowed = Boolean(opts.ally_change_allowed ?? true);
     r.options.noHarvesterAutoAttack = Boolean(opts.no_harvester_auto_attack ?? false);
+    r.options.computerTakeover = Boolean(opts.computer_takeover ?? false);
     const bansObj = (opts.bans || {}) as Record<string, unknown>;
     r.options.bans = {
       yuri: Boolean(bansObj.yuri ?? false),
@@ -1084,6 +1290,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     const myNick = (state.online.nickname || state.user.name).toLowerCase();
     const rawQueue = Array.isArray(opts.queue) ? (opts.queue as unknown[]) : [];
 
+    const credits = rm.isQuickMatch || resolvedMode.class === 'Cooperative' ? undefined : opts.seat_credits;
     const newSeats: RoomSeat[] = [];
     const newSpecs: { id: string; name: string; os: number; isMe: boolean }[] = [];
     let maxExplicitTeam = -1;
@@ -1128,6 +1335,9 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         colorRandom: Boolean(slot.color_random),
         start: startPos,
         ready: Boolean(rm.readyMap[name]),
+        rawSlotIndex: typeof h.raw_slot_index === 'number' && Number.isInteger(h.raw_slot_index) &&
+          h.raw_slot_index >= 0 && h.raw_slot_index < 120 ? h.raw_slot_index : undefined,
+        seatCredits: typeof h.name === 'string' ? seatCreditsFor(credits, h.raw_slot_index, h.name) : undefined,
       });
     }
 
@@ -1171,6 +1381,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         ready: true,
         aiDifficulty: aiDiff,
         ...(aiMetadata ? { aiMetadata } : {}),
+        seatCredits: seatCreditsFor(credits, ai.raw_slot_index),
       });
     });
 
@@ -1181,6 +1392,9 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     if (newSeats.length > 0 || newSpecs.length > 0) {
       r.seats = newSeats;
       r.spectators = newSpecs;
+    } else {
+      // An empty wire roster gives no existing seat a verified identity.
+      for (const seat of r.seats) delete seat.seatCredits;
     }
     const seatedLower = new Set(r.seats.map((s) => s.name.toLowerCase()));
     const seenHydratedQueue = new Set<string>();
@@ -1229,7 +1443,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     };
     const seenConcrete = new Set<number>();
     for (const s of r.seats) {
-      if ((s.country === 'Random' || isCountryBannedInRoom(s.country)) && countryPool.length > 0) {
+      if (roomCountry(s.country).country_random && countryPool.length > 0) {
         const idx = Math.floor(Math.random() * countryPool.length);
         s.country = countryIndexToLabel(countryPool[idx].index, false);
         changed = true;
@@ -1293,17 +1507,27 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       return;
     }
 
-    if (!rm.isQuickMatch && !rm.autoReady) {
-      const participants = participantReadiness(rm, r, true);
+    // Without the settings the lobby never got, the players have nothing to report on.
+    if (rm.unpublished && !rm.isQuickMatch) {
+      await publishHostOptions(false);
+      if (!rm.unpublished) showToast(playText('startAgain'), 'info');
+      return;
+    }
+
+    // The lobby refuses a start until every player has reported ready, also
+    // when their launchers do it for them.
+    if (!rm.isQuickMatch) {
+      const participants = participantReadiness(withoutNotices(rm), r, true);
       const accounted = new Set([...participants.keys()].map((name) => name.toLowerCase()));
       const everyoneReady =
-        rm.compatibility.size === 0 &&
         [...participants.values()].every((status) => status === 'ready') &&
         rm.members.every(
           (member) =>
             member.name.toLowerCase() === 'matchbot' || accounted.has(member.name.toLowerCase())
         );
       if (!everyoneReady) {
+        // A report may have been missed. The reply to any command brings unread news.
+        void sendLobbyCommand('ping', {}).then(applyLobbyEvents).catch(() => {});
         showToast(
           L(
             'Wait for all players to ready up before starting.',
@@ -1338,11 +1562,9 @@ export function createOnlineController(deps: OnlineControllerDeps) {
 
     rm.startPending = true;
     applyLiveTickDomPatches({ roomLiveDirty: true });
+    let revision = rm.revision;
     try {
-      const probed = await ensureHostMapProbed();
-      if (!probed) {
-        throw new Error('Select a valid local map before starting the online match.');
-      }
+      const probed = checkedHostMap(await ensureHostMapProbed());
       const room = roomForProbe(rm.hostOptions);
       const agreementMapTarget = rm.localMapPath || rm.officialMapFileName;
       const agreement =
@@ -1355,9 +1577,10 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         ...r.seats.filter((s) => !s.isAi).map((s) => s.name),
         ...r.spectators.map((sp) => sp.name),
       ];
+      revision = rm.revision;
       const res = await sendLobbyCommand('start', {
         users,
-        revision: rm.revision,
+        revision,
         version: reported.version,
         rules_digest: reported.rulesDigest,
         ...officialRulesFields(agreement),
@@ -1373,9 +1596,206 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         rm.startSuppressedAutoReady = false;
         void publishHostOptions(false);
       }
-      showToast(String(err), 'warning');
       applyLiveTickDomPatches({ roomLiveDirty: true });
+      if (!state.online.connected) return; // The lost sign-in has its own notice.
+      // The launcher has caught up with the room by now, and so may the reports have.
+      const roomChanged = String(err).includes('(stale_revision)');
+      if (roomChanged && rm.isQuickMatch && rm.revision !== revision) maybeAutoStartQuickMatch();
+      else showToast(roomChanged && !rm.isQuickMatch ? playText('startAgain') : String(err), 'warning');
     }
+  }
+
+  // The start this launcher is giving back. Its own `start_rejected` must not
+  // replace the reason already on screen.
+  let returningStart: { rejected: boolean } | null = null;
+  // A start it could not give back. The lobby's own `start_rejected` ends it.
+  let unreturnedStart: { matchId: string; channelId: string } | null = null;
+
+  /** The lobby has committed this match for everyone. Without this player's
+   * game the others would wait out the whole connection window, so finish the
+   * match: the lobby then cancels a start that is still connecting and frees
+   * the room. Never for a match in play, which it would end for this player. */
+  async function abandonStart(matchId: string): Promise<void> {
+    const rm = state.online.room;
+    const { channelId } = rm;
+    const held = () => rm.activeMatchId === matchId || state.online.resumableMatch?.matchId === matchId;
+    if (!matchId || !held()) return;
+    const returning = { rejected: false };
+    returningStart = returning;
+    try {
+      applyLobbyEvents(await sendLobbyCommand('finish', { match_id: matchId, back_to_room: !rm.isQuickMatch }));
+    } catch (err) {
+      // Another player, or this player's own game, can have cancelled it first.
+      if (!returning.rejected && !String(err).includes('unknown_match')) {
+        if (held()) unreturnedStart = { matchId, channelId };
+        return;
+      }
+    } finally {
+      if (returningStart === returning) returningStart = null;
+    }
+    if (dropStart(matchId, channelId)) returnToLobby();
+    renderAll();
+  }
+
+  /** Forget a start that is over before it became a match. Says whether that
+   * closed a Quick Match room here, which the lobby still has to hear. */
+  function dropStart(matchId: string, channelId: string): boolean {
+    const rm = state.online.room;
+    if (rm.activeMatchId === matchId) rm.activeMatchId = null;
+    if (state.online.resumableMatch?.matchId === matchId) state.online.resumableMatch = null;
+    // A newer match or room is none of its business.
+    if (!rm.isQuickMatch || rm.activeMatchId || rm.channelId !== channelId) return false;
+    // The pair would start again as soon as both were ready, and fail again.
+    clearLiveRoomState();
+    return true;
+  }
+
+  // The join under way that takes this player out of a Quick Match.
+  let returningToLobby: { rejected: boolean } | null = null;
+
+  /** Leave a Quick Match room whose game has closed. The lobby refuses while
+   * the match is still on, so `match` then stays open to reconnect to. */
+  function leaveQuickMatchRoom(match: ResumableMatchInfo | null = null): void {
+    clearLiveRoomState();
+    renderAll();
+    returnToLobby(match);
+  }
+
+  /** A search, Cancel or Leave since then outdates a move to a room. A failed one has no answer to wait for. */
+  type Move = { to: string; answer: Promise<LobbyEventsPayload> | null; outdated: boolean };
+  /** The player's moves to a room, or by a Cancel to the public lobby, until they are there or the
+   * lobby has answered, and the last one to a room. */
+  const moves = new Set<Move>();
+  let lastMove: Move = { to: '', answer: null, outdated: false };
+  /** The last move to each room, by its name in lower case. */
+  const picks = new Map<string, Move>();
+  /** The answers to the moves made since the last search began. */
+  const newPicks = () => [...picks.values()].flatMap(({ answer, outdated }) => answer && !outdated ? [answer] : []);
+  /** What the player does next outdates the rooms they picked before. Once the lobby has heard of it,
+   * nothing is left to do in the last one either. */
+  function outdatePicks(heard = true): void {
+    for (const move of picks.values()) move.outdated = true;
+    if (heard) lastMove = { to: '', answer: null, outdated: true };
+  }
+
+  /** Whether the player is in this room, and nothing that the lobby has heard of takes them out of it. */
+  function staysIn(name: string): boolean {
+    const { room, qm } = state.online;
+    const there = room.channelName.toLowerCase() === name.toLowerCase();
+    return there && moves.size === 0 && !(state.qm.searching && qm.asked);
+  }
+
+  /** The lobby has let the player in there, or has answered that move. It is done with the ones before too. */
+  function arrive(place: string, move = [...moves].find(({ to }) => to.toLowerCase() === place.toLowerCase())): void {
+    if (!move || !moves.has(move)) return;
+    for (const done of moves) {
+      moves.delete(done);
+      if (done === move) break;
+    }
+    if (![...moves].some(({ to }) => to === 'Lob_41_2')) state.online.qm.cancelling = null;
+  }
+
+  /** Moves the player to the room that `ask` joins or creates. */
+  async function moveTo(name: string, ask: () => Promise<LobbyEventsPayload>): Promise<void> {
+    const answer = ask(), move: Move = { to: name, answer, outdated: false };
+    lastMove = move;
+    moves.add(move);
+    picks.set(name.toLowerCase(), move);
+    try {
+      applyLobbyEvents(await answer);
+      moves.delete(move);
+    } catch (err) {
+      move.answer = null;
+      // A Cancel since then takes the player to the public lobby by itself.
+      if (moves.delete(move)) returnFromFailedMove(err);
+      throw err;
+    }
+  }
+
+  /** What follows once the player is in the room they have asked for last. */
+  let whenIn: (() => void) | undefined;
+
+  /** Joins a room once, however often the player asks, unless they have gone elsewhere since.
+   * The last `joined` runs once the player is in, if they are not on their way out again. */
+  async function joinRoom(name: string, key = '', joined?: () => void): Promise<void> {
+    const wanted = () => lastMove.to === name && !lastMove.outdated;
+    whenIn = joined;
+    if (moves.has(lastMove) && wanted()) return;
+    const { qm } = state.online;
+    // The player may pick even the room of a match they have cancelled.
+    if (qm.dropped && name.toLowerCase() === quickMatchRoomName(qm.dropped).toLowerCase()) qm.dropped = null;
+    try {
+      const done = moveTo(name, () => joinLobbyRoom(name, key)), move = lastMove;
+      await done;
+      if (lastMove === move) whenIn?.();
+    } catch (err) {
+      // An invite can come before the room list that shows the lock, or with an old password.
+      const asks = String(err).includes('room_password') && wanted() && !isModalOpen();
+      if (asks) openJoinPasswordModal(name, whenIn);
+      if (key || !asks) showToast(String(err), 'warning');
+    }
+  }
+
+  /** The room the player was in can have closed meanwhile. A match that is still on keeps them there. */
+  function returnFromFailedMove(err: unknown): void {
+    if (err === QUICK_MATCH_GAVE_WAY) return;
+    if (!state.online.resumableMatch || !String(err).includes('match_active')) returnToLobby();
+  }
+
+  /** The player may have moved on to another room or search already, or be on their way. A Cancel
+   * takes them to the public lobby by itself. */
+  const movedOn = () => moves.size > 0 || state.online.room.inRoom || state.qm.searching || state.online.qm.inQueue;
+
+  /** The player's room has closed, which they hear only if they have not moved on. */
+  let roomClosed = false;
+
+  function returnToLobby(match: ResumableMatchInfo | null = null): void {
+    if (!state.online.connected || movedOn()) return;
+    if (roomClosed) showToast(L('Room closed', '房间已关闭', 'Raum geschlossen', 'ห้องถูกปิดแล้ว', 'Phòng đã đóng'), 'info');
+    roomClosed = false;
+    const returning = { rejected: false };
+    returningToLobby = returning;
+    void sendLobbyCommand('join', { channel: 'Lob_41_2', key: '' })
+      .then((r) => {
+        if (state.online.resumableMatch === match) state.online.resumableMatch = null;
+        applyLobbyEvents(r);
+        renderAll();
+      })
+      .catch((err) => {
+        // The start was called off since the lobby was asked, so ask again.
+        if (returning.rejected) {
+          returnToLobby();
+          return;
+        }
+        if (!String(err || '').toLowerCase().includes('match_active')) return;
+        if (match) {
+          state.online.resumableMatch = match;
+          renderAll();
+        }
+          showToast(
+            L(
+              'Match is still active on the lobby — click "Reconnect to Match" to rejoin',
+              '大厅中对局仍在进行 — 请点击「重连对局」返回比赛',
+              'Match ist in der Lobby noch aktiv — klicke „Wiederverbinden“',
+              'แมตช์ยังดำเนินอยู่บนล็อบบี้ — คลิก "เชื่อมต่อกลับเข้าแมตช์" เพื่อกลับเข้าสู่เกม',
+              'Trận đấu vẫn đang diễn ra trên sảnh — nhấn "Kết nối lại trận" để vào lại'
+            ),
+            'warning'
+          );
+      })
+      .finally(() => {
+        if (returningToLobby === returning) returningToLobby = null;
+      });
+  }
+
+  /** The game closed without a sign that the match had begun. Its own record
+   * of a match in play settles it, as the lobby's word can have been missed. */
+  async function abandonUnstartedMatch(matchId: string): Promise<boolean> {
+    const recorded = await fetchRejoinOffer().then((offer) => offer?.matchId === matchId, () => true);
+    const match = state.online.resumableMatch;
+    if (recorded || (match?.matchId === matchId && match.pingsConfirmed)) return false;
+    await abandonStart(matchId);
+    return true;
   }
 
   async function handleGameStartedEvent(payload: Record<string, unknown>): Promise<void> {
@@ -1385,6 +1805,10 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     rm.visitingLobby = false;
     rm.visitLobbyPending = false;
     const matchId = String(payload.match_id || '');
+    // A repeated start fails because this match's own game is already open.
+    const alreadyOpen = Boolean(state.engine.running) && state.online.resumableMatch?.matchId === matchId;
+    unreturnedStart = null;
+    rm.rejectedMatchId = null;
     rm.activeMatchId = matchId;
     rm.compatibility.clear();
     triggerLobbyCue(
@@ -1418,6 +1842,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         'warning'
       );
       openAccountModal();
+      await abandonStart(matchId);
       return;
     }
     const hostOpts = rm.hostOptions || buildHostOptionsPayload();
@@ -1483,16 +1908,26 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         ),
         'warning'
       );
+      if (!alreadyOpen) await abandonStart(matchId);
     }
   }
+
+  // How often an offer was dropped. One the launcher is still reading then is void as well.
+  let drops = 0;
 
   async function refreshRejoinOffer(): Promise<boolean> {
     if (!isLiveOnline() || state.engine.running || state.online.resumableMatch) return false;
     const base = state.online.lobbyUrl;
     const player = state.online.playerId;
+    const before = drops;
     const offer = await fetchRejoinOffer().catch(() => null);
     if (base !== state.online.lobbyUrl || player !== state.online.playerId ||
         state.engine.running || state.online.resumableMatch) return false;
+    // The room can reopen before the game has closed, or before its offer is read.
+    if (offer && (drops !== before || offer.matchId === state.online.endedMatchId)) {
+      void forgetRejoin(offer.matchId).catch(() => {});
+      return false;
+    }
     clearTimeout(offerExpiry);
     state.online.rejoinOffer = offer && offer.expiresEpochMs > Date.now() ? offer : null;
     if (offer && state.online.rejoinOffer) {
@@ -1505,6 +1940,17 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       }, offer.expiresEpochMs - Date.now());
     }
     return Boolean(state.online.rejoinOffer);
+  }
+
+  /** The match on offer is over, or the player has gone on to other players: the lobby lets
+   * nobody back into it then. */
+  function dropRejoinOffer(): void {
+    drops += 1;
+    const offer = state.online.rejoinOffer;
+    if (!offer) return;
+    clearTimeout(offerExpiry);
+    state.online.rejoinOffer = null;
+    void forgetRejoin(offer.matchId).catch(() => {});
   }
 
   async function triggerResumeOnlineMatch(): Promise<void> {
@@ -1569,6 +2015,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         }
       }
       state.online.rejoinOffer = null;
+      // A place the lobby gave back is worth keeping, whatever happens next.
+      if (rmMatch) rmMatch.pingsConfirmed = true;
       state.online.room.activeMatchId = match.matchId;
       showToast(
         L(
@@ -1587,14 +2035,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         await refreshRejoinOffer();
       } else if (msg.toLowerCase().includes('unknown_match') || msg.toLowerCase().includes('404') || msg.toLowerCase().includes('409')) {
         state.online.resumableMatch = null;
-        if (state.online.room.inRoom && state.online.room.isQuickMatch) {
-          clearLiveRoomState();
-          if (state.online.connected) {
-            void sendLobbyCommand('join', { channel: 'Lob_41_2', key: '' })
-              .then((r) => applyLobbyEvents(r))
-              .catch(() => {});
-          }
-        }
+        if (state.online.room.inRoom && state.online.room.isQuickMatch) leaveQuickMatchRoom();
         renderAll();
       }
     } finally {
@@ -1625,6 +2066,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     r.options.superweapons = false;
     r.options.mcvRepacks = true;
     r.options.noHarvesterAutoAttack = false;
+    r.options.computerTakeover = false;
     r.options.upgradeCrateLimit = 0;
     r.options.extraUpgradeCrates = false;
     r.options.terrainDeformation = false;
@@ -1706,18 +2148,16 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     void startOnlineRoomMatch();
   }
 
-  async function handleQuickMatchPairing(qmData: {
-    seed: number;
-    host: { name: string; country: number; color: number };
-    guest: { name: string; country: number; color: number };
-  }): Promise<void> {
+  async function handleQuickMatchPairing(qmData: QuickMatchPairing): Promise<void> {
     invalidatePendingBotTakeover();
-    leaveQuickMatchQueueIfActive(false);
+    // The search stays on the page, with its Cancel button, until the room opens.
+    ensureQuickMatchSearchTimerStarted();
     state.online.qm.paired = qmData;
+    state.online.qm.dropped = null;
     state.online.room.isQuickMatch = true;
     state.online.room.qmAutoStarted = false;
     const myNick = (state.online.nickname || state.user.name).toLowerCase();
-    const roomName = `${qmData.host.name}'s_game`;
+    const roomName = quickMatchRoomName(qmData);
     const isHost = qmData.host.name.toLowerCase() === myNick;
     const opponentName = isHost ? qmData.guest.name : qmData.host.name;
     triggerLobbyCue(
@@ -1746,35 +2186,108 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     );
     renderAll();
 
-    try {
-      if (isHost) {
-        if (isTauriRuntime() && state.engine.veraBin && !state.engine.liveProbeJson && !state.user.activeMod) {
-          await ensureQuickMatchProbeReady();
-        }
-        state.online.room.seed = qmData.seed;
-        state.online.room.seedFromHostOptions = false;
-        state.online.room.autoReady = true;
-        state.online.room.startSuppressedAutoReady = false;
-        const ev = await createLobbyRoom(roomName, 2, '', true, 1, true);
-        applyLobbyEvents(ev);
-      } else {
-        const ev = await joinPairedQuickMatch(roomName);
-        applyLobbyEvents(ev);
+    const over = () => !state.qm.searching || state.online.qm.paired !== qmData;
+    const createRoom = async () => {
+      if (isTauriRuntime() && state.engine.veraBin && !state.engine.liveProbeJson && !state.user.activeMod) {
+        await ensureQuickMatchProbeReady();
+        // The player can have picked another room since the search began.
+        if (over() || newPicks().length > 1) throw QUICK_MATCH_GAVE_WAY;
       }
+      state.online.room.seed = qmData.seed;
+      state.online.room.seedFromHostOptions = false;
+      state.online.room.autoReady = true;
+      state.online.room.startSuppressedAutoReady = false;
+      return createLobbyRoom(roomName, 2, '', true, 1, true);
+    };
+    try {
+      await moveTo(roomName, isHost ? createRoom : () => joinPairedQuickMatch(roomName));
     } catch (err) {
+      // The room is there after all, or the player has not waited for it.
+      if (over()) return;
       state.online.room.isQuickMatch = false;
       state.online.room.tournament = null;
-      showToast(
+      failQuickMatch(
+        err,
         L(
           `Quick Match join failed: ${String(err)}`,
           `加入快速匹配失败：${String(err)}`,
           `Beitritt zum Schnellen Spiel fehlgeschlagen: ${String(err)}`,
           `เข้าร่วมจับคู่ด่วนล้มเหลว: ${String(err)}`,
           `Tham gia Đấu Nhanh thất bại: ${String(err)}`
-        ),
-        'warning'
+        )
       );
     }
+  }
+
+  /** Gives the opponent of a Quick Match 30 seconds to come into this new room, as the game does. */
+  function waitForOpponent(): void {
+    const { channelId } = state.online.room;
+    setTimeout(() => {
+      const rm = state.online.room;
+      if (rm.channelId !== channelId || rm.members.length > 1) return;
+      const text = L(
+        'Your opponent is not here. You can leave the room and search again.',
+        '对手不在房间内。您可以离开房间并重新匹配。',
+        'Dein Gegner ist nicht da. Du kannst den Raum verlassen und neu suchen.',
+        'คู่ต่อสู้ไม่อยู่ในห้อง คุณสามารถออกจากห้องแล้วค้นหาใหม่ได้',
+        'Đối thủ không có trong phòng. Bạn có thể rời phòng và tìm lại.'
+      );
+      rm.roomChatLines.push({ time: formatTimeFromEpoch(), from: 'System', system: true, text });
+      showToast(text, 'warning');
+      renderAll();
+    }, 30_000);
+  }
+
+  /** The search is over, so what the lobby has yet to say of it or its match no longer counts. */
+  function dropQuickMatch(): void {
+    const { qm } = state.online;
+    qm.cancelled = true;
+    qm.dropped = qm.paired ?? qm.dropped;
+    qm.paired = null;
+  }
+
+  /** A search, or the way to the room of its match, has failed. */
+  function failQuickMatch(err: unknown, notice = String(err)): void {
+    leaveQuickMatchQueueIfActive(false);
+    dropQuickMatch();
+    if (err !== QUICK_MATCH_GAVE_WAY) showToast(notice, 'warning');
+    // That takes them out of the queue too, where the lobby may still have them.
+    returnFromFailedMove(err);
+    renderAll();
+  }
+
+  /** Takes the player out of the queue, or out of the room of a match found there. */
+  function cancelQuickMatch(): void {
+    const { qm, room } = state.online;
+    const heard = qm.asked || qm.paired !== null;
+    dropQuickMatch();
+    // The lobby has not heard of this search yet: the player stays in their room, or on the way to one.
+    if (!heard && (room.inRoom || moves.size > 0)) return;
+    qm.stray = false;
+    // It also takes them out of any room they have asked for before.
+    outdatePicks();
+    const move: Move = { to: 'Lob_41_2', answer: null, outdated: false };
+    moves.add(move);
+    qm.cancelling = cancelQuickMatchQueue().then((news) => {
+      applyLobbyEvents(news);
+      arrive(move.to, move);
+    }, () => {
+      moves.delete(move);
+      if (qm.cancelled && qm.stray) strayed();
+    });
+  }
+
+  /** A request from before the Cancel was slow, and has put the player in the queue or the room
+   * after all. The cancel still on its way takes them out of there, or the room they have asked
+   * for since, or else another cancel does. */
+  function strayed(): void {
+    state.online.qm.stray = true;
+    if (moves.size === 0) cancelQuickMatch();
+  }
+
+  /** The lobby has moved this player, which ends the search that had put them in the queue. */
+  function leftQuickMatchQueue(): void {
+    if (state.online.qm.inQueue) leaveQuickMatchQueueIfActive(false);
   }
 
   function applyLobbyEvents(payload: LobbyEventsPayload): void {
@@ -1782,6 +2295,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     let structuralDirty = false;
     let roomLiveDirty = false;
     let checkQuickMatch = false;
+    let left = false;
     let qmLiveDirty = false;
     let ladderRatingsDirty = false;
     let chatDirty = false;
@@ -1815,6 +2329,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         for (const m of parsedMembers) {
           if (m.name && m.name !== 'matchbot') namesToFetch.push(m.name);
         }
+        left = roomClosed = false;
 
         if (chName === 'Lob_41_2') {
           state.online.members = parsedMembers;
@@ -1836,25 +2351,61 @@ export function createOnlineController(deps: OnlineControllerDeps) {
             }
             membersDirty = true;
           } else {
-            leaveQuickMatchQueueIfActive(false);
+            arrive(chName);
+            leftQuickMatchQueue();
             structuralDirty = true;
           }
         } else if (chName === 'Lob_40_0') {
+          if (state.online.qm.cancelled) {
+            strayed();
+            continue;
+          }
+          // The last search is still being cancelled, and the new one has yet to ask.
+          if (state.qm.searching && !state.online.qm.asked) continue;
           state.online.qm.inQueue = true;
+          dropRejoinOffer();
           ensureQuickMatchSearchTimerStarted();
           structuralDirty = true;
         } else if (chKind === 41 && chName) {
-          pendingHostPublish = 'none';
-          leaveQuickMatchQueueIfActive(false);
+          arrive(chName);
+          const { dropped } = state.online.qm;
+          const isQuickMatch = (Number(ch?.game_flags) & 0x1800) !== 0;
+          if (isQuickMatch && dropped && chName === quickMatchRoomName(dropped)) {
+            // A search begun since the Cancel takes the player out of this room by itself.
+            if (!state.qm.searching) strayed();
+            continue;
+          }
+          // A search begun on the way to this room, or at the end of its match, goes on, and its page stays open.
+          const before = ev.kind === 'room_reopened' || picks.get(chName.toLowerCase())?.outdated === true;
+          const searchesOn = state.qm.searching && before;
+          if (!searchesOn) {
+            leaveQuickMatchQueueIfActive(false);
+            state.online.qm.cancelled = true;
+            state.topSection = 'multiplayer';
+            state.subTab = 'room';
+          }
+          state.chatChannel = 'room';
+          state.online.qm.stray = false;
+          structuralDirty = true;
           const rm = state.online.room;
           const myNick = (state.online.nickname || state.user.name).toLowerCase();
           const hostMem = parsedMembers.find((m) => Boolean(m.flags & 1)) || parsedMembers[0];
+          // Whoever joins twice is there already, and does not get the settings again.
+          const again = ev.kind === 'joined' && rm.inRoom && rm.channelId === String(ch?.id || chName);
+          if (!again) dropRejoinOffer();
+          if (ev.kind === 'room_reopened') state.online.endedMatchId = rm.activeMatchId;
+          if (again && rm.hostName === hostMem?.name) continue;
+          pendingHostUpload = null;
+          rm.mapUploadFailed = null;
+          pendingHostPublish = 'none';
           rm.inRoom = true;
           rm.channelName = chName;
           rm.channelId = String(ch?.id || chName);
+          state.queuedRunningIds.delete(rm.channelId);
+          state.queuedRunningIds.delete(chName);
           rm.tournament = ch && ch.tournament !== undefined ? Number(ch.tournament) || 0 : null;
           if (ch && ch.game_flags !== undefined) {
-            rm.isQuickMatch = (Number(ch.game_flags) & 0x1800) !== 0;
+            rm.isQuickMatch = isQuickMatch;
           }
           rm.members = parsedMembers;
           rm.hostName = hostMem?.name || state.online.nickname || state.user.name;
@@ -1885,7 +2436,10 @@ export function createOnlineController(deps: OnlineControllerDeps) {
             rm.roomEdition = 'yr';
             if (ev.kind === 'created' || ev.kind === 'joined') {
               rm.officialRuleset = null;
+              rm.revision = 0;
               rm.hostOptions = null;
+              announcedOptions = null;
+              announcedAt = ev.sequence ?? 0;
               rm.roomProbe = null;
               rm.autoReady = true;
               if (ev.kind === 'joined' || (!rm.isQuickMatch && rm.seedFromHostOptions)) {
@@ -1948,6 +2502,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
               country: prev ? prev.country : 'Random',
               colorIdx,
               colorRandom: prev?.colorRandom,
+              rawSlotIndex: prev?.rawSlotIndex,
+              seatCredits: prev?.name === m.name ? prev.seatCredits : undefined,
               start: prev ? prev.start : 0,
               ready: false,
             };
@@ -1957,16 +2513,13 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           r.spectators = [];
           r.queue = [];
           r.spectatorQueue = [];
-          state.topSection = 'multiplayer';
-          state.subTab = 'room';
-          state.chatChannel = 'room';
-          structuralDirty = true;
 
           if (ev.kind === 'room_reopened') {
             state.online.resumableMatch = null;
           }
           if (rm.isHost && (ev.kind === 'created' || ev.kind === 'room_reopened')) {
             if (rm.isQuickMatch) {
+              if (ev.kind === 'created') waitForOpponent();
               if (state.online.qm.paired && parsedMembers.length >= 2) {
                 applyResolvedQuickMatchSetup();
                 scheduleHostPublish(true);
@@ -2148,6 +2701,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         const newHost = String(m.name || '');
         if (newHost) {
           const rm = state.online.room;
+          pendingHostUpload = null;
           const wasHost = rm.isHost;
           const prevHostName = rm.hostName;
           const newHostLower = newHost.toLowerCase();
@@ -2229,6 +2783,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           structuralDirty = true;
         }
       } else if (ev.kind === 'channel_left' || ev.kind === 'kicked') {
+        state.online.qm.stray = false;
         const leftChName = String(
           ((p.channel as Record<string, unknown> | undefined)?.name) || p.channel_name || p.name || ''
         );
@@ -2238,7 +2793,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
             (state.online.qm.inQueue || state.qm.searching) &&
             leftChName === '');
         if (isQmChannelLeave) {
-          leaveQuickMatchQueueIfActive(false);
+          leftQuickMatchQueue();
           structuralDirty = true;
           continue;
         }
@@ -2264,13 +2819,9 @@ export function createOnlineController(deps: OnlineControllerDeps) {
             'warning'
           );
         } else if (wasInRoom) {
-          showToast(L('Room closed', '房间已关闭', 'Raum geschlossen', 'ห้องถูกปิดแล้ว', 'Phòng đã đóng'), 'info');
+          roomClosed = true;
         }
-        if (wasInRoom && state.online.connected) {
-          void sendLobbyCommand('join', { channel: 'Lob_41_2', key: '' })
-            .then((r) => applyLobbyEvents(r))
-            .catch(() => {});
-        }
+        if (wasInRoom) left = true;
         structuralDirty = true;
       } else if (ev.kind === 'watch_kicked') {
         const banned = Boolean(p.banned);
@@ -2301,9 +2852,13 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         );
         structuralDirty = true;
       } else if (ev.kind === 'options') {
-        const rev = Number(p.revision ?? 0);
-        const optsObj = (p.options || {}) as Record<string, unknown>;
         const rm = state.online.room;
+        const rev = Number(p.revision ?? 0);
+        const sentAt = ev.sequence ?? announcedAt;
+        if (sentAt < announcedAt) continue; // Overtaken by newer settings or by the next room.
+        const optsObj = (p.options || {}) as Record<string, unknown>;
+        announcedOptions = optsObj;
+        announcedAt = sentAt;
         rm.officialRuleset =
           p.official_ruleset && typeof p.official_ruleset === 'object'
             ? (p.official_ruleset as Record<string, unknown>)
@@ -2320,11 +2875,13 @@ export function createOnlineController(deps: OnlineControllerDeps) {
             const hName = String(h.name || '').toLowerCase();
             return Boolean(hName) && !memberSet.has(hName);
           });
-        if (rm.isHost && (pendingHostPublish !== 'none' || hasDepartedHumans)) {
+        if (rm.isHost && (pendingHostPublish !== 'none' || hasDepartedHumans || rm.unpublished?.sent === false)) {
           // Do not let a stale pre-match or pre-mutation `options` echo resurrect departed
-          // players onto the host's live roster before the host's own publish lands.
+          // players onto the host's live roster, or take back what the host has changed
+          // since, before the host's own publish lands.
           rm.revision = rev;
           state.activeRoom.revision = rev;
+          resetRoomReports(rm, true);
           structuralDirty = true;
           continue;
         }
@@ -2343,6 +2900,9 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           const isObs = Boolean(p.observer);
           const slot = (p.slot || {}) as Record<string, unknown>;
           if (from) {
+            // The player stays unready until the lobby sends new settings. With another
+            // seed they are new even if the choice is taken back before they go out.
+            if (!state.online.room.isQuickMatch) state.online.room.seed = Math.floor(Math.random() * 0x7fffffff);
             if (isObs) {
               const wasSeated = state.activeRoom.seats.some((s) => s.name === from);
               state.activeRoom.seats = state.activeRoom.seats.filter((s) => s.name !== from);
@@ -2602,13 +3162,32 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           rm.startSuppressedAutoReady = false;
           scheduleHostPublish(false);
         }
-        const reason = String(p.message || 'Match start was rejected.');
-        triggerLobbyCue(
-          'roomAlert',
-          L('Match Start Rejected', '比赛启动被拒绝', 'Match-Start abgelehnt', 'การเริ่มแมตช์ถูกปฏิเสธ', 'Bắt đầu trận bị từ chối'),
-          reason
-        );
-        showToast(reason, 'warning');
+        // The match is gone, so nothing is left to reconnect to. A Quick Match
+        // room keeps its match until the game closes, or it would start again
+        // while that game is still open. Once it has closed, leave the room,
+        // even one already left here: the lobby refuses that during a start.
+        const quickMatch = rm.isQuickMatch || state.online.resumableMatch?.backToRoom === false;
+        if (state.online.resumableMatch || unreturnedStart) structuralDirty = true;
+        state.online.resumableMatch = null;
+        if (returningStart) returningStart.rejected = true;
+        if (returningToLobby) returningToLobby.rejected = true;
+        if (unreturnedStart) left = dropStart(unreturnedStart.matchId, unreturnedStart.channelId);
+        else if (!quickMatch) rm.activeMatchId = null;
+        else if (rm.activeMatchId) rm.rejectedMatchId = rm.activeMatchId;
+        else if (!returningStart && !returningToLobby) {
+          if (rm.isQuickMatch) clearLiveRoomState();
+          left = structuralDirty = true;
+        }
+        unreturnedStart = null;
+        if (!returningStart) {
+          const reason = String(p.message || 'Match start was rejected.');
+          triggerLobbyCue(
+            'roomAlert',
+            L('Match Start Rejected', '比赛启动被拒绝', 'Match-Start abgelehnt', 'การเริ่มแมตช์ถูกปฏิเสธ', 'Bắt đầu trận bị từ chối'),
+            reason
+          );
+          showToast(reason, 'warning');
+        }
         roomLiveDirty = true;
       } else if (ev.kind === 'buddies') {
         if (Array.isArray(p.names)) {
@@ -2760,7 +3339,10 @@ export function createOnlineController(deps: OnlineControllerDeps) {
               }
             | undefined;
           if (qmPayload && qmPayload.host && qmPayload.guest) {
-            void handleQuickMatchPairing(qmPayload);
+            if (!state.online.room.inRoom) {
+              if (state.online.qm.cancelled) strayed();
+              else void handleQuickMatchPairing(qmPayload);
+            }
             structuralDirty = true;
           }
           continue;
@@ -2838,6 +3420,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     if (pendingHostPublish !== 'none' && state.online.room.inRoom && state.online.room.isHost) {
       void publishHostOptions(pendingHostPublish === 'upload');
     }
+    // Later events can have put the player somewhere else: joining a channel leaves the last.
+    if (left) returnToLobby();
     if (roomLiveDirty || structuralDirty) notices.observe();
     if (checkQuickMatch) maybeAutoStartQuickMatch();
     if (namesToFetch.length) requestLadderForNames(namesToFetch);
@@ -2998,6 +3582,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       state.online.pendingLadderNames.clear();
       requestLadderForNames(ladderSeed);
     } else if (!status.connected) {
+      if (status.error) showToast(playText('signedOut'), 'warning');
       initialSnapshotSeq += 1;
       state.online.initialSnapshotPending = false;
       invalidatePendingBotTakeover();
@@ -3008,10 +3593,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       if (isLiveOnline()) {
         state.user.isGuest = false;
         resetLiveUserLadderStats();
-        state.online.qm.inQueue = false;
-        state.qm.pool = null;
         clearLiveRoomState();
-        stopQuickMatchSearchTimer();
+        forgetQuickMatch();
       }
       state.online.liveChannels = [];
       state.online.liveMatches = [];
@@ -3062,12 +3645,19 @@ export function createOnlineController(deps: OnlineControllerDeps) {
             ? ch.name
             : null;
         if (matchedKey) {
+          const locked = Boolean(ch.flags & CHANNEL_KEYED);
+          // Its password can wait for the next list, a dialog the player has open cannot.
+          if (locked && isModalOpen()) continue;
           state.queuedRunningIds.delete(matchedKey);
           triggerLobbyCue(
             'matchFound',
             L('Queued Room Reopened!', '排队房间已开放！', 'Warteschlangen-Raum wieder offen!', 'ห้องที่ต่อคิวเปิดอีกครั้งแล้ว!', 'Phòng chờ đã mở lại!'),
-            L(`Auto-joining ${ch.name}`, `正在自动加入：${ch.name}`, `Trete ${ch.name} automatisch bei`, `กำลังเข้าร่วมอัตโนมัติ: ${ch.name}`, `Đang tự động vào ${ch.name}`)
+            locked ? ch.name : L(`Auto-joining ${ch.name}`, `正在自动加入：${ch.name}`, `Trete ${ch.name} automatisch bei`, `กำลังเข้าร่วมอัตโนมัติ: ${ch.name}`, `Đang tự động vào ${ch.name}`)
           );
+          if (locked) {
+            openJoinPasswordModal(ch.name);
+            break;
+          }
           showToast(
             L(
               `Queued room reopened — joining ${ch.name}…`,
@@ -3078,9 +3668,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
             ),
             'success'
           );
-          void joinLobbyRoom(ch.name, '')
-            .then((ev) => applyLobbyEvents(ev))
-            .catch((e) => showToast(String(e), 'warning'));
+          void joinRoom(ch.name);
           break;
         }
       }
@@ -3307,6 +3895,16 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     }
   }
 
+  /** A search ends with the sign-in it was made for, and so does the way to a room. */
+  function forgetQuickMatch(): void {
+    stopQuickMatchSearchTimer();
+    moves.clear();
+    roomClosed = false;
+    Object.assign(state.online.qm, {
+      inQueue: false, paired: null, asked: false, cancelled: false, dropped: null, cancelling: null, stray: false,
+    });
+  }
+
   function clearLocalOnlineSessionState(): void {
     initialSnapshotSeq += 1;
     state.online.initialSnapshotPending = false;
@@ -3331,8 +3929,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     state.online.resumableMatch = null;
     state.online.rejoinOffer = null;
     state.online.lastPageSender = null;
-    state.online.qm.inQueue = false;
-    stopQuickMatchSearchTimer();
+    forgetQuickMatch();
     state.pendingHostMap = null;
     state.pendingDeepLink = null;
   }
@@ -3443,10 +4040,19 @@ export function createOnlineController(deps: OnlineControllerDeps) {
   return {
     requestLadderForNames,
     buildHostOptionsPayload,
+    refreshRoomMod,
     ensureHostMapProbed,
     publishHostOptions,
     sendGuestChoice,
     syncGuestMapAndReady,
+    retryMapUpload,
+    abandonUnstartedMatch,
+    leaveQuickMatchRoom,
+    moveTo,
+    newPicks,
+    outdatePicks,
+    staysIn,
+    joinRoom,
     toggleGuestReady,
     hydrateActiveRoomFromHostOptions,
     resolveRoomRandomPicksBeforeStart,
@@ -3458,6 +4064,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     applyResolvedQuickMatchSetup,
     maybeAutoStartQuickMatch,
     handleQuickMatchPairing,
+    failQuickMatch,
+    cancelQuickMatch,
     applyLobbyEvents,
     ensureMyProfileLoaded,
     applyLobbyStatus,

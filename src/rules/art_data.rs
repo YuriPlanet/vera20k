@@ -495,6 +495,18 @@ pub struct ArtEntry {
     /// height `[AudioVisual] HeightShadowScaling` divides by, in place of the
     /// type's own `JumpjetHeight=`/`FlightLevel=`.
     pub phobos_shadow_size_characteristic_height: Option<i32>,
+    /// Kratos `ExtraFireFLHData` (TechnoType ART, `ExtraFireEffect.cpp:72`):
+    /// the fallback launch FLH when the attachment's rules FLH is disabled.
+    pub kratos_extra_fire_flh: crate::rules::kratos_attach_effect::KratosExtraFireFlhArt,
+    /// Phobos `LaserTrail.Types=` (ART): projectile and VoxelAnim trail type
+    /// indices, resolved against [`ArtRegistry::laser_trails`]. VERA also
+    /// reads the same ART key on a VoxelAnim's image section; Phobos's
+    /// Rules-side `[VoxelAnimType] LaserTrail.Types` remains the fallback.
+    pub laser_trail_types: Vec<u32>,
+    /// Phobos `LaserTrailN.Type/FLH/IsOnTurret=` (TechnoType ART): per-slot
+    /// trails in ascending slot order, stopped at the first missing or
+    /// unresolvable `.Type`.
+    pub laser_trail_attachments: Vec<crate::rules::laser_trail_type::LaserTrailAttachment>,
 }
 
 impl ArtEntry {
@@ -2291,6 +2303,10 @@ pub struct ArtRegistry {
     /// animation on the other side of [`smudge_frame_is_large`] than the
     /// retail copy's ([`Self::populate_anim_frame_dims`]).
     smudge_folder_files: BTreeSet<String>,
+    /// Phobos `[LaserTrailTypes]` catalog plus each `[LaserTrailType]`
+    /// settings, parsed before any ART entry so attachments and
+    /// `LaserTrail.Types=` lists can store stable registry indices.
+    laser_trails: crate::rules::laser_trail_type::LaserTrailRegistry,
 }
 
 /// An AnimType runtime config's place in its [`ArtRegistry`]: an index, so a
@@ -2622,6 +2638,45 @@ pub fn read_infantry_discharge_frames(section: &IniSection, frames: &mut [i32; 4
     frames[3] = section.read_int("SecondaryProne", frames[3]);
 }
 
+/// Phobos `TechnoTypeExt::LoadFromINI` reads `LaserTrailN.Type`,
+/// `LaserTrailN.FLH` and `LaserTrailN.IsOnTurret` from the ART image section,
+/// starting at zero and stopping at the first missing or unresolvable `.Type`
+/// (`Ext/TechnoType/Body.cpp`). FLH defaults to `(0,0,0)` and IsOnTurret to
+/// `false`, as the empty `Valueable` defaults do in Phobos.
+fn read_laser_trail_attachments(
+    section: &IniSection,
+    registry: &crate::rules::laser_trail_type::LaserTrailRegistry,
+) -> Vec<crate::rules::laser_trail_type::LaserTrailAttachment> {
+    use crate::rules::laser_trail_type::LaserTrailAttachment;
+    crate::rules::phobos_switch::phobos_read(|| {
+        let mut attachments = Vec::new();
+        // Phobos (`Ext/TechnoType/Body.cpp`) scans from slot 0 until the first
+        // missing or unresolvable `.Type`, with no per-object cap. Each hit
+        // needs its own `.Type` entry, so the section's entry count is a
+        // finite, file-derived upper bound even for malformed INIs.
+        for slot in 0..=section.entry_count() {
+            let type_key = format!("LaserTrail{slot}.Type");
+            let Some(name) = section.read_name(&type_key, 2048).map(str::to_owned) else {
+                break;
+            };
+            let Some(type_index) = registry.find(&name) else {
+                break;
+            };
+            let flh = section.read_phobos_coord3(&format!("LaserTrail{slot}.FLH"), [0, 0, 0]);
+            let on_turret = section.read_phobos_bool(
+                &format!("LaserTrail{slot}.IsOnTurret"),
+                false,
+            );
+            attachments.push(LaserTrailAttachment {
+                type_index,
+                flh,
+                on_turret,
+            });
+        }
+        attachments
+    })
+}
+
 impl ArtRegistry {
     /// Parse all sections from an art.ini IniFile into the registry.
     pub fn from_ini(ini: &IniFile) -> Self {
@@ -2634,6 +2689,7 @@ impl ArtRegistry {
         let mut anim_runtime_configs = AnimConfigs::default();
         let mut kratos_anim_keys = Vec::new();
         let mut anim_theater_flags = HashMap::new();
+        let laser_trails = crate::rules::laser_trail_type::LaserTrailRegistry::from_ini(ini);
 
         for section_name in ini.section_names() {
             let section = match ini.section(section_name) {
@@ -2732,6 +2788,12 @@ impl ArtRegistry {
             let standing_frames: Option<u16> = present_frames("StandingFrames");
             let shp_facings: u8 = section.read_int("Facings", 8).clamp(1, 32) as u8;
             let anim_runtime_config = parse_anim_runtime_config(section);
+            let laser_trail_types = crate::rules::phobos_switch::phobos_read(|| {
+                laser_trails
+                    .read_name_list(section, "LaserTrail.Types")
+                    .unwrap_or_default()
+            });
+            let laser_trail_attachments = read_laser_trail_attachments(section, &laser_trails);
             if let Some(key) = anim_section_kratos_only_key(section) {
                 kratos_anim_keys.push((section.name.clone(), key.to_owned()));
             }
@@ -2920,6 +2982,10 @@ impl ArtRegistry {
                         .unwrap_or_default(),
                     phobos_shadow_size_characteristic_height: section
                         .read_phobos_nullable_int("ShadowSizeCharacteristicHeight", None),
+                    kratos_extra_fire_flh:
+                        crate::rules::kratos_attach_effect::read_kratos_art_extra_fire_flh(section),
+                    laser_trail_types,
+                    laser_trail_attachments,
                 },
             );
         }
@@ -2942,6 +3008,7 @@ impl ArtRegistry {
             anim_types_affecting_play: LookupSet::default(),
             anim_folder_files: BTreeMap::new(),
             smudge_folder_files: BTreeSet::new(),
+            laser_trails,
         };
         registry.refresh_anim_types_affecting_play();
         registry
@@ -2966,7 +3033,14 @@ impl ArtRegistry {
             anim_types_affecting_play: LookupSet::default(),
             anim_folder_files: BTreeMap::new(),
             smudge_folder_files: BTreeSet::new(),
+            laser_trails: crate::rules::laser_trail_type::LaserTrailRegistry::default(),
         }
+    }
+
+    /// Phobos `[LaserTrailTypes]` and per-type settings, shared by the
+    /// presentation laser-trail owner.
+    pub fn laser_trails(&self) -> &crate::rules::laser_trail_type::LaserTrailRegistry {
+        &self.laser_trails
     }
 
     /// Look up art entry for an image ID (case-insensitive).
@@ -3081,13 +3155,14 @@ impl ArtRegistry {
     /// VERA: the game-folder files that change what the simulation reads of
     /// the animations: another frame count for an AnimType whose frames it
     /// reads ([`Self::fold_anim_frame_bounds`]'s types, with `paced` as
-    /// there), another image height for `measured` (the weather bolt), and
+    /// there), another image height for every name in `measured` (the
+    /// weather bolts whose height lifts the Lightning Storm clouds), and
     /// a smudging frame on the other side of the size test
     /// ([`Self::fold_smudge_frame_classes`]).
     pub(crate) fn anim_folder_files<'a>(
         &self,
         paced: impl IntoIterator<Item = &'a str>,
-        measured: Option<&str>,
+        measured: impl IntoIterator<Item = &'a str>,
     ) -> BTreeSet<&str> {
         let mut files: BTreeSet<&str> = self
             .anims_read_for_play(paced)
@@ -3096,13 +3171,11 @@ impl ArtRegistry {
             .flat_map(|files| &files.frames)
             .map(String::as_str)
             .collect();
-        files.extend(
-            measured
-                .and_then(|name| self.anim_folder_files.get(&name.to_ascii_uppercase()))
-                .into_iter()
-                .flat_map(|files| &files.height)
-                .map(String::as_str),
-        );
+        for name in measured {
+            if let Some(entry) = self.anim_folder_files.get(&name.to_ascii_uppercase()) {
+                files.extend(entry.height.iter().map(String::as_str));
+            }
+        }
         files.extend(self.smudge_folder_files.iter().map(String::as_str));
         files
     }
@@ -4914,6 +4987,30 @@ pub fn building_turret_anim_config(
         start_frame: normal.start_frame,
         ping_pong: normal.ping_pong,
     }
+}
+
+/// Extremes Kratos reads from a building's 21 `BuildingAnim[0..0x15]` rows:
+/// `max(YSort)` (starting at 0) and `min(ZAdjust)` (starting at 0, including
+/// slot 9's `TurretAnimZAdjust`). The art entry and slot-9 rules record share
+/// one read so the Stand YSort and ZAdjustment hooks use the same rows.
+pub fn building_anim_sort_and_z_extremes(
+    art: &ArtRegistry,
+    type_id: &str,
+    object: &crate::rules::object_type::ObjectType,
+) -> (i32, i32) {
+    let image_id = art.resolve_effective_image_id(type_id, &object.image);
+    let mut max_y_sort = 0;
+    let mut min_z_adjust = 0;
+    if let Some(entry) = art.get(&image_id.to_ascii_uppercase()) {
+        for anim in &entry.building_anims {
+            max_y_sort = max_y_sort.max(anim.y_sort);
+            min_z_adjust = min_z_adjust.min(anim.z_adjust);
+        }
+    }
+    let turret = building_turret_anim_config(object);
+    max_y_sort = max_y_sort.max(turret.y_sort);
+    min_z_adjust = min_z_adjust.min(turret.z_adjust);
+    (max_y_sort, min_z_adjust)
 }
 
 /// The slot-9 row of a building whose turret Grand_Opening can build by name

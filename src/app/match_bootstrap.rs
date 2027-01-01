@@ -104,6 +104,7 @@ pub struct PreparedNetworkStartup {
     /// A co-op continuation's carry-over record (`0x004C6210` after
     /// Start_Scenario); a first start restores none.
     carry_over: Option<CampaignCarryOver>,
+    continuation_locals: Option<crate::sim::trigger_runtime::RetainedLocalVariables>,
 }
 
 /// The verified map and admitted rules for a network campaign. The source
@@ -148,12 +149,27 @@ impl PreparedNetworkStartup {
             native_id_prefix,
             wol_start,
             carry_over: None,
+            continuation_locals: None,
         }
     }
 
-    pub fn with_carry_over(mut self, record: CampaignCarryOver) -> Self {
+    pub fn with_carry_over(
+        mut self,
+        record: CampaignCarryOver,
+        locals: crate::sim::trigger_runtime::RetainedLocalVariables,
+    ) -> Self {
         self.carry_over = Some(record);
+        // WOL returns to a room whose next roster need not share this history.
+        if self.mode == crate::app::match_runtime::session::SessionMode::Lan {
+            self.continuation_locals = Some(locals);
+        }
         self
+    }
+
+    pub fn continuation_locals(
+        &self,
+    ) -> Option<&crate::sim::trigger_runtime::RetainedLocalVariables> {
+        self.continuation_locals.as_ref()
     }
 
     pub fn with_campaign(mut self, start: PreparedCampaignStart) -> Self {
@@ -694,8 +710,8 @@ impl LoadingStartup {
     }
 
     /// Whether this startup may load the local player's `[VERA] Copilot=`
-    /// client module (`Source::Player`). Only offline single-player startups
-    /// permit it; network matches (LAN, WOL, Quick Match, live watch) and
+    /// client module (`Source::Player`), where Allow Automation is on too. Only
+    /// offline single-player startups permit it; network matches (LAN, WOL, Quick Match, live watch) and
     /// replays never do.
     pub fn allows_player_copilot(&self) -> bool {
         match self {

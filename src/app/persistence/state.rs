@@ -113,10 +113,7 @@ impl PendingSavedGameLoad {
 }
 
 #[cfg(feature = "dev-overlays")]
-pub fn quickload(
-    platform: &crate::app::PlatformState,
-    persistence: &mut PersistenceState,
-) {
+pub fn quickload(platform: &crate::app::PlatformState, persistence: &mut PersistenceState) {
     let path = match persistence.repository.quickload_path_by_modified_time() {
         Some(p) => p,
         None => {
@@ -163,6 +160,8 @@ pub enum PreparedLoadError {
     #[error(transparent)]
     Snapshot(#[from] SnapshotError),
     #[error(transparent)]
+    Migration(#[from] crate::sim::snapshot::migration::MigrationError),
+    #[error(transparent)]
     Restore(SnapshotRestoreError),
     #[error(transparent)]
     FactoryState(#[from] crate::sim::production::FactoryRestoreError),
@@ -196,6 +195,7 @@ impl From<crate::sim::snapshot::player_restore::PlayerSavePrepareError> for Prep
         use crate::sim::snapshot::player_restore::PlayerSavePrepareError;
         match error {
             PlayerSavePrepareError::Snapshot(source) => Self::Snapshot(source),
+            PlayerSavePrepareError::Migration(source) => Self::Migration(source),
             PlayerSavePrepareError::Restore(source) => Self::Restore(source),
             PlayerSavePrepareError::FactoryState(source) => Self::FactoryState(source),
             PlayerSavePrepareError::Resources(message) => Self::Resources(message),

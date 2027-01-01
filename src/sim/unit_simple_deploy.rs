@@ -3,7 +3,6 @@
 //! deployment Anim. Jumpjet consumes the same landing-for-deploy byte134.
 //! Evidence and executable boundary controls: tools/spatial_oracle/unit_simple_deploy.
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
@@ -41,7 +40,7 @@ use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::{FrameEffects, Simulation};
 
 pub fn is_simple_deployer(interner: &StringInterner, entity: &GameEntity, rules: &RuleSet) -> bool {
-    entity.category() == EntityCategory::Unit
+    entity.category().is_unit()
         && interner
             .object_type(entity.type_ref(), rules)
             .is_some_and(|object| {
@@ -104,15 +103,6 @@ impl Simulation {
             self.apply_call_follow_ups(rules, effects);
             updated?;
         }
-        // Wasm module `Deployed` once the updater finished either way.
-        if self
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(|entity| entity.is_fully_deployed() != deployed)
-        {
-            self.raise_module_event(rules, effects, ModuleEvent::deployed(id, None, !deployed));
-        }
         // Ares 3.0 UnitClass_Mi_Unload_SimpleDeployer (1004C070, hook
         // 0x73DE90), past the updater: a deployed (6E0) unit whose type has
         // `Convert.Deploy` converts in place (TechnoExt::ConvertToType
@@ -133,8 +123,28 @@ impl Simulation {
             {
                 entity.mission_leaf.set_unit_deployed(0);
             }
+        }
+        // Wasm module `Deployed` once the updater and any Ares in-place
+        // conversion finished: report the unit's net deployment transition.
+        // Convert.Deploy clears Deployed before the Unload returns, so the
+        // converted object never publishes a stale Deployed=true (and no
+        // Birth: its identity is unchanged).
+        let alive = self.substrate.entities.is_object_alive(id);
+        let deployed_now = self
+            .substrate
+            .entities
+            .get(id)
+            .map_or(deployed, |entity| entity.is_fully_deployed());
+        if alive && deployed_now != deployed {
+            self.raise_module_event(
+                rules,
+                effects,
+                ModuleEvent::deployed(id, None, deployed_now),
+            );
+        }
+        if rules.ares_form() {
             // An expire weapon the conversion fired can kill the unit.
-            if !self.substrate.entities.is_object_alive(id) {
+            if !alive {
                 return Ok(1);
             }
             let entity = self
@@ -498,7 +508,13 @@ fn apply_deploy_ammo_change(
         .ammo_mut()
         .is_some_and(|ammo| ammo.change_for_deploy(delta, maximum))
     {
-        entity.start_reloading_ammo(object, now);
+        crate::sim::transport_reloaders::start_reloading_ammo_with_shared(
+            &mut substrate.entities,
+            interner,
+            rules,
+            id,
+            now,
+        );
     }
 }
 

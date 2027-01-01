@@ -10,12 +10,12 @@ fn at(frame: u32) -> Situation<'static> {
         frame,
         now: f64::from(frame) * 0.02,
         online: true,
-        hull: 0,
         route: None,
         base: None,
         emitter: Emitter { center: [30., 30.] },
         neighbours: &[],
         terrain: None,
+        relief: None,
         altitude: 0.,
         air: &[],
     }
@@ -32,27 +32,27 @@ fn update(t: &mut Tracker, here: Situation<'_>, pings: &[[f32; 2]]) -> Sector {
 
 #[test]
 fn redraws_interpolate_the_same_turn_without_advancing_the_sweep() {
-    let mut t = unit(65408);
+    let mut t = unit(65451);
     t.order(Order::Mode(Mode::Spin));
     update(&mut t, at(0), &[]);
     assert_eq!(t.present_turn(Some(0.5)), None);
     let scan = update(&mut t, at(1), &[]);
-    assert_eq!(scan.bearing, 128);
-    assert_eq!(t.present_turn(Some(0.25)), Some(65472));
-    assert_eq!(t.swept, SWEEP);
-    for (phase, expected) in [(0.5, 0), (0.75, 64), (1., 128)] {
+    assert_eq!(scan.bearing, 85);
+    assert_eq!(t.present_turn(Some(0.25)), Some(65494));
+    assert_eq!(t.swept, 170);
+    for (phase, expected) in [(0.5, 0), (0.75, 43), (1., 85)] {
         assert_eq!(update(&mut t, at(1), &[]), scan);
         t.present_turn(Some(phase));
         assert_eq!(t.displayed_bearing(), expected);
-        assert_eq!(t.bearing, 128);
+        assert_eq!(t.bearing, 85);
         assert_eq!(t.swept, 0);
     }
 
-    t.order(Order::Point(65408));
+    t.order(Order::Point(65451));
     update(&mut t, at(2), &[]);
     assert_eq!(t.present_turn(Some(0.5)), Some(0));
     assert_eq!(t.present_turn(None), None);
-    assert_eq!(t.displayed_bearing(), 65408);
+    assert_eq!(t.displayed_bearing(), 65451);
 }
 
 #[test]
@@ -61,7 +61,7 @@ fn a_skipped_tick_or_lost_link_discards_the_old_turn() {
     t.order(Order::Mode(Mode::Spin));
     update(&mut t, at(0), &[]);
     update(&mut t, at(1), &[]);
-    assert_eq!(t.present_turn(Some(0.5)), Some(128));
+    assert_eq!(t.present_turn(Some(0.5)), Some(85));
     for here in [
         at(5),
         Situation {
@@ -97,10 +97,12 @@ fn one_pass_travels_a_full_revolution_then_holds_the_original_bearing() {
     assert_eq!(held.degrees, 120);
     t.order(Order::Mode(Mode::Spin));
     assert_eq!(
-        update(&mut t, at(1064), &[]).bearing,
+        update(&mut t, at(1096), &[]).bearing,
         60000u16.wrapping_add(16384)
     );
-    update(&mut t, at(1256), &[]);
+    assert_eq!(update(&mut t, at(1384), &[]).bearing, 60000);
+    assert_eq!(update(&mut t, at(1768), &[]).bearing, 60000);
+    assert_eq!(t.swept, 65536);
     assert!(t.scanning());
 }
 
@@ -130,7 +132,7 @@ fn a_route_takes_priority_and_automatic_watch_ignores_already_covered_reports() 
         },
         scanning: false,
         continuous: false,
-        aircraft: None,
+        aircraft: [None; MAX_AIR_TRACKS],
     };
     let reports = unit(0).watch(&at(0), east.into_iter().chain([[18., 30.]]), &[earlier]);
     assert_eq!(reports.goal, 49152);
@@ -221,6 +223,7 @@ fn automatic_air_tracking_tilts_and_releases_while_manual_tilt_wins() {
     update(&mut t, at(0), &[]);
     update(&mut t, high(4), &[]);
     assert!(t.following_air());
+    assert!(t.air_only());
     assert_eq!(t.elevation, REST_TILT + 4);
     update(&mut t, high(60), &[]);
     assert_eq!(t.elevation, 51);
@@ -243,6 +246,7 @@ fn automatic_air_tracking_tilts_and_releases_while_manual_tilt_wins() {
     assert_eq!(t.elevation, 51);
     update(&mut t, at(240), &[]);
     assert!(!t.following_air());
+    assert!(!t.air_only());
     assert_eq!(t.elevation, REST_TILT);
 }
 
@@ -405,9 +409,175 @@ fn driving_adjusts_range_for_the_route_without_chasing_a_contact_behind() {
         );
         assert_eq!(t.status(), "EN ROUTE");
     }
-    t.order(Order::Mode(Mode::Forward));
-    let sector = update(&mut t, drive(100), &[[30., -11.]]);
-    assert_eq!((sector.bearing, sector.degrees), (0, 120));
+}
+
+#[test]
+fn air_mode_searches_past_ground_reports_then_keeps_the_long_range_lock() {
+    let mut t = unit(0);
+    t.order(Order::Mode(Mode::AirTrack));
+    update(&mut t, at(0), &[]);
+    update(&mut t, at(30), &[[42., 30.]]);
+    assert_eq!(t.swept, 30 * 256);
+    assert!(t.scanning());
+    assert!(!t.tracking);
+    let mut plane = [AirReport {
+        id: 7,
+        at: [50., 30., 800.],
+    }];
+    update(
+        &mut t,
+        Situation {
+            air: &plane,
+            ..at(60)
+        },
+        &[],
+    );
+    assert_eq!(t.tracked_aircraft(), [Some(7), None, None]);
+    assert!(!t.scanning());
+    plane[0].at[0] = 90.;
+    for mode in [Mode::Auto, Mode::AirTrack] {
+        t.order(Order::Mode(mode));
+        update(
+            &mut t,
+            Situation {
+                air: &plane,
+                ..at(90)
+            },
+            &[],
+        );
+        assert_eq!(t.tracked_aircraft(), [Some(7), None, None]);
+    }
+    plane[0].at[0] = 98.;
+    update(
+        &mut t,
+        Situation {
+            air: &plane,
+            ..at(120)
+        },
+        &[],
+    );
+    assert!(t.scanning());
+    assert!(!t.following_air());
+    assert!(t.air_only());
+}
+
+#[test]
+fn three_beams_keep_their_ids_through_crossings_and_refill_only_vacant_slots() {
+    let mut t = unit(16384);
+    t.order(Order::Mode(Mode::AirTrack));
+    let plane = |id, x| AirReport {
+        id,
+        at: [x, 30., 800.],
+    };
+    let track = |t: &mut Tracker, frame, reports: &[AirReport]| {
+        update(
+            t,
+            Situation {
+                air: reports,
+                ..at(frame)
+            },
+            &[],
+        );
+        t.tracked_aircraft()
+    };
+    let first = [plane(3, 90.), plane(2, 85.), plane(1, 85.)];
+    let slots = [Some(1), Some(2), Some(3)];
+    assert_eq!(track(&mut t, 0, &first), slots);
+    let crossing = [plane(4, 40.), plane(3, 80.), plane(2, 87.), plane(1, 92.)];
+    assert_eq!(track(&mut t, 1, &crossing), slots);
+    // The other array can take the fourth return without stealing a lock.
+    let neighbours = [t.assignment(at(1).emitter, None)];
+    let mut other = unit(16384);
+    other.order(Order::Mode(Mode::AirTrack));
+    update(
+        &mut other,
+        Situation {
+            air: &crossing,
+            neighbours: &neighbours,
+            ..at(1)
+        },
+        &[],
+    );
+    assert_eq!(other.tracked_aircraft(), [Some(4), None, None]);
+    let mut leaving = crossing;
+    leaving[2] = plane(2, 98.);
+    assert_eq!(track(&mut t, 2, &leaving), [Some(1), Some(4), Some(3)]);
+    t.order(Order::Mode(Mode::Auto));
+    assert_eq!(track(&mut t, 3, &[]), [None; MAX_AIR_TRACKS]);
+    assert!(!t.air_only());
+}
+
+#[test]
+fn distant_air_search_respects_terrain_range_and_sector_until_locked() {
+    let side = 100;
+    let ridge = super::super::Relief::new(
+        side,
+        (0..side * side)
+            .map(|i| Some((if i % side == 60 { 4 } else { 0 }, 0)))
+            .collect(),
+    );
+    let emitter = at(0).emitter;
+    let mut t = unit(16384);
+    t.order(Order::Mode(Mode::AirTrack));
+    update(&mut t, at(0), &[]);
+    let far = [97.5, 30., 1024.];
+    assert!(t.receives_air(emitter, &ridge, 7, far));
+    assert!(!t.receives_air(emitter, &ridge, 7, [97.6, 30., 1024.]));
+    assert!(!t.receives_air(emitter, &ridge, 7, [97.5, 30., 256.]));
+    let behind = [10., 30., 1024.];
+    assert!(!t.receives_air(emitter, &ridge, 7, behind));
+    let air = [AirReport { id: 7, at: far }];
+    update(
+        &mut t,
+        Situation {
+            air: &air,
+            relief: Some(&ridge),
+            ..at(1)
+        },
+        &[],
+    );
+    assert!(t.receives_air(emitter, &ridge, 7, behind));
+    t.order(Order::Mode(Mode::Auto));
+    assert!(t.receives_air(emitter, &ridge, 7, far));
+    assert!(!t.receives_air(emitter, &ridge, 8, far));
+    t.order(Order::Mode(Mode::Hold));
+    assert!(!t.receives_air(emitter, &ridge, 7, far));
+}
+
+#[test]
+fn group_hold_and_tilt_follow_the_displayed_tracking_member() {
+    use super::super::{RadarCoverage, controls::Key};
+    let mut coverage = RadarCoverage::default();
+    let mut lead = unit(0);
+    update(&mut lead, at(0), &[]);
+    let mut active = unit(16384);
+    let air = [AirReport {
+        id: 10,
+        at: [38., 30., 2048.],
+    }];
+    update(
+        &mut active,
+        Situation {
+            air: &air,
+            ..at(60)
+        },
+        &[],
+    );
+    coverage.arrays.insert(1, lead);
+    coverage.arrays.insert(2, active);
+    coverage.controls.selection = vec![1, 2];
+    coverage.controls.resolve(&[1, 2], &mut coverage.arrays);
+
+    let shown = coverage.readout(false).unwrap().tracker;
+    let east = facing16_from_delta(1, 0);
+    assert_eq!((shown.bearing, shown.elevation), (east, 51));
+    coverage.operate(Key::Lower);
+    coverage.operate(Key::Order(Order::Mode(Mode::Hold)));
+    assert_eq!(coverage.controls.current, Some(1));
+    for t in coverage.arrays.values() {
+        assert_eq!(t.tilt, Some(39));
+        assert_eq!(t.steering_order(), Order::Point(east));
+    }
 }
 
 #[test]

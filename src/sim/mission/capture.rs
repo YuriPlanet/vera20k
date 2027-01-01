@@ -9,7 +9,6 @@
 //! with nothing to capture hunting, unless a Wasm module claims the house's
 //! `Forces` or VERA AI's commander leads its units.
 
-use crate::map::entities::EntityCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::{TargetKind, veterancy};
@@ -62,11 +61,11 @@ pub(crate) fn mission_capture(
         sim.substrate
             .entities
             .get(target)
-            .is_some_and(|object| object.category() == EntityCategory::Structure)
+            .is_some_and(|object| object.category().is_structure())
     });
     if let Some(building) = building_target
         && entity.navigation.nav_com().is_none()
-        && entity.category() == EntityCategory::Infantry
+        && entity.category().is_infantry()
         && sim
             .object_type(entity.type_ref(), rules)
             .is_some_and(|object| {
@@ -129,7 +128,7 @@ pub(crate) fn mission_capture(
                     .houses
                     .get(&entity.owner())
                     .is_some_and(|house| house.commander_controls_units(rules))
-                && !(entity.category() == EntityCategory::Infantry
+                && !(entity.category().is_infantry()
                     && sim
                         .object_type(entity.type_ref(), rules)
                         .is_some_and(|object| object.occupier))

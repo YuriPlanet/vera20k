@@ -447,6 +447,8 @@ pub struct OverlaySpriteEntry {
     pub draw_point_offset: [i32; 2],
     /// Only the extended ordinary SHP walker consumes optional depth bytes.
     pub extended: bool,
+    /// Atlas texture page (`0` = primary 1x/2x atlas, `1` = compact 4x HD page).
+    pub page: u8,
 }
 
 /// A GPU texture atlas containing pre-rendered overlay sprites.
@@ -464,6 +466,10 @@ pub struct OverlayAtlas {
     /// VERA's HD art ground (`render::hd_terrain::RgbaTwin`), when this
     /// start has a pack with tiles.
     hd: Option<crate::render::hd_terrain::RgbaTwin>,
+    /// VERA's compact 4x HD page (`OverlayHd4x`) for objects whose pack file
+    /// in `objects/` is 4x native size. Lazily scanned & allocated only when
+    /// HD Art is turned ON.
+    hd4x: Option<crate::render::hd_terrain::OverlayHd4x<OverlaySpriteKey, OverlaySpriteEntry>>,
 }
 
 impl OverlayAtlas {
@@ -482,24 +488,55 @@ impl OverlayAtlas {
         on: bool,
         far: bool,
     ) {
-        let Some(twin) = self.hd.as_mut() else {
-            return;
-        };
-        let (on, own_cover) = (twin.draws(on, far), twin.own_cover());
-        let indices = &self.texture.source_indices;
-        let bound = twin.bind(device, queue, &mut self.texture.bind_group, on, |hd| {
-            batch.create_twin_binding(device, hd, indices, own_cover)
-        });
-        self.texture.own_cover = bound && own_cover;
+        let mut draws_4x = false;
+        if let Some(twin) = self.hd.as_mut() {
+            let (draws, own_cover) = (twin.draws(on, far), twin.own_cover());
+            draws_4x = draws;
+            let indices = &self.texture.source_indices;
+            let bound = twin.bind(device, queue, &mut self.texture.bind_group, draws, |hd| {
+                batch.create_twin_binding(device, hd, indices, own_cover)
+            });
+            self.texture.own_cover = bound && own_cover;
+        }
+        if let Some(hd4x) = self.hd4x.as_mut() {
+            hd4x.bind(
+                device,
+                queue,
+                batch,
+                draws_4x,
+                |base, origin, size, page_size| {
+                    let aw = page_size[0] as f32;
+                    let ah = page_size[1] as f32;
+                    OverlaySpriteEntry {
+                        uv_origin: [origin[0] as f32 / aw, origin[1] as f32 / ah],
+                        uv_size: [size[0] as f32 / aw, size[1] as f32 / ah],
+                        page: 1,
+                        ..*base
+                    }
+                },
+            );
+        }
+    }
+
+    /// Texture page `page` (`0` = primary 1x/2x atlas, `1` = compact 4x HD page).
+    pub fn page(&self, page: u8) -> Option<&BatchTexture> {
+        match page {
+            0 => Some(&self.texture),
+            1 => self.hd4x.as_ref().and_then(|hd| hd.texture()),
+            _ => None,
+        }
     }
 
     /// VERA-only, experimental: a number that changes whenever the HD
     /// twin's art changes under the page's `texture.bind_group`
-    /// (`RgbaTwin::generation`).
+    /// (`RgbaTwin::generation`) or the 4x overlay page activates/toggles.
     pub fn hd_generation(&self) -> u64 {
-        self.hd
+        let g2 = self
+            .hd
             .as_ref()
-            .map_or(0, crate::render::hd_terrain::RgbaTwin::generation)
+            .map_or(0, crate::render::hd_terrain::RgbaTwin::generation);
+        let g4 = self.hd4x.as_ref().map_or(0, |hd| hd.generation());
+        g2.wrapping_add(g4.wrapping_mul(0x9e37_79b9_7f4a_7c15))
     }
 
     pub fn apply_zshape(
@@ -527,6 +564,9 @@ impl OverlayAtlas {
     }
     /// Look up the atlas entry for a given (name, frame) pair.
     pub fn get(&self, key: &OverlaySpriteKey) -> Option<&OverlaySpriteEntry> {
+        if let Some(entry) = self.hd4x.as_ref().and_then(|hd4x| hd4x.entry(key)) {
+            return Some(entry);
+        }
         self.entries.get(key)
     }
 
@@ -1782,17 +1822,83 @@ pub enum OverlayRadarColorSource {
     OverlayType,
 }
 
-/// Read exact SHP-frame radar metadata for every runtime-addressable overlay.
+/// Resolved radar RGB table for overlay types.
+///
+/// Under stock rules (`OverlayTypeClass::GetRadarColor @ 0x005FED00`), each
+/// `(overlay_id, frame)` stores its SHP frame-header colour (or a VERA-declared
+/// picture's frame mean) with the stock G/B channel swap on IDs `0x7F..=0x8A`
+/// and `0x93..=0x9E`. Under Ares 3.0 (`OverlayTypeClass_GetRadarColor`,
+/// `0x1006ACC0`, hook `0x005FED00`), every frame of an overlay type returns
+/// `OverlayTypeClass::RadarColor` (`+0x2B6`, default black) directly without
+/// loading the SHP or swapping channels, stored once per type in `by_type`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OverlayRadarColors {
+    by_frame: HashMap<(OverlayId, u8), [u8; 3]>,
+    by_type: HashMap<OverlayId, [u8; 3]>,
+}
+
+impl OverlayRadarColors {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn insert_frame(&mut self, overlay_id: OverlayId, frame: u8, rgb: [u8; 3]) {
+        self.by_frame.insert((overlay_id, frame), rgb);
+    }
+
+    pub fn insert_type(&mut self, overlay_id: OverlayId, rgb: [u8; 3]) {
+        self.by_type.insert(overlay_id, rgb);
+    }
+
+    pub fn get(&self, overlay_id: OverlayId, frame: u8) -> Option<[u8; 3]> {
+        self.by_type
+            .get(&overlay_id)
+            .copied()
+            .or_else(|| self.by_frame.get(&(overlay_id, frame)).copied())
+    }
+
+    pub fn color_or_black(&self, overlay_id: OverlayId, frame: u8) -> [u8; 3] {
+        self.get(overlay_id, frame).unwrap_or([0, 0, 0])
+    }
+
+    pub fn len(&self) -> usize {
+        self.by_type.len() + self.by_frame.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.by_type.is_empty() && self.by_frame.is_empty()
+    }
+}
+
+impl From<HashMap<(OverlayId, u8), [u8; 3]>> for OverlayRadarColors {
+    fn from(by_frame: HashMap<(OverlayId, u8), [u8; 3]>) -> Self {
+        Self {
+            by_frame,
+            by_type: HashMap::new(),
+        }
+    }
+}
+
+/// Read exact radar colour metadata for every runtime-addressable overlay.
 ///
 /// `CellClass::GetRadarColor @ 0x0047C060` selects frame 1 for the two low-
-/// bridge ranges and the cell data byte otherwise. `OverlayTypeClass::GetRadarColor
-/// @ 0x005FED00` / `GetTiberiumRadarColor @ 0x0069E860` read bytes 0x0C..0x0E
-/// from that frame header; rendered-pixel averages and palettes are not part of
-/// this path. Tiberium is deliberately different: `OverlayTypeClass::ReadINI
-/// @ 0x005FE770` proves `OverlayType+0x29C` is the separately resolved
-/// `CellAnim=` AnimType, so `CellClass::GetRadarColor` never reads the ore/gem
-/// overlay's own SHP here. Runtime writers can select a frame absent from the
-/// initial map, so the client-local table retains every parsed source frame.
+/// bridge ranges and the cell data byte otherwise. Under stock rules,
+/// `OverlayTypeClass::GetRadarColor @ 0x005FED00` / `GetTiberiumRadarColor
+/// @ 0x0069E860` read bytes `0x0C..0x0E` from that frame header; rendered-pixel
+/// averages and palettes are not part of this path. Under Ares 3.0
+/// (`OverlayTypeClass_GetRadarColor`, `0x1006ACC0`, hook `0x005FED00`),
+/// `OverlayTypeClass::GetRadarColor` unconditionally returns
+/// `OverlayTypeClass::RadarColor` (`+0x2B6`, default black) for every frame
+/// without loading the SHP or applying the stock G/B swap. Tiberium is
+/// deliberately different in `CellClass::GetRadarColor`:
+/// `OverlayTypeClass::ReadINI @ 0x005FE770` proves `OverlayType+0x29C` is the
+/// separately resolved `CellAnim=` AnimType, and `0x0047C1B3` calls
+/// `SHPStruct::GetColor @ 0x0069E860` directly on that `CellAnim` SHP without
+/// calling `0x005FED00`, so the `Cell` Tiberium branch keeps the SHP/picture
+/// path even when Ares is active. Runtime writers can select a frame absent
+/// from the initial map, so the client-local table retains every parsed source
+/// frame.
+#[allow(clippy::too_many_arguments, reason = "explicit overlay radar inputs")]
 pub fn compute_overlay_radar_colors(
     asset_manager: &AssetManager,
     overlay_registry: &OverlayTypeRegistry,
@@ -1801,10 +1907,11 @@ pub fn compute_overlay_radar_colors(
     theater_ext: &str,
     theater_name: &str,
     art_registry: &ArtRegistry,
-) -> HashMap<(OverlayId, u8), [u8; 3]> {
+    ares: bool,
+) -> OverlayRadarColors {
     // Cache: overlay_id -> loaded ShpFile
     let mut shp_cache: HashMap<OverlayId, ShpFile> = HashMap::new();
-    let mut result: HashMap<(OverlayId, u8), [u8; 3]> = HashMap::new();
+    let mut result = OverlayRadarColors::new();
     // VERA-only (docs/en/picture-model-art.md): a declared picture, the type's
     // own or its CellAnim's where that is the source, gives each frame the
     // mean colour of its drawn pixels in place of the SHP header's.
@@ -1855,13 +1962,23 @@ pub fn compute_overlay_radar_colors(
             })
     };
     for (&overlay_id, name) in overlay_names {
-        let cell_anim_source = source == OverlayRadarColorSource::Cell
-            && overlay_registry
-                .flags(overlay_id)
-                .is_some_and(|flags| flags.tiberium);
+        let flags = overlay_registry.flags(overlay_id);
+        let is_tiberium = flags.is_some_and(|flags| flags.tiberium);
+        let cell_anim_source = source == OverlayRadarColorSource::Cell && is_tiberium;
+        // Ares 3.0 OverlayTypeClass_GetRadarColor (0x1006ACC0, hook 0x005FED00):
+        // returns OverlayTypeClass::RadarColor (+0x2B6, default black) for every
+        // frame without loading the SHP or applying the stock G/B swap.
+        // CellClass::GetRadarColor's Tiberium CellAnim branch (0x0047C1B3) calls
+        // SHPStruct::GetColor (0x0069E860) directly and bypasses 0x005FED00.
+        if ares && !cell_anim_source {
+            let rgb = flags
+                .and_then(|flags| flags.radar_color)
+                .unwrap_or([0, 0, 0]);
+            result.insert_type(overlay_id, rgb);
+            continue;
+        }
         let declared = if cell_anim_source {
-            overlay_registry
-                .flags(overlay_id)
+            flags
                 .and_then(|flags| flags.cell_anim.as_deref())
                 // An AnimType's picture is its own section's, as it draws.
                 .and_then(|anim| art_registry.resolve_declared_picture(anim, ""))
@@ -1870,7 +1987,7 @@ pub fn compute_overlay_radar_colors(
         };
         if let Some((section, decl)) = declared {
             for (frame, rgb) in picture_colors(section, decl).unwrap_or_default() {
-                result.insert((overlay_id, frame), rgb);
+                result.insert_frame(overlay_id, frame, rgb);
             }
             continue;
         }
@@ -1881,8 +1998,6 @@ pub fn compute_overlay_radar_colors(
                     .and_then(|data| ShpFile::from_bytes(data).ok())
             })
         };
-        let flags = overlay_registry.flags(overlay_id);
-        let is_tiberium = flags.is_some_and(|flags| flags.tiberium);
         let cell_anim = || {
             flags
                 .and_then(|flags| flags.cell_anim.as_deref())
@@ -1898,7 +2013,7 @@ pub fn compute_overlay_radar_colors(
                     ))
                 })
         };
-        let shp = if source == OverlayRadarColorSource::Cell && is_tiberium {
+        let shp = if cell_anim_source {
             cell_anim()
         } else {
             load_overlay_shape(
@@ -1932,15 +2047,16 @@ pub fn compute_overlay_radar_colors(
                         header.radar_color,
                     )
                 };
-                result.insert((overlay_id, frame), rgb);
+                result.insert_frame(overlay_id, frame, rgb);
             }
         }
     }
 
     log::info!(
-        "Loaded overlay SHP-header radar colors: {} entries from {} overlay IDs",
+        "Loaded overlay radar colors: {} entries from {} overlay IDs (ares={})",
         result.len(),
         overlay_names.len(),
+        ares,
     );
 
     result
@@ -2110,7 +2226,59 @@ fn pack_overlay_sprites(
             Some(&source_indices),
         )
     };
-    drop((mip_chain_rgba, source_indices));
+    drop(mip_chain_rgba);
+    // Collect lightweight 4x candidate metadata only for non-smudge sprites
+    // whose hash exists in `objects/`. Header inspection & GPU allocation are
+    // deferred until HD Art is turned ON (`OverlayHd4x::bind`).
+    let hd4x = if preserve_hd_headroom {
+        let object_names = crate::render::hd_terrain::pack_object_names();
+        if object_names.is_empty() {
+            None
+        } else {
+            let mut candidates = Vec::new();
+            let aw_usize = atlas_width as usize;
+            for (key, entry) in &entries {
+                if key.name.starts_with(SMUDGE_KEY_PREFIX) {
+                    continue;
+                }
+                let w = entry.pixel_size[0] as u32;
+                let h = entry.pixel_size[1] as u32;
+                if w == 0 || h == 0 {
+                    continue;
+                }
+                let px = (entry.uv_origin[0] * atlas_width as f32).round() as u32;
+                let py = (entry.uv_origin[1] * atlas_height as f32).round() as u32;
+                if px + w > atlas_width || py + h > atlas_height {
+                    continue;
+                }
+                let mut spr_rgba = Vec::with_capacity((w * h * 4) as usize);
+                for row in py..py + h {
+                    let start = ((row as usize) * aw_usize + px as usize) * 4;
+                    spr_rgba.extend_from_slice(&rgba[start..start + (w as usize) * 4]);
+                }
+                let hash = crate::render::hd_terrain::tile_hash(w, h, &spr_rgba);
+                if !object_names.contains(&hash) {
+                    continue;
+                }
+                let mut spr_indices = Vec::with_capacity((w * h) as usize);
+                for row in py..py + h {
+                    let start = (row as usize) * aw_usize + px as usize;
+                    spr_indices.extend_from_slice(&source_indices[start..start + w as usize]);
+                }
+                candidates.push(crate::render::hd_terrain::Overlay4xCandidate {
+                    key: key.clone(),
+                    entry: entry.clone(),
+                    hash,
+                    size: [w, h],
+                    indices: spr_indices,
+                });
+            }
+            crate::render::hd_terrain::OverlayHd4x::new(candidates, [255, 0, 255])
+        }
+    } else {
+        None
+    };
+    drop(source_indices);
     // The HD twin is made from the unmodified level-0 page (`hd_terrain::RgbaTwin`).
     let hd = preserve_hd_headroom
         .then(|| {
@@ -2132,6 +2300,7 @@ fn pack_overlay_sprites(
         entries,
         zshapes: None,
         hd,
+        hd4x,
     }
 }
 
@@ -2278,6 +2447,7 @@ fn pack_overlay_pixels_with_options(
                 offset_y: spr.offset_y,
                 draw_point_offset: spr.draw_point_offset,
                 extended: spr.extended,
+                page: 0,
             },
         );
     }
@@ -2309,6 +2479,7 @@ impl OverlayAtlas {
             art_extent: Default::default(),
             zshapes: None,
             hd: None,
+            hd4x: None,
         }
     }
 }
@@ -3434,5 +3605,196 @@ mod tests {
                 assert!(covered > 0, "zsprite={use_zsprite} zoom={zoom} drew no green pixels");
             }
         }
+    }
+
+    fn make_radar_color_shp(frame_colors: &[[u8; 3]]) -> Vec<u8> {
+        let count = frame_colors.len();
+        let header_end = 8 + count * 24;
+        let mut bytes = vec![0u8; header_end];
+        bytes[2..4].copy_from_slice(&1u16.to_le_bytes());
+        bytes[4..6].copy_from_slice(&1u16.to_le_bytes());
+        bytes[6..8].copy_from_slice(&(count as u16).to_le_bytes());
+        for (i, &[r, g, b]) in frame_colors.iter().enumerate() {
+            let h = 8 + i * 24;
+            bytes[h + 4..h + 6].copy_from_slice(&1u16.to_le_bytes());
+            bytes[h + 6..h + 8].copy_from_slice(&1u16.to_le_bytes());
+            bytes[h + 8] = 1; // uncompressed 1x1 frame
+            bytes[h + 12] = r;
+            bytes[h + 13] = g;
+            bytes[h + 14] = b;
+            let offset = bytes.len() as u32;
+            bytes[h + 20..h + 24].copy_from_slice(&offset.to_le_bytes());
+            bytes.push(1);
+        }
+        bytes
+    }
+
+    fn overlay_radar_test_fixture() -> (
+        crate::map::source::test_support::TestDirectory,
+        super::AssetManager,
+        super::OverlayTypeRegistry,
+        super::ArtRegistry,
+        super::BTreeMap<super::OverlayId, String>,
+    ) {
+        use super::*;
+        use crate::rules::ini_parser::IniFile;
+
+        let mut ini = String::from("[Animations]\n0=OREANIM\n[OverlayTypes]\n");
+        for id in 0u16..=127 {
+            let name = match id {
+                0 => "PALET01".to_string(),
+                1 => "NOSHP01".to_string(),
+                2 => "NOCOLOR".to_string(),
+                3 => "TIB01".to_string(),
+                24 => "BRIDGE1".to_string(),
+                127 => "SWAPOV".to_string(),
+                _ => format!("PAD{id:03}"),
+            };
+            ini.push_str(&format!("{id}={name}\n"));
+        }
+        ini.push_str(
+            "[PALET01]\nRadarColor=16,44,0\n\
+             [NOSHP01]\nImage=NULL\nRadarColor=255,255,255\n\
+             [NOCOLOR]\nWall=yes\n\
+             [TIB01]\nTiberium=yes\nCellAnim=OREANIM\nRadarColor=10,20,30\n\
+             [BRIDGE1]\nRadarColor=115,115,115\n\
+             [SWAPOV]\nRadarColor=10,20,30\n",
+        );
+
+        let registry = OverlayTypeRegistry::from_ini(&IniFile::from_str(&ini), None);
+        let art = ArtRegistry::from_ini(&IniFile::empty());
+        let dir = crate::map::source::test_support::TestDirectory::new("ares-overlay-radar");
+        std::fs::write(
+            dir.path().join("PALET01.SHP"),
+            make_radar_color_shp(&[[252, 0, 252]]),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("NOCOLOR.SHP"),
+            make_radar_color_shp(&[[0, 252, 0]]),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("TIB01.SHP"),
+            make_radar_color_shp(&[[210, 190, 50]]),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("OREANIM.SHP"),
+            make_radar_color_shp(&[[200, 180, 40]]),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("BRIDGE1.SHP"),
+            make_radar_color_shp(&[[0, 0, 0]]),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("SWAPOV.SHP"),
+            make_radar_color_shp(&[[10, 20, 30]]),
+        )
+        .unwrap();
+        let assets = AssetManager::from_loose_root_for_test(dir.path());
+        let names = crate::render::overlay_assets::render_overlay_names(&registry);
+        (dir, assets, registry, art, names)
+    }
+
+    /// Ares 3.0 `OverlayTypeClass_GetRadarColor` (`0x1006ACC0`, hook `0x005FED00`)
+    /// returns `OverlayTypeClass::RadarColor` for every frame without reading the
+    /// SHP header or applying the stock G/B channel swap, while `CellClass::GetRadarColor`'s
+    /// Tiberium `CellAnim` branch (`0x0047C1B3` -> `0x0069E860`) bypasses `0x005FED00`.
+    #[test]
+    fn ares_overlay_radar_colors_return_type_radar_color_and_preserve_stock_and_tiberium_cell_anim()
+    {
+        use super::*;
+
+        let (_dir, assets, registry, art, names) = overlay_radar_test_fixture();
+
+        let stock = compute_overlay_radar_colors(
+            &assets,
+            &registry,
+            OverlayRadarColorSource::Cell,
+            &names,
+            "tem",
+            "TEMPERATE",
+            &art,
+            false,
+        );
+        let ares = compute_overlay_radar_colors(
+            &assets,
+            &registry,
+            OverlayRadarColorSource::Cell,
+            &names,
+            "tem",
+            "TEMPERATE",
+            &art,
+            true,
+        );
+
+        // Non-Tiberium overlay with SHP header [252, 0, 252] and RadarColor=16,44,0.
+        assert_eq!(stock.get(0, 0), Some([252, 0, 252]));
+        assert_eq!(stock.get(0, 5), None);
+        assert_eq!(ares.get(0, 0), Some([16, 44, 0]));
+        assert_eq!(ares.get(0, 5), Some([16, 44, 0]));
+        assert_eq!(ares.get(0, u8::MAX), Some([16, 44, 0]));
+
+        // Non-Tiberium overlay with no SHP (Image=NULL) and RadarColor=255,255,255.
+        assert_eq!(stock.get(1, 0), None);
+        assert_eq!(ares.get(1, 0), Some([255, 255, 255]));
+        assert_eq!(ares.get(1, 7), Some([255, 255, 255]));
+
+        // Non-Tiberium overlay with SHP header [0, 252, 0] and no INI RadarColor.
+        assert_eq!(stock.get(2, 0), Some([0, 252, 0]));
+        assert_eq!(ares.get(2, 0), Some([0, 0, 0]));
+
+        // Structural bridge (id 24) with black SHP header and RadarColor=115,115,115.
+        assert_eq!(stock.color_or_black(24, 0), [0, 0, 0]);
+        assert_eq!(ares.color_or_black(24, 0), [115, 115, 115]);
+
+        // Stock G/B swap range (0x7F = 127) swaps only without Ares.
+        assert_eq!(stock.get(127, 0), Some([10, 30, 20]));
+        assert_eq!(ares.get(127, 0), Some([10, 20, 30]));
+
+        // CellClass::GetRadarColor's Tiberium CellAnim branch (0x0047C1B3) calls
+        // SHPStruct::GetColor (0x0069E860) directly and bypasses 0x005FED00.
+        assert_eq!(stock.get(3, 0), Some([200, 180, 40]));
+        assert_eq!(ares.get(3, 0), Some([200, 180, 40]));
+    }
+
+    /// `Preview641140` (`0x006413E2`, `OverlayRadarColorSource::OverlayType`)
+    /// calls `0x005FED00` for both non-Tiberium and Tiberium overlays, so under
+    /// Ares every overlay returns `OverlayTypeClass::RadarColor`.
+    #[test]
+    fn ares_overlay_type_radar_source_returns_type_radar_color_for_all_overlays() {
+        use super::*;
+
+        let (_dir, assets, registry, art, names) = overlay_radar_test_fixture();
+
+        let stock = compute_overlay_radar_colors(
+            &assets,
+            &registry,
+            OverlayRadarColorSource::OverlayType,
+            &names,
+            "tem",
+            "TEMPERATE",
+            &art,
+            false,
+        );
+        let ares = compute_overlay_radar_colors(
+            &assets,
+            &registry,
+            OverlayRadarColorSource::OverlayType,
+            &names,
+            "tem",
+            "TEMPERATE",
+            &art,
+            true,
+        );
+
+        assert_eq!(stock.get(0, 0), Some([252, 0, 252]));
+        assert_eq!(ares.get(0, 0), Some([16, 44, 0]));
+        assert_eq!(stock.get(3, 0), Some([210, 190, 50]));
+        assert_eq!(ares.get(3, 0), Some([10, 20, 30]));
+        assert_eq!(ares.get(3, 9), Some([10, 20, 30]));
     }
 }

@@ -196,9 +196,7 @@ impl MindScene {
     pub fn words(&self) -> [u32; 4] {
         self.sim
             .entities()
-            .get(self.mind)
-            .unwrap()
-            .rocking()
+            .rocking(self.mind)
             .map_or([0; 4], |state| state.native_bits())
     }
 
@@ -434,11 +432,15 @@ impl MindScene {
                     "direct overload store preserves the other three native words"
                 );
                 self.step();
-                let (controller, controller_core) =
-                    self.sim.entities().get_with_core(self.mind).unwrap();
+                let (_, controller_core) = self.sim.entities().get_with_core(self.mind).unwrap();
                 assert!(controller_core.status().is_object_alive() && controller_core.is_alive());
                 assert!(
-                    controller.rocking().unwrap().angle_sideways().abs()
+                    self.sim
+                        .entities()
+                        .rocking(self.mind)
+                        .unwrap()
+                        .angle_sideways()
+                        .abs()
                         > SimFixed::lit("0.005"),
                     "the next ordinary Techno visit must expose the overload's visible roll"
                 );

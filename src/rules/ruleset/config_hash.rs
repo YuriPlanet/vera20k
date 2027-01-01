@@ -33,6 +33,12 @@ impl RuleSet {
         // v34: Country starting-veterancy; optional extensions add domains below.
         b"rules-simulation-config-v34".hash(&mut hasher);
         self.source_ini_hash.hash(&mut hasher);
+        // OFF must preserve every old digest. The approved profile belongs
+        // to the deterministic Rules identity, not the controller's state.
+        if let Some(profile) = self.match_cheat() {
+            b"vera-match-cheat-v1".hash(&mut hasher);
+            profile.hash(&mut hasher);
+        }
         // Phobos' attack script actions read `[AITargetTypes]`; a stock game
         // has neither the section nor the actions, so it adds no tag.
         if self.phobos() && !self.ai_target_types.is_empty() {
@@ -366,12 +372,48 @@ impl RuleSet {
             )
             .hash(&mut hasher);
         }
-        #[cfg(feature = "phobos")]
-        {
-            b"phobos-super-availability-v1".hash(&mut hasher);
-            self.phobos_super_weapon_metadata.hash(&mut hasher);
-        }
         if self.kratos {
+            if !self.kratos_attach_effect_types.types().is_empty()
+                || self
+                    .object_list
+                    .iter()
+                    .any(|object| object.kratos_attach_effect().has_non_default_config())
+                || self
+                    .weapon_types
+                    .iter()
+                    .any(|weapon| weapon.kratos_attach_effect.has_non_default_config())
+                || self
+                    .warhead_types
+                    .iter()
+                    .any(|warhead| warhead.kratos_attach_effect.has_non_default_config())
+            {
+                b"kratos-attach-effect-v1".hash(&mut hasher);
+                let state = (
+                    &self.kratos_attach_effect_types,
+                    Self::by_upper_id(
+                        self.object_list
+                            .iter()
+                            .map(|object| (&object.id, object.kratos_attach_effect())),
+                    ),
+                    Self::by_upper_id(
+                        self.weapon_types
+                            .iter()
+                            .map(|weapon| (&weapon.id, &weapon.kratos_attach_effect)),
+                    ),
+                    Self::by_upper_id(
+                        self.warhead_types
+                            .iter()
+                            .map(|warhead| (&warhead.id, &warhead.kratos_attach_effect)),
+                    ),
+                );
+                match serde_json::to_vec(&state) {
+                    Ok(bytes) => bytes.hash(&mut hasher),
+                    Err(error) => {
+                        log::warn!("Kratos AttachEffect rules do not serialize: {error}");
+                        b"unserializable".hash(&mut hasher);
+                    }
+                }
+            }
             b"kratos-anim-damage-globals-v1".hash(&mut hasher);
             self.combat_damage
                 .allow_anim_damage_take_over_by_kratos
@@ -379,6 +421,7 @@ impl RuleSet {
             self.combat_damage
                 .allow_damage_if_debris_hit_water
                 .hash(&mut hasher);
+
             b"kratos-infantry-flh-v1".hash(&mut hasher);
             Self::by_upper_id(
                 self.object_list
@@ -1560,11 +1603,13 @@ impl RuleSet {
         // Kratos AircraftAttitude changes simulation pitch and spawn child
         // facings; customized aircraft settings join the digest while Kratos
         // plays so default rules keep their old identity.
-        if self.kratos() && self.object_list.iter().any(|object| {
-            object.category == ObjectCategory::Aircraft
+        if self.kratos()
+            && self.object_list.iter().any(|object| {
+                object.category == ObjectCategory::Aircraft
                 && *object.kratos_aircraft_attitude()
                     != crate::rules::kratos_aircraft_attitude::KratosAircraftAttitudeData::default()
-        }) {
+            })
+        {
             b"kratos-aircraft-attitude-v1".hash(&mut hasher);
             self.object_list
                 .iter()
@@ -3078,8 +3123,7 @@ impl RuleSet {
             &self.general.empulse_warhead,
         )
             .hash(&mut hasher);
-        #[cfg(feature = "phobos")]
-        {
+        if self.phobos {
             if !self.mind_control.mind_control_ignore_size
                 || self.mind_control.mind_control_link_visible_to_house
                     != crate::rules::phobos_shields::AffectedHouse::ALL
@@ -3258,7 +3302,7 @@ impl RuleSet {
         }
         // Routes and the number of re-paths answered in a frame can change.
         if self.general.astar_corridor {
-            let tag: &[u8] = b"astar-corridor-v21";
+            let tag: &[u8] = b"astar-corridor-v22";
             tag.hash(&mut hasher);
         }
         // VERA improvement: on by default; hash only when switched off so stock
@@ -3555,8 +3599,7 @@ impl RuleSet {
                 self.phobos_warhead_anim.hash(&mut hasher);
             }
         }
-        #[cfg(feature = "phobos")]
-        {
+        if self.phobos {
             let control_anims =
                 Self::by_upper_id(self.warhead_entries().filter_map(|(name, wh)| {
                     wh.mind_control_anim
@@ -3790,6 +3833,25 @@ impl RuleSet {
             })
             .collect::<BTreeMap<_, _>>()
             .hash(&mut hasher);
+        if self.kratos() {
+            let extra_fire_art_flh = self
+                .object_list
+                .iter()
+                .filter_map(|object| {
+                    let art = self
+                        .art_registry
+                        .get(&object.image)
+                        .or_else(|| self.art_registry.get(&object.id))?;
+                    let pair = &art.kratos_extra_fire_flh;
+                    (pair.base.enabled || pair.elite.enabled)
+                        .then(|| (object.id.to_ascii_uppercase(), pair.clone()))
+                })
+                .collect::<BTreeMap<_, _>>();
+            if !extra_fire_art_flh.is_empty() {
+                b"kratos-art-extra-fire-flh-v1".hash(&mut hasher);
+                extra_fire_art_flh.hash(&mut hasher);
+            }
+        }
         self.hash_building_body_config(&mut hasher);
         self.hash_building_slot_config(&mut hasher);
         hasher
@@ -3808,9 +3870,11 @@ impl RuleSet {
     /// enough, which main voxel models loaded with their first limb's half
     /// sizes, the frame count, bounds and middle frame of each animation that
     /// affects play or that a simulation owner waits on, the first weather
-    /// bolt's image height, whether a scorching or cratering animation's
-    /// frame is large, which overlay types without a CellAnim have an image,
-    /// and in an Ares game which particle AlphaImage SHPs loaded. Each is
+    /// bolt image height that lifts the Lightning Storm clouds (the stock list
+    /// and each Ares superweapon's `Lightning.Bolts=` override), whether a
+    /// scorching or cratering animation's frame is large, which overlay types
+    /// without a CellAnim have an image, and in an Ares game which particle
+    /// AlphaImage SHPs loaded. Each is
     /// the fact itself, whichever file gave it (an SHP, a VXL, a picture or
     /// a model), so equal facts fold equally whether or not the retail file
     /// is there. A file that changes only how something looks (other pixels,
@@ -3819,13 +3883,6 @@ impl RuleSet {
     /// picture) leaves the number as it is, so players with such files play
     /// together. Values the INI text decides ride along where they share a
     /// fold; the rules digest compares them already.
-    ///
-    /// RESIDUAL: of the picture-only animations a simulation owner waits on,
-    /// only a unit's `DeployingAnim=`, the Psychic Dominator's two and the
-    /// Lightning Storm's clouds are folded. Another one (a building's
-    /// delayed-fire animation, an Ares superweapon's own lists, with its
-    /// `Bolts=` image height) with other frames in two games still takes
-    /// their battles apart; a mod's files are compared with the mod.
     ///
     /// MAINTENANCE: changing what this method folds (or `StateHasher` or any
     /// folded asset catalog) changes the unmodified retail baseline digests in
@@ -3850,12 +3907,14 @@ impl RuleSet {
         self.voxel_assets.fold_loaded(&mut hasher);
         // The length and middle frame of each anim that affects play
         // (`anim_class`), and of the ones that pace a deployment
-        // (`unit_simple_deploy`), the Psychic Dominator and the Lightning
-        // Storm (`Simulation::anim_stage_and_frames`).
+        // (`unit_simple_deploy`), a delayed-fire building's ActiveAnim and
+        // SpecialAnim, the Psychic Dominator, the Lightning Storm
+        // (`Simulation::anim_stage_and_frames`) and Ares superweapon lists.
         self.art_registry
             .fold_anim_frame_bounds(self.paced_anims(), &mut hasher);
         // `LightningStorm::CreateCloudBolt` (`0x0053A16B`) lifts its clouds
-        // by half the first bolt image's height.
+        // by half the first bolt image's height: the stock list, or the
+        // active Ares superweapon's own `Lightning.Bolts=` list.
         self.general
             .weather_con_bolts
             .first()
@@ -3864,6 +3923,23 @@ impl RuleSet {
                     .anim_runtime_config(bolt)
                     .and_then(|config| config.raw_shp_height)
             })
+            .hash(&mut hasher);
+        self.ares_super_weapon_metadata
+            .iter()
+            .filter_map(|(id, metadata)| {
+                let lightning = metadata.launch().lightning();
+                if lightning.cloud_height >= 0 {
+                    return None;
+                }
+                let bolts = lightning.bolts.as_deref()?;
+                let height = bolts.first().map(|bolt| {
+                    self.art_registry
+                        .anim_runtime_config(bolt)
+                        .and_then(|config| config.raw_shp_height)
+                });
+                Some((id.as_str(), height))
+            })
+            .collect::<Vec<_>>()
             .hash(&mut hasher);
         // The smudge a scorching or cratering anim leaves (`anim_class::ai`).
         self.art_registry.fold_smudge_frame_classes(&mut hasher);
@@ -3883,22 +3959,74 @@ impl RuleSet {
 
     /// The picture-only AnimTypes a simulation owner waits on, which
     /// [`Self::file_inputs_hash`] folds with the ones that affect play: each
-    /// unit's `DeployingAnim=` and `DeployingAnims=`, the Psychic Dominator's
-    /// two and the Lightning Storm's clouds.
+    /// unit's `DeployingAnim=` and `DeployingAnims=`, a building whose art
+    /// sets `IsAnimDelayedFire=yes` and its regular `ActiveAnim`/`SpecialAnim`
+    /// entries, the Psychic Dominator's two, the Lightning Storm's clouds and
+    /// an Ares superweapon's own `Lightning.Clouds=`/`Lightning.Bolts=`/
+    /// `Lightning.Debris=` lists.
     fn paced_anims(&self) -> impl Iterator<Item = &str> {
-        self.object_list
-            .iter()
-            .filter_map(|object| object.deploying_anim.as_deref())
-            .chain(
-                self.object_list
-                    .iter()
-                    .flat_map(|object| object.deploying_anims.iter().map(String::as_str)),
-            )
-            .chain([
-                self.general.dominator_first_anim.as_str(),
-                self.general.dominator_second_anim.as_str(),
-            ])
-            .chain(self.general.weather_con_clouds.iter().map(String::as_str))
+        let mut anims: Vec<&str> = Vec::new();
+        for object in &self.object_list {
+            if let Some(name) = object.deploying_anim.as_deref() {
+                anims.push(name);
+            }
+            anims.extend(object.deploying_anims.iter().map(String::as_str));
+            if object.category != ObjectCategory::Building {
+                continue;
+            }
+            let Some(entry) = self
+                .art_registry
+                .resolve_metadata_entry(&object.id, &object.image)
+            else {
+                continue;
+            };
+            if !entry.is_anim_delayed_fire {
+                continue;
+            }
+            for anim in &entry.building_anims {
+                if anim.native_slot != 3 && anim.native_slot != 10 {
+                    continue;
+                }
+                anims.push(anim.anim_type.as_str());
+                if let Some(damaged) = &anim.damaged_variant {
+                    anims.push(damaged.anim_type.as_str());
+                }
+                if let Some(garrisoned) = &anim.garrisoned_variant {
+                    anims.push(garrisoned.anim_type.as_str());
+                }
+            }
+        }
+        anims.push(self.general.dominator_first_anim.as_str());
+        anims.push(self.general.dominator_second_anim.as_str());
+        anims.extend(self.general.weather_con_clouds.iter().map(String::as_str));
+        for metadata in self.ares_super_weapon_metadata.values() {
+            let lightning = metadata.launch().lightning();
+            for list in [&lightning.clouds, &lightning.bolts, &lightning.debris] {
+                if let Some(names) = list {
+                    anims.extend(names.iter().map(String::as_str));
+                }
+            }
+        }
+        anims.into_iter()
+    }
+
+    /// The first bolt animation whose SHP height lifts the Lightning Storm
+    /// clouds: the stock `[General] WeatherConBolts=` first and each Ares
+    /// superweapon's own `Lightning.Bolts=` first, when it has one and its
+    /// `Lightning.CloudHeight` is negative.
+    fn lightning_bolt_height_anims(&self) -> impl Iterator<Item = &str> {
+        let general = self.general.weather_con_bolts.first().map(String::as_str);
+        let per_weapon = self
+            .ares_super_weapon_metadata
+            .values()
+            .filter_map(|metadata| {
+                let lightning = metadata.launch().lightning();
+                if lightning.cloud_height >= 0 {
+                    return None;
+                }
+                lightning.bolts.as_deref()?.first().map(String::as_str)
+            });
+        general.into_iter().chain(per_weapon)
     }
 
     /// VERA: the game-folder files (a loose file's name, else an archive's,
@@ -3911,10 +4039,9 @@ impl RuleSet {
     /// (`retail_sources::FolderFiles`), and a refused start names them
     /// (`agreement::start_changes_text`).
     pub fn file_input_folder_files(&self) -> Vec<String> {
-        let weather_bolt = self.general.weather_con_bolts.first().map(String::as_str);
         let mut files: std::collections::BTreeSet<&str> = self
             .art_registry
-            .anim_folder_files(self.paced_anims(), weather_bolt);
+            .anim_folder_files(self.paced_anims(), self.lightning_bolt_height_anims());
         files.extend(self.buildup_assets.folder_files());
         files.extend(self.terrain_assets.folder_files());
         files.extend(self.rubble_assets.folder_files());

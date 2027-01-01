@@ -150,6 +150,13 @@ pub struct VoxelAnimType {
     /// effective splash list instead of the first/last pick.
     #[serde(default)]
     pub splash_anims_pick_random: bool,
+    /// Phobos `VoxelAnimTypeExt::LaserTrail_Types` (`LaserTrail.Types=`, list
+    /// of `[LaserTrailTypes]` names, default empty): trails attached to a
+    /// VoxelAnim. Phobos reads this on the Rules `[VoxelAnimType]`; the user
+    /// can also place it in `artmd.ini` on the image section, which the ART
+    /// entry takes first when non-empty.
+    #[serde(default)]
+    pub laser_trail_types: Vec<String>,
     /// The `ShareBodyData`/`ShareTurretData`/`ShareBarrelData` flags. All
     /// three destinations are the single body VXL slot (`+0xB0`/`+0xB4`) —
     /// the type has only one model — so only the `ShareSource=` offset
@@ -201,6 +208,7 @@ impl VoxelAnimType {
             wake_anims: Vec::new(),
             splash_anims: None,
             splash_anims_pick_random: false,
+            laser_trail_types: Vec::new(),
             share_body_data: false,
             share_turret_data: false,
             share_barrel_data: false,
@@ -278,6 +286,9 @@ impl VoxelAnimType {
             out.splash_anims_pick_random = section
                 .read_phobos_nullable_bool("SplashAnims.PickRandom", None)
                 .unwrap_or(false);
+            out.laser_trail_types =
+                crate::rules::laser_trail_type::read_name_tokens(section, "LaserTrail.Types")
+                    .unwrap_or_default();
             // `ExtraShadow=` is documented on `[VoxelAnimType]` but Phobos has
             // no consumer for `VoxelAnimTypeExt::ExtraShadow` (its only reader
             // is `AnimTypeExt` for `AnimClass::DrawIt @ 0x423365`), so VERA

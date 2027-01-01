@@ -352,6 +352,7 @@ impl Simulation {
             bunker_wall_events: Default::default(),
             team_script_vm: Default::default(),
             auto_death_objects: Default::default(),
+            transport_reloaders: Default::default(),
             houses: crate::sim::houses::Houses::default(),
             map: WorldMap::new(),
             radiation: crate::sim::radiation::RadiationState::default(),

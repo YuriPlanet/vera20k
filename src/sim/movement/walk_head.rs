@@ -109,10 +109,12 @@ pub(super) fn raw_receiver(
 
 /// The ground-plane Marks the infantry on the map hold, one per man, for
 /// [`RawCellOccupationGrid::rebuild_infantry_counts`] after a load: each
-/// infantryman out of Limbo (and neither falling nor in a tube) holds his
-/// Mark where his locomotor's Limbo would clear it. Fly and Rocket hold none;
-/// Jumpjet holds a mark only when grounded or landing-latched; Teleport marks
-/// its resolved destination when set.
+/// infantryman out of Limbo (and not in a tube) holds his Mark where his
+/// locomotor's Limbo would clear it. Fly and Rocket hold none; Jumpjet holds a
+/// mark only when grounded or landing-latched; Teleport marks its resolved
+/// destination when set. A falling man holds one only at the head of a step
+/// Scatter started in the air (`0x0051D478`), not at that of a step he was
+/// taking on a bridge deck when it fell.
 pub(crate) fn infantry_ground_raw_marks(
     entities: &crate::sim::entity_store::EntityStore,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -122,8 +124,13 @@ pub(crate) fn infantry_ground_raw_marks(
     entities
         .values_of_category(crate::map::entities::EntityCategory::Infantry)
         .filter_map(|entity| {
+            let in_tube = entities.active_tube(entity.stable_id()).is_some();
             let (_, status) = entities.get_with_status(entity.stable_id())?;
-            if status.in_limbo() || entity.is_falling_down() || entity.active_tube().is_some() {
+            let falling = entity.is_falling_down();
+            if status.in_limbo()
+                || in_tube
+                || (falling && super::foot_coordinate::stored_head(entity).is_none())
+            {
                 return None;
             }
             let loco = entity.locomotor.as_ref()?;
@@ -164,7 +171,8 @@ pub(crate) fn infantry_ground_raw_marks(
                     )
                 }
             };
-            let (key, layer, _) = raw_receiver(coord, true, terrain, fallback);
+            // As his Clear would, by height alone: the deck may be gone.
+            let (key, layer, _) = raw_receiver(coord, !falling, terrain, fallback);
             (layer == super::locomotor::MovementLayer::Ground).then_some(key)
         })
         .collect()

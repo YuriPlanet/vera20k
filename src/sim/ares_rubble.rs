@@ -371,7 +371,7 @@ pub(crate) fn rubble_destroyed_switch(
     rules: &RuleSet,
 ) -> Option<RubbleSwitch> {
     let building = entities.get(building_id)?;
-    if building.category() != EntityCategory::Structure {
+    if !building.category().is_structure() {
         return None;
     }
     let switch = &interner

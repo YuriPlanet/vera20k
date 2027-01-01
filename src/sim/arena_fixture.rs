@@ -374,8 +374,12 @@ pub fn install_status_miner_cargo(
 
 /// Explicit Foot+694 prior for an object-action consumer comparison. Actual
 /// attachment, detachment and parasite AI remain with the parasite owner.
-pub fn install_action_infestation(entity: &mut crate::sim::game_entity::GameEntity, owner: u64) {
-    entity.parasite_mut().set_eater_for_test(Some(owner));
+pub fn install_action_infestation(
+    entities: &mut crate::sim::entity_store::EntityStore,
+    id: u64,
+    owner: u64,
+) {
+    entities.set_eater_for_test(id, Some(owner));
 }
 
 /// Explicit retained-count prior for a drawing comparison. Capture and release

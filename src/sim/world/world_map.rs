@@ -65,6 +65,9 @@ pub struct WorldMap {
     /// (`ice`, docs/en/ts-ice.md). Empty unless the map runs ice.
     #[serde(default)]
     pub(super) ice_cracks: Vec<super::ice::CrackedIce>,
+    /// Timed charges fixed to the ice, in planting order.
+    #[serde(default)]
+    pub(super) ice_charges: super::ice::IceCharges,
     /// The second step of the last terrain dent, Firestorm's one pending
     /// slot (`terrain_deformation`). Only terrain deformation fills it.
     pub(super) terrain_dent: Option<super::terrain_deformation::PendingTerrainDent>,
@@ -144,6 +147,7 @@ impl WorldMap {
             real_cell_bridge_flags_0x1180: self.real_cell_bridge_flags_0x1180.clone(),
             dynamic_terrain_cells: self.dynamic_terrain_cells.clone(),
             ice_cracks: self.ice_cracks.clone(),
+            ice_charges: self.ice_charges.clone(),
             terrain_dent: self.terrain_dent.clone(),
             bridge_state: self.bridge_state.clone(),
             pending_bridge_collapses: self.pending_bridge_collapses.clone(),
@@ -178,6 +182,7 @@ impl WorldMap {
             real_cell_bridge_flags_0x1180: RealCellBridgeFlags0x1180::default(),
             dynamic_terrain_cells: Default::default(),
             ice_cracks: Vec::new(),
+            ice_charges: Default::default(),
             terrain_dent: None,
             bridge_state: None,
             pending_bridge_collapses: Default::default(),

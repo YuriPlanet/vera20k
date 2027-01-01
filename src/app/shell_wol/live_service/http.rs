@@ -1,5 +1,6 @@
 //! Blocking HTTPS is confined to this worker. Session bearer tokens never
-//! enter Debug output, file storage, error strings, or the gameplay client state.
+//! enter Debug output, file storage, error strings, or the gameplay client state
+//! ([`session_id`] does).
 
 use crate::util::time::{Duration, Instant};
 use base64::Engine;
@@ -363,6 +364,8 @@ pub enum Response {
         attempt: u64,
         generated_guest: bool,
         player_id: String,
+        /// This session's [`session_id`].
+        session_id: String,
         nickname: String,
         motd: Option<String>,
         /// A password sign-in with `remember`: what signs this computer in
@@ -375,10 +378,14 @@ pub enum Response {
         official_rulesets: bool,
         /// The lobby offers `auto_ready_option`.
         auto_ready_option: bool,
+        /// The lobby offers `computer_takeover`.
+        computer_takeover: bool,
         /// The lobby offers `chat_box`.
         chat_box: bool,
         /// The lobby offers `start_prompt`.
         start_prompt: bool,
+        /// The lobby offers `match_exit`.
+        match_exit: bool,
     },
     LoginFailed {
         attempt: u64,
@@ -510,8 +517,8 @@ enum RequestFailure {
     /// 409 `match_active`: the lobby refuses a command this player's own
     /// running match blocks (docs/en/lobby-protocol.md "Watching").
     MatchActive,
-    /// 400 `invalid_options` ([`CommandFailure::InvalidOptions`]).
-    InvalidOptions,
+    /// 400 `invalid_options` can also mean the selected mode is unavailable.
+    InvalidOptions(Option<&'static str>),
     /// 409 `stale_revision` ([`CommandFailure::StaleRevision`]).
     StaleRevision,
     /// 426 `upgrade_required` (docs/en/lobby-protocol.md), with the lobby's
@@ -618,6 +625,8 @@ pub enum CommandFailure {
     /// 400 `invalid_options`: the lobby cannot take the room's options, as
     /// one from before a field they carry (`launch.options.teams`) does.
     InvalidOptions,
+    /// A mode or matchmaking rule, independent of support for optional fields.
+    RoomRestriction(&'static str),
     /// 409 `stale_revision`: the room has moved on from the settings a
     /// `ready`, `map_status` or `start` was for (they changed, or a player
     /// came or went), or has none yet.
@@ -678,7 +687,24 @@ impl RequestFailure {
                 status,
                 code: crate::app::services_protocol::WATCH_BANNED,
             },
-            Some("invalid_options") if status == 400 => Self::InvalidOptions,
+            Some("invalid_options") if status == 400 => {
+                // The lobby uses one code for schema and policy refusals. Only
+                // the generic response calls for older-lobby compatibility.
+                const RESTRICTIONS: [&str; 4] = [
+                    "This game mode has no published online rules.",
+                    "The selected game mode does not match the official rules.",
+                    "Quick Match plays the original game.",
+                    "The matchmaker selects the game mode.",
+                ];
+                match value.as_ref().and_then(|v| v["error"]["message"].as_str()) {
+                    None | Some("Invalid game settings.") => Self::InvalidOptions(None),
+                    Some(message) => match RESTRICTIONS.into_iter().find(|&text| text == message) {
+                        Some(reason) => Self::InvalidOptions(Some(reason)),
+                        // Keep the settings, but never echo arbitrary server text.
+                        None => Self::Status(status),
+                    },
+                }
+            }
             Some("stale_revision") if status == 409 => Self::StaleRevision,
             Some("maintenance") if status == 503 => {
                 Self::Maintenance(plain_message(value.as_ref()))
@@ -772,7 +798,8 @@ impl RequestFailure {
                 CommandFailure::Rejected(crate::app::services_protocol::WATCH_MATCH_ACTIVE)
             }
             Self::ChannelRejected { code, .. } => CommandFailure::Rejected(*code),
-            Self::InvalidOptions => CommandFailure::InvalidOptions,
+            Self::InvalidOptions(Some(reason)) => CommandFailure::RoomRestriction(reason),
+            Self::InvalidOptions(None) => CommandFailure::InvalidOptions,
             Self::StaleRevision => CommandFailure::StaleRevision,
             _ if operation == "watch_chat" && self.status() == 429 => CommandFailure::RateLimited,
             _ if matches!(self.status(), 0 | 429 | 500..=599) => CommandFailure::Retryable,
@@ -789,7 +816,7 @@ impl RequestFailure {
             | Self::AlreadyFinished
             | Self::MatchActive
             | Self::StaleRevision => 409,
-            Self::InvalidOptions => 400,
+            Self::InvalidOptions(_) => 400,
             Self::UpgradeRequired(_) => 426,
             Self::Maintenance(_) | Self::Full(_) => 503,
             Self::Account { status, .. } => *status,
@@ -811,10 +838,10 @@ struct Client {
     /// The `Vera-Changes` header its sign-ins send, from the last
     /// `Request::OpenSession`.
     changes: String,
-    /// The match `/v1/match/resume` recovers after a lost event history and
-    /// a held bearer's logout finishes first: the live service's, as
-    /// `Request::HoldMatch` last named it, or a returning launcher's from
-    /// `AdoptSession` until the service holds it.
+    /// The match `/v1/match/resume` recovers after a lost event history or
+    /// late word of a leave, and a held bearer's logout finishes first: the
+    /// live service's, as `Request::HoldMatch` last named it, or a returning
+    /// launcher's from `AdoptSession` until the service holds it.
     active_match: Option<String>,
     /// The bearer came from an external launcher, not `/v1/sessions`.
     spawned: bool,
@@ -867,6 +894,13 @@ fn spawned_request_prefix() -> String {
     }
     let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
     format!("g{hex}-")
+}
+
+/// What the lobby knows a session by: its bearer's SHA-256. It opens nothing,
+/// and no other player can tell it.
+pub fn session_id(token: &str) -> String {
+    base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .encode(crate::util::sha256::sha256_bytes(token.as_bytes()))
 }
 
 fn decode_session(value: Value, requested_nickname: &str) -> Result<Session, RequestFailure> {
@@ -1235,6 +1269,13 @@ macro_rules! serial_driver {
         }
     }
 
+    /// Asks the lobby for this player's place in the match the live service holds.
+    $($asynchronous)? fn resume_match(&mut self, output: &Sender<Response>) -> Result<(), RequestFailure> {
+        let match_id = self.active_match.as_deref().ok_or(RequestFailure::AlreadyFinished)?;
+        let value = platform_await!(self.request(&format!("/v1/match/resume?match_id={match_id}"), None))?;
+        self.accept_match_resume(value, output)
+    }
+
     $($asynchronous)? fn session_failed(&mut self, error: RequestFailure, output: &Sender<Response>) -> bool {
         if let RequestFailure::UpgradeRequired(message) = error {
             // A 426 refuses this request alone: the session stays, and its
@@ -1242,12 +1283,8 @@ macro_rules! serial_driver {
             let _ = output.send(Response::Outdated { message });
             return false;
         }
-        if error == RequestFailure::LostCursor
-            && let Some(match_id) = self.active_match.clone()
-        {
-            let recovered = platform_await!(self
-                .request(&format!("/v1/match/resume?match_id={match_id}"), None))
-                .and_then(|value| self.accept_match_resume(value, output));
+        if error == RequestFailure::LostCursor && self.active_match.is_some() {
+            let recovered = platform_await!(self.resume_match(output));
             // Shell event history is separate from the committed gameplay
             // journal. Network failures keep the same bearer/identity/cursor
             // until a matching active-match recovery succeeds.
@@ -1462,6 +1499,7 @@ macro_rules! serial_driver {
                 }));
                 match result {
                     Ok(session) => {
+                        let session_id = session_id(&session.token);
                         client.token = Some(session.token);
                         failed_polls = 0;
                         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -1471,12 +1509,15 @@ macro_rules! serial_driver {
                                 attempt,
                                 generated_guest: matches!(credential, Credential::GeneratedGuest),
                                 player_id: session.player_id,
+                                session_id,
                                 nickname: session.nickname,
                                 motd: session.motd,
                                 lobby_visits: session.features.iter().any(|feature| feature == "visit_lobby"),
                                 official_rulesets: session.features.iter().any(|feature| feature == "official_rulesets"),
                                 auto_ready_option: session.features.iter().any(|feature| feature == "auto_ready_option"),
+                                computer_takeover: session.features.iter().any(|feature| feature == "computer_takeover"),
                                 start_prompt: session.features.iter().any(|feature| feature == "start_prompt"),
+                                match_exit: session.features.iter().any(|feature| feature == "match_exit"),
                                 campaign_rooms: session.features.iter().any(|feature| feature == "campaign_rooms"),
                                 chat_box: session.features.iter().any(|feature| feature == "chat_box"),
                                 sign_in_token: session
@@ -1615,6 +1656,17 @@ macro_rules! serial_driver {
                 match result {
                     Ok(()) => {
                         let _ = output.send(Response::CommandCompleted { id, operation });
+                    }
+                    // The lobby counts this player as gone: word of an earlier
+                    // leave reached it after they were back. It lets them in
+                    // again, unless their match is over.
+                    Err(RequestFailure::AlreadyFinished) if operation == "renew_relay" => {
+                        let read = client.cursor;
+                        if platform_await!(client.resume_match(&output)).is_ok() {
+                            // No history is lost here: read on where it was.
+                            client.cursor = read;
+                            log::info!("The lobby had counted this player as gone and let them back in");
+                        }
                     }
                     Err(error) if client.watching && operation == "watch_chat" => {
                         // A launcher's watcher shares the launcher's bearer: never tear
@@ -1814,6 +1866,31 @@ mod tests {
             "token": base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([0; 32]),
             "expires_at": u64::MAX,
         })
+    }
+
+    #[test]
+    fn room_restrictions_do_not_suggest_dropping_optional_settings() {
+        let refusal = |message: &str| {
+            let body = json!({"error":{"code":"invalid_options","message":message}});
+            RequestFailure::answer("/v1/commands", 400, &serde_json::to_vec(&body).unwrap())
+                .command_failure("options")
+        };
+        for reason in [
+            "This game mode has no published online rules.",
+            "The selected game mode does not match the official rules.",
+            "Quick Match plays the original game.",
+            "The matchmaker selects the game mode.",
+        ] {
+            assert_eq!(refusal(reason), CommandFailure::RoomRestriction(reason));
+        }
+        assert_eq!(
+            refusal("Invalid game settings."),
+            CommandFailure::InvalidOptions
+        );
+        assert!(matches!(
+            refusal("untrusted text"),
+            CommandFailure::Rejected(_)
+        ));
     }
 
     #[test]
@@ -2220,6 +2297,86 @@ mod tests {
         };
         assert_eq!(event.kind, "relay_renewed");
         assert_eq!(event.payload["match_id"], id);
+    }
+
+    /// docs/en/lobby-protocol.md "Computer Takeover": the report that a player
+    /// left for now can reach the lobby after they are back. Their next renewal
+    /// gets them their place again, unless the match is over by then, and the
+    /// lobby's events are read on from where they were. A finish the lobby
+    /// refuses the same way leaves it at that.
+    #[test]
+    fn a_player_who_is_back_keeps_their_place_when_word_of_their_leave_comes_late() {
+        const MATCH: &str = "11111111-1111-1111-1111-111111111111";
+        for over in [false, true] {
+            let (address, lobby) = local_lobby(move |head, _| match request_path(head) {
+                path if path.starts_with("/v1/match/resume") && !over => (
+                    200,
+                    json!({"match_id":MATCH,"cursor":31,"relay":{
+                        "address":"127.0.0.1:5000","ticket":"test","packet_key":"test",
+                        "payload_key":"test","source_index":1,"ordering_certificate":"test"}}),
+                ),
+                path if path.starts_with("/v1/events") => (200, json!({"cursor":30,"events":[]})),
+                _ => (409, json!({"error":{"code":"unknown_match"}})),
+            });
+            let (requests, input) = std::sync::mpsc::channel();
+            let (output, responses) = std::sync::mpsc::channel();
+            let stopping = Arc::new(AtomicBool::new(false));
+            let worker = {
+                let stopping = Arc::clone(&stopping);
+                let base = format!("http://{address}");
+                std::thread::spawn(move || run(base, "test-build".into(), input, output, stopping))
+            };
+            requests
+                .send(Request::AdoptSession {
+                    token: MATCH.into(),
+                    cursor: 20,
+                    resume: Some((MATCH.into(), 30)),
+                    watch: None,
+                })
+                .unwrap();
+            for (id, operation) in [(1, "renew_relay"), (2, "finish")] {
+                requests
+                    .send(Request::Command {
+                        id,
+                        operation,
+                        payload: json!({"match_id":MATCH}),
+                    })
+                    .unwrap();
+            }
+            let mut renewed = 0;
+            loop {
+                match responses.recv_timeout(Duration::from_secs(10)).unwrap() {
+                    Response::Event(event) => {
+                        assert_eq!(event.kind, "relay_renewed");
+                        assert_eq!(event.payload["match_id"], MATCH);
+                        renewed += 1;
+                    }
+                    Response::CommandFailed {
+                        operation: "finish",
+                        failure,
+                        ..
+                    } => {
+                        assert_eq!(failure, CommandFailure::AlreadyFinished);
+                        break;
+                    }
+                    _ => panic!("the lobby's refusal ended more than the renewal"),
+                }
+            }
+            assert_eq!(renewed, usize::from(!over));
+            stopping.store(true, Ordering::Release);
+            drop(requests);
+            worker.join().unwrap();
+            let asked: Vec<_> = close_lobby(address, lobby)
+                .iter()
+                .filter(|(head, _)| !request_path(head).starts_with("/v1/events"))
+                .map(|(head, body)| match body["operation"].as_str() {
+                    Some(operation) => format!("{operation} after {}", body["after"]),
+                    None => request_path(head).to_owned(),
+                })
+                .collect();
+            let resume = format!("/v1/match/resume?match_id={MATCH}");
+            assert_eq!(asked, ["renew_relay after 30", &resume, "finish after 30"]);
+        }
     }
 
     /// docs/en/spawn.md "Online rooms": a game reads its launcher's session

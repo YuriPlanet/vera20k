@@ -33,7 +33,7 @@ const BEAMS: usize = 2;
 const MARGIN: f32 = 4.0;
 /// Detection and the minimap share the original three-cell signal ramp.
 const REACH_EDGE: f32 = 3.0;
-/// The ground shader eases in from 0.50 to 0.96, or 2.76 cells on flat ground.
+/// The ground shader fades inward over 2.82 cells for an array and 2.76 for a fixed station.
 /// The wider gradient never changes the receiver's signal.
 const GROUND_EDGE: f32 = 6.0;
 /// A hole in the coverage, or an island of it, with fewer cells is dropped.
@@ -285,6 +285,28 @@ pub(super) struct Emitter {
 impl Emitter {
     pub(super) fn distance(self, [x, y]: [f32; 2]) -> f32 {
         (x - self.center[0]).hypot(y - self.center[1])
+    }
+
+    /// Trace just the tracked aircraft, without expanding the ground field
+    /// or building a second coverage texture for every moving radar.
+    pub(super) fn clear_to_air(self, relief: &Relief, [x, y, z]: [f32; 3]) -> bool {
+        let [cx, cy] = self.center;
+        let Some(home) = relief.index(cx as usize, cy as usize) else {
+            return false;
+        };
+        if x < 0. || y < 0. || relief.index(x as usize, y as usize).is_none() {
+            return false;
+        }
+        let mast = f32::from(relief.middle[home]) + BEAM_HEIGHT;
+        let steps = (self.distance([x, y]) * 2.).ceil() as u32;
+        (1..steps).all(|i| {
+            let t = i as f32 / steps as f32;
+            let column = (cx + (x - cx) * t) as usize;
+            let row = (cy + (y - cy) * t) as usize;
+            relief
+                .index(column, row)
+                .is_none_or(|cell| f32::from(relief.middle[cell]) < mast + (z - mast) * t)
+        })
     }
 
     /// Check the receiving surface as well as the ground on the way there.

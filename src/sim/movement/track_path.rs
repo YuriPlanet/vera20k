@@ -49,9 +49,11 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::aircraft::carryall::is_carryall;
 use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::ares_tunnel::AresTunnels;
+use crate::sim::bomb::BombList;
 use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::cell_rect::PlayfieldBounds;
-use crate::sim::combat::in_range::techno_can_fire_at_target;
+use crate::sim::combat::in_range::techno_can_fire_at_target_with_world;
+use crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::find_nearby_cell::nearby_wheel_cell;
@@ -108,7 +110,7 @@ use crate::util::native_x87::distance_3d_leptons;
 
 /// A Unit on Drive or Ship, whose class setter is Unit 0x741970.
 fn track_unit(entity: &GameEntity) -> bool {
-    entity.category() == EntityCategory::Unit
+    entity.category().is_unit()
         && entity.locomotor.as_ref().is_some_and(|loco| {
             matches!(
                 loco.active_kind(),
@@ -120,7 +122,7 @@ fn track_unit(entity: &GameEntity) -> bool {
 /// A Unit on a Hover locomotor: the Unit setter's Foot tail reaches Hover
 /// Move_To (0x00514D90) and Stop_Moving (0x00516320).
 fn hover_unit(entity: &GameEntity) -> bool {
-    entity.category() == EntityCategory::Unit
+    entity.category().is_unit()
         && entity
             .locomotor
             .as_ref()
@@ -130,7 +132,7 @@ fn hover_unit(entity: &GameEntity) -> bool {
 /// A Unit on a Walk locomotor (no retail VehicleType; a map may assign one):
 /// the Unit setter's Foot tail reaches Walk Move_To (0x0075ACB0).
 fn walk_unit(entity: &GameEntity) -> bool {
-    entity.category() == EntityCategory::Unit
+    entity.category().is_unit()
         && entity.locomotor.as_ref().is_some_and(|loco| {
             matches!(
                 loco.active_kind(),
@@ -143,7 +145,7 @@ fn walk_unit(entity: &GameEntity) -> bool {
 /// is the Chrono Warp's (`SuperClass::Launch @ 0x006CCB4A`): the Unit
 /// setter's Foot tail reaches Teleport Move_To (`0x00718100`).
 fn teleport_unit(entity: &GameEntity) -> bool {
-    entity.category() == EntityCategory::Unit
+    entity.category().is_unit()
         && entity
             .locomotor
             .as_ref()
@@ -153,7 +155,7 @@ fn teleport_unit(entity: &GameEntity) -> bool {
 /// A Unit on a Tunnel locomotor: the Unit setter's Foot tail reaches Tunnel
 /// Move_To (`0x00728AF0`).
 fn tunnel_unit(entity: &GameEntity) -> bool {
-    entity.category() == EntityCategory::Unit
+    entity.category().is_unit()
         && entity
             .locomotor
             .as_ref()
@@ -164,7 +166,7 @@ fn tunnel_unit(entity: &GameEntity) -> bool {
 /// `Stop_Moving` through the same Unit setter. The Foot tail then calls
 /// `JumpjetLocomotionClass::Move_To` (`0x0054B1C0`) or `Stop_Moving` (`0x0054B4D0`).
 fn jumpjet_unit(entity: &GameEntity) -> bool {
-    entity.category() == EntityCategory::Unit
+    entity.category().is_unit()
         && entity
             .locomotor
             .as_ref()
@@ -176,7 +178,7 @@ fn jumpjet_unit(entity: &GameEntity) -> bool {
 /// Teleporter arm, which swaps a Drive in over the Teleport primary or ends
 /// it, before the Foot tail.
 fn teleporter_unit(interner: &StringInterner, entity: &GameEntity, rules: &RuleSet) -> bool {
-    entity.category() == EntityCategory::Unit
+    entity.category().is_unit()
         && entity_object_type(interner, entity, rules).is_some_and(|object| object.teleporter)
 }
 
@@ -394,6 +396,7 @@ impl Simulation {
                 &self.house_alliances,
                 &mut *self.team_script_vm,
                 &self.houses,
+                &self.bombs,
                 &self.map,
                 id,
                 rules,
@@ -435,6 +438,7 @@ impl Simulation {
                 &self.house_alliances,
                 &mut *self.team_script_vm,
                 &self.houses,
+                &self.bombs,
                 &self.map,
                 id,
                 rules,
@@ -473,6 +477,7 @@ impl Simulation {
             &self.house_alliances,
             &mut *self.team_script_vm,
             &self.houses,
+            &self.bombs,
             &self.map,
             id,
             rules,
@@ -491,6 +496,8 @@ pub(super) fn foot_can_fire_at_target(
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     alliances: &HouseAlliances,
+    houses: &Houses,
+    bombs: &BombList,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     binary_frame: u32,
@@ -499,7 +506,12 @@ pub(super) fn foot_can_fire_at_target(
     registry: Option<&OverlayTypeRegistry>,
 ) -> Option<bool> {
     let target = entities.attack_target_of(id)?;
-    Some(techno_can_fire_at_target(
+    let world = WeaponSelectionWorld {
+        houses,
+        bombs,
+        occupancy: Some(occupancy),
+    };
+    Some(techno_can_fire_at_target_with_world(
         occupancy,
         entities,
         interner,
@@ -512,6 +524,7 @@ pub(super) fn foot_can_fire_at_target(
         target,
         rules,
         registry,
+        Some(&world),
     ))
 }
 
@@ -533,6 +546,7 @@ pub(super) fn drop_unfireable_target(
     alliances: &HouseAlliances,
     teams: &mut dyn TeamRoster,
     houses: &Houses,
+    bombs: &BombList,
     map: &WorldMap,
     id: u64,
     rules: &RuleSet,
@@ -544,6 +558,8 @@ pub(super) fn drop_unfireable_target(
         interner,
         terrain_objects,
         alliances,
+        houses,
+        bombs,
         map.resolved_terrain.as_ref(),
         map.overlay_grid.as_ref(),
         session.binary_frame(),
@@ -612,6 +628,7 @@ fn finish_track_path_tail(
     alliances: &HouseAlliances,
     teams: &mut dyn TeamRoster,
     houses: &Houses,
+    bombs: &BombList,
     map: &WorldMap,
     id: u64,
     rules: &RuleSet,
@@ -632,6 +649,7 @@ fn finish_track_path_tail(
             alliances,
             teams,
             houses,
+            bombs,
             map,
             id,
             rules,
@@ -1364,7 +1382,7 @@ impl Simulation {
                 .substrate
                 .entities
                 .get(contact)
-                .is_some_and(|contact| contact.category() == EntityCategory::Infantry)
+                .is_some_and(|contact| contact.category().is_infantry())
         {
             crate::sim::radio::transmit_to_contact(
                 self,
@@ -1443,7 +1461,7 @@ impl Simulation {
             _ => None,
         };
         let original_building = requested_object
-            .filter(|(_, category)| *category == EntityCategory::Structure)
+            .filter(|(_, category)| (*category).is_structure())
             .map(|(id, _)| id);
         let enter_building = original_building.and_then(|building| {
             let object = entity_object_type(
@@ -1465,7 +1483,7 @@ impl Simulation {
         // NavCom. Foot70D7E0 owns HELLO/CanEnter on the next object turn.
         // Reuse that pending-entry owner for vehicles as well as depots.
         let mobile_target = requested_object
-            .filter(|(_, category)| *category == EntityCategory::Unit)
+            .filter(|(_, category)| (*category).is_unit())
             .map(|(id, _)| id);
         // 741CE5..741D0D: a `UnitAbsorb=` building waits there too, whatever
         // its contacts; with Ares 3.0 a `Tunnel=` one as well (10017830,
@@ -2216,7 +2234,7 @@ fn unit_dock_arm(
     let Some(object) = entity_object_type(interner, actor, rules) else {
         return UnitDockArm::Keep;
     };
-    if actor.category() != EntityCategory::Unit
+    if !actor.category().is_unit()
         || !(object.harvester || object.weeder)
         || !rules.harvester_can_dock_at(
             interner.resolve(actor.type_ref()),
@@ -2282,7 +2300,7 @@ fn unit_dock_arm(
         NavTargetRef::Object { id: target } => substrate
             .entities
             .get(target)
-            .filter(|target| target.category() == EntityCategory::Structure)
+            .filter(|target| target.category().is_structure())
             .map(|_| target),
         _ => None,
     };
@@ -2371,7 +2389,7 @@ fn unit_destination_power_on(
         };
         candidate != id
             && entities.get(candidate).is_some_and(|building| {
-                building.category() == EntityCategory::Structure
+                building.category().is_structure()
                     && entity_object_type(interner, building, rules)
                         .is_some_and(|object| object.unit_repair || object.bunker)
             })
@@ -2467,7 +2485,7 @@ pub(crate) fn unit_teleporter_arm(
         .radio_contacts
         .slot(0)
         .and_then(|contact| substrate.entities.get(contact))
-        .filter(|contact| contact.category() == EntityCategory::Structure)
+        .filter(|contact| contact.category().is_structure())
         .and_then(|contact| entity_object_type(&*interner, contact, rules))
         .is_some_and(|object| object.dock_unload);
     // 0x007424D7: CellClass::Get_Unit(0) on the ground object list.
@@ -2494,6 +2512,7 @@ pub(crate) fn unit_teleporter_arm(
             &substrate.occupancy,
             &mut substrate.entities,
             &substrate.miners,
+            &mut substrate.call_follow_ups,
             &*interner,
             houses,
             resolved_terrain.as_ref(),
@@ -2951,9 +2970,12 @@ pub(crate) fn balloon_hover_keeps_nav_com(
             terrain,
         )
         .is_some_and(|direction| {
-            let turn = direction
-                .wrapping_sub(substrate.entities.body_facing_current(id, frame).unwrap_or(0))
-                as i16;
+            let turn = direction.wrapping_sub(
+                substrate
+                    .entities
+                    .body_facing_current(id, frame)
+                    .unwrap_or(0),
+            ) as i16;
             i32::from(turn).abs() <= 0x4000
         });
     if !keeps {

@@ -123,13 +123,8 @@ pub fn candidate(
             _ => entity.locomotor.as_mut().unwrap().set_step_head(Some(head)),
         }
     }
-    if input["tube"].is_array() {
-        entity.set_low_bridge_tube_state(Some(LowBridgeTubeMovementState::for_test(
-            TubeId(0),
-            0,
-            DriveCoord { x: 0, y: 0, z: 0 },
-        )));
-    }
+    // Tube state lives in the store column: callers install it with
+    // [`install_tube`] after `insert_with_hot_for_test`.
     if input["nav_com_coord"].is_array() {
         let nav = coord(&input["nav_com_coord"]);
         entity
@@ -140,6 +135,25 @@ pub fn candidate(
             }));
     }
     (entity, hot)
+}
+
+/// Install the corpus tube row (TubeId(0)) for `id`, if the input has
+/// one, through the store column after the candidate was inserted.
+pub fn install_tube(
+    entities: &mut crate::sim::entity_store::EntityStore,
+    input: &Value,
+    id: u64,
+) {
+    if input["tube"].is_array() {
+        entities.set_low_bridge_tube_state(
+            id,
+            Some(LowBridgeTubeMovementState::for_test(
+                TubeId(0),
+                0,
+                DriveCoord { x: 0, y: 0, z: 0 },
+            )),
+        );
+    }
 }
 
 pub fn terrain(input: &Value) -> ResolvedTerrainGrid {

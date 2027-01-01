@@ -43,6 +43,14 @@ pub fn kratos_read<T>(read: impl FnOnce() -> T) -> T {
     read()
 }
 
+/// Read a Kratos copy of a key another extension also owns without recording
+/// the key: a shared Kratos/Ares or Kratos/Phobos input must not decide either
+/// switch on its own. Used for `AllowZeroDamage`, `EffectsRequireDamage` and
+/// `EffectsRequireVerses`, which Ares (and for the last, Phobos) reads too.
+pub(crate) fn kratos_shared_key_read<T>(read: impl FnOnce() -> T) -> T {
+    crate::rules::ares_switch::record(read).0
+}
+
 /// The Kratos-only keys the processing passes found and the launch's setting.
 /// Infantry ART is read after the layers select Image, before the projection whose reads
 /// [`KratosInputs::decide`] also counts, so those keys come with the processed

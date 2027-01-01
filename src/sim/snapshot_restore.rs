@@ -63,6 +63,8 @@ pub enum AdmittedSnapshotCheckError {
 /// Structural failures found before a deserialized simulation is admitted.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SnapshotRestoreError {
+    #[error("invalid match cheat in saved world: {0}")]
+    InvalidMatchCheat(String),
     #[error("a Wasm extension module in the save cannot run: {0}")]
     ExtModule(String),
     #[error(transparent)]
@@ -426,7 +428,7 @@ impl Simulation {
             .entities
             .iter_sorted()
             .find(|(_, entity)| {
-                entity.category() == crate::map::entities::EntityCategory::Structure
+                entity.category().is_structure()
             })
             .map(|(id, _)| id)
             .expect("simulation has a structure");
@@ -664,9 +666,11 @@ impl Simulation {
         restore_object_timers_after_player_load(&mut self.substrate, frame);
         for id in self.substrate.entities.keys_sorted() {
             self.substrate.restore_move_sound_state_after_load(id);
-            if let Some(entity) = self.substrate.entities.get_mut(id) {
+            if let Some((entity, parasite)) =
+                self.substrate.entities.with_entity_and_parasite(id)
+            {
                 simulation_restore::clear_transient_orders_after_load(entity);
-                if let Some(parasite) = entity.parasite_if_stored_mut() {
+                if !parasite.is_unlinked() {
                     parasite.restart_timers_after_load(frame);
                 }
             }

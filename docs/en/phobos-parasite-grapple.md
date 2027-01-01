@@ -79,6 +79,15 @@ Parasite.GrappleAnim=                 ; nullable animation; unset inherits the g
   is explicit `none` (or the animation is not registered), no animation is
   created, but the grapple still begins and advances normally.
 
+## Missed jumps
+
+A Terror Drone, dog or squid whose victim is gone or no longer valid when its
+jump ends goes back to the cell it jumped from. If another unit has taken that
+cell, the original deletes the jumper. With Phobos on it lands on the nearest
+cell it can stand on instead, facing north, and is deleted only when there is
+none (`ParasiteClass_TryInfect_MissBehaviorFix`, hook `0x62AA32`). Unlike
+Phobos, VERA counts it as on a bridge only when that cell has a deck.
+
 ## Native sites
 
 - gamemd `ParasiteClass_AI` (start `0x629FD0`; hook at `0x62A0AA`, 5 bytes):

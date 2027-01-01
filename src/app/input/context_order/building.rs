@@ -7,7 +7,6 @@ use super::{
 };
 use crate::app::input::entity_pick::HoverTargetKindWithId;
 use crate::app::types::HoverTargetKind;
-use crate::map::entities::EntityCategory;
 use crate::sim::command::Command;
 use crate::sim::intern::InternedId;
 use crate::sim::world::ControlProjection;
@@ -320,7 +319,7 @@ fn building_object_orders(
         let Some(object) = sim
             .entities()
             .get(id)
-            .filter(|building| building.category() == EntityCategory::Structure)
+            .filter(|building| building.category().is_structure())
             .and_then(|building| sim.interner().object_type(building.type_ref(), rules))
         else {
             continue;

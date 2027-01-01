@@ -21,7 +21,7 @@ use crate::render::batch::{BatchRenderer, SpriteInstance};
 use crate::render::palette_light::PaletteLight;
 use crate::render::picture_atlas::PictureSprite;
 use crate::render::selection_overlay::CenteredShapeStrip;
-use crate::render::sidebar_chrome::side_mix_file;
+use crate::render::sidebar_chrome::{SidebarChromeSet, side_mix_file};
 
 /// One beacon a client draws, in the House-major order of the native loops
 /// (`0x00430AC0`, `0x00431700`).
@@ -61,6 +61,7 @@ impl BeaconArt {
         self.tactical.len()
     }
 
+    /// `side_index` and `sidebar` find the side's own files ([`side_mix_file`]);
     /// `unit_palette` is the theater's unit palette; `ramps` holds each
     /// beacon row's House ramp, in House order; `sizes` the pictures'
     /// `PictureSize=` (`render::interface_picture`).
@@ -71,20 +72,20 @@ impl BeaconArt {
         batch: &BatchRenderer,
         assets: &AssetManager,
         side_index: i32,
-        ares: bool,
+        sidebar: Option<&SidebarChromeSet>,
         unit_palette: Option<&Palette>,
         ramps: &[[Color; 16]],
         sizes: crate::render::interface_picture::PictureSizes<'_>,
     ) -> Self {
-        let file = |name: &str| side_mix_file(assets, side_index, ares, name);
+        let file = |name: &str| side_mix_file(assets, side_index, sidebar, name);
         let shape = |name| {
             use crate::render::shell_ui_style_assets::{decode_ui_shp, ui_art_candidates};
             if assets.mod_selected() {
                 ui_art_candidates(assets, name)
                     .find_map(|asset| decode_ui_shp(asset.bytes).ok())
-                    .or_else(|| decode_ui_shp(side_mix_file(assets, side_index, ares, name)?).ok())
+                    .or_else(|| decode_ui_shp(file(name)?).ok())
             } else {
-                ShpFile::from_bytes(side_mix_file(assets, side_index, ares, name)?).ok()
+                ShpFile::from_bytes(file(name)?).ok()
             }
         };
         let palettes: Vec<Palette> = unit_palette
@@ -323,7 +324,7 @@ mod tests {
         };
         for side in 0..3 {
             for name in ["pbeacon.shp", "rdrbeacn.shp"] {
-                let shape = side_mix_file(&assets, side, false, name)
+                let shape = side_mix_file(&assets, side, None, name)
                     .and_then(|bytes| ShpFile::from_bytes(bytes).ok());
                 assert!(
                     shape.is_some_and(|shp| !shp.frames.is_empty()),

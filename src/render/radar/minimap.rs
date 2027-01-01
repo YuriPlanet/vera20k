@@ -24,19 +24,18 @@
 //! - Reads the objects from the presentation frame (`app::presentation::frame`) and
 //!   the rest of the world from sim/, but NEVER mutates sim state.
 
-use crate::map::entities::EntityCategory;
 use crate::map::houses::HouseColorMap;
 use crate::map::playfield::PlayfieldBounds;
 use crate::map::terrain::TerrainGrid;
 use crate::render::batch::{BatchRenderer, BatchTexture, SpriteInstance};
 use crate::render::gpu::GpuContext;
+use crate::render::overlay_atlas::OverlayRadarColors;
 use crate::render::snapshot::SnapshotObject;
 use crate::rules::house_colors::HouseColorRamps;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::intern::InternedId;
 use crate::sim::render_view::{RadarControl, RadarHouses};
 use crate::sim::vision::FogState;
-use std::collections::HashMap;
 
 use super::compose::{RadarCompositor, RadarStore, RadarVisibility};
 use super::current_cell::{CurrentRadarCellAuthority, OverlayFog};
@@ -324,7 +323,7 @@ impl MinimapRenderer {
         grid: &TerrainGrid,
         current_cell_authority: Option<CurrentRadarCellAuthority<'_>>,
         overlay_data: &[MinimapOverlayDatum],
-        overlay_radar_colors: &HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
+        overlay_radar_colors: &OverlayRadarColors,
         theater_name: &str,
         playfield_bounds: Option<PlayfieldBounds>,
         playfield_revision: u64,
@@ -445,7 +444,7 @@ impl MinimapRenderer {
         grid: &TerrainGrid,
         current_cell_authority: Option<CurrentRadarCellAuthority<'_>>,
         overlay_data: &[MinimapOverlayDatum],
-        overlay_radar_colors: &HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
+        overlay_radar_colors: &OverlayRadarColors,
         theater_name: &str,
         playfield_bounds: Option<PlayfieldBounds>,
         playfield_revision: u64,
@@ -609,7 +608,7 @@ impl MinimapRenderer {
         rules: Option<&RuleSet>,
         interner: Option<&crate::sim::intern::StringInterner>,
         overlay_grid: Option<&crate::sim::overlay_grid::OverlayGrid>,
-        overlay_radar_colors: &HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
+        overlay_radar_colors: &OverlayRadarColors,
         resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
         beacons: Option<(
             &crate::render::beacon_art::BeaconArt,
@@ -700,7 +699,7 @@ impl MinimapRenderer {
             // The frame's records are in stable-id order.
             let records: Vec<_> = frame.objects().collect();
             for entity in records.into_iter().rev() {
-                if entity.category() != EntityCategory::Structure {
+                if !entity.category().is_structure() {
                     continue;
                 }
                 if !entity.lifecycle().object_alive() || entity.lifecycle().in_limbo() {
