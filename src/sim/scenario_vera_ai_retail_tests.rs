@@ -210,11 +210,11 @@ fn westwood_brutal_and_vera_receive_their_own_cash_refunds_combat_and_harvest_ru
     for (name, x, cash, ore, refund) in [
         ("Human", 4, start, 160, 500),
         ("Brutal", 8, start * 5, 320, 1000),
-        ("Adaptive", 12, start, 200, 500),
+        ("Adaptive", 12, start, 160, 500),
         ("Medium", 16, start, 240, 1000),
         ("Easy", 20, start, 160, 1000),
         ("Previous", 24, start * 5, 320, 1000),
-        ("Legacy", 28, start, 200, 500),
+        ("Legacy", 28, start, 160, 500),
     ] {
         let refinery = sim
             .spawn_object("REF", name, x, 8, 0, &rules)
@@ -348,7 +348,7 @@ fn bot_seats_take_the_players_cash_refunds_harvest_and_combat_row() {
         // (name, difficulty, cash, ore for 8 bales, refund, human row)
         let computer = (Hard, start * 5, 320, 1000, false);
         let player = (Normal, start, 160, 500, true);
-        let brutal_vera = (Hard, start, 200, 500, false);
+        let brutal_vera = (Hard, start, 160, 500, false);
         let expected = [
             ("Human", player),
             ("Brutal", computer),
@@ -433,7 +433,7 @@ fn bot_seats_take_the_players_cash_refunds_harvest_and_combat_row() {
     }
 }
 
-/// A VERA AI difficulty bot seat gets 0 virtual purifiers (not Brutal VERA's 1),
+/// A VERA AI difficulty bot seat gets player harvest income,
 /// the player's `[Normal]` combat/repair row, and no Brutal-VERA civilian ban;
 /// bot seats of any difficulty share player capture-keep, Ares `TechLevel=-1` /
 /// `AllowBypassBuildLimit`, and negative `BuildLimit=` checks without regressing
@@ -487,7 +487,7 @@ fn bot_seats_share_player_capture_build_limit_and_vera_seat_rules() {
             vera_bot_id,
         ),
         0,
-        "VERA-difficulty bot seat must not receive Brutal VERA's virtual purifier"
+        "VERA-difficulty bot seat uses player harvest income"
     );
     assert_eq!(
         crate::sim::miner::miner_system::effective_purifier_count(
@@ -498,7 +498,7 @@ fn bot_seats_share_player_capture_build_limit_and_vera_seat_rules() {
             &vera_rules,
             vera_ai_id,
         ),
-        1
+        0
     );
     assert_eq!(
         house(&sim, "VeraBot").repair_delay(),
@@ -815,7 +815,7 @@ fn the_bot_seat_rule_leaves_a_match_without_bots_unchanged() {
 }
 
 #[test]
-fn brutal_vera_virtual_purifier_applies_to_ore_gems_slaves_ares_and_respects_policy() {
+fn vera_pays_player_rates_for_ore_gems_slaves_and_storage() {
     use crate::rules::tiberium_type::TiberiumTypeId;
     use crate::sim::house_state::BenchHandicap;
     use crate::sim::miner::{CargoBale, ResourceType};
@@ -865,11 +865,11 @@ fn brutal_vera_virtual_purifier_applies_to_ore_gems_slaves_ares_and_respects_pol
     // Chrono Miner (20 bales) and War Miner (40 bales).
     for (name, refinery, slot, bales, expected) in [
         ("Human", human_ref, 0, 20, 500),
-        ("Brutal", brutal_ref, 0, 20, 625),
+        ("Brutal", brutal_ref, 0, 20, 500),
         ("Human", human_ref, 1, 20, 1000),
-        ("Brutal", brutal_ref, 1, 20, 1250),
-        ("Brutal", brutal_ref, 0, 40, 1250),
-        ("Brutal", brutal_ref, 1, 40, 2500),
+        ("Brutal", brutal_ref, 1, 20, 1000),
+        ("Brutal", brutal_ref, 0, 40, 1000),
+        ("Brutal", brutal_ref, 1, 40, 2000),
     ] {
         let before = house(&sim, name).economy().available_money();
         crate::sim::miner::pay_refinery_owner(
@@ -891,12 +891,12 @@ fn brutal_vera_virtual_purifier_applies_to_ore_gems_slaves_ares_and_respects_pol
         );
     }
 
-    // Yuri Slave deposit (4 bales of Ore = $100 -> $125; 4 bales of Gems = $200 -> $250).
+    // Four bales of ore pay 100 and four bales of gems pay 200.
     for (name, slave, master, slot, resource, value, expected) in [
         ("Human", human_slave, human_smin, 0, ResourceType::Ore, 25, 100),
-        ("Brutal", brutal_slave, brutal_smin, 0, ResourceType::Ore, 25, 125),
+        ("Brutal", brutal_slave, brutal_smin, 0, ResourceType::Ore, 25, 100),
         ("Human", human_slave, human_smin, 1, ResourceType::Gem, 50, 200),
-        ("Brutal", brutal_slave, brutal_smin, 1, ResourceType::Gem, 50, 250),
+        ("Brutal", brutal_slave, brutal_smin, 1, ResourceType::Gem, 50, 200),
     ] {
         sim.substrate
             .entities
@@ -937,7 +937,7 @@ fn brutal_vera_virtual_purifier_applies_to_ore_gems_slaves_ares_and_respects_pol
         );
     }
 
-    // Real Ore Purifier stacks additively with Brutal VERA's 1 virtual purifier (1 + 1 = +50%).
+    // A real Ore Purifier adds 25% to the deposit.
     sim.spawn_object("PUR", "Brutal", 12, 20, 0, &rules).unwrap();
     let brutal_id = sim.interner.get("Brutal").unwrap();
     assert_eq!(
@@ -949,7 +949,7 @@ fn brutal_vera_virtual_purifier_applies_to_ore_gems_slaves_ares_and_respects_pol
             &rules,
             brutal_id,
         ),
-        2
+        1
     );
     let before = house(&sim, "Brutal").economy().available_money();
     crate::sim::miner::pay_refinery_owner(
@@ -964,7 +964,7 @@ fn brutal_vera_virtual_purifier_applies_to_ore_gems_slaves_ares_and_respects_pol
         20,
         None,
     );
-    assert_eq!(house(&sim, "Brutal").economy().available_money() - before, 1500);
+    assert_eq!(house(&sim, "Brutal").economy().available_money() - before, 1250);
 
     // Campaign disables AI virtual purifiers (only the 1 real PUR remains).
     let campaign = ScenarioGameMode::from_game_mode(0);
@@ -982,11 +982,33 @@ fn brutal_vera_virtual_purifier_applies_to_ore_gems_slaves_ares_and_respects_pol
         1
     );
 
+    // Recorded commander games between the two economy changes paid
+    // for one virtual purifier in addition to the real one.
+    sim.install_session_admission(
+        ScenarioGameMode::Skirmish,
+        None,
+        skirmish_policy.with_vera_player_harvest(false),
+    );
+    assert!(sim.session.has_stock_rule_policy());
+    assert_eq!(
+        crate::sim::miner::miner_system::effective_purifier_count(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            &rules,
+            brutal_id,
+        ),
+        2
+    );
+
     // Legacy replays (without vera_commander_player_rules) keep retail AIVirtualPurifiers (4 + 1 real = 5).
     sim.install_session_admission(
         ScenarioGameMode::from_game_mode(5),
         None,
-        skirmish_policy.with_vera_commander_player_rules(false),
+        skirmish_policy
+            .with_vera_player_harvest(false)
+            .with_vera_commander_player_rules(false),
     );
     assert_eq!(
         crate::sim::miner::miner_system::effective_purifier_count(
@@ -1028,7 +1050,7 @@ fn brutal_vera_virtual_purifier_applies_to_ore_gems_slaves_ares_and_respects_pol
             .unwrap();
         for (name, refinery, expected_cash, expected_avail) in [
             ("Human", human_arefn, 0, 500),
-            ("Brutal", brutal_arefn, 125, 625),
+            ("Brutal", brutal_arefn, 0, 500),
         ] {
             let cash_before = house(&ares_sim, name).economy().credits();
             let avail_before = house(&ares_sim, name).economy().available_money();
@@ -1057,7 +1079,7 @@ fn brutal_vera_virtual_purifier_applies_to_ore_gems_slaves_ares_and_respects_pol
         }
     }
 
-    // BenchHandicap::income_cut scales both base and virtual-purifier bonus proportionally.
+    // The benchmark income cut still applies to the base deposit.
     let mut cut_sim = launched(&rules, &[seat(&rules, "Brutal", false, false)]);
     crate::sim::arena_fixture::flat_ground(&mut cut_sim, &rules);
     let cut_owner = cut_sim.interner.get("Brutal").unwrap();
@@ -1086,13 +1108,13 @@ fn brutal_vera_virtual_purifier_applies_to_ore_gems_slaves_ares_and_respects_pol
         20,
         None,
     );
-    // 20 bales * 25 * 0.9 = 449 (x87 chop) + 5 bales * 25 * 0.9 = 112 -> 561.
+    // The native x87 calculation truncates the discounted 500 to 449.
     assert_eq!(
         house(&cut_sim, "Brutal").economy().available_money() - before,
-        561
+        449
     );
 
-    // RA2 Mode keeps the Brutal VERA commander's 1 virtual purifier (+25% = 625).
+    // RA2 uses the same player income.
     let mut ra2_rules = rules.clone();
     ra2_rules.set_ra2_for_test(true);
     let mut ra2_sim = launched(&ra2_rules, &[seat(&ra2_rules, "Brutal", false, false)]);
@@ -1115,7 +1137,7 @@ fn brutal_vera_virtual_purifier_applies_to_ore_gems_slaves_ares_and_respects_pol
     );
     assert_eq!(
         house(&ra2_sim, "Brutal").economy().available_money() - before,
-        625
+        500
     );
 
     // A historical VERA seat under VeraAI=no gets the original four virtual purifiers.
@@ -1191,7 +1213,6 @@ fn skirmish_opponents_use_the_selected_controller_even_with_legacy_rules() {
         assert!(adaptive.plays_commander());
         let tuning = adaptive.ai_rules(&rules).vera_brain_tuning().unwrap();
         assert!(tuning.next_gen);
-        assert_eq!(tuning.virtual_purifiers, 1);
         assert_eq!(tuning.rally_distance, 10);
     }
 }
