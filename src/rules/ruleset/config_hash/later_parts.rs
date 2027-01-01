@@ -160,6 +160,12 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
         ],
         fold: fold_phobos_mind_control,
     },
+    DigestPart {
+        tag: "phobos-superweapons-list-v1",
+        under: 0xB73C_7FE7,
+        keys: &["SuperWeapons"],
+        fold: fold_phobos_superweapons_list,
+    },
 ];
 
 /// How many hits one radiation site may land on a building in one pass: the
@@ -281,6 +287,24 @@ fn fold_phobos_mind_control(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
     }));
     if globals != default_globals || !objects.is_empty() || !warheads.is_empty() {
         (globals, objects, warheads).hash(hasher);
+    }
+}
+
+/// Phobos reads Ares' `SuperWeapons=` building list without Ares switching on.
+/// The non-Ares case folds here; an Ares game stays in its inline block, and
+/// an empty or inactive list folds nothing.
+fn fold_phobos_superweapons_list(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() || rules.ares() {
+        return;
+    }
+    let entries: Vec<_> = rules
+        .object_list
+        .iter()
+        .filter(|object| !object.additional_super_weapons().is_empty())
+        .map(|object| (&object.id, object.additional_super_weapons()))
+        .collect();
+    if !entries.is_empty() {
+        entries.hash(hasher);
     }
 }
 

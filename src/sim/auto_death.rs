@@ -687,11 +687,8 @@ pub(crate) fn register_auto_death(
 /// revert term (`:253-258`) read the `FootExt::
 /// IsOwnerChangeFromRevertOnExit` latch the exit revert holds
 /// (`Ext/Techno/Hooks.Transport.cpp:115-117`), which [`RevertOnExitLatch`]
-/// keeps clear.
-///
-/// RESIDUAL: nothing in VERA writes the latch (`Passengers.SyncOwner_RevertOnExit`
-/// has no producer), so both this function and the AttachEffect discard
-/// hook see `false` in a stock match.
+/// keeps clear. Phobos `Passengers.SyncOwner.RevertOnExit` raises it around
+/// transport-exit reverts in `sim::passenger::departure`.
 pub(crate) fn check_auto_death_owner_change(
     entities: &mut EntityStore,
     interner: &StringInterner,

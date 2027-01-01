@@ -530,6 +530,18 @@ impl Default for BuildingStorage {
 }
 
 impl BuildingStorage {
+    /// `StorageClass::GetAmount` / `GetTotalAmount` as Phobos DigitalDisplay
+    /// reads it (`Ext/Techno/Body.Visuals.cpp:580-588`): one slot's integer
+    /// amount, or the total when `slot` is `None`.
+    pub fn display_amount(self, slot: Option<usize>) -> i32 {
+        match slot {
+            Some(slot) if slot < crate::sim::ares_tiberium_storage_state::STORAGE_SLOTS => {
+                X87::ftol_i32_low_masked(X87::load_f32(self.amounts[slot]))
+            }
+            Some(_) => 0,
+            None => self.total(),
+        }
+    }
     /// `StorageClass::GetTotalAmount @ 0x006C9650` of these four slots, through
     /// its one port (`TiberiumStore::total_amount`).
     pub fn total(self) -> i32 {
