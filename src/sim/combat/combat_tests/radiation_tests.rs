@@ -753,7 +753,7 @@ fn a_lethal_direct_dose_ends_no_turn_of_a_falling_or_sinking_unit() {
                     dose,
                     None,
                     &mut crate::sim::world::FrameEffects::default(),
-                    |_| direct_hits += 1,
+                    || direct_hits += 1,
                 );
 
                 let case = format!("crashing {crashing}, lifted {lifted}, sinking {sinking}");

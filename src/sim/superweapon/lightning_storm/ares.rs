@@ -390,8 +390,7 @@ pub(super) fn process_lists(
     slot: usize,
     overlay_registry: Option<&OverlayTypeRegistry>,
     frame_effects: &mut FrameEffects<'_>,
-) -> bool {
-    let mut bridge_changed = false;
+) {
     let manifesting =
         std::mem::take(&mut sim.lightning_storm.instance_mut(slot).clouds_manifesting);
     let mut kept = Vec::with_capacity(manifesting.len());
@@ -405,8 +404,7 @@ pub(super) fn process_lists(
             anim,
         ) {
             Some((stage, frames, coords)) if stage >= frames / 2 => {
-                bridge_changed |=
-                    super::ground_strike(sim, rules, slot, overlay_registry, coords, frame_effects);
+                super::ground_strike(sim, rules, slot, overlay_registry, coords, frame_effects);
             }
             Some(_) => kept.push(anim),
             None => {}
@@ -450,7 +448,6 @@ pub(super) fn process_lists(
             .collect();
         sim.lightning_storm.instance_mut(slot).clouds_present = present;
     }
-    bridge_changed
 }
 
 /// The rest of Ares 3.0 `10037330` while a storm is current, with its
@@ -882,8 +879,6 @@ pub(super) fn create_cloud_bolt(
 /// 6. with a nonempty `Lightning.Debris` (else `MetallicDebris=`), debris
 ///    due and no infantryman nearest before, `RandomRanged(DebrisMin,
 ///    DebrisMax)` pieces, each a drawn type.
-///
-/// Returns whether the area damage changed a bridge.
 pub(super) fn ground_strike(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -891,7 +886,7 @@ pub(super) fn ground_strike(
     (super_owner, _, launch): AresStorm<'_>,
     [x, y]: [i32; 2],
     frame_effects: &mut FrameEffects<'_>,
-) -> bool {
+) {
     let lightning = launch.lightning();
     let general = &rules.general;
     let (target, strike) = {
@@ -902,7 +897,7 @@ pub(super) fn ground_strike(
         )
     };
     if strike == [0, 0, 0] {
-        return false;
+        return;
     }
     let bolts = lightning
         .bolts
@@ -989,7 +984,6 @@ pub(super) fn ground_strike(
             })
             .max(0);
     }
-    let mut bridge_changed = false;
     if damage != 0 {
         let warhead_name = match launch.warhead() {
             Some(warhead) => warhead,
@@ -1014,7 +1008,7 @@ pub(super) fn ground_strike(
                         flags: 0,
                     });
             }
-            bridge_changed = crate::sim::combat::world_receiver::apply_area_damage(
+            crate::sim::combat::world_receiver::apply_area_damage(
                 sim,
                 rules,
                 overlay_registry,
@@ -1028,8 +1022,7 @@ pub(super) fn ground_strike(
                     warhead_ref,
                 ),
                 frame_effects,
-            )
-            .bridge_state_changed;
+            );
             let land = crate::sim::combat::detonation_anim::land_at(
                 sim.map.resolved_terrain.as_ref(),
                 &sim.map.shared_cell_dummy,
@@ -1095,7 +1088,7 @@ pub(super) fn ground_strike(
         .as_ref()
         .map_or(sim.metallic_debris().len(), Vec::len);
     if pieces == 0 || before.nearest_is_infantry || !debris {
-        return bridge_changed;
+        return;
     }
     let count = sim
         .superweapon_rng()
@@ -1138,7 +1131,6 @@ pub(super) fn ground_strike(
             );
         }
     }
-    bridge_changed
 }
 
 /// Ares 3.0 `100377E0` (hook `0x48A59A` in SelectAnim `0x0048A4F0`): while

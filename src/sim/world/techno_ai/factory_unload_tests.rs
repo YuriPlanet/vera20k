@@ -1305,13 +1305,7 @@ fn a_guarding_war_factory_draws_its_rate_after_clearing_its_bib() {
             .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
     }
     let (_, draws) = crate::sim::rng::trace_draws(|| {
-        super::dispatch(
-            &mut sim,
-            factory,
-            &rules,
-            &mut ObjectAiCtx::default(),
-            &mut false,
-        )
+        super::dispatch(&mut sim, factory, &rules, &mut ObjectAiCtx::default())
     });
     let from = |draw: &Value, caller: &str| draw["callers"].as_str().unwrap().contains(caller);
     let rate = draws
@@ -1670,13 +1664,7 @@ fn phobos_clears_the_bib_only_for_a_product_that_drives_over_it() {
             .mission_mut_for_test(factory)
             .unwrap()
             .set_current_for_test(MissionId::from_known(mission), 1);
-        super::dispatch(
-            &mut sim,
-            factory,
-            &rules,
-            &mut ObjectAiCtx::default(),
-            &mut false,
-        );
+        super::dispatch(&mut sim, factory, &rules, &mut ObjectAiCtx::default());
         let parked = sim.substrate.entities.get(parked).unwrap();
         assert_eq!(parked.navigation.nav_com().is_some(), cleared, "{context}");
         // A busy bib keeps an Unload at state 1. Guard ignores the answer.

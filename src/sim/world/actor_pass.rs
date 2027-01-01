@@ -535,10 +535,9 @@ mod tests {
             use crate::sim::combat::gattling::GattlingState;
             assert!(rules.object("TEST").unwrap().is_gattling);
             for (stage, value, sound) in [(1, 0, false), (0, 3, false), (0, 0, true)] {
-                sim.substrate.entities.set_gattling(
-                    id,
-                    GattlingState::from_fields(stage, value, sound),
-                );
+                sim.substrate
+                    .entities
+                    .set_gattling(id, GattlingState::from_fields(stage, value, sound));
                 assert!(!waits(&sim));
             }
             sim.substrate.entities.set_gattling(id, Default::default());

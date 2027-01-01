@@ -89,6 +89,7 @@ lang: zh-CN
 - [Custom radiation types](phobos-custom-radiation.md)
 - 已在坠落或沉没的单位，被辐射直接伤害打掉最后的生命值时，那一帧仍会继续坠落或下沉（钩子 `0x4D7431`）
 - [Shields](phobos-shields.md)（伤害吸收、护盾条、护盾色调、破坏、重生和自我修复）
+- [自定义单位染色](phobos-techno-tint.md)（TechnoType 的 `Tint.Color`、`Tint.Intensity` 与 `Tint.VisibleToHouses`）
 - [Custom ore spawners](phobos-ore-spawners.md)
 - [地形动画扩展与地形摧毁特效](phobos-terrain-animation.md)（非生成器的 `IsAnimated`、`AnimationLength`、`DestroyAnim` 与 `DestroySound`）
 - [地形对象的损伤帧、倒塌动画与可通行/可建造](phobos-terrain-objects.md)

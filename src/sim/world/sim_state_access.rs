@@ -1789,6 +1789,23 @@ impl Simulation {
     }
 
     #[cfg(any(test, feature = "test-support"))]
+    pub fn navigation_requests_bridges_for_test(&self) -> bool {
+        self.navigation_requests.bridges
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn navigation_requests_structures_for_test(&self) -> bool {
+        self.navigation_requests.structures
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn mark_navigation_requests_for_test(&mut self) {
+        self.navigation_requests.land_changed();
+        self.navigation_requests.bridge_changed();
+        self.navigation_requests.structure_left();
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub fn solidify_ice_for_test(&mut self, rules: &RuleSet) {
         super::ice::solidify_ice(
             self.playfield_bounds,
