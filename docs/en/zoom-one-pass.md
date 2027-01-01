@@ -561,13 +561,22 @@ pictures stream like a 3D game's textures (`render::picture_stream`):
   `PictureHdPage::empty` (colour with `page_levels(scale)` mips, R8 index
   plane, RG8 house layer, `COPY_DST`) and bound through
   `create_picture_hd_binding` as new pages among the atlas's pages (and in
-  `picture_pages`). Budget 1 GiB (`VERA_PICTURE_HD_BUDGET_MB`), about 36
-  MiB a page. Full: the page whose last use is oldest, and not this or the
-  last frame, is emptied (its frames idle again, their keys back on their
-  game-pixel entries) and reused, made again for another scale if need be;
-  a tile with no evictable page waits until the next eviction or summary.
-  A frame wider or taller than a page (512 game pixels at 4x, 256 at 8x)
-  stays at game pixels (logged once per file).
+  `picture_pages`). Every HD picture stream (this one and the HD voxel
+  pictures) shares a combined budget: 512 MiB on desktop (256 MiB on a
+  shared-memory desktop GPU), 512 MiB Android, 384 MiB Horizon. Each stream
+  is capped at 512 MiB on desktop, 256 MiB on shared-memory desktop or
+  Android, 192 MiB Horizon; `VERA_PICTURE_HD_BUDGET_MB` overrides both caps
+  with that many MiB per stream and in total, about 36 MiB a page. Full: the
+  page whose last use is
+  oldest, and not this or the last frame, is emptied (its frames idle again,
+  their keys back on their game-pixel entries) and reused, made again for
+  another scale if need be; a tile with no evictable page waits until the
+  next eviction or summary. Page creation runs in a wgpu `OutOfMemory` error
+  scope; an OOM releases the stream's HD pages, keeps the game-pixel entries
+  and never reaches the fatal uncaptured-error handler, and a one-time silent
+  in-match message tells the player. A frame wider or
+  taller than a page (512 game pixels at 4x, 256 at 8x) stays at game pixels
+  (logged once per file).
 - **Summary**: every 600 frames while anything is held or waiting, one
   line: pages, MiB of the budget, frames HD, decoding, wanted.
 - **Capture** (`VERA20K_HD_CAPTURE_ZOOM`): the hook waits for the frame's
@@ -576,13 +585,16 @@ pictures stream like a 3D game's textures (`render::picture_stream`):
   at every zoom.
 - **Tests**: `a_4x_picture_keeps_game_pixels_and_streams_its_own_resolution`
   (picture_atlas), `a_4x_picture_is_paged_at_game_pixels_and_streams_its_resolution`
-  (sprite atlas prepare), `a_full_pool_evicts_its_least_recently_drawn_page`
-  and `a_drawn_frame_is_wanted_then_redirected_with_its_own_offsets`
+  (sprite atlas prepare), `a_full_pool_evicts_its_least_recently_drawn_page`,
+  `a_drawn_frame_is_wanted_then_redirected_with_its_own_offsets`, and the
+  ignored GPU test `hd_page_oom_through_upload_retires_pages_and_stops_stream`
   (picture_stream).
 
 Expected for the 4x pack: the resident pages are the HD pages' texels over
 16 (about 0.1 G texels, under 1 GB of GPU memory with mips and house
-layer) plus at most the 1 GiB HD budget; load decodes and shrinks each file
+layer) plus at most the 512 MiB desktop combined HD picture budget (256 MiB
+when desktop graphics shares system memory; 512 MiB Android, 384 MiB
+Horizon; shared with HD voxel pictures), which load decodes and shrinks each file
 once, a frame at a time, with no HD packing. Zoomed in, a frame shows its
 game-pixel page magnified until its tile arrives (a few frames for a
 building, longer for a late frame of a long animation, which is decoded
