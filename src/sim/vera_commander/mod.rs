@@ -1773,8 +1773,8 @@ fn think_with_cache(
             sim, rules, &view, profiles, &roster, &state.army, &factories, &mut situation,
         );
     let prepare_spy = (spy_window && spy_passenger.is_none())
-        || (tuning.next_gen && has_live_spy && money >= 2000
-            && frame % 450 < 90 && view.own.iter().any(|u|
+        || (tuning.next_gen && has_live_spy && money > 0
+            && view.own.iter().any(|u|
                 profiles.get(u.type_id).is_some_and(|ty| ty.spy)
                 && (u.mission != Some(crate::rules::mission_data::MissionType::Capture)
                     || state.army.spy_goals.get(&u.id).is_some_and(|&site|

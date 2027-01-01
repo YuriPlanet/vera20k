@@ -607,3 +607,52 @@ fn three_spies_earn_both_training_upgrades_and_research_in_parallel() {
     assert!(h.veteran_infantry());
     assert!(h.has_lab_technology(side) && can(&sim));
 }
+
+#[test]
+fn a_raid_can_cross_fire_but_must_survive_the_drop() {
+    use super::super::tests::{engineer_at, huts_view};
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else { return };
+    let rules = &retail.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 7, 64);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let van = sim.spawn_object("FV", "Americans", 10, 20, 0, rules).unwrap();
+    let p = Profiles::new(sim.interner(), rules);
+    let id = |name| sim.interner().get(name).unwrap();
+    let mut car = Own {
+        kind: Kind::Vehicle, type_id: id("FV"), hp: 200, passengers: 1,
+        ..engineer_at(van, (10, 20))
+    };
+    let mut v = huts_view(3000, vec![car.clone()], vec![]);
+    v.owner = id("Americans");
+    v.map_size = (64, 64);
+    v.enemies = vec![id("Russians")];
+    let target = Seen {
+        id: 900, cell: (38, 20), owner: v.enemies[0], kind: Kind::Building,
+        type_id: id("GAWEAP"), hp: 1000, cargo: vec![], on_bridge: false, invulnerable: false,
+    };
+    v.seen.push(target.clone());
+    v.seen.push(Seen {
+        id: 901, cell: (34, 21), hp: 50, kind: Kind::Infantry, type_id: id("E2"),
+        ..target
+    });
+    let grid = Dangers::new(&v, &Memory::default(), &p, &[]);
+    let hull = p.get(car.type_id).unwrap();
+    let fire = grid.fire_at(&p, hull);
+    for who in ["SPY", "ENGINEER"] {
+        car.cargo = vec![id(who)];
+        let route = |u: &Own, door| drive_way(&sim, &v, &p, &grid, &fire, u, hull, door);
+        let exposed = (36, 20);
+        let safe = (26, 20);
+        let way = route(&car, exposed).unwrap();
+        assert!((1..1000).contains(&way.lost));
+        let detour = drive_to_door(&sim, &v, &p, &grid, &fire, &car, hull,
+            [exposed, safe].into_iter()).unwrap();
+        assert_eq!(detour.turns.last(), Some(&safe));
+        let damaged = Own { hp: 1, ..car.clone() };
+        assert!(route(&damaged, exposed).is_none());
+        assert!(route(&damaged, safe).is_some());
+    }
+    let alt = alternate_drop(&sim, rules, &v, &p, &grid, &car, 902, 4, &BTreeMap::new());
+    assert_eq!(alt.map(|r| r.0), Some(target.id));
+}

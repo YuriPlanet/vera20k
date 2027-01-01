@@ -1289,6 +1289,56 @@ fn wait_for_pickup(spy: &Own, state: &mut ArmyState, orders: &mut Orders<'_>) {
     orders.hold(spy.id);
 }
 
+// While the entrance is covered, stay within reach of the pickup pool.
+// A detector closing on the spy takes precedence even inside that pool.
+fn meet_ride(
+    sim: &Simulation, v: &View, profiles: &Profiles, spy: &Own, post: (u16,u16),
+    guards: &[((u16,u16),i32)], state: &mut ArmyState, orders: &mut Orders<'_>,
+) {
+    if clear_crossing(sim, v, profiles, spy, guards, state, orders) { return; }
+    let safe = |at| {
+        !bridges::transit(sim,at) && !orders.blocks_ground_cell(at,true)
+            && guards.iter().all(|&(g,r)| {
+                let now = distance_sq(spy.cell,g);
+                distance_sq(at,g) > now.min((r+1).pow(2))
+                    && distance_to_way_sq(g,spy.cell,at) >= now.min(r.pow(2))
+            })
+            && v.contacts().all(|e| !profiles.get(e.type_id).is_some_and(|p|
+                p.crusher && !p.naval && !p.flies
+                && distance_to_way_sq(e.cell,spy.cell,at) < distance_sq(e.cell,spy.cell).min(9)))
+            && unit_reaches(sim,profiles,spy,at,0)
+    };
+    let threat = guards.iter().filter(|&&(g,r)| distance_sq(spy.cell,g)<=(r+1).pow(2))
+        .min_by_key(|&&(g,_)| distance_sq(g,spy.cell));
+    if distance_sq(spy.cell,post) <= 12*12 && threat.is_none() {
+        wait_for_pickup(spy,state,orders);
+        return;
+    }
+    if let Some(last) = state.orders.get(&spy.id).filter(|o| o.kind==MOVE)
+        && spy.mission==Some(MissionType::Move)
+        && let at = decode_cell_key(last.target)
+        && distance_sq(at,post)<distance_sq(spy.cell,post) && safe(at)
+    {
+        orders.hold(spy.id);
+        return;
+    }
+    let next = [20,12,7,4].into_iter().flat_map(|step| {
+        let center=toward(spy.cell,post,step.min(isqrt(distance_sq(spy.cell,post))));
+        [0,-4,4,-8,8].into_iter().map(move |side| sideways(center,spy.cell,post,side))
+    }).filter(|&at| distance_sq(at,post)<distance_sq(spy.cell,post))
+      .find(|&at| safe(at))
+      .or_else(|| threat.and_then(|&(g,_)| {
+          let away = toward(spy.cell,g,-7);
+          [0,4,-4].into_iter().map(|side|sideways(away,spy.cell,g,side)).find(|&at|safe(at))
+      }));
+    if let Some(at) = next {
+        orders.move_to_exact(state,spy,at);
+        orders.hold(spy.id);
+    } else {
+        wait_for_pickup(spy,state,orders);
+    }
+}
+
 /// Advance only along a clear leg, leaving a margin for a moving patrol.
 /// Keep a safe destination while the same approach is covered.
 fn stage_spy(sim: &Simulation, v: &View, p: &Profiles, spy: &Own, door: (u16, u16),
@@ -1654,10 +1704,8 @@ pub(super) fn manage_spies(
             && best.is_none_or(|(_, id, _, _)| offers.get(&id) == Some(&rewards::Reward::Cash))
         {
             if reserve(state, orders, site) { continue; }
-            if distance_sq(spy.cell, view.base_center) <= 18 * 18
-                && insertion::car_on_order(sim, rules, view, profiles, spy)
-            {
-                if !leave_span(state, orders) { wait_for_pickup(spy, state, orders); }
+            if let Some(post) = insertion::pickup_post(sim, rules, view, profiles, state, spy) {
+                meet_ride(sim,view,profiles,spy,post,&detectors,state,orders);
             } else {
                 stage_spy(sim, view, profiles, spy, door, &detectors, state, orders);
             }
@@ -1690,6 +1738,8 @@ pub(super) fn manage_spies(
             if detectors.iter().any(|&(dog, r)| distance_sq(dog, target_cell) <= r * r) {
                 if insertion::clear_dash(sim, view, profiles, spy.type_id, spy.cell, target_cell) {
                     orders.capture(state, spy, target_id);
+                } else if let Some(post) = insertion::pickup_post(sim, rules, view, profiles, state, spy) {
+                    meet_ride(sim,view,profiles,spy,post,&detectors,state,orders);
                 } else if !leave_span(state, orders)
                     && matches!(spy.mission, Some(MissionType::Move | MissionType::Capture)) {
                     orders.push([Command::Stop { entity_id: spy.id }]);
@@ -1939,4 +1989,32 @@ fn a_waiting_agent_leaves_the_span_without_cancelling_a_safe_crossing() {
     assert!(later.groups().is_empty());
     spy.cell = (33, 30);
     assert!(!clear_crossing(&sim, &v, &profiles, &spy, &[], &mut state, &mut later));
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_stranded_spy_moves_back_to_a_pickup_outside_the_patrol() {
+    use super::tests::{engineer_at, huts_view};
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else { return };
+    let rules = &retail.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 8, 64);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let id = sim.spawn_object("SPY", "Americans", 40, 20, 0, rules).unwrap();
+    let p = Profiles::new(sim.interner(), rules);
+    let spy = Own {
+        type_id: sim.interner().get("SPY").unwrap(), kind: Kind::Infantry,
+        ..engineer_at(id, (40, 20))
+    };
+    let mut v = huts_view(3000, vec![spy.clone()], vec![]);
+    v.owner = sim.interner().get("Americans").unwrap();
+    v.map_size = (64, 64);
+    let mut orders = Orders::new(v.owner, 1, v.frame);
+    let mut state = ArmyState::default();
+    let post = (10, 20);
+    meet_ride(&sim, &v, &p, &spy, post, &[((45, 20), 6)], &mut state, &mut orders);
+    let last = &state.orders[&id];
+    assert_eq!(last.kind, MOVE);
+    assert!(distance_sq(decode_cell_key(last.target), post) < distance_sq(spy.cell, post));
+    assert!(orders.held(id));
 }
