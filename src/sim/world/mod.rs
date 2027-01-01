@@ -678,6 +678,7 @@ pub use house_defeat::civilian_side_house;
 #[cfg(test)]
 pub(crate) use house_defeat::flag_house_to_die;
 pub(crate) use house_defeat::house_kind;
+pub(crate) use house_defeat::house_holds_nothing;
 pub use house_defeat::house_type_is_civilian;
 pub use house_defeat::last_civilian_side_house;
 pub(crate) use house_defeat::local_player_defeated;

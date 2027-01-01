@@ -57,4 +57,16 @@ pub enum HudMessage {
     EvaTextLine {
         label: &'static str,
     },
+    /// Phobos `Message.Activated.*`: the local client's relation picks the
+    /// Owner/Allies/Enemies label.
+    PhobosSuperWeaponMessage {
+        owner: crate::sim::intern::InternedId,
+        sw_type: crate::sim::intern::InternedId,
+        audience: crate::rules::phobos_superweapon::PhobosActivatedAudience,
+    },
+    /// Phobos `Message.LinkedSWAcquired`, shown to the firing house.
+    PhobosSuperWeaponLinkedAcquired {
+        owner: crate::sim::intern::InternedId,
+        sw_type: crate::sim::intern::InternedId,
+    },
 }

@@ -209,6 +209,88 @@ impl super::Simulation {
         )
         .with_installed_weapon(Some(self.interner.intern(&weapon.id)))
         .with_source_house(source_house);
+        self.detonate_payload_at(
+            rules,
+            overlay_registry,
+            payload,
+            target,
+            cell,
+            ProjectileCoord::new(x, y, z),
+            source_id,
+            frame_effects,
+        )
+    }
+
+    /// Phobos `WeaponTypeExt::DetonateAt` / `WarheadTypeExt::DetonateAt`:
+    /// construct a bullet at `impact` with `firing_house` as its firing house
+    /// and `source` as its owner, then run the ordinary bullet detonation
+    /// receiver chain. `weapon == None` uses the default bullet and `damage`
+    /// or zero.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn detonate_phobos_weapon_at(
+        &mut self,
+        rules: &RuleSet,
+        overlay_registry: Option<&OverlayTypeRegistry>,
+        weapon: Option<&WeaponType>,
+        warhead: &WarheadType,
+        impact: ProjectileCoord,
+        cell: (i16, i16),
+        source: Option<u64>,
+        firing_house: Option<crate::sim::intern::InternedId>,
+        damage: Option<i32>,
+        frame_effects: &mut super::FrameEffects<'_>,
+    ) -> bool {
+        let parasite = projectile_special_detonation_action(
+            SpecialDetonationFlags::of(warhead),
+            SpecialDetonationTarget::default(),
+        ) == SpecialDetonationAction::Parasite;
+        let source_id = source.filter(|_| !parasite).unwrap_or(RAD_NO_ATTACKER);
+        let (base_damage, projectile, bright, installed_weapon) = match weapon {
+            Some(weapon) => (
+                damage.unwrap_or(weapon.damage),
+                weapon
+                    .projectile
+                    .as_deref()
+                    .map(|name| self.interner.intern(name)),
+                weapon.bright,
+                Some(self.interner.intern(&weapon.id)),
+            ),
+            None => (damage.unwrap_or(0), None, warhead.bright, None),
+        };
+        let mut payload = ProjectilePayload::new(
+            base_damage,
+            self.interner.intern(&warhead.id),
+            projectile,
+            bright,
+        );
+        if let Some(installed_weapon) = installed_weapon {
+            payload = payload.with_installed_weapon(Some(installed_weapon));
+        }
+        payload = payload.with_source_house(firing_house);
+        self.detonate_payload_at(
+            rules,
+            overlay_registry,
+            payload,
+            None,
+            cell,
+            impact,
+            source_id,
+            frame_effects,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn detonate_payload_at(
+        &mut self,
+        rules: &RuleSet,
+        overlay_registry: Option<&OverlayTypeRegistry>,
+        payload: ProjectilePayload,
+        target: Option<u64>,
+        cell: (i16, i16),
+        impact: ProjectileCoord,
+        source_id: u64,
+        frame_effects: &mut super::FrameEffects<'_>,
+    ) -> bool {
         let detonation = ProjectileDetonation {
             // No bullet flies: like the other shots exploded in place, it
             // stands at its target, or nowhere for a cell.
@@ -224,7 +306,7 @@ impl super::Simulation {
                 },
                 ProjectileTarget::Entity,
             ),
-            impact: ProjectileCoord::new(x, y, z),
+            impact,
             payload,
             reason: ProjectileDetonationReason::ModuleWeapon,
         };

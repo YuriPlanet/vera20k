@@ -310,6 +310,68 @@ const EMP_FALLBACK_PITCH: u16 = 0xFA00;
 /// `Map[NukeTarget]`), queues Guard and returns 1. Hook 44CE46 (10036790)
 /// takes the attached Super's `EMPulse.PulseBall` (else `PULSBALL`, none
 /// allowed) and `EMPulse.PulseDelay` (else 32).
+/// Resolve the Phobos EMP cannon's weapon slot. A configured nonnegative
+/// `EMPulse.WeaponIndex` wins; a negative one runs `SelectWeapon` against the
+/// cell content in the house's EMP target cell, or the cell itself when empty
+/// (`BuildingClass_Mission_Missile_EMPulseSelectWeapon`, hook `0x44CEEC`).
+pub(crate) fn emp_weapon_slot_for(
+    sim: &Simulation,
+    rules: &RuleSet,
+    id: u64,
+    firing: i32,
+    cell: (u16, u16),
+) -> i32 {
+    let configured = crate::sim::superweapon::phobos_launch::emp_weapon_index(rules, firing);
+    if configured >= 0 || !rules.phobos() || firing < 0 {
+        return configured.max(0);
+    }
+    let Some(terrain) = sim.map.resolved_terrain.as_ref() else {
+        return 0;
+    };
+    if terrain.cell(cell.0, cell.1).is_none() {
+        return 0;
+    }
+    let target = match crate::sim::world::native_cell_content(
+        &sim.substrate.occupancy,
+        &sim.terrain_objects,
+        Some(terrain),
+        cell,
+    )
+    .next()
+    {
+        Some(crate::sim::occupancy::CellObjectMember::Entity(id))
+        | Some(crate::sim::occupancy::CellObjectMember::Terrain(id)) => TargetKind::Entity(id),
+        None => TargetKind::Cell(cell.0, cell.1),
+    };
+    let Some((slot, entity)) = sim.substrate.entities.get_in_hot_slot(id) else {
+        return 0;
+    };
+    let Some(object) = sim.interner.object_type(entity.type_ref(), rules) else {
+        return 0;
+    };
+    let facts = crate::sim::combat::combat_weapon::attacker_facts_with_gattling_stage(
+        entity,
+        sim.substrate.entities.mission_at(slot),
+        object,
+        sim.substrate.entities.gattling_at(slot).stage(),
+    );
+    crate::sim::combat::combat_weapon::select_weapon_against(
+        rules,
+        entity,
+        object,
+        &facts,
+        Some(&target),
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        sim.map.overlay_grid.as_ref(),
+        sim.session.binary_frame(),
+        &sim.interner,
+        sim.map.resolved_terrain.as_ref(),
+        Some(&sim.house_alliances),
+    )
+    .map_or(0, |(index, _)| index)
+}
+
 fn emp_cannon(
     sim: &mut Simulation,
     id: u64,
@@ -403,6 +465,7 @@ fn emp_cannon(
         return 1;
     };
     let now = sim.session.binary_frame();
+    let emp_slot = emp_weapon_slot_for(sim, rules, id, firing, cell);
     match status {
         0 => {
             let Some(body) = fire_coord::building_direction_to(
@@ -474,7 +537,7 @@ fn emp_cannon(
                 rules,
                 &FireSource::of_entity(entity, hot.body_facing(), hot.attack_target().target()),
                 object,
-                0,
+                emp_slot,
                 0,
                 Flh::default(),
             )
@@ -511,6 +574,16 @@ fn emp_cannon(
             delay
         }
         2 => {
+            if firing != -1 && rules.phobos() {
+                crate::sim::superweapon::phobos_launch::restore_emp_suspended(
+                    &mut sim.houses,
+                    &mut sim.super_weapons,
+                    &sim.interner,
+                    rules,
+                    owner,
+                    firing,
+                );
+            }
             let shot = emp_shot(
                 &mut sim.substrate,
                 &mut sim.interner,
@@ -523,6 +596,7 @@ fn emp_cannon(
                 rules,
                 id,
                 cell,
+                emp_slot,
             );
             sim.apply_call_follow_ups(rules, &mut ctx.effects);
             match shot {
@@ -842,13 +916,31 @@ fn emp_shot<'r>(
     rules: &'r RuleSet,
     id: u64,
     cell: (u16, u16),
+    weapon_slot: i32,
 ) -> EmpShot<'r> {
     let Some(entity) = substrate.entities.get(id) else {
         return EmpShot::Parked(1);
     };
-    let (Some(weapon), Some(object)) = (
-        weapon_zero(&substrate.entities, &*interner, rules, entity),
-        interner.object_type(entity.type_ref(), rules),
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return EmpShot::Parked(park(
+            &substrate.occupancy,
+            &mut substrate.entities,
+            &substrate.miners,
+            &*interner,
+            houses,
+            terrain,
+            session.binary_frame(),
+            id,
+            rules,
+        ));
+    };
+    let Some(weapon) = crate::sim::combat::combat_weapon::get_weapon(
+        entity,
+        object,
+        weapon_slot,
+        &substrate.entities,
+        rules,
+        &*interner,
     ) else {
         // Native dereferences the missing WeaponType (`0x0044D08A`).
         return EmpShot::Parked(park(
@@ -904,7 +996,7 @@ fn emp_shot<'r>(
         rules,
         &FireSource::of_entity(entity, hot.body_facing(), hot.attack_target().target()),
         object,
-        0,
+        weapon_slot,
         0,
         Flh::default(),
     )

@@ -1544,6 +1544,26 @@ const HISTORY: &[Writer] = &[
         after: &[0x8606_BD7C, 0xB73C_7FE7],
         adds: &[],
     },
+    // Phobos FireSuperWeaponExt state merged with main: virtual LimboDelivery
+    // buildings and their retained factory plants, suspended EMPulse entries,
+    // per-super shot counts, and the AI superweapon delay timer.
+    Writer {
+        layout: 0x8C9A_1BA7,
+        after: &[0xB70D_D7B7],
+        adds: &[
+            Fields(
+                "HouseState",
+                &[
+                    "phobos_ai_super_weapon_timer",
+                    "phobos_limbo_buildings",
+                    "phobos_sw_shot_counts",
+                    "phobos_suspended_empulse",
+                ],
+            ),
+            Fields("HouseBaseState", &["limbo_plants"]),
+            Fields("ProcessedType", &["super_weapon_phobos"]),
+        ],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

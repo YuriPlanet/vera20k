@@ -307,6 +307,13 @@ impl RulesPassProcessor {
                 if ares_way {
                     self.process_factory_owners(family, index, &raw);
                 }
+                // Phobos TechnoTypeExt reads DesignatorRange/InhibitorRange
+                // from the same TechnoType section; keep them available when
+                // Phobos plays without Ares, without letting the shared keys
+                // decide either extension switch on their own.
+                self.family_mut(family)[index]
+                    .super_weapon_techno
+                    .read_phobos_shared_pass(&raw);
                 if ares_way {
                     use crate::rules::ares_driver::OperatorRequirement;
                     let _ares = crate::rules::ares_switch::ares_reads();
@@ -1068,7 +1075,10 @@ impl RulesPassProcessor {
                 raw.read_phobos_bool("MultiWeapon", slots.multi_weapon)
             });
             slots.multi_weapon_select_count = crate::rules::phobos_switch::phobos_read(|| {
-                raw.read_phobos_nullable_int("MultiWeapon.SelectCount", slots.multi_weapon_select_count)
+                raw.read_phobos_nullable_int(
+                    "MultiWeapon.SelectCount",
+                    slots.multi_weapon_select_count,
+                )
             });
             if let Some(indices) = crate::rules::phobos_switch::phobos_read(|| {
                 raw.read_phobos_int_list("MultiWeapon.IsSecondary")

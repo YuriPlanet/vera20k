@@ -24,8 +24,6 @@ use crate::rules::superweapon_targeting::AresSuperWeaponTargetingState;
 use crate::rules::superweapon_type::AresSuperWeaponAvailability;
 use crate::rules::superweapon_type::AresSuperWeaponCharge;
 use crate::rules::superweapon_type::AresSuperWeaponPresentation;
-#[cfg(feature = "phobos")]
-use crate::rules::superweapon_type::PhobosSuperWeaponAvailability;
 use crate::rules::superweapon_type::SuperWeaponBuildingRequirements;
 use crate::rules::superweapon_type::UnitDeliveryRules;
 use crate::util::native_x87::NativeF64Bits;
@@ -606,11 +604,10 @@ pub struct ProcessedType {
     /// SWTypeExt launch fields and the Protect/Battery payloads.
     #[serde(default)]
     pub(super) super_weapon_launch: crate::rules::superweapon_type::AresSuperWeaponLaunch,
-    /// Phobos `SW.TechLevel`/`SW.AuxTechnos`/`SW.NegTechnos`, read by the same
-    /// ordered Process owner as the Ares gates and keyed the same way.
-    #[cfg(feature = "phobos")]
+    /// Phobos `SWTypeExt` fields read by the same ordered Process owner as
+    /// the Ares gates and keyed the same way.
     #[serde(default)]
-    pub(super) super_weapon_phobos_availability: PhobosSuperWeaponAvailability,
+    pub(super) super_weapon_phobos: crate::rules::phobos_superweapon::PhobosSuperWeaponMetadata,
     pub(super) additional_super_weapons: Vec<String>,
     /// Phobos `UnitTypeExt`'s three `OreGathering.*` vectors.
     #[serde(default)]
@@ -1367,8 +1364,7 @@ impl ProcessedType {
             super_weapon_targeting: AresSuperWeaponTargetingState::default(),
             super_weapon_charge: AresSuperWeaponCharge::default(),
             super_weapon_launch: Default::default(),
-            #[cfg(feature = "phobos")]
-            super_weapon_phobos_availability: PhobosSuperWeaponAvailability::default(),
+            super_weapon_phobos: Default::default(),
             additional_super_weapons: Vec::new(),
             ore_gathering: crate::rules::object_type::PhobosOreGathering::default(),
             phobos_insignia: Default::default(),

@@ -216,6 +216,9 @@ pub mod phobos_selection_flash;
 #[path = "phobos_sell_buildup_tests.rs"]
 mod phobos_sell_buildup_tests;
 pub mod phobos_shields;
+pub mod phobos_superweapon;
+#[cfg(test)]
+mod phobos_superweapon_switch_tests;
 pub mod phobos_sw_sidebar;
 pub mod phobos_switch;
 #[cfg(all(test, tests_rules_o_z))]
