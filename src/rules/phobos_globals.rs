@@ -79,6 +79,14 @@ pub struct PhobosGlobals {
     /// ZAdjust at `0x6FD3FD` (`Misc/Hooks.LaserDraw.cpp:60`). A WeaponType's
     /// `LaserZAdjust` overrides this. Prism support beams do not read it.
     pub laser_z_adjust: i32,
+    /// `[General] BuildLimitGroup.ContentIfAnyMatch=`, default false: with
+    /// per-type group limits, any member reaching its limit blocks the whole
+    /// group. A TechnoType's `BuildLimitGroup.ContentIfAnyMatch` overrides it.
+    pub build_limit_group_content_if_any_match: bool,
+    /// `[General] BuildLimitGroup.NotBuildableIfQueueMatch=`, default false:
+    /// a group's queued orders count toward its limit and are dropped once the
+    /// group stops production. A TechnoType's own key overrides it.
+    pub build_limit_group_not_buildable_if_queue_match: bool,
     /// `[CombatDamage] AllowBerzerkOnAllies=`, constructor default **no**
     /// (`Ext/Rules/Body.h:867-868`, read at `Body.cpp:425-426`): a
     /// `Psychedelic=yes` warhead may berserk allied targets after Phobos
@@ -151,6 +159,8 @@ impl Default for PhobosGlobals {
             ambient_damage_ignore_target: false,
             firing_anim_update: false,
             laser_z_adjust: 0,
+            build_limit_group_content_if_any_match: false,
+            build_limit_group_not_buildable_if_queue_match: false,
             allow_berzerk_on_allies: false,
             force_weapon_in_range_techno_only: true,
             force_weapon_in_range_apply_range_modifiers: false,
@@ -284,6 +294,24 @@ impl PhobosGlobals {
             laser_z_adjust: audio.map_or(defaults.laser_z_adjust, |section| {
                 section.read_phobos_int("LaserZAdjust", defaults.laser_z_adjust)
             }),
+            build_limit_group_content_if_any_match: general.map_or(
+                defaults.build_limit_group_content_if_any_match,
+                |section| {
+                    section.read_bool(
+                        "BuildLimitGroup.ContentIfAnyMatch",
+                        defaults.build_limit_group_content_if_any_match,
+                    )
+                },
+            ),
+            build_limit_group_not_buildable_if_queue_match: general.map_or(
+                defaults.build_limit_group_not_buildable_if_queue_match,
+                |section| {
+                    section.read_bool(
+                        "BuildLimitGroup.NotBuildableIfQueueMatch",
+                        defaults.build_limit_group_not_buildable_if_queue_match,
+                    )
+                },
+            ),
             allow_berzerk_on_allies: combat.map_or(defaults.allow_berzerk_on_allies, |section| {
                 section.read_phobos_bool("AllowBerzerkOnAllies", defaults.allow_berzerk_on_allies)
             }),
@@ -428,6 +456,8 @@ impl PhobosGlobals {
         gameplay.ambient_damage_ignore_target = false;
         gameplay.firing_anim_update = false;
         gameplay.laser_z_adjust = 0;
+        gameplay.build_limit_group_content_if_any_match = false;
+        gameplay.build_limit_group_not_buildable_if_queue_match = false;
         gameplay.allow_berzerk_on_allies = false;
         gameplay.force_weapon_in_range_techno_only = false;
         gameplay.force_weapon_in_range_apply_range_modifiers = false;
