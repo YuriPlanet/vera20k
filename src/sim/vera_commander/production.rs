@@ -1507,7 +1507,7 @@ pub(crate) fn plan_with_roster(
                 let Some(gun)=profiles.get(entry.2) else {continue};
                 if entry.0<=0 || gun.flies || gun.naval || gun.ground_range<8 || !gun.hits_land
                     || !posts.iter().any(|(e,r)|gun.ground_range>*r
-                        && profiles.get(e.type_id).is_some_and(|p|gun.rate_vs(p)>0))
+                        && profiles.get(e.type_id).is_some_and(|p|gun.damaging_range[p.armor]>*r && gun.rate_vs(p)>0))
                 {continue;}
                 entry.0=entry.0.max(top.saturating_mul(if siege_share<12 {135} else {105})/100);
             }

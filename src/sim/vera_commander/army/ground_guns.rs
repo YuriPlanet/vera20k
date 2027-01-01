@@ -25,13 +25,10 @@ struct Threat {
 pub(in super::super) struct FixedFire(Vec<Threat>);
 
 impl FixedFire {
-    pub(in super::super) fn new(sim:&Simulation, view: &View, profiles: &Profiles) -> Self {
+    pub(in super::super) fn new(view: &View, profiles: &Profiles) -> Self {
         Self(
             view.contacts()
                 .filter_map(|e| {
-                    if let Some(range)=emplacement(sim,profiles,e) {
-                        return Some(Threat {at:e.cell,range});
-                    }
                     if e.hp <= 0 || !e.kind.building() {
                         return None;
                     }
@@ -290,7 +287,8 @@ pub(super) fn direct(
         }
         // The escort can wear different armor. A tower that cannot hurt
         // this gun can still kill a tank ordered past it.
-        let emplacement = e.kind.building() && (occupied || p.ground_range > 0);
+        let emplacement = e.kind.building() && (occupied || p.ground_range > 0)
+            || emplacement(sim,profiles,e).is_some();
         fixed |= emplacement;
         let err = sim.selected_weapon_fire_error(rules, unit.id, TargetKind::Entity(e.id), true);
         let in_position = tactics::can_fire_now(sim, rules, unit.id, e.id);
@@ -449,4 +447,48 @@ pub(super) fn direct(
         });
     }
     None
+}
+
+// Intercept a short weapon's pursuit before it walks into a defended
+// channel. Keep real return shots and routes that already lead away.
+pub(in super::super) fn screen_line(sim:&Simulation, rules:&RuleSet, view:&View, profiles:&Profiles,
+    state:&mut ArmyState, orders:&mut Orders<'_>, group:&[&Own], goal:Cell) {
+    let posts:Vec<_>=view.contacts().filter_map(|e|Some((e,emplacement(sim,profiles,e)?))).collect();
+    if posts.len()<2 {return;}
+    for &u in group {
+        if u.kind!=Kind::Vehicle || u.docked || u.invulnerable || orders.held(u.id) {continue;}
+        let Some(g)=fighting_profile(profiles,u) else {continue};
+        if g.naval || escorts::battery(g) || g.repair_range>0 || g.speed<=0 {continue;}
+        let mut line=Vec::new();
+        for &(e,r) in &posts {
+            let Some(enemy)=profiles.get(e.type_id) else {continue};
+            if enemy.deployed_vs[g.armor]>0 && distance_sq(u.cell,e.cell)<=(r+2).pow(2)
+                && g.damaging_range[enemy.armor]<r {line.push(Threat{at:e.cell,range:r});}
+        }
+        if line.is_empty() {continue;}
+        if let Some(enemy)=view.contacts().filter(|o|o.hp>0 && !o.invulnerable
+            && distance_sq(o.cell,u.cell)<=g.ground_range.clamp(0,64).pow(2)
+            && profiles.get(o.type_id).is_some_and(|p|p.rate_vs(g)>0 && g.damaging_range[p.armor]>0)
+            && tactics::can_fire_now(sim,rules,u.id,o.id))
+            .min_by_key(|o|(distance_sq(o.cell,u.cell),o.id)) {
+            orders.attack(state,&[u],enemy);
+            orders.hold(u.id);
+            continue;
+        }
+        let next=state.orders.get(&u.id).and_then(|o|match o.kind {
+            MOVE|ATTACK_MOVE=>Some(decode_cell_key(o.target)),
+            ATTACK=>view.contact(o.target).map(|e|e.cell),
+            _=>None,
+        }).unwrap_or(goal);
+        let advancing=|at|line.iter().any(|t|distance_sq(toward(u.cell,at,2),t.at)<distance_sq(u.cell,t.at));
+        let unsafe_order=advancing(next);
+        if !unsafe_order && !advancing(goal) {continue;}
+        if let Some(back)=FixedFire(line).withdraw(sim,profiles,orders,u,state.rally) {
+            orders.move_to_exact(state,u,back);
+        } else if unsafe_order && matches!(u.mission,Some(MissionType::Move|MissionType::AttackMove|MissionType::Attack)) {
+            orders.push([Command::Stop{entity_id:u.id}]);
+            state.orders.remove(&u.id);
+        }
+        orders.hold(u.id);
+    }
 }

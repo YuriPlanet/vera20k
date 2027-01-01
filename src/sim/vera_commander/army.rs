@@ -3786,6 +3786,7 @@ fn advance_with_team(
     let close = distance_sq(center, target_cell) <= tuning.step_cells * tuning.step_cells;
     if tuning.next_gen && tuning.multi_tactics {
         let goal = if close { target_cell } else { state.step };
+        tactics::ground_guns::screen_line(sim,rules,view,profiles,state,orders,&group,goal);
         escorts::advance(sim, view, profiles, state, orders, &group, &firing, goal);
     }
     if tuning.next_gen && tuning.group_forces
