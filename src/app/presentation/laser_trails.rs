@@ -136,7 +136,7 @@ struct OwnerTrails {
     /// Phobos `FootExt::IsInTunnelState`, fed by the `FootClass::TunnelAI`
     /// hooks. Those hooks (`UnitClass` `0x735A26`/`0x736005`, `InfantryClass`
     /// `0x51B389`/`0x51BA94`) sit in the native map-tube movement VERA models
-    /// through `GameEntity::active_tube()`; VERA's separate `TunnelRuntime`
+    /// through `EntityStore::active_tube()`; VERA's separate `TunnelRuntime`
     /// locomotor is the subterranean Tunnel locomotor and is not this state.
     in_tunnel: bool,
     /// Whether this owner was on a DropPod in the previous logic frame, so a
@@ -629,7 +629,7 @@ impl LaserTrails {
             // FootClass::TunnelAI enter/exit (Phobos `FootExt::IsInTunnelState`)
             // at the native map-tube movement hooks, not the custom Tunnel
             // locomotor (`TunnelRuntime`).
-            let in_tunnel = entity.active_tube().is_some();
+            let in_tunnel = entities.active_tube(slot.id()).is_some();
             if in_tunnel && !owner.in_tunnel {
                 // UpdateOnTunnelEnter: Visible=false, LastLocation unset.
                 for trail in &mut owner.trails {

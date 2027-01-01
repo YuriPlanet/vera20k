@@ -314,6 +314,12 @@ macro_rules! define_snapshot_envelopes {
                 $b_vis:vis $b_name:ident : $b_owned:ty => $b_ref:ty
             ),* $(,)?
         ],
+        tail: [
+            $(
+                $(#[doc = $t_doc:expr])*
+                $t_vis:vis $t_name:ident : $t_owned:ty => $t_ref:ty
+            ),* $(,)?
+        ],
     ) => {
         /// Binary snapshot envelope — wraps the full `Simulation` state plus
         /// compatibility hashes for the map and rules that were active at save time.
@@ -348,6 +354,10 @@ macro_rules! define_snapshot_envelopes {
                 deserialize_with = "deserialize_manager_stores"
             )]
             manager_stores: ManagerStores,
+            $(
+                $(#[doc = $t_doc])*
+                $t_vis $t_name: $t_owned,
+            )*
         }
 
         /// Lightweight header extracted from a save file without deserializing the
@@ -387,6 +397,9 @@ macro_rules! define_snapshot_envelopes {
                 $b_name: $b_ref,
             )*
             manager_stores: ManagerStoresRef<'a>,
+            $(
+                $t_name: $t_ref,
+            )*
         }
     };
 }
@@ -435,6 +448,8 @@ define_snapshot_envelopes! {
         local_view: Option<SavedLocalView> => Option<&'a SavedLocalView>,
         scenario_resources: Option<SavedScenarioResources> => Option<&'a SavedScenarioResourcesRef<'a>>,
         continuation: Option<SnapshotContinuation<[ZoneLevelGraph; ZONE_PRECHECK_LEVELS]>> => Option<SnapshotContinuation<&'a [ZoneLevelGraph; ZONE_PRECHECK_LEVELS]>>,
+    ],
+    tail: [
         /// Phobos `LaserTrailClass` state saved beside each Techno/Bullet/
         /// VoxelAnim owner. Restores the saved `LastLocation` and trail list after
         /// a load; older saves hold `None` and start fresh.

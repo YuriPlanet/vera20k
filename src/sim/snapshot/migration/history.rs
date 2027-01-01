@@ -1552,6 +1552,12 @@ const HISTORY: &[Writer] = &[
         after: &[0x8FD1_415D],
         adds: &[Fields("GameSnapshot", &["saved_laser_trails"])],
     },
+    // What this merges.
+    Writer {
+        layout: 0xC227_B025,
+        after: &[0xB70D_D7B7, 0xA167_3D16],
+        adds: &[],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

@@ -708,10 +708,9 @@ fn tunnel_entry_hides_and_clears_history_and_exit_starts_fresh() {
 
     // Enter the native TubeClass tunnel: the trail becomes invisible and its
     // last location is cleared; no segment is produced while inside.
-    sim.entities_mut_for_test()
-        .get_mut(id)
-        .unwrap()
-        .set_low_bridge_tube_state(Some(LowBridgeTubeMovementState::for_test(
+    sim.entities_mut_for_test().set_low_bridge_tube_state(
+        id,
+        Some(LowBridgeTubeMovementState::for_test(
             TubeId(0),
             0,
             DriveCoord {
@@ -719,7 +718,8 @@ fn tunnel_entry_hides_and_clears_history_and_exit_starts_fresh() {
                 y: 8000,
                 z: 0,
             },
-        )));
+        )),
+    );
     move_vehicle(&mut sim, id, 8000, 7000, 0);
     let (lasers, _, _) = update(&mut trails, &sim, &rules, &empty, &color);
     assert!(lasers.is_empty());
@@ -734,9 +734,7 @@ fn tunnel_entry_hides_and_clears_history_and_exit_starts_fresh() {
     // Exit far away: the first outside sample only seeds the new history and
     // must not draw a line from the tunnel-side position.
     sim.entities_mut_for_test()
-        .get_mut(id)
-        .unwrap()
-        .set_low_bridge_tube_state(None);
+        .set_low_bridge_tube_state(id, None);
     move_vehicle(&mut sim, id, 20000, 20000, 0);
     let (lasers, _, _) = update(&mut trails, &sim, &rules, &empty, &color);
     assert!(lasers.is_empty());

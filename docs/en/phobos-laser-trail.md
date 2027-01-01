@@ -155,7 +155,7 @@ Main RNG. For `ebolt` phases the owner draws from the app process Main RNG
   `InfantryClass` `0x51B389`/`0x51BA94`) inside the map-tube movement
   (`UnitClass::TubeMovement` `0x7359F0`, `CellClass::GetTubeAtCell` `0x484F20`).
   VERA maps it to the same native TubeClass state exposed by
-  `GameEntity::active_tube()`. VERA's `TunnelRuntime` locomotor is the separate
+  `EntityStore::active_tube()`. VERA's `TunnelRuntime` locomotor is the separate
   `TunnelLocomotionClass` (CLSID `{4A582743-9839-11D1-B709-00A024DDAFD1}`,
   `0x7E9A50`, constructor `0x728A00`, vtable `0x7F5A24`); no retail type selects
   it, and it does not set Phobos' `IsInTunnelState`, so it is deliberately

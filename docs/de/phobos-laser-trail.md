@@ -144,7 +144,7 @@ neutralen Snapshot-Feld `saved_laser_trails` außerhalb des Simulations-Hashs.
   `InfantryClass` `0x51B389`/`0x51BA94`) der Kartenröhren-Bewegung
   (`UnitClass::TubeMovement` `0x7359F0`, `CellClass::GetTubeAtCell` `0x484F20`).
   VERA bildet ihn auf denselben nativen TubeClass-Zustand
-  `GameEntity::active_tube()` ab. VERAs `TunnelRuntime`-Locomotor ist der
+  `EntityStore::active_tube()` ab. VERAs `TunnelRuntime`-Locomotor ist der
   eigene `TunnelLocomotionClass` (CLSID `{4A582743-9839-11D1-B709-00A024DDAFD1}`,
   `0x7E9A50`, Konstruktor `0x728A00`, Vtable `0x7F5A24`); kein Retail-Typ
   wählt ihn, und er setzt Phobos' `IsInTunnelState` nicht, daher bleibt er
