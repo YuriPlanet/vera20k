@@ -69,10 +69,8 @@ pub fn apply_area_damage(
         run.effects(),
     );
     let navigation = run.finish();
-    let receipt =
-        DamageConsequences::immediate(death, pings, navigation).commit(world, rules, effects);
+    let _ = DamageConsequences::immediate(death, pings, navigation).commit(world, rules, effects);
     AreaDamageApply {
-        bridge_state_changed: receipt.bridge_state_changed,
         crit_active,
         area_result,
     }

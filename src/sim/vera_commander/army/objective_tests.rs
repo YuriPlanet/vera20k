@@ -156,6 +156,12 @@ impl Field {
     }
 
     fn decide(&self, view: &View, state: &mut ArmyState) -> Orders<'static> {
+        let orders = self.issue_orders(view, state);
+        assert_eq!(state.mode, Mode::Advance);
+        orders
+    }
+
+    fn issue_orders(&self, view: &View, state: &mut ArmyState) -> Orders<'static> {
         let target = &view.seen[0];
         let sites = [(target.id, target.cell, target.type_id)];
         let mut orders = Orders::new(view.owner, u64::from(view.frame), view.frame);
@@ -178,7 +184,6 @@ impl Field {
             None,
             &mut Vec::new(),
         );
-        assert_eq!(state.mode, Mode::Advance);
         orders
     }
 }
@@ -2145,4 +2150,57 @@ fn a_crush_holds_across_thinks_without_reselection_and_expires() {
         assert_eq!(s.holds_vehicle(7), keep, "frame {frame}");
         v.own[0].mission = Some(MissionType::Move);
     }
+}
+
+#[test]
+fn a_wave_can_walk_away_from_the_objective_to_reach_a_ramp_but_cannot_wait_forever() {
+    let field = Field::new();
+    let (mut view, mut state) = field.wave(vec![field.enemy(700, "PLANT", (48, 10), 600)]);
+    let bend = (10, 42);
+    state.route = vec![bend, (48, 42)];
+    state.via = Some(bend);
+    state.step = bend;
+    state.progress_distance = i32::MAX;
+    field.decide(&view, &mut state);
+    assert_eq!(state.via, Some(bend));
+    let initial = state.progress_distance;
+    // The waypoint was assigned, but the tanks are still on their way.
+    for tank in &mut view.own {
+        tank.cell = (10, 22);
+    }
+    view.frame += STALL_FRAMES + 30;
+    field.decide(&view, &mut state);
+    assert_eq!(state.progress_frame, view.frame);
+    assert!(state.progress_distance < initial);
+    assert_eq!(state.via, Some(bend));
+
+    // A stationary column gets no credit for the passing of a step deadline.
+    view.frame += STALL_FRAMES;
+    field.decide(&view, &mut state);
+    view.frame += 30;
+    field.issue_orders(&view, &mut state);
+    assert_eq!(state.mode, Mode::Retreat);
+    assert_eq!(state.retreat_frame, view.frame);
+    assert!(state.wave.is_empty());
+    assert!(
+        state.avoid.iter().any(|&(id, until)| id == 700 && until > view.frame)
+    );
+}
+
+#[test]
+fn stragglers_do_not_keep_the_rest_of_a_wave_at_a_turn() {
+    let field = Field::new();
+    let (mut view, mut state) = field.wave(vec![field.enemy(700, "PLANT", (48, 10), 600)]);
+    let bend = (10, 42);
+    state.route = vec![bend, (48, 42)];
+    state.via = Some(bend);
+    state.step = bend;
+    // Four of six tanks are there. The other two, far behind, pull the
+    // column's middle out of reach of the turn.
+    for (i, tank) in view.own.iter_mut().enumerate() {
+        tank.cell = if i < 4 { bend } else { (10, 12) };
+    }
+    field.decide(&view, &mut state);
+    assert_eq!(state.route, [(48, 42)]);
+    assert_eq!(state.via, Some((48, 42)));
 }

@@ -802,9 +802,8 @@ pub(super) fn mission_counter_step(
         return true;
     }
     match sim.object_ai_fall(id, rules, ctx.overlay_registry, &mut ctx.effects) {
-        Ok((landed, changed)) => {
+        Ok(landed) => {
             outcome.landed |= landed;
-            outcome.bridge_state_changed |= changed;
         }
         Err(error) => {
             outcome.frame_error = Some(error);
@@ -1367,7 +1366,10 @@ pub(super) fn iron_tint_step(
     // stage never leaves 0 (`AirstrikeTintState::update_tint`), so the step
     // passes it by the category column without reading its record
     // (VERA-only; the same results).
-    let building = substrate.entities.category_of(id).is_some_and(|c| c.is_structure());
+    let building = substrate
+        .entities
+        .category_of(id)
+        .is_some_and(|c| c.is_structure());
     let airstrike_active = building && substrate.airstrike_tint_active(id);
     // A quiet unit's curtain is gone or spent (`world::quiet_units`).
     // Peek-gated: a non-updating curtain is never handed out or woken.
@@ -2007,11 +2009,8 @@ pub(in crate::sim::world) fn retained_target(
         && target_scan::weapon_at_index(entities, interner, rules, entity.stable_id(), 1)
             .and_then(|weapon| rules.weapon_warhead(weapon))
             .is_some_and(|warhead| warhead.electric_assault);
-    (engineer
-        || overpowers
-        || occupiable
-        || entities.berserk_is_active(entity.stable_id()))
-    .then_some(watch)
+    (engineer || overpowers || occupiable || entities.berserk_is_active(entity.stable_id()))
+        .then_some(watch)
 }
 
 /// Whether `house`'s objects keep an own or allied target as a human house's
@@ -2599,8 +2598,7 @@ fn screen_visual_character_for(
     let allied = |a, b| is_ally_by_object(Some(alliances), interner, a, b);
     let object = interner.object_type(entity.type_ref(), rules);
     let invisible = object.is_some_and(|object| {
-        object.invisible
-            || entity.category().is_structure() && object.invisible_in_game
+        object.invisible || entity.category().is_structure() && object.invisible_in_game
     });
     entity.visual_character(
         object.map_or(rules.general.cloaking_stages, |object| {
@@ -3025,7 +3023,7 @@ pub(super) fn unit_techno_bracket(
     // (start = current frame, delay = handler return). One committed-selector
     // match routes Harvest, Attack and the other represented Foot handlers.
     match dispatch_foot_mission(sim, id, rules, ctx) {
-        Ok(changed) => outcome.bridge_state_changed |= changed,
+        Ok(()) => outcome.record_structure_changes(&sim.navigation_requests),
         Err(error) => {
             outcome.frame_error = Some(super::FrameAdvanceError::new(
                 sim.session.tick(),
