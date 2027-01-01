@@ -73,6 +73,47 @@ fn needs_service(hp: i32, max: i32, incoming: i64, resting: bool, naval: bool) -
     resting || hp * 100 <= threshold
 }
 
+// A normal service call has a health ceiling. An emergency instead needs
+// multiple confirmed attackers with a lethal volley due before the next
+// decision plus one turn out of range. Ignore uncommitted threats nearby.
+fn imminent_loss(hp: i32, full: i32, shooters: usize, damage: i64) -> bool {
+    needs_repair(hp, full) && shooters >= 2 && damage >= i64::from(hp)
+}
+
+fn lethal_focus(sim: &Simulation, rules: &RuleSet, view: &View, u: &Own, p: &Profile) -> bool {
+    if u.kind != Kind::Vehicle || p.flies || p.naval || !needs_repair(u.hp, p.hp) {
+        return false;
+    }
+    let mut shooters = 0;
+    let mut damage = 0i64;
+    for e in view.contacts() {
+        if !under_fire(sim, rules, e, u) { continue; }
+        let Some(w) = weapon_between(sim, rules, e.id, u.id) else { continue };
+        let Some(last) = sim.entities().last_fire_frame(e.id) else { continue };
+        let age = i64::from(view.frame).saturating_sub(last.frame());
+        let cycle = i64::from(w.rof.max(1));
+        if age < 0 || age > cycle + 15 || cycle - age > 45 || w.damage <= 0
+            || w.suicide || w.is_mag_beam { continue; }
+        let Some(wh) = rules.weapon_warhead(w) else { continue };
+        if wh.parasite || wh.psychedelic { continue; }
+        let Some(&v) = wh.verses_f64.get(p.armor) else { continue };
+        let hit = (v.clamp(0., 10.) * f64::from(w.damage)) as i64;
+        if hit <= 0 { continue; }
+        shooters += 1;
+        damage = damage.saturating_add(hit * i64::from(w.burst.clamp(1, 8)));
+        if imminent_loss(u.hp,p.hp,shooters,damage) { return true; }
+    }
+    false
+}
+
+#[test]
+fn only_a_lethal_crossfire_overrides_normal_service() {
+    assert!(!imminent_loss(320,400,4,800));
+    assert!(!imminent_loss(265,400,1,300));
+    assert!(!imminent_loss(265,400,4,264));
+    assert!(imminent_loss(265,400,4,265));
+}
+
 // A shore launcher may outrange the weapon that actually engages a ship.
 pub(super) fn weapon_between<'a>(sim: &Simulation, rules: &'a RuleSet, attacker: u64, target: u64)
     -> Option<&'a crate::rules::weapon_type::WeaponType> {
@@ -852,11 +893,12 @@ pub(super) fn pull_back(
         // has rejoined combat before stopping or moving it again.
         let continuing = divertible || resting_here.is_some() || waiting.is_some() || interrupted || (recovering || treating.contains_key(&u.id))
             && (naval || (!engaged && incoming == 0) || i64::from(u.hp) * 100 <= i64::from(p.hp) * 55);
+        let urgent = !continuing && !quiet && incoming > 0 && lethal_focus(sim,rules,view,u,p);
         // Test the short finishing window before applying the lower
         // withdrawal threshold. A moderately damaged finisher is still busy.
         // A short, favorable exchange can finish before the next recall.
         // Keep the original attack timestamp so this cannot renew itself.
-        if !continuing && state.mode != Mode::Retreat
+        if !continuing && !urgent && state.mode != Mode::Retreat
             && u.kind == Kind::Vehicle
             && u.mission == Some(MissionType::Attack)
             && u.hp > p.hp / 3 && i64::from(u.hp) * 100 <= i64::from(p.hp) * 80
@@ -887,7 +929,7 @@ pub(super) fn pull_back(
         }
         // Avoid resolving enemy weapons when even maximum pressure
         // cannot change this decision.
-        if !continuing && !quiet && !needs_service(u.hp, p.hp, i64::MAX, false, naval) {
+        if !continuing && !urgent && !quiet && !needs_service(u.hp, p.hp, i64::MAX, false, naval) {
             continue;
         }
         let mut attackers = Vec::new();
@@ -907,7 +949,7 @@ pub(super) fn pull_back(
         } else {
             incoming
         };
-        if !continuing && !needs_service(u.hp, p.hp, pressure, quiet, naval) {
+        if !continuing && !urgent && !needs_service(u.hp, p.hp, pressure, quiet, naval) {
             continue;
         }
         if !attackers.is_empty() && (committed || engaged) && p.hits_ships {
