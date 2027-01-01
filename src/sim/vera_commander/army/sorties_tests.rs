@@ -1314,3 +1314,17 @@ fn air_pass_remembers_a_late_diversion_before_the_pilot_switches_targets() {
     assert!(air_pass::waiting(&s, &a.view.seen[0], a.view.frame + 420));
     assert!(s.air_passes.is_empty());
 }
+
+#[test]
+fn air_pass_credits_the_guided_shot_even_if_ammo_updates_later() {
+    let (mut a, mut s) = air_pass_case();
+    a.next_think(|j| j.airborne = true);
+    a.view.seen[0].cell.0 += 5;
+    air_pass::observe(&a.view, &a.profiles, &mut s, |jet, id| (jet, id) == (1, 50));
+    air_pass::diverted(&a.view, &mut s, 1, 50);
+    assert!(s.missed_strikes.is_empty());
+    assert!(s.air_passes[&1].released.is_some());
+    a.view.frame += 120;
+    air_pass::observe(&a.view, &a.profiles, &mut s, |_, _| false);
+    assert!(air_pass::waiting(&s, &a.view.seen[0], a.view.frame + 1900));
+}

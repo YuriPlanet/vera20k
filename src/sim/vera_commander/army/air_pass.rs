@@ -57,7 +57,9 @@ pub(super) fn observe(
         {
             return false;
         }
-        if !u.ammo_full {
+        // A guided payload can already be in flight while the engine still
+        // reports a full rack. Never attribute that shot to a later diversion.
+        if !u.ammo_full || in_flight(pilot, e.id) {
             pass.released = Some(now);
             return true;
         }
@@ -109,7 +111,12 @@ pub(super) fn diverted(v: &View, state: &mut ArmyState, pilot: u64, target: u64)
 
 pub(super) fn remember(v: &View, ps: &Profiles, state: &mut ArmyState, strike: &[&Own]) {
     for u in strike {
-        if !u.ammo_full {
+        if !u.ammo_full
+            || state
+                .air_passes
+                .get(&u.id)
+                .is_some_and(|p| p.released.is_some())
+        {
             continue;
         }
         let Some(order) = state
@@ -171,7 +178,7 @@ pub(in crate::sim::vera_commander) fn shelter(
             continue;
         }
         if let Some(last) = state.orders.get(&id).filter(|o| o.kind == orders::DODGE)
-            && v.frame.saturating_sub(last.frame) < 120
+            && v.frame.saturating_sub(last.frame) < 90
         {
             orders.hold(id);
             continue;

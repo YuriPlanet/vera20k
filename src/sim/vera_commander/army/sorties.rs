@@ -593,6 +593,13 @@ pub(super) fn fly(
     let mut recalled_shared = None;
     let mut diverted = std::collections::BTreeSet::new();
     for &unit in strike.iter().filter(|unit| unit.airborne) {
+        // The engine can spend ammunition after it spawns the missile.
+        // Leave the pilot alone until the ammunition and mission catch up.
+        if tuning.next_gen && unit.ammo_full
+            && state.air_passes.get(&unit.id).is_some_and(|p| p.released.is_some())
+        {
+            continue;
+        }
         // Where the target is now: in sight, else where it was last seen
         // while it is not known to have moved off. It is attacked only in
         // sight or, a building, where it stands.
