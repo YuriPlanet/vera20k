@@ -37,6 +37,9 @@ pub struct MatchPresentationInit {
     /// Phobos `[Phobos] TypeSelectUseIFVMode`: the client half of per-mode
     /// IFV type selection.
     pub type_select_use_ifv_mode: bool,
+    /// Phobos `[Phobos] HideLaserTrailEffects`: client-global switch that
+    /// suppresses LaserTrails whose type has `IsHideable=yes`, default `false`.
+    pub hide_laser_trail_effects: bool,
     pub superweapon_sidebar_required_significance: i32,
     pub software_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
     pub ra2_shell_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
@@ -138,6 +141,7 @@ impl MatchPresentationState {
                 init.show_power_plant_enhancer_range,
                 init.show_weeds_counter,
                 init.type_select_use_ifv_mode,
+                init.hide_laser_trail_effects,
             ),
             huds: MatchHudTrees::new(),
             tooltips: init.tooltips,
@@ -1389,6 +1393,7 @@ mod replaced_world_tests {
             show_power_plant_enhancer_range: false,
             show_weeds_counter: false,
             type_select_use_ifv_mode: false,
+            hide_laser_trail_effects: false,
             superweapon_sidebar_required_significance: 0,
             software_cursor: None,
             ra2_shell_cursor: None,

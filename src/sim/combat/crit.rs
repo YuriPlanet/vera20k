@@ -9,8 +9,6 @@
 //! it kills is already gone when the main warhead dispatches.
 //!
 //! RESIDUALS:
-//! - Ordinary impacts still use the damage receiver order after shrapnel.
-//!   The air and cell filters can therefore differ from special impacts.
 //! - Special impacts use the default distance rules. The optional
 //!   `CellSpread.Cylinder` setting is still unsupported.
 //! - Of `PossibleCellSpreadDetonate`'s members VERA reads only the
@@ -36,7 +34,6 @@
 //!   pass here on the same targets with per-target dice and no prefix draws,
 //!   so the targets and the order against the receivers differ.
 
-use super::combat_aoe::AreaDamageReceiver;
 use super::effects::DeathEffects;
 use super::receiver_call::EntityDamageEvent;
 use super::world_receiver::{
@@ -139,11 +136,12 @@ pub(super) fn at_impact(rules: &RuleSet, warhead: &WarheadType) -> bool {
 /// (`Detonate.cpp:156..199`): `Crit_CurrentChance = GetCritChance(owner)`;
 /// when the warhead has a per-target effect or a chance, the crit and
 /// `ReturnWarhead` buffers and `Crit.ActiveChanceAnims`; then
-/// `DetonateOnOneUnit` on every collected receiver of a cell-spread warhead,
-/// or on `intended_target` (the bullet's target, or `DamageAreaTarget`) within
-/// 64 leptons of `impact`. `source_house` is the hook's house; a direct
-/// `DamageArea` without one takes the owner's (`0x489286`). Returns
-/// `Crit_Active`, which the damage-animation selection reads.
+/// `DetonateOnOneUnit` on every Techno in the CellSpread (collected in native
+/// UniqueID order, including the firer), or on `intended_target` (the bullet's
+/// target, or `DamageAreaTarget`) within 64 leptons of `impact`. `source_house`
+/// is the hook's house; a direct `DamageArea` without one takes the owner's
+/// (`0x489286`). Returns `Crit_Active`, which the damage-animation selection
+/// reads.
 pub(crate) fn detonate(
     world: &mut Simulation,
     run: &mut ReceiverRun<'_>,
@@ -155,7 +153,6 @@ pub(crate) fn detonate(
     source_house: Option<InternedId>,
     impact: ProjectileCoord,
     intended_target: Option<u64>,
-    receivers: Option<&[AreaDamageReceiver]>,
     effects: &mut DeathEffects,
 ) -> bool {
     if !rules.phobos() {
@@ -216,9 +213,10 @@ pub(crate) fn detonate(
     }
     let invoker = (source_id != 0).then_some(source_id);
     let mut active = false;
-    // A special impact has no ordinary damage receivers. Collect its
-    // spread independently, keeping the ordinary hit order unchanged.
-    let targets = if receivers.is_none() && warhead.cell_spread_f64 > 0.0 {
+    // Phobos `WarheadTypeExt::Detonate` collects its own CellSpread set in
+    // `getCellSpreadItemsExt` order, independent of the native damage
+    // receivers (which exclude the firer when `AllowDamageOnSelf=no`).
+    let targets = if warhead.cell_spread_f64 > 0.0 {
         super::phobos_airburst::cell_spread_technos(
             &world.substrate.occupancy,
             &world.substrate.entities,
@@ -235,10 +233,8 @@ pub(crate) fn detonate(
         detonation_targets(
             &world.substrate.entities,
             world.map.resolved_terrain.as_ref(),
-            warhead,
             impact,
             intended_target,
-            receivers.unwrap_or_default(),
         )
     };
     for target_id in targets {
@@ -975,62 +971,25 @@ pub(crate) fn current_firepower_multiplier(
     multiplier
 }
 
-/// `EnumFunctions::IsCellEligible`: the AllCells pair follows the target
-/// cell's water flag; any other flag passes as long as it is not empty. A
-/// fixture without terrain reads as land. `techno_content` is whether
-/// `CellClass::GetContent` is a Techno when the caller passes
-/// `explicitEmptyCells = true`, `None` when it does not; `bridge_land` is
-/// `considerBridgesLand && ContainsBridge()`, which reads a bridged water cell
-/// as land.
+/// `EnumFunctions::IsCellEligible`: delegated to the pure selector owner in
+/// [`super::combat_weapon::cell_eligible`].
 pub(crate) fn cell_eligible(
     land: Option<LandType>,
     allowed: AffectedTarget,
     techno_content: Option<bool>,
     bridge_land: bool,
 ) -> bool {
-    if allowed == AffectedTarget::ALL {
-        return true;
-    }
-    if techno_content == Some(false) && !allowed.contains(AffectedTarget::NO_CONTENT) {
-        return false;
-    }
-    if allowed.contains(AffectedTarget::ALL_CELLS) {
-        if land == Some(LandType::Water) && !bridge_land {
-            allowed.contains(AffectedTarget::WATER)
-        } else {
-            allowed.contains(AffectedTarget::LAND)
-        }
-    } else {
-        allowed != AffectedTarget::NONE
-    }
+    super::combat_weapon::cell_eligible(land, allowed, techno_content, bridge_land)
 }
 
 /// `EnumFunctions::IsTechnoEligible` with `considerAircraftSeparately =
-/// false`: the content flags split by class, aircraft under the Unit bit,
-/// buildings under the Building bit and `IsStrange` buildings under the Unit
-/// bit.
+/// false`: delegated to [`super::combat_weapon::techno_eligible`].
 pub(crate) fn techno_eligible(
     category: EntityCategory,
     is_strange_building: bool,
     allowed: AffectedTarget,
 ) -> bool {
-    if allowed == AffectedTarget::ALL {
-        return true;
-    }
-    if allowed.contains(AffectedTarget::ALL_CONTENTS) {
-        return match category {
-            EntityCategory::Infantry => allowed.contains(AffectedTarget::INFANTRY),
-            EntityCategory::Unit | EntityCategory::Aircraft => {
-                allowed.contains(AffectedTarget::UNIT)
-            }
-            EntityCategory::Structure => allowed.contains(if is_strange_building {
-                AffectedTarget::UNIT
-            } else {
-                AffectedTarget::BUILDING
-            }),
-        };
-    }
-    allowed != AffectedTarget::NONE
+    super::combat_weapon::techno_eligible(category, is_strange_building, allowed)
 }
 
 fn world_coord(coord: ProjectileCoord) -> crate::sim::anim_class::AnimWorldCoord {
@@ -1113,25 +1072,14 @@ fn spawn_anim_at_coord(
     }
 }
 
-/// Use the ordinary receiver order for spread damage. A direct hit
-/// requires the intended target to be within 64 leptons of the impact.
+/// A non-cell-spread detonation affects `intended_target` only when it lies
+/// within Phobos' 64-lepton direct-hit tolerance of the impact.
 fn detonation_targets(
     entities: &EntityStore,
     terrain: Option<&ResolvedTerrainGrid>,
-    warhead: &WarheadType,
     impact: ProjectileCoord,
     intended_target: Option<u64>,
-    receivers: &[AreaDamageReceiver],
 ) -> Vec<u64> {
-    if warhead.cell_spread_f64 > 0.0 {
-        return receivers
-            .iter()
-            .filter_map(|receiver| match receiver {
-                AreaDamageReceiver::Entity(event) => Some(event.target_id),
-                AreaDamageReceiver::Terrain(_) => None,
-            })
-            .collect();
-    }
     intended_target
         .filter(|&id| {
             entities

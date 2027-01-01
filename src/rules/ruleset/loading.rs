@@ -70,8 +70,21 @@ impl RuleSet {
         rules.ares = processed.ares_inputs().decide(ares_global, &reads);
         rules.ares_kept_off = processed.ares_inputs().kept_off(ares_global, &reads);
         rules.phobos = processed.phobos_inputs().decide(phobos_global, &reads);
+        if crate::rules::ares_switch::ares_way() || rules.phobos {
+            for (name, supers) in processed.additional_super_weapon_states() {
+                if let Some(handle) = rules.type_handle_in_category(ObjectCategory::Building, name)
+                {
+                    let building = &mut rules.object_list[handle.0 as usize];
+                    building.project_additional_super_weapons(supers);
+                }
+            }
+        }
         if !rules.phobos {
             rules.phobos_visuals = Default::default();
+            rules.phobos_globals.build_limit_group_content_if_any_match = false;
+            rules
+                .phobos_globals
+                .build_limit_group_not_buildable_if_queue_match = false;
             rules.anim_remap_default_color_scheme = crate::rules::house_colors::HouseColorIndex(0);
             rules.anim_remap_use_invoker_fallback = false;
             for terrain in rules.terrain_object_types.values_mut() {
@@ -128,6 +141,7 @@ impl RuleSet {
                 // shape unless the switch plays.
                 object.subterranean_height = None;
                 object.subterranean_speed = None;
+                object.build_limit_group = Default::default();
             }
             // `Jumpjet*=` warhead overrides only apply while Phobos is on;
             // with the switch off the target's own Jumpjet block stands.
@@ -312,6 +326,11 @@ impl RuleSet {
                 object.multi_weapon = slots.multi_weapon();
                 object.multi_weapon_select_count = slots.multi_weapon_select_count();
                 object.multi_weapon_is_secondary = slots.multi_weapon_is_secondary().to_vec();
+                object.phobos_weapon_selection = slots.phobos_weapon_selection().clone();
+                object.set_phobos_voice_weapon_states(
+                    slots.phobos_voice_weapon_attacks().to_vec(),
+                    slots.phobos_voice_elite_weapon_attacks().to_vec(),
+                );
                 object.weapon_list = slots.base();
                 object.elite_weapon_list = slots.elite();
                 object.bind_weapon_offsets(slots.offsets());
@@ -974,12 +993,6 @@ impl RuleSet {
                     sw.presentation = presentation.clone();
                 }
             }
-            for (name, supers) in processed.additional_super_weapon_states() {
-                if let Some(handle) = self.type_handle_in_category(ObjectCategory::Building, name) {
-                    let building = &mut self.object_list[handle.0 as usize];
-                    building.project_additional_super_weapons(supers);
-                }
-            }
         }
         for (name, settings) in processed.hunter_seeker_states() {
             if let Some(sw) = self
@@ -1399,6 +1412,7 @@ impl RuleSet {
                 ares.combat_mut().bind_sound_overrides(section, sounds);
             }
         }
+        let phobos = self.phobos();
         let type_array_indices = &self.type_array_indices;
         for object in &mut self.object_list {
             let section = match source {
@@ -1410,7 +1424,7 @@ impl RuleSet {
             };
             object.bind_scalar_sound_references(section, sounds);
             object.bind_deploy_voice_references(section, sounds);
-            object.bind_order_voice_references(section, sounds);
+            object.bind_order_voice_references(section, sounds, phobos);
             object.voice_select = section.map_or_else(Vec::new, |section| {
                 sounds.read_rules_sound_list(section, "VoiceSelect")
             });
@@ -2991,6 +3005,32 @@ mod tests {
         assert!(!off.phobos());
         assert_eq!(off.anim_remap_default_color_scheme.0, 0);
         assert!(!off.anim_remap_use_invoker_fallback);
+    }
+
+    #[test]
+    fn phobos_non_ares_reads_ares_superweapons_list() {
+        let parse = |switch: &str| {
+            RuleSet::from_ini(&IniFile::from_str(&format!(
+                "[General]\nPhobos={switch}\n\
+                 [SuperWeaponTypes]\n0=SW1\n[SW1]\nType=MultiMissile\n\
+                 [BuildingTypes]\n0=TEST\n[TEST]\nStrength=1000\nSuperWeapons=SW1\n"
+            )))
+            .expect("the rules read")
+        };
+        let rules = parse("yes");
+        assert!(!rules.ares_form(), "Ares is not switched on by this read");
+        let building = rules
+            .object_in_category(ObjectCategory::Building, "TEST")
+            .expect("the building reads");
+        assert_eq!(building.additional_super_weapons(), ["SW1"]);
+        let off = parse("no");
+        let building = off
+            .object_in_category(ObjectCategory::Building, "TEST")
+            .expect("the building reads");
+        assert!(
+            building.additional_super_weapons().is_empty(),
+            "Phobos off keeps the shared Ares key dormant"
+        );
     }
 
     #[test]

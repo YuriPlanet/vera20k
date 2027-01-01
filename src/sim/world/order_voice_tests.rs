@@ -762,6 +762,8 @@ fn attack_voice_matches_native_target_slots_rng_and_queue_admission() {
                         &mut sim.main_rng,
                         &sim.house_alliances,
                         &sim.houses,
+                        Some(&sim.bombs),
+                        Some(&sim.substrate.occupancy),
                         sim.map.resolved_terrain.as_ref(),
                         sim.map.overlay_grid.as_ref(),
                         &rules,
@@ -1002,6 +1004,49 @@ fn ares_firing_voice_tiers_fall_through() {
         Some("Special")
     );
     assert_eq!(sim.main_rng.native_state_hex(), main);
+}
+
+#[test]
+fn phobos_repair_voice_reads_type_ifv_repair_not_ares_voice_repair() {
+    use crate::map::entities::EntityCategory;
+    let ini = IniFile::from_str(
+        "[General]\nPhobos=yes\n[AudioVisual]\nVoiceIFVRepair=GEN_REPAIR\n\
+         [VehicleTypes]\n0=MTNK\n1=FV\n\
+         [MTNK]\nStrength=100\nPrimary=REPAIR\nVoiceRepair=ARES_REPAIR\n\
+         VoiceIFVRepair=TYPE_REPAIR\n\
+         [FV]\nStrength=100\nPrimary=REPAIR\nVoiceRepair=ARES_REPAIR\n\
+         [REPAIR]\nDamage=-10\nWarhead=HEAL\n[HEAL]\nVerses=100%\n",
+    );
+    let sounds = SoundRegistry::from_ini(&IniFile::from_str(
+        "[SoundList]\n0=GEN_REPAIR\n1=ARES_REPAIR\n2=TYPE_REPAIR\n",
+    ));
+    for (type_name, expected) in [("MTNK", "TYPE_REPAIR"), ("FV", "GEN_REPAIR")] {
+        let mut rules = RuleSet::from_ini(&ini).unwrap();
+        rules.bind_type_sound_references(&ini, &sounds);
+        let (mut sim, rules, actor) = scene_for_rules(
+            rules,
+            &serde_json::json!({}),
+            type_name,
+            EntityCategory::Unit,
+        );
+        let request = order_voice_request(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.main_rng,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            &rules,
+            actor,
+            "VoiceAttack",
+            None,
+            true,
+        );
+        assert_eq!(request, Some(expected), "{type_name}");
+    }
 }
 
 #[test]

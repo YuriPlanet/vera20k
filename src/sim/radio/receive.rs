@@ -1967,7 +1967,7 @@ pub(crate) fn unit_can_enter_radio(
         })
         .is_some()
         || passenger.seldom.mind_control.is_mind_controlled()
-        || passenger.parasite().eater().is_some()
+        || entities.parasite(passenger.stable_id()).eater().is_some()
         || passenger
             .capture_manager()
             .is_some_and(|manager| manager.has_any())
@@ -3550,11 +3550,11 @@ fn techno_repair_tick(
     if cost != 0 {
         crate::sim::credit_income::spend_money(&mut *houses, owner, cost);
     }
+    let eater = substrate.entities.parasite(techno).eater();
     let Some((entity, health)) = substrate.entities.get_mut_with_health(techno) else {
         return RadioResponse::None;
     };
     health.heal(heal);
-    let eater = entity.parasite().eater();
     if let Some(est) = substrate.entities.estimated_health_mut(techno) {
         est.add_repair(heal);
     }

@@ -608,7 +608,7 @@ pub fn answer_removal(
     dialogs: &mut DialogController,
     process_assets: &ProcessAssets,
     strings: &Strings,
-    options_profile: &RetailOptionsProfile,
+    options_profile: &mut RetailOptionsProfile,
     on_mods_page: bool,
     removal: &Removal,
     agreed: bool,
@@ -649,6 +649,16 @@ pub fn answer_removal(
     // The next start must not ask for a folder that is gone.
     let paths = &game_config.paths;
     let saved = match &removal.place {
+        Place::File(_)
+            if removed.is_ok()
+                && removal.removes_copilot(&paths.copilots_dir(), options_profile.copilot()) =>
+        {
+            // Reinstalling the same file should still require a new selection.
+            // Allow Automation belongs to the other modules as well.
+            options_profile.choose_copilot(String::new());
+            crate::app::persistence::options::persist_options_profile(config, options_profile);
+            Ok(())
+        }
         Place::Folder(folder) if removed.is_ok() => mods.replace_folder(paths, folder, None),
         Place::Mix(folders) => mods.drop_mix(paths, folders),
         _ => Ok(()),

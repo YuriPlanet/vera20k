@@ -78,6 +78,20 @@ pub enum CopilotPick {
     ToggleAutomation,
 }
 
+impl CopilotPick {
+    /// Reinstalling a manually removed file can revive a saved selection.
+    /// Declining that file must leave it off, without changing another pick.
+    pub fn after_download(file: String, agreed: bool, selected: &str) -> Option<Self> {
+        if agreed {
+            Some(Self::Use(file))
+        } else if file.eq_ignore_ascii_case(selected) {
+            Some(Self::File(String::new()))
+        } else {
+            None
+        }
+    }
+}
+
 /// Sync the Skirmish setup Co-pilot dropdown with installed modules and the active selection.
 pub fn refresh_skirmish_copilots(
     config: &crate::app::config::Config,
@@ -145,6 +159,10 @@ fn apply_skirmish_copilot_selection(
     match pick {
         CopilotPick::File(file) => settings.choose_copilot(file),
         CopilotPick::Use(file) => {
+            // The file may have disappeared while the install question was open.
+            if !installed_copilots.iter().any(|name| name.eq_ignore_ascii_case(&file)) {
+                return None;
+            }
             settings.choose_copilot(file);
             settings.set_automation_allowed(true);
             process_assets.set_automation_allowed(true);
@@ -715,6 +733,11 @@ fn open_skirmish_game_options(
         viewer_gifts: options_profile.viewer_gifts_option(),
         building_production_queue: options_profile.building_production_queue(),
         auto_repair: options_profile.auto_repair(),
+        crate_maximum: options_profile.crate_maximum(),
+        crate_minimum: options_profile.crate_minimum(),
+        crate_regen_minutes: options_profile.crate_regen_minutes(),
+        tiberium_value_percent: options_profile.tiberium_value_percent(),
+        tiberium_growth_percent: options_profile.tiberium_growth_percent(),
         session: *skirmish_shell.session(),
         short_game: skirmish_shell.short_game(),
     };
@@ -781,6 +804,18 @@ pub fn close_skirmish_game_options(
         rules.dropship_loadout,
         rules.retail_pathfinding,
         rules.building_production_queue,
+    ) || (
+        settings.crate_maximum(),
+        settings.crate_minimum(),
+        settings.crate_regen_minutes(),
+        settings.tiberium_value_percent(),
+        settings.tiberium_growth_percent(),
+    ) != (
+        rules.crate_maximum,
+        rules.crate_minimum,
+        rules.crate_regen_minutes,
+        rules.tiberium_value_percent,
+        rules.tiberium_growth_percent,
     );
     let mut changed = shared_rules_changed
         || settings.skirmish_cheats() != rules.skirmish_cheats
@@ -799,6 +834,13 @@ pub fn close_skirmish_game_options(
     settings.set_unit_rebalance(rules.unit_rebalance);
     settings.set_dropship_loadout(rules.dropship_loadout);
     settings.set_production_queue_limit(rules.production_queue_limit);
+    settings.set_crate_and_tiberium_settings(
+        rules.crate_maximum,
+        rules.crate_minimum,
+        rules.crate_regen_minutes,
+        rules.tiberium_value_percent,
+        rules.tiberium_growth_percent,
+    );
     settings.set_skirmish_rule_switches(rules.building_production_queue, rules.auto_repair);
     if shared_rules_changed {
         process_assets.set_superweapon_limit(i32::from(rules.superweapon_limit));
@@ -807,6 +849,13 @@ pub fn close_skirmish_game_options(
         process_assets.set_unit_rebalance(rules.unit_rebalance);
         process_assets.set_dropship_loadout(rules.dropship_loadout);
         process_assets.set_production_queue_limit(rules.production_queue_limit);
+        process_assets.set_crate_and_tiberium_settings(
+            rules.crate_maximum,
+            rules.crate_minimum,
+            rules.crate_regen_minutes,
+            rules.tiberium_value_percent,
+            rules.tiberium_growth_percent,
+        );
         process_assets.set_retail_pathfinding(rules.retail_pathfinding);
         process_assets.set_building_production_queue(rules.building_production_queue);
     }
@@ -2917,6 +2966,23 @@ mod tests {
     }
 
     #[test]
+    fn copilot_download_decline_cannot_reactivate_a_manually_removed_pick() {
+        let answer = |yes, selected: &str| {
+            CopilotPick::after_download("Helper.wasm".into(), yes, selected)
+        };
+        assert!(matches!(
+            answer(false, "HELPER.wasm"),
+            Some(CopilotPick::File(file)) if file.is_empty()
+        ));
+        assert!(answer(false, "Other.wasm").is_none());
+        assert!(answer(false, "").is_none());
+        assert!(matches!(
+            answer(true, "Other.wasm"),
+            Some(CopilotPick::Use(file)) if file == "Helper.wasm"
+        ));
+    }
+
+    #[test]
     fn selecting_a_copilot_and_granting_automation_are_separate() {
         let dir = crate::assets::asset_manager::test_support::TestDirectory::new(
             "skirmish-copilot-selection",
@@ -3022,6 +3088,17 @@ mod tests {
         apply_skirmish_copilot_selection(
             Some(dir.path()),
             None,
+            &[],
+            &mut fresh_shell,
+            &mut process_assets,
+            &mut fresh,
+            CopilotPick::Use("Removed.wasm".into()),
+        );
+        assert!(fresh.copilot().is_empty());
+        assert!(!fresh.automation_allowed());
+        apply_skirmish_copilot_selection(
+            Some(dir.path()),
+            None,
             &installed,
             &mut fresh_shell,
             &mut process_assets,
@@ -3029,6 +3106,8 @@ mod tests {
             CopilotPick::File("missing_copilot.wasm".into()),
         );
         assert_eq!(fresh.copilot(), "missing_copilot.wasm");
+        assert_eq!(fresh_shell.copilot_files(), ["autoplay_copilot.wasm"]);
+        assert!(!fresh_shell.shows_copilot_menu());
         assert!(!fresh.automation_allowed());
 
         apply_skirmish_copilot_selection(

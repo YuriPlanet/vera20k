@@ -3066,11 +3066,11 @@ pub fn building_super_charges(
         .collect()
 }
 
-/// A BuildingType's Super definitions: `SuperWeapon=`, `SuperWeapon2=` and,
-/// with Ares, `SuperWeapons=` (`BuildingTypeExt::ExtData::GetSuperWeapons @
-/// 1000D700`), in that order, unfiltered. Only the Ares reader fills the
-/// `SuperWeapons=` list, and that key turns Ares on, so the list is empty in
-/// a game Ares doesn't play in.
+/// A BuildingType's Super definitions: `SuperWeapon=`, `SuperWeapon2=` and
+/// `SuperWeapons=` (`BuildingTypeExt::ExtData::GetSuperWeapons @ 1000D700`),
+/// in that order, unfiltered. Ares fills the list when it plays; Phobos also
+/// reads it without Ares, so a Phobos game without Ares can carry additional
+/// superweapon references here.
 pub(crate) fn type_super_weapons(
     object: &crate::rules::object_type::ObjectType,
 ) -> impl Iterator<Item = &str> {
@@ -3560,9 +3560,18 @@ pub(crate) fn step_owned_supers_walk(
                     instance.one_time = false;
                     // The cursor has moved to the destination. Paid selections
                     // already release their animation and notify it below.
-                    if walk.paid_before.is_none_or(|ticket| ticket.source != type_id) {
-                        Simulation::release_super_anim(substrate, super_weapons, walk.owner, type_id);
-                        for sw_type in paired_post_click_destinations(interner, rules, type_id, sw) {
+                    if walk
+                        .paid_before
+                        .is_none_or(|ticket| ticket.source != type_id)
+                    {
+                        Simulation::release_super_anim(
+                            substrate,
+                            super_weapons,
+                            walk.owner,
+                            type_id,
+                        );
+                        for sw_type in paired_post_click_destinations(interner, rules, type_id, sw)
+                        {
                             sounds.emit(SimSoundEvent::SuperWeaponStatusChanged {
                                 owner: walk.owner,
                                 sw_type,

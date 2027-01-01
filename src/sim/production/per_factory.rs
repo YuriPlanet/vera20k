@@ -447,6 +447,15 @@ fn pull(
     category: ProductionCategory,
     effects: &mut FrameEffects<'_>,
 ) {
+    super::trim_build_limit_group_queues(
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.production,
+        &sim.houses,
+        rules,
+        owner,
+        category,
+    );
     if !any_idle_factory(sim, rules, owner, category) {
         return;
     }
@@ -489,6 +498,15 @@ fn pull(
             index += 1;
         }
     }
+    super::trim_build_limit_group_queues(
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.production,
+        &sim.houses,
+        rules,
+        owner,
+        category,
+    );
 }
 
 /// Whether any live factory of `owner` has its `category` slot free: [`pull`]

@@ -736,6 +736,22 @@ pub struct HostRules {
     /// [`Self::personal_rules`] with a reason rather than unread.
     #[serde(rename = "personal_rules", default, skip_serializing)]
     pub retired_personal_rules: Option<String>,
+    /// The host's Crate Maximum (`[CrateRules] CrateMaximum=`), absent while
+    /// the scenario's own rules stand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crate_maximum: Option<i32>,
+    /// The host's Crate Minimum (`[CrateRules] CrateMinimum=`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crate_minimum: Option<i32>,
+    /// The host's Crate Regen in average minutes (`[CrateRules] CrateRegen=`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crate_regen_minutes: Option<i32>,
+    /// The host's Tiberium Value percentage, scaling each `[Tiberiums]` type.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tiberium_value_percent: Option<u16>,
+    /// The host's Tiberium Growth/Spread speed percentage (0 disables both).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tiberium_growth_percent: Option<u16>,
 }
 
 impl HostRules {
@@ -749,6 +765,24 @@ impl HostRules {
             && !self.retail_pathfinding
             && self.wasm_budget == 0
             && !self.automation_allowed
+            && !self.has_economy_overrides()
+    }
+
+    pub fn has_economy_overrides(&self) -> bool {
+        self.crate_maximum.is_some()
+            || self.crate_minimum.is_some()
+            || self.crate_regen_minutes.is_some()
+            || self.tiberium_value_percent.is_some()
+            || self.tiberium_growth_percent.is_some()
+    }
+
+    /// Keep all older room rules when the lobby cannot share the economy settings.
+    pub fn clear_economy_overrides(&mut self) {
+        self.crate_maximum = None;
+        self.crate_minimum = None;
+        self.crate_regen_minutes = None;
+        self.tiberium_value_percent = None;
+        self.tiberium_growth_percent = None;
     }
 
     /// The host's own rules as its room shares them: its Terrain Deformation
@@ -772,6 +806,11 @@ impl HostRules {
             wasm_budget: own.wasm_budget(),
             automation_allowed: own.automation_allowed(),
             retired_personal_rules: None,
+            crate_maximum: own.crate_maximum(),
+            crate_minimum: own.crate_minimum(),
+            crate_regen_minutes: own.crate_regen_minutes(),
+            tiberium_value_percent: own.tiberium_value_percent(),
+            tiberium_growth_percent: own.tiberium_growth_percent(),
         }
     }
 
@@ -790,6 +829,21 @@ impl HostRules {
         rules.set_dropship_loadout(self.dropship_loadout);
         rules.set_wasm_budget(self.wasm_budget);
         rules.set_automation_allowed(self.automation_allowed);
+        if let Some(max) = self.crate_maximum {
+            rules.set_crate_maximum(max);
+        }
+        if let Some(min) = self.crate_minimum {
+            rules.set_crate_minimum(min);
+        }
+        if let Some(regen) = self.crate_regen_minutes {
+            rules.set_crate_regen_minutes(regen);
+        }
+        if let Some(percent) = self.tiberium_value_percent {
+            rules.set_tiberium_value_percent(percent);
+        }
+        if let Some(percent) = self.tiberium_growth_percent {
+            rules.set_tiberium_growth_percent(percent);
+        }
         Ok(rules)
     }
 }
@@ -2843,5 +2897,41 @@ mod tests {
         }
         session.local_slot_mut().start_position = LaunchStartPosition::Auto;
         assert!(!session.shares_start(&session.humans[0]));
+    }
+
+    #[test]
+    fn host_rules_carry_crate_and_tiberium_settings_and_stay_backward_compatible() {
+        let mut own = crate::rules::personal_rules::PersonalRules::default();
+        own.set_crate_maximum(32);
+        own.set_crate_minimum(4);
+        own.set_crate_regen_minutes(5);
+        own.set_tiberium_value_percent(200);
+        own.set_tiberium_growth_percent(0);
+        let host = HostRules::from_own(&own);
+        assert!(!host.is_empty());
+        let wire = serde_json::to_value(&host).unwrap();
+        assert_eq!(wire["crate_maximum"], 32);
+        assert_eq!(wire["crate_minimum"], 4);
+        assert_eq!(wire["crate_regen_minutes"], 5);
+        assert_eq!(wire["tiberium_value_percent"], 200);
+        assert_eq!(wire["tiberium_growth_percent"], 0);
+        let decoded: HostRules = serde_json::from_value(wire).unwrap();
+        let played = decoded.personal_rules().unwrap();
+        assert_eq!(played.crate_maximum(), Some(32));
+        assert_eq!(played.crate_minimum(), Some(4));
+        assert_eq!(played.crate_regen_minutes(), Some(5));
+        assert_eq!(played.tiberium_value_percent(), Some(200));
+        assert_eq!(played.tiberium_growth_percent(), Some(0));
+
+        // An older room's JSON has none of the new keys and reads as defaults.
+        let old: HostRules = serde_json::from_value(serde_json::json!({
+            "terrain_deformation": true
+        }))
+        .unwrap();
+        assert_eq!(old.crate_maximum, None);
+        assert_eq!(old.tiberium_growth_percent, None);
+        let old_rules = old.personal_rules().unwrap();
+        assert_eq!(old_rules.crate_maximum(), None);
+        assert_eq!(old_rules.tiberium_value_percent(), None);
     }
 }

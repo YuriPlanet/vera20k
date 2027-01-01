@@ -2537,7 +2537,10 @@ pub(crate) fn think_keeping(
                     pickets.contains(&u.id) || (u.kind == Kind::Harvester
                         && !resting.contains(&u.id)
                         && sim.miner(u.id).is_some_and(|m| m.cargo().is_empty())
-                        && sim.entities().get(u.id).is_some_and(|e| e.parasite().eater().is_none()))
+                        && sim
+                            .entities()
+                            .get(u.id)
+                            .is_some_and(|_| sim.entities().parasite(u.id).eater().is_none()))
                 })),
             &pickups_left,
             local || !alarms.is_empty(),

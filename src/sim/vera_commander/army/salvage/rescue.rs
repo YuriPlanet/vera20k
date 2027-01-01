@@ -119,8 +119,8 @@ pub(super) fn cover(
         };
         if !sim
             .entities()
-            .get(e.id)
-            .and_then(|a| a.parasite().class())
+            .parasite(e.id)
+            .class()
             .is_some_and(|p| p.victim().is_none())
         {
             continue;
@@ -147,10 +147,7 @@ pub(super) fn cover(
                             && sim.entities().attack_target_of(a.id)
                                 .is_none_or(|t| t.object_id() == Some(e.id))))
                     && !reserve.contains(&a.id)
-                    && !sim
-                        .entities()
-                        .get(a.id)
-                        .is_some_and(|x| x.parasite().is_infested())
+                    && !sim.entities().parasite(a.id).is_infested()
             })
             .filter(|a| {
                 fighting_profile(profiles, a).is_some_and(|p| {
@@ -218,7 +215,7 @@ pub(super) fn transfer<'a>(
                 || !profiles
                     .get(car.type_id)
                     .is_some_and(|p| p.gunner && !p.no_manual_enter)
-                || sim.entities().get(car.id)?.parasite().is_infested()
+                || sim.entities().parasite(car.id).is_infested()
                 || state.boarding.values().any(|&(dest, _)| dest == car.id)
             {
                 return None;

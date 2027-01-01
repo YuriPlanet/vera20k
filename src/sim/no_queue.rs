@@ -328,7 +328,12 @@ impl Simulation {
             return false;
         }
         if passenger.seldom.mind_control.is_mind_controlled()
-            || passenger.parasite().eater().is_some()
+            || self
+                .substrate
+                .entities
+                .parasite(passenger_id)
+                .eater()
+                .is_some()
             || passenger
                 .capture_manager()
                 .is_some_and(|manager| manager.has_any())

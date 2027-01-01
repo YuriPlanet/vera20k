@@ -12,7 +12,6 @@ use serde_json::Value;
 
 use super::building_missions_tests::{CODES, FRAME, aim_at, fixture, mission_of};
 use super::*;
-use crate::sim::world::techno_ai::building_missions::*;
 use crate::map::resolved_terrain::test_flat_ground_grid;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::combat::BuildingShot;
@@ -27,6 +26,7 @@ use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::rng::SimRng;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
+use crate::sim::world::techno_ai::building_missions::*;
 
 /// The oracle weapons' ROF by slot (retail `[YAGGUN]`'s: the AA weapon of
 /// each stage fires faster than the last).
@@ -286,7 +286,8 @@ fn prepare(sim: &mut Simulation, id: u64, input: &Value) {
         .last_fire_frame_mut_for_test(id)
         .unwrap()
         .set_for_test(int("last_fire_frame", -100));
-    sim.test_parts_mut().substrate
+    sim.test_parts_mut()
+        .substrate
         .entities
         .turret_anim_frame_mut_for_test(id)
         .unwrap()
@@ -333,7 +334,8 @@ fn expected_sounds(events: &[Value], stage_up: bool) -> Vec<Sound> {
 
 fn sounds(sim: &Simulation, rules: &RuleSet, id: u64) -> Vec<Sound> {
     let owner = gattling_sound_owner(id);
-    sim.test_parts().sound_events
+    sim.test_parts()
+        .sound_events
         .iter()
         .filter_map(|event| match event {
             SimSoundEvent::GattlingLoop {
@@ -404,13 +406,20 @@ fn assert_gattling(sim: &Simulation, rules: &RuleSet, id: u64, row: &Value, stag
         "{name} latch"
     );
     assert_eq!(
-        i64::from(sim.test_parts().substrate.entities.mission_ai_counter(id).unwrap()),
+        i64::from(
+            sim.test_parts()
+                .substrate
+                .entities
+                .mission_ai_counter(id)
+                .unwrap()
+        ),
         native["counter"].as_i64().unwrap(),
         "{name} +0xC4"
     );
     assert_eq!(
         i64::from(
-            sim.test_parts().substrate
+            sim.test_parts()
+                .substrate
                 .entities
                 .turret_anim_frame(id)
                 .unwrap()
@@ -483,7 +492,12 @@ fn gattling_attack_matches_the_original() {
             row["returns"].as_i64().unwrap(),
             "{name}"
         );
-        let (_, building_hot) = sim.test_parts().substrate.entities.get_with_hot(building).unwrap();
+        let (_, building_hot) = sim
+            .test_parts()
+            .substrate
+            .entities
+            .get_with_hot(building)
+            .unwrap();
         assert_eq!(
             building_hot.mission().current(),
             mission_of(row["mission"].as_str().unwrap()),
@@ -523,8 +537,7 @@ fn gattling_attack_matches_the_original() {
             let (mut live, firer, victim) = fixture(&rules, kind(input), (8, 5));
             prepare(&mut live, firer, input);
             aim_at(&mut live, firer, victim);
-            let (aimed, weapon) = live.attack_prelude_for_test(firer, &rules)
-            .unwrap();
+            let (aimed, weapon) = live.attack_prelude_for_test(firer, &rules).unwrap();
             live.apply_call_follow_ups_for_test(&rules);
             attack_arm(
                 &mut live,
@@ -560,12 +573,16 @@ fn weapon_name(slot: u64, elite: bool) -> String {
 
 /// Observe the shot already emitted before the caller returned.
 fn live_shot(sim: &Simulation, building: u64) -> Option<(String, TargetKind)> {
-    sim.test_parts().fire_events
+    sim.test_parts()
+        .fire_events
         .iter()
         .find(|event| event.attacker_id == building)
         .map(|event| {
             (
-                sim.test_parts().interner.resolve(event.weapon_id).to_owned(),
+                sim.test_parts()
+                    .interner
+                    .resolve(event.weapon_id)
+                    .to_owned(),
                 event.target,
             )
         })
@@ -579,8 +596,7 @@ fn building_fire_finishes_before_the_mission_returns() {
     let rules = rules(36, 50, true);
     let (mut sim, building, target) = fixture(&rules, "GAT", (8, 5));
     aim_at(&mut sim, building, target);
-    let (aimed, weapon) = sim.attack_prelude_for_test(building, &rules)
-    .unwrap();
+    let (aimed, weapon) = sim.attack_prelude_for_test(building, &rules).unwrap();
     sim.apply_call_follow_ups_for_test(&rules);
     attack_arm(
         &mut sim,
@@ -602,7 +618,8 @@ fn building_fire_finishes_before_the_mission_returns() {
         "FireAt must rearm before returning to the mission, not after Logic"
     );
     assert_eq!(
-        sim.test_parts().fire_events
+        sim.test_parts()
+            .fire_events
             .iter()
             .filter(|event| event.attacker_id == building)
             .count(),
@@ -636,42 +653,48 @@ fn gattling_guard_matches_the_original() {
         // before the Rate tail.
         let returns = with_draws(&mut sim, row, |sim| {
             let mut ctx = crate::sim::world::ObjectAiCtx::default();
-            let visit = { let __tp = sim.test_parts_owners_mut(); mission_guard(
-                __tp.substrate,
-                &*__tp.interner,
-                &*__tp.terrain_objects,
-                &*__tp.session,
-                __tp.scenario_rng,
-                __tp.main_rng,
-                &*__tp.fog,
-                &*__tp.house_alliances,
-                __tp.lifecycle_test_events,
-                __tp.sound_events,
-                &*__tp.houses,
-                &*__tp.map,
-                &*__tp.super_weapons,
-                &*__tp.ares_tunnels,
-                building,
-                &rules,
-                &mut ctx,
-            ) };
-            sim.apply_call_follow_ups(&rules, &mut ctx.effects);
-            match visit {
-                GuardVisit::Done(delay) => delay,
-                GuardVisit::RateTail => { let __tp = sim.test_parts_owners_mut(); mission_guard_rate_tail(
+            let visit = {
+                let __tp = sim.test_parts_owners_mut();
+                mission_guard(
                     __tp.substrate,
                     &*__tp.interner,
                     &*__tp.terrain_objects,
                     &*__tp.session,
                     __tp.scenario_rng,
+                    __tp.main_rng,
+                    &*__tp.fog,
                     &*__tp.house_alliances,
                     __tp.lifecycle_test_events,
+                    __tp.sound_events,
                     &*__tp.houses,
                     &*__tp.map,
+                    &*__tp.super_weapons,
                     &*__tp.ares_tunnels,
                     building,
                     &rules,
-                ) },
+                    &mut ctx,
+                )
+            };
+            sim.apply_call_follow_ups(&rules, &mut ctx.effects);
+            match visit {
+                GuardVisit::Done(delay) => delay,
+                GuardVisit::RateTail => {
+                    let __tp = sim.test_parts_owners_mut();
+                    mission_guard_rate_tail(
+                        __tp.substrate,
+                        &*__tp.interner,
+                        &*__tp.terrain_objects,
+                        &*__tp.session,
+                        __tp.scenario_rng,
+                        &*__tp.house_alliances,
+                        __tp.lifecycle_test_events,
+                        &*__tp.houses,
+                        &*__tp.map,
+                        &*__tp.ares_tunnels,
+                        building,
+                        &rules,
+                    )
+                }
             }
         });
         assert_eq!(
@@ -679,7 +702,12 @@ fn gattling_guard_matches_the_original() {
             row["returns"].as_i64().unwrap(),
             "{name}"
         );
-        let mission = sim.test_parts().substrate.entities.mission(building).unwrap();
+        let mission = sim
+            .test_parts()
+            .substrate
+            .entities
+            .mission(building)
+            .unwrap();
         assert_eq!(
             mission.current(),
             mission_of(row["mission"].as_str().unwrap()),
@@ -711,7 +739,8 @@ fn gattling_idle_decay_matches_the_original() {
         let (mut sim, building, _) = fixture(&rules, kind(input), (8, 5));
         prepare(&mut sim, building, input);
         let since = input["since"].as_i64().unwrap();
-        sim.test_parts_mut().substrate
+        sim.test_parts_mut()
+            .substrate
             .entities
             .last_fire_frame_mut_for_test(building)
             .unwrap()
@@ -733,13 +762,16 @@ fn gattling_idle_decay_matches_the_original() {
         assert_eq!(dead, input["dead"] == true, "{name}");
         let stage_before = sim.test_parts().substrate.entities.gattling(building).stage();
         with_draws(&mut sim, row, |sim| {
-            { let __tp = sim.test_parts_owners_mut(); gattling_idle(
-                &*__tp.interner,
-                &*__tp.session,
-                __tp.substrate,
-                building,
-                &rules,
-            ) };
+            {
+                let __tp = sim.test_parts_owners_mut();
+                gattling_idle(
+                    &*__tp.interner,
+                    &*__tp.session,
+                    __tp.substrate,
+                    building,
+                    &rules,
+                )
+            };
             0
         });
         assert_gattling(&sim, &rules, building, row, stage_before);
@@ -822,8 +854,7 @@ fn gattling_cadence_matches_the_original() {
         assert_eq!(input["seed"], 1, "{name}");
         let rules = row_rules(input);
         let mut sim = Simulation::new();
-        sim.install_resolved_terrain_for_new_map(test_flat_ground_grid(16),
-        );
+        sim.install_resolved_terrain_for_new_map(test_flat_ground_grid(16));
         crate::sim::arena_fixture::supply_native_map(&mut sim);
         let building = sim
             .spawn_object("GAT", "Americans", 5, 5, 0, &rules)
@@ -879,20 +910,24 @@ fn gattling_cadence_matches_the_original() {
                     .unwrap();
                 }
                 Some(Event::Override) => {
-                    assert!({ let __tp = sim.test_parts_owners_mut(); let __tp_sub = __tp.substrate.test_parts_mut(); override_mission_on_damage_response(
-                        __tp_sub.entities,
-                        __tp_sub.call_follow_ups,
-                        &*__tp_sub.voxel_anims,
-                        &*__tp.interner,
-                        &*__tp.terrain_objects,
-                        &*__tp.session,
-                        &*__tp.house_alliances,
-                        &*__tp.houses,
-                        &*__tp.map,
-                        building,
-                        target,
-                        &rules,
-                    ) });
+                    assert!({
+                        let __tp = sim.test_parts_owners_mut();
+                        let __tp_sub = __tp.substrate.test_parts_mut();
+                        override_mission_on_damage_response(
+                            __tp_sub.entities,
+                            __tp_sub.call_follow_ups,
+                            &*__tp_sub.voxel_anims,
+                            &*__tp.interner,
+                            &*__tp.terrain_objects,
+                            &*__tp.session,
+                            &*__tp.house_alliances,
+                            &*__tp.houses,
+                            &*__tp.map,
+                            building,
+                            target,
+                            &rules,
+                        )
+                    });
                     sim.apply_call_follow_ups_for_test(&rules);
                 }
                 Some(Event::OutOfRange) => aim_at(&mut sim, building, far),
@@ -912,9 +947,18 @@ fn gattling_cadence_matches_the_original() {
             sim.test_parts_mut().fire_events.clear_for_test();
             sim.test_parts_mut().sound_events.clear_for_test();
             sim.advance_tick(&[], Some(&rules), None, None, 67);
-            assert_eq!(u64::from(sim.test_parts().session.binary_frame() - start), k, "{name}");
+            assert_eq!(
+                u64::from(sim.test_parts().session.binary_frame() - start),
+                k,
+                "{name}"
+            );
 
-            let mission = sim.test_parts().substrate.entities.mission(building).unwrap();
+            let mission = sim
+                .test_parts()
+                .substrate
+                .entities
+                .mission(building)
+                .unwrap();
             assert_eq!(
                 mission.current(),
                 mission_of(frame["mission"].as_str().unwrap()),
@@ -923,7 +967,8 @@ fn gattling_cadence_matches_the_original() {
             let native = &frame["gattling"];
             let lff = native["last_fire_frame"].as_i64().unwrap();
             assert_eq!(
-                sim.test_parts().substrate
+                sim.test_parts()
+                    .substrate
                     .entities
                     .last_fire_frame(building)
                     .unwrap()
@@ -941,12 +986,16 @@ fn gattling_cadence_matches_the_original() {
                 "{at} g_MainRng draws"
             );
             let shot = sim
-                .test_parts().fire_events
+                .test_parts()
+                .fire_events
                 .iter()
                 .find(|event| event.attacker_id == building)
                 .map(|event| {
                     assert_eq!(event.report_sound_id, None, "{at} per-shot report");
-                    sim.test_parts().interner.resolve(event.weapon_id).to_string()
+                    sim.test_parts()
+                        .interner
+                        .resolve(event.weapon_id)
+                        .to_string()
                 });
             let native_shot = native_events
                 .iter()
@@ -1116,7 +1165,11 @@ fn retail_dustbowl_gattling_cannon_spins_up_and_winds_down() {
                 "frame {frame}: per-shot report"
             );
             assert_eq!(
-                scenario.sim().test_parts().interner.resolve(event.weapon_id),
+                scenario
+                    .sim()
+                    .test_parts()
+                    .interner
+                    .resolve(event.weapon_id),
                 ground[stage_before as usize],
                 "frame {frame}: the stage's ground weapon"
             );
@@ -1144,7 +1197,12 @@ fn retail_dustbowl_gattling_cannon_spins_up_and_winds_down() {
         ]
     );
 
-    let enemy_house = scenario.sim().test_parts().interner.get("Americans").unwrap();
+    let enemy_house = scenario
+        .sim()
+        .test_parts()
+        .interner
+        .get("Americans")
+        .unwrap();
     let tick = scenario.sim().test_parts().session.tick();
     let order = retail_frame(
         &mut scenario,
@@ -1191,9 +1249,13 @@ fn retail_yaggun_aa_weapon_enforces_12_cell_3d_range_over_6_cell_ground_range() 
     };
     let rules = &retail.rules;
     let mut sim = crate::sim::arena_fixture::rival_arena(rules, 0x7a6601);
-    sim.test_parts_mut().session
+    sim.test_parts_mut()
+        .session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
-    sim.test_parts_mut().session.game_options_mut_for_test().short_game = false;
+    sim.test_parts_mut()
+        .session
+        .game_options_mut_for_test()
+        .short_game = false;
     intern_rule_type_ids(&mut sim.test_parts_mut().interner, rules);
     sim.resolve_type_handles(rules);
 
@@ -1216,7 +1278,8 @@ fn retail_yaggun_aa_weapon_enforces_12_cell_3d_range_over_6_cell_ground_range() 
         .spawn_object("JUMPJET", "Russians", 22, 12, 0, rules)
         .unwrap();
     let terrain = sim.test_parts().map.resolved_terrain.clone();
-    sim.test_parts_mut().substrate
+    sim.test_parts_mut()
+        .substrate
         .entities
         .get_mut(rocketeer)
         .unwrap()
@@ -1241,7 +1304,8 @@ fn retail_yaggun_aa_weapon_enforces_12_cell_3d_range_over_6_cell_ground_range() 
     );
 
     // Move rocketeer to 12 cells horizontal + 500 leptons altitude (~3112 leptons 3D > 3072).
-    sim.test_parts_mut().substrate
+    sim.test_parts_mut()
+        .substrate
         .entities
         .get_mut(rocketeer)
         .unwrap()
@@ -1254,7 +1318,9 @@ fn retail_yaggun_aa_weapon_enforces_12_cell_3d_range_over_6_cell_ground_range() 
     );
 
     // Spawn level describes the cell. The flight query reads exact height.
-    let aircraft = sim.spawn_object("ORCA", "Russians", 22, 12, 0, rules).unwrap();
+    let aircraft = sim
+        .spawn_object("ORCA", "Russians", 22, 12, 0, rules)
+        .unwrap();
     sim.test_parts_mut()
         .substrate
         .entities
@@ -1276,7 +1342,8 @@ fn retail_yaggun_aa_weapon_enforces_12_cell_3d_range_over_6_cell_ground_range() 
         matches!(air_in_err, FireError::Ok | FireError::Facing),
         "YAGGUN AAGattCann must pass T61 InRange against airborne ORCA at 10 cells, got {air_in_err:?}"
     );
-    sim.test_parts_mut().substrate
+    sim.test_parts_mut()
+        .substrate
         .entities
         .get_mut(aircraft)
         .unwrap()
@@ -1287,4 +1354,170 @@ fn retail_yaggun_aa_weapon_enforces_12_cell_3d_range_over_6_cell_ground_range() 
         FireError::Range,
         "YAGGUN AAGattCann must reject airborne ORCA beyond 3072 leptons 3D"
     );
+}
+
+fn phobos_gattling_idle_rules(extra: &str, ammo: &str) -> RuleSet {
+    RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&format!(
+        "[General]\nPhobos=yes\nGuardAreaTargetingDelay=10\n\
+         [BuildingTypes]\n0=GAT\n1=SHED\n\
+         [GAT]\nStrength=1000\nArmor=concrete\nFoundation=1x1\n\
+         CanPassiveAquire=no\nIsGattling=yes\nWeaponStages=3\n\
+         Stage1=20\nStage2=40\nStage3=60\nRateUp=1\nRateDown=5\n{ammo}{extra}\n\
+         [SHED]\nStrength=1000\nArmor=wood\nFoundation=1x1\n"
+    )))
+    .unwrap()
+}
+
+fn run_gattling_idle(sim: &mut Simulation, building: u64, rules: &RuleSet) {
+    let parts = sim.test_parts_owners_mut();
+    gattling_idle(
+        &*parts.interner,
+        &*parts.session,
+        parts.substrate,
+        building,
+        rules,
+    );
+}
+
+/// The Phobos `DecreaseValue` hook (`0x70DE40`) through the production
+/// building Update Gattling block (`gattling_idle`): accumulated ticks wait
+/// out `RateDown.Delay`, the stage test still runs every call, the cover rate
+/// applies at `Ammo <= RateDown.Cover.AmmoBelow`, and a negative delay skips
+/// the value write.
+#[test]
+fn phobos_gattling_idle_honors_delay_cover_and_negative_delay() {
+    let rules = phobos_gattling_idle_rules("RateDown.Delay=2\n", "");
+    assert!(rules.phobos());
+    let (mut sim, building, _) = fixture(&rules, "GAT", (8, 5));
+    sim.test_parts_mut()
+        .substrate
+        .entities
+        .last_fire_frame_mut_for_test(building)
+        .unwrap()
+        .set_for_test(i64::from(FRAME) - 100);
+    sim.test_parts_mut()
+        .substrate
+        .entities
+        .set_gattling(building, GattlingState::from_fields(2, 100, false));
+    run_gattling_idle(&mut sim, building, &rules);
+    let state = *sim.test_parts_mut().substrate.entities.gattling(building);
+    assert_eq!(
+        (state.value(), state.rate_down_state_for_test()),
+        (100, (1, false, u32::MAX))
+    );
+    run_gattling_idle(&mut sim, building, &rules);
+    let state = *sim.test_parts_mut().substrate.entities.gattling(building);
+    assert_eq!(state.value(), 100);
+    assert_eq!(state.rate_down_state_for_test(), (2, false, u32::MAX));
+    run_gattling_idle(&mut sim, building, &rules);
+    let state = *sim.test_parts_mut().substrate.entities.gattling(building);
+    assert_eq!(
+        state.value(),
+        95,
+        "one tick past the delay subtracts RateDown"
+    );
+    assert_eq!(state.stage(), 2);
+    assert_eq!(state.rate_down_state_for_test(), (0, true, u32::MAX));
+
+    // A delay-skipped call still runs the native stage threshold test.
+    sim.test_parts_mut()
+        .substrate
+        .entities
+        .set_gattling(building, GattlingState::from_fields(2, 10, false));
+    run_gattling_idle(&mut sim, building, &rules);
+    let state = *sim.test_parts_mut().substrate.entities.gattling(building);
+    assert_eq!((state.value(), state.stage()), (10, 1));
+
+    // Low ammo replaces RateDown with Cover.Value at the inclusive threshold.
+    let cover_rules = phobos_gattling_idle_rules(
+        "RateDown.Cover.Value=2\nRateDown.Cover.AmmoBelow=2\n",
+        "Ammo=3\n",
+    );
+    let (mut cover_sim, cover_building, _) = fixture(&cover_rules, "GAT", (8, 5));
+    cover_sim
+        .test_parts_mut()
+        .substrate
+        .entities
+        .last_fire_frame_mut_for_test(cover_building)
+        .unwrap()
+        .set_for_test(i64::from(FRAME) - 100);
+    {
+        let entities = &mut cover_sim.test_parts_mut().substrate.entities;
+        entities.set_gattling(cover_building, GattlingState::from_fields(2, 100, false));
+        entities
+            .get_mut(cover_building)
+            .unwrap()
+            .ammo_mut()
+            .unwrap()
+            .set_current_for_test(2);
+    }
+    run_gattling_idle(&mut cover_sim, cover_building, &cover_rules);
+    assert_eq!(
+        cover_sim
+            .test_parts_mut()
+            .substrate
+            .entities
+            .gattling(cover_building)
+            .value(),
+        98,
+        "ammo 2 equals the threshold, so Cover.Value 2 applies"
+    );
+    {
+        let entities = &mut cover_sim.test_parts_mut().substrate.entities;
+        entities.set_gattling(cover_building, GattlingState::from_fields(2, 100, false));
+        entities
+            .get_mut(cover_building)
+            .unwrap()
+            .ammo_mut()
+            .unwrap()
+            .set_current_for_test(3);
+    }
+    run_gattling_idle(&mut cover_sim, cover_building, &cover_rules);
+    assert_eq!(
+        cover_sim
+            .test_parts_mut()
+            .substrate
+            .entities
+            .gattling(cover_building)
+            .value(),
+        95,
+        "ammo 3 is above the threshold, so stock RateDown 5 applies"
+    );
+
+    // Negative delay skips the value write but keeps the native stage test.
+    let negative_rules = phobos_gattling_idle_rules("RateDown.Delay=-1\n", "");
+    let (mut negative_sim, negative_building, _) = fixture(&negative_rules, "GAT", (8, 5));
+    negative_sim
+        .test_parts_mut()
+        .substrate
+        .entities
+        .last_fire_frame_mut_for_test(negative_building)
+        .unwrap()
+        .set_for_test(i64::from(FRAME) - 100);
+    negative_sim
+        .test_parts_mut()
+        .substrate
+        .entities
+        .set_gattling(negative_building, GattlingState::from_fields(2, 100, false));
+    run_gattling_idle(&mut negative_sim, negative_building, &negative_rules);
+    let state = *negative_sim
+        .test_parts_mut()
+        .substrate
+        .entities
+        .gattling(negative_building);
+    assert_eq!((state.value(), state.stage()), (100, 2));
+    assert_eq!(state.rate_down_state_for_test(), (0, false, u32::MAX));
+    negative_sim
+        .test_parts_mut()
+        .substrate
+        .entities
+        .set_gattling(negative_building, GattlingState::from_fields(2, 10, false));
+    run_gattling_idle(&mut negative_sim, negative_building, &negative_rules);
+    let state = *negative_sim
+        .test_parts_mut()
+        .substrate
+        .entities
+        .gattling(negative_building);
+    assert_eq!(state.value(), 10);
+    assert_eq!(state.stage(), 1);
 }

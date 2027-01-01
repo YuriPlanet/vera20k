@@ -1068,3 +1068,44 @@ fn fogged_enemy_building_admits_cell_attack_rung_under_fog_of_war() {
         "FogOfWar off disables fogged-building scan"
     );
 }
+
+/// Phobos hook 0x70095A always asks `GetWeaponIndexAgainstWall`; with the
+/// default `AllowWeaponSelectAgainstWalls=no` a stage-1 GAT must still test
+/// `Weapon3` (Wall=yes), not its primary slot 0, for the wall attack cursor.
+#[test]
+fn phobos_wall_cursor_uses_gattling_stage_weapon_with_default_wall_flag() {
+    let (mut sim, rules, registry) = crate::sim::world::entry_test_fixture::gattling_wall_fixture();
+    assert!(rules.phobos());
+    assert!(!rules.phobos_globals.allow_weapon_select_against_walls);
+    for (index, name) in ["Americans", "Russians"].into_iter().enumerate() {
+        let house = sim.interner.intern(name);
+        sim.houses
+            .register(crate::sim::house_state::HouseState::new(
+                house,
+                index as i32,
+                None,
+                index == 0,
+                0,
+                10,
+            ));
+    }
+    let local = sim.intern("Americans");
+    let enemy = sim.intern("Russians");
+    sim.session.set_current_house_for_test(Some(local));
+    sim.session.set_binary_frame_for_test(100);
+    {
+        let grid = sim.map.overlay_grid.as_mut().unwrap();
+        grid.place_overlay(11, 10, 0, 0);
+        grid.cell_mut_for_test(11, 10).wall_owner = Some(enemy);
+    }
+    let id = sim
+        .spawn_object_with_overlay_registry("GAT", "Americans", 10, 10, 0, &rules, &registry)
+        .expect("GAT spawns");
+    *sim.substrate.entities.gattling_mut(id).unwrap() =
+        crate::sim::combat::gattling::GattlingState::from_fields(1, 600, true);
+    let control = sim.control_projection();
+    assert!(
+        sim.cell_attack_rung_admits_with(&control, id, (11, 10), &rules, Some(&registry),),
+        "stage-1 Weapon3 can damage the wooden wall"
+    );
+}

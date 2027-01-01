@@ -1976,6 +1976,7 @@ mod tests {
         let record = |file: &str, capacity, official| SkirmishScenarioRecord {
             source_ordinal: 0,
             source: SkirmishScenarioSource::MissionsMdPkt,
+            has_ui_module: false,
             file_name: file.into(),
             display_name: file.into(),
             title_label: None,

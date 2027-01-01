@@ -343,7 +343,12 @@ impl Simulation {
         //parasite arms), return with the out byte clear. Ship's vt+380 gate
         //is6A1DA9. The consumed track_fresh_response controls cover both
         //families with active and expired timers through this shared owner.
-        if actor.parasite().is_paralyzed(self.session.binary_frame()) {
+        if self
+            .substrate
+            .entities
+            .parasite(id)
+            .is_paralyzed(self.session.binary_frame())
+        {
             return Ok(false);
         }
         let head = if head.is_some() {

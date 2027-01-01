@@ -47,11 +47,15 @@ impl Indexes {
         id: u64,
         entity: &GameEntity,
         foot_air: crate::sim::game_entity::foot_air_state::FootAirState,
+        grapple_anim: Option<u64>,
     ) {
         self.list_owned(id, entity);
         self.airborne.extend(airborne_entry(foot_air, id));
         self.anim_holders
             .extend(entity.held_anims().map(|anim| (anim, id)));
+        if let Some(anim) = grapple_anim {
+            self.anim_holders.insert((anim, id));
+        }
     }
 
     pub(super) fn remove(
@@ -59,6 +63,7 @@ impl Indexes {
         id: u64,
         entity: &GameEntity,
         foot_air: crate::sim::game_entity::foot_air_state::FootAirState,
+        grapple_anim: Option<u64>,
     ) {
         self.unlist_owned(id, entity);
         if let Some(entry) = airborne_entry(foot_air, id) {
@@ -66,6 +71,22 @@ impl Indexes {
         }
         for anim in entity.held_anims() {
             self.anim_holders.remove(&(anim, id));
+        }
+        if let Some(anim) = grapple_anim {
+            self.anim_holders.remove(&(anim, id));
+        }
+    }
+
+    pub(super) fn note_anim_holders(
+        &mut self,
+        holder: u64,
+        held_anims: impl IntoIterator<Item = u64>,
+        grapple_anim: Option<u64>,
+    ) {
+        self.anim_holders
+            .extend(held_anims.into_iter().map(|anim| (anim, holder)));
+        if let Some(anim) = grapple_anim {
+            self.anim_holders.insert((anim, holder));
         }
     }
 
@@ -119,15 +140,6 @@ impl EntityStore {
         .flatten()
     }
 
-    pub fn begin_parasite_grapple(&mut self, holder: u64, anim: Option<u64>) -> Option<()> {
-        self.write_held_anim(holder, |entity, authority| {
-            entity
-                .parasite_if_stored_mut()?
-                .begin_grapple(anim, authority)
-        })
-        .flatten()
-    }
-
     /// Store an Anim in one of `holder`'s fields [`GameEntity::held_anims`]
     /// names through `write`, that field's own write, then note every Anim
     /// the holder holds for [`Self::take_anim_holders`]. The only route to
@@ -174,10 +186,25 @@ impl EntityStore {
         });
         debug_assert!(
             !crate::sim::live_read_check_enabled()
-                || self
-                    .par_select(|_, entity| entity.held_anims().any(|held| held == anim))
+                || (self
+                    .par_select(|_, entity| {
+                        entity.held_anims().any(|held| held == anim)
+                    })
                     .iter()
-                    .all(|holder| holders.binary_search(holder).is_ok()),
+                    .all(|holder| holders.binary_search(holder).is_ok())
+                    && self
+                        .cols
+                        .parasite
+                        .iter()
+                        .zip(self.cols.slots.ids())
+                        .filter_map(|(parasite, &id)| {
+                            parasite
+                                .class()
+                                .and_then(|class| class.grapple_anim())
+                                .filter(|&held| held == anim)
+                                .map(|_| id)
+                        })
+                        .all(|holder| holders.binary_search(&holder).is_ok())),
             "an entity holds Anim {anim} without a noted pair"
         );
         holders

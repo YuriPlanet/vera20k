@@ -638,7 +638,7 @@ pub(super) fn hunt_with_drones(
         .filter(|enemy| {
             sim.entities().get(enemy.id).is_some_and(|entity| {
                 entity.category().is_unit()
-                    && !entity.parasite().is_infested()
+                    && !sim.entities().parasite(enemy.id).is_infested()
             })
         })
         .filter(|enemy| !tuning.next_gen || drone_run::valid_parasite_victim(sim,rules,enemy))
