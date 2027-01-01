@@ -567,6 +567,49 @@ fn a_bombardment_ship_and_a_picket_do_not_replace_surface_hunters() {
 }
 
 #[test]
+fn a_contested_coast_can_put_a_patrol_before_an_optional_ferry() {
+    let (rules, mut sim, owner) = arena_with(2500,
+        "[BOAT]\nNavalTargeting=6\n[VehicleTypes]\n6=PATROL\n7=LIFT\n\
+         [PATROL]\nStrength=100\nCost=500\nSpeed=6\nNaval=yes\nMovementZone=Water\nSpeedType=Float\nTechLevel=1\nOwner=Americans,Russians\nPrerequisite=GAYARD\nPrimary=PeaGun\n\
+         [LIFT]\nStrength=200\nCost=600\nSpeed=6\nNaval=yes\nPassengers=6\nSizeLimit=6\nMovementZone=AmphibiousCrusher\nTechLevel=1\nOwner=Americans,Russians\nPrerequisite=GAYARD\n"
+    );
+    crate::sim::arena_fixture::flood(&mut sim, &rules, 32,
+        (0..32).flat_map(|y| (12..18).map(move |x| (x,y))));
+    sim.spawn_object("GAWEAP", "Russians", 6, 6, 0, &rules).unwrap();
+    sim.spawn_object("GAYARD", "Russians", 13, 10, 0, &rules).unwrap();
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let mut view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let tuning = BrainTuning { smart_macro: true, next_gen: true, ..Default::default() };
+    let foe = enemy(&sim, &profiles, "GOOD", 8);
+    let mut s = Situation {
+        land_reach: true, naval_reach: true, transports_wanted: 1,
+        enemy: foe.clone(), enemy_units: foe, ..Default::default()
+    };
+    let first = |v: &view::View, situation: &Situation| {
+        let factories = Factories::of(v, &profiles, &rules, &sim);
+        let p = plan(&sim, &rules, v, &profiles, &factories, situation, &tuning).0;
+        p.naval.first().copied()
+    };
+    let ferry = Some(index(&rules, ObjectCategory::Vehicle, "LIFT"));
+    assert_eq!(first(&view, &s), ferry);
+    let factory = sim.interner().get("GAWEAP").unwrap();
+    view.seen.push(view::Seen {
+        id: 99, owner: sim.interner().get("Americans").unwrap(),
+        type_id: factory, kind: profiles.get(factory).unwrap().kind,
+        cell: (20, 12), hp: 1000, on_bridge: false, cargo: vec![], invulnerable: false,
+    });
+    assert_eq!(first(&view, &s), Some(index(&rules, ObjectCategory::Vehicle, "PATROL")));
+    s.incoming_siege = true;
+    assert_eq!(first(&view, &s), ferry);
+    s.incoming_siege = false;
+    s.building_reserve = i32::MAX;
+    assert_eq!(first(&view, &s), ferry);
+    s.building_reserve = 0;
+    s.island_load = sim.interner().get("GOOD");
+    assert_eq!(first(&view, &s), ferry);
+}
+
+#[test]
 fn a_land_route_does_not_starve_the_first_bombardment_ship() {
     let (rules, mut sim, owner) = arena(10000);
     sim.spawn_object("GAWEAP", "Russians", 6, 6, 0, &rules).unwrap();

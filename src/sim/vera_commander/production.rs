@@ -1060,7 +1060,7 @@ pub(crate) fn plan_with_roster(
     // reached by a friendly shipyard. Aircraft can cross between seas.
     let yards: Vec<_> = if tuning.next_gen && !tuning.turtle && factories.naval_yards > 0 {
         view.own.iter()
-            .filter(|u| profiles.get(u.type_id).is_some_and(|p| p.naval_factory))
+            .filter(|u| profiles.get(u.type_id).is_some_and(super::army::shipyard::is_yard))
             .filter_map(|u| super::army::zone_cell(
                 sim, crate::rules::locomotor_type::MovementZone::Water, u.cell,
             )).collect()
@@ -1255,6 +1255,19 @@ pub(crate) fn plan_with_roster(
         && (launchers == 0 || (!situation.income_inactive && screen >= 3 * launchers))
         && !super::supply::pending(sim, view).any(|id| profiles.get(id).is_some_and(bombardment));
     let mut priority_ship = None;
+    // On a shared land and sea front, a transport or an AA-only hull
+    // cannot hold the water. Count committed ships before requesting more.
+    let line_ship = |p: &Profile| {
+        p.kind == Kind::Naval && p.hits_ships && p.hits_ground() && !p.only_submerged
+            && p.speed > 0 && p.ground_range > 0 && !p.parasite && !bombardment(p)
+    };
+    let coastal_start = tuning.next_gen && tuning.smart_macro && situation.land_reach
+        && situation.naval_reach && situation.island_load.is_none() && situation.tech_shuttle.is_none()
+        && !situation.save_for_mcv && !situation.wants_mcv && !situation.incoming_siege
+        && !situation.income_inactive && situation.approach != Approach::LastStand
+        && !land_raid(view, profiles) && !urgent_air && screen < 2
+        && !super::supply::pending(sim, view).any(|id| profiles.get(id).is_some_and(line_ship))
+        && yards.iter().any(|&at| super::army::shipyard::interest(sim, view, profiles, at).is_some());
     let mobile_drain=|p:&Profile|p.flies && p.drains_buildings && !p.airport_bound
         && p.speed>0 && p.hits_ground() && p.rate_vs_buildings()>0;
     let drain_count=view.army().filter(|u|profiles.get(u.type_id).is_some_and(mobile_drain)).count();
@@ -1855,7 +1868,19 @@ pub(crate) fn plan_with_roster(
             .then(||scored.iter().position(|entry| profiles.get(entry.2).is_some_and(|p| mobile_drain(p)
                 && p.cost > 0 && (drain_count < 6 || reserve >= 20000 || drain_count < (reserve / p.cost) as usize))))
             .flatten().map(|at| scored.remove(at).1);
-        if want_ship
+        if coastal_start && kind == UnitChoiceKind::NavalUnit && !saving_for_mcv
+            && let Some(at) = scored.iter().position(|e| {
+                profiles.get(e.2).is_some_and(line_ship)
+                    && rules.type_array_at(category, e.1).is_some_and(|ty| {
+                        cost_of(sim.interner(), sim.houses(), owner, ty, rules)
+                            <= money.saturating_sub(situation.building_reserve)
+                    })
+            })
+        {
+            // Optional flanking and crate trips can follow the first patrol.
+            transport = None;
+            priority_ship = Some(scored.remove(at).1);
+        } else if want_ship
             && kind == UnitChoiceKind::NavalUnit
             && transport.is_none()
             && let Some(at) = scored.iter().position(|entry| {

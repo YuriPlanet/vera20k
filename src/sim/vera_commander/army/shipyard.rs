@@ -6,6 +6,44 @@ use crate::sim::ai_unit_choice::UnitChoiceKind;
 /// Enemies tried per yard and think for one its ships could fire on.
 const MOST_TARGETS: usize = 32;
 
+pub(in super::super) fn is_yard(p: &Profile) -> bool {
+    p.naval_factory && p.factory == Some(FactoryType::UnitType)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(in super::super) enum Interest {
+    SharedCoast,
+    EnemyNavy,
+}
+
+/// Classify only the water the proposed yard can reach. Use the shore
+/// search distances from shore_yard_site for ships and land targets.
+pub(in super::super) fn interest(
+    sim: &Simulation,
+    view: &View,
+    profiles: &Profiles,
+    water: (u16, u16),
+) -> Option<Interest> {
+    let sea = reach_at(sim, MovementZone::Water, water)?;
+    let valuable = |p: &Profile| !p.naval && (p.refinery || p.construction_yard || p.factory.is_some());
+    let mut targets = 0;
+    for e in view.contacts() {
+        let Some(p) = profiles.get(e.type_id) else { continue };
+        if is_yard(p) || (p.kind == Kind::Naval && (p.hits_ground() || p.hits_air())) {
+            if reaches(sim, sea, e.cell, 2) {
+                return Some(Interest::EnemyNavy);
+            }
+        } else if targets < 2 && e.kind.building() && valuable(p) && reaches(sim, sea, e.cell, 14) {
+            targets += 1;
+        }
+    }
+    // Either several enemy facilities or a shore important to both economies.
+    let shared = targets >= 2 || (targets == 1 && view.own.iter().any(|u| {
+        profiles.get(u.type_id).is_some_and(valuable) && reaches(sim, sea, u.cell, 14)
+    }));
+    shared.then_some(Interest::SharedCoast)
+}
+
 pub(in super::super) fn select_primary_yard(
     sim: &Simulation,
     view: &View,
@@ -34,7 +72,7 @@ pub(in super::super) fn select_primary_yard(
         .iter()
         .filter_map(|yard| {
             let p = profiles.get(yard.type_id)?;
-            if !p.naval_factory || p.factory != Some(FactoryType::UnitType) {
+            if !is_yard(p) {
                 return None;
             }
             let e = sim.entities().get(yard.id)?;
@@ -132,6 +170,8 @@ fn switch_only_to_the_sea_with_a_reachable_ship() {
         cargo: vec![],
         invulnerable: false,
     });
+    assert_eq!(interest(&sim, &view, &profiles, (16, 24)), None);
+    assert_eq!(interest(&sim, &view, &profiles, (44, 24)), Some(Interest::EnemyNavy));
     let run = |s: &Simulation, current| {
         let mut orders = Orders::new(owner, 1, 0);
         select_primary_yard(s, &view, &profiles, current, Some(0), &mut orders);

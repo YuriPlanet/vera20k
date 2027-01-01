@@ -2180,10 +2180,21 @@ pub fn planned_sea(
     capacity: bool,
     memory: &crate::sim::commander_state::Memory,
 ) -> Option<bool> {
+    planned_sea_site(sim, rules, owner, ty, capacity, memory).map(|(_, useful)| useful)
+}
+
+/// Keep the chosen coast so the commander can assess that same body of water.
+pub fn planned_sea_site(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    ty: &ObjectType,
+    capacity: bool,
+    memory: &crate::sim::commander_state::Memory,
+) -> Option<((i16, i16), bool)> {
     // A running commander job owns the observations until it commits.
     let test = sim.open_site_test(rules, owner, ty)?;
     crate::sim::ai_base_building::shore_yard_site(&test, capacity, Some(memory))
-        .map(|(_, useful)| useful)
 }
 
 /// Classify the live delivery, including a secondary weapon or a modded

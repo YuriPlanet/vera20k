@@ -2431,25 +2431,43 @@ fn think_with_cache(
         if !house.ai_production().naval_allowed() { return None; }
         // A list entry can lose its factory or switch production categories.
         // Test the same capability that production and primary selection use.
-        let yard = |id| profiles.get(id).is_some_and(|p| {
-            p.naval_factory && p.factory == Some(crate::rules::object_type::FactoryType::UnitType)
-        });
         let index = rules.shipyard_types.iter().find_map(|name| {
-            if !yard(sim.interner().get(name)?) { return None; }
+            if !profiles.get(sim.interner().get(name)?).is_some_and(army::shipyard::is_yard) {
+                return None;
+            }
             wanted_from_roster(sim, rules, &view, Some(&roster), std::slice::from_ref(name))
         })?;
         let ty = rules.building_type_at(index)?;
         let cost = sim.cost_of(owner, ty, rules);
-        if site_failed(house, index) || cost > money { return None; }
-        if land_reach && money < TECH_FIRST_CREDITS && !view.contacts().any(|e| {
-            e.kind == model::Kind::Naval || yard(e.type_id)
-        }) {
+        if site_failed(house, index) { return None; }
+        if !land_reach {
+            if cost > money { return None; }
+            crate::sim::commander_bridge::planned_sea(sim, rules, owner, ty, false, &state.memory)?;
+            return Some(index);
+        }
+        if production::land_raid(&view, profiles) || situation.incoming_siege
+            || situation.approach == Approach::LastStand || situation.wants_mcv
+        {
             return None;
         }
-        let useful = crate::sim::commander_bridge::planned_sea(
+        // A working economy can pay in instalments. With only one refinery
+        // or stalled income, respond to a real fleet only if fully funded.
+        let surplus = money >= TECH_FIRST_CREDITS && money >= cost;
+        let steady = refineries >= first_refineries && !situation.income_inactive;
+        if money < cost && (!steady || money < cost / 4) { return None; }
+        let (site, useful) = crate::sim::commander_bridge::planned_sea_site(
             sim, rules, owner, ty, false, &state.memory,
         )?;
-        (!land_reach || useful).then_some(index)
+        if !useful { return None; }
+        let (w, h) = profiles.get(sim.interner().get(&ty.id)?)?.foundation;
+        let center = (
+            u16::try_from(site.0).ok()?.saturating_add(w / 2),
+            u16::try_from(site.1).ok()?.saturating_add(h / 2),
+        );
+        match army::shipyard::interest(sim, &view, profiles, center)? {
+            army::shipyard::Interest::EnemyNavy => Some(index),
+            army::shipyard::Interest::SharedCoast => (surplus || steady).then_some(index),
+        }
     };
     state.wanted_building = power_plant(true)
         .or(urgent_depot)
