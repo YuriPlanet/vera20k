@@ -709,6 +709,7 @@ export interface StartupChooserSnapshot {
   downloadError: string | null;
   launchingClassic: boolean;
   launchError: string | null;
+  classicMenuPreviewUrl: string | null;
 }
 
 export interface StartupChooserHandlers {
@@ -975,10 +976,10 @@ export function renderStartupChooser(
         ${cardsDisabledForBoot || snap.launchingClassic ? 'disabled' : ''}
       >
         <div class="sc-card-art">
-          <img src="/assets/campaign/factions/allied.webp" alt="" />
-          <span class="sc-card-pill">${esc(chooserText(lang, 'modernTag'))}</span>
+          <img src="/assets/chooser-launcher-planet.webp" alt="" class="sc-card-img sc-card-img--planet" />
         </div>
         <div class="sc-card-body">
+          <span class="sc-card-pill">${esc(chooserText(lang, 'modernTag'))}</span>
           <h2 class="sc-card-title">${esc(chooserText(lang, 'launcherTitle'))}</h2>
           <p class="sc-card-desc">${esc(chooserText(lang, 'launcherDesc'))}</p>
           <div class="sc-card-cta-row">
@@ -998,11 +999,20 @@ export function renderStartupChooser(
         class="sc-card sc-card--classic${readyForClassic ? '' : ' sc-card--needs-setup'}"
         ${cardsDisabledForBoot || snap.launchingClassic || snap.downloadingEngine || snap.installingEngine ? 'disabled' : ''}
       >
-        <div class="sc-card-art">
-          <img src="/assets/campaign/factions/soviet.webp" alt="" />
-          <span class="sc-card-pill">${esc(chooserText(lang, 'classicTag'))}</span>
+        <div class="sc-card-art" id="sc-classic-card-art">
+          ${
+            snap.classicMenuPreviewUrl
+              ? `<img id="sc-classic-preview-img" src="${esc(snap.classicMenuPreviewUrl)}" alt="" class="sc-card-img sc-card-img--classic" />`
+              : `<div id="sc-classic-preview-fallback" class="sc-classic-fallback" aria-hidden="true">
+                  <div class="sc-classic-fallback-radar"></div>
+                  <div class="sc-classic-fallback-bar">
+                    <span></span><span></span><span></span><span></span>
+                  </div>
+                </div>`
+          }
         </div>
         <div class="sc-card-body">
+          <span class="sc-card-pill">${esc(chooserText(lang, 'classicTag'))}</span>
           <h2 class="sc-card-title">${esc(chooserText(lang, 'classicTitle'))}</h2>
           <p class="sc-card-desc">${esc(chooserText(lang, 'classicDesc'))}</p>
           <div class="sc-card-cta-row">
@@ -1112,6 +1122,39 @@ export function renderStartupChooser(
       else if (action === 'update') latestHandlers.onOpenUpdate();
       else if (action === 'lang') latestHandlers.onToggleLangMenu(target);
     });
+  }
+}
+
+export function patchClassicMenuPreviewDom(
+  container: HTMLElement,
+  previewUrl: string | null
+): void {
+  const art = container.querySelector<HTMLElement>('#sc-classic-card-art');
+  if (!art) return;
+  const existingImg = art.querySelector<HTMLImageElement>('#sc-classic-preview-img');
+  if (previewUrl) {
+    if (existingImg) {
+      if (existingImg.getAttribute('src') !== previewUrl) {
+        existingImg.src = previewUrl;
+      }
+      return;
+    }
+    const img = document.createElement('img');
+    img.id = 'sc-classic-preview-img';
+    img.src = previewUrl;
+    img.alt = '';
+    img.className = 'sc-card-img sc-card-img--classic';
+    const fallback = art.querySelector('#sc-classic-preview-fallback');
+    if (fallback) fallback.replaceWith(img);
+    else art.prepend(img);
+  } else if (existingImg) {
+    const fallback = document.createElement('div');
+    fallback.id = 'sc-classic-preview-fallback';
+    fallback.className = 'sc-classic-fallback';
+    fallback.setAttribute('aria-hidden', 'true');
+    fallback.innerHTML =
+      '<div class="sc-classic-fallback-radar"></div><div class="sc-classic-fallback-bar"><span></span><span></span><span></span><span></span></div>';
+    existingImg.replaceWith(fallback);
   }
 }
 

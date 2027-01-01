@@ -29,6 +29,8 @@ beforeEach(() => {
   mocks.enterFullLauncher.mockClear();
   mocks.launchVeraDirect.mockClear();
   mocks.openExternalUrl.mockClear();
+  mocks.getClassicMenuPreview.mockReset();
+  mocks.getClassicMenuPreview.mockResolvedValue(null);
 });
 
 afterEach(() => {
@@ -301,5 +303,41 @@ describe('Two-choice startup chooser & first-time engine setup', () => {
     // Dropping a replay leaves the chooser cleanly before handling the replay
     await app.handleNativeFileDrop(['/replays/match.vrep']);
     expect(app.isStartupChooserOpen()).toBe(false);
+  });
+
+  it('uses the real launcher planet image and loads the runtime RA2 main menu preview from ra2Dir', async () => {
+    mocks.isTauriRuntime.mockReturnValue(true);
+    mocks.detectInstall.mockResolvedValueOnce({
+      veraBin: '/game/vera20k',
+      ra2Dir: '/game/ra2',
+      ra2Valid: true,
+      platform: 'macos',
+    });
+    const fakePreview = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAA';
+    mocks.getClassicMenuPreview.mockResolvedValueOnce(fakePreview);
+
+    await app.boot();
+    await flushAsync();
+
+    const planetImg = document.querySelector<HTMLImageElement>('#sc-enter-launcher-btn img');
+    expect(planetImg?.getAttribute('src')).toBe('/assets/chooser-launcher-planet.webp');
+
+    const classicImg = document.getElementById('sc-classic-preview-img') as HTMLImageElement | null;
+    expect(mocks.getClassicMenuPreview).toHaveBeenCalledWith('/game/ra2');
+    expect(classicImg?.getAttribute('src')).toBe(fakePreview);
+
+    // Without a valid retail folder, the original fallback renders instead of an <img>.
+    resetLauncherState(app);
+    mocks.isTauriRuntime.mockReturnValue(true);
+    mocks.detectInstall.mockResolvedValueOnce({
+      veraBin: '/game/vera20k',
+      ra2Dir: null,
+      ra2Valid: false,
+      platform: 'macos',
+    });
+    await app.boot();
+    await flushAsync();
+    expect(document.getElementById('sc-classic-preview-img')).toBeNull();
+    expect(document.getElementById('sc-classic-preview-fallback')).not.toBeNull();
   });
 });

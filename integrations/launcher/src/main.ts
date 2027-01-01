@@ -1742,6 +1742,7 @@ async function boot(): Promise<void> {
   }
 
   if (startupChooserCtrl.isOpen()) {
+    await startupChooserCtrl.preloadClassicMenuPreview(180);
     startupChooserCtrl.renderIfOpen();
     void dropAndStartupCtrl.revealWhenReady();
     void startupChooserCtrl.ensureEngineVersionKnown().then(() => {

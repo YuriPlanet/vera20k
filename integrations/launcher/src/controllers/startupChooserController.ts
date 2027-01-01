@@ -4,6 +4,7 @@ import {
   detectInstall,
   enterFullLauncher,
   fetchLobbyStatus,
+  getClassicMenuPreview,
   getDiscordRpcStatus,
   isTauriRuntime,
   launchVeraDirect,
@@ -21,6 +22,7 @@ import { playText } from '../features/playText';
 import type { SettingsTab } from '../features/settingsModal';
 import {
   chooserText,
+  patchClassicMenuPreviewDom,
   renderStartupChooser,
   updateChooserDownloadProgressDom,
 } from '../features/startupChooser';
@@ -65,6 +67,9 @@ export function createStartupChooserController(deps: StartupChooserControllerDep
   let bootUrlView: string | null = null;
   let pickerBusy = false;
   let revalidating = false;
+  let classicPreviewDir: string | null = null;
+  let classicPreviewUrl: string | null = null;
+  let classicPreviewReqId = 0;
 
   function getEl(): HTMLElement | null {
     return document.getElementById('startup-chooser');
@@ -80,9 +85,53 @@ export function createStartupChooserController(deps: StartupChooserControllerDep
     bootUrlView = null;
     pickerBusy = false;
     revalidating = false;
+    classicPreviewDir = null;
+    classicPreviewUrl = null;
+    classicPreviewReqId += 1;
     document.body.classList.remove('chooser-mode');
     getEl()?.classList.add('hidden');
     deps.menuMusicController.setPaused('chooser', false);
+  }
+
+  async function refreshClassicMenuPreview(): Promise<void> {
+    const dir = state.engine.ra2Dir && state.engine.ra2Valid ? state.engine.ra2Dir.trim() : '';
+    if (!dir || !isTauriRuntime()) {
+      const hadPreview = classicPreviewUrl !== null;
+      classicPreviewDir = null;
+      classicPreviewUrl = null;
+      classicPreviewReqId += 1;
+      if (hadPreview && open) {
+        const el = getEl();
+        if (el) patchClassicMenuPreviewDom(el, null);
+      }
+      return;
+    }
+    if (classicPreviewDir === dir && classicPreviewUrl) {
+      return;
+    }
+    classicPreviewDir = dir;
+    const reqId = ++classicPreviewReqId;
+    const url = await getClassicMenuPreview(dir).catch(() => null);
+    if (reqId !== classicPreviewReqId) return;
+    classicPreviewUrl = url;
+    if (open) {
+      const el = getEl();
+      if (el) patchClassicMenuPreviewDom(el, url);
+    }
+  }
+
+  async function preloadClassicMenuPreview(timeoutMs = 180): Promise<void> {
+    const task = refreshClassicMenuPreview();
+    if (timeoutMs <= 0) {
+      await task;
+      return;
+    }
+    await Promise.race([
+      task,
+      new Promise<void>((resolve) => {
+        window.setTimeout(resolve, timeoutMs);
+      }),
+    ]);
   }
 
   function setBootUrlView(view: string | null): void {
@@ -145,6 +194,7 @@ export function createStartupChooserController(deps: StartupChooserControllerDep
         await hydrateProfileModIfNewlyFound(hadBinBefore);
       }
       await ensureEngineVersionKnown();
+      void refreshClassicMenuPreview();
       renderIfOpen();
     } finally {
       revalidating = false;
@@ -420,6 +470,7 @@ export function createStartupChooserController(deps: StartupChooserControllerDep
         downloadError: state.updates.downloadError,
         launchingClassic,
         launchError,
+        classicMenuPreviewUrl: classicPreviewUrl,
       },
       {
         onEnterLauncher: () => {
@@ -544,6 +595,7 @@ export function createStartupChooserController(deps: StartupChooserControllerDep
     setBootUrlView,
     setInstallKnown,
     ensureEngineVersionKnown,
+    preloadClassicMenuPreview,
     openForBoot,
     bypassBeforeReveal,
     renderIfOpen,

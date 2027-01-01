@@ -1,4 +1,5 @@
 mod catalog;
+mod classic_menu_preview;
 mod commands;
 mod config;
 mod deep_link;
@@ -105,8 +106,8 @@ impl LauncherWindowMode {
     }
 }
 
-const CHOOSER_WIDTH: f64 = 860.0;
-const CHOOSER_HEIGHT: f64 = 550.0;
+const CHOOSER_WIDTH: f64 = 880.0;
+const CHOOSER_HEIGHT: f64 = 604.0;
 const CHOOSER_MIN_WIDTH: f64 = 680.0;
 const CHOOSER_MIN_HEIGHT: f64 = 440.0;
 const FULL_DEFAULT_WIDTH: f64 = 1440.0;
@@ -375,6 +376,7 @@ pub fn run() {
             commands::catalog::import_maps,
             commands::catalog::rename_replay,
             commands::catalog::delete_replay,
+            commands::catalog::get_classic_menu_preview,
             commands::updater::check_updates,
             commands::updater::download_engine_installer,
             commands::updater::download_launcher_installer,

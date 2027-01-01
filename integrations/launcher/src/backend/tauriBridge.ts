@@ -1547,6 +1547,11 @@ export async function deleteReplayFile(
   await invoke('delete_replay', { veraBin, replayPath });
 }
 
+export async function getClassicMenuPreview(ra2Dir: string): Promise<string | null> {
+  if (!isTauriRuntime() || !ra2Dir.trim()) return null;
+  return invoke<string | null>('get_classic_menu_preview', { ra2Dir });
+}
+
 export async function checkUpdates(
   currentEngineVersion: string | null
 ): Promise<UpdateCheckResult | null> {

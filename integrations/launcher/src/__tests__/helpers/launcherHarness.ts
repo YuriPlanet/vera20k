@@ -64,6 +64,7 @@ export const mocks = {
   importMapFiles: vi.fn(async () => [] as LocalMapEntry[]),
   renameReplayFile: vi.fn(async () => null as unknown),
   deleteReplayFile: vi.fn(async () => {}),
+  getClassicMenuPreview: vi.fn(async (_ra2Dir?: string) => null as string | null),
   checkUpdates: vi.fn(async () => null as unknown),
   downloadEngineInstaller: vi.fn(async () => null as unknown),
   cancelEngineDownload: vi.fn(async () => {}),

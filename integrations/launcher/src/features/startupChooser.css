@@ -13,9 +13,9 @@ body.chooser-mode #launcher-shell {
   padding: 18px 22px 14px;
   gap: 14px;
   background:
-    radial-gradient(ellipse 62% 72% at 22% 28%, rgba(36, 118, 232, 0.22) 0%, transparent 66%),
-    radial-gradient(ellipse 60% 72% at 78% 28%, rgba(212, 62, 46, 0.20) 0%, transparent 66%),
-    radial-gradient(ellipse 90% 55% at 50% 100%, rgba(12, 32, 64, 0.45) 0%, #02050c 72%),
+    radial-gradient(ellipse 64% 72% at 22% 28%, rgba(88, 72, 226, 0.24) 0%, transparent 66%),
+    radial-gradient(ellipse 60% 72% at 78% 28%, rgba(212, 52, 42, 0.20) 0%, transparent 66%),
+    radial-gradient(ellipse 90% 55% at 50% 100%, rgba(12, 28, 62, 0.45) 0%, #02050c 72%),
     #02050c;
   color: #e8f3ff;
   overflow-x: hidden;
@@ -226,16 +226,16 @@ body.chooser-mode #launcher-shell {
 }
 
 .sc-card--launcher {
-  border-color: rgba(84, 164, 246, 0.38);
+  border-color: rgba(114, 152, 248, 0.42);
 }
 
 .sc-card--launcher:hover:not(:disabled),
 .sc-card--launcher:focus-visible:not(:disabled) {
-  border-color: rgba(114, 198, 255, 0.88);
+  border-color: rgba(154, 168, 255, 0.9);
   box-shadow:
-    0 18px 42px rgba(4, 16, 40, 0.7),
-    0 0 0 1px rgba(114, 198, 255, 0.32),
-    0 0 28px rgba(56, 152, 255, 0.22);
+    0 18px 42px rgba(8, 12, 42, 0.72),
+    0 0 0 1px rgba(154, 168, 255, 0.34),
+    0 0 30px rgba(108, 92, 255, 0.26);
 }
 
 .sc-card--classic {
@@ -254,62 +254,80 @@ body.chooser-mode #launcher-shell {
 
 .sc-card-art {
   position: relative;
-  height: clamp(128px, 34vh, 178px);
+  aspect-ratio: 16 / 9;
   width: 100%;
   overflow: hidden;
   flex-shrink: 0;
-  background: #050b16;
+  background: #02050c;
+  border-bottom: 1px solid rgba(114, 152, 248, 0.22);
+}
+
+.sc-card--classic .sc-card-art {
+  background: #080203;
+  border-bottom-color: rgba(235, 118, 72, 0.24);
 }
 
 .sc-card-art img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
-  object-position: center 28%;
+  object-fit: contain;
   display: block;
-  transition: transform 280ms ease, filter 220ms ease;
-  filter: saturate(1.06) brightness(0.92);
+  transition: filter 200ms ease;
+  filter: brightness(0.98);
 }
 
 .sc-card:hover:not(:disabled) .sc-card-art img,
 .sc-card:focus-visible:not(:disabled) .sc-card-art img {
-  transform: scale(1.045);
-  filter: saturate(1.14) brightness(1.02);
+  filter: brightness(1.06);
 }
 
-.sc-card-art::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    180deg,
-    rgba(2, 6, 14, 0.2) 0%,
-    rgba(2, 6, 14, 0.14) 44%,
-    rgba(6, 15, 30, 0.96) 100%
-  );
+/* Original fallback shown before the player's local RA2 folder is configured. */
+.sc-classic-fallback {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  background:
+    radial-gradient(circle at 38% 50%, rgba(185, 28, 28, 0.45) 0%, rgba(68, 10, 14, 0.72) 48%, #0e0406 82%),
+    #0e0406;
 }
 
-.sc-card--classic .sc-card-art::after {
-  background: linear-gradient(
-    180deg,
-    rgba(16, 4, 6, 0.18) 0%,
-    rgba(16, 4, 6, 0.14) 44%,
-    rgba(22, 10, 14, 0.96) 100%
-  );
+.sc-classic-fallback-radar {
+  flex: 1;
+  position: relative;
+  background:
+    radial-gradient(circle at 50% 50%, transparent 0 22%, rgba(239, 68, 68, 0.28) 22.5% 23.5%, transparent 24% 44%, rgba(239, 68, 68, 0.24) 44.5% 45.5%, transparent 46% 68%, rgba(239, 68, 68, 0.18) 68.5% 69.5%, transparent 70%),
+    linear-gradient(0deg, transparent 49.5%, rgba(239, 68, 68, 0.2) 50%, transparent 50.5%),
+    linear-gradient(90deg, transparent 49.5%, rgba(239, 68, 68, 0.2) 50%, transparent 50.5%);
+}
+
+.sc-classic-fallback-bar {
+  width: 24%;
+  padding: 26px 10px 18px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  background: linear-gradient(180deg, rgba(44, 48, 56, 0.75) 0%, rgba(22, 24, 30, 0.92) 100%);
+  border-inline-start: 1px solid rgba(164, 174, 190, 0.28);
+}
+
+.sc-classic-fallback-bar span {
+  display: block;
+  height: 14px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, rgba(168, 32, 22, 0.85) 0%, rgba(234, 138, 42, 0.85) 100%);
+  border: 1px solid rgba(251, 191, 114, 0.45);
 }
 
 .sc-card-pill {
-  position: absolute;
-  top: 12px;
-  inset-inline-start: 12px;
-  z-index: 2;
-  padding: 3px 8px;
+  align-self: flex-start;
+  padding: 2px 7px;
   border-radius: 3px;
   font-size: 10px;
   font-weight: 750;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.13em;
   text-transform: uppercase;
-  backdrop-filter: blur(8px);
 }
 
 .sc-card--launcher .sc-card-pill {
@@ -329,8 +347,8 @@ body.chooser-mode #launcher-shell {
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  padding: 14px 18px 16px;
-  gap: 8px;
+  padding: 13px 18px 15px;
+  gap: 6px;
 }
 
 .sc-card-title {
