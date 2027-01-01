@@ -520,6 +520,29 @@ pub(crate) fn opening_production(
         && house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen && t.smart_macro)
 }
 
+// A requested placement can outlast the fast opening chooser. House
+// production runs before the commander, so the old request is still
+// visible on that frame. Do not block units or later construction ticks.
+fn request_just_placed(
+    session: &ScenarioSession,
+    house: &crate::sim::house_state::HouseState,
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    rules: &RuleSet,
+) -> bool {
+    let Some(state) = house.vera_commander() else { return false };
+    let Some(index) = state.wanted_building else { return false };
+    state.next_think <= session.battle_frame()
+        && house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen && t.smart_macro)
+        && house.base_projection().buildings().iter().any(|&id| {
+            substrate.entities.mission(id).is_some_and(|m| {
+                m.is_construction() && m.mission_start_frame() == session.binary_frame()
+            }) && substrate.entities.get(id)
+                .and_then(|e| interner.object_type(e.type_ref(), rules))
+                .is_some_and(|ty| ty.base_plan_type_index == index)
+        })
+}
+
 /// `HouseClass::Update`'s chooser block (`0x004F9038..0x004F9265`): a house
 /// no human controls, whose HouseType is not `MultiplayPassive=`, on every
 /// eighth (signed) frame, by its production mode (`+0x1E4`):
@@ -575,23 +598,8 @@ pub(crate) fn update_production_choices(
     let opening = opening_production(session, house, rules);
     // House production runs before the commander. A newly placed
     // structure wakes it later this frame, so wait for the fresh plan.
-    if house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| {
-        t.next_gen && t.smart_macro && t.think_frames > 1
-    }) && house.vera_commander().is_some_and(|state| {
-        state.next_think <= session.battle_frame()
-            && (opening || state.wanted_building.is_some_and(|index| {
-                // An expensive opening can outlast the fast chooser. The
-                // requested structure is already on the map, but the next
-                // plan still names it until the commander runs this frame.
-                house.base_projection().buildings().iter().any(|&id| {
-                    substrate.entities.mission(id).is_some_and(|m| {
-                        m.effective().known() == Some(crate::sim::mission::MissionType::Construction)
-                    }) && substrate.entities.get(id)
-                        .and_then(|e| interner.object_type(e.type_ref(), rules))
-                        .is_some_and(|ty| ty.base_plan_type_index == index)
-                })
-            }))
-    }) {
+    if opening && house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.think_frames > 1)
+        && house.vera_commander().is_some_and(|state| state.next_think <= session.battle_frame()) {
         return;
     }
     if !opening && !rules.ra2() && (session.binary_frame() as i32) % 8 != 0 {
@@ -635,6 +643,11 @@ pub(crate) fn update_production_choices(
         }
     };
     let choose_building = |rng: &mut SimRng, houses: &mut Houses| {
+        if houses.get(&owner).is_some_and(|h| {
+            request_just_placed(session, h, substrate, interner, rules)
+        }) {
+            return;
+        }
         choose_building(
             playfield_bounds,
             playfield_size_height,

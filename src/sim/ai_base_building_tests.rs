@@ -607,6 +607,12 @@ fn opening_or_requested_placements_wake_the_adaptive_commander() {
             BuildingExit::Placed
         );
         assert_eq!(sim.houses[&owner].vera_commander().unwrap().next_think, expected);
+        let pending = |sim: &Simulation| request_just_placed(
+            &sim.session, &sim.houses[&owner], &sim.substrate, &sim.interner, &rules,
+        );
+        assert_eq!(pending(&sim), requested);
+        sim.session.set_binary_frame_for_test(frame + 1);
+        assert!(!pending(&sim));
     }
 }
 
