@@ -621,23 +621,6 @@ impl RuleSet {
                     .collect::<BTreeMap<_, _>>()
                     .hash(&mut hasher);
             }
-            // Phobos reads Ares' `SuperWeapons=` list without Ares switching
-            // on; only the non-Ares case needs its own digest entry because
-            // the Ares block already covers an Ares game.
-            if !self.ares
-                && self
-                    .object_list
-                    .iter()
-                    .any(|object| !object.additional_super_weapons().is_empty())
-            {
-                b"phobos-superweapons-list-v1".hash(&mut hasher);
-                self.object_list
-                    .iter()
-                    .filter(|object| !object.additional_super_weapons().is_empty())
-                    .map(|object| (&object.id, object.additional_super_weapons()))
-                    .collect::<Vec<_>>()
-                    .hash(&mut hasher);
-            }
             // Phobos `SellBuildupLength` changes when an archive-less
             // `UndeploysInto=` sale becomes ready. Fold it only when a type
             // authors a non-default length, so an unused game keeps its old
