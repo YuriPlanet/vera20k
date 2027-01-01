@@ -81,10 +81,7 @@ impl Simulation {
                 continue;
             };
             let status = core.status();
-            if status.in_limbo()
-                || !status.is_object_alive()
-                || core.health().current() == 0
-            {
+            if status.in_limbo() || !status.is_object_alive() || core.health().current() == 0 {
                 continue;
             }
             let allied = source_house.is_some_and(|source| {
@@ -143,14 +140,8 @@ impl Simulation {
                 // The pings follow the receiver's effects in `effects`, so
                 // they gather apart first.
                 let mut pings = Vec::new();
-                let (death, _) = commit_receiver(
-                    self,
-                    run,
-                    event.into(),
-                    rules,
-                    overlay_registry,
-                    &mut pings,
-                );
+                let (death, _) =
+                    commit_receiver(self, run, event.into(), rules, overlay_registry, &mut pings);
                 effects.append(death);
                 effects.under_attack_events.append(&mut pings);
             }

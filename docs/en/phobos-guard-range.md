@@ -59,21 +59,11 @@ cells) in `src/Ext/TechnoType/Body.h`; both are read in
 - `sim/combat/threat_range.rs` — `guard_range_leptons` (the override and zero
   decision), `guard_weapon_range` (the weapon fallback's shape, selected by the
   switch), `stock_guard_weapon_range`/`turret_guard_weapon_range` (the original
-  wider of slots 0/1 and Phobos' current turret) and `threat_range_leptons`
-  (doubling, Patrol floor and cap).
+  wider of slots 0/1, Phobos' current turret, and `GetMultiWeaponRange`'s
+  widest of the `MultiWeapon.SelectCount` slots at `0x6F90DE`) and
+  `threat_range_leptons` (doubling, Patrol floor and cap).
 - `sim/combat/greatest_threat.rs` — decides whether the live weapon ranges are
   needed from the same effective guard value, and the Phobos `AreaThreats`
   target type asks the same owner for `GetGuardRange(1)`.
 - `sim/world/techno_ai/foot_patrol.rs` — Patrol passes its mission to the same
   range owner.
-
-## Residuals
-
-- Phobos' `MultiWeapon` extension adds a second weapon-fallback shape: for a
-  type *without* multiple turrets, `GetMultiWeaponRange` takes the widest of
-  `MultiWeapon.SelectCount` slots, and the same maximum replaces the
-  zero-radius walk bound at `0x6F90DE` (`src/Ext/Techno/Hooks.MultiWeapon.cpp`).
-  VERA has not ported `MultiWeapon`, `MultiWeapon.SelectCount` or
-  `MultiWeapon.IsSecondary`, so that arm is dormant and such a type keeps the
-  wider of slots 0 and 1. Trigger: a modded `MultiWeapon` type with no explicit
-  `GuardRange=`; retail data sets no `MultiWeapon` key.

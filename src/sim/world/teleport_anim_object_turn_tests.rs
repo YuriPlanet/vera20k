@@ -28,11 +28,21 @@ fn rules(bind_warp_art: bool) -> RuleSet {
 
 /// [`rules`] with `extra` appended to its rules INI.
 fn rules_with(bind_warp_art: bool, extra: &str) -> RuleSet {
+    rules_with_extras(bind_warp_art, "", "", extra)
+}
+
+/// [`rules_with`] with extra keys in `[General]` and the CMON section.
+fn rules_with_extras(
+    bind_warp_art: bool,
+    general_extra: &str,
+    type_extra: &str,
+    extra: &str,
+) -> RuleSet {
     let mut rules = RuleSet::from_ini(&IniFile::from_str(&format!(
-        "[General]\nWarpOut=WARPOUT\n\n[InfantryTypes]\n0=CLEG\n\n\
+        "[General]\n{general_extra}WarpOut=WARPOUT\n\n[InfantryTypes]\n0=CLEG\n\n\
          [VehicleTypes]\n0=CMON\n\n\
-         [CLEG]\nStrength=100\nSpeed=4\nSensorsSight=1\nSpeedType=Foot\nMovementZone=Infantry\n\n\
-         [CMON]\nStrength=100\nSpeed=4\nSensorsSight=1\n\n[Clear]\nFoot=100%\n{extra}",
+         [CLEG]\nStrength=100\nSpeed=4\nSensorsSight=1\nSpeedType=Foot\nMovementZone=Infantry\n\
+         [CMON]\nStrength=100\nSpeed=4\nSensorsSight=1\n{type_extra}\n\n[Clear]\nFoot=100%\n{extra}",
     )))
     .unwrap();
     let mut art = ArtRegistry::from_ini(&IniFile::from_str(
@@ -672,4 +682,209 @@ fn a_restored_destination_warps_at_the_teleport_process_entry() {
     assert_eq!((mover.position.rx(), mover.position.ry()), (8, 9));
     assert!(!mover.navigation.pending_destination_setter());
     assert!(crate::sim::movement::motion_query::is_moving(&mover) != Some(true));
+}
+
+/// Level the fixture's unit at ground Z so warp distance is pure cell
+/// centre-to-centre leptons.
+fn flatten_warp_ground(sim: &mut Simulation) {
+    let entity = sim.substrate.entities.get_mut(1).unwrap();
+    entity.position.set_z_for_test(0);
+    entity.position.put_z(0);
+}
+
+/// Phobos teleport hook `0x7193F6`/`0x719742`: WarpOut fires at the origin,
+/// WarpIn fires at the arrival, and `UseDistanceAsDamage` uses the whole cells
+/// crossed. Each weapon targets the teleporter itself, which needs the
+/// warhead's `AllowDamageOnSelf=yes` to take the hit.
+#[test]
+fn phobos_multi_weapon_warp_weapons_detonate_at_self_with_distance_damage() {
+    let rules = rules_with_extras(
+        true,
+        "Phobos=yes\n",
+        "WarpOutWeapon=WOW\nWarpInWeapon=WIW\nWarpInMinRangeWeapon=WMR\n\
+         WarpInWeapon.UseDistanceAsDamage=yes\n",
+        "[WeaponTypes]\n0=WOW\n1=WIW\n2=WMR\n\n\
+         [Warheads]\n0=WARPH\n\n\
+         [WOW]\nDamage=10\nWarhead=WARPH\n\
+         [WIW]\nDamage=20\nWarhead=WARPH\n\
+         [WMR]\nDamage=50\nWarhead=WARPH\n\
+         [WARPH]\nCellSpread=0\nAllowDamageOnSelf=yes\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    );
+    let mut sim = relocating_chrono_unit((8, 9));
+    flatten_warp_ground(&mut sim);
+
+    sim.advance_live_object_turn(1, &rules, &mut techno_ai::ObjectAiCtx::default())
+        .unwrap();
+
+    // 5 cells crossed: WarpOut deals 10, WarpIn replaces its 20 with 5.
+    let health = sim
+        .substrate
+        .entities
+        .get_with_core(1)
+        .unwrap()
+        .1
+        .health()
+        .current();
+    assert_eq!(health, 85, "both warp weapons hit the teleporter itself");
+}
+
+#[test]
+fn lethal_warp_out_weapon_ends_the_warp_at_departure() {
+    let rules = rules_with_extras(
+        true,
+        "Phobos=yes\n",
+        "WarpOutWeapon=WOW\nWarpInWeapon=WOW\n",
+        "[WeaponTypes]\n0=WOW\n[Warheads]\n0=WARPH\n\
+         [WOW]\nDamage=200\nWarhead=WARPH\n\
+         [WARPH]\nCellSpread=0\nAllowDamageOnSelf=yes\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    );
+    let mut sim = relocating_chrono_unit((8, 9));
+    flatten_warp_ground(&mut sim);
+    let warp = sim.intern("WARPOUT");
+    sim.advance_live_object_turn(1, &rules, &mut techno_ai::ObjectAiCtx::default())
+        .unwrap();
+    let ends: Vec<_> = sim.substrate.anims.iter()
+        .filter(|(_, anim)| anim.type_id() == warp)
+        .map(|(_, anim)| {
+            let (x, y, ..) = anim.world_coord().to_cell_sub_z();
+            (x, y)
+        })
+        .collect();
+    assert_eq!(ends, [(5, 5)], "only the departure animation runs");
+    if let Some((unit, core)) = sim.substrate.entities.get_with_core(1) {
+        assert!(!core.health().is_alive() || !core.status().is_active());
+        assert_ne!((unit.position.rx(), unit.position.ry()), (8, 9));
+    }
+}
+
+/// WarpIn picks `WarpInMinRangeWeapon` when the distance crossed (in leptons)
+/// is below `ChronoRangeMinimum`, and `UseDistanceAsDamage=no` keeps the
+/// weapon's own damage. On level ground one adjacent cell is exactly 256
+/// leptons, so the threshold is checked on both sides of the strict `<`.
+#[test]
+fn phobos_multi_weapon_warp_in_min_range_weapon_replaces_warp_in_weapon() {
+    let rules_for = |minimum: i32| {
+        rules_with_extras(
+            true,
+            &format!("Phobos=yes\nChronoRangeMinimum={minimum}\n"),
+            "WarpOutWeapon=WOW\nWarpInWeapon=WIW\nWarpInMinRangeWeapon=WMR\n\
+             WarpInWeapon.UseDistanceAsDamage=no\n",
+            "[WeaponTypes]\n0=WOW\n1=WIW\n2=WMR\n\n\
+             [Warheads]\n0=WARPH\n\n\
+             [WOW]\nDamage=10\nWarhead=WARPH\n\
+             [WIW]\nDamage=20\nWarhead=WARPH\n\
+             [WMR]\nDamage=50\nWarhead=WARPH\n\
+             [WARPH]\nCellSpread=0\nAllowDamageOnSelf=yes\n\
+             Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        )
+    };
+    for (minimum, expected_health) in [(256, 70), (257, 40)] {
+        let rules = rules_for(minimum);
+        assert_eq!(rules.general.chrono_range_minimum, minimum);
+        let warp_type = rules.object("CMON").unwrap();
+        assert_eq!(warp_type.chrono_range_minimum(&rules), minimum);
+        assert_eq!(warp_type.warp_in_min_range_weapon.as_deref(), Some("WMR"));
+        let mut sim = relocating_chrono_unit((6, 5));
+        flatten_warp_ground(&mut sim);
+
+        sim.advance_live_object_turn(1, &rules, &mut techno_ai::ObjectAiCtx::default())
+            .unwrap();
+
+        let health = sim
+            .substrate
+            .entities
+            .get_with_core(1)
+            .unwrap()
+            .1
+            .health()
+            .current();
+        assert_eq!(
+            health, expected_health,
+            "minimum {minimum}: distance 256 uses min-range only when 256 < {minimum}"
+        );
+    }
+}
+
+/// The teleporter is always a target of the warp weapons, even when the
+/// warhead's default `AllowDamageOnSelf=no` excludes it from damage: Phobos
+/// applies per-target effects such as AttachEffect to it regardless.
+#[test]
+fn phobos_multi_weapon_warp_in_attaches_effect_to_self_without_self_damage() {
+    let rules = rules_with_extras(
+        true,
+        "Phobos=yes\nChronoRangeMinimum=1000\n",
+        "WarpOutWeapon=WOW\nWarpInWeapon=WIW\n",
+        "[WeaponTypes]\n0=WOW\n1=WIW\n\
+         [Warheads]\n0=WARPH_OUT\n1=WARPH_IN\n\
+         [WOW]\nDamage=10\nWarhead=WARPH_OUT\n\
+         [WIW]\nDamage=20\nWarhead=WARPH_IN\n\
+         [WARPH_OUT]\nCellSpread=1\nAttachEffect.AttachTypes=DYE_OUT\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [WARPH_IN]\nCellSpread=1\nAttachEffect.AttachTypes=DYE_IN\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [AttachEffectTypes]\n0=DYE_OUT\n1=DYE_IN\n\
+         [DYE_OUT]\nDuration=100\n[DYE_IN]\nDuration=100\n",
+    );
+    let mut sim = relocating_chrono_unit((6, 5));
+    flatten_warp_ground(&mut sim);
+    let health_before = sim
+        .substrate
+        .entities
+        .get_with_core(1)
+        .unwrap()
+        .1
+        .health()
+        .current();
+
+    sim.advance_live_object_turn(1, &rules, &mut techno_ai::ObjectAiCtx::default())
+        .unwrap();
+
+    let (entity, core) = sim.substrate.entities.get_with_core(1).unwrap();
+    assert_eq!(core.health().current(), health_before, "self damage is off");
+    assert_eq!(
+        entity.phobos_attach_effects().instances().len(),
+        2,
+        "both warp weapons' AttachEffects must reach the teleporter itself"
+    );
+}
+
+/// Beyond `ChronoRangeMinimum`, WarpIn uses `WarpInWeapon`, and with
+/// `UseDistanceAsDamage=no` its configured damage is not replaced by distance.
+#[test]
+fn phobos_multi_weapon_warp_in_keeps_damage_without_use_distance_as_damage() {
+    let rules = rules_with_extras(
+        true,
+        // Five cells are 1280 leptons, above the 1000-lepton threshold.
+        "Phobos=yes\nChronoRangeMinimum=1000\n",
+        "WarpOutWeapon=WOW\nWarpInWeapon=WIW\nWarpInMinRangeWeapon=WMR\n\
+         WarpInWeapon.UseDistanceAsDamage=no\n",
+        "[WeaponTypes]\n0=WOW\n1=WIW\n2=WMR\n\n\
+         [Warheads]\n0=WARPH\n\n\
+         [WOW]\nDamage=10\nWarhead=WARPH\n\
+         [WIW]\nDamage=20\nWarhead=WARPH\n\
+         [WMR]\nDamage=50\nWarhead=WARPH\n\
+         [WARPH]\nCellSpread=0\nAllowDamageOnSelf=yes\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    );
+    let mut sim = relocating_chrono_unit((8, 9));
+    flatten_warp_ground(&mut sim);
+
+    sim.advance_live_object_turn(1, &rules, &mut techno_ai::ObjectAiCtx::default())
+        .unwrap();
+
+    // 5 cells crossed, above ChronoRangeMinimum=1000: WarpOut 10 + WarpIn 20.
+    let health = sim
+        .substrate
+        .entities
+        .get_with_core(1)
+        .unwrap()
+        .1
+        .health()
+        .current();
+    assert_eq!(
+        health, 70,
+        "UseDistanceAsDamage=no keeps WarpInWeapon Damage"
+    );
 }

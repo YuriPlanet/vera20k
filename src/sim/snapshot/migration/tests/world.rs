@@ -495,6 +495,11 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
         // that type's detached anim report and selection priority, the
         // empty dropship loadouts with the map's three absent dropship keys,
         // and that type's MultiWeapon default flag, absent SelectCount, and
+        // three empty vectors (IsSecondary, base/elite Burst.FLH), plus its
+        // PhobosWeaponSelection defaults (13 four-byte IDs, five empty vectors,
+        // four absent option tags, three flags and two four-byte NoAmmo values),
+        // ReadMultiWeapon flag, two empty voice tables, and the type
+        // reference's three unset warp weapon IDs and UseDistanceAsDamage flag.
         // three empty vectors (IsSecondary, base/elite Burst.FLH), plus the
         // empty transport reloader passenger list, the empty Kratos AE type
         // catalog's `Some` tag and constructor value, the empty build-version
@@ -521,6 +526,15 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
                 + 1
                 + NONE_OPTION.len()
                 + 3 * EMPTY_MAP.len()
+                + 13 * 4
+                + 5 * EMPTY_MAP.len()
+                + 4 * NONE_OPTION.len()
+                + 3
+                + 2 * 4
+                + 1
+                + 2 * EMPTY_MAP.len()
+                + 3 * NONE_OPTION.len()
+                + 1
                 + 8
                 + KRATOS_AE_CATALOG_DEFAULT.len()
                 + 5 * EMPTY_MAP.len()

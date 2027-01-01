@@ -770,10 +770,15 @@ impl<'a, 'c> WorldSpawn<'a, 'c> {
     /// Whether the target is still in the carrier's range for aircraft that
     /// are out.
     fn wing_reaches(&self, target: TargetKind) -> bool {
-        self.selected_weapon_reaches(target, &mut RangeMemo::for_launched_wing())
+        self.selected_weapon_reaches(target, &mut RangeMemo::for_launched_wing(), None)
     }
 
-    fn selected_weapon_reaches(&self, target: TargetKind, memo: &mut RangeMemo) -> bool {
+    fn selected_weapon_reaches(
+        &self,
+        target: TargetKind,
+        memo: &mut RangeMemo,
+        world: Option<&crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld<'_>>,
+    ) -> bool {
         let rules = self.context.rules();
         let Some(terrain) = self.sim.map.resolved_terrain.as_ref() else {
             return false;
@@ -800,6 +805,7 @@ impl<'a, 'c> WorldSpawn<'a, 'c> {
                 )),
             },
             memo,
+            world,
         )
     }
 }
@@ -958,7 +964,13 @@ impl SpawnHost for WorldSpawn<'_, '_> {
     fn can_fire_at(&mut self, target: TargetKind) -> bool {
         // Unit's vt+0x3AC is `TechnoClass::CanFireAtTarget @ 0x006F7780`
         // (InRange with the selected weapon).
-        self.selected_weapon_reaches(target, &mut RangeMemo::default())
+        let sim = &*self.sim;
+        let selection_world = crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+            houses: &sim.houses,
+            bombs: &sim.bombs,
+            occupancy: Some(&sim.substrate.occupancy),
+        };
+        self.selected_weapon_reaches(target, &mut RangeMemo::default(), Some(&selection_world))
     }
 
     fn child_ammo(&self, child: u64) -> i32 {
@@ -1072,7 +1084,8 @@ impl SpawnHost for WorldSpawn<'_, '_> {
             self.sim.object_placement_scope_depth(),
             &self.sim.substrate.occupancy,
             &self.sim.substrate.raw_cell_occupation,
-            &mut self.sim.substrate.entities, &mut self.sim.substrate.slave_managers,
+            &mut self.sim.substrate.entities,
+            &mut self.sim.substrate.slave_managers,
             &self.sim.interner,
             &self.sim.terrain_objects,
             &self.sim.session,

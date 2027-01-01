@@ -1095,6 +1095,13 @@ fn resume_player_file(
             let parasite_default: &[u8] = &[0, 0, 8, 0];
             // The Phobos Jumpjet override read state defaults to nine `None`s.
             let jumpjet_default: &[u8] = &[0; 9];
+            // The Phobos ForceWeapon selection defaults: thirteen unset (-1)
+            // weapon IDs, unset options, and NoAmmoWeapon=-1 with
+            // NoAmmoWeapons.IgnoreNeverUse=true.
+            let phobos_weapon_selection_default = crate::util::save_codec::serialize(
+                &crate::rules::object_type::PhobosWeaponSelection::default(),
+            )
+            .unwrap();
             // No target yet for the Phobos Gattling rate-down reset (`LastTargetID`).
             let rate_down_no_target: &[u8] = &[0xFF; 4];
             // The Kratos AttachEffect fields default to an empty per-entity
@@ -1122,6 +1129,7 @@ fn resume_player_file(
                         || fill == deploy_anim_yes
                         || fill == parasite_default
                         || fill == jumpjet_default
+                        || fill == phobos_weapon_selection_default.as_slice()
                         || fill == rate_down_no_target
                         || fill == ae_state_default
                         || fill == ae_catalog_default

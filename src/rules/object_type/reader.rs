@@ -919,11 +919,19 @@ impl ObjectType {
             voice_move: Vec::new(),
             voice_attack: Vec::new(),
             voice_attack_overrides: [const { None }; 4],
+            voice_weapon_attacks: Vec::new(),
+            voice_elite_weapon_attacks: Vec::new(),
+            voice_elite_weapon_attack_suppressed: Vec::new(),
+            warp_in_weapon: None,
+            warp_in_min_range_weapon: None,
+            warp_out_weapon: None,
+            warp_in_weapon_use_distance_as_damage: false,
             voice_harvest: None,
             voice_deploy: None,
             voice_undeploy: None,
             voice_enter: None,
             ares_voice_repair: None,
+            phobos_voice_ifv_repair: None,
             voice_capture: None,
             voice_pickup: None,
             prevent_attack_move: section.read_bool("PreventAttackMove", false),
@@ -1192,6 +1200,9 @@ impl ObjectType {
             }),
             veteran_crit_chance: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_double("VeteranCritChance", None)
+            }),
+            veteran_range: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_double("VeteranRange", None)
             }),
             phobos_abilities,
             self_healing: section.read_bool("SelfHealing", false),
@@ -1968,6 +1979,7 @@ impl ObjectType {
             multi_weapon: false,
             multi_weapon_select_count: 2,
             multi_weapon_is_secondary: Vec::new(),
+            phobos_weapon_selection: Default::default(),
             naval_targeting: section.read_int("NavalTargeting", 0),
             land_targeting: section.read_int("LandTargeting", 0),
             underwater: section.read_bool("Underwater", false),

@@ -87,6 +87,26 @@ const UNSTARTED_TIMER: &[u8] = &[0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0];
 const ONE_F64: &[u8] = &1.0_f64.to_le_bytes();
 const YES: &[u8] = &[1];
 
+/// `PhobosWeaponSelection::default()` as saved: thirteen ForceWeapon IDs of
+/// `-1`, five empty vector lengths, four unset option tags, two false and one
+/// true flag, the default NoAmmoAmount of 0 and NoAmmoWeapon of `-1`.
+const fn phobos_weapon_selection_default_bytes() -> [u8; 107] {
+    let mut bytes = [0u8; 107];
+    let mut at = 0;
+    while at < 52 {
+        bytes[at] = 0xFF;
+        at += 1;
+    }
+    bytes[98] = 1;
+    let mut at = 103;
+    while at < 107 {
+        bytes[at] = 0xFF;
+        at += 1;
+    }
+    bytes
+}
+const PHOBOS_WEAPON_SELECTION_DEFAULT: &[u8] = &phobos_weapon_selection_default_bytes();
+
 /// Every layout this build reads, oldest first. The last entry is the layout
 /// this build writes.
 const HISTORY: &[Writer] = &[
@@ -1277,6 +1297,36 @@ const HISTORY: &[Writer] = &[
             Fields("WeaponOffsets", &["burst_flhs", "elite_burst_flhs"]),
         ],
     },
+    // Phobos ForceWeapon*/NoSecondaryWeaponFallback*, ReadMultiWeapon voice
+    // tables and per-weapon selection state retained in WeaponSlots.
+    Writer {
+        layout: 0x939C_F63F,
+        after: &[0x8FD1_415D],
+        adds: &[
+            Filled(
+                "WeaponSlots",
+                "phobos_weapon_selection",
+                PHOBOS_WEAPON_SELECTION_DEFAULT,
+            ),
+            Fields(
+                "WeaponSlots",
+                &[
+                    "read_multi_weapon",
+                    "phobos_voice_weapon_attacks",
+                    "phobos_voice_elite_weapon_attacks",
+                ],
+            ),
+            Fields(
+                "TechnoTypeReferences",
+                &[
+                    "warp_in_weapon",
+                    "warp_in_min_range_weapon",
+                    "warp_out_weapon",
+                    "warp_in_weapon_use_distance_as_damage",
+                ],
+            ),
+        ],
+    },
     // Kratos AttachEffect state: per-object instances and folded status,
     // animation visibility/translucency, and the processed AE type catalog.
     // Older saves lack all four fields and convert with empty identity state.
@@ -1570,6 +1620,12 @@ const HISTORY: &[Writer] = &[
             ),
         ],
     },
+    // What this merges.
+    Writer {
+        layout: 0xC5D0_CA5C,
+        after: &[0x939C_F63F, 0xB70D_D7B7],
+        adds: &[],
+    },
     // Phobos LaserTrail history saved beside each Techno, Bullet and
     // VoxelAnim (`LaserTrailClass::Serialize`). Older saves read no trail
     // state and rebuild it from their live objects.
@@ -1588,6 +1644,18 @@ const HISTORY: &[Writer] = &[
     Writer {
         layout: 0xE7D1_8C6C,
         after: &[0x8C9A_1BA7, 0xC227_B025],
+        adds: &[],
+    },
+    // What this merges.
+    Writer {
+        layout: 0xB2FA_7556,
+        after: &[0xC5D0_CA5C, 0xC227_B025],
+        adds: &[],
+    },
+    // What this merges.
+    Writer {
+        layout: 0xC065_9263,
+        after: &[0xE7D1_8C6C, 0xB2FA_7556],
         adds: &[],
     },
 ];

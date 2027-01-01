@@ -1,4 +1,3 @@
-use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::retail_ini_fixture::{retail_assets, retail_battle_rules_for_map};
@@ -8,6 +7,7 @@ use crate::sim::components::NavTargetRef;
 use crate::sim::house_state::HouseState;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 
 #[test]
 fn retail_guard_slower_center_keeps_yuri_within_stray() {
@@ -21,7 +21,10 @@ fn retail_guard_slower_center_keeps_yuri_within_stray() {
     assert_eq!(state.zone, Some(TeamTarget::Cell { x: 14, y: 10 }));
     assert_eq!(state.closest_member, Some(actors[0]));
     let (yuri, yuri_hot) = sim.entities().get_with_hot(actors[2]).unwrap();
-    assert_eq!(yuri_hot.mission().current().known(), Some(MissionType::Guard));
+    assert_eq!(
+        yuri_hot.mission().current().known(),
+        Some(MissionType::Guard)
+    );
     assert_eq!(yuri_hot.mission().queued(), MissionId::NONE);
     assert_eq!(yuri.navigation.nav_com(), None);
     // Regroup6EB870 queues Move with commence_now=0. The existing Guard
@@ -56,7 +59,10 @@ fn retail_guard_slower_no_orders_yuri_to_the_unweighted_center() {
         Some(TeamTarget::Cell { x: 13, y: 10 })
     );
     let (yuri, yuri_hot) = sim.entities().get_with_hot(actors[2]).unwrap();
-    assert_eq!(yuri_hot.mission().current().known(), Some(MissionType::Guard));
+    assert_eq!(
+        yuri_hot.mission().current().known(),
+        Some(MissionType::Guard)
+    );
     assert_eq!(yuri_hot.mission().queued().known(), Some(MissionType::Move));
     assert_eq!(yuri.navigation.nav_com(), Some(NavTargetRef::cell(13, 10)));
 }

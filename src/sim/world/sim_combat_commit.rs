@@ -63,6 +63,49 @@ use crate::sim::world::sim_object_admission::admit_wave;
 use crate::sim::world::sim_state_access::effective_shared_cell_dummy;
 use crate::sim::world::techno_ai::wave_update_context;
 
+/// Grinding and warp weapons detonate at their owner. The caller commits
+/// the resulting hit through the normal projectile damage path.
+pub(crate) fn self_detonation(
+    entities: &EntityStore,
+    interner: &mut StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
+    object_id: u64,
+    weapon_name: &str,
+    damage_override: Option<i32>,
+    rules: &RuleSet,
+) -> Option<crate::sim::projectile::ProjectileDetonation> {
+    let weapon = rules.weapon(weapon_name)?;
+    let warhead_name = weapon.warhead.as_deref()?;
+    let (object, object_status) = entities.get_with_status(object_id)?;
+    let impact = crate::sim::movement::ground_pose::object_get_coords(
+        object,
+        object_status.on_bridge(),
+        terrain,
+    );
+    let owner = object.owner();
+    let warhead_ref = interner.intern(warhead_name);
+    let weapon_ref = interner.intern(&weapon.id);
+    let projectile = weapon
+        .projectile
+        .as_deref()
+        .map(|name| interner.intern(name));
+    Some(crate::sim::projectile::ProjectileDetonation {
+        projectile_id: object_id,
+        source_id: object_id,
+        target: crate::sim::projectile::ProjectileTarget::Entity(object_id),
+        impact: ProjectileCoord::new(impact.x, impact.y, impact.z),
+        payload: crate::sim::projectile::ProjectilePayload::new(
+            damage_override.unwrap_or(weapon.damage),
+            warhead_ref,
+            projectile,
+            weapon.bright,
+        )
+        .with_installed_weapon(Some(weapon_ref))
+        .with_source_house(Some(owner)),
+        reason: crate::sim::projectile::ProjectileDetonationReason::GrindingWeapon,
+    })
+}
+
 impl Simulation {
     /// The live CellClass level of a cell in the terrain the simulation owns,
     /// or `None` without terrain or off the map. Bridge-body and cliff writes
