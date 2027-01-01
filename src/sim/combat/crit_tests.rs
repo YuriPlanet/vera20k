@@ -1921,6 +1921,26 @@ fn phobos_apply_per_target_off_runs_effects_in_receive_damage() {
 }
 
 #[test]
+fn phobos_apply_per_target_off_skips_a_refused_receiver() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         ApplyPerTargetEffectsOnDetonate=no\nChangeOwner=yes\nAffectsBelowPercent=0.5\n",
+        "",
+        "",
+        "Russians",
+    );
+    let target_owner = sim.entities().get(target).unwrap().owner();
+    shoot(&mut sim, &rules, "WH", firer, target, 10);
+    assert_eq!(
+        sim.entities().get(target).unwrap().owner(),
+        target_owner,
+        "a refused ReceiveDamage target skips per-target effects"
+    );
+    assert_eq!(health(&sim, target), 500);
+}
+
+#[test]
 fn phobos_unlimbo_detonate_returns_a_limboed_owner_to_the_map() {
     let (mut sim, rules, firer, target) = scene(
         "",

@@ -1480,37 +1480,6 @@ fn commit_entity(
     if !world.substrate.entities.is_object_alive(event.target_id) {
         return 0;
     }
-    // Phobos `TechnoClass_ReceiveDamage_Shield` (`Ext/Techno/Hooks.ReceiveDamage.cpp:40..46`):
-    // when the warhead opts out of the detonation-time pass, run
-    // `DetonateOnOneUnit` on this damaged target before the defense math.
-    if rules.phobos()
-        && event.damage != 0
-        && let Some(warhead) = world.interner.warhead_type(event.warhead_ref, rules)
-        && !warhead
-            .apply_per_target_effects_on_detonate
-            .unwrap_or_else(|| rules.crit_globals().apply_per_target_effects_on_detonate())
-    {
-        let source_house = world
-            .substrate
-            .entities
-            .get(event.attacker_id)
-            .map(|attacker| attacker.owner())
-            .or(event.source_house);
-        super::crit::detonate_from_receiver(
-            world,
-            run,
-            rules,
-            overlay_registry,
-            warhead,
-            event.warhead_ref,
-            event.target_id,
-            event.attacker_id,
-            source_house,
-            event.damage,
-            death,
-            event.distance_leptons,
-        );
-    }
     let ReceiverFrame {
         tick: current_tick,
         scenario_no_damage,
@@ -1815,6 +1784,40 @@ fn commit_entity(
                     kratos_reaction_zero = true;
                 }
             }
+        }
+        // Phobos `TechnoClass_ReceiveDamage_Shield` (`0x701900`,
+        // `Ext/Techno/Hooks.ReceiveDamage.cpp:16..46`): the trigger checks
+        // reject a target before the hook body, and the per-target pass runs
+        // before the native defense math.
+        if rules.phobos()
+            && receiver_event.damage != 0
+            && let Some(warhead) = world
+                .interner
+                .warhead_type(receiver_event.warhead_ref, rules)
+            && !warhead
+                .apply_per_target_effects_on_detonate
+                .unwrap_or_else(|| rules.crit_globals().apply_per_target_effects_on_detonate())
+        {
+            let source_house = world
+                .substrate
+                .entities
+                .get(receiver_event.attacker_id)
+                .map(|attacker| attacker.owner())
+                .or(receiver_event.source_house);
+            super::crit::detonate_from_receiver(
+                world,
+                run,
+                rules,
+                overlay_registry,
+                warhead,
+                receiver_event.warhead_ref,
+                receiver_event.target_id,
+                receiver_event.attacker_id,
+                source_house,
+                receiver_event.damage,
+                death,
+                receiver_event.distance_leptons,
+            );
         }
         {
             let mut ctx = receiver_entry_stages::HealLimpetCtx {

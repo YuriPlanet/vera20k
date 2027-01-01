@@ -9,7 +9,6 @@
 //! it kills is already gone when the main warhead dispatches.
 //!
 //! RESIDUALS:
-//! - Special impacts use the default distance rules.
 //! - Of `PossibleCellSpreadDetonate`'s members VERA reads the AttachEffect
 //!   lists, shield modifiers, `RemoveMindControl`, `RemoveDisguise`,
 //!   `CanKill`, `RemoveParasite`, `CellSpread.Cylinder`, `ChangeOwner`,
@@ -28,12 +27,6 @@
 //!   that memo with the ordinary selection.
 //! - `Crit.SuppressWhenIntercepted` is read but VERA tracks no intercepted
 //!   bullet, so the bullet's `false` value never suppresses.
-//! - `ApplyPerTargetEffectsOnDetonate=no`: native skips the detonation-time
-//!   pass after the prefix and runs `DetonateOnOneUnit` from
-//!   `TechnoClass::ReceiveDamage` for every target that receives non-zero
-//!   damage. VERA now skips the detonation-time pass and invokes that path
-//!   from `commit_entity`; the receiver hook runs before VERA's defense math
-//!   and uses the event's raw damage.
 
 use super::effects::DeathEffects;
 use super::receiver_call::EntityDamageEvent;
