@@ -1971,3 +1971,58 @@ fn phobos_adjacent_prohibit_is_not_short_circuited_by_an_allowed_provider() {
         "a prohibited provider must reject every origin even when an allowed provider comes first"
     );
 }
+
+#[test]
+fn destroyable_obstacle_footprint_removal_restores_every_cell_zone() {
+    let ini = IniFile::from_str(
+        "[General]\nPhobos=yes\n[Countries]\n0=Americans\n[BuildingTypes]\n0=OBST\n\
+         [Clear]\nBuildable=yes\n\
+         [OBST]\nOwner=Americans\nStrength=1000\nArmor=concrete\nFoundation=2x1\n\
+         IsDestroyableObstacle=yes\n",
+    );
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &ini,
+        &IniFile::from_str("[OBST]\nFoundation=2x1\n"),
+    )
+    .expect("destroyable obstacle fixture should parse");
+    let mut sim = placement_sim();
+    // A two-cell footprint along the top map edge: the first removed cell scans
+    // its sibling obstacle cell before external ground, while no later cell
+    // reaches the four-transition full rebuild. Both cells must still rejoin
+    // the surrounding ground zone after removal.
+    spawn_structure(&mut sim, &rules, 1, "Americans", "OBST", 10, 0);
+    let terrain = sim.resolved_terrain().expect("terrain");
+    for (x, y) in [(10, 0), (11, 0)] {
+        assert_eq!(
+            terrain.cell(x, y).expect("obstacle cell").zone_type,
+            crate::map::resolved_terrain::zone_class::WALL
+        );
+    }
+
+    assert!(sim.unmark_entity_remove(1, crate::sim::world::UninitContext::new(&rules)));
+    let terrain = sim.resolved_terrain().expect("terrain");
+    let zones = sim.map.zone_grid.as_ref().expect("zone grid");
+    let normal = zones
+        .map_for(crate::rules::locomotor_type::MovementZone::Normal)
+        .expect("normal movement zone map");
+    let neighbor_zone = normal.zone_at(
+        12,
+        0,
+        crate::sim::movement::locomotor::MovementLayer::Ground,
+    );
+    assert_ne!(
+        neighbor_zone,
+        crate::sim::pathfinding::zone_map::ZONE_INVALID
+    );
+    for (x, y) in [(10, 0), (11, 0)] {
+        assert_eq!(
+            terrain.cell(x, y).expect("obstacle cell").zone_type,
+            crate::map::resolved_terrain::zone_class::GROUND
+        );
+        assert_eq!(
+            normal.zone_at(x, y, crate::sim::movement::locomotor::MovementLayer::Ground),
+            neighbor_zone,
+            "cell ({x}, {y}) must rejoin the surrounding ground zone"
+        );
+    }
+}

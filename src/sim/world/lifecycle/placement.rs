@@ -393,17 +393,14 @@ fn repair_destroyable_obstacle_zones(
     let (Some(terrain), Some(path)) = (resolved_terrain, path_grid) else {
         return;
     };
-    for &cell in cells {
-        crate::sim::world::repair_zone_after_recalc(
-            zone_grid_slot,
-            path,
-            terrain,
-            bridge_state,
-            playfield_bounds,
-            cell,
-            crate::sim::pathfinding::zone_incremental::ZoneRepairKind::AssignOrphaned,
-        );
-    }
+    crate::sim::world::rebuild_zone_after_batch_recalc(
+        zone_grid_slot,
+        path,
+        terrain,
+        bridge_state,
+        playfield_bounds,
+        cells,
+    );
 }
 
 /// Phobos `BuildingClass::Limbo` hook 0x445D87: recalculate the foundation

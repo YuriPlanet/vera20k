@@ -1,8 +1,9 @@
 //! Cached building-placement perimeter geometry.
 //!
-//! The outline depends only on the selected building's foundation and
-//! `Adjacent=` value, the map size and the provider cells captured in the
-//! presentation frame. It does not depend on the camera or terrain heights, so
+//! The outline depends only on the selected building's foundation, `Adjacent=`
+//! and Phobos candidate-provider filters, the map size and the provider cells
+//! captured in the presentation frame. It does not depend on the camera or
+//! terrain heights, so
 //! the expensive origin/foundation/outline trace is kept across draw frames
 //! and projected fresh for each view.
 
@@ -25,6 +26,10 @@ pub(super) struct BuildPerimeterCache {
 struct PerimeterKey {
     adjacent: i32,
     foundation: Foundation,
+    adjacent_allowed: Vec<String>,
+    adjacent_disallowed: Vec<String>,
+    adjacent_disallowed_prohibit: bool,
+    adjacent_disallowed_prohibit_distance: i32,
     map_width: u16,
     map_height: u16,
     providers: Vec<BuildAreaProviderSnapshot>,
@@ -69,6 +74,11 @@ impl BuildPerimeterCache {
         let reusable = self.key.as_ref().is_some_and(|key| {
             key.adjacent == obj.adjacent
                 && key.foundation == obj.foundation
+                && key.adjacent_allowed.as_slice() == obj.adjacent_allowed()
+                && key.adjacent_disallowed.as_slice() == obj.adjacent_disallowed()
+                && key.adjacent_disallowed_prohibit == obj.adjacent_disallowed_prohibit()
+                && key.adjacent_disallowed_prohibit_distance
+                    == obj.adjacent_disallowed_prohibit_distance()
                 && key.map_width == map_width
                 && key.map_height == map_height
                 && key.providers.as_slice() == providers
@@ -86,6 +96,10 @@ impl BuildPerimeterCache {
             self.key = Some(PerimeterKey {
                 adjacent: obj.adjacent,
                 foundation: obj.foundation.clone(),
+                adjacent_allowed: obj.adjacent_allowed().to_vec(),
+                adjacent_disallowed: obj.adjacent_disallowed().to_vec(),
+                adjacent_disallowed_prohibit: obj.adjacent_disallowed_prohibit(),
+                adjacent_disallowed_prohibit_distance: obj.adjacent_disallowed_prohibit_distance(),
                 map_width,
                 map_height,
                 providers: providers.to_vec(),
@@ -178,15 +192,26 @@ mod tests {
 
     fn test_rules() -> RuleSet {
         let rules = clear_ground_ini(
-            "[BuildingTypes]\n0=POWER\n1=BIG\n2=WIDE\n\
+            "[General]\nPhobos=yes\n\
+             [BuildingTypes]\n0=POWER\n1=BIG\n2=WIDE\n3=ONLY\n4=NOT\n5=NO_PROHIBIT\n6=PROHIBIT_ZERO\n7=PROHIBIT_FAR\n\
              [POWER]\nStrength=100\nAdjacent=1\n\
              [BIG]\nStrength=100\nAdjacent=1\n\
-             [WIDE]\nStrength=100\nAdjacent=2\n",
+             [WIDE]\nStrength=100\nAdjacent=2\n\
+             [ONLY]\nStrength=100\nAdjacent=1\nAdjacent.Allowed=GAPOWER\n\
+             [NOT]\nStrength=100\nAdjacent=1\nAdjacent.Disallowed=GAPOWER\n\
+             [NO_PROHIBIT]\nStrength=100\nAdjacent=3\nAdjacent.Disallowed=ROCK\n\
+             [PROHIBIT_ZERO]\nStrength=100\nAdjacent=3\nAdjacent.Disallowed=ROCK\nAdjacent.Disallowed.Prohibit=yes\n\
+             [PROHIBIT_FAR]\nStrength=100\nAdjacent=3\nAdjacent.Disallowed=ROCK\nAdjacent.Disallowed.Prohibit=yes\nAdjacent.Disallowed.ProhibitDistance=2\n",
         );
         let art = IniFile::from_str(
             "[POWER]\nFoundation=1x1\n\
              [BIG]\nFoundation=2x2\n\
-             [WIDE]\nFoundation=1x1\n",
+             [WIDE]\nFoundation=1x1\n\
+             [ONLY]\nFoundation=1x1\n\
+             [NOT]\nFoundation=1x1\n\
+             [NO_PROHIBIT]\nFoundation=1x1\n\
+             [PROHIBIT_ZERO]\nFoundation=1x1\n\
+             [PROHIBIT_FAR]\nFoundation=1x1\n",
         );
         RuleSet::from_ini_with_fixed_art_for_test(&rules, &art)
             .expect("minimal placement rules parse")
@@ -331,5 +356,84 @@ mod tests {
         assert_eq!(after_clear.vertices, first_vertices.as_slice());
         assert_eq!(after_clear.edges, first_edges.as_slice());
         assert_eq!(cache.rebuild_count(), 2);
+    }
+
+    #[test]
+    fn geometry_rebuilds_when_candidate_provider_lists_change() {
+        let rules = test_rules();
+        let allowed = rules.object("ONLY").expect("ONLY type");
+        let disallowed = rules.object("NOT").expect("NOT type");
+        assert_eq!(allowed.foundation, disallowed.foundation);
+        assert_eq!(allowed.adjacent, disallowed.adjacent);
+        let providers = [BuildAreaProviderSnapshot {
+            cells: vec![(31, 10)],
+            type_id: Some("GAPOWER".to_owned()),
+            own: true,
+        }];
+        let mut cache = BuildPerimeterCache::default();
+        let admitted = cache.geometry_with_providers(allowed, &providers, 64, 64);
+        assert!(!admitted.edges.is_empty());
+        assert_eq!(cache.rebuild_count(), 1);
+
+        let rejected = cache.geometry_with_providers(disallowed, &providers, 64, 64);
+        assert!(rejected.edges.is_empty());
+        assert_eq!(cache.rebuild_count(), 2);
+    }
+
+    #[test]
+    fn geometry_rebuilds_when_prohibit_flag_or_distance_changes() {
+        let rules = test_rules();
+        let no_prohibit = rules.object("NO_PROHIBIT").expect("NO_PROHIBIT type");
+        let prohibit_zero = rules.object("PROHIBIT_ZERO").expect("PROHIBIT_ZERO type");
+        let prohibit_far = rules.object("PROHIBIT_FAR").expect("PROHIBIT_FAR type");
+        assert_eq!(no_prohibit.foundation, prohibit_zero.foundation);
+        assert_eq!(no_prohibit.adjacent, prohibit_zero.adjacent);
+        assert_eq!(no_prohibit.foundation, prohibit_far.foundation);
+        assert_eq!(no_prohibit.adjacent, prohibit_far.adjacent);
+        let providers = [
+            BuildAreaProviderSnapshot {
+                cells: vec![(31, 10)],
+                type_id: Some("GAPOWER".to_owned()),
+                own: true,
+            },
+            BuildAreaProviderSnapshot {
+                cells: vec![(31, 13)],
+                type_id: Some("ROCK".to_owned()),
+                own: true,
+            },
+        ];
+
+        let mut cache = BuildPerimeterCache::default();
+        let baseline = cache
+            .geometry_with_providers(no_prohibit, &providers, 64, 64)
+            .vertices
+            .to_vec();
+        assert!(!baseline.is_empty());
+        assert_eq!(cache.rebuild_count(), 1);
+
+        let zero = cache
+            .geometry_with_providers(prohibit_zero, &providers, 64, 64)
+            .vertices
+            .to_vec();
+        assert_eq!(cache.rebuild_count(), 2);
+        let mut expected_cache = BuildPerimeterCache::default();
+        let expected_zero = expected_cache
+            .geometry_with_providers(prohibit_zero, &providers, 64, 64)
+            .vertices
+            .to_vec();
+        assert_eq!(zero, expected_zero);
+        assert_ne!(zero, baseline, "enabling Prohibit changes the perimeter");
+
+        let far = cache
+            .geometry_with_providers(prohibit_far, &providers, 64, 64)
+            .vertices
+            .to_vec();
+        assert_eq!(cache.rebuild_count(), 3);
+        let expected_far = expected_cache
+            .geometry_with_providers(prohibit_far, &providers, 64, 64)
+            .vertices
+            .to_vec();
+        assert_eq!(far, expected_far);
+        assert_ne!(far, zero, "ProhibitDistance changes the perimeter");
     }
 }
