@@ -816,22 +816,22 @@ pub fn button_states(
     })
 }
 
+/// Status-line help for the Options page: hovered control help, or the page's
+/// default GPU-memory reminder when no control is under the pointer.
+fn options_status_help(menus: &MatchMenusState) -> Option<&str> {
+    let page = menus.options_page()?;
+    page.dialog
+        .shell_status_help()
+        .or_else(|| page.dialog.category().gpu_risk_hint())
+}
+
 /// Status-line help key for the control currently under the pointer.
 pub fn hovered_help<'a>(
     presentation: &'a MatchPresentationState,
     menus: &'a MatchMenusState,
 ) -> Option<&'a str> {
-    if let Some(help) = menus
-        .options_page()
-        .and_then(|page| page.dialog.shell_status_help())
-    {
+    if let Some(help) = options_status_help(menus) {
         return Some(help);
-    }
-    if let Some(hint) = menus
-        .options_page()
-        .and_then(|page| page.dialog.category().gpu_risk_hint())
-    {
-        return Some(hint);
     }
     super::dialog_page::help(presentation.dialog_ui(), None)
 }
@@ -1219,6 +1219,66 @@ mod tests {
         page.dialog.shell_mouse_down(x, y, &layout);
         page.dialog.shell_mouse_up(x, y, &layout);
         assert!(!page.untouched(&profile), "a control the close commits");
+    }
+
+    #[test]
+    fn gpu_hint_is_the_status_fallback_behind_control_help() {
+        use crate::ui::main_menu_dialogs::options::{LauncherOptionsLabels, LauncherTrackbarId};
+        let make_page = |category: Category| {
+            let profile = RetailOptionsProfile::default();
+            let mut dialog =
+                crate::app::persistence::options::launcher::launcher_dialog_from_profile(
+                    &profile,
+                    LauncherOptionsLabels::resolve(&|_| None),
+                    false,
+                    false,
+                    true,
+                    Vec::new(),
+                );
+            dialog.select_category(category);
+            let opened = dialog.pack();
+            InGameOptionsPage {
+                dialog,
+                opened,
+                opened_profile: profile,
+                game_speed_shown: true,
+                opened_speed_position: 0,
+            }
+        };
+
+        let mut menus = MatchMenusState::default();
+        menus.set_options_page(Some(make_page(Category::Display)));
+        assert_eq!(
+            options_status_help(&menus),
+            Some("VERA:GpuMemoryRiskHintHelp")
+        );
+
+        menus
+            .options_page_mut()
+            .expect("page open")
+            .dialog
+            .select_category(Category::Gameplay);
+        assert_eq!(options_status_help(&menus), None);
+
+        let mut page = make_page(Category::Display);
+        let row = |row| crate::ui::shell::geom::RectPx::new(653, 227 + row * 25, 125, 25);
+        let column: Vec<_> = (0..8).map(row).collect();
+        let layout = LauncherOptionsLayout::in_game(
+            (800, 600),
+            &column,
+            Category::Display,
+            PauseMenuTemplate::Offline,
+            false,
+            true,
+            (800, 600),
+        );
+        let detail = layout
+            .trackbar_rect(LauncherTrackbarId::Detail)
+            .expect("Visual Details is on this page");
+        page.dialog
+            .shell_mouse_move(detail.x + 5, detail.y + detail.h - 3, &layout);
+        menus.set_options_page(Some(page));
+        assert_eq!(options_status_help(&menus), Some("STT:MainOptSliderVisual"));
     }
 
     #[test]

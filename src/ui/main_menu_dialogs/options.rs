@@ -1812,11 +1812,9 @@ impl Category {
     /// the per-control descriptions.
     pub const fn gpu_risk_hint(self) -> Option<&'static str> {
         match self {
-            Self::Display
-            | Self::General
-            | Self::Extensions
-            | Self::Experimental
-            | Self::LauncherMain => Some("VERA:GpuMemoryRiskHint"),
+            Self::Display | Self::General | Self::LauncherMain => {
+                Some("VERA:GpuMemoryRiskHintHelp")
+            }
             _ => None,
         }
     }
@@ -2776,16 +2774,10 @@ mod tests {
 
     #[test]
     fn gpu_risk_hint_is_shown_on_graphics_pages_only() {
-        for category in [
-            Category::LauncherMain,
-            Category::Display,
-            Category::General,
-            Category::Extensions,
-            Category::Experimental,
-        ] {
+        for category in [Category::LauncherMain, Category::Display, Category::General] {
             assert_eq!(
                 category.gpu_risk_hint(),
-                Some("VERA:GpuMemoryRiskHint"),
+                Some("VERA:GpuMemoryRiskHintHelp"),
                 "{category:?}"
             );
         }
@@ -2795,6 +2787,8 @@ mod tests {
             Category::Audio,
             Category::Controls,
             Category::Enhancements,
+            Category::Experimental,
+            Category::Extensions,
             Category::GameControls,
         ] {
             assert_eq!(category.gpu_risk_hint(), None, "{category:?}");
