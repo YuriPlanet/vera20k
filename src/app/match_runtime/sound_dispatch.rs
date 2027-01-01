@@ -922,6 +922,50 @@ pub fn dispatch_sim_sound_events_gated(
             SimSoundEvent::AresSuperWeaponActivated { .. }
             | SimSoundEvent::AresLightningStormApproaching { .. }
             | SimSoundEvent::AresSuperWeaponAborted { .. } => continue,
+            SimSoundEvent::PhobosSuperWeaponLinkedAcquired { owner, sw_type } => {
+                if local_owner_name
+                    .is_none_or(|name| !sim.interner().resolve(owner).eq_ignore_ascii_case(name))
+                {
+                    continue;
+                }
+                let Some(event) = rules
+                    .super_weapon(sim.interner().resolve(sw_type))
+                    .and_then(|sw| rules.phobos_super_weapon_metadata(&sw.id))
+                    .and_then(|metadata| metadata.activated.eva_linked_sw_acquired.as_deref())
+                else {
+                    continue;
+                };
+                match superweapon_activation_eva(Some(event), sim, local_owner_name) {
+                    Some(event) => event,
+                    None => continue,
+                }
+            }
+            SimSoundEvent::PhobosSuperWeaponActivated { owner, sw_type } => {
+                let Some(local) = local_owner_name.and_then(|name| sim.interner().get(name)) else {
+                    continue;
+                };
+                let audience = if owner == local {
+                    crate::rules::phobos_superweapon::PhobosActivatedAudience::Owner
+                } else if sim
+                    .house_alliances()
+                    .is_allied(sim.interner(), owner, local)
+                {
+                    crate::rules::phobos_superweapon::PhobosActivatedAudience::Allies
+                } else {
+                    crate::rules::phobos_superweapon::PhobosActivatedAudience::Enemies
+                };
+                let Some(event) = rules
+                    .super_weapon(sim.interner().resolve(sw_type))
+                    .and_then(|sw| rules.phobos_super_weapon_metadata(&sw.id))
+                    .and_then(|metadata| metadata.activated.eva(audience))
+                else {
+                    continue;
+                };
+                match superweapon_activation_eva(Some(event), sim, local_owner_name) {
+                    Some(event) => event,
+                    None => continue,
+                }
+            }
             // 100731FD..10073236: IsAlliedWith(PlayerPtr) on the owner.
             SimSoundEvent::AresAlliedRadarEvent { owner, radar } => {
                 let local = local_owner_name.and_then(|name| {
@@ -1437,6 +1481,26 @@ pub fn ares_superweapon_messages(
             // SW_PsychicDominator::AbortFire10070780: only for IsPlayer.
             SimSoundEvent::AresSuperWeaponAborted { owner, sw_type } if Some(owner) == local => {
                 line(sw_type, M::Abort, Some(owner))
+            }
+            SimSoundEvent::PhobosSuperWeaponActivated { owner, sw_type } => {
+                let local = local?;
+                let audience = if owner == local {
+                    crate::rules::phobos_superweapon::PhobosActivatedAudience::Owner
+                } else if sim.house_alliances().is_allied(interner, owner, local) {
+                    crate::rules::phobos_superweapon::PhobosActivatedAudience::Allies
+                } else {
+                    crate::rules::phobos_superweapon::PhobosActivatedAudience::Enemies
+                };
+                Some(HudMessage::PhobosSuperWeaponMessage {
+                    owner,
+                    sw_type,
+                    audience,
+                })
+            }
+            SimSoundEvent::PhobosSuperWeaponLinkedAcquired { owner, sw_type }
+                if Some(owner) == local =>
+            {
+                Some(HudMessage::PhobosSuperWeaponLinkedAcquired { owner, sw_type })
             }
             _ => None,
         })

@@ -575,7 +575,7 @@ impl Simulation {
                     target,
                     Some((rules, &self.interner)),
                 );
-                if let Some(survivor_mission) = self.substrate.entities.mission(id)
+                let assigned = if let Some(survivor_mission) = self.substrate.entities.mission(id)
                     && let Some((survivor, attack_target, passive_scan)) = self
                         .substrate
                         .entities
@@ -590,6 +590,25 @@ impl Simulation {
                         stored,
                         rules.ares_form(),
                         rules.keeps_interrupted_burst(),
+                    )
+                } else {
+                    false
+                };
+                if assigned {
+                    crate::sim::combat::gattling::apply_rate_down_target_reset(
+                        &mut self.substrate.entities,
+                        &self.interner,
+                        &self.session,
+                        &self.fog,
+                        &self.house_alliances,
+                        &mut self.sound_events,
+                        &self.houses,
+                        self.map.resolved_terrain.as_ref(),
+                        &self.super_weapons,
+                        &self.terrain_objects,
+                        id,
+                        rules,
+                        effects,
                     );
                 }
             }
@@ -978,6 +997,10 @@ impl Simulation {
         dying: DyingTransport,
         effects: &mut FrameEffects<'_>,
     ) {
+        // Phobos `UnitClass_ReceiveDamage_Cargo_SyncOwner` (`0x737F80`,
+        // `Ext/Techno/Hooks.Transport.cpp:125-145`) runs before the
+        // open-topped clear and the survivor/kill loop below.
+        self.revert_sync_owner_passengers(unit_id, rules, registry, effects);
         let Some((unit, unit_status)) = self.substrate.entities.get_with_status(unit_id) else {
             return;
         };
@@ -991,9 +1014,6 @@ impl Simulation {
             unit_status.on_bridge(),
             self.map.resolved_terrain.as_ref(),
         );
-        // Phobos `UnitClass_ReceiveDamage_Cargo_SyncOwner` (hook `0x737F80`,
-        // before the open-topped clear and passenger escape block).
-        self.revert_sync_owner_passengers(unit_id, rules, registry, effects);
         // UnitClass::ReceiveDamage737F80..737F92 runs this before any
         // passenger kill/escape callback, even when Crashable exits below.
         if open_topped {

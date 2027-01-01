@@ -164,7 +164,6 @@ fn detonate_once(
         source_house,
         impact,
         intended,
-        Some(&[]),
         &mut effects,
     );
     run.finish();
@@ -608,7 +607,6 @@ fn crit_anim_on_affected_targets_keeps_the_phobos_invoker_and_house() {
         Some(house),
         impact,
         Some(target),
-        Some(&[]),
         &mut effects,
     );
     run.finish();
@@ -712,7 +710,6 @@ fn crit_active_chance_anims_keep_the_phobos_invoker_and_house() {
         Some(house),
         impact,
         Some(target),
-        Some(&[]),
         &mut effects,
     );
     run.finish();
@@ -902,6 +899,32 @@ fn an_ordinary_impact_applies_a_cumulative_effect_once_in_either_mode() {
         assert_eq!(unit.phobos_stat_multipliers().firepower, 2.0);
         assert_eq!(health(&sim, target), 460);
     }
+}
+
+/// Phobos' per-target pass collects the whole CellSpread independently of
+/// the native damage receivers, which omit the firer while
+/// `AllowDamageOnSelf=no`. The ordinary shot must still attach the effect to
+/// the firer when the firer stands inside its own CellSpread.
+#[test]
+fn an_ordinary_cell_spread_effect_reaches_the_firer_without_damage() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "CellSpread=2\nAllowDamageOnSelf=no\nAttachEffect.AttachTypes=MARK\n",
+        "",
+        "[AttachEffectTypes]\n0=MARK\n[MARK]\nDuration=30\nCumulative=yes\nFirepowerMultiplier=2\n",
+        "Russians",
+    );
+    let firer_health = health(&sim, firer);
+    shoot(&mut sim, &rules, "WH", firer, target, 40);
+    let firer_entity = sim.entities().get(firer).unwrap();
+    assert_eq!(firer_entity.phobos_attach_effects().instances().len(), 1);
+    assert_eq!(firer_entity.phobos_stat_multipliers().firepower, 2.0);
+    assert_eq!(health(&sim, target), 460);
+    assert_eq!(
+        health(&sim, firer),
+        firer_health,
+        "AllowDamageOnSelf=no keeps the firer's health unchanged"
+    );
 }
 
 #[test]

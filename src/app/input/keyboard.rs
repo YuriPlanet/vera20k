@@ -213,8 +213,7 @@ pub fn sync(
                 .unwrap_or_default()
         })
         .unwrap_or_default();
-    let owner = bindings
-        .command_at(dialog_ref.captured)
+    let owner = shortcut_owner(bindings, &dialog_ref.commands, dialog_ref.captured)
         .filter(|_| dialog_ref.current_owner_visible)
         .and_then(|owner| catalog.iter().find(|meta| meta.command == owner))
         .map(|meta| {
@@ -302,6 +301,14 @@ pub(super) fn localized(strings: &Strings, key: &str, parameter: Option<u8>) -> 
 
 /// Both desktop editors offer the commands enabled by the selected game's rules.
 pub fn command_rows(rules: Option<&RuleSet>, strings: &Strings) -> Vec<KeyboardCommandRow> {
+    command_rows_for(rules, strings, hotkeys::offline_controller_configured())
+}
+
+fn command_rows_for(
+    rules: Option<&RuleSet>,
+    strings: &Strings,
+    controller: bool,
+) -> Vec<KeyboardCommandRow> {
     let sw_sidebar_globals = rules
         .filter(|rules| rules.phobos())
         .map(|rules| rules.sw_sidebar);
@@ -310,6 +317,7 @@ pub fn command_rows(rules: Option<&RuleSet>, strings: &Strings) -> Vec<KeyboardC
     registered_commands()
         .iter()
         .enumerate()
+        .filter(|(_, metadata)| controller || !hotkeys::is_controller_command(metadata.command))
         .filter(|(_, metadata)| {
             ares || !hotkeys::catalog::is_ares_command(metadata.command)
                 || (offline_power && metadata.command == hotkeys::HotkeyCommand::TogglePower)
@@ -342,8 +350,9 @@ pub fn install(
     rules: Option<&RuleSet>,
     strings: &Strings,
     parent: KeyboardParent,
+    controller: bool,
 ) {
-    let commands = command_rows(rules, strings);
+    let commands = command_rows_for(rules, strings, controller);
     *dialog = Some(KeyboardState::new(
         parent,
         commands,
@@ -470,8 +479,22 @@ pub fn commit_close(
     Some(dialog.parent)
 }
 
-/// A hidden command cannot be rebound here. Keep its saved shortcut until
-/// the player enables that command or explicitly resets the keyboard.
+/// Dormant controller keys do not claim a shortcut in the editor. Keep them
+/// in the profile until the player deliberately reassigns that exact key.
+fn shortcut_owner(
+    bindings: &hotkeys::HotkeyBindings,
+    rows: &[KeyboardCommandRow],
+    key: u16,
+) -> Option<hotkeys::HotkeyCommand> {
+    let owner = bindings.command_at(key)?;
+    let catalog = registered_commands();
+    (!hotkeys::is_controller_command(owner)
+        || rows.iter().any(|row| catalog[row.command_index].command == owner))
+        .then_some(owner)
+}
+
+/// Other hidden commands keep their shortcuts until their feature is enabled
+/// or the player explicitly resets the keyboard.
 pub fn assign_key(
     bindings: &mut hotkeys::HotkeyBindings,
     rows: &[KeyboardCommandRow],
@@ -479,7 +502,7 @@ pub fn assign_key(
     key: u16,
 ) -> Result<(), BindingAssignmentError> {
     let catalog = registered_commands();
-    if let Some(owner) = bindings.command_at(key)
+    if let Some(owner) = shortcut_owner(bindings, rows, key)
         && owner != command
         && !rows
             .iter()
@@ -786,6 +809,49 @@ fn capture_key(before: u16, vk: u16, modifiers: u16, pressed: bool, extended: bo
 #[cfg(all(test, tests_app_menus))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copilot_controller_commands_are_separate_from_player_overlays() {
+        let strings = Strings::new(None);
+        let commands = registered_commands();
+        let offered = |controller| {
+            command_rows_for(None, &strings, controller)
+                .into_iter()
+                .map(|row| &commands[row.command_index])
+                .filter(|row| row.ini_name.starts_with("Copilot"))
+                .map(|row| row.ini_name)
+                .collect::<Vec<_>>()
+        };
+        assert!(offered(false).is_empty());
+        assert_eq!(
+            offered(true),
+            [
+                "Copilot", "CopilotBeacon", "CopilotClearBeacon", "CopilotBeaconPriority",
+                "CopilotPause", "CopilotDelegateAll", "CopilotDelegateSelected",
+            ]
+        );
+    }
+
+    #[test]
+    fn copilot_keys_can_be_reassigned_while_the_controller_is_absent() {
+        use hotkeys::HotkeyCommand::{Copilot, CopilotBeacon, StopObject};
+        let mut bindings = hotkeys::HotkeyBindings::reload_from_ini_bytes(Some(
+            b"[Hotkey]\nCopilotBeacon=88\nStopObject=83\n",
+        ));
+        let strings = Strings::new(None);
+        let rows = command_rows_for(None, &strings, false);
+        let visible = command_rows_for(None, &strings, true);
+        let key = bindings.first_key(Copilot).unwrap();
+        assert_eq!(shortcut_owner(&bindings, &visible, key), Some(Copilot));
+        assert_eq!(shortcut_owner(&bindings, &rows, key), None);
+        assert_eq!(shortcut_owner(&bindings, &rows, 88), None);
+        assign_key(&mut bindings, &rows, StopObject, key).unwrap();
+        let saved = bindings.to_ini_string();
+        let restored = hotkeys::HotkeyBindings::reload_from_ini_bytes(Some(saved.as_bytes()));
+        assert_eq!(restored.command_at(key), Some(StopObject));
+        assert_eq!(restored.first_key(Copilot), None);
+        assert_eq!(restored.command_at(88), Some(CopilotBeacon));
+    }
 
     #[test]
     fn offline_power_has_one_keyboard_entry_and_uses_supplied_labels() {

@@ -47,8 +47,8 @@ pub(super) fn respond(
             {
                 return None;
             }
-            let e = sim.entities().get(u.id)?;
-            if !e.parasite().is_infested() {
+            let _e = sim.entities().get(u.id)?;
+            if !sim.entities().parasite(u.id).is_infested() {
                 return None;
             }
             let p = profiles.get(u.type_id)?;
@@ -134,7 +134,7 @@ pub(super) fn respond(
             } else if !b.in_team
                 && !b.docked
                 && !b.deploy_transitioning
-                && !entity.parasite().is_infested()
+                && !sim.entities().parasite(b.id).is_infested()
                 && let Some(kit) = fighting_profile(profiles, b)
                 && kit.repair[p.armor] > 0
                 && kit.repair_range > 0
@@ -337,7 +337,7 @@ fn finisher(
                 || a.in_team
                 || a.deploy_transitioning
                 || reserve.contains(&a.id)
-                || sim.entities().get(a.id)?.parasite().is_infested()
+                || sim.entities().parasite(a.id).is_infested()
             {
                 return None;
             }

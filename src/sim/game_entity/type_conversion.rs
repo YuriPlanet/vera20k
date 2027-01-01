@@ -187,6 +187,24 @@ impl Simulation {
             rules,
         )
         .expect("retained conversion actor");
+        if let Some(actor) = self.substrate.entities.get_mut(id) {
+            if actor.passenger_role().is_transport() || destination.passengers > 0 {
+                actor
+                    .passenger_role_mut()
+                    .install_hold(destination.passengers.max(0) as u32, destination.size_limit);
+            }
+        }
+        let carrier_id = self
+            .substrate
+            .entities
+            .get(id)
+            .and_then(|actor| actor.passenger_role().inside_transport_id());
+        if let Some(carrier_id) = carrier_id
+            && let Some(carrier) = self.substrate.entities.get_mut(carrier_id)
+            && let Some(cargo) = carrier.passenger_role_mut().cargo_mut()
+        {
+            cargo.update_passenger_size(id, destination.size);
+        }
         // Phobos `FootExt::UpdateTypeData` (`Ext/Foot/Body.cpp:219-221`,
         // called from `TechnoClass::ChangeType` at `Ext/Techno/Body.cpp:366`):
         // a running countdown is dropped when the new type has no timed
@@ -235,18 +253,16 @@ impl Simulation {
             }
         }
         // RESIDUAL: construction alone builds some Type-derived state, and
-        // nothing here refreshes it: passenger capacity (PassengerCargo from
-        // Passengers=/SizeLimit=), the SHP vehicle Animation component, the
-        // gunner weapon and voxel recoil. Trigger: an Ares
-        // Convert.Script, Convert.Water or Convert.Land between types that
-        // differ in them (retail sets none); the surface keys fire on each
-        // shoreline crossing. Effect: the object keeps the old type's values;
-        // converting a transport is the visible case, keeping its old capacity.
-        // Of what Phobos also updates, the temporal and airstrike
-        // managers, the parasite, the locomotor target, the bomb sight and the
-        // move sound stay the old type's too. The capture manager is rebuilt
-        // by `convert_mind_control`; without `Convert.ResetMindControl=` it
-        // keeps the old limit, as Phobos does.
+        // nothing here refreshes the SHP vehicle Animation component, the
+        // gunner weapon and voxel recoil. Trigger: an Ares Convert.Script,
+        // Convert.Water or Convert.Land between types that differ in them
+        // (retail sets none); the surface keys fire on each shoreline crossing.
+        // Effect: the object keeps the old type's values. Of what Phobos also
+        // updates, the temporal and airstrike managers, the parasite, the
+        // locomotor target, the bomb sight and the move sound stay the old
+        // type's too. The capture manager is rebuilt by `convert_mind_control`;
+        // without `Convert.ResetMindControl=` it keeps the old limit, as Phobos
+        // does.
         self.substrate.change_miner_type(id, destination);
         health.apply_in_store(&mut self.substrate.entities, id);
         let shield_idle_anim = crate::sim::shield::convert_shield_for_type_change(

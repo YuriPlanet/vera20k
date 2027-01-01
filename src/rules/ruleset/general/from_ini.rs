@@ -1050,6 +1050,12 @@ impl GeneralRules {
         self.ai_super_defense_distance = general.read_range("AISuperDefenseDistance", 10);
         self.ai_super_defense_frames =
             general.read_int("AISuperDefenseFrames", defaults.ai_super_defense_frames);
+        self.phobos_ai_super_weapon_delay = phobos_read(|| {
+            general.read_phobos_nullable_int(
+                "AISuperWeaponDelay",
+                defaults.phobos_ai_super_weapon_delay,
+            )
+        });
         self.ai_ion_cannon_values = AiIonCannonValues::read(general);
         self.psychic_dominator_activate_sound = audio_visual
             .read_name("PsychicDominatorActivateSound", 0x80)

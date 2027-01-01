@@ -52,6 +52,7 @@ mod indexes;
 mod invulnerability;
 mod kratos_aircraft_attitude;
 mod layout;
+mod parasite;
 mod rare_links;
 mod low_bridge_tube;
 mod mut_views;
@@ -63,6 +64,7 @@ mod views;
 mod voxel_recoil;
 mod walks;
 
+pub use parasite::ParasiteFacts;
 pub use walks::DescendingIds;
 pub use walks::LiveSlot;
 
@@ -214,6 +216,12 @@ struct Columns {
     /// as `FootAirState::new(stable_id)`. `insert` installs `None` and a
     /// load transfers the wire's value by move.
     foot_air: Vec<Option<Box<crate::sim::game_entity::foot_air_state::FootAirState>>>,
+    /// Parasite state, slot-aligned with `slots.ids()`. A dense value
+    /// column: `UNLINKED` is a real value, and an inactive state with
+    /// a nonzero paralysis clock is distinct from `UNLINKED`.
+    /// `insert` installs `UNLINKED` and a load transfers the wire's
+    /// value by move.
+    parasite: Vec<crate::sim::combat::parasite_state::FootParasite>,
 }
 
 /// Only the entity store decides which mutations affect each reader.

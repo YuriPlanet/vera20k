@@ -62,7 +62,7 @@ use crate::sim::world::sim_map_services::trace_house_ai_activation_order;
 /// the House-rung edge detector; consumers read the persisted house latch.
 /// `HouseClass::Update_SpySat @ 0x00508F60` walks the House's building
 /// list (House+0x68, items `+0x6C`, count `+0x78`) in its order.
-fn house_has_spy_sat_provider(
+pub(crate) fn house_has_spy_sat_provider(
     entities: &EntityStore,
     interner: &StringInterner,
     session: &ScenarioSession,
@@ -74,6 +74,15 @@ fn house_has_spy_sat_provider(
     let selling =
         crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Selling);
     let house = &houses[&owner];
+    if rules.phobos()
+        && house.phobos_limbo_buildings().iter().any(|building| {
+            interner
+                .object_type(building.type_id, rules)
+                .is_some_and(|object| object.spy_sat)
+        })
+    {
+        return true;
+    }
     let require_discovery = building_services_require_discovery(session, house);
     for &stable_id in house.base_projection().buildings() {
         let Some((entity, hot)) = entities.get_with_hot(stable_id) else {

@@ -56,6 +56,7 @@ struct PreparedSavedResources {
     tile_cache: TileVariantSelectorCache,
     theater: theater::TheaterData,
     elapsed_clock: crate::app::match_runtime::frame_pacer::ScenarioElapsedClock,
+    saved_laser_trails: Option<crate::sim::snapshot::SavedLaserTrails>,
 }
 
 pub(crate) struct CommittedSavedGame {
@@ -69,6 +70,7 @@ pub(crate) struct CommittedSavedGame {
     pub(crate) credits_counter: Option<i32>,
     pub(crate) details: CommittedLoadPresentation,
     pub(crate) elapsed_clock: crate::app::match_runtime::frame_pacer::ScenarioElapsedClock,
+    pub(crate) saved_laser_trails: Option<crate::sim::snapshot::SavedLaserTrails>,
 }
 
 impl PreparedSavedResources {
@@ -160,6 +162,7 @@ impl PreparedSavedGame {
                 .map_err(PreparedLoadError::SidebarOrder)
             },
         )?;
+        let saved_laser_trails = prepared.saved_laser_trails;
         let theater_name = prepared.simulation.session().theater().to_owned();
         let local_view = PreparedSavedLocalView::new(
             prepared.local_view,
@@ -199,6 +202,7 @@ impl PreparedSavedGame {
             tile_cache: prepared.tile_cache,
             theater: prepared.theater,
             elapsed_clock,
+            saved_laser_trails,
         })
     }
 
@@ -342,6 +346,7 @@ impl PreparedSavedGame {
             credits_counter,
             tile_cache,
             elapsed_clock,
+            saved_laser_trails,
             ..
         } = self.candidate;
         let dummy = process.shared_cell_dummy.clone();
@@ -376,6 +381,7 @@ impl PreparedSavedGame {
             credits_counter,
             details,
             elapsed_clock,
+            saved_laser_trails,
         }
     }
 }

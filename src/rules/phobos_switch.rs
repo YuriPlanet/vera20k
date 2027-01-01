@@ -210,14 +210,21 @@
 //! `AircraftWeapon.KickOutPassengers`), the firing-anim update
 //! (`[AudioVisual] FiringAnim.Update` and a WeaponType's `Anim.Update`),
 //! the laser Z adjust (`[AudioVisual] LaserZAdjust` and a WeaponType's
-//! `LaserZAdjust`), and the warhead combat-light rules
+//! `LaserZAdjust`), the build limit group keys (`[General]`
+//! `BuildLimitGroup.ContentIfAnyMatch`/`BuildLimitGroup.NotBuildableIfQueueMatch`
+//! and a TechnoType's `BuildLimitGroup.Types`, `Nums`, `Factor`,
+//! `ContentIfAnyMatch`, `NotBuildableIfQueueMatch`, `ExtraLimit.Types`,
+//! `ExtraLimit.Nums`, `ExtraLimit.MaxCount` and `ExtraLimit.MaxNum`), and the
+//! warhead combat-light rules
 //! (`[AudioVisual] CombatLightDetailLevel`/`CombatLightDetailLevel.CheckColored`
 //! and a WarheadType's `CombatLightDetailLevel`,
 //! `CombatLightDetailLevel.CheckColored`, `CombatLightChance` and `CLIsBlack`),
 //! and the Temporal/Psychedelic options (`[CombatDamage] Temporal.ApplyVersus`,
 //! `Temporal.ApplyMultiplier` and `Psychedelic.StackingMode`, and a
 //! WarheadType's `Temporal.ApplyVersus`, `Temporal.ApplyMultiplier` and
-//! `Psychedelic.StackingMode`), and the transport/passenger keys
+//! `Psychedelic.StackingMode`), the extended Gattling rate-down keys (a
+//! TechnoType's `RateDown.Delay`, `RateDown.Reset`, `RateDown.Cover.Value` and
+//! `RateDown.Cover.AmmoBelow`), and the transport/passenger keys
 //! (`PassengerDeletion.*` with its `[General]` defaults, a TechnoType's
 //! `OpenTopped.*`/`ReloadInTransport`/`Passengers.SyncOwner*` with their
 //! `[General]` defaults, `Ammo.Shared*`, and a TechnoType's `OpenTransport.*`
@@ -240,7 +247,10 @@
 //! `ParticleSysCount`, and a WarheadType's `MindControl.Anim`),
 //! nonprovocative warheads
 //! (`Nonprovocative`), allied berserk
-//! (`[CombatDamage] AllowBerzerkOnAllies`) and the dropship loadout's
+//! (`[CombatDamage] AllowBerzerkOnAllies`), weapon selection and voices
+//! (`MultiWeapon`, `VoiceWeaponNAttack`, `VoiceEliteWeaponNAttack` and
+//! `VoiceIFVRepair`), warp weapons (`WarpInWeapon`, `WarpInMinRangeWeapon`,
+//! `WarpInWeapon.UseDistanceAsDamage` and `WarpOutWeapon`) and the dropship loadout's
 //! `[Basic] DropshipLoadout.*` keys (`rules::phobos_dropship_loadout`),
 //! whereas `AllowParallelAIQueues`, which Ares reads too, turns neither
 //! switch on.
@@ -483,7 +493,13 @@ const ART_PHOBOS_KEYS: &[&str] = &[
 ];
 
 fn art_phobos_key_prefix(key: &str) -> bool {
-    const PREFIXES: &[&str] = &["Translucency.Keyframe", "Translucency.Cloaked.Keyframe"];
+    const PREFIXES: &[&str] = &[
+        "Translucency.Keyframe",
+        "Translucency.Cloaked.Keyframe",
+        // TechnoType `LaserTrailN.Type/FLH/IsOnTurret` and projectile or
+        // VoxelAnim `LaserTrail.Types`.
+        "LaserTrail",
+    ];
     PREFIXES.iter().any(|prefix| {
         key.as_bytes()
             .get(..prefix.len())
@@ -493,6 +509,21 @@ fn art_phobos_key_prefix(key: &str) -> bool {
 
 /// The first `(section, key)` in `art` whose key a Phobos ART reader owns.
 fn art_phobos_input(art: &crate::rules::ini_parser::IniFile) -> Option<(String, String)> {
+    // `[LaserTrailTypes]` is a Phobos-defined registry section; its presence
+    // is itself a Phobos input even if no attachment key is authored yet.
+    if let Some(name) = art
+        .section_names()
+        .into_iter()
+        .find(|name| name.eq_ignore_ascii_case("LaserTrailTypes"))
+        && let Some(section) = art.section(name)
+    {
+        let key = section
+            .keys()
+            .next()
+            .map(str::to_owned)
+            .unwrap_or_else(|| "<section>".to_owned());
+        return Some((name.to_string(), key));
+    }
     if let Some(found) = ART_PHOBOS_KEYS.iter().find_map(|wanted| {
         art.section_names().into_iter().find_map(|name| {
             art.section(&name)
@@ -585,6 +616,27 @@ mod tests {
         assert_eq!(art_phobos_input(&stock), None);
         assert!(
             !PhobosInputs::from_passes_with_art(&KeyReads::default(), PhobosSetting::Auto, &stock)
+                .decide(None, &KeyReads::default())
+        );
+    }
+
+    #[test]
+    fn laser_trail_art_keys_and_registry_section_select_phobos() {
+        for art in [
+            IniFile::from_str("[LaserTrailTypes]\n0=TRAIL\n"),
+            IniFile::from_str("[MTNK]\nLaserTrail0.Type=TRAIL\n"),
+            IniFile::from_str("[V3ROCKET]\nLaserTrail.Types=TRAIL\n"),
+        ] {
+            assert!(
+                PhobosInputs::from_passes_with_art(&KeyReads::default(), PhobosSetting::Auto, &art)
+                    .decide(None, &KeyReads::default()),
+                "LaserTrail ART data must turn Phobos on"
+            );
+        }
+        // The player's Off setting still wins.
+        let art = IniFile::from_str("[LaserTrailTypes]\n0=TRAIL\n");
+        assert!(
+            !PhobosInputs::from_passes_with_art(&KeyReads::default(), PhobosSetting::Off, &art)
                 .decide(None, &KeyReads::default())
         );
     }

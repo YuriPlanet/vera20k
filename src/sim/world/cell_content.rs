@@ -144,6 +144,18 @@ pub fn cell_objects<'w>(
     occupancy.cell_objects(cell.0, cell.1, layer, terrain_objects.members_at(cell))
 }
 
+/// `CellClass::GetContent`'s selected list: the deck list (`+0xE8`) when the
+/// cell has a `BridgeHead` (`+0x140 & 0x100`), otherwise the ground list
+/// (`+0xE4`).
+#[inline]
+fn native_cell_content_layer(bridge_flag: bool) -> MovementLayer {
+    if bridge_flag {
+        MovementLayer::Bridge
+    } else {
+        MovementLayer::Ground
+    }
+}
+
 /// `CellClass::GetContent`: the deck list (`+0xE8`) when the cell has a
 /// `BridgeHead` (`+0x140 & 0x100`), otherwise the ground list (`+0xE4`).
 pub(crate) fn native_cell_content<'w>(
@@ -152,12 +164,27 @@ pub(crate) fn native_cell_content<'w>(
     terrain: Option<&'w ResolvedTerrainGrid>,
     cell: (u16, u16),
 ) -> impl Iterator<Item = CellObjectMember> + 'w {
-    let layer = if cell_has_bridge_head(terrain, cell) {
-        MovementLayer::Bridge
-    } else {
-        MovementLayer::Ground
-    };
+    let layer = native_cell_content_layer(cell_has_bridge_head(terrain, cell));
     cell_objects(occupancy, terrain_objects, cell, layer)
+}
+
+/// Whether `native_cell_content`'s list holds a Techno. Terrain members are
+/// omitted because they never produce [`CellObjectMember::Entity`], and
+/// `GetContent`'s layer choice comes from the same structural bridge flag
+/// [`native_cell_content`] reads.
+pub(crate) fn native_cell_has_techno_content(
+    occupancy: &OccupancyGrid,
+    bridge_flag: bool,
+    cell: (u16, u16),
+) -> bool {
+    occupancy
+        .cell_objects(
+            cell.0,
+            cell.1,
+            native_cell_content_layer(bridge_flag),
+            std::iter::empty(),
+        )
+        .any(|member| matches!(member, CellObjectMember::Entity(_)))
 }
 
 /// `CellClass::ContainsBridge`: the cell's `BridgeHead` flag.

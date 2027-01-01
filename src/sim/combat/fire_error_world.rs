@@ -529,7 +529,7 @@ impl<'a> FireSubject<'a> {
                         transport.cloak().is_some_and(|cloak| cloak.state() != 0)
                     }),
                 firer.cloak().map_or(0, |cloak| cloak.state()),
-                firer.parasite().is_paralyzed(frame),
+                self.entities.parasite_at(firer_slot).is_paralyzed(frame),
                 lift.swap_active(),
                 lift.target(),
                 temporal.has_link().then(|| temporal.warp_target()),
@@ -546,7 +546,7 @@ impl<'a> FireSubject<'a> {
                 false,
                 false,
                 0,
-                false,
+                self.entities.parasite_at(firer_slot).is_paralyzed(frame),
                 false,
                 None,
                 None,
@@ -596,6 +596,7 @@ impl<'a> FireSubject<'a> {
             crashing: firer.crash.is_crashing(),
             sinking,
             in_open_transport,
+            building_upgraded: firer.building_upgrades().count() > 0,
             // The transport being the target is filled by `FirerPart::facts`.
             transporter,
             transporter_gunner_open_topped,
@@ -684,6 +685,9 @@ impl<'a> FireSubject<'a> {
             can_occupy_fire: obj.occupants_fire(),
             emp_pulse_cannon: obj.emp_pulse_cannon,
             turret_anim_is_voxel: obj.turret_anim_is_voxel,
+            multi_weapon: obj.multi_weapon,
+            gunner: obj.gunner,
+            weapon_count: obj.weapon_count,
             ..FirerTypeFacts::default()
         };
         FirerPart {
@@ -738,11 +742,11 @@ impl<'a> FireSubject<'a> {
                         self.entities.invulnerability(entity.stable_id()).as_ref(),
                         frame,
                     );
-                    let (sinking, parasite_lock_until) = if entity.has_attachments() {
-                        (entity.sinking().is_active(), entity.parasite().launch_lock() as i32)
-                    } else {
-                        (false, 0)
-                    };
+                    let sinking = entity.has_attachments() && entity.sinking().is_active();
+                    let parasite_lock_until = self
+                        .entities
+                        .parasite(entity.stable_id())
+                        .launch_lock() as i32;
                     let chrono_warp_latch = entity.locomotor.as_ref().is_some_and(|loco| {
                         loco.active_kind() == crate::rules::locomotor_type::LocomotorKind::Teleport
                             || loco.is_overridden()
@@ -1243,7 +1247,7 @@ impl FireQuery for WorldQuery<'_, '_> {
             .or_else(|| {
                 self.target
                     .terrain
-                    .map(|_| combat_weapon::TargetFacts::Terrain)
+                    .map(|_| combat_weapon::TargetFacts::Terrain { cell: None })
             });
         combat_weapon::select_naval_targeting_weapon(subject.obj, facts.as_ref())
     }
@@ -1527,6 +1531,7 @@ impl FireQuery for WorldQuery<'_, '_> {
                     self.target.health,
                     target_obj,
                     subject.terrain(),
+                    subject.entities.parasite(target.stable_id()).eater(),
                 )
                 .admits(subject.obj.naval)
             })

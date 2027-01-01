@@ -71,7 +71,10 @@ fn refused_newest_option(session: &mut MatchSession) -> Option<&'static str> {
         return None;
     }
     let mut options = session.network_setup()?.options.clone();
-    let line = if options.host_rules.dropship_loadout {
+    let line = if options.host_rules.has_economy_overrides() {
+        options.host_rules.clear_economy_overrides();
+        "VERA:EconomyNotTaken"
+    } else if options.host_rules.dropship_loadout {
         options.host_rules.dropship_loadout = false;
         "VERA:DropshipLoadoutNotTaken"
     } else if !options.seat_credits.is_empty() {
@@ -553,11 +556,18 @@ mod tests {
             player: None,
             credits: 9050,
         }];
+        let previous = launch.options.clone();
+        launch.options.host_rules.crate_maximum = Some(32);
+        launch.options.host_rules.crate_minimum = Some(4);
+        launch.options.host_rules.crate_regen_minutes = Some(5);
+        launch.options.host_rules.tiberium_value_percent = Some(200);
+        launch.options.host_rules.tiberium_growth_percent = Some(0);
         let mut room = MatchSession::default();
         room.enter_network(NetworkReturnContext::Wol);
         room.accept_network_setup(launch, true, None, true).unwrap();
-        // Dropships are the newest option, so they go first, then the
-        // seats' own credits.
+        assert_eq!(refused_newest_option(&mut room), Some("VERA:EconomyNotTaken"));
+        assert_eq!(room.network_setup().unwrap().options, previous);
+        // Only further refusals drop Dropships, then the seats' own credits.
         assert_eq!(
             refused_newest_option(&mut room),
             Some("VERA:DropshipLoadoutNotTaken")

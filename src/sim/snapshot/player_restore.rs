@@ -28,8 +28,8 @@ use crate::sim::snapshot::migration::{self, CONVERTED_RULES_HASH, MigrationError
 use crate::sim::snapshot::saved_local_view::SavedLocalView;
 use crate::sim::snapshot::scenario_resources::{SavedMapMetadata, SavedScenarioResources};
 use crate::sim::snapshot::{
-    GameSnapshot, PlayerSaveCells, SavedSidebarOrder, SavedTacticalView, SnapshotError,
-    SnapshotMapRestoreOutput, SnapshotRestoreError,
+    GameSnapshot, PlayerSaveCells, SavedLaserTrails, SavedSidebarOrder, SavedTacticalView,
+    SnapshotError, SnapshotMapRestoreOutput, SnapshotRestoreError,
 };
 use crate::sim::world::{Simulation, SnapshotProcessState};
 
@@ -250,6 +250,7 @@ impl StagedPlayerSave {
             mut saved,
             local_view: _,
         } = self;
+        let saved_laser_trails = snapshot.take_saved_laser_trails();
         if saved.fixed_art_hash() != rules_owner.fixed_art().content_hash() {
             return Err(PlayerSavePrepareError::Resources(
                 "fixed ARTMD differs from the saved game".into(),
@@ -438,6 +439,7 @@ impl StagedPlayerSave {
             anim_intensities,
             saved_sidebar_order: sidebar_order,
             tactical_view,
+            saved_laser_trails,
         })
     }
 }
@@ -456,6 +458,8 @@ pub struct PreparedPlayerSave<S = Option<SavedSidebarOrder>> {
     pub anim_intensities: Vec<(u64, i32)>,
     pub saved_sidebar_order: S,
     pub tactical_view: Option<SavedTacticalView>,
+    /// Presentation-owned Phobos LaserTrail state stored on saved objects.
+    pub saved_laser_trails: Option<SavedLaserTrails>,
 }
 
 /// Commit a restored player-save [`Simulation`] onto the live process dummy

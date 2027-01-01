@@ -1028,7 +1028,9 @@ each other while people watch.
   list and Allow Automation, the separate permission for client modules to issue automatic
   orders. Skirmish shows its Co-pilot menu only while an installed co-pilot is picked and
   automation is allowed, and a match loads the co-pilot only then. A play profile that hides
-  Extensions still shows it while a co-pilot is installed or picked, or automation is allowed.
+  Extensions still shows it while a co-pilot is installed, another automation source is
+  available or automation is allowed. The list only offers installed co-pilots. Uninstalling
+  the selected file clears the choice and leaves the independent permission available to revoke.
   The controls remain hidden in Pause, Play Profiles and Multiplayer Room Game Options.
 - Tests in `src/skirmish_launch/bot_files.rs`, `src/app/persistence/options_profile.rs`,
   `src/app/shell_network_setup/teams.rs`, `src/ui/main_menu_dialogs/options/shell.rs`,
