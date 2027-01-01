@@ -630,7 +630,14 @@ pub(super) fn engineers(
             .filter(|tech| {
                 !claimed_tech.contains(&tech.0)
                     && !hut_given_up(state, tech.0, frame)
-                    && safe(tech.1)
+                    && (safe(tech.1)
+                        // A passing aircraft must not send a committed
+                        // engineer back to a different bridge at the door.
+                        || tuning.next_gen && current_trip == Some(tech.0)
+                            && distance_sq(engineer.cell, tech.1) <= 12 * 12
+                            && !view.contacts().any(|e| e.kind != Kind::Air
+                                && (e.kind.fights() || e.kind == Kind::Defense || !e.cargo.is_empty())
+                                && distance_sq(e.cell, tech.1) <= 100))
                     && tech_rides::can_walk_to_site(sim, profiles, engineer, tech.1)
             })
             .collect();

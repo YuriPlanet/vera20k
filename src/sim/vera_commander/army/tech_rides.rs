@@ -511,6 +511,13 @@ fn air_risk(v: &View, ps: &Profiles) -> bool {
         p.flies && p.hits_ground() && p.hits_land))
 }
 
+// Start planning at the first known aircraft factory. The escort is
+// only detached once an actual ground-strike aircraft is present.
+fn expect_air(v: &View, ps: &Profiles) -> bool {
+    air_risk(v, ps) || v.contacts().any(|e| e.hp > 0 && ps.get(e.type_id).is_some_and(|p|
+        p.factory == Some(crate::rules::object_type::FactoryType::AircraftType)))
+}
+
 // Reserve one fast carrier for the trip. Its empty weapon may be the
 // only air cover available between unloading and capture.
 pub(in super::super) fn power_car(
@@ -519,7 +526,7 @@ pub(in super::super) fn power_car(
 ) -> Option<InternedId> {
     use super::super::supply;
     use crate::sim::ai_unit_choice::UnitChoiceKind;
-    if state.tech_ride.is_some() || !air_risk(v,ps) { return None; }
+    if state.tech_ride.is_some() || !expect_air(v, ps) { return None; }
     let foot = infantry_reach_near(sim,v.base_center)?;
     let site = v.tech.iter().filter(|&&(id,cell)| {
         let d = distance_sq(v.base_center,cell);
@@ -730,7 +737,7 @@ fn plan(
     state: &ArmyState,
     orders: &Orders<'_>,
 ) -> Option<TechRide> {
-    let danger = air_risk(view,profiles);
+    let danger = expect_air(view, profiles);
     let mut best = None;
     for eng in view.own.iter().filter(|u| {
         u.kind == Kind::Engineer
@@ -873,7 +880,7 @@ pub(super) fn manage_tech_ride(
         wait_for_rider(sim, rules, view, profiles, state, orders);
         // Do not walk out of boarding range when an escort is already
         // being supplied. An engineer in the field keeps the current job.
-        if air_risk(view,profiles) && let Some(foot) = infantry_reach_near(sim,view.base_center)
+        if expect_air(view, profiles) && let Some(foot) = infantry_reach_near(sim,view.base_center)
             && let Some(eng) = view.own.iter().find(|u|
                 u.kind == Kind::Engineer && !u.in_team && !u.docked && !orders.held(u.id)
                 && !state.hut_trips.contains_key(&u.id) && !state.boarding.contains_key(&u.id)
@@ -1443,6 +1450,11 @@ fn a_loaded_car_without_air_defense_borrows_one_free_escort() {
     car.passengers = 1;
     car.cargo = vec![sim.interner().get("ENGINEER").unwrap()];
     assert_eq!(check(&v, &car, &mut state), (true, false));
+    v.seen[0].type_id = sim.interner().get("GAAIRC").unwrap();
+    v.seen[0].kind = Kind::Building;
+    assert!(expect_air(&v, &ps));
+    assert_eq!(check(&v, &car, &mut state), (false, false));
     v.seen.clear();
+    assert!(!expect_air(&v, &ps));
     assert_eq!(check(&v, &car, &mut state), (false, false));
 }
