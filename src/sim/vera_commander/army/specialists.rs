@@ -617,12 +617,22 @@ pub(super) fn act(
             && ready
         {
             if raider {
-                orders.issue(state, &[u], RAID_ATTACK, e.id, None, |attacker_id| {
-                    Command::Attack {
-                        attacker_id,
-                        target_id: e.id,
-                    }
-                });
+                let mut shoot = |o: &mut Orders<'_>| {
+                    o.issue(state, &[u], RAID_ATTACK, e.id, None, |attacker_id| {
+                        Command::Attack { attacker_id, target_id: e.id }
+                    });
+                };
+                // Only the specialist's defensive shot may interrupt a
+                // building beam. Never unlock a beam on a mobile target.
+                if !e.kind.building() && sim.entities().get(u.id)
+                    .and_then(|a| a.temporal().warp_target())
+                    .and_then(|id| view.contact(id))
+                    .is_some_and(|b| b.kind.building())
+                {
+                    orders.during(Duty::Evade, shoot);
+                } else {
+                    shoot(orders);
+                }
             } else {
                 orders.attack(state, &[u], e);
             }
