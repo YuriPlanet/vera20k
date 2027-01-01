@@ -9,18 +9,17 @@
 //! it kills is already gone when the main warhead dispatches.
 //!
 //! RESIDUALS:
-//! - Special impacts use the default distance rules. The optional
-//!   `CellSpread.Cylinder` setting is still unsupported.
+//! - Special impacts use the default distance rules.
 //! - Of `PossibleCellSpreadDetonate`'s members VERA reads the AttachEffect
-//!   lists, shield modifiers, `RemoveMindControl` and `RemoveDisguise`. A
-//!   warhead that sets only another unread member (`Convert.*`,
-//!   `ReturnWarhead`, `Taunt`, ...) skips the two buffer draws native makes
-//!   per detonation, shifting the scenario stream; the members' own effects
-//!   are not ported.
-//! - `Detonate`'s earlier per-house arms (`CreateGap`, `Reveal`,
-//!   `TransactMoney`, `SpawnsCrate.Types`' `RandomDouble`, `LaunchSW`) and
-//!   `InterceptBullets` are not ported; a warhead with `SpawnsCrate.Types`
-//!   misses one draw before this prefix.
+//!   lists, shield modifiers, `RemoveMindControl`, `RemoveDisguise`,
+//!   `CanKill`, `RemoveParasite` and `CellSpread.Cylinder`; a warhead that
+//!   sets only another unread member (`Convert.*`, `ReturnWarhead`,
+//!   `PenetratesTransport`, ...) skips the two buffer draws native makes per
+//!   detonation, shifting the scenario stream.
+//! - `Detonate`'s earlier per-house arms `CreateGap`, `Reveal`,
+//!   `SpawnsCrate.Types`' `RandomDouble`, `LaunchSW` and `InterceptBullets`
+//!   are not ported; `TransactMoney` and its display are. `BuildingUndeploy.Leave`'s
+//!   threat-weighted retreat search is not ported.
 //! - `Crit.Warhead`'s full detonation creates a projectile with no
 //!   `Projectile=` type, so the default bullet type's `Cluster` is not read.
 //! - `Crit.ExtraDamage.ApplyFirepowerMult` reads the owner's live multiplier;
@@ -60,6 +59,7 @@ use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
+use crate::sim::production;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::projectile::{
     ProjectileCoord, ProjectileDetonation, ProjectileDetonationReason, ProjectilePayload,
@@ -133,7 +133,104 @@ pub(super) fn at_impact(rules: &RuleSet, warhead: &WarheadType) -> bool {
         .unwrap_or_else(|| rules.crit_globals().apply_per_target_effects_on_detonate())
 }
 
-/// `WarheadTypeExt::Detonate`'s per-target prefix and pass
+/// Phobos `WarheadTypeExt::ApplyBuildingUndeploy` (`Detonate.cpp:287..377`):
+/// `BuildingSell` has priority; otherwise `BuildingUndeploy` starts the same
+/// `Sell(1)` (`SellOrder::Computer`) path after setting the building's
+/// archive target on its own map cell (offset by one cell for wide/tall
+/// foundations). `BuildingUndeploy.Leave`'s threat-weighted retreat search is
+/// not yet ported; the archive target stays on the building cell.
+fn apply_building_sell_or_undeploy(
+    world: &mut Simulation,
+    run: &mut ReceiverRun<'_>,
+    rules: &RuleSet,
+    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    warhead: &WarheadType,
+    target_id: u64,
+) {
+    let Some(entity) = world.substrate.entities.get(target_id) else {
+        return;
+    };
+    if !entity.category().is_structure() {
+        return;
+    }
+    let type_ref = entity.type_ref();
+    let Some(object) = world.object_type(type_ref, rules) else {
+        return;
+    };
+    let is_strange = object.is_1x1_with_undeploy();
+    let undeploys = object.undeploys_into.is_some();
+    let construction_yard = object.construction_yard;
+    let (width, height) = object.foundation.dimensions();
+    let width = i32::from(width);
+    let height = i32::from(height);
+    let mission = world
+        .substrate
+        .entities
+        .get_with_hot(target_id)
+        .and_then(|(_, hot)| hot.mission().effective().known());
+
+    if warhead.building_sell {
+        if (production::can_sell_building(world, rules, target_id) && !is_strange)
+            || warhead.building_sell_ignore_unsellable
+        {
+            if let Some(entity) = world.substrate.entities.get_mut(target_id) {
+                entity.set_archive_target(None);
+            }
+            production::sell_back(
+                world,
+                rules,
+                target_id,
+                production::SellOrder::Computer,
+                overlay_registry,
+                run.effects(),
+            );
+        }
+        return;
+    }
+    if !warhead.building_undeploy
+        || !undeploys
+        || matches!(
+            mission,
+            Some(crate::sim::mission::MissionType::Construction)
+                | Some(crate::sim::mission::MissionType::Selling)
+        )
+        || (construction_yard && !world.session.game_options().mcv_redeploy)
+    {
+        return;
+    }
+    let cell = crate::sim::deploy::building_own_map_cell(
+        world
+            .substrate
+            .entities
+            .get(target_id)
+            .expect("building was read above"),
+        world.map.resolved_terrain.as_ref(),
+    );
+    if let Some((rx, ry)) = cell {
+        let mut cx = i32::from(rx);
+        let mut cy = i32::from(ry);
+        if width > 2 || height > 2 {
+            cx = cx.saturating_add(1);
+            cy = cy.saturating_add(1);
+        }
+        if let (Ok(cx), Ok(cy)) = (u16::try_from(cx), u16::try_from(cy)) {
+            if let Some(entity) = world.substrate.entities.get_mut(target_id) {
+                entity.set_archive_target(Some(crate::sim::combat::TargetKind::Cell(cx, cy)));
+            }
+        }
+    }
+    // `BuildingUndeploy.Leave` is read so the key lights Phobos and validates;
+    // its threat-weighted destination search is still a residual.
+    let _ = warhead.building_undeploy_leave;
+    production::sell_back(
+        world,
+        rules,
+        target_id,
+        production::SellOrder::Computer,
+        overlay_registry,
+        run.effects(),
+    );
+}
 /// (`Detonate.cpp:156..199`): `Crit_CurrentChance = GetCritChance(owner)`;
 /// when the warhead has a per-target effect or a chance, the crit and
 /// `ReturnWarhead` buffers and `Crit.ActiveChanceAnims`; then
@@ -166,6 +263,58 @@ pub(crate) fn detonate(
             .get(source_id)
             .map(|source| source.owner())
     });
+    // Phobos `WarheadTypeExt::Detonate`'s per-house prefix (`Detonate.cpp:49..154`):
+    // these run once per detonation, independent of
+    // `ApplyPerTargetEffectsOnDetonate`.
+    if let Some(firing_house) = house
+        && warhead.transact_money != 0
+    {
+        world.add_credits(firing_house, warhead.transact_money);
+        if warhead.transact_money_display {
+            let (anchor_id, coord) = if warhead.transact_money_display_at_firer
+                && let Some(source) = world.substrate.entities.get(source_id)
+            {
+                let coord =
+                    crate::sim::movement::ground_pose::position_world_coord(&source.position);
+                (
+                    source_id,
+                    ProjectileCoord {
+                        x: coord.x,
+                        y: coord.y,
+                        z: coord.z,
+                    },
+                )
+            } else {
+                (intended_target.unwrap_or(source_id), impact)
+            };
+            if world.substrate.entities.get(anchor_id).is_some() {
+                let text = crate::sim::bounty::BountyText {
+                    entity_id: anchor_id,
+                    amount: warhead.transact_money,
+                    coord,
+                    z_offset: 0,
+                    display_to: Some(warhead.transact_money_display_houses),
+                    display_owner: Some(firing_house),
+                    pixel_offset: warhead.transact_money_display_offset,
+                };
+                run.effects().emit_bounty_text(
+                    crate::sim::world::client_world(
+                        &world.session,
+                        &world.interner,
+                        &world.houses,
+                        &world.house_alliances,
+                        &world.fog,
+                        world.map.resolved_terrain.as_ref(),
+                        &world.substrate.entities,
+                        &world.sound_events,
+                        &world.super_weapons,
+                    ),
+                    rules,
+                    text,
+                );
+            }
+        }
+    }
     let chance = get_crit_chance(
         &world.substrate.entities,
         &world.interner,
@@ -180,7 +329,20 @@ pub(crate) fn detonate(
     let shield_modifiers = warhead.shield.has_per_target_modifier();
     let removes_mind_control = warhead.remove_mind_control;
     let removes_disguise = warhead.remove_disguise;
-    if !(attach || chance > 0.0 || shield_modifiers || removes_mind_control || removes_disguise) {
+    let changes_owner = warhead.change_owner;
+    let building_action = warhead.building_sell || warhead.building_undeploy;
+    let taunt = warhead.taunt;
+    let reverse_engineer = warhead.reverse_engineer;
+    if !(attach
+        || chance > 0.0
+        || shield_modifiers
+        || removes_mind_control
+        || removes_disguise
+        || changes_owner
+        || building_action
+        || taunt
+        || reverse_engineer)
+    {
         return false;
     }
     let (roll, active_chance_anim) =
@@ -286,8 +448,79 @@ pub(crate) fn detonate(
                     .or(target_house);
             }
         }
+        if changes_owner && let Some(firing_house) = house {
+            let immune = world
+                .substrate
+                .entities
+                .get(target_id)
+                .is_some_and(|target| {
+                    target.seldom.mind_control.is_mind_controlled()
+                        || (warhead.change_owner_set_as_mind_control
+                            && world
+                                .object_type(target.type_ref(), rules)
+                                .is_some_and(|object| object.immune_to_psionics))
+                });
+            if !immune {
+                if warhead.change_owner_set_as_mind_control {
+                    world.change_owner_by_mind_control(
+                        target_id,
+                        firing_house,
+                        rules,
+                        overlay_registry,
+                        run.effects(),
+                    );
+                    if let Some(target) = world.substrate.entities.get_mut(target_id) {
+                        target.seldom.mind_control.mark_unit_mind_controlled();
+                    }
+                    if let Some(anim) = warhead.change_owner_mind_control_anim.as_deref() {
+                        world.attach_warhead_mind_control_ring(target_id, anim, rules);
+                    }
+                } else {
+                    world.change_owner_with_rules(
+                        target_id,
+                        firing_house,
+                        rules,
+                        overlay_registry,
+                        run.effects(),
+                    );
+                }
+            }
+        }
+        if building_action {
+            apply_building_sell_or_undeploy(
+                world,
+                run,
+                rules,
+                overlay_registry,
+                warhead,
+                target_id,
+            );
+        }
         if removes_disguise {
             world.clear_disguise(target_id);
+        }
+        if reverse_engineer && let Some(firing_house) = house {
+            let target_type = world
+                .substrate
+                .entities
+                .get(target_id)
+                .map(|target| target.type_ref());
+            if let Some(target_type) = target_type {
+                world.warhead_reverse_engineer(firing_house, target_type, rules);
+            }
+        }
+        // Phobos `Taunt` (`Detonate.cpp:240`): override the surviving target's
+        // mission to Attack its attacker, except for an Ares driver-killed
+        // vehicle.
+        if taunt
+            && invoker.is_some()
+            && world
+                .substrate
+                .entities
+                .get(target_id)
+                .is_some_and(|target| !target.driver_killed())
+        {
+            world.override_mission_on_damage_response(target_id, source_id, rules);
         }
         // `DetonateOnOneUnit`'s `ApplyShieldModifiers(pTarget)`
         // (`Detonate.cpp:240`): after the PenetratesTransport arm and before

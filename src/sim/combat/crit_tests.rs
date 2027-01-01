@@ -1580,3 +1580,36 @@ fn phobos_remove_disguise_clears_target_disguise() {
         "RemoveDisguise clears the worn look"
     );
 }
+
+/// Phobos `ChangeOwner`: a plain hit changes the target to the firing house;
+/// `SetAsMindControl=yes` refuses an `ImmuneToPsionics=yes` target.
+#[test]
+fn phobos_change_owner_changes_house_and_honors_psionic_immunity() {
+    let (mut sim, rules, firer, target) = scene("", "ChangeOwner=yes\n", "", "", "Russians");
+    let firing_house = sim.entities().get(firer).expect("firer").owner();
+    let original_house = sim.entities().get(target).expect("target").owner();
+    assert_ne!(original_house, firing_house);
+
+    shoot(&mut sim, &rules, "WH", firer, target, 0);
+
+    assert_eq!(
+        sim.entities().get(target).expect("target").owner(),
+        firing_house,
+        "ChangeOwner transfers the target to the firing house"
+    );
+
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "ChangeOwner=yes\nChangeOwner.SetAsMindControl=yes\n",
+        "ImmuneToPsionics=yes\n",
+        "",
+        "Russians",
+    );
+    let original_house = sim.entities().get(target).expect("target").owner();
+    shoot(&mut sim, &rules, "WH", firer, target, 0);
+    assert_eq!(
+        sim.entities().get(target).expect("target").owner(),
+        original_house,
+        "SetAsMindControl respects ImmuneToPsionics"
+    );
+}

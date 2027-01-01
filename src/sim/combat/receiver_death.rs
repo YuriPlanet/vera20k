@@ -605,7 +605,12 @@ fn finish_concrete_death(
     // unit's passengers, arg6 gates the vehicle crew.
     let ignore_defenses = !plan.survivors;
     // Ares's survivor release (`0x100464C0`) reads only IgnoreDefenses.
-    let prevent_crew_escape = !plan.crew;
+    let prevent_crew_escape =
+        !plan.crew || killing_warhead.is_some_and(|(warhead, _)| warhead.prevent_crew_escape);
+    let prevent_passenger_escape =
+        killing_warhead.is_some_and(|(warhead, _)| warhead.prevent_passenger_escape);
+    let prevent_occupant_escape =
+        killing_warhead.is_some_and(|(warhead, _)| warhead.prevent_occupant_escape);
 
     // BuildingClass runs DestructionEffects/SpawnSurvivors only after
     // TechnoClass's synchronous death weapon has returned. Capture the
@@ -682,6 +687,17 @@ fn finish_concrete_death(
             ignore_defenses,
             selected_by_player,
         };
+        // Phobos `PreventPassengerEscape`: a killing hit with this warhead
+        // kills the transport's passengers instead of releasing them.
+        if prevent_passenger_escape {
+            crate::sim::world::kill_passengers(
+                &mut world.substrate.call_follow_ups,
+                dead_id,
+                dying.attacker,
+                crate::sim::world::UninitContext::new(rules).with_effects(frame_effects),
+            );
+            world.apply_call_follow_ups(rules, frame_effects);
+        }
         if rules.ares() {
             // Phobos `UnitClass_ReceiveDamage_Cargo_SyncOwner` (`0x737F80`,
             // `Ext/Techno/Hooks.Transport.cpp:124-145`) precedes Ares'
@@ -930,6 +946,18 @@ fn finish_concrete_death(
                 postlude.commit(world, rules, effects, uninit);
             }
             ConcreteDeathSmudgePlan::Building => {
+                // Phobos `PreventOccupantEscape`: kill the building's garrison
+                // in place before DestructionEffects can eject its occupants.
+                if prevent_occupant_escape {
+                    let attacker =
+                        killing_attacker(&world.substrate.entities, damage_events, dead_id);
+                    crate::sim::passenger::garrison_eject::kill_building_occupants(
+                        world,
+                        dead_id,
+                        attacker,
+                        crate::sim::world::UninitContext::new(rules).with_effects(frame_effects),
+                    );
+                }
                 // DestructionEffects (`0x004415F0`): the building's own anims,
                 // centre mark, death fuse and NoSurvivor, then SpawnSurvivors
                 // (`0x00441F1B`), which interleaves each foundation cell's

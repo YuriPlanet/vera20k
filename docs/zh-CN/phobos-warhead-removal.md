@@ -34,6 +34,39 @@ MindControl.Permanent.ReplaceSilent=no   ; 布尔，默认 no
 - `RemoveParasite` 控制一次命中是否清除目标身上的寄生单位。未设置时负数原始伤害会清除（原版规则）；`no` 保留寄生，`yes` 让正伤害也能清除。`Allow` 只允许列表内的寄生类型，`Disallow` 排除列表内的类型。
 - `CellSpread.Cylinder=yes` 只按水平面计算 CellSpread 距离，使空中与地面目标具有相同的覆盖范围；范围伤害、每目标弹头收集与地形记录都使用水平距离。
 
+## 归属权、建筑、撤退与更多每目标效果
+
+```ini
+[SOMEWARHEAD]
+ChangeOwner=no                         ; 布尔，默认 no
+ChangeOwner.SetAsMindControl=no        ; 布尔，默认 no
+ChangeOwner.MindControlAnim=            ; 动画类型
+BuildingSell=no                        ; 布尔，默认 no
+BuildingSell.IgnoreUnsellable=no       ; 布尔，默认 no
+BuildingUndeploy=no                    ; 布尔，默认 no
+BuildingUndeploy.Leave=no              ; 布尔，默认 no
+PreventCrewEscape=no                   ; 布尔，默认 no
+PreventPassengerEscape=no              ; 布尔，默认 no
+PreventOccupantEscape=no               ; 布尔，默认 no
+PenetratesIronCurtain=                 ; 可空布尔，未设置保持原版
+PenetratesForceShield=                 ; 可空布尔，未设置继承 PenetratesIronCurtain
+Taunt=no                               ; 布尔，默认 no
+ReverseEngineer=no                     ; 布尔，默认 no
+TransactMoney=0                        ; 整数，默认 0
+TransactMoney.Display=no               ; 布尔，默认 no
+TransactMoney.Display.Houses=all       ; AffectedHouse
+TransactMoney.Display.AtFirer=no       ; 布尔，默认 no
+TransactMoney.Display.Offset=0,0       ; 二维整数偏移
+```
+
+- `ChangeOwner=yes` 把每目标的所有权交给开火方；`SetAsMindControl=yes` 同时写入单位级心控标记，并可按 `MindControlAnim` 播放心控环动画。目标已被心控或（设为心控时）免疫心灵控制则拒绝。
+- `BuildingSell=yes` 让建筑按电脑命令开始出售流程，`IgnoreUnsellable=yes` 跳过可售检查；`BuildingUndeploy=yes` 要求建筑有 `UndeploysInto`，在满足原版卸载条件后把目标格设到建筑自身格（宽/高超过 2 时偏移一格）并按电脑命令出售。`BuildingUndeploy.Leave` 已读取，但精确的威胁加权撤退搜索尚未移植，目前仍使用建筑自身格。
+- `PreventCrewEscape=yes` 让击杀该单位的命中不释放乘员；`PreventPassengerEscape=yes` 在载具死亡时直接杀死乘客而不是释放；`PreventOccupantEscape=yes` 在建筑被毁时先杀死驻军。
+- 对铁幕/力场所护目标，`PenetratesIronCurtain` 决定是否穿透；力场下 `PenetratesForceShield` 未设置时继承前值。负伤害时显式设置为 `no` 会强制无敌，未设置的键保持原版行为。
+- `Taunt=yes` 让存活且未被 Ares 击杀驾驶员的被命中目标把任务改为攻击开火者。
+- `ReverseEngineer=yes` 以开火方所属方记录被命中单位的 Ares 逆向工程类型，跳过 `MultiplayPassive` 所属方。
+- `TransactMoney` 在每次爆炸时向开火方钱包转账（可为负）；`Display=yes` 显示金额飘字，`Houses` 过滤可见所属方，`AtFirer` 锚定开火者位置，`Offset` 为屏幕像素偏移。
+
 ## 原生位置
 
 - Phobos `WarheadTypeExt::DetonateOnOneUnit`（`Ext/WarheadType/Detonate.cpp`）在护盾、AttachEffect 与暴击之前执行 `RemoveMindControl` 和 `RemoveDisguise`。
@@ -50,3 +83,8 @@ MindControl.Permanent.ReplaceSilent=no   ; 布尔，默认 no
 - `sim/attach_effect/combat.rs`：共享的 `Unkillable`/`CanKill` 钳制。
 - `sim/combat/parasite.rs`：`FootClass` 寄生清除前缀。
 - `sim/combat/combat_aoe.rs`：范围伤害与地形的圆柱距离。
+- `sim/combat/crit.rs`：爆炸级 `TransactMoney`、每目标 `ChangeOwner`/建筑出售与卸载/`Taunt`/`ReverseEngineer`。
+- `sim/capture_manager.rs`、`sim/capture_manager_state.rs`：`ChangeOwner.SetAsMindControl` 的单位级心控标记与环动画。
+- `sim/combat/receiver_death.rs`：三个 `Prevent*Escape` 开关。
+- `sim/combat/receiver_call.rs`：铁幕/力场穿透判定。
+- `sim/reverse_engineering.rs`：弹头触发的 Ares 逆向工程。

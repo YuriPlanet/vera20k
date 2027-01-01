@@ -1218,6 +1218,24 @@ fn phobos_remove_disguise_and_mind_control_keys_parse_as_phobos() {
     assert!(wh.remove_parasite_allow.is_empty());
     assert!(wh.remove_parasite_disallow.is_empty());
     assert!(!wh.cell_spread_cylinder);
+    assert!(!wh.change_owner);
+    assert!(!wh.change_owner_set_as_mind_control);
+    assert_eq!(wh.change_owner_mind_control_anim, None);
+    assert!(!wh.building_sell);
+    assert!(!wh.building_sell_ignore_unsellable);
+    assert!(!wh.building_undeploy);
+    assert!(!wh.building_undeploy_leave);
+    assert!(!wh.prevent_crew_escape);
+    assert!(!wh.prevent_passenger_escape);
+    assert!(!wh.prevent_occupant_escape);
+    assert_eq!(wh.penetrates_iron_curtain, None);
+    assert_eq!(wh.penetrates_force_shield, None);
+    assert!(!wh.taunt);
+    assert!(!wh.reverse_engineer);
+    assert_eq!(wh.transact_money, 0);
+    assert!(!wh.transact_money_display);
+    assert!(!wh.transact_money_display_at_firer);
+    assert_eq!(wh.transact_money_display_offset, [0, 0]);
     assert!(!stock.mind_control.remove_mind_control_silent);
     assert!(!stock.mind_control.mind_control_permanent_replace_silent);
 
@@ -1227,7 +1245,15 @@ fn phobos_remove_disguise_and_mind_control_keys_parse_as_phobos() {
          [Warheads]\n0=WH\n[WH]\n\
          RemoveDisguise=yes\nRemoveMindControl=yes\nCanKill=no\n\
          RemoveParasite=yes\nRemoveParasite.Allow=DRON, E1\n\
-         RemoveParasite.Disallow=DOG\nCellSpread.Cylinder=yes\n",
+         RemoveParasite.Disallow=DOG\nCellSpread.Cylinder=yes\n\
+         ChangeOwner=yes\nChangeOwner.SetAsMindControl=yes\n\
+         ChangeOwner.MindControlAnim=RING\n\
+         BuildingSell=yes\nBuildingSell.IgnoreUnsellable=yes\n\
+         BuildingUndeploy=yes\nBuildingUndeploy.Leave=yes\n\
+         PreventCrewEscape=yes\nPreventPassengerEscape=yes\nPreventOccupantEscape=yes\n\
+         PenetratesIronCurtain=yes\nPenetratesForceShield=no\nTaunt=yes\nReverseEngineer=yes\n\
+         TransactMoney=250\nTransactMoney.Display=yes\nTransactMoney.Display.Houses=enemies\n\
+         TransactMoney.Display.AtFirer=yes\nTransactMoney.Display.Offset=3,4\n",
     );
     assert!(configured.phobos());
     let wh = configured.warhead("WH").expect("phobos warhead");
@@ -1238,6 +1264,24 @@ fn phobos_remove_disguise_and_mind_control_keys_parse_as_phobos() {
     assert_eq!(wh.remove_parasite_allow, vec!["DRON", "E1"]);
     assert_eq!(wh.remove_parasite_disallow, vec!["DOG"]);
     assert!(wh.cell_spread_cylinder);
+    assert!(wh.change_owner);
+    assert!(wh.change_owner_set_as_mind_control);
+    assert_eq!(wh.change_owner_mind_control_anim.as_deref(), Some("RING"));
+    assert!(wh.building_sell);
+    assert!(wh.building_sell_ignore_unsellable);
+    assert!(wh.building_undeploy);
+    assert!(wh.building_undeploy_leave);
+    assert!(wh.prevent_crew_escape);
+    assert!(wh.prevent_passenger_escape);
+    assert!(wh.prevent_occupant_escape);
+    assert_eq!(wh.penetrates_iron_curtain, Some(true));
+    assert_eq!(wh.penetrates_force_shield, Some(false));
+    assert!(wh.taunt);
+    assert!(wh.reverse_engineer);
+    assert_eq!(wh.transact_money, 250);
+    assert!(wh.transact_money_display);
+    assert!(wh.transact_money_display_at_firer);
+    assert_eq!(wh.transact_money_display_offset, [3, 4]);
     assert_eq!(wh.remove_mind_control_silent, None);
     assert!(configured.mind_control.remove_mind_control_silent);
     assert!(

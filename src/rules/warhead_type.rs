@@ -556,6 +556,31 @@ pub struct WarheadType {
     /// Phobos `CellSpread.Cylinder=`: measure CellSpread horizontally, ignoring
     /// the target's height above the impact.
     pub cell_spread_cylinder: bool,
+    /// Phobos `ChangeOwner=` group (`Detonate.cpp:498..532`).
+    pub change_owner: bool,
+    pub change_owner_set_as_mind_control: bool,
+    pub change_owner_mind_control_anim: Option<String>,
+    /// Phobos `BuildingSell=` / `BuildingUndeploy=` group.
+    pub building_sell: bool,
+    pub building_sell_ignore_unsellable: bool,
+    pub building_undeploy: bool,
+    pub building_undeploy_leave: bool,
+    /// Phobos `PreventCrewEscape` / `PreventPassengerEscape` /
+    /// `PreventOccupantEscape`.
+    pub prevent_crew_escape: bool,
+    pub prevent_passenger_escape: bool,
+    pub prevent_occupant_escape: bool,
+    /// Phobos `PenetratesIronCurtain` / `PenetratesForceShield`.
+    pub penetrates_iron_curtain: Option<bool>,
+    pub penetrates_force_shield: Option<bool>,
+    pub taunt: bool,
+    pub reverse_engineer: bool,
+    /// Phobos `TransactMoney` and its display keys.
+    pub transact_money: i32,
+    pub transact_money_display: bool,
+    pub transact_money_display_houses: crate::rules::phobos_shields::AffectedHouse,
+    pub transact_money_display_at_firer: bool,
+    pub transact_money_display_offset: [i32; 2],
     /// Phobos `EffectsRequireVerses` (`Body.cpp:522`, default true): the
     /// per-target pass skips a target whose armor this warhead's Verses zero.
     pub effects_require_verses: bool,
@@ -1209,6 +1234,70 @@ impl WarheadType {
             }),
             cell_spread_cylinder: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_bool("CellSpread.Cylinder", false)
+            }),
+            change_owner: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("ChangeOwner", false)
+            }),
+            change_owner_set_as_mind_control: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("ChangeOwner.SetAsMindControl", false)
+            }),
+            change_owner_mind_control_anim: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_with("ChangeOwner.MindControlAnim", None, |raw| {
+                    Some(raw.to_owned())
+                })
+            }),
+            building_sell: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("BuildingSell", false)
+            }),
+            building_sell_ignore_unsellable: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("BuildingSell.IgnoreUnsellable", false)
+            }),
+            building_undeploy: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("BuildingUndeploy", false)
+            }),
+            building_undeploy_leave: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("BuildingUndeploy.Leave", false)
+            }),
+            prevent_crew_escape: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("PreventCrewEscape", false)
+            }),
+            prevent_passenger_escape: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("PreventPassengerEscape", false)
+            }),
+            prevent_occupant_escape: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("PreventOccupantEscape", false)
+            }),
+            penetrates_iron_curtain: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("PenetratesIronCurtain", None)
+            }),
+            penetrates_force_shield: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("PenetratesForceShield", None)
+            }),
+            taunt: crate::rules::phobos_switch::phobos_read(|| section.read_bool("Taunt", false)),
+            reverse_engineer: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("ReverseEngineer", false)
+            }),
+            transact_money: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_int("TransactMoney", 0)
+            }),
+            transact_money_display: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("TransactMoney.Display", false)
+            }),
+            transact_money_display_houses: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_string_with(
+                    "TransactMoney.Display.Houses",
+                    0x100,
+                    crate::rules::phobos_shields::AffectedHouse::ALL,
+                    |current, raw| {
+                        crate::rules::phobos_shields::AffectedHouse::parse(raw).unwrap_or(current)
+                    },
+                )
+            }),
+            transact_money_display_at_firer: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("TransactMoney.Display.AtFirer", false)
+            }),
+            transact_money_display_offset: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_int_pair("TransactMoney.Display.Offset", [0, 0])
             }),
             effects_require_verses: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_bool("EffectsRequireVerses", true)

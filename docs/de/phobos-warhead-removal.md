@@ -34,6 +34,39 @@ MindControl.Permanent.ReplaceSilent=no   ; boolesch, Standard no
 - `RemoveParasite` regelt, ob ein Treffer den Parasiten entfernt. Ohne Wert entfernt negativer Rohschaden ihn (Originalregel); `no` behält ihn, `yes` entfernt ihn auch bei positivem Schaden. `Allow` beschränkt die Entfernung auf die gelisteten Parasitentypen, `Disallow` schließt sie aus.
 - `CellSpread.Cylinder=yes` misst die CellSpread-Distanz nur in der horizontalen Ebene, sodass Luft- und Bodenziele dieselbe Fläche haben; Flächenschaden, Zielsammlung und Geländeeinträge nutzen die Horizontaldistanz.
 
+## Besitz, Gebäude, Fluchtverhinderung und weitere Zieleffekte
+
+```ini
+[SOMEWARHEAD]
+ChangeOwner=no                         ; boolesch, Standard no
+ChangeOwner.SetAsMindControl=no        ; boolesch, Standard no
+ChangeOwner.MindControlAnim=            ; Animationstyp
+BuildingSell=no                        ; boolesch, Standard no
+BuildingSell.IgnoreUnsellable=no       ; boolesch, Standard no
+BuildingUndeploy=no                    ; boolesch, Standard no
+BuildingUndeploy.Leave=no              ; boolesch, Standard no
+PreventCrewEscape=no                   ; boolesch, Standard no
+PreventPassengerEscape=no              ; boolesch, Standard no
+PreventOccupantEscape=no               ; boolesch, Standard no
+PenetratesIronCurtain=                 ; Nullable-Boolean, ohne Wert Originalverhalten
+PenetratesForceShield=                 ; Nullable-Boolean, erbt PenetratesIronCurtain
+Taunt=no                               ; boolesch, Standard no
+ReverseEngineer=no                     ; boolesch, Standard no
+TransactMoney=0                        ; Ganzzahl, Standard 0
+TransactMoney.Display=no               ; boolesch, Standard no
+TransactMoney.Display.Houses=all       ; AffectedHouse
+TransactMoney.Display.AtFirer=no       ; boolesch, Standard no
+TransactMoney.Display.Offset=0,0       ; zwei Ganzzahlen
+```
+
+- `ChangeOwner=yes` überträgt jedes Ziel an die Schussfraktion; `SetAsMindControl=yes` setzt zusätzlich das zieleigene Gedankenkontroll-Flag und kann den `MindControlAnim`-Ring abspielen. Bereits kontrollierte Ziele und bei der Kontrollform psychisch immune Ziele lehnen die Änderung ab.
+- `BuildingSell=yes` startet den Verkaufsbefehl der KI, `IgnoreUnsellable=yes` überspringt die Verkaufsprüfung. `BuildingUndeploy=yes` verlangt `UndeploysInto`, setzt nach den Original-Auspackbedingungen das Archivziel auf die Gebäudezelle (bei Fundamenten über 2 Feldern um eins versetzt) und verkauft mit dem KI-Befehl. `BuildingUndeploy.Leave` wird gelesen, die genaue bedrohungsgewichtete Rückzugssuche ist aber noch nicht portiert; die Gebäudezelle bleibt das Ziel.
+- `PreventCrewEscape=yes` verhindert die Freigabe von Besatzung beim Töten; `PreventPassengerEscape=yes` tötet Passagiere beim Fahrzeugtod statt sie freizugeben; `PreventOccupantEscape=yes` tötet die Gebäudebesatzung vor der Zerstörung.
+- `PenetratesIronCurtain` lässt Schaden durch den Eisernen Vorhang, `PenetratesForceShield` durch das Kraftfeld, wobei der ungesetzte zweite Wert den ersten erbt. Bei negativem Schaden erzwingt ein ausdrückliches `no` Unverwundbarkeit; ungesetzte Schlüssel behalten das Originalverhalten.
+- `Taunt=yes` setzt bei einem überlebenden Ziel ohne Ares-Fahrertod die Mission auf Angriff des Schützen.
+- `ReverseEngineer=yes` lässt die Schussfraktion den Ares-Reverse-Engineering-Typ des getroffenen Ziels aufzeichnen; `MultiplayPassive`-Fraktionen werden übersprungen.
+- `TransactMoney` bucht einmal pro Detonation Guthaben auf das Konto der Schussfraktion oder davon ab; `Display=yes` zeigt den Betrag, gefiltert über `Houses`, verankert am Schützen bei `AtFirer` und um `Offset` Pixel verschoben.
+
 ## Native Stellen
 
 - Phobos `WarheadTypeExt::DetonateOnOneUnit` (`Ext/WarheadType/Detonate.cpp`) führt `RemoveMindControl` und `RemoveDisguise` vor Schild-, AttachEffect- und Crit-Blöcken aus.
@@ -50,3 +83,8 @@ MindControl.Permanent.ReplaceSilent=no   ; boolesch, Standard no
 - `sim/attach_effect/combat.rs`: gemeinsamer `Unkillable`/`CanKill`-Clamp.
 - `sim/combat/parasite.rs`: der `FootClass`-Parasitenpräfix.
 - `sim/combat/combat_aoe.rs`: Zylinderdistanz für Flächenschaden und Gelände.
+- `sim/combat/crit.rs`: `TransactMoney` pro Detonation sowie pro Ziel `ChangeOwner`, Gebäudeverkauf/-abbau, `Taunt` und `ReverseEngineer`.
+- `sim/capture_manager.rs`, `sim/capture_manager_state.rs`: zieleigenes Kontroll-Flag und Ring für `ChangeOwner.SetAsMindControl`.
+- `sim/combat/receiver_death.rs`: die drei `Prevent*Escape`-Schalter.
+- `sim/combat/receiver_call.rs`: Durchdringen von Eisernem Vorhang und Kraftfeld.
+- `sim/reverse_engineering.rs`: Warhead-ausgelöstes Ares-Reverse-Engineering.
