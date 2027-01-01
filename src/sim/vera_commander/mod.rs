@@ -1240,6 +1240,11 @@ fn think_with_cache(
     army::captured_sites::sell_captures(
         sim, rules, &view, profiles, &mut state.army, &mut orders, sell_captures,
     );
+    if plans_strategy {
+        army::captured_sites::sell_under_fire(
+            sim, rules, &view, &mut state.army, &mut orders,
+        );
+    }
     let mut groups = orders.into_groups();
     // Where its harvesters mine, weighed for each trip (`HarvesterRoute=`).
     // Nothing commits it yet to open a way it cannot drive.
@@ -1848,7 +1853,7 @@ fn think_with_cache(
         && plans_strategy
         && tuning.expand_bases
         && has_yard
-        && (REFINERIES_FIRST..FIELD_REFINERIES_MOST).contains(&refineries)
+        && refineries >= REFINERIES_FIRST
         && wanted_refinery
             .and_then(|i| rules.building_type_at(i))
             .is_some_and(crate::sim::commander_bridge::stationary_refinery);
@@ -1857,13 +1862,21 @@ fn think_with_cache(
             sim, rules, &view, profiles, rules.building_type_at(wanted_refinery?)?,
         ))
         .flatten();
-    let arriving = landed.or_else(|| reserve_field
+    // With a legal ore-site search the limit applies per collection area.
+    // Keep the old bound for configurations without local admission.
+    let local_slots = tuning.next_gen && per_field && needs_ore
+        && sim.zone_grid().and_then(|grid| grid.map_for(
+            crate::rules::locomotor_type::MovementZone::Crusher,
+        )).is_some();
+    let arriving = landed.or_else(|| (reserve_field && (local_slots || refineries < FIELD_REFINERIES_MOST))
         .then(|| army::expand::arriving(sim, rules, &view, &state.memory, profiles, &state.army))
         .flatten());
     let field_target = || {
         if refineries < REFINERIES_FIRST {
             REFINERIES_FIRST
-        } else if refineries >= FIELD_REFINERIES_MOST {
+        } else if landed.is_some() {
+            refineries + 1
+        } else if !local_slots && refineries >= FIELD_REFINERIES_MOST {
             refineries
         } else {
             let open = best_ore_value().is_some_and(|v| v >= FIELD_MIN_VALUE);
@@ -2817,6 +2830,19 @@ fn think_with_cache(
         });
     }
     evacuation.apply(&mut state.army, &mut groups);
+    if controls_forces && plans_strategy && tuning.next_gen && tuning.refinery_at_ore
+        && tuning.refineries_per_field && tuning.refinery_needs_ore
+        && refineries > REFINERIES_FIRST && frame != 0 && frame == state.army.ore_frame
+        && let Some(entity_id) = raw_ore.surplus_refinery(sim, rules, &view, profiles, &groups)
+    {
+        groups.push(vec![CommandEnvelope::new(
+            owner, sim.session().tick(), crate::sim::command::Command::SellBuilding { entity_id },
+        )]);
+        state.army.strategy.expecting_refund = true;
+    }
+    if plans_strategy {
+        army::captured_sites::retain_base(sim, rules, &view, &mut groups);
+    }
     (groups, log)
 }
 

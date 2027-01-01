@@ -6802,3 +6802,66 @@ fn funded_opening_advances_technology_after_the_first_factory_and_income() {
     assert_ne!(want(2_000, true, &docks, 1000, false), index("GARADR"));
     assert_eq!(want(20_000, true, &docks[..1], 1000, false), index("GAREFN"));
 }
+
+#[test]
+fn the_first_island_refinery_can_exceed_the_global_field_limit() {
+    let rules = field_rules();
+    let water: Vec<_> = (0..64).flat_map(|y| [(32, y), (33, y)]).collect();
+    let refinery = rules.object("GAREFN").unwrap().base_plan_type_index;
+    for (ore, served) in [(true, false), (true, true), (false, false)] {
+        let mut sites = vec![(15, 23), (21, 23), (27, 23), (14, 34), (19, 39), (25, 39)];
+        if served {
+            sites[5] = (45, 31);
+        }
+        let fields = if ore { &[(48, 32)][..] } else { &[] };
+        let (mut sim, owner) = field_arena_with_water(&rules, fields, &sites, &water);
+        sim.spawn_object("GACNST", "Russians", 41, 32, 0, &rules).unwrap();
+        sim.session_mut_for_test().set_binary_frame_for_test(27_000);
+        sim.houses_mut_for_test().get_mut(&owner).unwrap().economy_mut().add_credits(10_000);
+        let profiles = model::Profiles::new(sim.interner(), &rules);
+        let tuning = BrainTuning {
+            next_gen: true,
+            expand_bases: true,
+            refinery_at_ore: true,
+            refineries_per_field: true,
+            ..BrainTuning::default()
+        };
+        let mut state = CommanderState::default();
+        think(&sim, &rules, &profiles, &tuning, owner, &mut state, Dice::new(1), true);
+        let needed = ore && !served;
+        assert_eq!(state.wanted_building == Some(refinery), needed, "{ore} {served}");
+        assert_eq!(state.outpost_refinery.map(|r| r.goal), needed.then_some((41, 32)));
+    }
+}
+
+#[test]
+fn surplus_refinery_sales_keep_the_last_local_dock_and_pending_deliveries() {
+    use crate::sim::command::Command;
+    let mut rules = field_rules();
+    rules.set_buildup_control_for_test("GAREFN", [0, 17, 3]);
+    let water: Vec<_> = (0..64).flat_map(|y| [(32, y), (33, y)]).collect();
+    let (sim, owner) = field_arena_with_water(
+        &rules, &[], &[(24, 26), (28, 26), (34, 26)], &water,
+    );
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let view = view::View::read(&sim, &rules, &profiles, owner, true, false).unwrap();
+    let scan = harvester_route::OreScan::default();
+    let id = |x| view.own.iter().find(|u| u.cell == (x, 26)).unwrap().id;
+    let sale = |groups: &[Vec<CommandEnvelope>]| scan.surplus_refinery(&sim, &rules, &view, &profiles, groups);
+    assert_eq!(sale(&[]), Some(id(28)));
+    let enter = |x| vec![CommandEnvelope::new(owner, 0, Command::clicked_mission(
+        100, crate::sim::mission::MissionType::Enter, crate::sim::combat::TargetKind::Entity(id(x)),
+    ))];
+    assert_eq!(sale(&[enter(28)]), Some(id(24)));
+    assert_eq!(sale(&[enter(24), enter(28)]), None);
+}
+
+#[test]
+fn an_active_refinery_pair_keeps_working_without_a_third_neighbor() {
+    let mut rules = field_rules();
+    rules.set_buildup_control_for_test("GAREFN", [0, 17, 3]);
+    let (sim, owner) = field_arena(&rules, &[(20, 42)], &[(15, 38), (24, 38), (46, 38)]);
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let view = view::View::read(&sim, &rules, &profiles, owner, true, false).unwrap();
+    assert_eq!(harvester_route::OreScan::default().surplus_refinery(&sim, &rules, &view, &profiles, &[]), None);
+}

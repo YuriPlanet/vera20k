@@ -304,6 +304,26 @@ fn land_weapon<'a>(
     .then_some(gun)
 }
 
+pub(crate) fn land_fire_reach(rules: &RuleSet, gun: &ObjectType, target: &ObjectType) -> Option<i32> {
+    damaging_land_weapon(rules, gun, target).map(cells)
+}
+
+/// A launcher delegates damage to its payload even when the delivery
+/// weapon has a nominal Damage value. A broken spawn cannot hit the shore.
+pub(crate) fn coastal_fire_reach(
+    rules: &RuleSet,
+    hull: &ObjectType,
+    target: &ObjectType,
+) -> Option<i32> {
+    if !land_weapon(rules, hull, Some(target))?.spawner {
+        return land_fire_reach(rules, hull, target);
+    }
+    let launch = naval_launch(rules, hull)?;
+    let child = rules.object_in_category(ObjectCategory::Aircraft, hull.spawns.as_deref()?)?;
+    (child.missile_spawn || damaging_land_weapon(rules, child, target).is_some())
+        .then_some(launch.radius)
+}
+
 fn damaging_land_weapon<'a>(
     rules: &'a RuleSet,
     unit: &ObjectType,

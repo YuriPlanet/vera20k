@@ -59,7 +59,7 @@ use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::world::Simulation;
 
 /// Ore cells this close (across or down, in cells) belong to one field.
-pub(crate) const FIELD_GAP: i32 = 2;
+pub(crate) const FIELD_GAP: i32 = crate::sim::commander_bridge::ORE_GAP;
 /// Frames a harvester takes to load one bale, moves between cells included.
 pub(crate) const LOAD_FRAMES_PER_BALE: i64 = 20;
 /// Frames it takes to dock and unload at a refinery.
@@ -328,6 +328,11 @@ impl Field {
         self.cells
             .iter()
             .any(|cell| distance_sq(cell.cell, at) <= reach)
+    }
+
+    fn full(&self, workers: i64, load: i64) -> bool {
+        let slots = crate::sim::commander_bridge::field_workers(self.cells.len() as i64, self.bales, load);
+        workers >= i64::from(slots.max(1))
     }
 
     fn holds_gems(&self) -> bool {
@@ -1331,8 +1336,9 @@ fn next_dock(
         for (f, field) in fields.iter().enumerate() {
             if dangers[f].is_some() || current == Some(f) {continue;}
             let (n, claimed) = load[f];
+            if field.full(n, worker.capacity) { continue; }
             if let Some(choice) = weigh(sim, &outbound, f, field, &[center], n, claimed, &|_,_| false)
-                && distance_sq(center,choice.cell) <= 16*16 && choice.rate > rate
+                && distance_sq(center,choice.cell) <= crate::sim::commander_bridge::LOCAL_HAUL.pow(2) && choice.rate > rate
             {
                 next = Some(f);
                 rate = choice.rate;
@@ -1376,6 +1382,16 @@ fn actively_working(harvester: &Harvester<'_>) -> bool {
         )
 }
 
+// Keep a working pair. Beyond it allow a miner to cut while another
+// unloads, and keep the extra pad if the remaining ones would queue.
+fn spare_pad(remaining: usize, workers: usize, ore: bool) -> bool {
+    match remaining {
+        0 => false,
+        1 => !ore && workers < 2,
+        n => workers <= n.saturating_mul(2),
+    }
+}
+
 /// One lazy field index for all commanders thinking on this frame. Never
 /// retain a map read across frames: a load would have to reconstruct it.
 #[derive(Default)]
@@ -1405,6 +1421,89 @@ impl OreScan {
             })
             .collect();
         army.ore_frame = view.frame.max(1);
+    }
+
+    /// Retire at most one idle duplicate per survey. A replacement must
+    /// accept the same workers and preserve access to the remaining ore.
+    pub(super) fn surplus_refinery(
+        &self, sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles,
+        groups: &[Vec<CommandEnvelope>],
+    ) -> Option<u64> {
+        use crate::sim::commander_bridge::{refinery_serves_ore, shared_refinery_area, stationary_refinery};
+        if groups.iter().flatten().any(|e| matches!(e.payload, Command::SellBuilding { .. })) {
+            return None;
+        }
+        let zones = sim.zone_grid()?.map_for(crate::rules::locomotor_type::MovementZone::Crusher)?;
+        let docks: Vec<_> = view.own.iter().filter_map(|u| {
+            if !u.kind.building() || u.hp <= 0
+                || matches!(u.mission, Some(MissionType::Construction | MissionType::Selling))
+            {
+                return None;
+            }
+            let p = profiles.get(u.type_id)?;
+            let ty = sim.interner().object_type(u.type_id, rules)?;
+            if !p.refinery || p.mobile_refinery || !stationary_refinery(ty)
+                || p.construction_yard || p.factory.is_some() || p.range > 0
+                || ty.radar || ty.super_weapon.is_some() || ty.super_weapon2.is_some()
+                || (ty.storage > 0 && rules.ares_form())
+            {
+                return None;
+            }
+            let (w, h) = p.foundation;
+            Some((u, (u.cell.0.saturating_add(w / 2), u.cell.1.saturating_add(h / 2))))
+        }).collect();
+        if docks.len() <= super::REFINERIES_FIRST as usize {
+            return None;
+        }
+        let fields = &self.read(sim, rules).fields;
+        docks.iter().filter_map(|&(dock, center)| {
+            let id = dock.id;
+            let live = sim.entities().get(id)?;
+            if !live.seldom.radio_contacts.is_empty()
+                || live.seldom.mind_control.is_mind_controlled()
+                || !crate::sim::production::can_sell_building(sim, rules, id)
+                || view.own.iter().any(|u| sim.entities().get(u.id).and_then(|e| e.navigation.nav_com())
+                    == Some(NavTargetRef::Object { id }))
+                || groups.iter().flatten().any(|e| matches!(e.payload, Command::MegaMission {
+                    mission: MissionType::Enter, destination: Some(TargetKind::Entity(to)), ..
+                } if to == id))
+            {
+                return None;
+            }
+            let others: Vec<_> = docks.iter().filter_map(|&(other, at)| {
+                (other.id != id && other.type_id == dock.type_id
+                    && shared_refinery_area(zones, center, at)
+                    && sim.entities().get(other.id).is_some_and(|e| !e.seldom.mind_control.is_mind_controlled()))
+                    .then_some(at)
+            }).collect();
+            if others.is_empty() {
+                return None;
+            }
+            let mut total = 0i64;
+            let mut unique = 0i64;
+            for ore in fields.iter().flat_map(|f| &f.cells) {
+                if refinery_serves_ore(&[center], ore.cell) {
+                    let worth = ore.bales * ore.bale_value;
+                    total += worth;
+                    if !refinery_serves_ore(&others, ore.cell) {
+                        unique += worth;
+                    }
+                }
+            }
+            // A free pad between two deliveries is not necessarily spare.
+            // Count compatible miners across the whole shared collection area.
+            let workers = view.own.iter().filter(|u| {
+                u.kind == Kind::Harvester && u.hp > 0
+                    && sim.interner().object_type(u.type_id, rules).is_some_and(|ty|
+                        ty.dock.iter().any(|n| n.eq_ignore_ascii_case(sim.interner().resolve(dock.type_id))))
+                    && (shared_refinery_area(zones, center, u.cell)
+                        || others.iter().any(|&at| shared_refinery_area(zones, at, u.cell)))
+            }).count();
+            if unique >= super::NEEDS_ORE_VALUE || !spare_pad(others.len(), workers, total > 0) {
+                return None;
+            }
+            Some((unique, total, std::cmp::Reverse(id)))
+        }).min().map(|(_, _, id)| id.0)
     }
 
     fn read(&self, sim: &Simulation, rules: &RuleSet) -> &CachedFields {
@@ -1728,6 +1827,7 @@ fn send(
         let at = working[index];
         let mut best: Option<Choice> = None;
         let mut current: Option<Choice> = None;
+        let mut overflow: Option<Choice> = None;
         for (field, field_data) in fields.iter().enumerate() {
             let field_data = match &local[field] {
                 Some(part) => part,
@@ -1758,6 +1858,13 @@ fn send(
             ) else {
                 continue;
             };
+            // Split empty departures before sending more workers to a
+            // saturated seam. Keep partial loads moving and use the busiest
+            // field if there is no productive alternative.
+            if adaptive && harvester.cargo == 0 && field_data.full(others, harvester.capacity) {
+                if overflow.is_none_or(|top| choice.rate > top.rate) { overflow = Some(choice); }
+                continue;
+            }
             if let Some(part) = &local[field] {
                 if let Some(cell) = destinations[index].filter(|&cell| part.within(cell, 0)) {
                     current = Some(Choice { cell, ..choice });
@@ -1770,6 +1877,16 @@ fn send(
             }) {
                 best = Some(choice);
             }
+        }
+        // A nearly spent or very distant alternative need not draw a
+        // miner away from a field still paying twice as much per frame.
+        if let Some(extra) = overflow
+            && best.is_none_or(|free| extra.rate > 2 * free.rate)
+        {
+            if at == Some(extra.field) && matches!(why, Why::Review | Why::SetsOut) {
+                current = Some(extra);
+            }
+            best = Some(extra);
         }
         if adaptive && (why == Why::Stranded || harvester.jumps_back
             && can_transfer)

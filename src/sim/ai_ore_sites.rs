@@ -64,6 +64,98 @@ pub(crate) struct OreWorld<'a> {
     pub harvest_zones: Option<&'a ZoneMap>,
 }
 
+/// Local ore access for the automatic harvester choice. Read only when
+/// the original quota would actually order another conventional miner.
+#[derive(Clone, Copy)]
+pub(crate) struct HarvestMap<'a> {
+    pub terrain: &'a ResolvedTerrainGrid,
+    pub overlays: &'a OverlayGrid,
+    pub zones: &'a crate::sim::pathfinding::zone::ZoneGrid,
+}
+
+impl HarvestMap<'_> {
+    pub(crate) fn capacity(
+        self, entities: &EntityStore, interner: &StringInterner, rules: &RuleSet,
+        owner: InternedId, miner: &crate::rules::object_type::ObjectType,
+    ) -> Option<i32> {
+        use crate::sim::commander_bridge::{income_post_access, stationary_refinery};
+        use crate::sim::miner::{Miner, MinerConfig, miner_kind_for_object};
+        if !miner.harvester || miner.weeder || miner.enslaves.is_some() || miner.dock.is_empty() {
+            return None;
+        }
+        let storage = u16::try_from(miner.storage.max(0)).ok()?;
+        let load = Miner::new(miner_kind_for_object(miner)?, &MinerConfig::default(), storage);
+        let map = self.zones.map_for(miner.movement_zone)?;
+        let mut docks = Vec::new();
+        for &id in entities.owned_ids(owner, crate::map::entities::EntityCategory::Structure) {
+            let Some((e, core)) = entities.get_with_core(id) else { continue };
+            if !core.is_alive() || core.status().in_limbo() || core.status().is_dying() {
+                continue;
+            }
+            let Some(ty) = interner.object_type(e.type_ref(), rules) else { continue };
+            if !stationary_refinery(ty) || !miner.dock.iter().any(|n| n.eq_ignore_ascii_case(&ty.id)) {
+                continue;
+            }
+            let center = middle((e.position.rx(), e.position.ry()), ty);
+            if let Some(zone) = income_post_access(map, center) {
+                docks.push((center, zone));
+            }
+        }
+        if docks.is_empty() { return None; }
+
+        // Allow a field to extend a few cells past a normal transfer.
+        // Two docks serving it still see just one set of ore cells.
+        let mut ore = std::collections::BTreeMap::new();
+        let radius = crate::sim::commander_bridge::LOCAL_HAUL + 4;
+        for ((x, y), zone) in docks {
+            for dy in -radius..=radius {
+                for dx in -radius..=radius {
+                    if dx * dx + dy * dy > radius * radius { continue; }
+                    let (Some(x), Some(y)) = (x.checked_add_signed(dx as i16), y.checked_add_signed(dy as i16)) else { continue };
+                    if x >= self.overlays.width() || y >= self.overlays.height()
+                        || self.terrain.hot_cell_at(x, y).is_none_or(|h|
+                            h.land_type != crate::rules::terrain_rules::LandType::Tiberium.as_index()
+                            || h.raw_flags & crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL != 0)
+                        || map.zone_at(x, y, MovementLayer::Ground) != zone
+                        || self.terrain.cell(x, y).is_none_or(|c| c.outside_playfield)
+                    { continue; }
+                    if let Some(cell) = crate::sim::tiberium::tiberium_cell_view(
+                        self.overlays, rules.overlay_registry(), &rules.tiberium_types, (x, y),
+                    ).ok().flatten().filter(|c| c.overlay_data > 0 && c.nominal_value > 0) {
+                        ore.insert((x, y), i64::from(cell.overlay_data));
+                    }
+                }
+            }
+        }
+        Some(field_capacity(ore, i64::from(load.capacity_bales())))
+    }
+}
+
+// Use the same gap as the route survey. Fragments with less than two
+// loads still feed existing miners but cannot justify another purchase.
+fn field_capacity(mut ore: std::collections::BTreeMap<(u16, u16), i64>, load: i64) -> i32 {
+    use crate::sim::commander_bridge::{ORE_GAP, field_workers};
+    let mut slots = 0;
+    while let Some((first, mut bales)) = ore.pop_first() {
+        let mut open = vec![first];
+        let mut cells = 0;
+        while let Some((x, y)) = open.pop() {
+            cells += 1;
+            for dy in -ORE_GAP..=ORE_GAP {
+                for dx in -ORE_GAP..=ORE_GAP {
+                    let (Some(x), Some(y)) = (x.checked_add_signed(dx as i16), y.checked_add_signed(dy as i16)) else { continue };
+                    if let Some(amount) = ore.remove(&(x, y)) {
+                        bales += amount;
+                        open.push((x, y));
+                    }
+                }
+            }
+        }
+        slots += field_workers(cells, bales, load);
+    }
+    slots
+}
+
 /// One site a refinery could stand on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Candidate {
@@ -71,7 +163,7 @@ pub(crate) struct Candidate {
     pub site: (i32, i32),
     /// The foundation's middle cell.
     pub center: (i32, i32),
-    /// The ore no refinery of the house serves within `ORE_RADIUS` of the middle.
+    /// Unserved ore near the middle, including discounted outpost trips where enabled.
     pub value: i64,
     /// Reference elevation for the open-site check. An outpost uses
     /// the site's own level. A construction yard uses its base level.
@@ -92,6 +184,7 @@ pub(crate) fn middle(cell: (u16, u16), ty: &crate::rules::object_type::ObjectTyp
 pub(crate) struct OreSites {
     /// Build anchors and the preferred base elevation, if any.
     yards: Vec<((i32, i32), Option<i32>)>,
+    refineries: Vec<(i32, i32)>,
     /// The middles of all its buildings.
     buildings: Vec<(i32, i32)>,
     /// 2D prefix sums (`(height + 1) * (width + 1)`) of ore-land cells in
@@ -121,6 +214,7 @@ impl OreSites {
     /// The ore around `owner`'s standing construction yards; `None` without one.
     pub(crate) fn read(world: &OreWorld<'_>, owner: InternedId) -> Option<Self> {
         let mut yards = Vec::new();
+        let mut extensions = Vec::new();
         let mut refineries = Vec::new();
         let mut buildings = Vec::new();
         for slot in world.entities.live_slots() {
@@ -147,9 +241,22 @@ impl OreSites {
                 // Its build radius extends to legal ground on either side.
                 let base_level = ty.construction_yard.then(|| level(world.terrain, cell.0, cell.1));
                 yards.push((cell, base_level));
+            } else if ty.base_normal {
+                extensions.push(cell);
             }
             if crate::sim::commander_bridge::is_refinery(world.rules, ty) {
                 refineries.push(cell);
+            }
+        }
+        // A lost construction yard need not end the build radius of the
+        // buildings left behind. Cover remote providers once, keeping the
+        // existing yard search cheap in a dense main base. The final
+        // footprint and adjacency checks still decide legality.
+        for (x, y) in extensions {
+            if !yards.iter().any(|&((cx, cy), _)| {
+                (cx - x).abs().max((cy - y).abs()) <= SITE_REACH / 2
+            }) {
+                yards.push(((x, y), Some(level(world.terrain, x, y))));
             }
         }
         if yards.is_empty() {
@@ -325,6 +432,7 @@ impl OreSites {
         }
         Some(Self {
             yards,
+            refineries,
             buildings,
             ore_land_sums,
             total_unserved,
@@ -373,6 +481,71 @@ impl OreSites {
         total
     }
 
+    // A captured build anchor may only reach the edge of a field. Count
+    // longer trips at half value if they serve the same ground and shorten
+    // the haul. This never expands the area claimed for a future MCV.
+    fn outpost_value(&self, center: (i32, i32), zones: &ZoneMap) -> i64 {
+        const OUTER: i32 = 12;
+        let (cx, cy) = center;
+        let nearby = |&(x, y): &(i32, i32)| {
+            (cx - x).abs() <= BUILD_NEAR
+                && (cy - y).abs() <= BUILD_NEAR
+                && (cx - x).pow(2) + (cy - y).pow(2) <= BUILD_NEAR.pow(2)
+        };
+        if !self
+            .yards
+            .iter()
+            .any(|(pos, level)| level.is_none() && nearby(pos))
+        {
+            return 0;
+        }
+        let zone_at = |x: i32, y: i32| zones.zone_at(x as u16, y as u16, MovementLayer::Ground);
+        let zone = zone_at(cx, cy);
+        // An existing dock on the far bank cannot serve this site. A
+        // blocked center gives no evidence that it is on a different bank.
+        let serves = |&(x, y): &(i32, i32)| {
+            let other = zone_at(x, y);
+            other == ZONE_INVALID || other == zone
+        };
+        if zone == ZONE_INVALID || self.refineries.iter().any(|pos| nearby(pos) && serves(pos)) {
+            return 0;
+        }
+        let mut local = 0;
+        let mut extra = 0;
+        for y in (cy - OUTER).max(self.y0)..=(cy + OUTER).min(self.y0 + self.height - 1) {
+            let row = (y - self.y0) as usize * (self.width + 1) as usize;
+            for x in (cx - OUTER).max(self.x0)..=(cx + OUTER).min(self.x0 + self.width - 1) {
+                let i = row + (x - self.x0) as usize;
+                let worth = self.sums[i + 1] - self.sums[i];
+                if worth == 0 {
+                    continue;
+                }
+                let d2 = (cx - x).pow(2) + (cy - y).pow(2);
+                if d2 > OUTER.pow(2) || zone_at(x, y) != zone {
+                    continue;
+                }
+                if d2 <= ORE_RADIUS.pow(2) {
+                    local += worth;
+                } else if self
+                    .refineries
+                    .iter()
+                    .filter(|pos| serves(pos))
+                    .all(|&(rx, ry)| {
+                        let old = i64::from(rx - x).pow(2) + i64::from(ry - y).pow(2);
+                        old.isqrt() > i64::from(d2.isqrt() + 3)
+                    })
+                {
+                    extra += worth;
+                }
+            }
+        }
+        if local > 0 && extra > 0 {
+            local + extra / 2
+        } else {
+            0
+        }
+    }
+
     /// The sites for a `foundation` (width, height) whose middle lies within
     /// `SITE_REACH` of a yard on a matching level and whose worth is at least
     /// `min_value`, the best first (the most unserved ore, then the nearest
@@ -383,6 +556,7 @@ impl OreSites {
         foundation: (i32, i32),
         min_value: i64,
         goal: Option<(u16, u16)>,
+        outpost_zones: Option<&ZoneMap>,
     ) -> Vec<Candidate> {
         if self.total_unserved < min_value {
             return Vec::new();
@@ -471,8 +645,27 @@ impl OreSites {
                     }
                     let center = (cx, cy);
                     let site = (sx, sy);
-                    let value = self.value_at(center);
+                    let mut value = self.value_at(center);
+                    if value > 0
+                        && goal.is_none()
+                        && let Some(zones) = outpost_zones
+                    {
+                        // Other anchors may reach ore across the water. Do
+                        // not add it to the field served from this bank.
+                        value = value.max(self.outpost_value(center, zones));
+                    }
                     if value < min_value {
+                        continue;
+                    }
+                    // Apply the same local limit before ranking production
+                    // and placement sites. A distant field keeps its own slots.
+                    if let Some(zones) = outpost_zones
+                        && self.refineries.iter().filter(|&&(x, y)| {
+                            crate::sim::commander_bridge::shared_refinery_area(
+                                zones, (cx as u16, cy as u16), (x as u16, y as u16),
+                            )
+                        }).nth(1).is_some()
+                    {
                         continue;
                     }
                     if self.foundation_touches_ore(site, width, height) {

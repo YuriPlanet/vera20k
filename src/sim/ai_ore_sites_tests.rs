@@ -16,7 +16,7 @@ fn ore_rules() -> RuleSet {
         "[AI]\nBuildConst=GACNST\nBuildRefinery=GAREFN\nBuildWeapons=GAWEAP\nAIBaseSpacing=1\n\
          [Countries]\n0=Americans\n1=Russians\n\
          [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
-         [BuildingTypes]\n0=GACNST\n1=GAREFN\n2=GAWEAP\n3=OIL\n4=OUTPOST\n[OUTPOST]\nStrength=1000\nBaseNormal=yes\nNeedsEngineer=yes\nUnitRepair=yes\nFoundation=2x2\n[OIL]\nStrength=1000\nBaseNormal=yes\nNeedsEngineer=yes\nProduceCashAmount=20\nFoundation=2x2\n\
+         [BuildingTypes]\n0=GACNST\n1=GAREFN\n2=GAWEAP\n3=OIL\n4=OUTPOST\n5=RELAY\n6=DECOR\n[RELAY]\nStrength=500\nBaseNormal=yes\nFoundation=2x2\n[DECOR]\nStrength=500\nBaseNormal=no\nFoundation=2x2\n[OUTPOST]\nStrength=1000\nBaseNormal=yes\nNeedsEngineer=yes\nUnitRepair=yes\nFoundation=2x2\n[OIL]\nStrength=1000\nBaseNormal=yes\nNeedsEngineer=yes\nProduceCashAmount=20\nFoundation=2x2\n\
          [GACNST]\nStrength=1000\nCost=3000\nSight=8\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nTechLevel=1\nFoundation=3x3\n\
          [GAREFN]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=GACNST\nRefinery=yes\nAIBuildThis=yes\nTechLevel=1\nFoundation=3x3\n\
          [GAWEAP]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=GACNST\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\nFoundation=3x3\n{}",
@@ -242,6 +242,26 @@ fn completed_outpost_refinery_waits_for_its_yard_or_yields_the_queue() {
     // The 3x3 yard must clear the ore starting at x = 47.
     sim.spawn_object("GACNST", "Russians", 44, 25, 0, &rules)
         .unwrap();
+    // Separate the expansion from a rich, legal home field. Every
+    // point on this small island lies within reach from the coast.
+    let mut island = sim.clone();
+    crate::sim::arena_fixture::flood(&mut island, &rules, 64,
+        (39..=56).flat_map(|x| [(x, 18), (x, 34)])
+            .chain((18..=34).flat_map(|y| [(39, y), (56, y)])));
+    // Installing the water grid replaces the land types. Restore both
+    // fields so the test has a real choice between the island and home.
+    for (fx, fy) in [(31, 31), goal] {
+        for y in fy - 2..=fy + 2 {
+            for x in fx - 2..=fx + 2 {
+                place_tiberium_on_map(&mut island, (x, y), ResourceType::Ore, 11);
+            }
+        }
+    }
+    island.vera_commander_mut(owner).unwrap().army.naval_reach = Some(true);
+    assert!(ore_site(&island, &rules, owner).is_some());
+    assert_eq!(exit(&mut island), BuildingExit::Placed);
+    let dock = &island.substrate.entities.get(product).unwrap().position;
+    assert!((40..=53).contains(&dock.rx()) && (19..=31).contains(&dock.ry()));
     assert_eq!(exit(sim), BuildingExit::Placed);
     let pos = &sim.substrate.entities.get(product).unwrap().position;
     assert!(distance_sq(middle((pos.rx() as i16, pos.ry() as i16)), goal) <= 100);
@@ -278,7 +298,7 @@ fn the_outpost_refinery_has_its_own_candidate_budget() {
         owner,
     )
     .unwrap();
-    let candidates = |goal| sites.candidates(terrain, (3, 3), super::SITE_MIN_VALUE, goal);
+    let candidates = |goal| sites.candidates(terrain, (3, 3), super::SITE_MIN_VALUE, goal, None);
     let global = candidates(None);
     assert_eq!(global.len(), super::MOST_TRIES);
     assert!(global.iter().all(|c| c.value > super::SPAWNER_VALUE));
@@ -427,6 +447,99 @@ fn a_distant_tech_repair_outpost_can_host_a_refinery() {
 }
 
 #[test]
+fn captured_build_area_counts_only_reachable_unserved_fringe_ore() {
+    use super::{OreSites, OreWorld, ZoneMap};
+    let rules = ore_rules();
+    for kind in ["OUTPOST", "OIL"] {
+        let (mut sim, owner) = ore_arena(&rules, AiProfile::Adaptive, &[(57, 32)]);
+        // A little local ore and a much larger patch just beyond seven cells.
+        place_tiberium_on_map(&mut sim, (52, 32), ResourceType::Ore, 5);
+        let center = (46, 32);
+        let ground = ZoneMap::new(vec![1; 64 * 64], None, 64, 64);
+        let read = |sim: &Simulation| {
+            OreSites::read(
+                &OreWorld {
+                    entities: &sim.substrate.entities,
+                    interner: &sim.interner,
+                    terrain: sim.map.resolved_terrain.as_ref().unwrap(),
+                    overlays: sim.map.overlay_grid.as_ref(),
+                    spawners: sim.terrain_objects.spawning_cells(),
+                    rules: &rules,
+                    harvest_zones: Some(&ground),
+                },
+                owner,
+            )
+            .unwrap()
+        };
+        assert_eq!(read(&sim).outpost_value(center, &ground), 0);
+        sim.spawn_object(kind, "Russians", 42, 32, 0, &rules)
+            .unwrap();
+        let legal = ore_site(&sim, &rules, owner).expect("the outpost can serve this field");
+        let sites = read(&sim);
+        assert!(
+            sites.value_at(middle(legal)) < super::SITE_MIN_VALUE,
+            "the old radius alone should not qualify {legal:?}"
+        );
+        let funded = crate::sim::commander_bridge::refinery_field_best_value(
+            &sim,
+            &rules,
+            owner,
+            rules.object("GAREFN").unwrap(),
+            super::SITE_MIN_VALUE,
+        );
+        assert!(
+            funded.is_some(),
+            "production must accept the placement opportunity"
+        );
+        assert!(sites.value_at(center) < super::SITE_MIN_VALUE);
+        let worth = sites.outpost_value(center, &ground);
+        assert!(worth >= super::SITE_MIN_VALUE);
+        let split = ZoneMap::new(
+            (0..64 * 64)
+                .map(|i| if i % 64 >= 54 { 2 } else { 1 })
+                .collect(),
+            None,
+            64,
+            64,
+        );
+        assert_eq!(sites.outpost_value(center, &split), 0);
+        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+        let score = |goal, zones| {
+            sites
+                .candidates(terrain, (3, 3), super::SITE_MIN_VALUE, goal, zones)
+                .into_iter()
+                .find(|c| c.center == center)
+                .map(|c| c.value)
+        };
+        assert_eq!(score(None, Some(&ground)), Some(worth));
+        assert_eq!(score(None, None), None);
+        assert_eq!(score(Some((45, 31)), Some(&ground)), None);
+
+        // Another owned shore has ore inside the seven-cell circle.
+        // Its ore must not inflate this offer, nor may its refinery cancel it.
+        let banks = ZoneMap::new(
+            (0..64 * 64)
+                .map(|i| if i / 64 <= 28 { 2 } else { 1 })
+                .collect(),
+            None,
+            64,
+            64,
+        );
+        sim.spawn_object(kind, "Russians", 42, 24, 0, &rules)
+            .unwrap();
+        place_tiberium_on_map(&mut sim, (46, 26), ResourceType::Ore, 11);
+        let both = read(&sim);
+        assert!(both.value_at(center) > sites.value_at(center));
+        assert_eq!(both.outpost_value(center, &banks), worth);
+        sim.spawn_object("GAREFN", "Russians", 48, 24, 0, &rules)
+            .unwrap();
+        let served = read(&sim);
+        assert_eq!(served.outpost_value(center, &ground), 0);
+        assert_eq!(served.outpost_value(center, &banks), worth);
+    }
+}
+
+#[test]
 fn an_outpost_covering_one_field_does_not_cancel_a_separate_expansion() {
     use crate::sim::commander_bridge::{refinery_field_site, refinery_serves_ore};
     let rules = ore_rules();
@@ -507,4 +620,102 @@ fn arriving_refinery_keeps_its_space_while_a_factory_finishes() {
     assert!(!reserved(160, "GAWEAP", (22, 30)));
     assert!(!reserved(160, "GAREFN", (50, 30)));
     assert!(!reserved(280, "GAWEAP", (50, 30)));
+}
+
+#[test]
+fn a_surviving_build_radius_keeps_an_outlying_field_available() {
+    let rules = ore_rules();
+    for (building, available) in [("RELAY", true), ("DECOR", false)] {
+        let (mut sim, owner) = ore_arena(&rules, AiProfile::Adaptive, &[(54, 32)]);
+        sim.spawn_object(building, "Russians", 47, 32, 0, &rules).unwrap();
+        assert_eq!(ore_site(&sim, &rules, owner).is_some(), available, "{building}");
+    }
+}
+
+#[test]
+fn two_nearby_refineries_leave_the_next_slot_to_a_different_ore_field() {
+    let rules = ore_rules();
+    let (mut sim, owner) = ore_arena(&rules, AiProfile::Adaptive, &[(20, 42)]);
+    let first = ore_site(&sim, &rules, owner).unwrap();
+    for x in [16, 24] {
+        sim.spawn_object("GAREFN", "Russians", x, 35, 0, &rules).unwrap();
+    }
+    let zones = sim.zone_grid().unwrap().map_for(crate::rules::locomotor_type::MovementZone::Crusher).unwrap();
+    let local = |at: (i16,i16)| {
+        let cell = (at.0 as u16 + 1, at.1 as u16 + 1);
+        [17, 25].into_iter().all(|x| crate::sim::commander_bridge::shared_refinery_area(zones, cell, (x,36)))
+    };
+    assert!(local(first));
+    assert!(!ore_site(&sim, &rules, owner).is_some_and(local));
+}
+
+#[test]
+fn an_old_refinery_node_needs_fresh_demand_after_the_opening_pair() {
+    use crate::sim::ai_base_building::{BuildingExit, exit_building, find_node};
+    let rules = ore_rules();
+    let (mut sim, owner) = ore_arena(&rules, AiProfile::Adaptive, &[]);
+    let index = rules.building_type_index("GAREFN").unwrap();
+    sim.houses.get_mut(&owner).unwrap().base_plan_mut().rebuild([index]);
+    let next = |sim: &mut Simulation| find_node(
+        &sim.substrate, &sim.interner, &sim.session, &mut sim.houses,
+        sim.map.overlay_grid.as_ref(), &rules, owner, -1, None,
+    );
+    sim.spawn_object("GAREFN", "Russians", 16, 35, 0, &rules).unwrap();
+    assert_eq!(next(&mut sim), Some(0));
+    sim.spawn_object("GAREFN", "Russians", 24, 35, 0, &rules).unwrap();
+    assert_eq!(next(&mut sim), None);
+    sim.houses.get_mut(&owner).unwrap().vera_commander_mut().unwrap().wanted_building = Some(index);
+    assert_eq!(next(&mut sim), Some(0));
+
+    let yard = sim.substrate.entities.iter_sorted()
+        .find(|(_, e)| sim.interner.resolve(e.type_ref()) == "GACNST").unwrap().0;
+    let mut effects = crate::sim::world::FrameEffects::default();
+    let product = sim.construct_object_limbo_at_height(
+        "GAREFN", "Russians", 0, 0, 0, 0, &rules, &mut effects,
+    ).unwrap();
+    assert_eq!(exit_building(&mut sim, &rules, yard, product, None, &mut effects),
+        BuildingExit::Failed, "the requested field is no longer productive");
+}
+
+#[test]
+fn harvest_capacity_counts_a_shared_field_once_and_uses_effective_docking_rules() {
+    use crate::sim::ai_ore_sites::HarvestMap;
+    let rules = ore_rules();
+    let (mut sim, owner) = ore_arena(&rules, AiProfile::Adaptive, &[(20, 42), (51, 42)]);
+    // A synthetic miner with an explicit compatible dock, no stock miner ID.
+    let mut miner = rules.object("GAWEAP").unwrap().clone();
+    miner.id = "NewWorker".into();
+    miner.category = crate::rules::object_type::ObjectCategory::Vehicle;
+    miner.harvester = true;
+    miner.storage = 20;
+    miner.movement_zone = crate::rules::locomotor_type::MovementZone::Crusher;
+    miner.dock = vec!["GAREFN".into()];
+    let capacity = |sim: &Simulation, ty: &crate::rules::object_type::ObjectType| HarvestMap {
+        terrain: sim.resolved_terrain().unwrap(),
+        overlays: sim.overlay_grid().unwrap(),
+        zones: sim.zone_grid().unwrap(),
+    }.capacity(sim.entities(), sim.interner(), &rules, owner, ty);
+    assert_eq!(capacity(&sim, &miner), None);
+    for (x, slots) in [(16, 4), (24, 4), (46, 8)] {
+        sim.spawn_object("GAREFN", "Russians", x, 35, 0, &rules).unwrap();
+        assert_eq!(capacity(&sim, &miner), Some(slots));
+    }
+    miner.storage = 65;
+    assert_eq!(capacity(&sim, &miner), Some(4));
+    miner.harvester = false;
+    assert_eq!(capacity(&sim, &miner), None);
+    miner.harvester = true;
+    miner.dock = vec!["OTHER".into()];
+    assert_eq!(capacity(&sim, &miner), None);
+}
+
+#[test]
+fn fragments_do_not_justify_extra_workers() {
+    use crate::sim::ai_ore_sites::field_capacity;
+    let strip = |n, bales| (0..n).map(|x| ((x, 2), bales)).collect();
+    assert_eq!(field_capacity(strip(3, 20), 20), 0);
+    assert_eq!(field_capacity(strip(12, 3), 20), 0);
+    assert_eq!(field_capacity(strip(12, 6), 20), 1);
+    assert_eq!(field_capacity(strip(12, 10), 20), 3);
+    assert_eq!(field_capacity(strip(30, 10), 20), 4);
 }

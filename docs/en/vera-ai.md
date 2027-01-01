@@ -303,21 +303,20 @@ In a LAN game, turns between command frames run at the next one.
   harvester beyond one per refinery. The same minimum applies to refineries
   requested on the regular schedule.
 
-  VERA AI (`TechSiting=yes`
-  in `vera_ai_adaptive.ini`; the historical commanders keep it off) puts a
-  tech building, one that neither makes units nor defends, nor gathers, nor
-  serves units (radar, battle lab, ore purifier, industrial plant, spy
-  satellite, cloning vats, superweapons, and a power plant that explodes when
-  it dies, as the Nuclear Reactor does), where it is safest from what it
-  knows: among the sites within 20 cells of its base's middle where its
-  player could build it with a cell free round it, the one farthest past its
-  base's middle from the enemy bases it has seen and the start places it has
-  not, out of reach of enemy ships from the water where enemy ships can come
-  (8 cells, or the longest that the enemy ships it has seen fire on land, up
-  to 14), three cells clear of its construction yards, factories and
-  refineries (half its death weapon's spread, and clear of its other tech
-  buildings, for one that explodes), away from enemy units it saw near its
-  base lately, near its defenses and not far from its middle. With
+  With `TechSiting=yes`, the current VERA commander ranks legal sites
+  across its build areas. Power, technology, production and service
+  buildings share this search. It weighs enemy bases, recent attacks,
+  friendly cover, spacing and the observed range of naval weapons.
+  A nearby coast adds risk. A weapon already in range costs more.
+  An exposed island can still host buildings. Ground production and
+  service buildings need an approach from the industrial base.
+
+  Refineries weigh ore value against those risks. A reserved refinery
+  stays in its expansion area. A forward barracks can serve an income
+  post, defenses protect local targets and a first shipyard can still
+  use a utility building to extend construction range.
+
+  With
   `TechWalls=yes` it then walls such a building in with its side's wall (not a
   Cloning Vats, whose clones walk out of it), the walls right after the
   building in its plan, where it can legally build the wall, every cell round

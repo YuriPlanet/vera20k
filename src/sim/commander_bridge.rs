@@ -376,6 +376,32 @@ pub fn income_post_access(
     .find(|&id| id != ZONE_INVALID)
 }
 
+/// Ore connectivity and maximum normal transfer distance, in cells.
+pub const ORE_GAP: i32 = 2;
+pub const LOCAL_HAUL: i32 = 16;
+
+/// One mining lane per four cells, with room for at least two loads
+/// per worker. A broad seam can keep a fourth miner busy while the
+/// other three rotate through cutting, returning and docking.
+pub fn field_workers(cells: i64, bales: i64, load: i64) -> i32 {
+    let lanes = if cells >= 24 { 4 } else { 3 };
+    (cells / 4).min(bales / load.max(1) / 2).clamp(0, lanes) as i32
+}
+
+/// Two overlapping collection areas can share a pair of docks only on
+/// the same bank. Unknown connectivity never justifies selling a dock.
+pub fn shared_refinery_area(
+    map: &crate::sim::pathfinding::zone::ZoneMap,
+    a: (u16, u16),
+    b: (u16, u16),
+) -> bool {
+    let dx = i64::from(a.0) - i64::from(b.0);
+    let dy = i64::from(a.1) - i64::from(b.1);
+    let diameter = 2 * i64::from(crate::sim::ai_ore_sites::CLAIM_RADIUS);
+    dx * dx + dy * dy <= diameter * diameter
+        && income_post_access(map, a).is_some_and(|zone| income_post_access(map, b) == Some(zone))
+}
+
 /// Only a fixed land refinery can wait for a new construction yard.
 pub fn stationary_refinery(ty: &ObjectType) -> bool {
     ty.category == crate::rules::object_type::ObjectCategory::Building
@@ -465,6 +491,7 @@ pub fn refinery_field_near(
         building,
         min_value,
         field_centers,
+        false,
     )
     .map(|(_, value)| value)
 }
@@ -2228,6 +2255,79 @@ pub struct IncomingImpact<'r> {
     damage: i32,
     source: u64,
     house: Option<crate::sim::intern::InternedId>,
+}
+
+/// Estimate a single committed shot, including every affected foundation
+/// cell. A second shot can be reconsidered if the attacker keeps its target.
+pub fn next_site_hit(sim: &Simulation, rules: &RuleSet, source: u64, site: u64) -> Option<i32> {
+    use crate::sim::combat::{TargetKind, combat_weapon, fire_error::FireError};
+    let actors = sim.entities();
+    let target = TargetKind::Entity(site);
+    if actors.attack_target_of(source) != Some(target)
+        || !matches!(
+            sim.selected_weapon_fire_error(rules, source, target, true),
+            FireError::Ok | FireError::Rearm | FireError::Facing | FireError::Rotating
+        )
+    {
+        return None;
+    }
+    let frame = sim.session().binary_frame();
+    let (actor, hot) = actors.get_with_hot(source)?;
+    let ty = sim.interner().object_type(actor.type_ref(), rules)?;
+    if hot.rearm_timer().remaining(frame as i32) > 150 || (ty.ammo > 0 && actor.ammo_current() <= 0)
+    {
+        return None;
+    }
+    let facts = combat_weapon::attacker_facts_with_gattling_stage(
+        actor,
+        hot.mission(),
+        ty,
+        actors.gattling(source).stage(),
+    );
+    let (_, Some(selected)) = combat_weapon::select_weapon_against(
+        rules,
+        actor,
+        ty,
+        &facts,
+        Some(&target),
+        actors,
+        sim.terrain_objects(),
+        sim.overlay_grid(),
+        frame,
+        sim.interner(),
+        sim.resolved_terrain(),
+        Some(sim.house_alliances()),
+    )?
+    else {
+        return None;
+    };
+    let weapon = selected.weapon;
+    let wh = selected.warhead;
+    if weapon.damage <= 0 || wh.temporal || wh.mind_control || wh.parasite {
+        return None;
+    }
+    let (building, status) = actors.get_with_status(site)?;
+    let aim = crate::sim::movement::ground_pose::object_target_coords(
+        building,
+        status.on_bridge(),
+        sim.resolved_terrain(),
+        sim.interner().object_type(building.type_ref(), rules),
+    );
+    let cell = (
+        u16::try_from(aim.x / 256).ok()?,
+        u16::try_from(aim.y / 256).ok()?,
+    );
+    IncomingImpact {
+        cell,
+        radius: wh.cell_spread_f64.ceil().clamp(0.0, 128.0) as i32,
+        descending: false,
+        profile: ImpactProfile::Shell { frames: 0, snap: 0 },
+        warhead: wh,
+        damage: weapon.damage,
+        source,
+        house: Some(actor.owner()),
+    }
+    .forecast(sim, rules, site)
 }
 
 pub fn incoming_impacts<'r>(sim: &Simulation, rules: &'r RuleSet) -> Vec<IncomingImpact<'r>> {

@@ -179,6 +179,7 @@ impl HouseAiUnitChoices {
 /// during one decision. Read their needs at most once, and only if a
 /// channel actually asks. Each channel still tallies and draws in order.
 pub(crate) struct TeamDemand<'a> {
+    pub(crate) ore: Option<crate::sim::ai_ore_sites::HarvestMap<'a>>,
     roster: &'a dyn TeamRoster,
     entities: &'a EntityStore,
     owner: InternedId,
@@ -192,6 +193,7 @@ impl<'a> TeamDemand<'a> {
         owner: InternedId,
     ) -> Self {
         Self {
+            ore: None,
             roster,
             entities,
             owner,
@@ -351,6 +353,26 @@ pub(crate) fn choose(
             outranked(plan.choices_for_slot(slot), lead, near, current)
         })
     };
+    // Count the miner supplied by a refinery already under construction.
+    // An idle suggestion must pass the same survey as a new choice.
+    let saturated = |ty: &crate::rules::object_type::ObjectType| {
+        let workers = house.tracking().resource_gatherers();
+        if !ty.harvester || workers < 2 || !house.plays_commander()
+            || !house.ai_rules(rules).vera_brain_tuning().is_some_and(|t|
+                t.next_gen && t.smart_macro && t.refinery_at_ore && t.refineries_per_field)
+        {
+            return false;
+        }
+        let Some(slots) = demand.ore.and_then(|map|
+            map.capacity(entities, interner, rules, owner, ty)) else { return false };
+        let free = production.factories().holders_insertion_ordered().any(|(_, factory)| {
+            factory.owner() == owner
+                && factory.category() == crate::sim::production::ProductionCategory::Building
+                && factory.object().and_then(|o| interner.object_type(o.type_id, rules))
+                    .and_then(|b| b.free_unit.as_deref()).is_some_and(|n| n.eq_ignore_ascii_case(&ty.id))
+        });
+        workers.saturating_add(i32::from(free)) >= slots
+    };
     // A waiting MCV can outlive the plan or the house's last miner.
     // Recheck idle orders without cancelling anything already in production.
     let reconsider = |ty: &crate::rules::object_type::ObjectType| {
@@ -376,7 +398,7 @@ pub(crate) fn choose(
             || rules.type_array_at(kind.category(), current).is_some_and(|ty| {
                 fits(ty) && (production.factories().view(owner, crate::sim::production::category_for_object(ty))
                     .is_some_and(|factory| factory.object.is_some())
-                    || (!last_stand && available(ty) && !reconsider(ty) && !stale(ty)))
+                    || (!last_stand && available(ty) && !reconsider(ty) && !stale(ty) && !saturated(ty)))
             }))
     {
         return;
@@ -401,7 +423,9 @@ pub(crate) fn choose(
                 || !smart_macro_defers_harvester(
                     entities, interner, production, &*houses, rules, owner, index,
                 )
-        }) {
+        })
+        .filter(|&index| !player_rules || rules.type_array_at(ObjectCategory::Vehicle, index)
+            .is_none_or(|ty| !saturated(ty))) {
         // NPSE 2.0 C339D0..C33A34 returns from the harvester branch even
         // for the other channel's type: no team fallback or chooser RNG.
         Some(index) => (!rules.npatch()

@@ -78,32 +78,190 @@ pub(in crate::sim::vera_commander) fn sell_captures(
                 continue;
             }
         }
-        let scheduled = |site| {
-            orders.groups().iter().flatten().any(
-                |e| matches!(e.payload, Command::SellBuilding { entity_id } if entity_id == site),
-            )
-        };
-        if !can_sell_building(sim, rules, id) || scheduled(id) {
+        offer_sale(sim, rules, view, state, orders, id);
+    }
+}
+
+fn offer_sale(
+    sim: &Simulation, rules: &RuleSet, view: &View,
+    state: &mut ArmyState, orders: &mut Orders<'_>, id: u64,
+) {
+    let scheduled = |site| {
+        orders.groups().iter().flatten().any(
+            |e| matches!(e.payload, Command::SellBuilding { entity_id } if entity_id == site),
+        )
+    };
+    if !can_sell_building(sim, rules, id) || scheduled(id) {
+        return;
+    }
+    // Keep a building that actually counts for Short Game. A sale
+    // issued earlier this turn won't show up in the mission yet.
+    if sim.session().game_options().short_game
+        && sustains_base(sim, rules, id)
+        && !view.own.iter().any(|other| {
+            other.id != id
+                && other.kind.building()
+                && other.hp > 0
+                && other.mission != Some(MissionType::Selling)
+                && sustains_base(sim, rules, other.id)
+                && !scheduled(other.id)
+        })
+    {
+        return;
+    }
+    orders.push([Command::SellBuilding { entity_id: id }]);
+    state.strategy.expecting_refund = true;
+}
+
+// Only committed, in-range attackers count. The placement survey also uses
+// remembered contacts, which cannot establish that a sale is necessary.
+pub(in crate::sim::vera_commander) fn sell_under_fire(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+) {
+    let mut incoming = BTreeMap::<u64, i64>::new();
+    for e in view.contacts() {
+        let Some(crate::sim::combat::TargetKind::Entity(id)) = sim.entities().attack_target_of(e.id) else {
             continue;
-        }
-        // Keep a building that actually counts for Short Game. A sale
-        // issued earlier this turn won't show up in the mission yet.
-        if sim.session().game_options().short_game
-            && sustains_base(sim, rules, id)
-            && !view.own.iter().any(|other| {
-                other.id != id
-                    && other.kind.building()
-                    && other.hp > 0
-                    && other.mission != Some(MissionType::Selling)
-                    && sustains_base(sim, rules, other.id)
-                    && !scheduled(other.id)
-            })
+        };
+        let Some(b) = view.unit(id) else { continue };
+        if !b.kind.building()
+            || b.invulnerable
+            || b.hp <= 0
+            || b.mission == Some(MissionType::Selling)
         {
             continue;
         }
-        orders.push([Command::SellBuilding { entity_id: id }]);
-        state.strategy.expecting_refund = true;
+        if !sim.entities().get_with_status(e.id).is_some_and(|(_, status)|
+                status.is_object_alive() && !status.in_limbo() && !status.is_offline())
+        {
+            continue;
+        }
+        if let Some(damage) = crate::sim::commander_bridge::next_site_hit(sim, rules, e.id, id) {
+            *incoming.entry(id).or_default() += i64::from(damage.max(0));
+        }
     }
+    for (id, damage) in incoming {
+        if view.unit(id).is_some_and(|b| damage >= i64::from(b.hp)) {
+            offer_sale(sim, rules, view, state, orders, id);
+        }
+    }
+}
+
+/// Evacuation and ordinary sales are planned independently. Resolve the
+/// last remaining conflict after both batches have been assembled.
+pub(in crate::sim::vera_commander) fn retain_base(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    groups: &mut Vec<Vec<crate::sim::command::CommandEnvelope>>,
+) {
+    if !sim.session().game_options().short_game {
+        return;
+    }
+    let sold: BTreeSet<_> = groups
+        .iter()
+        .flatten()
+        .filter_map(|e| match e.payload {
+            Command::SellBuilding { entity_id } => Some(entity_id),
+            _ => None,
+        })
+        .collect();
+    if sold.is_empty() {
+        return;
+    }
+    let mut keep = None;
+    for b in view.own.iter().filter(|u| {
+        u.kind.building()
+            && u.hp > 0
+            && u.mission != Some(MissionType::Selling)
+            && sustains_base(sim, rules, u.id)
+    }) {
+        if !sold.contains(&b.id) {
+            return;
+        }
+        keep = keep.max(Some((b.hp, b.id)));
+    }
+    if let Some((_, id)) = keep {
+        for group in groups.iter_mut() {
+            group
+                .retain(|e| !matches!(e.payload,Command::SellBuilding{entity_id} if entity_id==id));
+        }
+        groups.retain(|g| !g.is_empty());
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_legal_sale_needs_lethal_fire_on_the_actual_site() {
+    use super::tests::{engineer_at, huts_view};
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    let mut rules = RuleSet::from_ini(&clear_ground_ini("[Countries]\n0=Americans\n1=Russians\n[BuildingTypes]\n0=SHOP\n[SHOP]\nStrength=1000\nCost=1100\nFactory=UnitType\n[VehicleTypes]\n0=RAIDER\n[RAIDER]\nStrength=300\nSpeed=6\nPrimary=Gun\n[Gun]\nDamage=100\nROF=100\nRange=8\nProjectile=Shell\nWarhead=AP\n[Projectiles]\n0=Shell\n[Shell]\nAG=yes\n[Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n")).unwrap();
+    rules.set_buildup_control_for_test("SHOP", [0, 17, 3]);
+    let mut sim = rival_arena_with_size(&rules, 3, 64);
+    sim.intern_rule_type_ids(&rules);
+    let id = sim
+        .spawn_object("SHOP", "Americans", 20, 20, 0, &rules)
+        .unwrap();
+    let shooter = sim
+        .spawn_object("RAIDER", "Russians", 25, 20, 0, &rules)
+        .unwrap();
+    let mut v = huts_view(
+        300,
+        vec![Own {
+            type_id: sim.interner().get("SHOP").unwrap(),
+            kind: Kind::Building,
+            hp: 80,
+            ..engineer_at(id, (20, 20))
+        }],
+        vec![],
+    );
+    v.owner = sim.interner().get("Americans").unwrap();
+    v.seen.push(Seen {
+        id: shooter,
+        type_id: sim.interner().get("RAIDER").unwrap(),
+        kind: Kind::Vehicle,
+        owner: sim.interner().get("Russians").unwrap(),
+        cell: (25, 20),
+        hp: 300,
+        on_bridge: false,
+        cargo: vec![],
+        invulnerable: false,
+    });
+    let sold = |sim: &Simulation, v: &View| {
+        let mut orders = Orders::new(v.owner, 300, 300);
+        let mut state = ArmyState::default();
+        sell_under_fire(sim, &rules, v, &mut state, &mut orders);
+        orders
+            .groups()
+            .iter()
+            .flatten()
+            .any(|e| matches!(e.payload,Command::SellBuilding{entity_id} if entity_id==id))
+    };
+    assert!(!sold(&sim, &v));
+    assert!(crate::sim::combat::install_entity_attack_target_for_test(
+        sim.entities_mut_for_test(),
+        shooter,
+        id
+    ));
+    assert!(!sold(&sim, &v), "keep the last short-game structure");
+    let second = sim.spawn_object("SHOP", "Americans", 34, 20, 0, &rules).unwrap();
+    v.own.push(Own { id: second, cell:(34,20), ..v.own[0].clone() });
+    assert!(sold(&sim, &v));
+    v.own[0].invulnerable = true;
+    assert!(!sold(&sim, &v));
+    v.own[0].invulnerable = false;
+    v.own[0].hp = 240;
+    assert!(!sold(&sim, &v));
+    v.own[0].hp = 80;
+    let mut batch = Orders::new(v.owner, 300, 300);
+    batch.push([Command::SellBuilding { entity_id: id }, Command::SellBuilding { entity_id: second }]);
+    let mut groups = batch.into_groups();
+    retain_base(&sim, &rules, &v, &mut groups);
+    assert_eq!(groups.iter().flatten().count(), 1);
 }
 
 #[cfg(all(test, tests_sim_commander))]

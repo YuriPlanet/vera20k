@@ -202,7 +202,7 @@ fn tech_site(
     owner: InternedId,
     ty: &ObjectType,
 ) -> Option<(i16, i16)> {
-    super::tech_site(&sim.open_site_test(rules, owner, ty)?, true)
+    super::preferred_site(&sim.open_site_test(rules, owner, ty)?, true)
 }
 
 /// [`super::read_scene`] on the world `sim`.
@@ -556,7 +556,7 @@ fn other_houses_and_buildings_keep_the_bases_own_search() {
         );
     }
     let (sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 0);
-    for name in ["POWR", "WEAP", "REFN", "PILL", "DEPOT"] {
+    for name in ["POWR", "WEAP", "REFN", "PILL"] {
         assert_eq!(
             tech_site(&sim, &rules, owner, rules.object(name).unwrap()),
             None,
@@ -1716,13 +1716,13 @@ fn a_second_barracks_and_a_tower_can_cover_a_remote_derrick() {
     remember_enemy_base(&mut sim, owner, (61, 31));
     sim.spawn_object("PUMP", "Russians", 51, 31, 0, &rules)
         .unwrap();
-    assert!(tech_site(&sim, &rules, owner, barracks).is_none());
+    assert!(tech_site(&sim, &rules, owner, barracks).unwrap().0 < 41);
     sim.spawn_object("BARR", "Russians", 30, 36, 0, &rules)
         .unwrap();
     let post = tech_site(&sim, &rules, owner, barracks).expect("room behind the derrick");
     assert!(post.0 < 51 && distance((post.0.into(), post.1.into()), (51, 31)) <= 8);
     assert!(
-        super::tech_site(&sim.open_site_test(&rules, owner, barracks).unwrap(), false).is_none()
+        super::preferred_site(&sim.open_site_test(&rules, owner, barracks).unwrap(), false).unwrap().0 < 41
     );
     assert!(tech_site(&sim, &rules, owner, tower).is_none());
     assert_eq!(
@@ -1746,10 +1746,10 @@ fn a_second_barracks_and_a_tower_can_cover_a_remote_derrick() {
         .set_building_online_for_test(true);
     sim.spawn_object("PUMP", "Russians", 61, 31, 0, &rules)
         .unwrap();
-    assert!(tech_site(&sim, &rules, owner, barracks).is_none());
+    assert!(tech_site(&sim, &rules, owner, barracks).unwrap().0 < 41);
     assert!(tech_site(&sim, &rules, owner, rules.object("AA").unwrap()).is_none());
     assert!(tech_site(&sim, &rules, owner, rules.object("PROTECTED").unwrap()).unwrap().0 < 41);
-    assert!(super::tech_site(&sim.open_site_test(&rules, owner, tower).unwrap(), false).is_none());
+    assert!(super::preferred_site(&sim.open_site_test(&rules, owner, tower).unwrap(), false).is_none());
     let front = tech_site(&sim, &rules, owner, tower).unwrap();
     assert!((52..=56).contains(&front.0), "{front:?}");
     assert_eq!(
@@ -1764,7 +1764,7 @@ fn income_posts_require_recurring_cash_distance_and_a_quiet_home() {
     let rules = oil_rules();
     let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 8000);
     let barracks = rules.object("BARR").unwrap();
-    let at = |s: &Simulation| tech_site(s, &rules, owner, barracks);
+    let at = |s: &Simulation| place_at_income_post(&s.open_site_test(&rules, owner, barracks)?, true);
     remember_enemy_base(&mut sim, owner, (60, 31));
     sim.spawn_object("BARR", "Russians", 30, 36, 0, &rules)
         .unwrap();
@@ -1813,7 +1813,7 @@ fn no_barracks_when_only_the_far_bank_has_room_behind_the_derrick() {
         .unwrap();
     sim.spawn_object("PUMP", "Russians", 51, 31, 0, &rules)
         .unwrap();
-    let at = |s: &Simulation| tech_site(s, &rules, owner, rules.object("BARR").unwrap());
+    let at = |s: &Simulation| place_at_income_post(&s.open_site_test(&rules, owner, rules.object("BARR")?)?, true);
     assert!(at(&sim).is_some());
     crate::sim::arena_fixture::flood(&mut sim, &rules, 64, (0..64).map(|y| (50, y)));
     assert_eq!(at(&sim), None);
@@ -2260,4 +2260,140 @@ fn an_oversized_build_radius_only_searches_the_map() {
         admits(&sim, &rules, owner, lab, (i32::from(site.0), i32::from(site.1))),
         Some(site)
     );
+}
+
+#[test]
+fn aircraft_production_and_land_service_use_open_rear_sites() {
+    let rules = tech_rules_with_extra(false,
+        "[BuildingTypes]\n16=STRIP\n17=PAD\n18=WORKS\n\
+         [STRIP]\nStrength=600\nFactory=AircraftType\n[PAD]\nStrength=500\nUnitReload=yes\n\
+         [WORKS]\nStrength=600\nUnitRepair=yes\n");
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 10000);
+    remember_enemy_base(&mut sim, owner, (58, 31));
+    for name in ["STRIP", "PAD", "WORKS", "DEPOT"] {
+        let mut ty = rules.object(name).unwrap().clone();
+        let at = tech_site(&sim, &rules, owner, &ty).expect(name);
+        assert!(at.0 < 31, "{name} at {at:?}");
+        assert!(!is_tech_building(&ty));
+        ty.naval = true;
+        assert!(tech_site(&sim, &rules, owner, &ty).is_none());
+    }
+    let mut former = rules.object("WORKS").unwrap().clone();
+    former.unit_repair = false;
+    former.power = 200;
+    // Switching to power production removes the repair access constraint,
+    // but the same site risk still matters.
+    assert!(tech_site(&sim, &rules, owner, &former).unwrap().0 < 31);
+    former.is_base_defense = true;
+    assert!(tech_site(&sim, &rules, owner, &former).is_none());
+}
+
+#[test]
+fn a_rear_provider_across_water_is_only_useful_to_aircraft() {
+    let rules = tech_rules_with_extra(false, "[BuildingTypes]\n16=STRIP\n[STRIP]\nStrength=600\nFactory=AircraftType\n");
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 10_000);
+    remember_enemy_base(&mut sim, owner, (58, 31));
+    sim.spawn_object("POWR", "Russians", 7, 31, 0, &rules).unwrap();
+    crate::sim::arena_fixture::flood(&mut sim, &rules, 64, (0..64).map(|y| (16, y)));
+    let at = |name| tech_site(&sim, &rules, owner, rules.object(name).unwrap()).unwrap().0;
+    for name in ["DEPOT", "BARR", "WEAP"] {
+        assert!(at(name) > 16, "{name}");
+    }
+    assert!(at("STRIP") < 16);
+}
+
+#[test]
+fn a_known_gun_covers_the_nearest_edge_even_behind_the_base() {
+    let fire = LandFire { guns: vec![((10, 31), 12)], size: (3, 3) };
+    assert!(fire.covers((22, 30)));
+    assert!(!fire.covers((23, 30)));
+    let rules = tech_rules_with_extra(false,
+        "[BuildingTypes]\n16=HELIPAD\n[HELIPAD]\nStrength=400\nHelipad=yes\nNumberOfDocks=2\nPower=10\n");
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 10_000);
+    remember_enemy_base(&mut sim, owner, (58, 31));
+    assert!(tech_site(&sim, &rules, owner, rules.object("HELIPAD").unwrap()).unwrap().0 < 31);
+}
+
+#[test]
+fn inland_power_and_labs_respect_a_remapped_carriers_actual_launch_range() {
+    for (land, child, reach) in [(0, 0, true), (1, 0, false), (0, 1, false)] {
+        let rules = tech_rules_with_extra(false, &format!(
+            "[VehicleTypes]\n0=DECK\n[AircraftTypes]\n0=PAYLOAD\n\
+             [DECK]\nNaval=yes\nStrength=900\nPrimary=Flight\nSpawns=PAYLOAD\nSpawnsNumber=3\nLandTargeting={land}\n\
+             [PAYLOAD]\nStrength=50\nLandTargeting={child}\nSpawned=yes\nMissileSpawn=yes\n\
+             [Flight]\nDamage=60\nWarhead=HE\nSpawner=yes\nRange=25\nProjectile=Guided\n[Guided]\nAG=yes\n"
+        ));
+        let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 10000);
+        water_north(&mut sim, owner, 11);
+        let ship = Remembered {
+            owner: sim.interner.get("Americans").unwrap(),
+            type_id: sim.interner.get("DECK").unwrap(),
+            cell: (31, 8), hp: 900, building: false, seen: 0, lost: false, cargo: vec![],
+        };
+        sim.vera_commander_mut(owner).unwrap().memory.objects.insert(9300, ship);
+        let lab = rules.object("LAB").unwrap();
+        let shore = read_scene(&sim, &rules, owner, lab).unwrap().shore.unwrap();
+        assert_eq!(shore.range >= 25, reach);
+        assert_eq!(shore.exposure((30, 29), (3, 3)) > 0, reach);
+        let power = tech_site(&sim, &rules, owner, rules.object("POWR").unwrap());
+        if reach {
+            assert!(power.unwrap().1 > 31);
+        }
+    }
+}
+
+#[test]
+fn dock_ranking_balances_ore_shore_and_immediate_fire() {
+    let scene = Scene {
+        center: (30, 30),
+        shore: Some(Shore::read((0, 0), (64, 64), 25, |_, y| y < 10)),
+        ..Default::default()
+    };
+    let dock = |row, value| crate::sim::ai_ore_sites::Candidate {
+        site: (30, row), center: (31, row + 1), value, yard_level: 0,
+    };
+    let admit = |c: &crate::sim::ai_ore_sites::Candidate| {
+        (c.site.1 > 12).then_some((30, c.site.1 as i16))
+    };
+    let mut guns = LandFire { guns: vec![], size: (3, 3) };
+    let pick = |guns: &LandFire, value| {
+        ranked_dock(&scene, guns, &[dock(12, 5000), dock(20, 1000), dock(35, value)], (3, 3), admit)
+    };
+    assert_eq!(pick(&guns, 980), Some(((30, 35), 980)));
+    assert_eq!(pick(&guns, 600), Some(((30, 20), 1000)));
+    guns.guns.push(((32, 22), 6));
+    assert_eq!(pick(&guns, 600), Some(((30, 35), 600)));
+    assert_eq!(ranked_dock(&scene, &guns, &[dock(20, 900)], (3, 3), admit), Some(((30, 20), 900)));
+    assert_eq!(ranked_dock(&scene, &guns, &[dock(12, 900)], (3, 3), admit), None);
+}
+
+#[test]
+fn a_defended_shore_can_beat_an_exposed_inland_front() {
+    let scene = Scene {
+        center: (31, 32), threats: vec![(56, 32)], defenses: vec![(22, 23)],
+        shore: Some(Shore::read((0, 0), (64, 64), 20, |_, y| y < 12)),
+        ..Default::default()
+    };
+    let guns = LandFire { guns: vec![], size: (3, 3) };
+    let value = |at| placement_score(&scene, &guns, at, guns.size, false);
+    assert!(value((21, 21)) > value((45, 33)));
+    assert!(value((21, 33)) > value((21, 21)));
+}
+
+#[test]
+fn production_and_utilities_share_rear_sites_without_losing_their_roles() {
+    let rules = tech_rules_with_extra(false,
+        "[BuildingTypes]\n16=HALL\n17=SHOP\n18=SALVAGE\n19=BACKUP\n\
+         [HALL]\nStrength=900\nFactory=InfantryType\n[SHOP]\nStrength=800\nFactory=UnitType\n\
+         [SALVAGE]\nStrength=600\nGrinding=yes\n[BACKUP]\nStrength=300\nPower=100\n");
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 10000);
+    remember_enemy_base(&mut sim, owner, (58, 31));
+    for name in ["WEAP", "BARR", "HALL", "SHOP", "SALVAGE", "BACKUP", "POWR", "LAB", "PROTECTED"] {
+        let ty = rules.object(name).unwrap();
+        let site = tech_site(&sim, &rules, owner, ty).expect(name);
+        assert!(site.0 < 31, "{name} at {site:?}");
+    }
+    for name in ["PILL", "REFN", "YARD", "WALL"] {
+        assert!(tech_site(&sim, &rules, owner, rules.object(name).unwrap()).is_none(), "{name}");
+    }
 }
