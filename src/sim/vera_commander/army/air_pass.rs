@@ -52,8 +52,11 @@ pub(super) fn observe(
 ) {
     let now = v.frame;
     state.missed_strikes.retain(|&id, miss| {
+        // A guard can briefly disappear from contacts during a melee
+        // attack. Keep a confirmed miss through that gap without ever
+        // supplying a target to a pilot. Discard stale unseen entries.
         v.contact(id)
-            .is_some_and(|e| e.hp > 0 && unchanged(miss, e, now))
+            .map_or(now < miss.retry, |e| e.hp > 0 && unchanged(miss, e, now))
     });
     let mut complete = Vec::new();
     state.air_passes.retain(|&pilot, pass| {

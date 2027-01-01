@@ -1337,3 +1337,24 @@ fn air_pass_credits_the_guided_shot_even_if_ammo_updates_later() {
     air_pass::observe(&a.view, &a.profiles, &mut s, |_, _| false);
     assert!(air_pass::waiting(&s, &a.view.seen[0], a.view.frame + 1900));
 }
+
+#[test]
+fn air_pass_a_brief_loss_of_sight_does_not_reset_a_confirmed_escape() {
+    let (mut a, mut s) = air_pass_case();
+    a.next_think(|j| j.airborne = true);
+    air_pass::observe(&a.view, &a.profiles, &mut s, |_, _| false);
+    a.view.seen[0].cell.0 += 4;
+    air_pass::diverted(&a.view, &mut s, 1, 50);
+    let mut guard = a.view.seen.pop().unwrap();
+    a.view.frame += 300;
+    air_pass::observe(&a.view, &a.profiles, &mut s, |_, _| false);
+    guard.hp -= 33;
+    guard.cell = (19, 12);
+    a.view.seen.push(guard);
+    air_pass::observe(&a.view, &a.profiles, &mut s, |_, _| false);
+    assert!(air_pass::waiting(&s, &a.view.seen[0], a.view.frame));
+    a.view.seen.clear();
+    a.view.frame += 3000;
+    air_pass::observe(&a.view, &a.profiles, &mut s, |_, _| false);
+    assert!(s.missed_strikes.is_empty());
+}
