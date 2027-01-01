@@ -1713,6 +1713,55 @@ fn production_start_price_is_owned_only_by_the_entity_store_column() {
     }
 }
 
+/// Cloak state lives only in the `Columns` column
+/// (`sim/entity_store/cloak.rs`). `GameEntity` and `Attachments` no
+/// longer carry a cloak field, and no other production file defines a
+/// cloak accessor or writer: readers and writers go through the store.
+/// `sim/game_entity/wire.rs` keeps only the serialized wire field.
+#[test]
+fn cloak_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if matches!(
+            file.rel.as_str(),
+            "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
+        ) {
+            assert!(
+                !production.contains("\n    cloak:"),
+                "{} still carries a cloak field",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        if file.rel.as_str() != "sim/entity_store/cloak.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn cloak(",
+                "fn cloak_at(",
+                "fn cloak_mut(",
+                "fn install_cloak(",
+                "fn install_cloak_record(",
+                "fn install_cloak_state(",
+                "fn update_cloak(",
+                "fn remove_cloak(",
+                "fn set_cloak_for_test(",
+                "fn cloak_or_insert_for_test(",
+                "fn take_cloak_for_test(",
+                "fn cloak_mut_for_test(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
 /// Occurrences of `ident` as a whole identifier.
 fn count_identifier(text: &str, ident: &str) -> usize {
     let bytes = text.as_bytes();

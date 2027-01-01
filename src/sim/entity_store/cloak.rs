@@ -4,13 +4,21 @@
 //! mirrors it. Writes go through `EntityStore` so wake and touch invalidation
 //! stay on the same path as the other row components.
 
-use super::EntityStore;
+use super::{EntitySlot, EntityStore};
 use crate::sim::cloak_disguise_state::CloakRuntime;
 
 impl EntityStore {
     pub fn cloak(&self, stable_id: u64) -> Option<&CloakRuntime> {
         let slot = self.slot(stable_id)?;
         self.cols.cloaks.get(slot)
+    }
+
+    /// The cloak state at a live `slot`. Never wakes, allocates or
+    /// touches the logs.
+    #[inline]
+    pub fn cloak_at(&self, slot: EntitySlot) -> Option<&CloakRuntime> {
+        debug_assert!(self.slot_matches(slot), "stale EntitySlot {slot:?}");
+        self.cols.cloaks.get(slot.index())
     }
 
     /// Keep a read-only tick from waking an actor. A changed cloak goes

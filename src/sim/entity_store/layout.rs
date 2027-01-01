@@ -311,7 +311,7 @@ impl serde::Serialize for EntityStore {
                 &GameEntityWireRef::from_parts(
                     entity,
                     self.hot_at(slot),
-                    self.cloak(id),
+                    self.cloak_at(slot),
                     self.damage_fires_sparse_at(slot),
                     self.voxel_recoil_slot_at(slot).as_deref(),
                     self.rocking_at(slot),
