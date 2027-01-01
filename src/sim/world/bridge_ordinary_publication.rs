@@ -42,7 +42,7 @@ pub fn repair_from_engineer(
     rules: &RuleSet,
     engineer: u64,
     frame_effects: &mut FrameEffects<'_>,
-) -> Result<bool, String> {
+) -> Result<(), String> {
     let mut live = LivePublication {
         sim,
         rules,
@@ -60,8 +60,9 @@ pub fn repair_from_engineer(
         // The span validated its bridge record before it built the deck, and
         // asks for no connectivity when another route already joins the banks.
         live.update_bridge_connectivity(false)?;
+        live.sim.navigation_requests.bridge_changed();
     }
-    Ok(changed)
+    Ok(())
 }
 
 /// Infantry519C07..519D12 selects the receiver from every cell in the 5x5
@@ -284,7 +285,7 @@ impl OrdinaryBridgeHost for LiveOrdinary<'_, '_> {
         self.live.update_bridge_connectivity(true)
     }
     fn rebuild_rectangle(&mut self, rect: Rect) -> Result<(), String> {
-        crate::sim::pathfinding::zone_incremental::recalculate_zone_rectangle(self.live, rect)
+        crate::sim::pathfinding::zone::recalculate_zone_rectangle(self.live, rect)
     }
 }
 

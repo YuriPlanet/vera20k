@@ -35,6 +35,12 @@ fn main() {
             "_seh_filter_exe"
         };
         println!("cargo::rustc-link-arg-bin=vera20k=/include:{symbol}");
+        if links_crt_statically() {
+            // Static UCRT's exception_filter.obj also defines the override and is
+            // still pulled in for its signal tables. Keep the first definition
+            // (this crate's) instead of failing the link with a duplicate symbol.
+            println!("cargo::rustc-link-arg-bin=vera20k=/force:multiple");
+        }
     }
     if target_os == "windows" {
         embed_windows_resources();
@@ -176,6 +182,11 @@ fn embed_windows_resources() {
 
 #[cfg(not(windows))]
 fn embed_windows_resources() {}
+
+fn links_crt_statically() -> bool {
+    std::env::var("CARGO_CFG_TARGET_FEATURE")
+        .is_ok_and(|features| features.split(',').any(|feature| feature == "crt-static"))
+}
 
 fn game_stack_link_arg(target_os: &str, target_env: &str) -> Option<String> {
     if target_os != "windows" {

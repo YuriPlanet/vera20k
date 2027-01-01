@@ -67,6 +67,52 @@ pub(crate) const MAP_LAYOUT: Origin = Origin::External(3);
 /// The player's co-pilot client module's nodes (`Copilots/<name>.wasm`).
 pub(crate) const PLAYER_MODULE: Origin = Origin::External(4);
 
+/// Auto Commander sends literal English captions. Keep the original for
+/// players whose installed language files predate these string-table keys.
+pub(super) const AUTO_COMMANDER_BUTTONS: [(&str, &str); 12] = [
+    ("Auto Commander: ON", "VERA:AutoCommanderOn"),
+    ("Auto Commander: OFF", "VERA:AutoCommanderOff"),
+    ("Settings", "VERA:AutoCommanderSettings"),
+    ("Close", "VERA:AutoCommanderClose"),
+    ("Build Base: ON", "VERA:AutoCommanderBuildOn"),
+    ("Build Base: OFF", "VERA:AutoCommanderBuildOff"),
+    ("Train Army: ON", "VERA:AutoCommanderTrainOn"),
+    ("Train Army: OFF", "VERA:AutoCommanderTrainOff"),
+    ("Fight & Attack: ON", "VERA:AutoCommanderFightOn"),
+    ("Fight & Attack: OFF", "VERA:AutoCommanderFightOff"),
+    ("Superweapons: ON", "VERA:AutoCommanderSuperweaponsOn"),
+    ("Superweapons: OFF", "VERA:AutoCommanderSuperweaponsOff"),
+];
+
+/// Only the loaded co-pilot's own buttons get its translations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PlayerLabels {
+    Original,
+    AutoCommander,
+}
+
+impl PlayerLabels {
+    fn for_file(file: &str) -> Self {
+        if crate::util::mod_library::module_name(file)
+            .is_some_and(|name| name.eq_ignore_ascii_case("Auto Commander"))
+        {
+            Self::AutoCommander
+        } else {
+            Self::Original
+        }
+    }
+
+    fn button(self, text: &str) -> &str {
+        if self == Self::Original {
+            return text;
+        }
+        AUTO_COMMANDER_BUTTONS
+            .iter()
+            .find_map(|&(caption, key)| (caption == text).then_some(key))
+            .unwrap_or(text)
+    }
+}
+
 /// The nine `Hold` values (appendix 8.3, enum 21), by their number.
 const HOLDS: [&str; 9] = [
     "TopLeft",
@@ -703,10 +749,8 @@ pub(crate) struct UiTree {
     /// The interface's clock (milliseconds) the animations play on
     /// ([`UiTree::set_clock`]).
     now_ms: u64,
-    /// Whether a player co-pilot slot is currently loaded, which reserves its
-    /// node slice out of the non-host share without shrinking mod/map limits
-    /// in matches without a co-pilot.
-    player_loaded: bool,
+    /// A loaded player co-pilot reserves its own share of nodes.
+    player: Option<PlayerLabels>,
     /// Active stacked Multi-Mod `ui.wasm` layer indices (`k >= 1`) that receive
     /// `Owner::Engine` and `MAP_CLICK` events.
     active_mod_layers: Vec<u8>,
@@ -747,16 +791,13 @@ impl UiTree {
             pointer_seen: false,
             attached: 0,
             now_ms: 0,
-            player_loaded: false,
+            player: None,
             active_mod_layers: Vec::new(),
         }
     }
 
-    /// Marks whether a player co-pilot slot is active in this match so mod and
-    /// map modules keep their full half of the non-host node cap whenever no
-    /// co-pilot is loaded.
-    pub(crate) fn set_player_loaded(&mut self, loaded: bool) {
-        self.player_loaded = loaded;
+    pub(crate) fn set_player(&mut self, file: Option<&str>) {
+        self.player = file.map(PlayerLabels::for_file);
     }
 
     /// The interface's clock is `now_ms`: what the nodes' animations play
@@ -857,7 +898,7 @@ impl UiTree {
     /// at least 1) and mod/map split the rest equally.
     fn cap(&self, gui: &Gui, source: Source) -> usize {
         let share = MOD_MODULE.share(gui.node_limit());
-        if !self.player_loaded {
+        if self.player.is_none() {
             return match source {
                 Source::Mod | Source::Map => share / 2,
                 Source::Player => 0,
@@ -1617,7 +1658,12 @@ impl UiTree {
                 if record.value.take().is_some() {
                     let _ = gui.clear(node, Prop::Text);
                 }
-                (Prop::Label, Value::Text(text.to_owned()))
+                let label = if slot_origin.is_player() && record.kind == Kind::Button {
+                    self.player.map_or(text, |player| player.button(text))
+                } else {
+                    text
+                };
+                (Prop::Label, Value::Text(label.to_owned()))
             }
             (Some(NodeProp::Art), Kind::Button | Kind::Image) => {
                 (Prop::Art, Value::Text(text.to_owned()))
@@ -1714,7 +1760,7 @@ impl UiTree {
         self.capture.remove(&origin);
         self.events.remove(&origin);
         if origin.is_player() {
-            self.player_loaded = false;
+            self.player = None;
         }
         if let super::SlotOrigin::Mod(k) = origin
             && k > 0
@@ -2731,6 +2777,87 @@ mod tests {
 
     const SCREEN: Rect = Rect::new(0, 0, 800, 600);
 
+    #[test]
+    fn auto_commander_labels_belong_only_to_its_own_buttons() {
+        let mut tree = UiTree::new();
+        let mut gui = Gui::new(256);
+        tree.set_player(Some("Auto Commander 0.1.0.wasm"));
+        let set = |tree: &mut UiTree, gui: &mut Gui, source, kind, text: &str| {
+            let (handle, status) = tree
+                .create(gui, source, MapUi::Overlay, kind, 0, &[])
+                .unwrap();
+            assert_eq!(status, Status::Ok);
+            assert_eq!(
+                tree.set_bytes(
+                    gui,
+                    source,
+                    MapUi::Overlay,
+                    handle,
+                    prop("Label"),
+                    text.as_bytes()
+                )
+                .unwrap(),
+                Status::Ok
+            );
+            gui.get(node_of(tree, handle), Prop::Label)
+                .unwrap()
+                .cloned()
+        };
+        let settings = |tree: &mut UiTree, gui: &mut Gui, source| {
+            set(tree, gui, source, node_kind::BUTTON, "Settings")
+        };
+        for source in [Source::Map, Source::Mod] {
+            assert_eq!(
+                settings(&mut tree, &mut gui, source),
+                Some(Value::Text("Settings".into()))
+            );
+        }
+        assert_eq!(
+            set(
+                &mut tree,
+                &mut gui,
+                Source::Player,
+                node_kind::TEXT,
+                "Close"
+            ),
+            Some(Value::Text("Close".into()))
+        );
+        assert_eq!(
+            set(
+                &mut tree,
+                &mut gui,
+                Source::Player,
+                node_kind::BUTTON,
+                "New task"
+            ),
+            Some(Value::Text("New task".into()))
+        );
+        assert_eq!(
+            settings(&mut tree, &mut gui, Source::Player),
+            Some(Value::Text("VERA:AutoCommanderSettings".into()))
+        );
+        tree.remove_source(&mut gui, Source::Player);
+        assert_eq!(tree.cap(&gui, Source::Player), 0);
+        tree.set_player(Some("Another Helper 0.1.0.wasm"));
+        assert_eq!(
+            settings(&mut tree, &mut gui, Source::Player),
+            Some(Value::Text("Settings".into()))
+        );
+    }
+
+    #[test]
+    fn auto_commander_button_keys_round_trip_the_published_captions() {
+        let labels = PlayerLabels::for_file("Auto Commander 0.1.0.wasm");
+        let texts = crate::i18n::shipped_texts(|key| {
+            key.starts_with("VERA:AUTOCOMMANDER") && key != "VERA:AUTOCOMMANDERABOUT"
+        });
+        let english: Vec<_> = texts.iter().filter(|(tag, _, _)| tag == "en").collect();
+        assert_eq!(english.len(), 12);
+        for (_, key, text) in english {
+            assert_eq!(labels.button(text).to_ascii_uppercase(), *key);
+        }
+    }
+
     fn node_of(tree: &UiTree, handle: i64) -> NodeId {
         let Some(Target::Node(serial)) = target(handle) else {
             panic!("{handle:#x} is a node");
@@ -3022,7 +3149,7 @@ mod tests {
         // With a co-pilot loaded, the player slot receives its bounded slice
         // (12 / 6 = 2) and mod/map split the rest (5 each).
         let (mut gui, mut tree) = (Gui::new(16), UiTree::new());
-        tree.set_player_loaded(true);
+        tree.set_player(Some("test.wasm"));
         for _ in 0..2 {
             let (_, status) = tree
                 .create(
@@ -3482,7 +3609,7 @@ mod tests {
     #[test]
     fn player_copilot_cannot_capture_map_clicks_or_create_dismissable_nodes() {
         let (mut gui, mut tree) = (Gui::new(64), UiTree::new());
-        tree.set_player_loaded(true);
+        tree.set_player(Some("test.wasm"));
         let capture = prop("CaptureMapClick");
         let dismissable = prop("Dismissable");
 
@@ -3611,7 +3738,7 @@ mod tests {
     #[test]
     fn player_copilot_find_read_and_tree_events_are_isolated_from_mod_map_engine() {
         let (mut gui, mut tree) = (Gui::new(256), UiTree::new());
-        tree.set_player_loaded(true);
+        tree.set_player(Some("test.wasm"));
 
         // Engine chrome node.
         let chrome = gui.create(NodeKind::Dialog, None).unwrap();

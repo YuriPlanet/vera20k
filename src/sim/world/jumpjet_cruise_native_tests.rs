@@ -261,11 +261,7 @@ fn supplied_world(
         )
         .expect("stock SHAD constructor");
     {
-        let (actor, mut hot) = sim
-            .substrate
-            .entities
-            .hot_slot_mut_for_test(id)
-            .unwrap();
+        let (actor, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(id).unwrap();
         hot.status_mut()
             .lifecycle_mut_for_test()
             .set_in_limbo_for_test(false);
@@ -390,11 +386,7 @@ fn supplied_world(
             )
             .expect("foreign supplied SHAD identity");
         {
-            let (foreign, mut hot) = sim
-                .substrate
-                .entities
-                .hot_slot_mut_for_test(other)
-                .unwrap();
+            let (foreign, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(other).unwrap();
             hot.status_mut()
                 .lifecycle_mut_for_test()
                 .set_in_limbo_for_test(false);
@@ -890,7 +882,6 @@ fn execute_step(
                     touched_down: false,
                     impact: false,
                     crash_latched: false,
-                    bridge_state_changed: false,
                     per_cell_error: None,
                 };
                 let phase = match label {

@@ -104,23 +104,74 @@ pub(crate) fn update_strategy(
     let Some(house) = sim.houses.get(&owner) else {
         return;
     };
-    if !house.strategy_timer().expired(frame) {
-        return;
-    }
-    if house.is_controlled_by_human(sim.session.rule_policy()) {
-        // Ares4F9004 hook10034CD0 calls AI_TryFireSW for humans, after
-        // the existing strategy timer gate, without restarting that timer.
-        if rules.ares_form() {
-            crate::sim::superweapon::ai_fire::try_fire(sim, rules, owner, registry, frame_effects);
+    let phobos_delay = phobos_ai_super_weapon_delay(rules);
+    if house.strategy_timer().expired(frame) {
+        if house.is_controlled_by_human(sim.session.rule_policy()) {
+            // Ares4F9004 hook10034CD0 calls AI_TryFireSW for humans, after
+            // the existing strategy timer gate, without restarting that timer.
+            if rules.ares_form() {
+                crate::sim::superweapon::ai_fire::try_fire(
+                    sim,
+                    rules,
+                    owner,
+                    registry,
+                    frame_effects,
+                );
+            }
+        } else if !house.multiplay_passive() {
+            let delay = building_strategy(sim, rules, owner, registry, frame_effects);
+            if let Some(house) = sim.houses.get_mut(&owner) {
+                house.restart_strategy_timer(frame, delay);
+            }
         }
+    }
+    if let Some(delay) = phobos_delay {
+        phobos_ai_super_weapon_update(sim, rules, owner, registry, frame_effects, delay);
+    }
+}
+
+/// Phobos `[General] AISuperWeaponDelay=`: `Some` replaces the stock
+/// 106..112 frame Strategy cadence for computer superweapon checks.
+pub(crate) fn phobos_ai_super_weapon_delay(rules: &RuleSet) -> Option<i32> {
+    rules
+        .phobos()
+        .then_some(rules.general.phobos_ai_super_weapon_delay)
+        .flatten()
+}
+
+/// Phobos `HouseClass_AI_Superweapons @ 0x4F9038`: with the key set, every
+/// non-human, non-neutral house gets a per-house delay timer; when it has
+/// time left the frame is skipped, otherwise it restarts and calls
+/// `AI_TryFireSW` (subject to the campaign/IQ gate). A delay of zero or less
+/// never blocks the frame.
+fn phobos_ai_super_weapon_update(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    frame_effects: &mut FrameEffects<'_>,
+    delay: i32,
+) {
+    let frame = sim.session.binary_frame() as i32;
+    let Some(house) = sim.houses.get_mut(&owner) else {
+        return;
+    };
+    if house.is_controlled_by_human(sim.session.rule_policy()) || house.multiplay_passive() {
         return;
     }
-    if house.multiplay_passive() {
-        return;
+    if delay > 0 {
+        if house.phobos_ai_super_weapon_timer().has_time_left(frame) {
+            return;
+        }
+        house.start_phobos_ai_super_weapon_timer(frame, delay);
     }
-    let delay = building_strategy(sim, rules, owner, registry, frame_effects);
-    if let Some(house) = sim.houses.get_mut(&owner) {
-        house.restart_strategy_timer(frame, delay);
+    if !sim.session.uses_campaign_world()
+        || sim
+            .houses
+            .get(&owner)
+            .is_some_and(|house| house.current_iq() >= rules.general.iq_super_weapons)
+    {
+        crate::sim::superweapon::ai_fire::try_fire(sim, rules, owner, registry, frame_effects);
     }
 }
 
@@ -251,11 +302,14 @@ fn building_strategy(
         NearestEnemy::of(rules, sim.map.resolved_terrain.as_ref()),
     );
     // `0x004FD77C..0x004FD79B`: a signed IQ (`+0x24C`) compare.
-    if policy.runs_ai_strategy()
-        || sim
-            .houses
-            .get(&owner)
-            .is_some_and(|house| house.current_iq() >= rules.general.iq_super_weapons)
+    // Phobos 0x4FD77C skips this stock superweapon process entirely when
+    // `[General] AISuperWeaponDelay=` is set; the per-frame hook above owns it.
+    if phobos_ai_super_weapon_delay(rules).is_none()
+        && (policy.runs_ai_strategy()
+            || sim
+                .houses
+                .get(&owner)
+                .is_some_and(|house| house.current_iq() >= rules.general.iq_super_weapons))
     {
         crate::sim::superweapon::ai_fire::try_fire(sim, rules, owner, registry, frame_effects);
     }

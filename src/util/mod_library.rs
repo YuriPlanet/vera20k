@@ -60,6 +60,17 @@ pub struct LibraryMod {
     pub installed_length: u64,
 }
 
+/// The package name in a Get Mods module file, without its version.
+/// Custom names that don't follow the library convention have no such name.
+pub fn module_name(file: &str) -> Option<&str> {
+    let (title, ext) = file.rsplit_once('.')?;
+    let (name, version) = title.rsplit_once(' ')?;
+    (ext.eq_ignore_ascii_case("wasm")
+        && !name.is_empty()
+        && crate::util::version::version_parts(version).is_some())
+    .then_some(name)
+}
+
 impl LibraryMod {
     /// Its name and version, as the Mods page shows it once it is installed.
     pub fn title(&self) -> String {
@@ -762,6 +773,22 @@ mod download {
 #[cfg(all(test, tests_util))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn module_names_strip_only_a_versioned_wasm_suffix() {
+        assert_eq!(
+            module_name("Auto Commander 0.1.0.wasm"),
+            Some("Auto Commander")
+        );
+        assert_eq!(module_name("Helper 2 3.WASM"), Some("Helper 2"));
+        for name in [
+            "Auto Commander.wasm",
+            "Auto Commander preview.wasm",
+            "Helper 3.zip",
+        ] {
+            assert_eq!(module_name(name), None);
+        }
+    }
 
     #[test]
     fn module_entries_require_an_explicit_role_and_a_safe_versioned_file() {

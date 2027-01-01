@@ -675,7 +675,10 @@ pub struct Seldom {
     /// Techno+300: constructor6F2EA4 initializes zero. Factory StartProduction
     /// 4C9DED retains its owner's Cost_Of quote; Grand_Opening446AF2 consumes
     /// it independently of remaining debt and later House discounts (gamemd).
-    production_start_price: i32,
+    /// The serialized position of the `production_start_price` column; the
+    /// `EntityStore` owns the value.
+    #[serde(rename = "production_start_price")]
+    wire_production_start_price: save_order::ProductionStartPriceSlot,
     /// Phobos AttachEffect instances and their derived stat fold, owned by
     /// `sim::attach_effect`, kept out of line in one sparse allocation until
     /// an object carries an effect. Saves serialize only the instance list.
@@ -2192,27 +2195,6 @@ impl GameEntity {
         self.seldom.is_unit_follower = is_follower;
     }
 
-    pub fn production_start_price(&self) -> i32 {
-        self.seldom.production_start_price
-    }
-
-    /// The retained price wire already survives owner changes, hashing and
-    /// snapshots. Reserve the otherwise non-payable i32::MIN quote for
-    /// approved free land-vehicle copies, without a new save field.
-    pub fn is_match_free_clone(&self)->bool {
-        self.seldom.production_start_price==i32::MIN
-    }
-
-    /// Trusted native completion code only, before the copy leaves limbo.
-    pub fn record_match_free_clone(&mut self) {
-        self.seldom.production_start_price=i32::MIN;
-    }
-
-    /// Factory StartProduction4C9DED writes this once on a newly created
-    /// product. Hold/resume, placement and owner changes retain it (gamemd).
-    pub fn record_production_start_price(&mut self, price: i32) {
-        self.seldom.production_start_price = price;
-    }
 }
 
 impl GameEntity {

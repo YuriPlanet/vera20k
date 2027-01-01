@@ -414,6 +414,8 @@ fn saved_form_is_the_ordered_map_form() {
                     store.foot_air(id),
                     // This store never installed parasite state.
                     store.parasite(id),
+                    // This store never installed a production start price.
+                    store.production_start_price(id),
                     // This store never installed a capture manager.
                     store.capture_manager(id),
                 ),

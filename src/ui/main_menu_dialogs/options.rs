@@ -1806,6 +1806,18 @@ impl Category {
             Self::LauncherMain | Self::GameControls => None,
         }
     }
+
+    /// A default status-line reminder on pages holding graphics and GPU-memory
+    /// settings. Shown while no control has hover help, so it does not replace
+    /// the per-control descriptions.
+    pub const fn gpu_risk_hint(self) -> Option<&'static str> {
+        match self {
+            Self::Display | Self::General | Self::LauncherMain => {
+                Some("VERA:GpuMemoryRiskHintHelp")
+            }
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -2758,6 +2770,29 @@ mod tests {
         let rect = checkbox(&layout, id);
         state.shell_mouse_down(rect.x + 5, rect.y + 5, &layout);
         state.shell_mouse_up(rect.x + 5, rect.y + 5, &layout);
+    }
+
+    #[test]
+    fn gpu_risk_hint_is_shown_on_graphics_pages_only() {
+        for category in [Category::LauncherMain, Category::Display, Category::General] {
+            assert_eq!(
+                category.gpu_risk_hint(),
+                Some("VERA:GpuMemoryRiskHintHelp"),
+                "{category:?}"
+            );
+        }
+        for category in [
+            Category::Gameplay,
+            Category::Interface,
+            Category::Audio,
+            Category::Controls,
+            Category::Enhancements,
+            Category::Experimental,
+            Category::Extensions,
+            Category::GameControls,
+        ] {
+            assert_eq!(category.gpu_risk_hint(), None, "{category:?}");
+        }
     }
 
     #[test]

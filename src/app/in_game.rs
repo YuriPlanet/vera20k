@@ -727,21 +727,6 @@ impl App {
             match_state.cheat_panel_mut().cancel_gesture();
         }
         if next == InGameMenuState::Menu {
-            let cheat_menu = (crate::app::cheat_panel::USE_PAUSE_MENU
-                && match_state.cheat_panel().cheats_enabled()
-                && crate::app::cheat_panel_runtime::admitted(
-                    frontend.chrome.screen(),
-                    match_state.cheat_admission_facts(),
-                    settings,
-                ))
-            .then(|| match_state.cheat_panel().is_open());
-            match_state.menus.set_pause_cheat_menu(cheat_menu);
-            let gifts = crate::app::cheat_panel_runtime::viewer_gifts_available(
-                frontend.chrome.screen(),
-                match_state.cheat_admission_facts(),
-                &match_state.sim_runtime,
-            );
-            match_state.menus.set_pause_menu_viewer_gifts(gifts);
             match_state
                 .menus
                 .set_pause_menu_has_saves(persistence.repository.has_browser_entry());
@@ -754,6 +739,11 @@ impl App {
             }
         }
         if next == InGameMenuState::GameControls {
+            crate::app::menus_driver::refresh_panel_controls(
+                frontend.chrome.screen(),
+                match_state,
+                settings,
+            );
             crate::app::input::pause_menu::open_controls(
                 platform,
                 config,

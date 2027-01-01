@@ -150,6 +150,34 @@ fn place(deck: bool) -> MovementLayer {
     }
 }
 
+/// Phobos hook `0x710352`'s vanilla fixes play under
+/// `Fix Original Gameplay Bugs` without Phobos: the lift clears the unload
+/// latch, the cell mark and `OnBridge`.
+#[test]
+fn fix_original_bugs_clears_lifted_target_state_like_phobos() {
+    for fixes in [false, true] {
+        for deck in [false, true] {
+            let mut rules = lift_rules(false, "");
+            rules.general.fix_original_bugs = fixes;
+            let scene = Scene::new(rules, deck);
+            let (lifted, unloads, marked, on_bridge) = scene.state();
+            assert!(lifted, "fixes {fixes} deck {deck}: lifted");
+            assert_eq!(unloads, !fixes, "fixes {fixes} deck {deck}: unloading");
+            assert_eq!(marked, !fixes, "fixes {fixes} deck {deck}: cell mark");
+            assert_eq!(
+                on_bridge,
+                deck && !fixes,
+                "fixes {fixes} deck {deck}: bridge flag"
+            );
+            assert_eq!(
+                scene.listed(),
+                (!fixes).then_some(place(deck)),
+                "fixes {fixes} deck {deck}: listed layer"
+            );
+        }
+    }
+}
+
 /// The lift takes the vehicle off its cell, and the first frame of its flight
 /// marks it there again. It leaves the cell as without Phobos: over open
 /// ground when it is two levels up, off a bridge as soon as it rises. A

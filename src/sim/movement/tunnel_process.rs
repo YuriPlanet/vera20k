@@ -59,7 +59,7 @@ use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
@@ -93,7 +93,6 @@ const DIG_ANIM_DRAW_FLAGS: u32 = 0x600;
 pub(crate) struct TunnelProcessOutcome {
     /// DiggingOut's arrival ran `PerCellProcess(2)` (`0x00729086`).
     pub(crate) per_cell_ran: bool,
-    pub(crate) bridge_state_changed: bool,
 }
 
 fn tunnel_runtime(entities: &EntityStore, id: u64) -> Option<&TunnelRuntime> {
@@ -818,7 +817,7 @@ impl Simulation {
                         registry,
                         effects,
                     ) {
-                        Ok(changed) => outcome.bridge_state_changed |= changed,
+                        Ok(()) => {}
                         Err(error) => log::debug!("Tunnel {id} arrival PerCellProcess: {error}"),
                     }
                     outcome.per_cell_ran = true;
@@ -1475,8 +1474,8 @@ fn tunnel_should_dig(
     let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
     let reachable = zones.can_reach_native(
         &cells,
-        crate::sim::pathfinding::zone_map::ZoneQueryCell::Copied(from),
-        crate::sim::pathfinding::zone_map::ZoneQueryCell::Copied(to),
+        crate::sim::pathfinding::zone::ZoneQueryCell::Copied(from),
+        crate::sim::pathfinding::zone::ZoneQueryCell::Copied(to),
         crate::rules::locomotor_type::MovementZone::Normal,
         false,
         false,
@@ -1519,8 +1518,8 @@ fn tunnel_should_dig(
         zone_grid,
         resolved_terrain,
         id,
-        crate::sim::pathfinding::zone_map::ZoneQueryCell::Copied(from),
-        crate::sim::pathfinding::zone_map::ZoneQueryCell::Copied(to),
+        crate::sim::pathfinding::zone::ZoneQueryCell::Copied(from),
+        crate::sim::pathfinding::zone::ZoneQueryCell::Copied(to),
         false,
         to_bridge,
         rules,

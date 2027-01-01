@@ -155,7 +155,7 @@ fn retail_riparius_and_vinifera_pay_on_separate_unload_gates() {
         &mut restored.metallic_debris,
         &mut restored.terrain_speed_config,
         sim.map.resolved_terrain.as_ref().unwrap().clone(),
-        crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
+        crate::sim::pathfinding::TerrainSpeedConfig::default(),
         &rules,
     );
     restored

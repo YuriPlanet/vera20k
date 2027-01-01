@@ -1,10 +1,10 @@
 use crate::rules::locomotor_type::MovementZone;
 use crate::sim::bridge_state::{BridgeEndpointRecord, BridgeRecordKind, BridgeRuntimeState};
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_build::hierarchy::HIGH_BRIDGE_HIERARCHY_DIRECTIONS;
-use crate::sim::pathfinding::zone_hierarchy::{ZoneEdgeRecord, ZoneHierarchy, ZoneLevelGraph};
-use crate::sim::pathfinding::zone_map::ZoneGrid;
-use crate::sim::pathfinding::zone_map::bridge_repair_zones::*;
+use crate::sim::pathfinding::test_support::HIGH_BRIDGE_HIERARCHY_DIRECTIONS;
+use crate::sim::pathfinding::test_support::{ZoneEdgeRecord, ZoneHierarchy, ZoneLevelGraph};
+use crate::sim::pathfinding::test_support::ZoneGrid;
+use crate::sim::pathfinding::test_support::bridge_repair_zones::*;
 use crate::sim::sim_geo::PlayfieldBounds;
 use serde_json::{Value, json};
 
@@ -108,7 +108,7 @@ fn record_activation_matches_original_and_keeps_raw_connectivity_rows() {
         })
     {
         let input = &original["input"];
-        let mut terrain = crate::sim::pathfinding::zone_map::terrain_from_zone_classes(
+        let mut terrain = crate::sim::pathfinding::test_support::terrain_from_zone_classes(
             16, 16, &[0; 256], &[0; 256],
         );
         terrain.test_set_high_bridge_set_starts(Some(100), Some(200));
@@ -157,7 +157,7 @@ fn record_activation_matches_original_and_keeps_raw_connectivity_rows() {
         let b = coord(&input["b"]);
         let native_index = (i32::from(b.1 as i16) * 17 + i32::from(b.0 as i16)).clamp(0, 288);
         base.zone_ids_mut_for_test()[(native_index / 17 * 16 + native_index % 17) as usize] = 2;
-        let raw: Vec<crate::sim::pathfinding::zone_map::ZoneId> = input
+        let raw: Vec<crate::sim::pathfinding::test_support::ZoneId> = input
             .get("raw")
             .map(|v| serde_json::from_value(v.clone()).unwrap())
             .unwrap_or(vec![2, 3]);
@@ -248,7 +248,7 @@ fn connectivity_consumes_retained_classes_and_matches_original_thirteen_rows() {
         // plane. Connectivity must not silently perform another whole-map
         // Recalc before consuming that plane. The ninth case independently
         // changes current cell heights; connectivity still consumes cached ones.
-        let terrain = crate::sim::pathfinding::zone_map::terrain_from_zone_classes(
+        let terrain = crate::sim::pathfinding::test_support::terrain_from_zone_classes(
             16,
             16,
             &[0; 256],
@@ -303,7 +303,7 @@ fn connectivity_consumes_retained_classes_and_matches_original_thirteen_rows() {
 
 #[test]
 fn recalc_publication_updates_only_touched_class_and_unsigned_height() {
-    let mut terrain = crate::sim::pathfinding::zone_map::terrain_from_zone_classes(
+    let mut terrain = crate::sim::pathfinding::test_support::terrain_from_zone_classes(
         4, 4, &[0; 16], &[0; 16],
     );
     let path = PathGrid::from_resolved_terrain(&terrain);
@@ -335,7 +335,7 @@ fn recalc_publication_updates_only_touched_class_and_unsigned_height() {
 #[test]
 fn connectivity_rebuild_shares_one_bridge_redirect_across_rows() {
     let mut terrain =
-        crate::sim::pathfinding::zone_map::terrain_from_zone_classes(6, 1, &[0; 6], &[0; 6]);
+        crate::sim::pathfinding::test_support::terrain_from_zone_classes(6, 1, &[0; 6], &[0; 6]);
     for rx in 1..=3 {
         terrain
             .cell_mut_for_test(rx, 0)
@@ -354,7 +354,7 @@ fn connectivity_rebuild_shares_one_bridge_redirect_across_rows() {
         ZoneGrid::build_with_native_bridge_geometry(&path, &terrain, &records, 6, 1, None);
     zones.rebuild_base_connectivity_preserving_hierarchy(&path, &terrain, &records);
 
-    let mut shared: Option<&crate::sim::pathfinding::zone_map::BridgeRedirect> = None;
+    let mut shared: Option<&crate::sim::pathfinding::test_support::BridgeRedirect> = None;
     for (movement, map) in zones.maps_for_test() {
         if !movement.can_use_bridges() {
             assert!(

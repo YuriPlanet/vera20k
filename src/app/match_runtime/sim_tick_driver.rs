@@ -3340,7 +3340,7 @@ fn frame_hud_messages(
         .flatten();
     let events = &output.sound_events;
     let mut messages = super::sound_dispatch::hud_messages(events, sim.interner(), local_owner);
-    if rules.ares_form() {
+    if rules.ares_form() || rules.phobos() {
         messages.extend(super::sound_dispatch::ares_superweapon_messages(
             events,
             sim,
@@ -3842,6 +3842,16 @@ fn finish_simulation_frame(
         .is_some_and(crate::rules::ruleset::RuleSet::ares);
         let viewer_only = state.match_state.is_watching()
             || state.match_state.match_diagnostics.is_replay_playback();
+        let projectile_laser_samples: std::collections::BTreeMap<
+            u64,
+            crate::sim::world::ProjectileLaserTrailSample,
+        > = drained_lifecycle_outputs
+            .iter()
+            .filter_map(|output| match output {
+                LifecycleOutput::ProjectileLaserTrailSample(sample) => Some((sample.id, *sample)),
+                _ => None,
+            })
+            .collect();
         for output in drained_lifecycle_outputs {
             if let Some(cursor_clear) = state
                 .match_state
@@ -4121,17 +4131,39 @@ fn finish_simulation_frame(
                         .detail_mut()
                         .record_logic_visit();
                 }
+                LifecycleOutput::ProjectileLaserTrailSample(_) => {}
                 LifecycleOutput::LaserUpdate { frame } => {
                     let _laser = state.process_assets.shared_cell_dummy.detach();
-                    let runtime = state.match_state.sim_runtime.runtime();
-                    let lasers = state
+                    let hide_laser_trail_effects = state
                         .match_state
                         .match_presentation
-                        .effects_mut()
-                        .lasers_mut();
+                        .toggles()
+                        .hide_laser_trail_effects();
+                    let presentation_main =
+                        crate::app::state::process_main_draws(state.random.main());
+                    let runtime = state.match_state.sim_runtime.runtime();
+                    let (effects, colors) = state
+                        .match_state
+                        .match_presentation
+                        .effects_and_colors_mut();
+                    let colors = colors.house_color_map();
+                    let (laser_trails, lasers, electric_bolts, radiation_beams) =
+                        effects.laser_trail_parts_mut();
                     if let Some(runtime) = runtime {
                         let rules = &runtime.resources.rules;
                         let sim = &runtime.simulation;
+                        laser_trails.update_from_sim(
+                            sim,
+                            rules,
+                            frame,
+                            &|owner| house_laser_rgb(Some(runtime), colors, owner),
+                            &projectile_laser_samples,
+                            lasers,
+                            electric_bolts,
+                            radiation_beams,
+                            &presentation_main,
+                            hide_laser_trail_effects,
+                        );
                         let dummy = sim.effective_shared_cell_dummy();
                         lasers.update_tracking(frame, |follow| {
                             crate::sim::combat::laser::laser_tracking_update(
@@ -4146,6 +4178,7 @@ fn finish_simulation_frame(
                             )
                         });
                     } else {
+                        laser_trails.clear();
                         lasers.update(frame);
                     }
                 }
@@ -4619,8 +4652,6 @@ pub(crate) fn apply_trigger_effects(
                     );
                 }
             }
-            // Consumed by the frame's existing bridge/terrain refresh.
-            TriggerEffect::BridgeStateChanged => {}
             TriggerEffect::EvaVoice { index } => {
                 if let (Some(sfx), Some(catalog)) = (
                     state.audio.sfx_player.as_mut(),

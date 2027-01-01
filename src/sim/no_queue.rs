@@ -28,7 +28,7 @@ use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
 use crate::sim::movement::ground_pose::object_location;
 use crate::sim::passenger::BoardingArm;
-use crate::sim::pathfinding::passability::LandType;
+use crate::sim::pathfinding::LandType;
 use crate::sim::world::{
     CallFollowUp, FrameEffects, Simulation, UninitContext, WorldMap,
 };

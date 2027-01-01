@@ -55,7 +55,7 @@ use crate::sim::passenger::{
     DepartureFailure, DepartureRoute, depart_cargo_head, release_unloading_passenger,
 };
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::production::production_spawn::is_weapons_factory;
 use crate::sim::radio::{RadioMessage, RadioResponse};

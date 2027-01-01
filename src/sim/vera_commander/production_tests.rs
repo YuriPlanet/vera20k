@@ -611,6 +611,40 @@ fn a_replacement_mcv_keeps_the_shared_queue_ahead_of_a_bombardment_ship() {
 }
 
 #[test]
+fn line_guard_recruits_across_water_and_counts_the_queue() {
+    let (rules, mut sim, owner) = arena_with(6000,
+        "[InfantryTypes]\n1=RESERVE\n[RESERVE]\nStrength=120\nSpeed=4\nTechLevel=1\nOwner=Russians\nCost=400\n\
+         Primary=PeaGun\nSecondary=Dual\nDeployer=yes\nDeployFire=yes\nUndeployDelay=-1\n\
+         [Dual]\nDamage=90\nROF=30\nRange=7\nWarhead=AP\nProjectile=Multi\n[Multi]\nAG=yes\nAA=yes\n",
+    );
+    sim.spawn_object("GAPILE", "Russians", 6, 6, 0, &rules).unwrap();
+    sim.spawn_object("GOOD", "Americans", 14, 10, 0, &rules).unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let reserve = index(&rules, ObjectCategory::Infantry, "RESERVE");
+    let orders = |sim: &Simulation, building_reserve, next_gen| {
+        let view = View::read(sim, &rules, &profiles, owner, false, false).unwrap();
+        let factories = Factories::of(&view, &profiles, &rules, sim);
+        let situation = Situation { building_reserve, ..Default::default() };
+        let tuning = BrainTuning {
+            next_gen, deploy_infantry: true, home_guard_percent: 15, ..Default::default()
+        };
+        let plan = plan(sim, &rules, &view, &profiles, &factories, &situation, &tuning).0;
+        (plan.lead[2] == 1).then(|| plan.infantry[0])
+    };
+    assert_eq!(orders(&sim, 0, false), None);
+    assert_eq!(orders(&sim, 6000, true), None);
+    assert_eq!(orders(&sim, 0, true), Some(reserve));
+    let id = sim.interner().get("RESERVE").unwrap();
+    for order in 1..=2 {
+        assert_eq!(orders(&sim, 0, true), Some(reserve));
+        sim.production_mut_for_test().factories_mut().test_enqueue_kernel(
+            owner, crate::sim::production::ProductionCategory::Infantry, id, order, 400,
+        );
+    }
+    assert_eq!(orders(&sim, 0, true), None);
+}
+
+#[test]
 fn renamed_chargers_are_planned_and_sent_only_to_chargeable_buildings() {
     use crate::sim::vera_commander::army::{ArmyState, Leg, Orders, Trip, charge_defenses};
     let (rules, mut sim, owner) = arena_with(5000,
