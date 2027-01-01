@@ -133,6 +133,52 @@ fn shoot(
     commit
 }
 
+/// Like [`shoot`], but registers a live `Bullet` so detonation hooks that
+/// require a represented projectile (`represented_bullet`) run.
+fn shoot_live(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    warhead: &str,
+    source: u64,
+    target: u64,
+    damage: i32,
+    projectile_id: u64,
+) -> super::LogicProjectileCommit {
+    let detonation = detonation(sim, warhead, source, target, damage);
+    sim.projectiles.spawn(
+        projectile_id,
+        crate::sim::projectile::ProjectileSpawn {
+            native_unique_id: 0,
+            line_trail: None,
+            flat: false,
+            source_id: source,
+            origin: detonation.impact,
+            target: detonation.target,
+            initial_target_position: detonation.impact,
+            payload: detonation.payload,
+            speed_leptons_per_frame: 0,
+            velocity: crate::sim::projectile::ProjectileVelocity::new(0, 0, 0),
+            trajectory: crate::sim::projectile::ProjectileTrajectory::Straight,
+            guidance: None,
+            visual: crate::sim::projectile::ProjectileVisualState::new(0, 0, 0),
+            arm_frames: 0,
+            fuse_frames: None,
+            ranged_fuse: false,
+            tracks_target: false,
+            target_expiry: crate::sim::projectile::TargetExpiryPolicy::Expire,
+            collision: crate::sim::projectile::ProjectileCollisionPolicy::NONE,
+        },
+    );
+    let detonation = ProjectileDetonation {
+        projectile_id,
+        ..detonation
+    };
+    let mut run = ReceiverRun::default();
+    let commit = commit_projectiles(sim, &mut run, &[detonation], rules, None);
+    run.finish();
+    commit
+}
+
 /// A zero-spread direct `DamageAreaWithTarget` whose collected cell omits
 /// the intended target still damages it; the switch must not drop the native
 /// insertion before the crit/AE pass.
@@ -1716,7 +1762,7 @@ fn phobos_unlimbo_detonate_returns_a_limboed_owner_to_the_map() {
         .parasite_mut(firer)
         .unwrap()
         .set_limbo_selected(true);
-    shoot(&mut sim, &rules, "WH", firer, target, 0);
+    shoot_live(&mut sim, &rules, "WH", firer, target, 0, 9001);
     let (_, status) = sim.entities().get_with_status(firer).expect("firer");
     assert!(
         !status.in_limbo(),
@@ -1814,7 +1860,7 @@ fn phobos_detonate_on_all_map_objects_hits_distant_enemy_units() {
     let firer_before = health(&sim, firer);
     let target_before = health(&sim, target);
     let distant_before = health(&sim, distant);
-    shoot(&mut sim, &rules, "WH", firer, target, 100);
+    shoot_live(&mut sim, &rules, "WH", firer, target, 100, 9002);
     assert!(
         health(&sim, distant) < distant_before,
         "all-map detonation damages a distant enemy unit outside CellSpread"

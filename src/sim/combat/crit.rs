@@ -146,10 +146,11 @@ pub(super) fn at_impact(rules: &RuleSet, warhead: &WarheadType) -> bool {
 
 /// Phobos `WarheadTypeExt::ApplyBuildingUndeploy` (`Detonate.cpp:287..377`):
 /// `BuildingSell` has priority; otherwise `BuildingUndeploy` starts the same
-/// `Sell(1)` (`SellOrder::Computer`) path after setting the building's
-/// archive target on its own map cell (offset by one cell for wide/tall
-/// foundations). `BuildingUndeploy.Leave`'s threat-weighted retreat search is
-/// not yet ported; the archive target stays on the building cell.
+/// `Sell(1)` (`SellOrder::Computer`) path after setting the building's archive
+/// target. With `BuildingUndeploy.Leave=yes`, the target is chosen by the
+/// threat-weighted retreat search ([`building_undeploy_leave_cell`]); otherwise
+/// it stays on the building cell (offset by one cell for wide/tall
+/// foundations).
 fn apply_building_sell_or_undeploy(
     world: &mut Simulation,
     run: &mut ReceiverRun<'_>,
@@ -563,25 +564,6 @@ fn detonate_impl(
                 }
             }
         }
-        if let Some(firing_house) = house
-            && !warhead.launch_sw.is_empty()
-        {
-            let cell = (
-                crate::util::lepton::lepton_to_cell(impact.x).clamp(0, i32::from(u16::MAX)) as u16,
-                crate::util::lepton::lepton_to_cell(impact.y).clamp(0, i32::from(u16::MAX)) as u16,
-            );
-            crate::sim::superweapon::phobos_launch::apply_warhead_launch_sw(
-                world,
-                rules,
-                firing_house,
-                warhead,
-                cell,
-                intended_target.unwrap_or(source_id),
-                impact,
-                overlay_registry,
-                run.effects(),
-            );
-        }
         if !warhead.spawns_crate_types.is_empty()
             && let Some(registry) = overlay_registry
         {
@@ -610,6 +592,25 @@ fn detonate_impl(
                 );
                 world.place_warhead_spawn_crate(rules, registry, cell, powerup);
             }
+        }
+        if let Some(firing_house) = house
+            && !warhead.launch_sw.is_empty()
+        {
+            let cell = (
+                crate::util::lepton::lepton_to_cell(impact.x).clamp(0, i32::from(u16::MAX)) as u16,
+                crate::util::lepton::lepton_to_cell(impact.y).clamp(0, i32::from(u16::MAX)) as u16,
+            );
+            crate::sim::superweapon::phobos_launch::apply_warhead_launch_sw(
+                world,
+                rules,
+                firing_house,
+                warhead,
+                cell,
+                intended_target.unwrap_or(source_id),
+                impact,
+                overlay_registry,
+                run.effects(),
+            );
         }
     }
     if !receiver_hook && !at_impact(rules, warhead) {
@@ -1153,6 +1154,7 @@ fn apply_penetrates_transport(
         )
         .0;
         effects.append(nested);
+        effects.under_attack_events.append(&mut pings);
         world
             .substrate
             .entities
@@ -1350,6 +1352,7 @@ fn apply_return_warhead(
         )
         .0;
         effects.append(nested);
+        effects.under_attack_events.append(&mut pings);
     }
 }
 

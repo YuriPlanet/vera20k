@@ -4184,7 +4184,8 @@ pub(crate) fn commit_projectiles(
         // `0x4690C1`, `Ext/Bullet/Hooks.DetonateLogics.cpp:80..214`): a real
         // bullet with this warhead detonates on every eligible map object and
         // returns without its ordinary cluster body.
-        if rules.phobos()
+        if represented_bullet
+            && rules.phobos()
             && warhead.detonate_on_all_map_objects
             && warhead.detonate_on_all_map_objects_affects_target
                 != crate::rules::phobos_crit::AffectedTarget::NONE
@@ -4420,7 +4421,8 @@ pub(crate) fn commit_projectiles(
                 );
             }
         }
-        if rules.phobos()
+        if represented_bullet
+            && rules.phobos()
             && warhead.unlimbo_detonate
             && !warhead.parasite
             && matches!(
