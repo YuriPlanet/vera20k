@@ -4420,7 +4420,6 @@ fn nighthawk_raiders_plant_c4_and_deploy_against_buildings_while_boarding_gis_do
         &mut state,
         &mut dep_orders,
         &mut Vec::new(),
-        &mut BTreeSet::new(),
     );
     let dep_cmds: Vec<&Command> = dep_orders
         .groups()

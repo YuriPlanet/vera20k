@@ -1472,7 +1472,7 @@ pub(crate) fn think_keeping(
         fields::guard(sim, rules, view, profiles, state, orders, &mut resting);
     }
     if tuning.deploy_infantry {
-        deploy_infantry(sim, view, profiles, tuning, state, orders, log, &mut resting);
+        deploy_infantry(sim, view, profiles, tuning, state, orders, log);
     }
     if tuning.next_gen && state.mode != Mode::Retreat {
         sniper::kite(sim, view, profiles, state, orders);
@@ -1521,6 +1521,11 @@ pub(crate) fn think_keeping(
     let mut naval = Vec::new();
     let mut strike = Vec::new();
     for unit in view.army() {
+        if line_guard::enabled(tuning) && orders.held(unit.id)
+            && profiles.get(unit.type_id).is_some_and(line_guard::guard)
+        {
+            continue;
+        }
         // A charging crew cannot also board a transport this turn.
         if resting.contains(&unit.id)
             || insertion::reserved(state, unit.id)
@@ -5248,8 +5253,7 @@ fn repair_vehicles(
 /// GI against vehicles and aircraft) deploys where an enemy its deployed
 /// weapon hurts more is in reach, and holds there while one is: the army's
 /// orders pass it by meanwhile. With no such enemy near it takes its orders
-/// again unless posted to the home screen. A retreat takes all of it.
-#[allow(clippy::too_many_arguments, reason = "commander inputs and units reserved this think")]
+/// again, and an order to move on undeploys it. A retreat takes all of it.
 fn deploy_infantry(
     sim: &Simulation,
     view: &View,
@@ -5258,7 +5262,6 @@ fn deploy_infantry(
     state: &mut ArmyState,
     orders: &mut Orders<'_>,
     log: &mut Vec<String>,
-    resting: &mut BTreeSet<u64>,
 ) {
     if state.mode == Mode::Retreat {
         return;
@@ -5342,7 +5345,8 @@ fn deploy_infantry(
         }
         let reach = profile.deployed_range + 1;
         let is_raider = state.raiders.contains_key(&unit.id);
-        let in_reach = view.seen.iter().any(|enemy| {
+        let sentry = line_guard::enabled(tuning) && line_guard::guard(profile);
+        let in_range = |enemy: &Seen| {
             let r = if enemy.kind == Kind::Building { profile.deployed_range } else { reach };
             (enemy.kind.fights()
                 || enemy.kind == Kind::Defense
@@ -5352,9 +5356,9 @@ fn deploy_infantry(
                 && profiles
                     .get(enemy.type_id)
                     .is_some_and(|their| profile.deploy_gain(their) > 0)
-        });
-        if !in_reach {
-            if tuning.next_gen && tuning.home_guard_percent > 0 && line_guard::guard(profile) {
+        };
+        if !view.seen.iter().any(in_range) && !(sentry && view.formation_members().any(in_range)) {
+            if sentry {
                 available.push(unit);
             }
             continue;
@@ -5367,7 +5371,7 @@ fn deploy_infantry(
         }
     }
     if !available.is_empty() {
-        line_guard::post(sim, view, profiles, state, orders, resting, available);
+        line_guard::post(sim, view, profiles, state, orders, available);
     }
     if let Some(place) = place {
         let mix: Vec<String> = deploying

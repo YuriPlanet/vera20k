@@ -1279,11 +1279,12 @@ pub(crate) fn plan_with_roster(
             // Defenders need no land route to a rival. Keep building savings,
             // critical recruits and the crews already waiting for seats ahead.
             if kind == UnitChoiceKind::Infantry && profile.deploys
-                && tuning.next_gen && tuning.deploy_infantry && tuning.home_guard_percent > 0
+                && super::army::line_guard::enabled(tuning)
                 && !situation.save_for_mcv && !situation.income_inactive
                 && situation.approach != Approach::LastStand && !infantry_waits
                 && line_guard.is_none() && can_build_obj(object)
-                && (money.saturating_sub(situation.building_reserve) >= tuning.rich_infantry_credits
+                && ((tuning.rich_infantry_credits > 0
+                    && money.saturating_sub(situation.building_reserve) >= tuning.rich_infantry_credits)
                     || land_raid(view, profiles) || situation.enemy_air.value > 0)
                 && super::army::line_guard::needed(
                     sim, view, profiles, profile,

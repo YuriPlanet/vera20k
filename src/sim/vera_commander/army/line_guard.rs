@@ -5,14 +5,24 @@ type Cell = (u16, u16);
 const TO_POST: u8 = 60;
 const HOME: i32 = 17;
 
+pub(in super::super) fn enabled(tuning: &BrainTuning) -> bool {
+    tuning.next_gen && tuning.guard && tuning.home_guard_percent > 0 && tuning.deploy_infantry
+}
+
 pub(super) fn guard(p: &Profile) -> bool {
     let heavy = crate::rules::armor::armor_index("heavy").index();
     p.kind == Kind::Infantry
         && p.deploys
         && !p.flies
+        && p.hits_land
+        && !p.only_submerged
         && p.deployed_range > 0
+        && p.deployed_auto[heavy]
         && p.deployed_vs[heavy] > p.walking_vs[heavy]
-        && p.deployed_vs_air.iter().any(|&rate| rate > 0)
+        && p.deployed_vs_air
+            .iter()
+            .enumerate()
+            .any(|(armor, &rate)| rate > 0 && p.deployed_auto[armor])
 }
 
 // Cover the strongest known opponent or a combined raid, not the sum of
@@ -27,7 +37,7 @@ fn demand(view: &View, ps: &Profiles, p: &Profile) -> usize {
         let Some(their) = ps.get(e.type_id) else {
             continue;
         };
-        if !their.hits_ground() || p.deploy_gain(their) <= 0 {
+        if !their.hits_ground() || !p.deployed_auto[their.armor] || p.deploy_gain(their) <= 0 {
             continue;
         }
         *armies.entry(e.owner).or_insert(0usize) += 1;
@@ -53,11 +63,17 @@ pub(in super::super) fn needed(
     // A small screen on a tight budget. Expand it only with spare cash.
     let affordable = (spare / cost.max(1) / 2).max(4) as usize;
     let wanted = demand(view, ps, p).min(affordable);
+    let mut suitable = BTreeMap::new();
     wanted > 0
         && super::super::supply::supplied(sim, view, ps, |u| {
             distance_sq(view.base_center, u.cell) <= HOME * HOME
         })
-        .filter(|&id| ps.get(id).is_some_and(guard))
+        .filter(|&id| {
+            *suitable.entry(id).or_insert_with(|| {
+                ps.get(id)
+                    .is_some_and(|q| std::ptr::eq(p, q) || (guard(q) && demand(view, ps, q) > 0))
+            })
+        })
         .take(wanted)
         .count()
             < wanted
@@ -100,13 +116,11 @@ pub(super) fn post(
     ps: &Profiles,
     state: &mut ArmyState,
     orders: &mut Orders<'_>,
-    resting: &mut BTreeSet<u64>,
     mut units: Vec<&Own>,
 ) {
     units.retain(|u| {
         !u.on_bridge
             && distance_sq(view.base_center, u.cell) <= HOME * HOME
-            && !resting.contains(&u.id)
             && !insertion::reserved(state, u.id)
             && !home_guard::busy_with_task(state, u.id)
     });
@@ -154,8 +168,17 @@ pub(super) fn post(
             else {
                 continue;
             };
-            if at == u.cell {
+            // A stopped soldier one step from a blocked post can cover it.
+            if at == u.cell
+                || (prior == Some(at)
+                    && distance_sq(at, u.cell) <= 2
+                    && matches!(
+                        u.mission,
+                        Some(MissionType::Guard | MissionType::AreaGuard | MissionType::Stop)
+                    ))
+            {
                 orders.deploy(state, u);
+                used.push(u.cell);
             } else {
                 orders.issue(state, &[u], TO_POST, cell_key(at), None, |entity_id| {
                     Command::Move {
@@ -169,7 +192,6 @@ pub(super) fn post(
         };
         used.push(at);
         posted += 1;
-        resting.insert(u.id);
         orders.hold(u.id);
     }
 }
@@ -189,6 +211,9 @@ mod tests {
         defender.id = "RESERVIST".into();
         let mut p = Profile::of(&defender, rules);
         assert!(guard(&p));
+        defender.land_targeting = 2;
+        assert!(!guard(&Profile::of(&defender, rules)));
+        defender.land_targeting = 0;
         p.deployed_vs_air.fill(0);
         assert!(!guard(&p));
         defender.weapon_list[1] = defender.weapon_list[0].clone();
@@ -234,26 +259,24 @@ mod tests {
         enemy.kind = Kind::Air;
         view.seen.push(enemy);
         assert_eq!(demand(&view, &ps, p), 6);
+        let mut restricted = p.clone();
+        restricted.deployed_auto[ps.get(id("JUMPJET")).unwrap().armor] = false;
+        assert_eq!(demand(&view, &ps, &restricted), 4);
         let mut state = ArmyState::default();
-        state.scout = Some(1);
-        view.own[1].docked = true;
-        let mut resting = BTreeSet::new();
+        state.raiders.insert(1, 120);
+        state.mode = Mode::Advance;
+        state.wave.push(2);
         let mut orders = Orders::new(view.owner, 120, 120);
-        deploy_infantry(
+        post(
             &sim,
             &view,
             &ps,
-            &BrainTuning {
-                next_gen: true,
-                home_guard_percent: 15,
-                ..Default::default()
-            },
             &mut state,
             &mut orders,
-            &mut Vec::new(),
-            &mut resting,
+            view.army().collect(),
         );
-        assert_eq!(resting, (3..=8).collect());
+        assert!((3..=8).all(|id| orders.held(id)));
+        assert!(!orders.held(1) && !orders.held(2));
         let mut slots = BTreeSet::new();
         for u in &mut view.own[2..] {
             let o = state.orders.get(&u.id).unwrap();
@@ -261,24 +284,19 @@ mod tests {
             u.cell = decode_cell_key(o.target);
             assert!(slots.insert(u.cell));
         }
+        view.own[2].cell.0 += 1;
+        view.own[2].mission = Some(MissionType::Guard);
         for frame in [150, 180] {
             let mut orders = Orders::new(view.owner, u64::from(frame), frame);
-            resting.clear();
-            deploy_infantry(
+            post(
                 &sim,
                 &view,
                 &ps,
-                &BrainTuning {
-                    next_gen: true,
-                    home_guard_percent: 15,
-                    ..Default::default()
-                },
                 &mut state,
                 &mut orders,
-                &mut Vec::new(),
-                &mut resting,
+                view.army().collect(),
             );
-            assert_eq!(resting.len(), 6);
+            assert!((3..=8).all(|id| orders.held(id)));
             let toggles = orders
                 .into_groups()
                 .into_iter()
