@@ -3767,7 +3767,7 @@ pub(crate) fn refinery_ore_site_and_value(
         },
         owner,
     )?;
-    let candidates = sites.candidates(
+    let mut candidates = sites.candidates(
         terrain,
         crate::sim::ai_base_site::foundation_size(ty),
         min_value,
@@ -3827,6 +3827,14 @@ pub(crate) fn refinery_ore_site_and_value(
         ty,
     };
     let walls = crate::sim::ai_tech_sites::ring_walls(&test);
+    // Preserve the expansion reservation and the original
+    // ordering for ties. Prefer cover among similarly productive docks.
+    if field_centers.is_none() && tuning.is_some_and(|t| t.next_gen && t.tech_siting)
+        && let Some(shore) = crate::sim::ai_tech_sites::read_scene(&test).and_then(|s| s.shore)
+        && shore.range > crate::sim::ai_tech_sites::SHIP_RANGE
+    {
+        shore.prefer_sheltered_docks(&mut candidates, crate::sim::ai_base_site::foundation_size(ty));
+    }
     // Normal placement stops on the first match. Expansion planning
     // needs every field covered by an admitted candidate in this scan.
     let mut first = None;

@@ -15,7 +15,7 @@
 //! - out of reach of enemy ships from the water, where enemy ships can come
 //!   (its navy reaches the enemy, its army does not, or it has seen an enemy
 //!   ship or naval yard): `SHIP_RANGE` cells, or the longest that the enemy
-//!   ships it has seen fire on land, at most `SHIP_RANGE_MOST`;
+//!   ships it has seen fire on land. Only historical controllers cap this at `SHIP_RANGE_MOST`;
 //! - `CORE_GAP` cells clear of its construction yards, factories and
 //!   refineries, and half its death weapon's spread clear of them, and of its
 //!   other tech buildings, for one that explodes ([`blast_gap`]);
@@ -232,6 +232,29 @@ impl Shore {
         }
     }
 
+    /// How many more cells the nearest edge of this foundation needs
+    /// before a ship at the waterline cannot reach it.
+    fn exposure(&self, at: (i32, i32), size: (i32, i32)) -> i32 {
+        let steps = (at.1..at.1 + size.1)
+            .flat_map(|y| (at.0..at.0 + size.0).map(move |x| (x, y)))
+            .map(|(x, y)| self.steps(x, y))
+            .min()
+            .unwrap_or(i32::from(u16::MAX));
+        self.range.saturating_add(1).saturating_sub(steps).max(0)
+    }
+
+    /// Candidates arrive in descending order of ore value. Allow a
+    /// small loss in ore coverage to get a safer dock among eligible sites.
+    pub(crate) fn prefer_sheltered_docks(
+        &self,
+        sites: &mut [crate::sim::ai_ore_sites::Candidate],
+        size: (i32, i32),
+    ) {
+        let Some(best) = sites.first().map(|c| c.value) else { return };
+        let end = sites.partition_point(|c| c.value >= best - best / 10);
+        sites[..end].sort_by_cached_key(|c| self.exposure(c.site, size));
+    }
+
     /// The steps from cell (x, y) to the water; `u16::MAX` outside the
     /// window or with no water in it.
     pub(crate) fn steps(&self, x: i32, y: i32) -> i32 {
@@ -293,12 +316,7 @@ pub(crate) fn score(scene: &Scene, at: (i32, i32), size: (i32, i32), room: bool)
         points += AWAY_POINTS * i64::from(away.clamp(-AWAY_MOST, AWAY_MOST));
     }
     if let Some(shore) = &scene.shore {
-        let steps = (at.1..at.1 + size.1)
-            .flat_map(|y| (at.0..at.0 + size.0).map(move |x| (x, y)))
-            .map(|(x, y)| shore.steps(x, y))
-            .min()
-            .unwrap_or(i32::from(u16::MAX));
-        points -= SHORE_POINTS * i64::from((shore.range + 1 - steps).max(0));
+        points -= SHORE_POINTS * i64::from(shore.exposure(at, size));
     }
     for keep in &scene.keep {
         let short = keep.gap - gap_between(at, size, keep).max(0);
@@ -1060,6 +1078,10 @@ pub(crate) fn read_scene(test: &OpenSiteTest) -> Option<Scene> {
     // The commander's own clock.
     let frame = test.session.battle_frame();
     let mut bases: BTreeMap<InternedId, (i64, i64, i64)> = BTreeMap::new();
+    let coordinated = house
+        .ai_rules(rules)
+        .vera_brain_tuning()
+        .is_some_and(|tuning| tuning.next_gen);
     let mut ships = false;
     let mut reach = SHIP_RANGE;
     if let Some(state) = state {
@@ -1077,7 +1099,17 @@ pub(crate) fn read_scene(test: &OpenSiteTest) -> Option<Scene> {
                 if !remembered.building
                     && let Some(kind) = kind
                 {
-                    reach = reach.max(ship_reach(rules, kind));
+                    let radius = if coordinated {
+                        // The launcher may do no damage itself. Check its child
+                        // and land targeting before counting a spawn weapon.
+                        crate::sim::ai_tower_caps::naval_launch(rules, kind)
+                            .map(|launch| launch.radius)
+                            .or_else(|| crate::sim::ai_tower_caps::land_fire_reach(rules, kind, ty))
+                            .unwrap_or(0)
+                    } else {
+                        ship_reach(rules, kind)
+                    };
+                    reach = reach.max(radius);
                 }
             }
             if remembered.building {
@@ -1100,10 +1132,6 @@ pub(crate) fn read_scene(test: &OpenSiteTest) -> Option<Scene> {
         .map(|&(x, y, n)| ((x / n) as i32, (y / n) as i32))
         .collect();
     scene.threats.extend(known.iter().copied());
-    let coordinated = house
-        .ai_rules(rules)
-        .vera_brain_tuning()
-        .is_some_and(|tuning| tuning.next_gen);
     for start in enemy_starts(
         test.session,
         test.alliances,
@@ -1123,7 +1151,8 @@ pub(crate) fn read_scene(test: &OpenSiteTest) -> Option<Scene> {
     }) || ships;
     if naval {
         let terrain = test.terrain;
-        let range = reach.min(SHIP_RANGE_MOST);
+        // The full-map flood fill has fixed bounds independent of range.
+        let range = if coordinated { reach } else { reach.min(SHIP_RANGE_MOST) };
         // Remote sites need shore distances across the map. Limit the
         // flood fill to the actual terrain even for an off-centre base.
         let (origin, size) = if coordinated {
@@ -1337,7 +1366,14 @@ pub(crate) fn tech_site(test: &OpenSiteTest<'_>, production_control: bool) -> Op
         && !ty.refinery && ty.building_upgrade().host().is_none()
         && (ty.unit_repair || ty.unit_reload || (ty.helipad && ty.number_of_docks > 0)
             || ty.factory_type() == Some(crate::rules::object_type::FactoryType::AircraftType));
-    if !is_tech_building(ty) && !strategic && !service {
+    // Ordinary generators do not need walls. Keep the construction
+    // planner's shoreline extensions when no long-range fleet is known.
+    let generator = ty.power > 0 && !explodes(ty) && ty.base_normal
+        && !ty.naval && !ty.is_base_defense && !ty.wall && !ty.gate
+        && !ty.construction_yard && !ty.refinery && ty.factory_type().is_none()
+        && ty.building_upgrade().host().is_none()
+        && tuning(houses, rules, owner).is_some_and(|t| t.next_gen);
+    if !is_tech_building(ty) && !strategic && !service && !generator {
         if tuning(houses, rules, owner).is_some_and(|t| t.next_gen)
             && let Some(brain) = houses.get(&owner).and_then(|h| h.vera_commander())
             && let Some(site) = missile_cover(test, &brain.memory)
@@ -1353,8 +1389,13 @@ pub(crate) fn tech_site(test: &OpenSiteTest<'_>, production_control: bool) -> Op
     if !tuning.tech_siting {
         return None;
     }
-    let walls = tuning.tech_walls && !ty.cloning && !service;
+    let walls = tuning.tech_walls && !ty.cloning && !service && !generator;
     let scene = read_scene(test)?;
+    if generator && !strategic && !service
+        && scene.shore.as_ref().is_none_or(|shore| shore.range <= SHIP_RANGE)
+    {
+        return None;
+    }
     let size = foundation_size(ty);
     let build_anywhere =
         crate::sim::cheats::debug_flags_for(test.session, test.debug_tools, test.houses, owner)
