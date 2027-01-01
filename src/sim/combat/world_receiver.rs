@@ -646,27 +646,18 @@ fn append_underground_area_receivers(
 }
 
 mod area_damage;
-pub use area_damage::apply_area_damage;
+pub use area_damage::{AreaDamageKind, apply_area_damage};
 
 /// What one [`apply_area_damage`] or [`apply_area_damage_in_run`] changed
 /// besides its receivers.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AreaDamageApply {
-    pub(crate) bridge_state_changed: bool,
     /// Phobos `WarheadTypeExt::Crit_Active`: a damage-animation selection that
     /// follows the area damage reads it for the `Crit.AnimList` swap.
     pub(crate) crit_active: bool,
     /// The native `AreaDamage` receipt: the water-unit gate and the Iron
     /// Curtain animation substitution read it.
     pub(crate) area_result: AreaDamageResult,
-}
-
-impl AreaDamageApply {
-    /// Whether the damage changed a bridge's state: the trigger runtime's
-    /// `BridgeStateChanged` is the caller's to publish.
-    pub(crate) const fn bridge_state_changed(&self) -> bool {
-        self.bridge_state_changed
-    }
 }
 
 /// [`apply_area_damage`] inside a damage transaction (a TerrainClass death's

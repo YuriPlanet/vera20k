@@ -533,10 +533,11 @@ impl Simulation {
             false,
         );
         self.apply_call_follow_ups(rules, effects);
-        if rules.phobos() {
+        if rules.clears_lifted_target_state() {
             // Phobos (hook at `0x00710352`): the target stops unloading and
             // leaves its cell and a bridge it is on before the lift starts.
-            // The first frame of its flight marks it again.
+            // The first frame of its flight marks it again. Phobos plays this
+            // as a vanilla fix; `fixes_original_bugs` takes the same branch.
             crate::sim::miner::clear_unload_latch(&mut self.substrate, target);
             // A Kratos wreck skips flight processing. It would never
             // put itself back on the ground or on the bridge deck.
@@ -653,19 +654,19 @@ impl Simulation {
         };
         let firer_house = firer_entity.owner();
         let terrain = self.map.resolved_terrain.as_ref();
-        let held_height = self
-            .substrate
-            .entities
-            .get_with_status(held)
-            .and_then(|(entity, status)| {
-                entity.category().is_foot().then(|| {
-                    crate::sim::movement::air_movement::current_fly_height(
-                        entity,
-                        status.on_bridge(),
-                        terrain,
-                    )
-                })
-            });
+        let held_height =
+            self.substrate
+                .entities
+                .get_with_status(held)
+                .and_then(|(entity, status)| {
+                    entity.category().is_foot().then(|| {
+                        crate::sim::movement::air_movement::current_fly_height(
+                            entity,
+                            status.on_bridge(),
+                            terrain,
+                        )
+                    })
+                });
         if let Some(entity) = self.substrate.entities.get_mut(held)
             && let Some(lift) = entity.lift_if_stored_mut()
         {
@@ -871,8 +872,8 @@ impl Simulation {
     /// leaves with them, even when a tree on its own resists crush damage.
     ///
     /// Returns whether it came down on a Unit or a Building, which crashes
-    /// it. A bridge a hit changes reaches the frame's end through the damage
-    /// commit's navigation request.
+    /// it. A bridge a hit changes publishes synchronously and records the
+    /// bridge change for the tick result.
     pub(crate) fn dropped_impact(
         &mut self,
         id: u64,

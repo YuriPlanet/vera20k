@@ -813,6 +813,24 @@ impl ObjectType {
             // Constructor default; the ordered retained TechnoType reader
             // accumulates these keys over every reached pass.
             phobos_insignia: crate::rules::insignia_type::PhobosInsignia::default(),
+            // Phobos `TechnoTypeExt::Tint` (`TintTypeClass::LoadFromINIFile`):
+            // Valueable reads retain the previous value on absent/invalid
+            // text; the values stay stored while Phobos is off.
+            phobos_tint: phobos_read(|| {
+                let defaults = super::PhobosTechnoTint::default();
+                let color = section.read_phobos_color("Tint.Color", defaults.color);
+                let intensity = section.read_phobos_double("Tint.Intensity", defaults.intensity);
+                let visible_to_houses = crate::rules::phobos_shields::read_affected_house(
+                    section,
+                    "Tint.VisibleToHouses",
+                    defaults.visible_to_houses,
+                );
+                super::PhobosTechnoTint {
+                    color,
+                    intensity,
+                    visible_to_houses,
+                }
+            }),
             ares_insignia: crate::rules::insignia_type::AresInsignia::default(),
             phobos_falling_down_damage: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_double("FallingDownDamage", None)
@@ -1997,6 +2015,10 @@ impl ObjectType {
             multi_weapon: false,
             multi_weapon_select_count: 2,
             multi_weapon_is_secondary: Vec::new(),
+            auto_target_own_position: false,
+            auto_target_own_position_self: false,
+            revenge_weapon: None,
+            revenge_weapon_affects_house: crate::rules::phobos_shields::AffectedHouse::ALL,
             phobos_weapon_selection: Default::default(),
             naval_targeting: section.read_int("NavalTargeting", 0),
             land_targeting: section.read_int("LandTargeting", 0),

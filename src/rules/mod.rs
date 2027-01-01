@@ -155,6 +155,9 @@ mod phobos_ammo_add_on_deploy_tests;
 mod phobos_approach_target_tests;
 pub mod phobos_auto_death;
 #[cfg(all(test, tests_rules_o_z))]
+#[path = "phobos_autofire_revenge_tests.rs"]
+mod phobos_autofire_revenge_tests;
+#[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_building_alpha_deploy_tests.rs"]
 mod phobos_building_alpha_deploy_tests;
 #[cfg(all(test, tests_rules_o_z))]

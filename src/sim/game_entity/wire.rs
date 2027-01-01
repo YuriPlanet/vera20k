@@ -152,6 +152,7 @@ impl<'a> GameEntityWireRef<'a> {
         invulnerability: Option<&'a InvulnerabilityState>,
         foot_air: Option<&'a crate::sim::game_entity::foot_air_state::FootAirState>,
         parasite: &'a crate::sim::combat::parasite_state::FootParasite,
+        production_start_price: i32,
     ) -> Self {
         let status = hot.status();
         let attachments = entity.attachments();
@@ -235,7 +236,12 @@ impl<'a> GameEntityWireRef<'a> {
             parasite,
             turret_anim_frame: hot.turret_anim_frame(),
             cached_spatial_threat: hot.cached_spatial_threat(),
-            seldom: save_order::SavedCold(&entity.seldom, hot.rearm_timer(), hot.is_selected()),
+            seldom: save_order::SavedCold(
+                &entity.seldom,
+                hot.rearm_timer(),
+                hot.is_selected(),
+                production_start_price,
+            ),
             kratos_aircraft_attitude,
         }
     }
@@ -433,6 +439,7 @@ impl GameEntityWire {
         Option<InvulnerabilityState>,
         Option<Box<crate::sim::game_entity::foot_air_state::FootAirState>>,
         crate::sim::combat::parasite_state::FootParasite,
+        i32,
     ) {
         let mut locomotor = self.locomotor;
         let warped = self.being_warped_out.unwrap_or_else(|| {
@@ -493,6 +500,7 @@ impl GameEntityWire {
         let foot_air = (self.foot_air
             != crate::sim::game_entity::foot_air_state::FootAirState::new(self.stable_id))
         .then(|| Box::new(self.foot_air));
+        let production_start_price = self.seldom.3;
         // A rare state at its default keeps no storage, so an ordinary
         // object loads without attachments.
         // Loading a store column alone must leave attachments empty.
@@ -565,6 +573,7 @@ impl GameEntityWire {
             self.invulnerability,
             foot_air,
             self.parasite,
+            production_start_price,
         )
     }
 }
@@ -578,7 +587,9 @@ mod tests {
     fn unloaded_controllers_need_no_storage_and_keep_wire_order() {
         let mut entity = GameEntity::test_default(17, "MTNK", "Americans", 8, 8);
         let hot = HotRow::constructed(0, 100);
-        let encode = |e: &GameEntity, parasite: &crate::sim::combat::parasite_state::FootParasite| {
+        let encode = |e: &GameEntity,
+                      parasite: &crate::sim::combat::parasite_state::FootParasite,
+                      production_start_price: i32| {
             save_codec::serialize(&GameEntityWireRef::from_parts(
                 e,
                 hot,
@@ -593,11 +604,14 @@ mod tests {
                 None,
                 None,
                 parasite,
+                production_start_price,
             ))
             .unwrap()
         };
-        let round_trip = |e: &GameEntity, parasite: &crate::sim::combat::parasite_state::FootParasite| {
-            let bytes = encode(e, parasite);
+        let round_trip = |e: &GameEntity,
+                          parasite: &crate::sim::combat::parasite_state::FootParasite,
+                          production_start_price: i32| {
+            let bytes = encode(e, parasite, production_start_price);
             let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
             let (
                 loaded,
@@ -613,8 +627,12 @@ mod tests {
                 _,
                 _,
                 loaded_parasite,
+                loaded_production_start_price,
             ) = restored.into_parts();
-            assert_eq!(encode(&loaded, &loaded_parasite), bytes);
+            assert_eq!(
+                encode(&loaded, &loaded_parasite, loaded_production_start_price),
+                bytes
+            );
             (loaded, loaded_parasite)
         };
 
@@ -624,7 +642,7 @@ mod tests {
         entity.set_emp_remaining_for_test(0);
         entity.clear_pending_entry();
         assert!(entity.attachments.is_none());
-        assert!(round_trip(&entity, &crate::sim::combat::parasite_state::FootParasite::UNLINKED)
+        assert!(round_trip(&entity, &crate::sim::combat::parasite_state::FootParasite::UNLINKED, 0)
             .0
             .attachments
             .is_none());
@@ -637,7 +655,7 @@ mod tests {
         parasite.mark_limbo_reselect();
         parasite.attach_eater(0);
         parasite.allocate_class(36);
-        let (mut loaded, loaded_parasite) = round_trip(&entity, &parasite);
+        let (mut loaded, loaded_parasite) = round_trip(&entity, &parasite, 0);
         assert!(loaded_parasite.class().is_some());
         assert_eq!(loaded_parasite.eater(), Some(0));
         assert!(loaded_parasite.is_paralyzed(9));
@@ -670,12 +688,13 @@ mod tests {
                 None,
                 None,
                 &crate::sim::combat::parasite_state::FootParasite::UNLINKED,
+                0,
             ))
             .unwrap()
         };
         let bytes = encode(entity);
         let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-        let (loaded, _, _, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
+        let (loaded, _, _, _, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
         assert_eq!(encode(&loaded), bytes);
         (bytes, loaded)
     }

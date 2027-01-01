@@ -187,6 +187,14 @@ impl Simulation {
             rules,
         )
         .expect("retained conversion actor");
+        // Phobos `FootExt::UpdateTypeData` (`Ext/Foot/Body.cpp:888-890`): a
+        // conversion away from `AutoTargetOwnPosition=` clears the target, as
+        // the `SetTarget(nullptr)` call does.
+        if source.auto_target_own_position_enabled(rules.phobos())
+            && !destination.auto_target_own_position_enabled(rules.phobos())
+        {
+            let _ = self.assign_target_represented(id, None, rules, effects);
+        }
         if let Some(actor) = self.substrate.entities.get_mut(id) {
             if actor.passenger_role().is_transport() || destination.passengers > 0 {
                 actor

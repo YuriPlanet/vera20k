@@ -417,7 +417,7 @@ fn apply_detonation(
         );
     } else {
         let warhead_ref = sim.interner.intern(&warhead.id);
-        let applied = apply_area_damage(
+        let _ = apply_area_damage(
             sim,
             rules,
             overlay_registry,
@@ -428,11 +428,6 @@ fn apply_detonation(
             (firer.unwrap_or(RAD_NO_ATTACKER), Some(owner), warhead_ref),
             frame_effects,
         );
-        if applied.bridge_state_changed() {
-            sim.publish_trigger_effects([
-                crate::sim::trigger_runtime::TriggerEffect::BridgeStateChanged,
-            ]);
-        }
     }
 }
 

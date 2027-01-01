@@ -13,6 +13,9 @@ fn live_column_digests_match_individual_reads_with_holes_and_live_mission_clocks
             store.count_mission_ai_visit(id);
         }
     }
+    // Keep both a paid unit and a free clone among the surviving rows.
+    store.set_production_start_price(2, 700);
+    store.record_match_free_clone(4224);
     for id in (1..=4224).step_by(59) {
         store.remove(id);
     }
@@ -35,6 +38,7 @@ fn live_column_digests_match_individual_reads_with_holes_and_live_mission_clocks
                 store.invulnerability(id),
                 &store.foot_air_value(id),
                 store.parasite(id),
+                store.production_start_price(id),
                 &sim.substrate.slave_managers,
                 &sim.substrate.spawn_managers,
                 &sim.substrate.miners,

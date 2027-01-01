@@ -114,7 +114,7 @@ fn stock_tank_bunker_entry_contacts_before_arrival_then_installs() {
         &mut restored.metallic_debris,
         &mut restored.terrain_speed_config,
         terrain,
-        crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
+        crate::sim::pathfinding::TerrainSpeedConfig::default(),
         &rules,
     );
     install_fixture_path_grid(&mut restored.map.path_grid, path.as_deref());
@@ -543,7 +543,7 @@ impl NativeScene {
         let terrain = crate::map::resolved_terrain::test_flat_ground_grid(32);
         let path = crate::sim::pathfinding::PathGrid::from_resolved_terrain(&terrain);
         sim.map.zone_grid = Some(
-            crate::sim::pathfinding::zone_map::ZoneGrid::build_with_native_map_context(
+            crate::sim::pathfinding::test_support::ZoneGrid::build_with_native_map_context(
                 &path,
                 &terrain,
                 &[],

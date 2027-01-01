@@ -708,6 +708,22 @@ pub struct TechnoTypeReferences {
     /// `[General] DestroyAnim.Random`.
     #[serde(default)]
     pub(super) destroy_anim_random: Option<bool>,
+    /// Phobos `AutoTargetOwnPosition=` (`Valueable<bool>`, default false;
+    /// legacy alias `AutoFire=` read first).
+    #[serde(default)]
+    pub(super) auto_target_own_position: bool,
+    /// Phobos `AutoTargetOwnPosition.Self=` (`Valueable<bool>`, default false;
+    /// legacy alias `AutoFire.TargetSelf=` read first).
+    #[serde(default)]
+    pub(super) auto_target_own_position_self: bool,
+    /// Phobos `RevengeWeapon=` (`Valueable<WeaponTypeClass*>`, default null).
+    #[serde(default)]
+    pub(super) revenge_weapon: Option<String>,
+    /// Phobos `RevengeWeapon.AffectsHouse=` (`Valueable<AffectedHouse>`,
+    /// default All; legacy alias `RevengeWeapon.AffectsHouses=` read first).
+    /// `None` keeps the default All.
+    #[serde(default)]
+    pub(super) revenge_weapon_affects_house: Option<crate::rules::phobos_shields::AffectedHouse>,
     /// `NaturalParticleSystem=` (+764, `0x00713B9A..0x00713BD5`) and
     /// `RefinerySmokeParticleSystem=` (+774, `0x00713BCD..0x00713C05`), then the
     /// `DamageParticleSystems=` (`0x00713C2C`) and `DestroyParticleSystems=`
@@ -807,6 +823,10 @@ impl TechnoTypeReferences {
             explosion: Vec::new(),
             destroy_anim: Vec::new(),
             destroy_anim_random: None,
+            auto_target_own_position: false,
+            auto_target_own_position_self: false,
+            revenge_weapon: None,
+            revenge_weapon_affects_house: None,
             natural_particle_system: None,
             refinery_smoke_particle_system: None,
             damage_particle_systems: Vec::new(),
@@ -853,6 +873,12 @@ impl TechnoTypeReferences {
         object.explosion_anims.clone_from(&self.explosion);
         object.destroy_anims.clone_from(&self.destroy_anim);
         object.phobos_destroy_anim_random = self.destroy_anim_random;
+        object.auto_target_own_position = self.auto_target_own_position;
+        object.auto_target_own_position_self = self.auto_target_own_position_self;
+        object.revenge_weapon.clone_from(&self.revenge_weapon);
+        object.revenge_weapon_affects_house = self
+            .revenge_weapon_affects_house
+            .unwrap_or(crate::rules::phobos_shields::AffectedHouse::ALL);
         object
             .natural_particle_system
             .clone_from(&self.natural_particle_system);

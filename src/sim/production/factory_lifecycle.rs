@@ -514,8 +514,7 @@ pub(super) fn start_active_production(
     }
     sim.substrate
         .entities
-        .get_mut(stable_id)?
-        .record_production_start_price(start_price);
+        .set_production_start_price(stable_id, start_price);
     let single_factory_speed = matches!(holder, FactoryHolder::PlayerBuilding(..));
     let time_to_build = object_time_to_build_with_speed(
         &sim.interner,

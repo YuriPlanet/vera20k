@@ -1093,18 +1093,34 @@ impl RulesPassProcessor {
                 slots.read_multi_weapon = read_multi_weapon;
             }
             if slots.multi_weapon {
+                let previous_select_count = slots.multi_weapon_select_count;
+                let current_select_count = previous_select_count.unwrap_or(2);
                 slots.multi_weapon_select_count = crate::rules::phobos_switch::phobos_read(|| {
-                    raw.read_phobos_nullable_int(
-                        "MultiWeapon.SelectCount",
-                        slots.multi_weapon_select_count,
-                    )
+                    let parsed =
+                        raw.read_phobos_int("MultiWeapon.SelectCount", current_select_count);
+                    (parsed != current_select_count || previous_select_count.is_some())
+                        .then_some(parsed)
                 });
                 if slots.weapon_count > 0
                     && let Some(indices) = crate::rules::phobos_switch::phobos_read(|| {
                         raw.read_phobos_int_list("MultiWeapon.IsSecondary")
                     })
+                    && !indices.is_empty()
                 {
-                    slots.multi_weapon_is_secondary = indices;
+                    // Phobos hook 0x7128B2 resizes the secondary flag vector to
+                    // WeaponCount and sets the listed valid indices to true,
+                    // preserving earlier flags rather than replacing the list.
+                    let limit = slots.weapon_count;
+                    slots
+                        .multi_weapon_is_secondary
+                        .retain(|&index| (0..limit).contains(&index));
+                    for index in indices {
+                        if (0..limit).contains(&index)
+                            && !slots.multi_weapon_is_secondary.contains(&index)
+                        {
+                            slots.multi_weapon_is_secondary.push(index);
+                        }
+                    }
                 }
             } else {
                 slots.multi_weapon_is_secondary.clear();
@@ -1117,6 +1133,70 @@ impl RulesPassProcessor {
             slots.read_multi_weapon = false;
             false
         };
+        if self.phobos_art_image_swap {
+            let (current_auto, current_self) = self
+                .families
+                .get(&family)
+                .and_then(|members| members.get(index))
+                .map(|member| {
+                    (
+                        member.techno_references.auto_target_own_position,
+                        member.techno_references.auto_target_own_position_self,
+                    )
+                })
+                .unwrap_or((false, false));
+            let auto = crate::rules::phobos_switch::phobos_read(|| {
+                raw.read_phobos_bool("AutoFire", current_auto)
+            });
+            let auto = crate::rules::phobos_switch::phobos_read(|| {
+                raw.read_phobos_bool("AutoTargetOwnPosition", auto)
+            });
+            let auto_self = crate::rules::phobos_switch::phobos_read(|| {
+                raw.read_phobos_bool("AutoFire.TargetSelf", current_self)
+            });
+            let auto_self = crate::rules::phobos_switch::phobos_read(|| {
+                raw.read_phobos_bool("AutoTargetOwnPosition.Self", auto_self)
+            });
+            let revenge_weapon = crate::rules::phobos_switch::phobos_read(|| {
+                self.resolve_scalar_valueable_from(
+                    raw,
+                    "RevengeWeapon",
+                    RulesTypeFamily::Weapon,
+                    0x80,
+                )
+            });
+            let reference = &mut self.family_mut(family)[index].techno_references;
+            reference.auto_target_own_position = auto;
+            reference.auto_target_own_position_self = auto_self;
+            if let Some(weapon) = revenge_weapon {
+                reference.revenge_weapon = weapon;
+            }
+            let mut affects = reference
+                .revenge_weapon_affects_house
+                .unwrap_or(crate::rules::phobos_shields::AffectedHouse::ALL);
+            affects = crate::rules::phobos_switch::phobos_read(|| {
+                crate::rules::phobos_shields::read_affected_house(
+                    raw,
+                    "RevengeWeapon.AffectsHouses",
+                    affects,
+                )
+            });
+            affects = crate::rules::phobos_switch::phobos_read(|| {
+                crate::rules::phobos_shields::read_affected_house(
+                    raw,
+                    "RevengeWeapon.AffectsHouse",
+                    affects,
+                )
+            });
+            reference.revenge_weapon_affects_house =
+                (affects != crate::rules::phobos_shields::AffectedHouse::ALL).then_some(affects);
+        } else {
+            let reference = &mut self.family_mut(family)[index].techno_references;
+            reference.auto_target_own_position = false;
+            reference.auto_target_own_position_self = false;
+            reference.revenge_weapon = None;
+            reference.revenge_weapon_affects_house = None;
+        }
         let uses_numbered = slots.uses_numbered_weapons();
         let mut read_slot = |processor: &mut Self, key: &str, capacity, primary: bool| {
             let weapon =
@@ -1237,19 +1317,29 @@ impl RulesPassProcessor {
                 slots
                     .phobos_voice_elite_weapon_attacks
                     .truncate(voice_count);
+                // Rules-only fixtures may defer SOUNDMD binding; retain their
+                // names for `bind_type_sound_references`, which resolves them
+                // against the real catalog when production loads the rules.
+                let sound_catalog = (!fixed_sounds.is_empty()).then_some(fixed_sounds);
                 for slot in 0..voice_count {
-                    let normal = raw
-                        .read_name(&format!("VoiceWeapon{}Attack", slot + 1), 0x800)
-                        .and_then(|name| fixed_sounds.resolve_nullable_reference(name));
-                    let elite = raw
-                        .read_name(&format!("VoiceEliteWeapon{}Attack", slot + 1), 0x800)
-                        .and_then(|name| fixed_sounds.resolve_nullable_reference(name));
+                    let normal_key = format!("VoiceWeapon{}Attack", slot + 1);
+                    let elite_key = format!("VoiceEliteWeapon{}Attack", slot + 1);
+                    let normal = crate::rules::sound_ini::SoundRegistry::read_nullable_reference(
+                        sound_catalog,
+                        raw,
+                        &normal_key,
+                    );
+                    let elite = crate::rules::sound_ini::SoundRegistry::read_nullable_reference(
+                        sound_catalog,
+                        raw,
+                        &elite_key,
+                    );
                     if slots.phobos_voice_weapon_attacks.len() > slot {
-                        if let Some(resolved) = normal {
-                            slots.phobos_voice_weapon_attacks[slot] = resolved;
+                        if let Some(value) = normal {
+                            slots.phobos_voice_weapon_attacks[slot] = value;
                         }
-                        if let Some(resolved) = elite {
-                            slots.phobos_voice_elite_weapon_attacks[slot] = resolved;
+                        if let Some(value) = elite {
+                            slots.phobos_voice_elite_weapon_attacks[slot] = value;
                         }
                     } else {
                         let normal_value = normal.unwrap_or(None);

@@ -1,7 +1,7 @@
 //! Original56DB70 and56DAE0: record owner and synchronous activation callbacks.
 //! Evidence: spatial_oracle/bridge_repair_zones and bridge_records.
 use super::*;
-use crate::sim::pathfinding::zone_build::find_high_bridge_record_index;
+use crate::sim::pathfinding::zone::find_high_bridge_record_index;
 
 impl BridgeRuntimeState {
     /// Shared56DB70/56DAE0 prologue: an initial FindBridgeRecord (56DA10,
