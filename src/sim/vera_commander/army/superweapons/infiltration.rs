@@ -14,7 +14,17 @@ pub(super) fn delivery(
     m: &Memory,
     p: &Profiles,
     s: &ArmyState,
+    power: &crate::rules::superweapon_type::SuperWeaponType,
 ) -> Option<(u64, Cell, Cell)> {
+    if rules.ares_form() {
+        let custom = rules.super_weapon_metadata(&power.id)?;
+        let (w, h) = custom.launch().range();
+        if custom.launch().chronosphere().kill_cargo
+            || !((w < 0.0 && h < 0) || (w == 3.0 && h == 3))
+        {
+            return None;
+        }
+    }
     let us = sim.houses().get(&v.owner)?;
     let obstacles = std::cell::OnceCell::new();
     let mut best = None;
@@ -28,7 +38,8 @@ pub(super) fn delivery(
         let (Some(car), Some(site)) = (p.get(u.type_id), p.get(e.type_id)) else {
             continue;
         };
-        if u.kind != Kind::Vehicle
+        if !insertion::carrier(car, u.kind, true)
+            || u.invulnerable
             || u.docked
             || u.airborne
             || u.on_bridge
@@ -48,7 +59,9 @@ pub(super) fn delivery(
                 .interner()
                 .object_type(u.type_id, rules)
                 .is_none_or(|ty| {
-                    rules.ares_form() && (!ty.ares_chronoshift().allow || !ty.warpable)
+                    (ty.organic && !ty.teleporter)
+                        || rules.ares_form()
+                            && (!ty.ares_chronoshift().allow || !ty.warpable || ty.organic)
                 })
         {
             continue;
@@ -81,16 +94,27 @@ pub(super) fn delivery(
                 if !is_clear_land_3x3(sim, rules, v, blocks, at) {
                     continue;
                 }
-                let Some(exit) = crate::sim::commander_bridge::passenger_exit_at(sim, u.id, at)
-                else {
+                let Some((exit, far)) = crate::sim::commander_bridge::passenger_exit_at(
+                    sim,
+                    rules,
+                    u.id,
+                    r.passenger,
+                    at,
+                ) else {
                     continue;
                 };
                 if !lined_up(at, exit, e.cell)
+                    || distance_sq(far, e.cell) >= distance_sq(exit, e.cell)
+                    || v.enemies.iter().any(|&h| {
+                        [exit, far]
+                            .into_iter()
+                            .any(|c| sim.fog().detects_disguise_for_house(h, c.0, c.1))
+                    })
                     || v.contacts().any(|guard| {
                         p.get(guard.type_id).is_some_and(|g| {
                             g.detect_disguise
                                 && distance_sq(guard.cell, exit)
-                                    <= g.ground_range.clamp(2, 32).pow(2)
+                                    <= tactics::patrol_range(sim, rules, guard).pow(2)
                         })
                     })
                 {

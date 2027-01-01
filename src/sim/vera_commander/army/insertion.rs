@@ -51,7 +51,7 @@ fn available(v: &View, p: &Profiles, s: &ArmyState, u: &Own, spy: bool) -> bool 
         && p.get(u.type_id).is_some_and(|ty| carrier(ty, u.kind, spy))
 }
 
-fn carrier(ty: &Profile, kind: Kind, spy: bool) -> bool {
+pub(super) fn carrier(ty: &Profile, kind: Kind, spy: bool) -> bool {
     ty.passengers > 0
         && !ty.no_manual_enter
         && !ty.naval
@@ -670,19 +670,21 @@ pub(super) fn manage_raids(
             continue;
         }
         r.boarded = true;
-        // Recheck the real exit after a warp. The enemy may have occupied
-        // the preferred cell since the two targeting commands were issued.
+        if sim.entities().get(u.id).is_some_and(|e|e.chrono_warp_latch() || e.is_warping_in()) {
+            s.insertions.push(r);
+            continue;
+        }
         if r.spy && !air && let Some(e)=target
             && distance_sq(u.cell,e.cell)<=36
-            && let Some(at)=crate::sim::commander_bridge::passenger_exit(sim,u.id)
-            && distance_sq(at,e.cell)<=4 && !o.blocks_ground_cell(at,true)
+            && let Some((at,far))=crate::sim::commander_bridge::passenger_exit_at(sim,rules,u.id,r.passenger,u.cell)
+            && distance_sq(far,e.cell)<distance_sq(at,e.cell) && distance_sq(at,e.cell)<=4
+            && !o.blocks_ground_cell(at,true) && !o.blocks_ground_cell(far,true)
             && u.mission!=Some(MissionType::Unload)
         {
             o.unload(u.id);
             s.insertions.push(r);
             continue;
         }
-
         if r.target != 0 && age < 2100 && u.mission == Some(MissionType::Unload) {
             s.insertions.push(r);
             continue;

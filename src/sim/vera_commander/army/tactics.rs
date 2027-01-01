@@ -1112,7 +1112,7 @@ pub(super) fn manage_drain_fliers(
     squad.iter().map(|u| u.id).collect()
 }
 
-fn patrol_range(sim: &Simulation, rules: &RuleSet, guard: &Seen) -> i32 {
+pub(super) fn patrol_range(sim: &Simulation, rules: &RuleSet, guard: &Seen) -> i32 {
     use crate::sim::combat::threat_range_leptons;
     let Some(unit) = sim.interner().object_type(guard.type_id, rules) else {
         return DETECTOR_AVOID_CELLS;
