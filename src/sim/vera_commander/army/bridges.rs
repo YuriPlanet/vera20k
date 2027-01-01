@@ -103,6 +103,31 @@ fn naval_scans_cannot_miss_the_window_between_turns() {
     assert_eq!(scans, [32, 212, 392]);
 }
 
+fn bridge_station(
+    from: (u16, u16),
+    span: (u16, u16),
+    range: i32,
+    safe_water: impl Fn((u16, u16)) -> bool,
+) -> Option<(u16, u16)> {
+    if distance_sq(from, span) <= range * range && safe_water(from) {
+        return Some(from);
+    }
+    strikes::firing_water(from, span, range, |cell| {
+        distance_sq(cell, span) >= 3 * 3 && safe_water(cell)
+    })
+}
+
+#[test]
+fn a_guarded_bridge_has_to_offer_a_safe_firing_position() {
+    let span = (108, 104);
+    let position = bridge_station((117, 99), span, 6, |cell| {
+        cell.1 < span.1 && distance_sq(cell, (107, 104)) > 6 * 6
+    }).unwrap();
+    assert!(position.0 > 108);
+    assert_eq!(bridge_station((117, 99), span, 6, |_| false), None);
+    assert_eq!(bridge_station(position, span, 6, |_| true), Some(position));
+}
+
 // A naval passage is independent of shelling a crowded bridge deck.
 // Search once per nearby fleet, then verify only the chosen span on later thinks.
 fn channel(
@@ -185,29 +210,27 @@ fn channel(
                     {
                         continue;
                     }
-                    let sign = if side(2) == sea.component() { 1 } else { -1 };
                     let safe = |cell| {
-                        !view.contacts().any(|e| {
-                            profiles.get(e.type_id).is_some_and(|p| {
-                                p.rate_vs(gun) > 0
-                                    && p.ground_range > 0
-                                    && distance_sq(e.cell, cell)
-                                        <= p.ground_range
-                                            .min(if p.underwater { 8 } else { 32 })
+                        !strikes::shore_blocked(view, profiles, gun, ship.cell, cell)
+                            && !view.contacts().any(|e| {
+                                profiles.get(e.type_id).is_some_and(|p| {
+                                        p.rate_vs(gun) > 0
+                                        && p.ground_range > 0
+                                        && distance_sq(e.cell, cell)
+                                            <= p.ground_range
+                                                .min(if p.underwater { 8 } else { 32 })
                                             .pow(2)
+                                })
                             })
-                        })
                     };
-                    let pos = if dist <= r * r && safe(ship.cell) {
-                        ship.cell
-                    } else {
-                        let Some(pos) = (3..=r as i16).rev().map(|d| offset(sign * d)).find(|&c| {
-                            water.zone_at(c.0, c.1, MovementLayer::Ground) == sea.component()
-                                && safe(c)
-                        }) else {
-                            continue;
-                        };
-                        pos
+                    // The same shore batteries that would drive a ship
+                    // off station must also veto the approach. Look along
+                    // the bank for an oblique shot if the center is covered.
+                    let Some(pos) = bridge_station(ship.cell, at, r, |c| {
+                        water.zone_at(c.0, c.1, MovementLayer::Ground) == sea.component()
+                            && safe(c)
+                    }) else {
+                        continue;
                     };
                     let key = (!threat, ship.cell != pos, dist, at, ship.id, pos);
                     best = Some(best.map_or(key, |old| std::cmp::min(old, key)));
