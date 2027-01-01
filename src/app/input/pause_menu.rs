@@ -132,12 +132,12 @@ impl OptionsPageOutput {
     }
 }
 
-/// Menu transition requested by activating a pause-menu button.
+/// Action requested by a pause-menu control.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PauseMenuAction {
     Resume,
-    ToggleCheatMenu,
-    OpenViewerGifts,
+    SetCheatPanel(bool),
+    SetViewerGifts(bool),
     AbortConfirm,
     OpenSurrender,
     OpenSavedGame(SavedSeedMode),
@@ -227,13 +227,16 @@ pub fn current_layout(
         current_template(menus),
     );
     let category = menus.options_page().map(|page| page.dialog.category());
-    if category.is_some() {
+    if let Some(category) = category {
         layout.show_options_column();
-    } else if live_network.is_none() {
-        layout.enable_offline_buttons(
-            menus.pause_cheat_menu().is_some(),
-            menus.pause_menu_viewer_gifts(),
-        );
+        if category == Category::GameControls && live_network.is_none() {
+            layout.show_offline_tools(
+                shell.width,
+                shell.height,
+                menus.pause_cheat_menu().is_some(),
+                menus.pause_menu_viewer_gifts(),
+            );
+        }
     } else if multiplayer_control(sim_runtime, live_network).is_some() {
         layout.enable_shared_pause();
     }
@@ -793,6 +796,7 @@ fn request_relay_speed(live_network: &mut Option<LiveCommandSession>, stored: i3
 }
 
 pub fn button_states(
+    _platform: &PlatformState,
     sim_runtime: &SimHost,
     presentation: &MatchPresentationState,
     live_network: Option<&LiveCommandSession>,
@@ -803,7 +807,12 @@ pub fn button_states(
     let has_saves = menus.pause_menu_has_saves();
     PauseMenuButton::ALL.map(|button| PauseMenuButtonState {
         pressed: super::dialog_page::pressed(ui, template.id(button)),
-        highlighted: button == PauseMenuButton::CheatMenu && menus.pause_cheat_menu() == Some(true),
+        highlighted: match button {
+            PauseMenuButton::CheatMenu => menus.pause_cheat_menu() == Some(true),
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            PauseMenuButton::ViewerGifts => _platform.dashboard_is_open(),
+            _ => false,
+        },
         enabled: if button == PauseMenuButton::CheatMenu {
             menus.pause_cheat_menu().is_some() && live_network.is_none()
         } else if button == PauseMenuButton::ViewerGifts {
@@ -839,19 +848,25 @@ pub fn hovered_help<'a>(
 fn sync_values(
     gui: &mut vera20k_gui::Gui,
     root: vera20k_gui::NodeId,
-    template: PauseMenuTemplate,
+    layout: &PauseMenuLayout,
     states: &PauseMenuButtonStates,
     positions: [i32; 2],
 ) {
     use crate::ui::shell::page::set;
     use vera20k_gui::{Prop, Value};
+    let template = layout.template;
     for button in PauseMenuButton::ALL
         .into_iter()
         .filter(|b| template.id(*b) != 0)
     {
         let (id, look) = (template.id(button), states[button as usize]);
         set(gui, root, id, Prop::Enabled, Value::Bool(look.enabled));
-        set(gui, root, id, Prop::Toggled, Value::Bool(look.highlighted));
+        if button.is_toggle() {
+            // The caption and the square share one click target.
+            let rect = layout.rect(id).unwrap_or_default();
+            set(gui, root, id, Prop::HitRect, Value::Rect(rect));
+            set(gui, root, id, Prop::Checked, Value::Bool(look.highlighted));
+        }
     }
     for slider in InternetSlider::ALL {
         let position = Value::Int(positions[slider as usize]);
@@ -904,7 +919,7 @@ pub fn sync(
         template.dialog(),
         || pause_menu::spec(template, positions),
         |id| layout.rect(id),
-        |gui, root| sync_values(gui, root, template, states, positions),
+        |gui, root| sync_values(gui, root, &layout, states, positions),
     );
     Some((layout, page_layout))
 }
@@ -958,7 +973,7 @@ pub fn pointer(
     if swallow {
         return effects;
     }
-    let states = button_states(sim_runtime, presentation, live_network.as_ref(), menus);
+    let states = button_states(platform, sim_runtime, presentation, live_network.as_ref(), menus);
     let template = layout.template;
     let positions = menus.internet_pause().positions;
     let event = super::dialog_page::shell_event(
@@ -982,7 +997,7 @@ pub fn pointer(
         template.dialog(),
         || pause_menu::spec(template, positions),
         rect,
-        |gui, root| sync_values(gui, root, template, &states, positions),
+        |gui, root| sync_values(gui, root, &layout, &states, positions),
         event,
     );
     let mut sounds = UiSounds::default();
@@ -990,6 +1005,17 @@ pub fn pointer(
     play_ui_sounds(rules, process_assets.audio_catalog(), &mut audio.sfx_player, sounds);
     for event in events {
         match event {
+            PageEvent::Toggled(id, checked) => {
+                effects.menu_action = match template.button(id) {
+                    Some(PauseMenuButton::CheatMenu) => {
+                        Some(PauseMenuAction::SetCheatPanel(checked))
+                    }
+                    Some(PauseMenuButton::ViewerGifts) => {
+                        Some(PauseMenuAction::SetViewerGifts(checked))
+                    }
+                    _ => None,
+                };
+            }
             PageEvent::Activated(id) => {
                 if let Some(button) = template.button(id)
                     && let Some(action) = activate(
@@ -1034,8 +1060,7 @@ fn activate(
 ) -> Option<PauseMenuAction> {
     match button {
         PauseMenuButton::GameControls => Some(PauseMenuAction::OpenControls),
-        PauseMenuButton::CheatMenu => Some(PauseMenuAction::ToggleCheatMenu),
-        PauseMenuButton::ViewerGifts => Some(PauseMenuAction::OpenViewerGifts),
+        PauseMenuButton::CheatMenu | PauseMenuButton::ViewerGifts => None,
         PauseMenuButton::Resume => Some(PauseMenuAction::Resume),
         PauseMenuButton::Abort => {
             if sim_runtime
@@ -1159,6 +1184,54 @@ pub fn resume_internet_events(
 #[cfg(all(test, tests_app_menus))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn offline_toggles_accept_the_caption_and_square_only_in_game_controls() {
+        use crate::app::input::dialog_page::{event_at, route};
+        use crate::ui::shell::controller::DialogController;
+        use crate::ui::shell::in_game_shell::allied_fixture_layout;
+
+        let template = PauseMenuTemplate::Offline;
+        let menu = pause_menu_layout(800, 600, allied_fixture_layout(800, 600), [125, 25], template);
+        let mut controls = menu;
+        controls.show_options_column();
+        controls.show_offline_tools(800, 600, true, true);
+        let mut ui = DialogController::default();
+        let mut states = [PauseMenuButtonState::default(); PauseMenuButton::ALL.len()];
+        for button in [PauseMenuButton::CheatMenu, PauseMenuButton::ViewerGifts] {
+            let id = template.id(button);
+            let rect = controls.rect(id).unwrap();
+            let y = rect.y + rect.h / 2;
+            for (layout, x, expected) in [
+                (&controls, rect.x + 38, Some(true)),
+                (&controls, rect.x + 8, Some(false)),
+                (&menu, rect.x + 8, None),
+            ] {
+                for down in [true, false] {
+                    let events = route(
+                        &mut ui,
+                        template.dialog(),
+                        || pause_menu::spec(template, [0; 2]),
+                        |id| layout.rect(id),
+                        |gui, root| sync_values(gui, root, layout, &states, [0; 2]),
+                        event_at(x, y, Some(down)),
+                    );
+                    if let Some(on) = expected.filter(|_| down) {
+                        assert_eq!(
+                            events,
+                            [PageEvent::Cue(PageCue::Checkbox), PageEvent::Toggled(id, on)]
+                        );
+                        states[button as usize].highlighted = on;
+                    } else {
+                        assert!(
+                            events.is_empty(),
+                            "unexpected action for {button:?}: {events:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn only_a_moved_control_or_live_change_commits_the_page() {

@@ -10,9 +10,10 @@ before the match. Open chat, type the full command (for example, `/help`),
 and press **Enter**. With cheats on, **/** also opens chat with the slash
 already entered.
 
-On desktop, press **Esc** and click **Cheat Menu Off** to open the panel and
-resume play. To hide it, press **Esc** again and click **Cheat Menu On**.
-**Ctrl+Alt+C** also toggles the panel. Hiding it leaves active cheats on.
+On desktop, open **Esc → Game Controls** and tick **Cheat Panel**. Choose
+**Back → Resume Mission** to use it. Untick the box to hide it, or press
+**Ctrl+Alt+C** during play to show or hide it. Active cheats stay on when
+you hide the panel.
 
 | Command | Effect |
 | --- | --- |
@@ -82,16 +83,17 @@ you used.
 
 1. Start **TikFinity Desktop** on
    the game computer and check your TikTok LIVE connection there.
-2. In an offline desktop skirmish, press **Esc → Viewer Gifts** or use
-   **Ctrl+Alt+V** to open the window without pausing. You can keep cheat
-   codes off. To open it automatically in future skirmishes, enable
+2. In an offline desktop skirmish, open **Esc → Game Controls** and tick
+   **Viewer Gifts**. Untick it to hide the window without ending the session.
+   **Ctrl+Alt+V** opens the window without pausing. You can keep cheat
+   codes off. To open the window automatically in future skirmishes, enable
    **Viewer Gifts** in **Skirmish → Game Options**. For **Audience War**,
    start a fresh skirmish with exactly one enemy computer player.
 3. In **Viewer Gifts → Play**, choose a mode from the **Mode** list.
    **Connected** means that the game found TikFinity Desktop on local port
    21213. Open **Viewer guide** to preview the rules for free, show them
    in the game or copy them for chat. The arrows page through longer lists.
-4. If you opened the window with Esc, choose **Resume Mission** in the game.
+4. If you opened the window with Esc, choose **Back → Resume Mission** in the game.
    Then press **Start interactions**. The window shrinks to show the latest three
    interactions, plus the round and score in Audience War. Wait for **Live**
    before inviting gifts. This indicator means the game is accepting events.
