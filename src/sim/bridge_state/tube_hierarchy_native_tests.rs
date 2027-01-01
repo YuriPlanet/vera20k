@@ -133,7 +133,7 @@ fn native_tube_hierarchy_pairs_match_original_executable() {
 
 #[test]
 fn tube_hierarchy_generated_records_connect_full_and_local_precheck() {
-    use crate::sim::pathfinding::zone_hierarchy::{
+    use crate::sim::pathfinding::test_support::{
         ZonePrecheckExclusions, ZonePrecheckOutcome, zone_precheck_flat,
     };
     use crate::map::tube_facts::{TubeFact, TubeId};
@@ -196,7 +196,7 @@ fn tube_hierarchy_generated_records_connect_full_and_local_precheck() {
         matches!(precheck(&full), ZonePrecheckOutcome::Passed(_)),
         "generated records connect the live three-level precheck"
     );
-    let zone_grid = crate::sim::pathfinding::zone_map::ZoneGrid::build_with_native_bridge_geometry(
+    let zone_grid = crate::sim::pathfinding::test_support::ZoneGrid::build_with_native_bridge_geometry(
         &path,
         &terrain,
         records,
@@ -205,7 +205,7 @@ fn tube_hierarchy_generated_records_connect_full_and_local_precheck() {
         bridges.native_zone_source_size(),
     );
     let counts = crate::sim::pathfinding::BlockerNeighborCounts::new(width, height);
-    let route = crate::sim::pathfinding::zone_search::find_layered_path_zoned_marker(
+    let route = crate::sim::pathfinding::test_support::find_layered_path_zoned_marker(
         &path,
         (16, 32),
         crate::sim::sim_geo::MovementLayer::Ground,

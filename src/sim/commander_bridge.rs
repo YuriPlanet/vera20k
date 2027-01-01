@@ -318,8 +318,8 @@ impl IncomePosts {
 pub fn factory_exit_reaches(
     ty: &ObjectType,
     origin: (u16, u16),
-    map: &crate::sim::pathfinding::zone_map::ZoneMap,
-    component: crate::sim::pathfinding::zone_map::ZoneId,
+    map: &crate::sim::pathfinding::zone::ZoneMap,
+    component: crate::sim::pathfinding::zone::ZoneId,
 ) -> bool {
     let shape = &ty.foundation;
     shape.valid()
@@ -349,11 +349,11 @@ pub fn factory_exit_reaches(
 /// The post must have a way out on the derrick's own side of the shore.
 /// Its occupied origin may need the first adjoining infantry cell.
 pub fn income_post_access(
-    map: &crate::sim::pathfinding::zone_map::ZoneMap,
+    map: &crate::sim::pathfinding::zone::ZoneMap,
     site: (u16, u16),
-) -> Option<crate::sim::pathfinding::zone_map::ZoneId> {
+) -> Option<crate::sim::pathfinding::zone::ZoneId> {
     use crate::sim::movement::locomotor::MovementLayer;
-    use crate::sim::pathfinding::zone_map::ZONE_INVALID;
+    use crate::sim::pathfinding::zone::ZONE_INVALID;
     [
         (0, 0),
         (-1, -1),

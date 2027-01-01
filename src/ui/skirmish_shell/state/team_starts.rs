@@ -6,7 +6,7 @@
 //! seats each team's players next to each other instead, and keeps the
 //! teams as far from each other as the map allows. Distance is how far a
 //! ground unit drives between two starts
-//! (`sim::pathfinding::drive_distance`), so water and cliffs count; where
+//! (`sim::pathfinding::map_drive_distances`), so water and cliffs count; where
 //! the map's terrain cannot be read (the random map) it is the straight
 //! line. The starts it gives are ordinary Start picks, and the launch
 //! reads them as it reads any other.

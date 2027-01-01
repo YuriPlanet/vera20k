@@ -54,6 +54,7 @@ mod invulnerability;
 mod kratos_aircraft_attitude;
 mod layout;
 mod parasite;
+mod production_start_price;
 mod rare_links;
 mod low_bridge_tube;
 mod mut_views;
@@ -223,6 +224,12 @@ struct Columns {
     /// `insert` installs `UNLINKED` and a load transfers the wire's
     /// value by move.
     parasite: Vec<crate::sim::combat::parasite_state::FootParasite>,
+    /// Production start price (Techno+300), slot-aligned with
+    /// `slots.ids()`. A dense value column: `0` is a real value,
+    /// distinct from the reserved `i32::MIN` free-clone marker.
+    /// `insert` installs `0` and a load transfers the wire's
+    /// value by move.
+    production_start_price: Vec<i32>,
     /// Building+53C loss index, slot-aligned with `slots.ids()`. A dense
     /// value column: `0` (constructor zero) is a real value, distinct
     /// from `-1` (sale suppression) and from any country/house index.

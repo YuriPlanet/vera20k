@@ -865,10 +865,12 @@ fn reflections<'r>(
 }
 
 /// Phobos `TechnoExt::ApplyRevengeWeapon` (`src/Ext/Techno/WeaponHelpers.cpp:254`):
-/// once a victim dies from a sourced hit, every active effect carrying
-/// `RevengeWeapon` fires that weapon at the attacker, under the effect's
-/// house gate and invoker ownership.
-pub(crate) fn attach_effect_revenge_detonations(
+/// once a victim dies from a sourced hit, the victim type's own
+/// `RevengeWeapon=` fires first, then every active effect carrying
+/// `RevengeWeapon`, all at the attacker under their house gate and invoker
+/// ownership. A killer warhead with `SuppressRevengeWeapons=` filters the
+/// revenge weapons (all when its `.Types=` list is empty).
+pub(crate) fn revenge_weapon_detonations(
     entities: &EntityStore,
     interner: &mut StringInterner,
     houses: &Houses,
@@ -876,6 +878,7 @@ pub(crate) fn attach_effect_revenge_detonations(
     terrain: Option<&ResolvedTerrainGrid>,
     victim_id: u64,
     attacker_id: u64,
+    warhead: Option<&crate::rules::warhead_type::WarheadType>,
     rules: &crate::rules::ruleset::RuleSet,
 ) -> Vec<crate::sim::projectile::ProjectileDetonation> {
     if !rules.phobos() {
@@ -889,8 +892,26 @@ pub(crate) fn attach_effect_revenge_detonations(
     };
     let victim_owner = victim.owner();
     let attacker_owner = attacker.owner();
-    let table = rules.attach_effect_types().types();
     let mut shots = Vec::new();
+    if let Some(object) = crate::sim::world::entity_object_type(interner, victim, rules)
+        && let Some(weapon) = object.revenge_weapon_name(true)
+        && !warhead.is_some_and(|warhead| warhead.suppresses_revenge_weapon(weapon))
+        && affects_house(
+            object.revenge_weapon_affects_house,
+            Some(victim_owner),
+            attacker_owner,
+            houses,
+            alliances,
+            interner,
+        )
+    {
+        shots.push(AttachEffectWeaponShot {
+            weapon: weapon.to_owned(),
+            invoker: Some(victim_id),
+            house: Some(victim_owner),
+        });
+    }
+    let table = rules.attach_effect_types().types();
     for (instance, effect) in victim.phobos_attach_effects().active_effects(table) {
         if effect.revenge_weapon.is_none() {
             continue;
@@ -898,6 +919,9 @@ pub(crate) fn attach_effect_revenge_detonations(
         let Some(shot) = instance.revenge_weapon_shot(effect, victim_id, victim_owner) else {
             continue;
         };
+        if warhead.is_some_and(|warhead| warhead.suppresses_revenge_weapon(&shot.weapon)) {
+            continue;
+        }
         if !affects_house(
             effect.revenge_weapon_affects_house,
             shot.house,

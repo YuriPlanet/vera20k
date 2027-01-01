@@ -108,6 +108,7 @@ pub(super) fn hash_entity(
     invulnerability: Option<vera20k_sim_world::sim::superweapon::invulnerability_state::InvulnerabilityState>,
     foot_air: &vera20k_sim_world::sim::game_entity::foot_air_state::FootAirState,
     parasite: &vera20k_sim_world::sim::combat::parasite_state::FootParasite,
+    production_start_price: i32,
     building_loss_index: i32,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
@@ -117,11 +118,11 @@ pub(super) fn hash_entity(
     hasher: &mut FrameHasher,
 ) {
     entity.stable_id().hash(hasher);
-    if entity.production_start_price() != 0 {
+    if production_start_price != 0 {
         // Techno+300 survives factory release and can suppress FreeUnit at
         // Grand_Opening446AF2. Native ComputeCRC70C3C6 also consumes it.
         b"production-start-price".hash(hasher);
-        entity.production_start_price().hash(hasher);
+        production_start_price.hash(hasher);
     }
     if entity.is_useless() {
         // Native Techno+3D0 affects a later Repair-depot sale (`0x0044C4BC`).

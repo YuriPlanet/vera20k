@@ -1990,14 +1990,16 @@ impl ObjectType {
                     section,
                     &crate::rules::kratos_attach_effect::KratosAeAssign::default(),
                 );
-                crate::rules::kratos_attach_effect::KratosAeAssign::read_groups(
-                    section, &assign,
-                )
+                crate::rules::kratos_attach_effect::KratosAeAssign::read_groups(section, &assign)
             }),
             weapon_count: 0,
             multi_weapon: false,
             multi_weapon_select_count: 2,
             multi_weapon_is_secondary: Vec::new(),
+            auto_target_own_position: false,
+            auto_target_own_position_self: false,
+            revenge_weapon: None,
+            revenge_weapon_affects_house: crate::rules::phobos_shields::AffectedHouse::ALL,
             phobos_weapon_selection: Default::default(),
             naval_targeting: section.read_int("NavalTargeting", 0),
             land_targeting: section.read_int("LandTargeting", 0),

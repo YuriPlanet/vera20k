@@ -411,7 +411,7 @@ fn drive_ship_active_and_stashed_slope_phase_roundtrip_without_resample_or_rng()
         None,
         Some(&live_terrain),
         None,
-        &crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
+        &crate::sim::pathfinding::TerrainSpeedConfig::default(),
         &mut restored.interner,
         None,
         &mut sound_events,

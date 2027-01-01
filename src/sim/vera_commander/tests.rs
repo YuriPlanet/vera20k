@@ -2283,15 +2283,20 @@ fn field_arena_with_water(
 }
 
 fn field_rules() -> RuleSet {
+    field_tech_rules(1000)
+}
+
+fn field_tech_rules(radar_price: i32) -> RuleSet {
     RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&format!(
-        "[AI]\nBuildConst=GACNST\nBuildRefinery=GAREFN\nBuildWeapons=GAWEAP\nBuildRadar=GARADR\nAIBaseSpacing=1\n\
+        "[AI]\nBuildConst=GACNST\nBuildRefinery=GAREFN\nBuildWeapons=GAWEAP\nBuildRadar=GARADR\nBuildTech=LAB\nAIBaseSpacing=1\n\
          [Countries]\n0=Americans\n1=Russians\n\
          [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
-         [BuildingTypes]\n0=GACNST\n1=GAREFN\n2=GAWEAP\n3=GARADR\n\
+         [BuildingTypes]\n0=GACNST\n1=GAREFN\n2=GAWEAP\n3=GARADR\n4=LAB\n\
          [GACNST]\nStrength=1000\nCost=3000\nSight=8\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nTechLevel=1\nFoundation=3x3\n\
          [GAREFN]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=GACNST\nRefinery=yes\nAIBuildThis=yes\nTechLevel=1\nFoundation=3x3\n\
          [GAWEAP]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=GACNST\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\nFoundation=3x3\n\
-         [GARADR]\nStrength=1000\nCost=1000\nOwner=Americans,Russians\nPrerequisite=GACNST\nAIBuildThis=yes\nTechLevel=1\nFoundation=2x2\n{}",
+         [LAB]\nStrength=1000\nCost=2000\nPrerequisite=GARADR\nOwner=Americans,Russians\nAIBuildThis=yes\nTechLevel=1\n\
+         [GARADR]\nStrength=1000\nCost={radar_price}\nOwner=Americans,Russians\nPrerequisite=GACNST\nAIBuildThis=yes\nTechLevel=1\nFoundation=2x2\n{}",
         crate::sim::tiberium::test_support::tiberium_rules_text()
     )))
     .unwrap()
@@ -2683,6 +2688,18 @@ fn expand_bases_coastal_mcv_relocation_and_naval_reopen() {
         house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
         house.set_base_center_for_test(Some((10, 20)));
         crate::sim::commander_bridge::fixtures::forbid_naval(house);
+    }
+    {
+        let mut start = sim.clone();
+        let truck = start.spawn_object("SMCV", "Russians", 24, 20, 0, &rules).unwrap();
+        let profiles = model::Profiles::new(start.interner(), &rules);
+        let mut state = CommanderState::default();
+        state.army.land_reach = Some(false);
+        let tuning = BrainTuning { expand_bases: true, next_gen: true, ..Default::default() };
+        let groups = think(&start, &rules, &profiles, &tuning, owner, &mut state, Dice::new(1), true);
+        assert!(groups.iter().flatten().any(|e| matches!(e.payload,
+            Command::Move { entity_id, target_rx, .. } if entity_id == truck && target_rx > 24
+        )), "{groups:?}");
     }
     let inland_yard = sim
         .spawn_object("NACNST", "Russians", 10, 20, 0, &rules)
@@ -4076,7 +4093,7 @@ fn wants_tech_engineer_skips_unreachable_and_shunned_tech() {
     use crate::rules::vera_ai::AiProfile;
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
     use crate::sim::house_state::HouseDifficulty;
-    use crate::sim::pathfinding::{PathGrid, passability::LandType, zone_map::ZoneGrid};
+    use crate::sim::pathfinding::{LandType, PathGrid, test_support::ZoneGrid};
 
     let rules = RuleSet::from_ini(&clear_ground_ini(
         "[Countries]\n0=Americans\n1=Russians\n\
@@ -5920,7 +5937,7 @@ fn snapped_attack_move_and_passive_breakout_spare_neutral_bunker() {
 fn structure_avoidance_handles_special_buildings_water_and_halts() {
     use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid, zone_class};
     use crate::sim::house_state::HouseState;
-    use crate::sim::pathfinding::{PathGrid, passability::LandType, zone_map::ZoneGrid};
+    use crate::sim::pathfinding::{LandType, PathGrid, test_support::ZoneGrid};
     use crate::sim::scenario_session::ScenarioGameMode;
     use army::obstacles::GroundCellBlock;
 
@@ -6671,4 +6688,33 @@ fn a_bridge_trip_does_not_staff_a_tech_capture() {
     assert!(covers_tech(None, &sites));
     assert!(covers_tech(Some(19), &sites));
     assert!(!covers_tech(Some(23), &sites));
+}
+
+#[test]
+fn funded_opening_advances_technology_after_the_first_factory_and_income() {
+    let rules = field_rules();
+    let index = |name| rules.building_type_index(name);
+    let want = |credits, next_gen, docks, cost, radar| {
+        let rules = field_tech_rules(cost);
+        let (mut sim, owner) = field_arena(&rules, &[], docks);
+        if radar { sim.spawn_object("GARADR", "Russians", 16, 24, 0, &rules).unwrap(); }
+        sim.session_mut_for_test().set_binary_frame_for_test(1800);
+        sim.houses_mut_for_test().get_mut(&owner).unwrap()
+            .economy_mut_for_test().set_credits_for_test(credits);
+        let profiles = model::Profiles::new(sim.interner(), &rules);
+        let mut state = CommanderState::default();
+        let tuning = BrainTuning {
+            next_gen, smart_macro: true, radar_frames: 15000, lab_frames: 15000,
+            ..Default::default()
+        };
+        think(&sim, &rules, &profiles, &tuning, owner, &mut state, Dice::new(1), true);
+        state.wanted_building
+    };
+    let docks = [(29, 32), (20, 40)];
+    assert_ne!(want(6_000, true, &docks, 4000, false), index("GARADR"));
+    assert_eq!(want(20_000, true, &docks, 1000, true), index("LAB"));
+    assert_eq!(want(20_000, true, &docks, 1000, false), index("GARADR"));
+    assert_ne!(want(20_000, false, &docks, 1000, false), index("GARADR"));
+    assert_ne!(want(2_000, true, &docks, 1000, false), index("GARADR"));
+    assert_eq!(want(20_000, true, &docks[..1], 1000, false), index("GAREFN"));
 }
