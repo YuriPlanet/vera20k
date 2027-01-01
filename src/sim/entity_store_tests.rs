@@ -412,6 +412,8 @@ fn saved_form_is_the_ordered_map_form() {
                     None,
                     // Foot air, as stored.
                     store.foot_air(id),
+                    // This store never installed parasite state.
+                    store.parasite(id),
                 ),
             )
         })
@@ -1707,7 +1709,13 @@ fn insert_with_recoil(
     id: u64,
     recoil: Option<Box<crate::sim::game_entity::voxel_recoil_state::VoxelRecoil>>,
 ) {
-    store.insert_with_hot_and_voxel_recoil(make_entity(id), HotRow::constructed(0, 100), recoil, None);
+    store.insert_with_hot_and_voxel_recoil(
+        make_entity(id),
+        HotRow::constructed(0, 100),
+        recoil,
+        None,
+        crate::sim::combat::parasite_state::FootParasite::UNLINKED,
+    );
 }
 
 #[test]
@@ -3199,6 +3207,183 @@ fn invulnerability_writes_wake_ungated_and_reads_do_not() {
     // Absent ids are no-ops.
     store.set_invulnerability(42, Some(state));
     assert!(!store.contains(42));
+}
+
+#[test]
+fn parasite_insert_defaults_unlinked_and_middle_insert() {
+    use crate::sim::combat::parasite_state::FootParasite;
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(5));
+    assert!(store.parasite(1).is_unlinked());
+    assert!(store.parasite(5).is_unlinked());
+    assert!(store.parasite(42).is_unlinked());
+    assert_eq!(store.parasite(42).eater(), None);
+    assert!(store.parasite(42).class().is_none());
+
+    store
+        .parasite_mut(1)
+        .unwrap()
+        .set_eater_for_test(Some(9));
+    assert_eq!(store.parasite(1).eater(), Some(9));
+
+    // Middle-row insert keeps the column aligned.
+    store.insert(make_entity(3));
+    assert_eq!(store.slot_ids(), [1, 3, 5]);
+    assert_eq!(store.parasite(1).eater(), Some(9));
+    assert!(store.parasite(3).is_unlinked());
+    let slot = store.slot_of(3).unwrap();
+    assert_eq!(store.parasite_at(slot).eater(), None);
+    // `LiveSlot` delegates to the same column.
+    let live = store.live_slot(1).unwrap();
+    assert_eq!(live.id(), 3);
+    assert!(live.parasite().is_unlinked());
+    assert_eq!(FootParasite::UNLINKED.eater(), None);
+}
+
+#[test]
+fn parasite_replace_resets_and_remove_deferred_compaction() {
+    let mut store = store_of([1, 2, 3, 4]);
+    store.parasite_mut(3).unwrap().set_eater_for_test(Some(9));
+    assert_eq!(store.parasite(3).eater(), Some(9));
+
+    // Replacement overwrites the column wholesale.
+    store.insert(make_entity(3));
+    assert!(store.parasite(3).is_unlinked(), "replace resets to UNLINKED");
+
+    store.set_defer_compaction(true);
+    assert!(store.remove(2).is_some());
+    assert!(store.parasite(2).is_unlinked(), "absent reads as UNLINKED");
+    assert!(store.slot_ids().contains(&2), "deferred hole stays in slot_ids");
+
+    store.set_defer_compaction(false);
+    store.compact();
+    assert_eq!(store.slot_ids(), [1, 3, 4]);
+
+    // Re-inserting a removed id starts from UNLINKED, not the hole.
+    store.insert(make_entity(2));
+    assert!(store.parasite(2).is_unlinked());
+}
+
+#[test]
+fn parasite_clone_is_independent() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.parasite_mut(1).unwrap().set_eater_for_test(Some(9));
+    let mut clone = store.clone();
+    clone.parasite_mut(1).unwrap().set_eater_for_test(Some(7));
+    clone.parasite_mut(2).unwrap().set_eater_for_test(Some(8));
+    assert_eq!(store.parasite(1).eater(), Some(9));
+    assert_eq!(clone.parasite(1).eater(), Some(7));
+    assert!(store.parasite(2).is_unlinked());
+    assert_eq!(clone.parasite(2).eater(), Some(8));
+}
+
+#[test]
+fn parasite_round_trip_and_load_without_attachments() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.insert(make_entity(3));
+    store.parasite_mut(1).unwrap().set_eater_for_test(Some(9));
+    store.parasite_mut(2).unwrap().allocate_class(0);
+    assert!(store.parasite(2).class().is_some());
+
+    let bytes = save(&store);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    for id in [1, 2, 3] {
+        assert_eq!(
+            restored.parasite(id).eater(),
+            store.parasite(id).eater(),
+            "id {id}"
+        );
+        assert_eq!(
+            restored.parasite(id).class().is_some(),
+            store.parasite(id).class().is_some(),
+            "id {id}"
+        );
+        // A parasite-only load materialises no `Attachments` box.
+        assert!(!restored.get(id).unwrap().has_attachments(), "id {id}");
+    }
+    assert_eq!(save(&restored), bytes);
+}
+
+#[test]
+fn parasite_allocate_class_via_insert_with_hot_and_voxel_recoil() {
+    let mut parasite = crate::sim::combat::parasite_state::FootParasite::UNLINKED;
+    parasite.allocate_class(0);
+    parasite.set_eater_for_test(Some(9));
+    let mut store = EntityStore::new();
+    store.insert_with_hot_and_voxel_recoil(
+        make_entity(7),
+        HotRow::constructed(0, 100),
+        None,
+        None,
+        parasite,
+    );
+    assert!(store.parasite(7).class().is_some());
+    assert_eq!(store.parasite(7).eater(), Some(9));
+}
+
+#[test]
+fn parasite_writes_wake_ungated_and_reads_do_not() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.sleep_until(1, 50, 0);
+    store.sleep_until(2, 50, 0);
+    let hand_outs = store.hand_outs();
+    let slot = store.slot_of(1).unwrap();
+    // Reads never wake, allocate or touch.
+    assert!(store.parasite(1).is_unlinked());
+    assert_eq!(store.parasite(42).eater(), None);
+    assert_eq!(store.parasite_at(slot).eater(), None);
+    assert_eq!(store.hand_outs(), hand_outs, "reads hand nothing out");
+    assert_eq!(store.sleeps_until(1), Some((50, 0)), "reads never wake");
+
+    // `parasite_mut` wakes unconditionally.
+    store.parasite_mut(1).unwrap().set_eater_for_test(Some(9));
+    assert_eq!(store.hand_outs(), hand_outs + 1, "write wakes");
+    assert!(store.sleeps_until(1).is_none());
+
+    // The stored peeks wake first too, even when they answer `None`.
+    store.sleep_until(2, 50, 0);
+    let hand_outs = store.hand_outs();
+    assert!(store.parasite_if_stored_mut(2).is_none(), "UNLINKED is not stored");
+    assert_eq!(store.hand_outs(), hand_outs + 1, "stored peek wakes first");
+    assert!(store.sleeps_until(2).is_none());
+    assert!(store.parasite_class_mut(2).is_none(), "no class yet");
+    assert_eq!(store.hand_outs(), hand_outs + 2, "class peek wakes first");
+
+    // Absent ids are no-ops.
+    assert!(store.parasite_mut(42).is_none());
+    assert!(store.parasite_if_stored_mut(42).is_none());
+    assert!(store.parasite_class_mut(42).is_none());
+    assert_eq!(store.hand_outs(), hand_outs + 2, "absent ids do nothing");
+    assert!(!store.contains(42));
+}
+
+#[test]
+fn parasite_begin_grapple_registers_held_anim_and_unlinked_answers_none() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.parasite_mut(1).unwrap().allocate_class(0);
+    assert_eq!(store.begin_parasite_grapple(1, Some(77)), Some(()));
+    assert_eq!(
+        store
+            .parasite(1)
+            .class()
+            .unwrap()
+            .grapple_anim(),
+        Some(77)
+    );
+    assert_eq!(store.take_anim_holders(77), vec![1]);
+
+    // An `UNLINKED` row answers `None` after the wake, registering nothing.
+    assert_eq!(store.begin_parasite_grapple(2, Some(88)), None);
+    assert!(store.take_anim_holders(88).is_empty());
 }
 
 #[test]

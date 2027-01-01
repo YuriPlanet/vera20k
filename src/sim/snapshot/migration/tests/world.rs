@@ -499,7 +499,8 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
         // empty transport reloader passenger list, the empty Kratos AE type
         // catalog's `Some` tag and constructor value, the empty build-version
         // string added to the snapshot header, and a House with no computer in
-        // a player's place, no player sign and Computer Takeover off.
+        // a player's place, no player sign and Computer Takeover off, and the
+        // one-byte `None` tag for the absent saved LaserTrail payload.
         let loadouts = crate::sim::dropship_loadout::DropshipLoadouts::default();
         assert_eq!(
             bytes.len(),
@@ -523,6 +524,7 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
                 + EMPTY_MAP.len()
                 + 1
                 + EMPTY_MAP.len()
+                + NONE_OPTION.len()
         );
         GameSnapshot::load_with_resources(&bytes).unwrap();
     });

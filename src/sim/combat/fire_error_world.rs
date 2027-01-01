@@ -529,7 +529,7 @@ impl<'a> FireSubject<'a> {
                         transport.cloak().is_some_and(|cloak| cloak.state() != 0)
                     }),
                 firer.cloak().map_or(0, |cloak| cloak.state()),
-                firer.parasite().is_paralyzed(frame),
+                self.entities.parasite_at(firer_slot).is_paralyzed(frame),
                 lift.swap_active(),
                 lift.target(),
                 temporal.has_link().then(|| temporal.warp_target()),
@@ -546,7 +546,7 @@ impl<'a> FireSubject<'a> {
                 false,
                 false,
                 0,
-                false,
+                self.entities.parasite_at(firer_slot).is_paralyzed(frame),
                 false,
                 None,
                 None,
@@ -738,11 +738,11 @@ impl<'a> FireSubject<'a> {
                         self.entities.invulnerability(entity.stable_id()).as_ref(),
                         frame,
                     );
-                    let (sinking, parasite_lock_until) = if entity.has_attachments() {
-                        (entity.sinking().is_active(), entity.parasite().launch_lock() as i32)
-                    } else {
-                        (false, 0)
-                    };
+                    let sinking = entity.has_attachments() && entity.sinking().is_active();
+                    let parasite_lock_until = self
+                        .entities
+                        .parasite(entity.stable_id())
+                        .launch_lock() as i32;
                     let chrono_warp_latch = entity.locomotor.as_ref().is_some_and(|loco| {
                         loco.active_kind() == crate::rules::locomotor_type::LocomotorKind::Teleport
                             || loco.is_overridden()
@@ -1527,6 +1527,7 @@ impl FireQuery for WorldQuery<'_, '_> {
                     self.target.health,
                     target_obj,
                     subject.terrain(),
+                    subject.entities.parasite(target.stable_id()).eater(),
                 )
                 .admits(subject.obj.naval)
             })

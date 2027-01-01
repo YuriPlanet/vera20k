@@ -1653,7 +1653,14 @@ fn a_campaign_plays_without_the_skirmish_boxes_and_keeps_the_players_own() {
     own.set_dropship_loadout(true);
     own.set_unit_rebalance(true);
     own.set_automation_allowed(true);
+    own.set_crate_maximum(32);
+    own.set_crate_minimum(4);
+    own.set_crate_regen_minutes(5);
+    own.set_tiberium_value_percent(0);
+    own.set_tiberium_growth_percent(200);
     let played = campaign_personal_rules(&own);
+    assert!(!crate::skirmish_launch::HostRules::from_own(&played).has_economy_overrides());
+    assert_eq!(own.tiberium_value_percent(), Some(0));
     assert!(!played.dropship_loadout() && !played.unit_rebalance());
     assert!(!played.automation_allowed());
     assert!(own.dropship_loadout());

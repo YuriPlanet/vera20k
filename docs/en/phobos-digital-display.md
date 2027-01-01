@@ -98,9 +98,11 @@ positive, matching Phobos.
 - Shield reads the Phobos shield points and type `Strength`; a broken,
   non-respawning shield draws nothing. The shield chain is compiled into every
   build and gated by the same `RuleSet::phobos()` switch as this page.
-- Ammo, Passengers, Tiberium, Occupants and Experience read the existing ammo,
-  cargo, storage, garrison and veterancy owners (`VeteranRatio * Cost`, with
-  twice that as the maximum).
+- Ammo, Passengers, Occupants and Experience read the existing ammo, cargo,
+  garrison and veterancy owners (`VeteranRatio * Cost`, with twice that as the
+  maximum). Tiberium reads each building storage slot's float amount truncated
+  toward zero (`StorageClass::GetTotalAmount` semantics) and, on units, the bale
+  count without summing each bale's value.
 - MindControl reads the capture manager's count and `MaxControlNodes`.
 - Spawns reads alive / docked / launching counts. Launching is alive minus
   docked, the Phobos `CountLaunchingSpawns` category. SpawnTimer scans the
@@ -110,8 +112,10 @@ positive, matching Phobos.
 - ROF and Reload read the rearm and ammo-reload timers. Reload falls back to
   `Reload=`/`EmptyReload=` when the timer has no duration.
 - ProduceCash, SuperWeapon, IronCurtain and FactoryProcess are building-only.
-  SuperWeapon selects `SuperWeapon`, `SuperWeapon2` or the Ares
-  `SuperWeapons=` list by `InfoIndex`, then reads the owner's charge timer.
+  SuperWeapon selects `SuperWeapon`, `SuperWeapon2` or the `SuperWeapons=` list
+  by `InfoIndex`, then reads the owner's charge timer. Phobos reads that list
+  without Ares and projects nonempty values into `AdditionalSuperWeapons` and
+  the multiplayer rules digest.
 - TemporalLife reads `WarpRemaining` from the chain head's temporal link and
   uses `Strength * 10` as the maximum.
 - `PassengerKill` reads the running `PassengerDeletion.Rate=` countdown and
@@ -138,7 +142,11 @@ every bomb-list step visits each registered object that is not in logic
 (`Ext/Scenario/Body.cpp:101-110`). UnInit, a type conversion that clears the
 behavior and a completed death remove the registration. `OnOwnerChange` latches
 death through `TechnoClass::Captured` (`Ext/House/Hooks.cpp:210-258`), and a
-transport owner change with `AllowLimboed=no` cancels it.
+transport owner change with `AllowLimboed=no` cancels it. `Passengers.SyncOwner`
+(the general key or a nullable type override) makes loaded passengers follow
+their transport's owner change, restores their recorded original owner on exit
+or transport death unless `Passengers.SyncOwner.RevertOnExit=no`, and suppresses
+`ThreatEvals_OpenToppedOwner` controlled-transport house lookups while active.
 
 `PassengerDeletion.Rate=` (`Ext/Techno/Body.Update.cpp:261-448`) runs in
 `TechnoExt::OnEarlyUpdate` before `ApplyMindControlRangeLimit`. Limbo always
@@ -276,26 +284,16 @@ registered object list as `phobos-auto-death-objects-v1`.
 
 ## Residuals
 
-- The permanent admission reuses VERA's health-strip gate rather than
-  reproducing every branch order at `0x6F5E37`. The visible consequence the
-  source consequences are matched: a permanent bar survives idle, the native
-  shroud test still runs, and the disguise test is bypassed as the source
-  jump does.
-- `AutoDeath.OnOwnerChange.IgnoreRevertOnExit` reaches its revert branch
-  through Phobos `Passengers.SyncOwner` (`Ext/Techno/Hooks.Transport.cpp`);
-  VERA's transport-exit revert holds the latch across the owner restore, and
-  the rest of the owner-change keys are live.
-- Phobos limbo-delivered superweapon buildings register in
-  `ScenarioExt::AutoDeathObjects` and start their countdown at delivery
-  (`Ext/SWType/FireSuperWeapon.cpp:161-168`); VERA has no limbo-delivery
-  superweapon owner, so that registration is absent with it.
-- VERA has no foot select-box owner to gate: Phobos `0x6D9076` also
-  applies `HealthBar.Hide` to a selected mobile, and the building select box
-  already follows it, but mobiles draw no VERA box of their own.
-- Ares-only `SuperWeapons=` names are available only in a game read the Ares
-  way ([Ares](ares.md)). `InfoIndex` 3+ draws nothing in any other game.
-- Tiberium amounts sum each whole bale's `Value=` from VERA's `Storage` owner;
-  fractional native float slots and mixed fractional holds are absent.
+- Limbo-delivered superweapon buildings are a separate Phobos feature: they
+  register in `ScenarioExt::AutoDeathObjects` and start their countdown at
+  delivery (`Ext/SWType/FireSuperWeapon.cpp:161-168`), but VERA has no
+  limbo-delivery `LimboDelivery`/`LimboKill` owner yet.
+- VERA has no foot select-box owner: Phobos `0x6D9076` also applies
+  `HealthBar.Hide` to a selected mobile, and the building select box already
+  follows it, but mobiles draw no Phobos `SelectBoxTypes` box of their own.
+
+## Source-authoritative notes
+
 - The constructor’s `VisibleToHouses` default is `All`. The shipped Phobos
   documentation shows `owner` in its example, but the source constructor is
   authoritative here.

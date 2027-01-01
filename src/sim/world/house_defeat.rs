@@ -721,14 +721,15 @@ fn house_holds_nothing(
             // The existing Foot registry has the same candidate set; its
             // different inter-class order cannot change this pure boolean.
             (0..entities.foot_registry_len()).any(|index| {
-                entities
-                    .foot_registry_at(index)
-                    .and_then(|id| entities.get_with_status(id))
-                    .is_some_and(|(entity, status)| {
-                        entity.category() == category
-                            && entity.owner() == owner
-                            && (!status.in_limbo() || entity.parasite().class().is_some())
-                    })
+                let Some(id) = entities.foot_registry_at(index) else {
+                    return false;
+                };
+                let Some((entity, status)) = entities.get_with_status(id) else {
+                    return false;
+                };
+                entity.category() == category
+                    && entity.owner() == owner
+                    && (!status.in_limbo() || entities.parasite(id).class().is_some())
             })
         },
     )

@@ -736,7 +736,13 @@ pub fn open_launcher_options_dialog(
     );
     // A profile that hides Extensions must not hide an installed co-pilot or
     // a permission to give orders: this page is where both are changed.
-    if dialog.has_copilot() || options_profile.automation_allowed() {
+    dialog.set_other_automation(
+        main_menu.options_have_map_module()
+            || crate::app::input::hotkeys::offline_controller_configured()
+            || process_assets.manager().and_then(|assets| assets.mod_dir())
+                .is_some_and(crate::app::mods::has_client_module),
+    );
+    if dialog.shows_automation() {
         plan.surface_element(crate::util::play_profiles::UiElement::Options(
             crate::util::play_profiles::OptionsControlKey::ExtensionsPage,
         ));

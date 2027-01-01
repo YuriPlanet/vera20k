@@ -2,7 +2,7 @@
 
 use super::{
     GameSnapshot, GameSnapshotHeader, GameSnapshotPreamble, SNAPSHOT_ENVELOPE_VERSION,
-    SNAPSHOT_PRODUCT_MAGIC, SnapshotError, save_codec, snapshot_layout,
+    SNAPSHOT_PRODUCT_MAGIC, SNAPSHOT_TAIL_FIELDS, SnapshotError, save_codec, snapshot_layout,
 };
 use crate::sim::snapshot_restore::ManagerStores;
 
@@ -228,6 +228,33 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
         snapshot.manager_stores = ManagerStores::capture(&snapshot.sim);
         save_codec::serialize(&snapshot.manager_stores)?
     };
+    // A legacy save has no manager-stores block, so the converter appends it after
+    // the old bytes. Fields declared after `manager_stores` must still follow that
+    // block: hold their missing-field fills to append after it.
+    let mut tail_fills = Vec::new();
+    if !manager_block.is_empty() {
+        let missing_tail = SNAPSHOT_TAIL_FIELDS
+            .iter()
+            .filter(|field| {
+                previous
+                    .absent_fields
+                    .iter()
+                    .chain(previous.common_absent_fields.iter())
+                    .chain(previous.always_absent_fields.iter())
+                    .any(|(owner, fields)| *owner == "GameSnapshot" && fields.contains(field))
+            })
+            .count();
+        let split = missing_fields
+            .len()
+            .checked_sub(missing_tail)
+            .ok_or(MigrationError::OverlappingEdits)?;
+        for (offset, fill) in missing_fields.split_off(split) {
+            if offset != bytes.len() {
+                return Err(MigrationError::OverlappingEdits);
+            }
+            tail_fills.push(fill);
+        }
+    }
 
     let target_preamble = save_codec::serialize(&GameSnapshotPreamble {
         layout: target,
@@ -279,12 +306,17 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
             total.checked_add(field.replacement.len())
         })
         .ok_or(MigrationError::OverlappingEdits)?;
+    let tail_added = tail_fills
+        .iter()
+        .try_fold(0usize, |total, fill| total.checked_add(fill.len()))
+        .ok_or(MigrationError::OverlappingEdits)?;
     let capacity = bytes
         .len()
         .checked_sub(removed)
         .and_then(|length| length.checked_sub(replaced_old))
         .and_then(|length| length.checked_add(added))
         .and_then(|length| length.checked_add(replaced_new))
+        .and_then(|length| length.checked_add(tail_added))
         .and_then(|length| length.checked_add(manager_block.len()))
         .ok_or(MigrationError::OverlappingEdits)?;
     let mut converted = Vec::with_capacity(capacity);
@@ -320,6 +352,9 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     }
     converted.extend_from_slice(&bytes[cursor..]);
     converted.extend_from_slice(&manager_block);
+    for fill in tail_fills {
+        converted.extend_from_slice(fill);
+    }
     converted
         .get_mut(..target_preamble.len())
         .ok_or(save_codec::Error::UnexpectedEnd)?

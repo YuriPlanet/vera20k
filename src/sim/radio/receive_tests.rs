@@ -611,9 +611,6 @@ fn unit_transport_can_enter_matches_original_radio_controls() {
         if input["controlled"].as_bool().unwrap_or(false) {
             *passenger.seldom.mind_control = MindControlLink::controlled_by_for_test(99);
         }
-        if input["parasite"].as_bool().unwrap_or(false) {
-            passenger.parasite_mut().set_eater_for_test(Some(99));
-        }
         if input["controlling"].as_bool().unwrap_or(false)
             || input["empty_controller"].as_bool().unwrap_or(false)
         {
@@ -632,6 +629,9 @@ fn unit_transport_can_enter_matches_original_radio_controls() {
         sim.substrate
             .entities
             .insert_with_hot_for_test(passenger, passenger_hot);
+        if input["parasite"].as_bool().unwrap_or(false) {
+            sim.substrate.entities.set_eater_for_test(2, Some(99));
+        }
         if input["building"].as_bool().unwrap_or(false) {
             sim.substrate.occupancy.add(
                 10,

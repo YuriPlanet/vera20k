@@ -3080,6 +3080,10 @@ pub struct ObjectType {
     /// `WeaponStages=`, `Stage%d=`, `EliteStage%d=`, `RateUp=`, `RateDown=`
     /// (`TechnoTypeClass+0xCD8..+0xD10`, ReadINI `0x00714030..0x0071410F`).
     pub gattling_stages: crate::rules::gattling_type::GattlingStages,
+    /// Phobos `RateDown.Delay`, `RateDown.Reset`, `RateDown.Cover.Value` and
+    /// `RateDown.Cover.AmmoBelow` (`Ext/TechnoType/Body.cpp`). Read on every
+    /// TechnoType section; runtime application is gated on `RuleSet::phobos`.
+    pub phobos_rate_down: crate::rules::phobos_rate_down::PhobosRateDown,
 
     /// `TurretCount=` (`TechnoTypeClass+0x808`, ReadINI `0x0071285E`, ctor
     /// default 0 @ `0x0071136F`), retained by the ordered Rules processor with

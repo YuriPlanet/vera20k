@@ -894,6 +894,24 @@ impl NativeRulesProcessOwner {
         }
     }
 
+    /// The skirmish Game Options' crate count/regen and Tiberium value/growth
+    /// overrides, read by the next offline scenario.
+    pub fn set_crate_and_tiberium_settings(
+        &mut self,
+        crate_maximum: i32,
+        crate_minimum: i32,
+        crate_regen_minutes: i32,
+        tiberium_value_percent: u16,
+        tiberium_growth_percent: u16,
+    ) {
+        let rules = &mut self.sources.personal_rules;
+        rules.set_crate_maximum(crate_maximum);
+        rules.set_crate_minimum(crate_minimum);
+        rules.set_crate_regen_minutes(crate_regen_minutes);
+        rules.set_tiberium_value_percent(tiberium_value_percent);
+        rules.set_tiberium_growth_percent(tiberium_growth_percent);
+    }
+
     /// The Options page's Building Production Queue, read by the next scenario.
     pub fn set_building_production_queue(&mut self, on: bool) {
         self.sources

@@ -243,7 +243,9 @@ fn attached_effect_sharing_canopy_art_keeps_its_lighting() {
     // The fall state is one of the rare states stored apart; give them storage
     // so the payload lists the fall state with every other field.
     let mut owner = sim.entities().get(9001).unwrap().clone();
-    owner.parasite_mut();
+    // Fall storage alone materialises the attachments box; parasite state
+    // now lives in the store column, not in the payload.
+    owner.begin_bomb_fall();
     let mut saved = serde_json::to_value(&owner).unwrap();
     saved["attachments"]["fall"]["parachute_animation"] = serde_json::json!(id);
     sim.entities_mut_for_test()

@@ -482,6 +482,34 @@ impl ProcessAssets {
         }
     }
 
+    /// The skirmish Game Options' crate count/regen and Tiberium value/growth
+    /// overrides: the next offline scenario's rules read them.
+    pub fn set_crate_and_tiberium_settings(
+        &mut self,
+        crate_maximum: i32,
+        crate_minimum: i32,
+        crate_regen_minutes: i32,
+        tiberium_value_percent: u16,
+        tiberium_growth_percent: u16,
+    ) {
+        self.personal_rules.set_crate_maximum(crate_maximum);
+        self.personal_rules.set_crate_minimum(crate_minimum);
+        self.personal_rules.set_crate_regen_minutes(crate_regen_minutes);
+        self.personal_rules
+            .set_tiberium_value_percent(tiberium_value_percent);
+        self.personal_rules
+            .set_tiberium_growth_percent(tiberium_growth_percent);
+        if let Some(rules) = self.native_rules.as_mut() {
+            rules.set_crate_and_tiberium_settings(
+                crate_maximum,
+                crate_minimum,
+                crate_regen_minutes,
+                tiberium_value_percent,
+                tiberium_growth_percent,
+            );
+        }
+    }
+
     /// The superweapon names the loaded rules carry, in `[SuperWeaponTypes]`
     /// order, for the Game Options' Superweapons page.
     pub fn superweapon_entries(&self) -> Vec<(String, String)> {
@@ -1335,6 +1363,11 @@ impl ProcessAssets {
             ini_roots_stock: self.stock_ini_roots(),
             // As the digest counts it.
             ra2: crate::util::ra2_launch::enabled(),
+            crate_maximum: rules.personal_rules().crate_maximum(),
+            crate_minimum: rules.personal_rules().crate_minimum(),
+            crate_regen_minutes: rules.personal_rules().crate_regen_minutes(),
+            tiberium_value_percent: rules.personal_rules().tiberium_value_percent(),
+            tiberium_growth_percent: rules.personal_rules().tiberium_growth_percent(),
             resources: self.resource_selection(assets),
             mod_in_use: self.resources.mod_folder.as_deref().map(|dir| {
                 let (title, version) =

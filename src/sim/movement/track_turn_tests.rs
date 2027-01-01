@@ -500,7 +500,13 @@ fn ordinary_fresh_turn_and_drive_refusal_reach_entry_without_running_speed() {
                     value.set_residual(residual);
                     value
                 });
-                super::super::navcom::set_destination_internal_cell(entity, (10, 8), None, 0);
+                super::super::navcom::set_destination_internal_cell(
+                    entity,
+                    (10, 8),
+                    None,
+                    0,
+                    crate::sim::entity_store::ParasiteFacts::default(),
+                );
                 let target_fraction = SimFixed::lit("0.375");
                 match kind {
                     LocomotorKind::Drive => {

@@ -493,9 +493,13 @@ fn warp_object(
     {
         return;
     }
-    if let Some(eater) = entity.parasite().eater()
+    if let Some(eater) = sim.substrate.entities.parasite(id).eater()
         && sim.substrate.entities.get(eater).is_some_and(|eater| {
-            eater.parasite().class().is_some()
+            sim.substrate
+                .entities
+                .parasite(eater.stable_id())
+                .class()
+                .is_some()
                 && sim
                     .object_type(eater.type_ref(), rules)
                     .is_some_and(|object| object.naval)
@@ -1226,16 +1230,14 @@ fn ares_chronoport(
         return;
     }
     if naval
-        && let Some(eater) = sim
-            .substrate
-            .entities
-            .get(id)
-            .and_then(|entity| entity.parasite().eater())
-        && sim
-            .substrate
-            .entities
-            .get(eater)
-            .is_some_and(|eater| eater.parasite().class().is_some())
+        && let Some(eater) = sim.substrate.entities.parasite(id).eater()
+        && sim.substrate.entities.get(eater).is_some_and(|eater| {
+            sim.substrate
+                .entities
+                .parasite(eater.stable_id())
+                .class()
+                .is_some()
+        })
     {
         crate::sim::combat::parasite::parasite_force_release(
             &mut sim.substrate.entities,

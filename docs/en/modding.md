@@ -774,10 +774,16 @@ or changing your active mod.
 - **Co-pilot** helps you play your own side in Skirmish. It cannot give orders in Campaign or
   online. After the download the game asks whether to use it. **Yes** picks it and turns on
   **Allow Automation**. **No** leaves it installed and unused.
-- **Options → Extensions** has both settings: the **Co-pilot** list, where **Off** clears the
-  choice, and **Allow Automation**, which starts off. It lets client modules give automatic
-  orders, including those of mods and maps. Choosing or clearing a co-pilot leaves this
-  permission unchanged.
+- **Options → Extensions** shows the **Co-pilot** list when a co-pilot is installed.
+  Select **Off** to clear the choice. Uninstalling the selected co-pilot in Get Mods also
+  clears it.
+- **Allow Automation** starts off. It lets client modules give orders, including those
+  of mods and maps. The switch appears with an installed co-pilot, an active mod or local
+  map with a client module, or a configured controller. It stays available while on so you
+  can revoke permission even after uninstalling. Clearing the co-pilot leaves it unchanged.
+- A co-pilot from Get Mods supplies its own controls in the match. The separate delegation
+  and beacon shortcuts in **Keyboard** are for a configured controller or an approved LAN
+  guest.
 - While an installed co-pilot is picked and may give orders, Skirmish also shows a **Co-pilot**
   menu with the same two settings. Without the permission the co-pilot does not load into
   matches, nor into a save begun without it, so none of its buttons show.

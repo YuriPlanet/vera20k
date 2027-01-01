@@ -166,22 +166,22 @@ pub(super) fn overfly(
         }
         return OVERFLY_FRAMES;
     }
-    let over_playfield = sim
-        .substrate
-        .entities
-        .get_with_status(id)
-        .is_some_and(|(plane, status)| {
-            let location = crate::sim::movement::ground_pose::object_location(
-                plane,
-                status.on_bridge(),
-                sim.map.resolved_terrain.as_ref(),
-            );
-            crate::sim::cell_rect::cell_is_in_playfield_leptons(
-                (location.x, location.y, location.z),
-                sim.playfield_bounds(),
-                sim.map.resolved_terrain.as_ref(),
-            )
-        });
+    let over_playfield =
+        sim.substrate
+            .entities
+            .get_with_status(id)
+            .is_some_and(|(plane, status)| {
+                let location = crate::sim::movement::ground_pose::object_location(
+                    plane,
+                    status.on_bridge(),
+                    sim.map.resolved_terrain.as_ref(),
+                );
+                crate::sim::cell_rect::cell_is_in_playfield_leptons(
+                    (location.x, location.y, location.z),
+                    sim.playfield_bounds(),
+                    sim.map.resolved_terrain.as_ref(),
+                )
+            });
     if over_playfield {
         super::drop_payload::drop_payload(sim, id, rules, frame_effects);
         // Phobos hooks this visit's return (`0x00415A00`, the `MOV EAX,5`
@@ -286,7 +286,7 @@ fn drop_delay_frames(
 fn give_up(sim: &mut Simulation, id: u64, rules: &RuleSet, frame_effects: &mut FrameEffects<'_>) {
     let before = module_target_before(&sim.substrate.entities, &sim.trigger_runtime, id);
     let mission = sim.substrate.entities.mission(id).unwrap_or_default();
-    if let Some((entity, attack_target, passive_scan)) = sim
+    let assigned = if let Some((entity, attack_target, passive_scan)) = sim
         .substrate
         .entities
         .get_mut_with_target_and_passive_scan(id)
@@ -300,6 +300,25 @@ fn give_up(sim: &mut Simulation, id: u64, rules: &RuleSet, frame_effects: &mut F
             None,
             rules.ares_form(),
             rules.keeps_interrupted_burst(),
+        )
+    } else {
+        false
+    };
+    if assigned {
+        crate::sim::combat::gattling::apply_rate_down_target_reset(
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.sound_events,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.super_weapons,
+            &sim.terrain_objects,
+            id,
+            rules,
+            frame_effects,
         );
     }
     // Wasm module `TargetChanged` (`ext_modules::control`).

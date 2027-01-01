@@ -437,14 +437,29 @@ impl RulesPassProcessor {
                 }
                 match family {
                     RulesTypeFamily::Building => {
-                        if ares_way
-                            && let Some(supers) = self.resolve_existing_list_from(
+                        let supers = if ares_way {
+                            self.resolve_existing_list_from(
                                 &raw,
                                 "SuperWeapons",
                                 RulesTypeFamily::SuperWeapon,
                                 2048,
                             )
-                        {
+                        } else {
+                            // Phobos `BuildingTypeExt::LoadFromINIFile`
+                            // (`Ext/BuildingType/Body.cpp:830-838`) reads Ares'
+                            // `SuperWeapons=` list even when Ares itself is not
+                            // driving the rules pass. It is a shared key: reading
+                            // it alone must not turn Phobos on.
+                            crate::rules::phobos_switch::phobos_shared_key_read(|| {
+                                self.resolve_existing_list_from(
+                                    &raw,
+                                    "SuperWeapons",
+                                    RulesTypeFamily::SuperWeapon,
+                                    2048,
+                                )
+                            })
+                        };
+                        if let Some(supers) = supers {
                             // BuildingTypeExt1000E71B ->1000EC70: ordered
                             // lookup-only ID vector, missing/empty retains,
                             // unknown tokens are skipped, registered sentinel IDs

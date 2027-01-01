@@ -327,6 +327,7 @@ pub(crate) fn foot_set_location(
     rules: &crate::rules::ruleset::RuleSet,
     interner: &crate::sim::intern::StringInterner,
 ) {
+    let eater_before = entities.parasite(id).eater();
     let Some(entity) = entities.get_mut(id) else {
         return;
     };
@@ -335,7 +336,7 @@ pub(crate) fn foot_set_location(
     if changed {
         let eater = rules
             .parasite_follows_set_location()
-            .then(|| entity.parasite().eater())
+            .then_some(eater_before)
             .flatten();
         let has_passengers = entity
             .passenger_role()

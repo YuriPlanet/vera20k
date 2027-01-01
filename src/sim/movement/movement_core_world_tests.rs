@@ -635,7 +635,13 @@ fn destination_change_preserves_the_committed_head() {
                     .with_head_to_for_test(Some(head))
             ))
     );
-    crate::sim::movement::navcom::set_destination_internal_cell(&mut entity, (13, 8), None, 0);
+    crate::sim::movement::navcom::set_destination_internal_cell(
+        &mut entity,
+        (13, 8),
+        None,
+        0,
+        crate::sim::entity_store::ParasiteFacts::default(),
+    );
     assert_eq!(
         entity
             .locomotor
@@ -666,6 +672,7 @@ fn destination_change_preserves_the_committed_head() {
         },
         None,
         0,
+        crate::sim::entity_store::ParasiteFacts::default(),
     );
     assert_eq!(
         entity

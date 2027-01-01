@@ -935,7 +935,7 @@ fn shared_foot_tail_is_pure(
     }
     if !quiet
         && ((!entity.is_warping_in() && entity.pending_entry().is_some())
-            || entity.parasite().eater().is_some())
+            || view.world.entities.parasite(entity.stable_id()).eater().is_some())
     {
         return false;
     }

@@ -2055,7 +2055,7 @@ pub fn bite_budget(
     hp: i32,
     armor: usize,
 ) -> Option<(i32, i32)> {
-    let id = sim.entities().get(host)?.parasite().eater()?;
+    let id = sim.entities().parasite(host).eater()?;
     let eater = sim.entities().get(id)?;
     let ty = sim.interner().object_type(eater.type_ref(), rules)?;
     if crate::sim::combat::parasite::owner_uses_grapple(ty) {
@@ -2065,8 +2065,9 @@ pub fn bite_budget(
         .weapon(rules)?;
     let wh = rules.weapon_warhead(gun)?;
     let bite = (f64::from(gun.damage) * wh.verses_f64.get(armor)?).round() as i32;
-    let next = eater
-        .parasite()
+    let next = sim
+        .entities()
+        .parasite(id)
         .class()?
         .frames_until_bite(sim.session().binary_frame());
     (wh.parasite && bite > 0).then(|| {

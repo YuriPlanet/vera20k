@@ -146,9 +146,10 @@ pub(crate) fn hover_move_to(
     on_bridge: bool,
     coord: DriveCoord,
     terrain: Option<&ResolvedTerrainGrid>,
-    frame: u32,
+    _frame: u32,
+    facts: crate::sim::entity_store::ParasiteFacts,
 ) -> HoverMoveTo {
-    let paralyzed = entity.parasite().is_paralyzed(frame);
+    let paralyzed = facts.is_paralyzed();
     let airborne = hover_is_powered(
         entity,
         on_bridge,
@@ -2043,7 +2044,7 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get(id) else {
             return Ok(7);
         };
-        if entity.parasite().is_paralyzed(frame) {
+        if self.substrate.entities.parasite(id).is_paralyzed(frame) {
             return Ok(7);
         }
         let Some(hover) = runtime(entity) else {

@@ -141,6 +141,12 @@ impl<'a> LiveSlot<'a> {
     pub fn foot_air(&self) -> crate::sim::game_entity::foot_air_state::FootAirState {
         self.store.foot_air_value_at(self.slot)
     }
+
+    /// The object's parasite record.
+    #[inline]
+    pub fn parasite(&self) -> &crate::sim::combat::parasite_state::FootParasite {
+        self.store.parasite_at(self.slot)
+    }
 }
 
 impl EntityStore {

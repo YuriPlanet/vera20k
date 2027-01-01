@@ -175,6 +175,43 @@ fn laser_geometry_color_and_fade_match_original_draw_arguments() {
 }
 
 #[test]
+fn extreme_and_negative_laser_widths_terminate_with_bounded_lines() {
+    fn count_lines(width: i32, supported: bool, high_detail: bool) -> usize {
+        let draw = LaserDraw {
+            from: ProjectileCoord::new(0, 0, 0),
+            to: ProjectileCoord::new(80, 0, 0),
+            z_adjust: 0,
+            width,
+            supported,
+            color: LaserDrawColor::House([80, 0, 0]),
+            age: 0,
+            duration: 1,
+            fade_start: NativeF32Bits::ONE,
+            fade_end: NativeF32Bits::POSITIVE_ZERO,
+        };
+        let mut lines = 0;
+        draw.lines([-40, -20], high_detail, |_| lines += 1);
+        lines
+    }
+
+    assert_eq!(count_lines(i32::MAX, true, false), 5);
+    assert_eq!(count_lines(i32::MAX, true, true), 11);
+    assert_eq!(count_lines(i32::MAX, false, false), 3);
+    assert_eq!(count_lines(i32::MAX, false, true), 7);
+    for width in [-5, 0, i32::MIN] {
+        for supported in [false, true] {
+            for high_detail in [false, true] {
+                assert_eq!(
+                    count_lines(width, supported, high_detail),
+                    1,
+                    "width {width} leaves only the centre line"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 #[ignore = "requires GPU; original House/General laser RGB565 pixels, shared Z and bounded batches"]
 fn production_laser_pixels_match_original_software_surface() {
     let gpu = Gpu::new();

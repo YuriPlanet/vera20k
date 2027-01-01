@@ -110,6 +110,17 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
         fold: fold_phobos_initial_strength,
     },
     DigestPart {
+        tag: "phobos-rate-down-v1",
+        under: 0x8606_BD7C,
+        keys: &[
+            "RateDown.Delay",
+            "RateDown.Reset",
+            "RateDown.Cover.Value",
+            "RateDown.Cover.AmmoBelow",
+        ],
+        fold: fold_phobos_rate_down,
+    },
+    DigestPart {
         tag: "phobos-transport-passengers-v1",
         under: 0xB73C_7FE7,
         keys: &[
@@ -148,6 +159,12 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
             "Overload.ParticleSysCount",
         ],
         fold: fold_phobos_mind_control,
+    },
+    DigestPart {
+        tag: "phobos-superweapons-list-v1",
+        under: 0xB73C_7FE7,
+        keys: &["SuperWeapons"],
+        fold: fold_phobos_superweapons_list,
     },
 ];
 
@@ -273,6 +290,24 @@ fn fold_phobos_mind_control(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
     }
 }
 
+/// Phobos reads Ares' `SuperWeapons=` building list without Ares switching on.
+/// The non-Ares case folds here; an Ares game stays in its inline block, and
+/// an empty or inactive list folds nothing.
+fn fold_phobos_superweapons_list(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() || rules.ares() {
+        return;
+    }
+    let entries: Vec<_> = rules
+        .object_list
+        .iter()
+        .filter(|object| !object.additional_super_weapons().is_empty())
+        .map(|object| (&object.id, object.additional_super_weapons()))
+        .collect();
+    if !entries.is_empty() {
+        entries.hash(hasher);
+    }
+}
+
 /// Phobos `NoQueueUpToEnter`/`NoQueueUpToUnload` global and per-type keys.
 fn fold_phobos_no_queue(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
     if !rules.phobos() {
@@ -355,6 +390,32 @@ fn fold_phobos_initial_strength(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
         b"initial-strength-cloning".hash(hasher);
         cloning_initial_strengths.hash(hasher);
     }
+}
+
+/// Phobos extended Gattling rate-down keys. Non-default type values fold the
+/// type table; stock values fold nothing.
+fn fold_phobos_rate_down(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let changed = rules
+        .object_list
+        .iter()
+        .any(|object| object.phobos_rate_down != Default::default());
+    if !changed {
+        return;
+    }
+    rules
+        .object_list
+        .iter()
+        .map(|object| {
+            (
+                (object.category, object.id.to_ascii_uppercase()),
+                object.phobos_rate_down,
+            )
+        })
+        .collect::<BTreeMap<_, _>>()
+        .hash(hasher);
 }
 
 /// Phobos transport/passenger globals and per-type keys. A game that leaves

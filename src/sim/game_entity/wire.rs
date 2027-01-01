@@ -151,6 +151,7 @@ impl<'a> GameEntityWireRef<'a> {
         rare_links: &'a Sparse<RareEntityLinks>,
         invulnerability: Option<&'a InvulnerabilityState>,
         foot_air: Option<&'a crate::sim::game_entity::foot_air_state::FootAirState>,
+        parasite: &'a crate::sim::combat::parasite_state::FootParasite,
     ) -> Self {
         let status = hot.status();
         let attachments = entity.attachments();
@@ -231,7 +232,7 @@ impl<'a> GameEntityWireRef<'a> {
             mission_leaf: &entity.mission_leaf,
             produce_cash: hot.produce_cash(),
             drain: &entity.drain,
-            parasite: &attachments.parasite,
+            parasite,
             turret_anim_frame: hot.turret_anim_frame(),
             cached_spatial_threat: hot.cached_spatial_threat(),
             seldom: save_order::SavedCold(&entity.seldom, hot.rearm_timer(), hot.is_selected()),
@@ -431,6 +432,7 @@ impl GameEntityWire {
         Sparse<RareEntityLinks>,
         Option<InvulnerabilityState>,
         Option<Box<crate::sim::game_entity::foot_air_state::FootAirState>>,
+        crate::sim::combat::parasite_state::FootParasite,
     ) {
         let mut locomotor = self.locomotor;
         let warped = self.being_warped_out.unwrap_or_else(|| {
@@ -501,7 +503,6 @@ impl GameEntityWire {
             || self.pending_entry.get().is_some()
             || self.cloak.is_some()
             || self.capture_manager.is_some()
-            || !self.parasite.is_unlinked()
             || self.flight_attitude != crate::sim::movement::fly_height::FlightAttitude::LEVEL
             || !self.sinking.is_default()
             || self.fall.is_stored()
@@ -514,7 +515,6 @@ impl GameEntityWire {
                 pending_entry: self.pending_entry,
                 cloak: self.cloak,
                 capture_manager: self.capture_manager,
-                parasite: self.parasite,
                 flight_attitude: self.flight_attitude,
                 sinking: self.sinking,
                 fall: self.fall,
@@ -564,6 +564,7 @@ impl GameEntityWire {
             rare_links,
             self.invulnerability,
             foot_air,
+            self.parasite,
         )
     }
 }
@@ -577,7 +578,7 @@ mod tests {
     fn unloaded_controllers_need_no_storage_and_keep_wire_order() {
         let mut entity = GameEntity::test_default(17, "MTNK", "Americans", 8, 8);
         let hot = HotRow::constructed(0, 100);
-        let encode = |e: &GameEntity| {
+        let encode = |e: &GameEntity, parasite: &crate::sim::combat::parasite_state::FootParasite| {
             save_codec::serialize(&GameEntityWireRef::from_parts(
                 e,
                 hot,
@@ -591,15 +592,30 @@ mod tests {
                 &Sparse::EMPTY,
                 None,
                 None,
+                parasite,
             ))
             .unwrap()
         };
-        let round_trip = |e: &GameEntity| {
-            let bytes = encode(e);
+        let round_trip = |e: &GameEntity, parasite: &crate::sim::combat::parasite_state::FootParasite| {
+            let bytes = encode(e, parasite);
             let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-            let (loaded, _, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
-            assert_eq!(encode(&loaded), bytes);
-            loaded
+            let (
+                loaded,
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+                loaded_parasite,
+            ) = restored.into_parts();
+            assert_eq!(encode(&loaded, &loaded_parasite), bytes);
+            (loaded, loaded_parasite)
         };
 
         // Empty updates and reads are common on ordinary ground units.
@@ -608,24 +624,25 @@ mod tests {
         entity.set_emp_remaining_for_test(0);
         entity.clear_pending_entry();
         assert!(entity.attachments.is_none());
-        assert!(round_trip(&entity).attachments.is_none());
+        assert!(round_trip(&entity, &crate::sim::combat::parasite_state::FootParasite::UNLINKED)
+            .0
+            .attachments
+            .is_none());
 
         entity.set_pending_entry(Some(u64::MAX));
         entity.set_emp_remaining_for_test(23);
-        entity.parasite_mut().arm_paralysis(8, 9);
-        entity.parasite_mut().arm_launch_lock(22);
-        entity.parasite_mut().mark_limbo_reselect();
-        entity.parasite_mut().attach_eater(0);
-        entity.parasite_mut().allocate_class(36);
-        let mut loaded = round_trip(&entity);
-        assert!(loaded.parasite().class().is_some());
-        assert_eq!(loaded.parasite().eater(), Some(0));
-        assert!(loaded.parasite().is_paralyzed(9));
-        assert_eq!(
-            loaded.parasite().launch_lock(),
-            entity.parasite().launch_lock()
-        );
-        assert!(loaded.parasite().limbo_reselect());
+        let mut parasite = crate::sim::combat::parasite_state::FootParasite::UNLINKED;
+        parasite.arm_paralysis(8, 9);
+        parasite.arm_launch_lock(22);
+        parasite.mark_limbo_reselect();
+        parasite.attach_eater(0);
+        parasite.allocate_class(36);
+        let (mut loaded, loaded_parasite) = round_trip(&entity, &parasite);
+        assert!(loaded_parasite.class().is_some());
+        assert_eq!(loaded_parasite.eater(), Some(0));
+        assert!(loaded_parasite.is_paralyzed(9));
+        assert_eq!(loaded_parasite.launch_lock(), parasite.launch_lock());
+        assert!(loaded_parasite.limbo_reselect());
         assert_eq!(loaded.emp_remaining(), 23);
         loaded.expire_pending_entry(1);
         assert_eq!(loaded.pending_entry(), Some(u64::MAX));
@@ -652,12 +669,13 @@ mod tests {
                 &Sparse::EMPTY,
                 None,
                 None,
+                &crate::sim::combat::parasite_state::FootParasite::UNLINKED,
             ))
             .unwrap()
         };
         let bytes = encode(entity);
         let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-        let (loaded, _, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
+        let (loaded, _, _, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
         assert_eq!(encode(&loaded), bytes);
         (bytes, loaded)
     }
@@ -671,16 +689,12 @@ mod tests {
         let mut entity = GameEntity::test_default(17, "MTNK", "Americans", 8, 8);
         // Writers that leave each rare state at its default.
         entity.set_temporal(TemporalState::default());
-        assert!(entity.parasite_if_stored_mut().is_none());
-        assert!(entity.parasite_class_mut().is_none());
         assert!(entity.flight_attitude_if_stored_mut().is_none());
         assert!(entity.lift_if_stored_mut().is_none());
         assert!(entity.temporal_if_stored_mut().is_none());
         assert!(entity.attachments.is_none());
 
         // Readers see each default without storage.
-        assert!(entity.parasite().is_unlinked());
-        assert!(!entity.parasite().is_paralyzed(0));
         assert_eq!(*entity.flight_attitude(), FlightAttitude::LEVEL);
         assert_eq!(entity.sinking(), SinkingState::AFLOAT);
         assert!(!entity.is_falling_down() && !entity.was_dropped_as_bomb());
@@ -700,9 +714,7 @@ mod tests {
         let plain = GameEntity::test_default(17, "MTNK", "Americans", 8, 8);
         let (plain_bytes, _) = round_trip_bytes(&plain);
         // The store tests cover fields that have their own columns.
-        let cases: [(&str, fn(&mut GameEntity)); 7] = [
-            ("paralysis", |e| e.parasite_mut().arm_paralysis(8, 9)),
-            ("parasite class", |e| e.parasite_mut().allocate_class(36)),
+        let cases: [(&str, fn(&mut GameEntity)); 5] = [
             ("flight attitude", |e| {
                 e.approach_flight_attitude_for_test(
                     1,

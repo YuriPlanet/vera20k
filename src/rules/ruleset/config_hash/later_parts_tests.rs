@@ -38,6 +38,20 @@ fn the_digest_folds_every_later_part_after_the_inline_ones() {
 }
 
 #[test]
+fn phobos_superweapons_list_part_is_droppable_for_saves_of_its_layout() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n[SuperWeaponTypes]\n0=SW1\n[SW1]\nType=MultiMissile\n\
+         [BuildingTypes]\n0=TEST\n[TEST]\nStrength=1000\nSuperWeapons=SW1\n",
+    ))
+    .unwrap();
+    let part = LATER_PARTS.last().expect("later parts");
+    assert_eq!(part.tag, "phobos-superweapons-list-v1");
+    let without = rules.digest_with(&LATER_PARTS[..LATER_PARTS.len() - 1]);
+    assert_ne!(rules.simulation_config_hash(), without);
+    assert!(rules.matches_save_without_newest_parts(part.under, without));
+}
+
+#[test]
 fn a_part_that_folds_nothing_keeps_the_digest_and_its_tag_goes_in_with_a_value() {
     let rules = RuleSet::from_ini(&IniFile::from_str("[General]\n")).unwrap();
     let none = rules.digest_with(&[]);
@@ -110,6 +124,9 @@ const KEYS_OUTSIDE_THE_DIGEST: &[&str] = &[
     "NoCursor.HotSpot",
     // Phobos's unit description, which only a tooltip shows.
     "UIDescription",
+    // Phobos LaserTrail ART attachments and VoxelAnim trails: visual effects only.
+    "LaserTrail.Types",
+    "LaserTrail0.Type",
 ];
 
 #[test]
