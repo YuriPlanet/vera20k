@@ -290,11 +290,12 @@ fn weigh(worth: i64, sortie: i64, hp: i64, value: i64, there: i64, over: i64) ->
 }
 
 fn pays(cost: i32, damage: i64, hp: i64, loss: i64) -> bool {
-    loss == 0 || i64::from(cost.max(0)).saturating_mul(damage.min(hp)) / hp.max(1) > loss
+    damage > 0 && (loss == 0 || i64::from(cost.max(0)).saturating_mul(damage.min(hp)) / hp.max(1) > loss)
 }
 
 #[test]
 fn priority_does_not_pay_for_lost_airframes() {
+    assert!(!pays(2000, 0, 500, 0));
     assert!(pays(2000, 500, 500, 1200));
     assert!(!pays(2000, 200, 500, 1200));
     assert!(!pays(500, 1000, 200, 600));
@@ -329,30 +330,50 @@ fn terminal_fire(dangers: &Dangers, profiles: &Profiles, fire: &[i64], hp: i64, 
         / hp.max(1)
 }
 
-/// Mobile AA can converge after takeoff. Check the remaining run
-/// using the formation actually arriving, not the original runway roster.
-fn costly_run(dangers: &Dangers, profiles: &Profiles, unit: &Own, target: &Seen, group: &[&Own]) -> bool {
+fn bound_for(order: Option<&LastOrder>, shared: Option<u64>, target: u64) -> bool {
+    order.is_some_and(|o| match o.kind {
+        ATTACK | STRIKE_ATTACK => o.target == target,
+        MOVE | STRIKE_MOVE => shared == Some(target),
+        _ => false,
+    })
+}
+
+#[test]
+fn nearby_flights_only_share_their_payload_on_the_same_run() {
+    let order = |kind| LastOrder { kind, target: 11, frame: 90 };
+    assert!(bound_for(Some(&order(STRIKE_ATTACK)), Some(12), 11));
+    assert!(!bound_for(Some(&order(STRIKE_ATTACK)), Some(12), 12));
+    assert!(bound_for(Some(&order(STRIKE_MOVE)), Some(12), 12));
+    assert!(!bound_for(Some(&order(STRIKE_MOVE)), None, 11));
+    assert!(!bound_for(None, Some(12), 12));
+}
+
+/// Mobile AA can converge after takeoff. Count armed jets on this run
+/// that can arrive together, including each one's remaining health.
+fn costly_run(
+    dangers: &Dangers, profiles: &Profiles, state: &ArmyState,
+    unit: &Own, target: &Seen, group: &[&Own],
+) -> bool {
     let (Some(jet), Some(victim)) = (profiles.get(unit.type_id), profiles.get(target.type_id)) else {
         return false;
     };
-    let nearby = group
-        .iter()
-        .copied()
-        .filter(|j| {
-            j.airborne
-                && j.ammo_full
-                && distance_sq(j.cell, unit.cell) <= 10 * 10
-                && j.type_id == unit.type_id
-        })
-        .count()
-        .max(1) as i64;
-    let hp = i64::from(unit.hp.max(1)) * nearby;
+    let mut hp = i64::from(unit.hp.max(1));
+    let mut nearby = 1;
+    for &j in group {
+        if j.id != unit.id && j.airborne && j.ammo_full && j.type_id == unit.type_id
+            && distance_sq(j.cell, unit.cell) <= 10 * 10
+            && bound_for(state.orders.get(&j.id), state.strike_target, target.id)
+        {
+            hp += i64::from(j.hp.max(1));
+            nearby += 1;
+        }
+    }
     let fire = dangers.fire_at(profiles, jet);
     let there = dangers.lost_along(&fire, hp, JET_TILE_FRAMES, unit.cell, target.cell).unwrap_or(0);
     let over = terminal_fire(dangers, profiles, &fire, hp, target.cell);
     let (_, loss, damage) = weigh(
         i64::from(victim.cost),
-        jet.sortie_vs(victim) * nearby,
+        strikes::payload(jet, victim) * nearby,
         i64::from(target.hp),
         i64::from(jet.cost) * nearby,
         there,
@@ -526,7 +547,7 @@ pub(super) fn fly(
                 profiles.get(e.type_id).zip(profiles.get(unit.type_id))
                     .is_some_and(|(p, jet)| out_of_reach(p, jet, unit.cell, e.cell))
                     || (d > 3 * 3 && d <= STRIKE_NEAR * STRIKE_NEAR
-                        && costly_run(dangers, profiles, unit, e, strike))
+                        && costly_run(dangers, profiles, state, unit, e, strike))
             }));
         let redirect = recall && matches!(now, FlightLeg::Out | FlightLeg::Attacking);
         if recall {
