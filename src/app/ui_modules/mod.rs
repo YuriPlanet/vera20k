@@ -1262,7 +1262,7 @@ pub fn install(
         })
         .collect();
     ui.local.set_active_origins(&active_origins);
-    ui.tree.set_player_loaded(player_loaded);
+    ui.tree.set_player(player_loaded.then_some(copilot_file));
     ui.tree.set_active_mod_layers(mod_layers);
     let map_layout = sources.map_layout.filter(|_| map_allowed);
     if let Some(layout) = map_layout.as_ref() {
@@ -2188,7 +2188,7 @@ mod tests {
             .create(&mut gui, Source::Mod, MapUi::Full, node_kind::BUTTON, 0, &[])
             .unwrap();
         assert_eq!(status_mod, Status::Ok);
-        tree.set_player_loaded(true);
+        tree.set_player(Some("test.wasm"));
         let (player_node, status_player) = tree
             .create(
                 &mut gui,
@@ -2363,7 +2363,7 @@ mod tests {
 
         let mut gui = Gui::new(64);
         let mut tree = UiTree::new();
-        tree.set_player_loaded(true);
+        tree.set_player(Some("test.wasm"));
         let (player_btn, _) = tree
             .create(&mut gui, Source::Player, MapUi::Full, node_kind::BUTTON, 0, &[])
             .unwrap();
