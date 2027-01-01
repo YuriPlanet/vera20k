@@ -880,6 +880,45 @@ impl crate::sim::house_state::HouseState {
     }
 }
 
+// Old base-plan nodes survive sale or destruction. Once the opening
+// economy is running, let the ore planner request each replacement.
+// Keep initial construction and recovery available without a field.
+fn optional_refinery(
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    house: &crate::sim::house_state::HouseState,
+    rules: &RuleSet,
+    ty: &ObjectType,
+) -> bool {
+    use crate::sim::commander_bridge::stationary_refinery;
+    if !stationary_refinery(ty) || !house.plays_commander()
+        || !house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| {
+            t.next_gen && t.refinery_at_ore && t.refinery_needs_ore && t.refineries_per_field
+        })
+    {
+        return false;
+    }
+    house.base_projection().buildings().iter().filter(|&&id| {
+        substrate.entities.get(id).is_some_and(|e| {
+            interner.object_type(e.type_ref(), rules).is_some_and(stationary_refinery)
+                && !e.seldom.mind_control.is_mind_controlled()
+        }) && !substrate.entities.mission(id).is_some_and(|m| m.is_selling())
+    }).nth(1).is_some()
+}
+
+fn defer_refinery(
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    house: &crate::sim::house_state::HouseState,
+    rules: &RuleSet,
+    ty: &ObjectType,
+) -> bool {
+    optional_refinery(substrate, interner, house, rules, ty)
+        && house.vera_commander().is_some_and(|s| {
+            s.outpost_refinery.is_none() && s.wanted_building != Some(ty.base_plan_type_index)
+        })
+}
+
 /// A dedicated control center waits until its amphibious tank is
 /// planned, in production or already owned. Keep other base roles open.
 fn defer_robot_center(
@@ -1074,6 +1113,7 @@ fn node_is_open_in_plan(
     if let Some(ty) = rules.building_type_at(node.type_or_control)
         && houses.get(&owner).is_some_and(|house| {
             redundant_tech(substrate, interner, house, rules, owner, ty)
+                || defer_refinery(substrate, interner, house, rules, ty)
         })
     {
         return false;
@@ -2673,6 +2713,14 @@ fn exit_building_placement(
                     return None;
                 }
                 return Some(HOLD);
+            }
+            // A field may have been mined out while the yard was busy.
+            // Do not put that refinery on an arbitrary empty base cell.
+            if ore_site.is_none() && optional_refinery(&sim.substrate, &sim.interner, house, rules, ty)
+                && !module_claims(&sim.houses, &sim.ext_modules, owner,
+                    vera20k_wasm_ext_abi::DOMAIN_PRODUCTION)
+            {
+                return None;
             }
             // VERA improvement (docs/en/vera-ai.md, `TechSiting=`): a house VERA
             // AI's commander plays puts a tech building where it is safest from what
@@ -4701,7 +4749,8 @@ pub(crate) fn find_node_with(
         }
         if wanted == -1 {
             if let Some(ty) = rules.building_type_at(node.type_or_control)
-                && defer_robot_center(substrate, interner, houses.get(&owner)?, rules, owner, ty)
+                && (defer_robot_center(substrate, interner, houses.get(&owner)?, rules, owner, ty)
+                    || defer_refinery(substrate, interner, houses.get(&owner)?, rules, ty))
             {
                 index += 1;
                 continue;

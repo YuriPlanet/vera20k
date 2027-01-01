@@ -648,3 +648,31 @@ fn two_nearby_refineries_leave_the_next_slot_to_a_different_ore_field() {
     assert!(local(first));
     assert!(!ore_site(&sim, &rules, owner).is_some_and(local));
 }
+
+#[test]
+fn an_old_refinery_node_needs_fresh_demand_after_the_opening_pair() {
+    use crate::sim::ai_base_building::{BuildingExit, exit_building, find_node};
+    let rules = ore_rules();
+    let (mut sim, owner) = ore_arena(&rules, AiProfile::Adaptive, &[]);
+    let index = rules.building_type_index("GAREFN").unwrap();
+    sim.houses.get_mut(&owner).unwrap().base_plan_mut().rebuild([index]);
+    let next = |sim: &mut Simulation| find_node(
+        &sim.substrate, &sim.interner, &sim.session, &mut sim.houses,
+        sim.map.overlay_grid.as_ref(), &rules, owner, -1, None,
+    );
+    sim.spawn_object("GAREFN", "Russians", 16, 35, 0, &rules).unwrap();
+    assert_eq!(next(&mut sim), Some(0));
+    sim.spawn_object("GAREFN", "Russians", 24, 35, 0, &rules).unwrap();
+    assert_eq!(next(&mut sim), None);
+    sim.houses.get_mut(&owner).unwrap().vera_commander_mut().unwrap().wanted_building = Some(index);
+    assert_eq!(next(&mut sim), Some(0));
+
+    let yard = sim.substrate.entities.iter_sorted()
+        .find(|(_, e)| sim.interner.resolve(e.type_ref()) == "GACNST").unwrap().0;
+    let mut effects = crate::sim::world::FrameEffects::default();
+    let product = sim.construct_object_limbo_at_height(
+        "GAREFN", "Russians", 0, 0, 0, 0, &rules, &mut effects,
+    ).unwrap();
+    assert_eq!(exit_building(&mut sim, &rules, yard, product, None, &mut effects),
+        BuildingExit::Failed, "the requested field is no longer productive");
+}
