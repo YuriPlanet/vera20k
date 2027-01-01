@@ -638,7 +638,7 @@ fn two_nearby_refineries_leave_the_next_slot_to_a_different_ore_field() {
     let (mut sim, owner) = ore_arena(&rules, AiProfile::Adaptive, &[(20, 42)]);
     let first = ore_site(&sim, &rules, owner).unwrap();
     for x in [16, 24] {
-        sim.spawn_object("GAREFN", "Russians", x, 32 + 3, 0, &rules).unwrap();
+        sim.spawn_object("GAREFN", "Russians", x, 35, 0, &rules).unwrap();
     }
     let zones = sim.zone_grid().unwrap().map_for(crate::rules::locomotor_type::MovementZone::Crusher).unwrap();
     let local = |at: (i16,i16)| {
