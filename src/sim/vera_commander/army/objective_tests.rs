@@ -165,7 +165,9 @@ impl Field {
         let sites = [(target.id, target.cell, target.type_id)];
         let mut orders = Orders::new(view.owner, u64::from(view.frame), view.frame);
         let units: Vec<_> = view.own.iter().collect();
-        let bands = bands(&self.sim, &self.profiles, &units);
+        let (walkers, fliers): (Vec<_>, Vec<_>) =
+            units.iter().copied().partition(|unit| unit.kind != Kind::Air);
+        let bands = bands(&self.sim, &self.profiles, &walkers);
         advance(
             &self.sim,
             &self.rules,
@@ -177,7 +179,7 @@ impl Field {
             &mut orders,
             &units,
             &bands,
-            &[],
+            &fliers,
             &sites,
             &[],
             None,
@@ -2132,4 +2134,29 @@ fn scouts_and_aircraft_cannot_claim_progress_for_a_ground_column() {
     units[3].airborne = false;
     assert_eq!(remaining(&units), initial - 20);
     assert_eq!(remaining(&units[..2]), initial);
+}
+
+#[test]
+fn fliers_at_the_turn_cannot_lead_tanks_across_a_cliff() {
+    let field = cliff_field();
+    let turn = (58, 42);
+    let next = (46, 10);
+    for all_air in [false, true] {
+        let (mut view, mut state) = field.wave(vec![field.enemy(700, "PLANT", (12, 10), 600)]);
+        state.route = vec![turn, next];
+        state.via = Some(turn);
+        state.step = turn;
+        state.progress_distance = i32::MAX;
+        for (i, unit) in view.own.iter_mut().enumerate() {
+            unit.cell = if i < 3 { turn } else { (6, 42) };
+            if i < 3 || all_air {
+                unit.type_id = field.key("JET");
+                unit.kind = Kind::Air;
+                unit.airborne = true;
+            }
+        }
+        field.decide(&view, &mut state);
+        assert_eq!(state.wave.len(), 6);
+        assert_eq!(state.via, Some(if all_air { next } else { turn }));
+    }
 }

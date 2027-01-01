@@ -363,10 +363,14 @@ fn column_center(
     if !advancing || group.len() < 4 || distance_sq(bulk, step) <= 24 * 24 {
         return Some(bulk);
     }
+    // A group at a ramp must be able to lead the ground column. Fliers
+    // can reach a turn from either side of a cliff without using the ramp.
+    let grounded = |unit: &Own| unit.kind != Kind::Air && !unit.airborne;
+    let ground_route = !state.route.is_empty() && group.iter().any(|unit| grounded(unit));
     let near: Vec<_> = group
         .iter()
         .copied()
-        .filter(|u| distance_sq(u.cell, step) <= 20 * 20)
+        .filter(|u| (!ground_route || grounded(u)) && distance_sq(u.cell, step) <= 20 * 20)
         .collect();
     if near.len() >= 3
         && near.len() * 4 >= group.len()
