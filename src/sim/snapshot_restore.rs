@@ -666,9 +666,11 @@ impl Simulation {
         restore_object_timers_after_player_load(&mut self.substrate, frame);
         for id in self.substrate.entities.keys_sorted() {
             self.substrate.restore_move_sound_state_after_load(id);
-            if let Some(entity) = self.substrate.entities.get_mut(id) {
+            if let Some((entity, parasite)) =
+                self.substrate.entities.with_entity_and_parasite(id)
+            {
                 simulation_restore::clear_transient_orders_after_load(entity);
-                if let Some(parasite) = entity.parasite_if_stored_mut() {
+                if !parasite.is_unlinked() {
                     parasite.restart_timers_after_load(frame);
                 }
             }

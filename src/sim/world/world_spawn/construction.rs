@@ -90,6 +90,7 @@ pub(super) fn construct_runtime_techno<'k>(
     GameEntity,
     crate::sim::entity_store::HotRow,
     Option<Box<VoxelRecoil>>,
+    crate::sim::combat::parasite_state::FootParasite,
 )> {
     let type_id = type_id.into();
     let obj = interner.key_object_type(type_id, rules)?;
@@ -168,6 +169,17 @@ fn structure_start_facing(
     )
 }
 
+/// Phobos `TechnoTypeExt::InitialStrength` (`Ext/Techno/Hooks.cpp:354..378`):
+/// the class Init hooks replace the constructor's starting health for every
+/// techno class. `None` keeps the native type `Strength`.
+pub(super) fn initial_health(obj: &ObjectType, rules: &RuleSet) -> i32 {
+    if rules.phobos() {
+        obj.initial_strength.unwrap_or(obj.strength)
+    } else {
+        obj.strength
+    }
+}
+
 /// Type::CreateInstance (FactoryStart4C9C70) consumes the selected typed
 /// pointer. Both broad-name and typed callers share this constructor body.
 pub(super) fn construct_resolved_runtime_techno(
@@ -190,10 +202,12 @@ pub(super) fn construct_resolved_runtime_techno(
     GameEntity,
     crate::sim::entity_store::HotRow,
     Option<Box<VoxelRecoil>>,
+    crate::sim::combat::parasite_state::FootParasite,
 ) {
-    // Native class constructors copy signed type Strength unchanged.
+    // Native class constructors copy signed type Strength unchanged; a Phobos
+    // `InitialStrength` hook replaces it at class Init (see [`initial_health`]).
     // Original copy slices: object_health corpus / constructors.
-    let health = Health::new(obj.strength);
+    let health = Health::new(initial_health(obj, rules));
     let category = EntityCategory::from(obj.category);
     // A building's constructor direction comes from its rules rather than the
     // caller while Phobos plays; see `structure_start_facing`.
@@ -216,7 +230,7 @@ pub(super) fn construct_resolved_runtime_techno(
         frame: session.binary_frame(),
     });
 
-    let voxel_recoil = Simulation::install_techno_components(
+    let (voxel_recoil, parasite) = Simulation::install_techno_components(
         &mut *interner,
         session,
         houses,
@@ -252,7 +266,7 @@ pub(super) fn construct_resolved_runtime_techno(
     {
         ge.seldom.ares.ares_initial_payload.mark_created();
     }
-    (ge, hot, voxel_recoil)
+    (ge, hot, voxel_recoil, parasite)
 }
 
 /// Phobos `TechnoClass_Init` (`0x6F42F7`): whether a new techno's first
@@ -379,7 +393,10 @@ impl Simulation {
         obj: &ObjectType,
         rules: &RuleSet,
         origin: ComponentOrigin,
-    ) -> Option<Box<VoxelRecoil>> {
+    ) -> (
+        Option<Box<VoxelRecoil>>,
+        crate::sim::combat::parasite_state::FootParasite,
+    ) {
         let category = ge.category();
         let initial = hot.body_facing().destination();
         let uses_voxel = ge.is_voxel();
@@ -556,13 +573,14 @@ impl Simulation {
         }
         // InitManagers6F40FC..6F414E: a weapon-0 Parasite warhead owns its
         // ParasiteClass (Foot+69C) from construction, not from the first shot.
+        let mut parasite = crate::sim::combat::parasite_state::FootParasite::UNLINKED;
         if crate::sim::combat::parasite::type_allocates_parasite(
             rules,
             obj,
             category,
             ge.veterancy.rank(),
         ) {
-            ge.parasite_mut().allocate_class(session.binary_frame());
+            parasite.allocate_class(session.binary_frame());
         }
         install_authored_bridge(ge, hot, origin);
 
@@ -627,7 +645,7 @@ impl Simulation {
                 crate::sim::world::techno_ai::PASSIVE_SCAN_CONSTRUCTION_DELAY_FRAMES + extra,
             );
         }
-        voxel_recoil
+        (voxel_recoil, parasite)
     }
 }
 

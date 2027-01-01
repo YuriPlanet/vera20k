@@ -413,6 +413,10 @@ impl Simulation {
                         b"phobos-auto-death-objects-v1".hash(h);
                         self.auto_death_objects.ids().hash(h);
                     }
+                    if !self.transport_reloaders.is_empty() {
+                        b"phobos-transport-reloaders-v1".hash(h);
+                        self.transport_reloaders.ids().hash(h);
+                    }
                     // The objects waiting for deletion, in order and with
                     // duplicates kept, after their count.
                     self.substrate.pending_delete.hash_state(h);
@@ -536,6 +540,7 @@ impl Simulation {
             {
                 retained.store(true, Ordering::Relaxed);
             }
+            let foot_air = slot.foot_air();
             Some(entity_digest(
                 entity,
                 slot,
@@ -545,7 +550,10 @@ impl Simulation {
                 slot.low_bridge_tube_state(),
                 entities.gattling(slot.id()),
                 slot.kratos_aircraft_attitude(),
+                slot.rare_links(),
                 slot.invulnerability(),
+                foot_air,
+                slot.parasite(),
                 &self.substrate.slave_managers,
                 &self.substrate.spawn_managers,
                 &self.substrate.miners,
@@ -1357,6 +1365,24 @@ fn hash_houses<'a>(
             b"house-strategy-timer-v1".hash(hasher);
             house.strategy_timer().hash(hasher);
         }
+        if *house.phobos_ai_super_weapon_timer()
+            != crate::sim::house_state::strategy_timer_at_construction()
+        {
+            b"house-phobos-ai-super-weapon-timer-v1".hash(hasher);
+            house.phobos_ai_super_weapon_timer().hash(hasher);
+        }
+        if !house.phobos_limbo_buildings().is_empty() {
+            b"house-phobos-limbo-buildings-v1".hash(hasher);
+            house.phobos_limbo_buildings().hash(hasher);
+        }
+        if !house.phobos_shot_count_entries().is_empty() {
+            b"house-phobos-sw-shot-counts-v1".hash(hasher);
+            house.phobos_shot_count_entries().hash(hasher);
+        }
+        if !house.phobos_suspended_empulse_entries().is_empty() {
+            b"house-phobos-suspended-empulse-v1".hash(hasher);
+            house.phobos_suspended_empulse_entries().hash(hasher);
+        }
         if *house.enemy_search_timer()
             != crate::sim::house_state::enemy_search_timer_at_construction()
         {
@@ -1608,7 +1634,10 @@ fn entity_digest(
     kratos_aircraft_attitude: Option<
         vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude
     >,
+    rare_links: &vera20k_sim_world::sim::game_entity_state::RareEntityLinks,
     invulnerability: Option<vera20k_sim_world::sim::superweapon::invulnerability_state::InvulnerabilityState>,
+    foot_air: vera20k_sim_world::sim::game_entity::foot_air_state::FootAirState,
+    parasite: &vera20k_sim_world::sim::combat::parasite_state::FootParasite,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -1626,8 +1655,10 @@ fn entity_digest(
         low_bridge_tube_state,
         gattling,
         kratos_aircraft_attitude,
-        slot.rare_links(),
+        rare_links,
         invulnerability,
+        &foot_air,
+        parasite,
         slave_managers,
         spawn_managers,
         miners,

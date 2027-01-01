@@ -1134,11 +1134,11 @@ pub struct RuleSet {
     /// aux/list fields remain read-only compatibility views from that source.
     ares_super_weapon_metadata:
         BTreeMap<String, crate::rules::superweapon_type::AresSuperWeaponMetadata>,
-    /// Phobos `SW.TechLevel`/`SW.AuxTechnos`/`SW.NegTechnos` for every
-    /// registered superweapon, projected from the retained registry.
-    #[cfg(feature = "phobos")]
+    /// Phobos `SWTypeExt` fields (availability, influence, delivery, chained
+    /// launches, links, detonation, conversion, sidebar tab and activated
+    /// messages) for every registered superweapon.
     phobos_super_weapon_metadata:
-        BTreeMap<String, crate::rules::superweapon_type::PhobosSuperWeaponAvailability>,
+        BTreeMap<String, crate::rules::phobos_superweapon::PhobosSuperWeaponMetadata>,
     /// Phobos `[GlobalControls] AllowParallelAIQueues=` and the
     /// `ForbidParallelAIQueues.*` category switches.
     parallel_ai_queues: crate::rules::phobos_parallel_ai_queues::ParallelAiQueueRules,

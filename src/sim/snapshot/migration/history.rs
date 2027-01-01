@@ -17,7 +17,9 @@
 use std::sync::OnceLock;
 
 use super::save_codec::PreviousLayout;
-use super::{KRATOS_AE_CATALOG_DEFAULT, KRATOS_AE_STATE_DEFAULT};
+use super::{
+    KRATOS_AE_CATALOG_DEFAULT, KRATOS_AE_STATE_DEFAULT, PHOBOS_SUPER_WEAPON_METADATA_DEFAULT,
+};
 
 /// A layout that some writer gave its saves.
 struct Writer {
@@ -84,6 +86,26 @@ const ENTITY_MANAGER_CACHES: &[(&str, &[&str])] = &[(
 const UNSTARTED_TIMER: &[u8] = &[0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0];
 const ONE_F64: &[u8] = &1.0_f64.to_le_bytes();
 const YES: &[u8] = &[1];
+
+/// `PhobosWeaponSelection::default()` as saved: thirteen ForceWeapon IDs of
+/// `-1`, five empty vector lengths, four unset option tags, two false and one
+/// true flag, the default NoAmmoAmount of 0 and NoAmmoWeapon of `-1`.
+const fn phobos_weapon_selection_default_bytes() -> [u8; 107] {
+    let mut bytes = [0u8; 107];
+    let mut at = 0;
+    while at < 52 {
+        bytes[at] = 0xFF;
+        at += 1;
+    }
+    bytes[98] = 1;
+    let mut at = 103;
+    while at < 107 {
+        bytes[at] = 0xFF;
+        at += 1;
+    }
+    bytes
+}
+const PHOBOS_WEAPON_SELECTION_DEFAULT: &[u8] = &phobos_weapon_selection_default_bytes();
 
 /// Every layout this build reads, oldest first. The last entry is the layout
 /// this build writes.
@@ -1275,6 +1297,36 @@ const HISTORY: &[Writer] = &[
             Fields("WeaponOffsets", &["burst_flhs", "elite_burst_flhs"]),
         ],
     },
+    // Phobos ForceWeapon*/NoSecondaryWeaponFallback*, ReadMultiWeapon voice
+    // tables and per-weapon selection state retained in WeaponSlots.
+    Writer {
+        layout: 0x939C_F63F,
+        after: &[0x8FD1_415D],
+        adds: &[
+            Filled(
+                "WeaponSlots",
+                "phobos_weapon_selection",
+                PHOBOS_WEAPON_SELECTION_DEFAULT,
+            ),
+            Fields(
+                "WeaponSlots",
+                &[
+                    "read_multi_weapon",
+                    "phobos_voice_weapon_attacks",
+                    "phobos_voice_elite_weapon_attacks",
+                ],
+            ),
+            Fields(
+                "TechnoTypeReferences",
+                &[
+                    "warp_in_weapon",
+                    "warp_in_min_range_weapon",
+                    "warp_out_weapon",
+                    "warp_in_weapon_use_distance_as_damage",
+                ],
+            ),
+        ],
+    },
     // Kratos AttachEffect state: per-object instances and folded status,
     // animation visibility/translucency, and the processed AE type catalog.
     // Older saves lack all four fields and convert with empty identity state.
@@ -1298,6 +1350,13 @@ const HISTORY: &[Writer] = &[
         layout: 0x8BDD_67F2,
         after: &[0x8FD1_415D],
         adds: &[Fields("ArmyState", &["fronts", "front_retry"])],
+    },
+    // Phobos InitialStrength retained per reached Rules pass, including its
+    // per-pass clamp against Strength. Older saves keep the flat projection.
+    Writer {
+        layout: 0xCDAE_60BC,
+        after: &[0x8BDD_67F2],
+        adds: &[Fields("ProcessedType", &["phobos_initial_strength"])],
     },
     // Allied reports without travel times use the existing distance estimate.
     Writer {
@@ -1404,6 +1463,13 @@ const HISTORY: &[Writer] = &[
         after: &[0xB2CE_B846],
         adds: &[Fields("ProjectilePayload", &["ice_charge_cell"])],
     },
+    // Phobos `TechnoExt::CanCloakDuringRearm`: older saves have no record of
+    // whether the weapon behind the running rearm timer has DecloakToFire=no.
+    Writer {
+        layout: 0xA322_DF0A,
+        after: &[0xBCC8_2534],
+        adds: &[Fields("Seldom", &["can_cloak_during_rearm"])],
+    },
     // Nobody in an older save has begun to back out of a jam. A vehicle under
     // way then is watched from its next order.
     Writer {
@@ -1418,6 +1484,16 @@ const HISTORY: &[Writer] = &[
         after: &[0x9AF0_7497],
         adds: &[Fields("DropshipLoadouts", &["choosing"])],
     },
+    // New saves record the VERA20K release that wrote them. Older saves have
+    // no stored version and keep relying on their saved layout id.
+    Writer {
+        layout: 0xF88A_2CE0,
+        after: &[0x9645_885F],
+        adds: &[
+            Fields("GameSnapshot", &["build_version"]),
+            Fields("GameSnapshotHeader", &["build_version"]),
+        ],
+    },
     // Kratos AttachEffect state and the current main branch were added on
     // separate branches.
     Writer {
@@ -1431,6 +1507,12 @@ const HISTORY: &[Writer] = &[
         after: &[0x95EA_F39C, 0xAF2F_5E5F],
         adds: &[],
     },
+    // What this merges.
+    Writer {
+        layout: 0x97E3_04EA,
+        after: &[0xF88A_2CE0, 0xAF2F_5E5F],
+        adds: &[],
+    },
     // The cloak field and the later changes on main were saved separately.
     Writer {
         layout: 0xC0F5_D3D6,
@@ -1441,6 +1523,12 @@ const HISTORY: &[Writer] = &[
     Writer {
         layout: 0xAC91_7B24,
         after: &[0xB042_65EC, 0xC0F5_D3D6],
+        adds: &[],
+    },
+    // The build version and main's later writers were added on separate branches.
+    Writer {
+        layout: 0x9B2E_75EB,
+        after: &[0x97E3_04EA, 0xC0F5_D3D6],
         adds: &[],
     },
     // VERA's Computer Takeover: whether a match has it, who a computer stands
@@ -1462,6 +1550,150 @@ const HISTORY: &[Writer] = &[
     Writer {
         layout: 0xA9B8_B00F,
         after: &[0xAC91_7B24, 0xE94A_E689],
+        adds: &[],
+    },
+    // The build version and Computer Takeover were added on separate branches.
+    Writer {
+        layout: 0xD86A_0673,
+        after: &[0x9B2E_75EB, 0xE94A_E689],
+        adds: &[],
+    },
+    // Phobos InitialStrength and the later main branch were added on separate
+    // branches.
+    Writer {
+        layout: 0x92CD_CCB9,
+        after: &[0xCDAE_60BC, 0xE94A_E689],
+        adds: &[],
+    },
+    // Merges the Phobos InitialStrength branch with the build-version save
+    // branch.
+    Writer {
+        layout: 0xD894_48FC,
+        after: &[0xD86A_0673, 0x92CD_CCB9],
+        adds: &[],
+    },
+    // The Phobos re-cloak-during-rearm field and the later main branch were
+    // added on separate branches.
+    Writer {
+        layout: 0xB6DD_0726,
+        after: &[0xD894_48FC, 0xA322_DF0A],
+        adds: &[],
+    },
+    // Phobos extended Gattling rate-down decay state: accumulated ticks,
+    // whether the first Delay wait finished, and the last reset target id.
+    // Older saves had no Phobos decay state.
+    Writer {
+        layout: 0xBF7E_BF03,
+        after: &[0x8FD1_415D],
+        adds: &[
+            Fields(
+                "GattlingState",
+                &["rate_down_accumulated", "rate_down_should_update"],
+            ),
+            Filled(
+                "GattlingState",
+                "rate_down_last_target",
+                &[0xFF, 0xFF, 0xFF, 0xFF],
+            ),
+        ],
+    },
+    // Phobos Passengers.SyncOwner original owner and the ReloadInTransport
+    // passenger list. Older saves have neither.
+    Writer {
+        layout: 0x9EB8_81AB,
+        after: &[0x8C1D_CCA7],
+        adds: &[
+            Fields("Seldom", &["original_passenger_owner"]),
+            Fields("Simulation", &["transport_reloaders"]),
+        ],
+    },
+    // The Phobos Gattling rate-down fields and the later main branch were
+    // added on separate branches.
+    Writer {
+        layout: 0x8606_BD7C,
+        after: &[0xB6DD_0726, 0xBF7E_BF03],
+        adds: &[],
+    },
+    // The Phobos transport passenger fields and the later main branch were
+    // added on separate branches.
+    Writer {
+        layout: 0xB73C_7FE7,
+        after: &[0xB6DD_0726, 0x9EB8_81AB],
+        adds: &[],
+    },
+    // The Phobos Gattling rate-down and transport passenger branches were
+    // added on separate branches.
+    Writer {
+        layout: 0xB70D_D7B7,
+        after: &[0x8606_BD7C, 0xB73C_7FE7],
+        adds: &[],
+    },
+    // Phobos FireSuperWeaponExt state merged with main: virtual LimboDelivery
+    // buildings and their retained factory plants, suspended EMPulse entries,
+    // per-super shot counts, and the AI superweapon delay timer.
+    Writer {
+        layout: 0x8C9A_1BA7,
+        after: &[0xB70D_D7B7],
+        adds: &[
+            Fields(
+                "HouseState",
+                &[
+                    "phobos_ai_super_weapon_timer",
+                    "phobos_limbo_buildings",
+                    "phobos_sw_shot_counts",
+                    "phobos_suspended_empulse",
+                ],
+            ),
+            Fields("HouseBaseState", &["limbo_plants"]),
+            Filled(
+                "ProcessedType",
+                "super_weapon_phobos",
+                PHOBOS_SUPER_WEAPON_METADATA_DEFAULT,
+            ),
+        ],
+    },
+    // What this merges.
+    Writer {
+        layout: 0xC5D0_CA5C,
+        after: &[0x939C_F63F, 0xB70D_D7B7],
+        adds: &[],
+    },
+    // Phobos LaserTrail history saved beside each Techno, Bullet and
+    // VoxelAnim (`LaserTrailClass::Serialize`). Older saves read no trail
+    // state and rebuild it from their live objects.
+    Writer {
+        layout: 0xA167_3D16,
+        after: &[0x8FD1_415D],
+        adds: &[Fields("GameSnapshot", &["saved_laser_trails"])],
+    },
+    // What this merges.
+    Writer {
+        layout: 0xC227_B025,
+        after: &[0xB70D_D7B7, 0xA167_3D16],
+        adds: &[],
+    },
+    // What this merges.
+    Writer {
+        layout: 0xE7D1_8C6C,
+        after: &[0x8C9A_1BA7, 0xC227_B025],
+        adds: &[],
+    },
+    // What this merges.
+    Writer {
+        layout: 0xB2FA_7556,
+        after: &[0xC5D0_CA5C, 0xC227_B025],
+        adds: &[],
+    },
+    // What this merges.
+    Writer {
+        layout: 0xC065_9263,
+        after: &[0xE7D1_8C6C, 0xB2FA_7556],
+        adds: &[],
+    },
+    // Preserve bomber plans alongside main's Phobos superweapons.
+    Writer {
+        layout: 0x97BB_C3BD,
+        after: &[0xA9B8_B00F, 0xC065_9263],
         adds: &[],
     },
 ];

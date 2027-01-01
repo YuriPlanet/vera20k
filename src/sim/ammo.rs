@@ -49,7 +49,13 @@ impl crate::sim::world::Simulation {
         if !written {
             return Status::Refused;
         }
-        entity.start_reloading_ammo(object, now);
+        crate::sim::transport_reloaders::start_reloading_ammo_with_shared(
+            &mut self.substrate.entities,
+            &self.interner,
+            rules,
+            id,
+            now,
+        );
         Status::Ok
     }
 }

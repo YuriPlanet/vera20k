@@ -56,6 +56,7 @@ fn store_with(recoil: Option<Box<VoxelRecoil>>) -> EntityStore {
         HotRow::constructed(0, 100),
         recoil,
         None,
+        crate::sim::combat::parasite_state::FootParasite::UNLINKED,
     );
     store
 }

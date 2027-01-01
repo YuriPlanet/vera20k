@@ -10,6 +10,10 @@ before the match. Open chat, type the full command (for example, `/help`),
 and press **Enter**. With cheats on, **/** also opens chat with the slash
 already entered.
 
+On desktop, press **Esc** and click **Cheat Menu Off** to open the panel and
+resume play. To hide it, press **Esc** again and click **Cheat Menu On**.
+**Ctrl+Alt+C** also toggles the panel. Hiding it leaves active cheats on.
+
 | Command | Effect |
 | --- | --- |
 | `/money 10000` | Adds 10,000 credits to your current balance. |
@@ -73,6 +77,89 @@ how many units fit. The units belong to your house, whichever side you play.
 Cheat codes default off. The checkbox saves to `[VERA] SkirmishCheats=` in
 `VERA.INI` and applies only to offline skirmishes. Replays play back the cheats
 you used.
+
+## TikFinity viewer interactions
+
+1. Start **TikFinity Desktop** on
+   the game computer and check your TikTok LIVE connection there.
+2. In an offline desktop skirmish, press **Esc → Viewer Gifts** or use
+   **Ctrl+Alt+V** to open the window without pausing. You can keep cheat
+   codes off. To open it automatically in future skirmishes, enable
+   **Viewer Gifts** in **Skirmish → Game Options**. For **Audience War**,
+   start a fresh skirmish with exactly one enemy computer player.
+3. In **Viewer Gifts → Play**, choose a mode from the **Mode** list.
+   **Connected** means that the game found TikFinity Desktop on local port
+   21213. Open **Viewer guide** to preview the rules for free, show them
+   in the game or copy them for chat. The arrows page through longer lists.
+4. If you opened the window with Esc, choose **Resume Mission** in the game.
+   Then press **Start interactions**. The window shrinks to show the latest three
+   interactions, plus the round and score in Audience War. Wait for **Live**
+   before inviting gifts. This indicator means the game is accepting events.
+   Check the broadcast itself in TikFinity. Gifts sent before Start or while
+   paused are ignored.
+5. **Pause** keeps the compact view. **Customize** shows the active rules
+   without changing the guide viewers see. **Activity** lists the last ten
+   attempts, including tests and errors. Return to **Play** for the compact
+   view. Stopping or losing the connection returns you to setup. Reconnecting
+   requires another press of **Start interactions**.
+
+Open **?** for capture tips, rate limits and keyboard shortcuts.
+
+In OBS, use **Window Capture** and select **VERA20K**. On macOS use
+**macOS Screen Capture → Window Capture**. Check the preview with the
+controls over the game. Full display and application capture can show both
+windows. Closing the controls leaves interactions running. **Ctrl+Alt+V**
+reopens them and **Ctrl+Alt+P** pauses or resumes interactions.
+
+### Which gifts do what?
+
+| Gift | Reinforcements for the streamer | Audience War for the viewer's team | Total Chaos |
+| --- | --- | --- | --- |
+| Rose | 2 GIs | 2 GIs | 250 credits for the streamer |
+| TikTok | 3 Conscripts | 3 Conscripts | 1 Rhino tank for AI 1 |
+| Finger Heart | 1 Rhino tank | 1 Rhino tank | Temporary Iron Curtain at the streamer's base |
+| Galaxy | — | — | Nuclear strike on AI 1 |
+| Lion | 2 Kirovs | 2 Apocalypse tanks | Lightning Storm at the streamer's base |
+
+**Audience War** assigns team 1 to the streamer and team 2 to the opponent.
+Type `1` or `2` in TikTok chat to join. A first choice grants a GI.
+Switching affects future gifts. A gift from an unassigned viewer picks the
+smaller team, alternating on ties. Each side receives matching waves.
+Only these units and audience drops are automatically sent to attack.
+On separate islands, ground attackers land on the opposing island when a suitable landing exists.
+Normal base management and the computer player's AI stay active.
+A win or loss starts the next round on the same map with the score and
+team choices intact. No queued gifts cross rounds. **Stop** before the
+round ends or quit the match to end the series. Loading a save starts no series.
+
+The game remembers your last mode across matches and restarts. Switching
+modes leaves your custom rules intact. Each new match starts with interactions
+off, except for automatic rematches in a live Audience War series.
+
+**Custom** uses the presets in `StreamerGifts.json` beside `VERA.INI`.
+To change them, stop interactions and choose **Customize**. Select a row
+or **+ New**, enter a gift name or `#ID`, and use the top arrows to choose
+an effect. A numeric ID takes priority over a matching name. **Use last**
+fills in the latest gift. Choose a player and, for map effects, a base or
+waypoint. Check destinations on each map. An unavailable player is never
+replaced by another. **Save preset** selects Custom. To share a row use
+**Copy**. The recipient can **Paste** it and review it before saving.
+
+**Test effect** makes a real change without a gift. Tests and live changes
+end replay recording for this match. Credits are capped at 5,000 per
+group. A shield protects nearby, unprotected friendly machines and
+buildings for 150 game frames under standard rules. It leaves infantry
+alone. Each strike has a 30-second cooldown and the shield has a 15-second
+cooldown. Tests share these cooldowns. Storms cannot overlap. Gifts use no sidebar charges.
+
+Only the final streak total counts. Built-in packs cap groups at 12 infantry
+or 4 vehicles. Custom groups allow up to 50 units. Strikes and shields
+fire once per group. At most two groups run per second. Excess groups,
+orders over ten seconds old and effects still recharging can be skipped.
+Pausing clears the queue and ignores incoming gifts. **Stop** keeps
+detection active. **Disconnect** disables it until **Connect**. A dropped
+link automatically reconnects in standby and requires a new **Start**.
+Viewer names and chat text never appear in the guide or saved presets.
 
 ## Local JSON-RPC endpoint
 

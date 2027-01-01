@@ -335,6 +335,7 @@ impl ExpiryListeners {
                         id,
                         expired,
                         spawn_managers,
+                        entities.parasite(id).eater(),
                     )
                 }) {
                     reached.push((id, ObjectKind::Entity));
@@ -346,6 +347,7 @@ impl ExpiryListeners {
                                 entities.attack_target_at(slot),
                                 id,
                                 spawn_managers,
+                                entities.parasite(id).eater(),
                                 |name| names.push(name),
                             )
                         })
@@ -400,6 +402,7 @@ impl ExpiryListeners {
                     id,
                     expired,
                     stores.spawn_managers,
+                    stores.entities.parasite(id).eater(),
                 )
             })
             .into_iter()
@@ -466,6 +469,7 @@ impl ExpiryListeners {
                     entities.attack_target_at(slot),
                     id,
                     spawn_managers,
+                    entities.parasite(id).eater(),
                     |name| names.push(name),
                 )
             })
@@ -971,9 +975,9 @@ mod tests {
         entities.insert(GameEntity::test_default(3, "HTNK", "Russians", 14, 14));
         insert_attacker(&mut entities, 4, 3);
         entities.get_mut(4).unwrap().mark_live_contact_with(3);
-        let mut infested = GameEntity::test_default(6, "HTNK", "Russians", 16, 16);
-        infested.parasite_mut().set_eater_for_test(Some(8));
+        let infested = GameEntity::test_default(6, "HTNK", "Russians", 16, 16);
         entities.insert(infested);
+        entities.set_eater_for_test(6, Some(8));
         let mut stores = Stores {
             entities,
             ..Stores::default()
@@ -998,9 +1002,9 @@ mod tests {
         // A walk over every entity makes it re-read them all.
         for entity in stores.entities.values_mut() {
             entity.clear_capture_manager();
-            if let Some(parasite) = entity.parasite_if_stored_mut() {
-                parasite.set_eater_for_test(None);
-            }
+        }
+        for id in stores.entities.keys_sorted() {
+            stores.entities.set_eater_for_test(id, None);
         }
         assert_eq!(reach(&mut index, &mut stores, 3), [3, 5]);
         assert_eq!(reach(&mut index, &mut stores, 4), [1]);

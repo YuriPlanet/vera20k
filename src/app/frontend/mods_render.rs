@@ -17,7 +17,7 @@ use crate::app::frontend::shell_cursor::ShellCursorContext;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::skirmish_shell_render::gui_paint::{CellRow, GuiStyle, paint_gui_into};
 use crate::app::input::state::MatchInputState;
-use crate::app::mod_library::Standing;
+use crate::app::mod_library::{Standing, package_title};
 use crate::app::mods::{Listed, Mods};
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
@@ -36,7 +36,7 @@ use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::ShellAlign;
 use crate::ui::shell::menu_page::{self, MenuPageSpec};
 use crate::ui::shell::slide::ShellFrameWave;
-use crate::util::mod_library::{LibraryMod, PackageKind};
+use crate::util::mod_library::LibraryMod;
 use vera20k_gui::{NodeId, NodeSpec, Prop, Value};
 
 /// Row text inset from the row's left edge, as in the movie list, and from
@@ -68,15 +68,6 @@ fn detail_lines(row: &Listed, state: Option<String>) -> [Option<String>; 5] {
     ]
 }
 
-fn library_title(offered: &LibraryMod) -> String {
-    let key = match offered.kind {
-        PackageKind::Mod => return offered.title(),
-        PackageKind::Bot => "VERA:BotChoice",
-        PackageKind::Copilot => "VERA:CopilotMenuCaption",
-    };
-    crate::i18n::tr_fill(key, &[("name", &offered.title())])
-}
-
 /// A download's size in MB: whole ones from 10 on, and never nothing.
 fn megabytes(bytes: u64) -> String {
     let size = (bytes as f64 / (1024.0 * 1024.0)).max(0.1);
@@ -101,7 +92,7 @@ fn library_lines(offered: &LibraryMod, standing: Standing) -> [Option<String>; 5
         Some(crate::i18n::tr_fill(key, &[(name, text)]))
     };
     [
-        Some(library_title(offered)),
+        Some(package_title(offered.kind, offered.title())),
         Some(state),
         filled("VERA:ModAuthor", "author", &offered.author),
         offered.about.clone(),
@@ -338,7 +329,7 @@ impl ModsPage<'_> {
                     &[("size", &megabytes(offered.byte_length))],
                 ),
             };
-            return Some((library_title(offered), Some(mark)));
+            return Some((package_title(offered.kind, offered.title()), Some(mark)));
         }
         let listed = installed.get(index)?;
         let title = listed.title().into_owned();

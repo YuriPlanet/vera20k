@@ -1775,6 +1775,7 @@ pub(in crate::sim::world) fn steady_due_handler(
             session,
             alliances,
             houses,
+            Some(world.bombs),
             world.zone_grid,
             world.terrain,
             world.overlays,
@@ -4594,6 +4595,13 @@ fn infantry_deployed_attack_reacquire(
         rules,
         id,
         None,
+        Some(
+            &crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+                houses: &sim.houses,
+                bombs: &sim.bombs,
+                occupancy: Some(&sim.substrate.occupancy),
+            },
+        ),
     );
     let target = sim.substrate.entities.attack_target_of(id);
     if target.is_some_and(|target| {

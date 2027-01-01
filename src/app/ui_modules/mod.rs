@@ -798,6 +798,13 @@ fn copilot_storage_stem(file: &str) -> &str {
         .unwrap_or(file)
 }
 
+/// Match the policy used by the game when loading a map's client module.
+pub fn allows_map_ui(assets: &ProcessAssets) -> bool {
+    assets.native_rules().is_none_or(|rules| {
+        MapUi::read(rules.selected_rules_root()) != MapUi::No
+    })
+}
+
 /// Whether this match may load the local player's `[VERA] Copilot=` module
 /// (`Source::Player`). Co-pilots run only where they may give orders: in
 /// offline single-player matches with Allow Automation on, never in
@@ -1104,6 +1111,17 @@ pub fn install(
             viewer.spectator,
         )
     };
+    // Even without UI modules the match may have a separately configured
+    // controller. LAN installs its approved guest later in startup.
+    let controller_keys = copilot_allowed
+        && crate::app::input::hotkeys::offline_controller_configured()
+        && ctx.match_state.sim_runtime.runtime().is_some_and(|runtime| {
+            crate::sim::ext_modules::player_proxy::PlayerAuthority::check_offline(
+                &runtime.simulation,
+            )
+            .is_ok()
+        });
+    ctx.match_state.input.set_controller_keys(controller_keys);
     let copilot_file = if copilot_allowed {
         ctx.settings.copilot().trim()
     } else {
@@ -1797,7 +1815,8 @@ pub fn key_unused(
 /// match's start and whenever the player rebinds (game hotkeys win, RFC 10).
 pub fn rebind_game_keys(ui_modules: &mut Option<UiModules>, input: &MatchInputState) {
     if let Some(ui) = ui_modules.as_mut() {
-        ui.local.set_game_keys(input.hotkey_bindings().bound_keys());
+        ui.local
+            .set_game_keys(input.hotkey_bindings().bound_keys(input.controller_keys()));
     }
 }
 

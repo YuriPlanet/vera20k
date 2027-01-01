@@ -70,7 +70,10 @@ fn grind(sim: &mut Simulation, rules: &RuleSet, foot: u64, grinder: u64) {
     });
     hot.attack_target_mut()
         .set_for_test(Some(TargetKind::Entity(grinder)));
-    assert!(sim.foot_per_cell_eaten(foot, rules, None, &mut FrameEffects::default()));
+    assert!(
+        sim.foot_per_cell_eaten(foot, rules, None, &mut FrameEffects::default())
+            .unwrap()
+    );
 }
 
 fn eva_lines(sim: &mut Simulation) -> Vec<&'static str> {

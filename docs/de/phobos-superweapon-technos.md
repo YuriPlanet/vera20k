@@ -4,7 +4,7 @@ title: "Superwaffen-Techno-Tore"
 lang: de
 support:
   - extension: Phobos
-    state: not-ported
+    state: implemented
     optional: true
 ---
 
@@ -14,7 +14,7 @@ support:
 
 Phobos fügt jedem `[SuperWeaponTypes]`-Eintrag drei Verfügbarkeitsschlüssel hinzu. Sie entscheiden darüber, ob ein Haus überhaupt über die Superwaffe verfügen darf – die Seitenleistenbewilligung, die Ladung, das Kommando und den eigenen Einsatz der KI – und nicht darüber, welche Wirkung sie nach dem Abfeuern hat.
 
-Der Phobos-Schalter in VERA20K aktiviert diese Verfügbarkeitsprüfungen bisher nicht.
+VERA20K enthält diese Prüfungen in jedem Build; sie sind aktiv, sobald Phobos läuft.
 
 ```ini
 [SOMESW]                    ; SuperWeaponType
@@ -40,7 +40,7 @@ TechLevel → Shots → AllowPlayer/AllowAI → RequiredHouses/ForbiddenHouses
 
 Phobos patcht Ares' `SWTypeExt::IsAvailable` (`src/Misc/Hooks.Ares.cpp`, Ares-Basisadresse `+0x32BE0` und `+0x335E0`), sodass sie die eigene Implementierung aufruft; die Ares-Tore bleiben an Ort und Stelle und die Phobos-Tore umhüllen sie. Die Techno-Vektoren sind `ValueableVector<TechnoTypeClass*>`: Jeder Token wird über jede Techno-Familie hinweg aufgelöst (`TechnoTypeClass::Find`), unbekannte Namen werden übersprungen, eine erreichte Liste ersetzt den beibehaltenen und ein fehlender Schlüssel behält ihn. Die oben aufgeführten Gebäude-Gates – Retail `AuxBuilding=` und Ares `SW.AuxBuildings`/`SW.NegBuildings` – verbleiben bei ihren derzeitigen Eigentümern.
 
-## Hinweise zum inaktiven Code
+## Hinweise zur Implementierung
 
 Der unten beschriebene Code ist im aktuellen Spiel inaktiv. Er lässt sich weder über eine Startoption noch über eine Karte aktivieren.
 

@@ -447,6 +447,8 @@ pub struct OverlaySpriteEntry {
     pub draw_point_offset: [i32; 2],
     /// Only the extended ordinary SHP walker consumes optional depth bytes.
     pub extended: bool,
+    /// Atlas texture page (`0` = primary 1x/2x atlas, `1` = compact 4x HD page).
+    pub page: u8,
 }
 
 /// A GPU texture atlas containing pre-rendered overlay sprites.
@@ -464,6 +466,10 @@ pub struct OverlayAtlas {
     /// VERA's HD art ground (`render::hd_terrain::RgbaTwin`), when this
     /// start has a pack with tiles.
     hd: Option<crate::render::hd_terrain::RgbaTwin>,
+    /// VERA's compact 4x HD page (`OverlayHd4x`) for objects whose pack file
+    /// in `objects/` is 4x native size. Lazily scanned & allocated only when
+    /// HD Art is turned ON.
+    hd4x: Option<crate::render::hd_terrain::OverlayHd4x<OverlaySpriteKey, OverlaySpriteEntry>>,
 }
 
 impl OverlayAtlas {
@@ -482,24 +488,55 @@ impl OverlayAtlas {
         on: bool,
         far: bool,
     ) {
-        let Some(twin) = self.hd.as_mut() else {
-            return;
-        };
-        let (on, own_cover) = (twin.draws(on, far), twin.own_cover());
-        let indices = &self.texture.source_indices;
-        let bound = twin.bind(device, queue, &mut self.texture.bind_group, on, |hd| {
-            batch.create_twin_binding(device, hd, indices, own_cover)
-        });
-        self.texture.own_cover = bound && own_cover;
+        let mut draws_4x = false;
+        if let Some(twin) = self.hd.as_mut() {
+            let (draws, own_cover) = (twin.draws(on, far), twin.own_cover());
+            draws_4x = draws;
+            let indices = &self.texture.source_indices;
+            let bound = twin.bind(device, queue, &mut self.texture.bind_group, draws, |hd| {
+                batch.create_twin_binding(device, hd, indices, own_cover)
+            });
+            self.texture.own_cover = bound && own_cover;
+        }
+        if let Some(hd4x) = self.hd4x.as_mut() {
+            hd4x.bind(
+                device,
+                queue,
+                batch,
+                draws_4x,
+                |base, origin, size, page_size| {
+                    let aw = page_size[0] as f32;
+                    let ah = page_size[1] as f32;
+                    OverlaySpriteEntry {
+                        uv_origin: [origin[0] as f32 / aw, origin[1] as f32 / ah],
+                        uv_size: [size[0] as f32 / aw, size[1] as f32 / ah],
+                        page: 1,
+                        ..*base
+                    }
+                },
+            );
+        }
+    }
+
+    /// Texture page `page` (`0` = primary 1x/2x atlas, `1` = compact 4x HD page).
+    pub fn page(&self, page: u8) -> Option<&BatchTexture> {
+        match page {
+            0 => Some(&self.texture),
+            1 => self.hd4x.as_ref().and_then(|hd| hd.texture()),
+            _ => None,
+        }
     }
 
     /// VERA-only, experimental: a number that changes whenever the HD
     /// twin's art changes under the page's `texture.bind_group`
-    /// (`RgbaTwin::generation`).
+    /// (`RgbaTwin::generation`) or the 4x overlay page activates/toggles.
     pub fn hd_generation(&self) -> u64 {
-        self.hd
+        let g2 = self
+            .hd
             .as_ref()
-            .map_or(0, crate::render::hd_terrain::RgbaTwin::generation)
+            .map_or(0, crate::render::hd_terrain::RgbaTwin::generation);
+        let g4 = self.hd4x.as_ref().map_or(0, |hd| hd.generation());
+        g2.wrapping_add(g4.wrapping_mul(0x9e37_79b9_7f4a_7c15))
     }
 
     pub fn apply_zshape(
@@ -527,6 +564,9 @@ impl OverlayAtlas {
     }
     /// Look up the atlas entry for a given (name, frame) pair.
     pub fn get(&self, key: &OverlaySpriteKey) -> Option<&OverlaySpriteEntry> {
+        if let Some(entry) = self.hd4x.as_ref().and_then(|hd4x| hd4x.entry(key)) {
+            return Some(entry);
+        }
         self.entries.get(key)
     }
 
@@ -2186,7 +2226,59 @@ fn pack_overlay_sprites(
             Some(&source_indices),
         )
     };
-    drop((mip_chain_rgba, source_indices));
+    drop(mip_chain_rgba);
+    // Collect lightweight 4x candidate metadata only for non-smudge sprites
+    // whose hash exists in `objects/`. Header inspection & GPU allocation are
+    // deferred until HD Art is turned ON (`OverlayHd4x::bind`).
+    let hd4x = if preserve_hd_headroom {
+        let object_names = crate::render::hd_terrain::pack_object_names();
+        if object_names.is_empty() {
+            None
+        } else {
+            let mut candidates = Vec::new();
+            let aw_usize = atlas_width as usize;
+            for (key, entry) in &entries {
+                if key.name.starts_with(SMUDGE_KEY_PREFIX) {
+                    continue;
+                }
+                let w = entry.pixel_size[0] as u32;
+                let h = entry.pixel_size[1] as u32;
+                if w == 0 || h == 0 {
+                    continue;
+                }
+                let px = (entry.uv_origin[0] * atlas_width as f32).round() as u32;
+                let py = (entry.uv_origin[1] * atlas_height as f32).round() as u32;
+                if px + w > atlas_width || py + h > atlas_height {
+                    continue;
+                }
+                let mut spr_rgba = Vec::with_capacity((w * h * 4) as usize);
+                for row in py..py + h {
+                    let start = ((row as usize) * aw_usize + px as usize) * 4;
+                    spr_rgba.extend_from_slice(&rgba[start..start + (w as usize) * 4]);
+                }
+                let hash = crate::render::hd_terrain::tile_hash(w, h, &spr_rgba);
+                if !object_names.contains(&hash) {
+                    continue;
+                }
+                let mut spr_indices = Vec::with_capacity((w * h) as usize);
+                for row in py..py + h {
+                    let start = (row as usize) * aw_usize + px as usize;
+                    spr_indices.extend_from_slice(&source_indices[start..start + w as usize]);
+                }
+                candidates.push(crate::render::hd_terrain::Overlay4xCandidate {
+                    key: key.clone(),
+                    entry: entry.clone(),
+                    hash,
+                    size: [w, h],
+                    indices: spr_indices,
+                });
+            }
+            crate::render::hd_terrain::OverlayHd4x::new(candidates, [255, 0, 255])
+        }
+    } else {
+        None
+    };
+    drop(source_indices);
     // The HD twin is made from the unmodified level-0 page (`hd_terrain::RgbaTwin`).
     let hd = preserve_hd_headroom
         .then(|| {
@@ -2208,6 +2300,7 @@ fn pack_overlay_sprites(
         entries,
         zshapes: None,
         hd,
+        hd4x,
     }
 }
 
@@ -2354,6 +2447,7 @@ fn pack_overlay_pixels_with_options(
                 offset_y: spr.offset_y,
                 draw_point_offset: spr.draw_point_offset,
                 extended: spr.extended,
+                page: 0,
             },
         );
     }
@@ -2385,6 +2479,7 @@ impl OverlayAtlas {
             art_extent: Default::default(),
             zshapes: None,
             hd: None,
+            hd4x: None,
         }
     }
 }

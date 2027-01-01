@@ -253,8 +253,10 @@ const CHECKPOINT_SKIRMISH_DEFEAT_REPLAY: &str = "skirmish-defeat-replay";
 const CHECKPOINT_SKIRMISH_DIPLOMACY: &str = "skirmish-diplomacy";
 const CHECKPOINT_SKIRMISH_DIPLOMACY_LIST: &str = "skirmish-diplomacy-list";
 /// Skirmish dialogs reached through the running game's keys and buttons.
-const SKIRMISH_IN_GAME_MENU_CHECKPOINTS: [(&str, skirmish::InGameMenuTarget); 10] = [
+const SKIRMISH_IN_GAME_MENU_CHECKPOINTS: [(&str, skirmish::InGameMenuTarget); 12] = [
     ("skirmish-pause-menu", skirmish::InGameMenuTarget::Menu),
+    ("skirmish-pause-cheats-on", skirmish::InGameMenuTarget::CheatMenu(true)),
+    ("skirmish-pause-cheats-off", skirmish::InGameMenuTarget::CheatMenu(false)),
     (
         "skirmish-pause-controls",
         skirmish::InGameMenuTarget::Controls,
@@ -2932,6 +2934,12 @@ impl ShellCaptureSession {
                 owners
                     .settings
                     .set_active_profile_id(crate::util::play_profiles::ADVANCED_PROFILE_ID);
+            }
+            if matches!(
+                self.request.checkpoint,
+                ShellCaptureCheckpoint::SkirmishInGameMenu(skirmish::InGameMenuTarget::CheatMenu(_))
+            ) {
+                owners.settings.use_launch_cheats(Some(true));
             }
             owners.settings.apply_capture_layout(
                 self.request.wide_main_menu,

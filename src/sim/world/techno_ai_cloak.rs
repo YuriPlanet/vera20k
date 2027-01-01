@@ -12,9 +12,11 @@ use crate::util::direction::DIRECTION_DELTAS;
 
 use super::{FrameEffects, Simulation, UninitContext};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::sim::bomb::BombList;
 use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::cell_rect::PlayfieldBounds;
-use crate::sim::combat::in_range::techno_can_fire_at_target;
+use crate::sim::combat::in_range::techno_can_fire_at_target_with_world;
+use crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -86,6 +88,7 @@ fn stock_cloak_tick_facts(
     fog: &FogState,
     alliances: &HouseAlliances,
     houses: &Houses,
+    bombs: Option<&BombList>,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     power_states: &PowerStates,
@@ -160,7 +163,7 @@ fn stock_cloak_tick_facts(
         session.binary_frame() as i32,
         entities.unit_death_counter_at(slot),
     );
-    let paralyzed = entity.parasite().is_paralyzed(session.binary_frame());
+    let paralyzed = entities.parasite_at(slot).is_paralyzed(session.binary_frame());
     // Ares ShouldNotCloak10043A40 applies the same blockers to rank cloak
     // and raw ability, and rejects parachutes and deactivated self-cloakers.
     let active_cloak = if rules.ares() {
@@ -247,17 +250,30 @@ fn stock_cloak_tick_facts(
     //
     // Phobos: a weapon with `DecloakToFire=no` keeps its firer in sight neither
     // while it reloads (`0x006FCFE0`) nor while its target is in range
-    // (`0x006F7792`). Phobos asks the reload about the weapon last fired, here
-    // it is the one selected now.
+    // (`0x006F7792`). The reload gate reads `CanCloakDuringRearm`, which
+    // `rearm_after_fire` records from the weapon that fired; the range gate
+    // asks the weapon selected against the current target at the live Gattling
+    // stage, as `CanFireAt6F77B0` does.
+    let target = entities.attack_target_of(id);
+    let selection_world = bombs.map(|bombs| WeaponSelectionWorld {
+        houses,
+        bombs,
+        occupancy: Some(occupancy),
+    });
     let fires_cloaked = || {
         use crate::sim::combat::combat_weapon;
         rules.phobos()
-            && combat_weapon::select_weapon_against(
+            && crate::sim::combat::phobos_multiweapon::select_weapon_against_with_world(
                 rules,
                 entity,
                 object,
-                &combat_weapon::attacker_facts(entity, entities.mission_at(slot), object),
-                entities.attack_target_of(id).as_ref(),
+                &combat_weapon::attacker_facts_with_gattling_stage(
+                    entity,
+                    entities.mission_at(slot),
+                    object,
+                    entities.gattling_at(slot).stage(),
+                ),
+                target.as_ref(),
                 entities,
                 terrain_objects,
                 overlays,
@@ -265,9 +281,12 @@ fn stock_cloak_tick_facts(
                 interner,
                 terrain,
                 Some(alliances),
+                selection_world.as_ref(),
             )
             .and_then(|(index, _)| {
-                combat_weapon::get_weapon(entity, object, index, entities, rules, interner)
+                combat_weapon::get_weapon_against(
+                    entity, object, index, entities, rules, interner, target,
+                )
             })
             .is_some_and(|weapon| !weapon.decloak_to_fire)
     };
@@ -281,14 +300,28 @@ fn stock_cloak_tick_facts(
         && (entities
             .rearm_timer(id)
             .is_none_or(|timer| timer.timer().expired(current_frame))
-            || fires_cloaked())
+            || (rules.phobos() && entity.can_cloak_during_rearm()))
         // 4. `Target(+0x2B4) != 0 && CanFireAtTarget(vt+0x3AC)`.
         //    6FBEF4..6FBF01 calls the canonical selected-weapon/InRange owner
         //    (6F7780), not GetFireError. An ordinary Attack retains a distant
         //    target and must still permit cloak entry.
         //    Consumed original controls: tools/spatial_oracle/cloak_target_gate.
-        && (!entities.attack_target_of(id).is_some_and(|target| {
-            techno_can_fire_at_target(occupancy, entities, interner, terrain_objects, alliances, terrain, overlays, session.binary_frame(), id, target, rules, registry)
+        && (!target.is_some_and(|target| {
+            techno_can_fire_at_target_with_world(
+                occupancy,
+                entities,
+                interner,
+                terrain_objects,
+                alliances,
+                terrain,
+                overlays,
+                session.binary_frame(),
+                id,
+                target,
+                rules,
+                registry,
+                selection_world.as_ref(),
+            )
         }) || fires_cloaked())
         // CanAutoCloak @006FBDC0 (6FBF0A..6FBF1C) exempts Buildings (WhatAmI
         // 6) from this progress gate; the three Foot categories use it.
@@ -511,6 +544,7 @@ fn tick_building_cloak(
         &sim.fog,
         &sim.house_alliances,
         &sim.houses,
+        Some(&sim.bombs),
         sim.map.resolved_terrain.as_ref(),
         sim.map.overlay_grid.as_ref(),
         &sim.power_states,
@@ -743,6 +777,7 @@ pub(super) fn cloak_field_entry(
         &sim.fog,
         &sim.house_alliances,
         &sim.houses,
+        Some(&sim.bombs),
         sim.map.resolved_terrain.as_ref(),
         sim.map.overlay_grid.as_ref(),
         &sim.power_states,
@@ -1140,6 +1175,7 @@ fn original_health_ratio_corpus_populates_cloak_tick_facts() {
             &sim.fog,
             &sim.house_alliances,
             &sim.houses,
+            Some(&sim.bombs),
             sim.map.resolved_terrain.as_ref(),
             sim.map.overlay_grid.as_ref(),
             &sim.power_states,
@@ -1266,6 +1302,7 @@ pub(super) fn tick_stock_cloak_producer(
         &sim.fog,
         &sim.house_alliances,
         &sim.houses,
+        Some(&sim.bombs),
         sim.map.resolved_terrain.as_ref(),
         sim.map.overlay_grid.as_ref(),
         &sim.power_states,

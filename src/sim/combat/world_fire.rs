@@ -232,6 +232,9 @@ pub(super) fn admit_attacker_fire<'r>(
         &world.substrate.entities,
         &world.interner,
         &world.house_alliances,
+        &world.houses,
+        &world.bombs,
+        &world.substrate.occupancy,
         &world.session,
         world.map.overlay_grid.as_ref(),
         world.map.resolved_terrain.as_ref(),
@@ -258,6 +261,7 @@ pub(super) fn admit_attacker_fire<'r>(
         &world.substrate.entities,
         snap,
         obj,
+        rules,
         sequences,
         weapon_index,
         reach,
@@ -276,6 +280,19 @@ pub(super) fn admit_attacker_fire<'r>(
         &world.fog,
     )
     .initial_fire_error_code(rules, snap, obj, fog_enabled, weapon_index, decided)?;
+    // Phobos `TechnoClass_CanFire_OpenTopCloakFix` (`0x6FCD1D`): the
+    // `GetFireError` range path just returned Ok, so an open-topped passenger
+    // silently uncloaks its transporter (`Uncloak(true)`) even when the visit
+    // later drops a webbed target or a module veto turns Ok into Rearm.
+    if code == fire_error::FireError::Ok {
+        decloak_open_topped_transport_for_fire(
+            &world.session,
+            &mut world.substrate,
+            rules,
+            &world.interner,
+            snap.stable_id,
+        );
+    }
     if admission_stages::should_drop_webbed_target(
         &world.substrate.entities,
         snap,
@@ -419,6 +436,7 @@ pub(super) fn admit_attacker_fire<'r>(
             &mut world.substrate.entities,
             snap,
             obj,
+            rules,
             sequences,
             weapon_index,
         )?;
@@ -788,7 +806,33 @@ pub(crate) fn start_uncloaking_to_fire(
     );
 }
 
-/// `TechnoClass::Uncloak` (vt+0x45C, `0x007036C0`) with its sound, each
+/// `TechnoClass::Uncloak` (vt+0x45C, `0x007036C0`) state transition. Its
+/// boolean argument is a sound-suppression flag: `true` skips the cloak
+/// sound, which Phobos `0x6FCD1D` passes as `Uncloak(true)`. Returns whether
+/// the caller should play the configured sound.
+fn start_uncloaking_transition(
+    session: &ScenarioSession,
+    substrate: &mut ObjectSubstrate,
+    rules: &RuleSet,
+    obj: &ObjectType,
+    id: u64,
+    suppress_sound: bool,
+) -> bool {
+    let binary_frame = session.binary_frame();
+    substrate
+        .entities
+        .update_cloak(id, |cloak| {
+            cloak.start_uncloaking(
+                binary_frame as i32,
+                obj.cloaking_speed,
+                obj.cloaking_stages(rules.general.cloaking_stages),
+                suppress_sound,
+            )
+        })
+        .is_some_and(|result| result.play_sound)
+}
+
+/// `TechnoClass::Uncloak` (`vt+0x45C`, `0x007036C0`) with its sound, each
 /// class's CLOAKED (9) arm.
 fn uncloak_to_fire(
     session: &ScenarioSession,
@@ -799,20 +843,54 @@ fn uncloak_to_fire(
     id: u64,
     sound_enabled: bool,
 ) {
-    let binary_frame = session.binary_frame();
     // `UnitClass::Fire_At_Target @ 0x00736DF0` case 9 invokes virtual
     // `StartUncloaking +0x45C @ 0x007036C0` after rechecking CanFireAt.
-    let start = substrate.entities.update_cloak(id, |cloak| {
-        cloak.start_uncloaking(
-            binary_frame as i32,
-            obj.cloaking_speed,
-            obj.cloaking_stages(rules.general.cloaking_stages),
-            false,
-        )
-    });
-    if start.is_some_and(|result| result.play_sound) && sound_enabled {
+    let play_sound = start_uncloaking_transition(session, substrate, rules, obj, id, false);
+    if play_sound && sound_enabled {
         emit_configured_cloak_sound(substrate, sound_events, id, rules, Some(obj), true);
     }
+}
+
+/// Phobos `TechnoClass_CanFire_OpenTopCloakFix` (`0x6FCD1D`, tail of
+/// GetFireError): when the range test passes for an open-topped passenger
+/// whose transport resolves `OpenTopped.DecloakToFire=true`, call
+/// `Transporter->Uncloak(true)` — VERA's silent `StartUncloaking` transition
+/// (the native boolean suppresses the cloak sound). The pure `GetFireError`
+/// wrapper cannot mutate, so admission runs this side effect as soon as
+/// `initial_fire_error_code` returns `Ok`.
+fn decloak_open_topped_transport_for_fire(
+    session: &ScenarioSession,
+    substrate: &mut ObjectSubstrate,
+    rules: &RuleSet,
+    interner: &crate::sim::intern::StringInterner,
+    firer_id: u64,
+) {
+    if !rules.phobos() {
+        return;
+    }
+    let Some(firer) = substrate.entities.get(firer_id) else {
+        return;
+    };
+    if !firer.passenger_role().in_open_transport() {
+        return;
+    }
+    let Some(transport_id) = firer.passenger_role().transporter() else {
+        return;
+    };
+    let Some(transport) = substrate.entities.get(transport_id) else {
+        return;
+    };
+    let Some(transport_obj) = interner.object_type(transport.type_ref(), rules) else {
+        return;
+    };
+    if !transport_obj
+        .open_topped_decloak_to_fire()
+        .unwrap_or(rules.phobos_globals.open_topped_decloak_to_fire)
+    {
+        return;
+    }
+    let _ =
+        start_uncloaking_transition(session, substrate, rules, transport_obj, transport_id, true);
 }
 
 /// Call-local result of admission and fire-action work.
@@ -927,6 +1005,8 @@ pub(super) fn retaliation_reaches(
             entity_store,
             interner,
             alliances,
+            houses,
+            bombs,
             terrain,
             session.binary_frame(),
             rules,
@@ -1122,6 +1202,7 @@ pub(super) fn try_prepare_shot(
         .and_then(|building| interner.object_type(building.type_ref(), rules));
     let damage_stages = fire_damage_stages(
         entities,
+        interner,
         houses,
         rules,
         &snap,
@@ -1450,6 +1531,7 @@ fn fireat_launch_aim(
 /// building's alone.
 fn fire_damage_stages(
     entities: &EntityStore,
+    interner: &crate::sim::intern::StringInterner,
     houses: &Houses,
     rules: &RuleSet,
     snap: &AttackerSnapshot,
@@ -1460,6 +1542,8 @@ fn fire_damage_stages(
 ) -> damage::attacker::FireDamageStages {
     let firer = entities.get_if_object_alive(snap.stable_id);
     let mut stages = firepower_stages(
+        entities,
+        interner,
         firer,
         houses,
         rules,
@@ -1493,6 +1577,8 @@ fn fire_damage_stages(
 /// Bullet-init capture. `obj` is absent only when the bullet-init caller
 /// cannot resolve the owner's type, which skips the rank stage.
 fn firepower_stages(
+    entities: &EntityStore,
+    interner: &crate::sim::intern::StringInterner,
     firer: Option<&crate::sim::game_entity::GameEntity>,
     houses: &crate::sim::houses::Houses,
     rules: &RuleSet,
@@ -1504,6 +1590,28 @@ fn firepower_stages(
     use crate::util::native_x87::{NativeF32Bits, NativeF64Bits};
     let f32_bits = |value: f32| NativeF32Bits::from_bits(value.to_bits());
     let multipliers = &rules.garrison_rules;
+    let (open_topped, open_topped_phobos, open_topped_phobos_has_transporter) = match firer
+        .filter(|firer| firer.passenger_role().in_open_transport())
+    {
+        None => (None, None, false),
+        Some(firer) => {
+            match super::crit::open_topped_damage_factors(entities, interner, rules, firer, obj) {
+                Some(factors) => (
+                    // Phobos `0x6FE43B`: `nDamageMult` starts at the transport
+                    // factor and multiplies the passenger factor in f32.
+                    Some(f32_bits(factors.transport * factors.passenger)),
+                    Some((f32_bits(factors.transport), f32_bits(factors.passenger))),
+                    factors.has_transporter,
+                ),
+                // Stock `0x6FE43B` (or Phobos off): the single global stage.
+                None => (
+                    Some(f32_bits(multipliers.open_topped_damage_multiplier)),
+                    None,
+                    false,
+                ),
+            }
+        }
+    };
     damage::attacker::FireDamageStages {
         house_firepower: firer
             .and_then(|firer| houses.get(&firer.owner()))
@@ -1546,17 +1654,18 @@ fn firepower_stages(
                 };
                 f32_bits(multiplier)
             }),
-        open_topped: firer
-            .filter(|firer| firer.passenger_role().in_open_transport())
-            .map(|_| f32_bits(multipliers.open_topped_damage_multiplier)),
+        open_topped,
+        open_topped_phobos,
+        open_topped_phobos_has_transporter,
         // Phobos' AttachEffect product with the Wasm module modifiers.
         ae_firepower: firer.map_or(1.0, |firer| firer.effect_firepower_multiplier()),
     }
 }
 
 #[cfg(test)]
-fn fireat_damage(
+pub(crate) fn fireat_damage(
     entities: &EntityStore,
+    interner: &crate::sim::intern::StringInterner,
     houses: &Houses,
     rules: &RuleSet,
     snap: &AttackerSnapshot,
@@ -1564,13 +1673,24 @@ fn fireat_damage(
     weapon: &crate::rules::weapon_type::WeaponType,
     is_garrison: bool,
 ) -> i32 {
-    let stages = fire_damage_stages(entities, houses, rules, snap, obj, is_garrison, false, None);
+    let stages = fire_damage_stages(
+        entities,
+        interner,
+        houses,
+        rules,
+        snap,
+        obj,
+        is_garrison,
+        false,
+        None,
+    );
     damage::attacker::fire_damage(weapon.damage, weapon.fire_damage_zeroed(), &stages)
 }
 
 #[cfg(test)]
 fn fireat_damage_with_bunker(
     entities: &EntityStore,
+    interner: &crate::sim::intern::StringInterner,
     houses: &Houses,
     rules: &RuleSet,
     snap: &AttackerSnapshot,
@@ -1580,6 +1700,7 @@ fn fireat_damage_with_bunker(
 ) -> i32 {
     let stages = fire_damage_stages(
         entities,
+        interner,
         houses,
         rules,
         snap,
@@ -1609,11 +1730,24 @@ pub(crate) fn phobos_firepower_multiplier(
     if let Some(rank) = stages.rank_firepower {
         value = X::mul(value, X::load_f64(rank));
     }
-    for multiplier in [stages.occupied, stages.bunkered, stages.open_topped]
-        .into_iter()
-        .flatten()
-    {
+    for multiplier in [stages.occupied, stages.bunkered].into_iter().flatten() {
         value = X::mul(value, X::load_f32(multiplier));
+    }
+    match stages.open_topped_phobos {
+        Some((transport, passenger)) => {
+            // `GetCurrentFirepowerMultiplier` checks `Transporter` as well as
+            // `InOpenToppedTransport`; without a live transporter the pair
+            // (and the stock stage) is skipped rather than applied.
+            if stages.open_topped_phobos_has_transporter {
+                value = X::mul(value, X::load_f32(transport));
+                value = X::mul(value, X::load_f32(passenger));
+            }
+        }
+        None => {
+            if let Some(multiplier) = stages.open_topped {
+                value = X::mul(value, X::load_f32(multiplier));
+            }
+        }
     }
     X::store_f64_masked_chop(value)
 }
@@ -1648,6 +1782,8 @@ pub(crate) fn bullet_init_firepower_multiplier(
         })
         .flatten();
     let stages = firepower_stages(
+        &substrate.entities,
+        interner,
         Some(firer),
         houses,
         rules,
@@ -2740,6 +2876,8 @@ fn emit_admitted_fire_with_launch(
         &mut world.native_unique_ids,
         &world.session,
         &world.house_alliances,
+        &world.houses,
+        &world.bombs,
         &mut world.lifecycle_outputs,
         &mut world.lifecycle_test_events,
         &mut world.projectiles,
@@ -3215,7 +3353,23 @@ fn commit_shot(
             &world.trigger_runtime,
             drainer_id,
         );
-        shot_phases::clear_drainer_target(&mut world.substrate, rules, drainer_id);
+        if shot_phases::clear_drainer_target(&mut world.substrate, rules, drainer_id) {
+            crate::sim::combat::gattling::apply_rate_down_target_reset(
+                &mut world.substrate.entities,
+                &world.interner,
+                &world.session,
+                &world.fog,
+                &world.house_alliances,
+                &mut world.sound_events,
+                &world.houses,
+                world.map.resolved_terrain.as_ref(),
+                &world.super_weapons,
+                &world.terrain_objects,
+                drainer_id,
+                rules,
+                run.effects(),
+            );
+        }
         // Wasm module `TargetChanged` (`ext_modules::control`).
         if let Some(event) = ModuleEvent::target_changed(
             &world.trigger_runtime,
@@ -3875,7 +4029,7 @@ use latched_choice::{selection_is_quiet, skips_latched_choice};
 /// comparison. Jumpjet's earlier class arm is resolved by the live caller.
 fn infantry_fire_action(
     sequences: Option<&SequenceSet>,
-    weapon_index: i32,
+    is_secondary: bool,
     is_prone: bool,
     deploying: bool,
 ) -> i32 {
@@ -3887,7 +4041,7 @@ fn infantry_fire_action(
             .and_then(|set| set.infantry_action(action))
             .is_some_and(|record| record.frames_per_facing != 0)
     };
-    if weapon_index != 0 {
+    if is_secondary {
         if is_prone && has(41) {
             return 41;
         }
@@ -3904,7 +4058,7 @@ fn infantry_fire_action(
 pub(crate) fn infantry_fire_frame(
     obj: &ObjectType,
     sequences: Option<&SequenceSet>,
-    weapon_index: i32,
+    is_secondary: bool,
     is_prone: bool,
 ) -> i32 {
     let mut frame = if is_prone {
@@ -3912,7 +4066,7 @@ pub(crate) fn infantry_fire_frame(
     } else {
         obj.fire_up_frame
     };
-    if weapon_index != 0 {
+    if is_secondary {
         let action = if is_prone { 41 } else { 40 };
         if sequences
             .and_then(|set| set.infantry_action(action))
@@ -3993,6 +4147,8 @@ pub(crate) fn estimated_damage_on(
             occupied: None,
             bunkered: None,
             open_topped: None,
+            open_topped_phobos: None,
+            open_topped_phobos_has_transporter: false,
             ae_firepower: attacker.effect_firepower_multiplier(),
         },
         divisors: damage::DefenceDivisors {

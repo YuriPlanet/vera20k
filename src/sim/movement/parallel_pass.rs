@@ -838,7 +838,7 @@ fn can_pure_cross_cell(
     status.cell_marked()
         && !status.in_limbo()
         && entity.seldom.tether.partner().is_none()
-        && !(view.entry.rules.ares_form() && entity.parasite().eater().is_some())
+        && !(view.entry.rules.ares_form() && view.entry.entities.parasite(id).eater().is_some())
         && !entity
             .passenger_role()
             .cargo()
@@ -1464,7 +1464,7 @@ fn compute_track(
     let head = entity.navigation.path_replay().first_direction();
     if !moving && head.is_none() {
         if let Some(target) = entity.navigation.nav_com() {
-            if entity.parasite().is_paralyzed(frame)
+            if view.entry.entities.parasite_at(slot).is_paralyzed(frame)
                 || super::locomotor_owner::owner_is_warping(entity, status)
             {
                 return tail(TrackStop::Idle);
@@ -1556,7 +1556,7 @@ fn compute_track(
         return tail(TrackStop::Waiting(None));
     };
     if super::locomotor_owner::owner_is_warping(entity, status)
-        || entity.parasite().is_paralyzed(frame)
+        || view.entry.entities.parasite_at(slot).is_paralyzed(frame)
         || view.spawn_managers.get(id).is_some_and(|manager| {
             crate::sim::spawn_manager::count_launched_missiles(
                 manager,
@@ -2234,7 +2234,8 @@ fn compute_track_fresh_accept(
     // Bugs, `parasite_follows_set_location`) move with `foot_set_location`.
     if cell.0 < 0
         || cell.1 < 0
-        || (view.entry.rules.parasite_follows_set_location() && entity.parasite().eater().is_some())
+        || (view.entry.rules.parasite_follows_set_location()
+            && view.entry.entities.parasite(id).eater().is_some())
         || entity
             .passenger_role()
             .cargo()
@@ -2669,7 +2670,8 @@ fn compute_active_track(
 ) -> Decision {
     // OpenTopped riders and parasites (Ares form or Fix Original Gameplay
     // Bugs, `parasite_follows_set_location`) move with `foot_set_location`.
-    if (view.entry.rules.parasite_follows_set_location() && entity.parasite().eater().is_some())
+    if (view.entry.rules.parasite_follows_set_location()
+        && view.entry.entities.parasite(id).eater().is_some())
         || entity
             .passenger_role()
             .cargo()

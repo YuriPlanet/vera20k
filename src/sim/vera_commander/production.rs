@@ -1614,7 +1614,8 @@ pub(crate) fn plan_with_roster(
                         let Some((unit, core)) = sim.entities().get_with_core(e.id) else { return false };
                         sim.interner().object_type(e.type_id, rules).is_some_and(|victim|
                             crate::sim::combat::combat_weapon::ParasiteVictimFacts::of(
-                                unit, core.status(), core.health(), victim, sim.resolved_terrain()
+                                unit, core.status(), core.health(), victim, sim.resolved_terrain(),
+                                sim.entities().parasite(e.id).eater(),
                             ).admits(false))
                     }).count() as i64;
                     counter_share(hunters, hosts.min(drones_most))

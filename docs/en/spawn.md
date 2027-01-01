@@ -551,7 +551,8 @@ key, quitting is final and neither has `can_return`.
 
 A game that crashes, is stopped or can't open sends no `finish`, and the lobby then counts its
 player as still there and keeps the others' room closed after the match. In a match with Computer
-Takeover the launcher sends it instead, with `disconnected` and `can_return`.
+Takeover the launcher sends it instead, with `disconnected` and `can_return`, and waits for the
+answer before it asks for the way back.
 
 `LeaveKeepsPlace` cannot go with a watch ticket. A build from before it ignores the key.
 

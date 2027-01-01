@@ -6,6 +6,14 @@
 //! references and returns typed [`CheatPanelAction`] values for
 //! `app::cheat_panel_runtime` to validate and apply against the simulation.
 
+/// Desktop uses the Esc menu. Touch players keep the draggable shortcut.
+pub const USE_PAUSE_MENU: bool = cfg!(any(
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "linux"
+));
+
+pub mod streamer;
 pub mod view;
 
 use winit::event::MouseButton;
@@ -408,6 +416,7 @@ impl Default for CheatPanelSnapshot {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CheatPanelAction {
+    StreamSpawn(streamer::Spawn),
     ToggleFlag {
         toggle: CheatToggle,
         money_target: i32,
@@ -546,11 +555,17 @@ pub struct PanelLayout {
 }
 
 pub struct CheatPanelState {
+    ending_audience: Option<streamer::Rematch>,
+    /// Explicitly requested during this match, independently of automatic opening.
+    gifts_for_match: bool,
     data: CheatPanelData,
     view: view::CheatPanelView,
 }
 
 pub(super) struct CheatPanelData {
+    streamer: streamer::Streamer,
+    cheats: bool,
+    use_pause_menu: bool,
     pub(super) admitted: bool,
     pub(super) open: bool,
     pub(super) tab: CheatTab,
@@ -582,7 +597,7 @@ pub(super) struct CheatPanelData {
     last_row_click: Option<(usize, Instant)>,
     last_title_click: Option<Instant>,
     pub(super) catalog: Vec<SpawnCatalogEntry>,
-    catalog_rules_hash: Option<u64>,
+    catalog_generation: Option<u64>,
     pub(super) filtered_indices: Vec<usize>,
     pub(super) snapshot: CheatPanelSnapshot,
     pub(super) status_message: String,
@@ -608,9 +623,30 @@ fn button_bit(button: MouseButton) -> u8 {
 }
 
 impl CheatPanelState {
+    pub fn cheats_enabled(&self) -> bool {
+        self.data.admitted && self.data.cheats
+    }
+
+    pub fn enable_cheats(&mut self, enabled: bool) {
+        if self.data.cheats == enabled {
+            return;
+        }
+        self.data.cheats = enabled;
+        if !enabled {
+            self.data.set_open(false);
+            self.data.cancel_gesture();
+            self.data
+                .pending_actions
+                .retain(|a| matches!(a, CheatPanelAction::StreamSpawn(_)));
+        }
+        self.data.touch();
+    }
+
     pub fn new() -> Self {
         Self {
             data: CheatPanelData::new(),
+            ending_audience: None,
+            gifts_for_match: false,
             view: view::CheatPanelView::new(),
         }
     }
@@ -653,6 +689,8 @@ impl CheatPanelState {
     }
 
     pub fn reset_for_new_match(&mut self) {
+        self.ending_audience = None;
+        self.gifts_for_match = false;
         self.data.reset_for_new_match();
         self.view.clear_cache();
     }
@@ -714,17 +752,17 @@ impl CheatPanelState {
         );
     }
 
-    pub fn needs_catalog(&self, rules_hash: u64) -> bool {
-        self.data.needs_catalog(rules_hash)
+    pub fn needs_catalog(&self, generation: u64) -> bool {
+        self.data.needs_catalog(generation)
     }
 
     pub fn install_catalog(
         &mut self,
         catalog: Vec<SpawnCatalogEntry>,
         super_catalog: Vec<SuperweaponCatalogEntry>,
-        rules_hash: u64,
+        generation: u64,
     ) {
-        self.data.install_catalog(catalog, super_catalog, rules_hash);
+        self.data.install_catalog(catalog, super_catalog, generation);
     }
 
     #[cfg(test)]
@@ -794,6 +832,9 @@ impl CheatPanelState {
 impl CheatPanelData {
     fn new() -> Self {
         Self {
+            streamer: streamer::Streamer::default(),
+            cheats: true,
+            use_pause_menu: USE_PAUSE_MENU,
             admitted: false,
             open: false,
             tab: CheatTab::General,
@@ -825,7 +866,7 @@ impl CheatPanelData {
             last_row_click: None,
             last_title_click: None,
             catalog: Vec::new(),
-            catalog_rules_hash: None,
+            catalog_generation: None,
             filtered_indices: Vec::new(),
             snapshot: CheatPanelSnapshot::default(),
             status_message: String::new(),
@@ -885,6 +926,8 @@ impl CheatPanelData {
     }
 
     fn reset_for_new_match(&mut self) {
+        self.streamer = streamer::Streamer::default();
+        self.cheats = true;
         self.admitted = false;
         self.open = false;
         self.tab = CheatTab::General;
@@ -913,7 +956,7 @@ impl CheatPanelData {
         self.last_row_click = None;
         self.last_title_click = None;
         self.catalog.clear();
-        self.catalog_rules_hash = None;
+        self.catalog_generation = None;
         self.filtered_indices.clear();
         self.selected_spawn_id = None;
         self.pending_actions.clear();
@@ -929,6 +972,7 @@ impl CheatPanelData {
         self.admitted = admitted;
         let cleared = !admitted;
         if cleared {
+            self.streamer = streamer::Streamer::default();
             self.open = false;
             self.dragging = None;
             self.chip_drag_pending = None;
@@ -946,7 +990,7 @@ impl CheatPanelData {
     }
 
     fn set_open(&mut self, open: bool) {
-        if !self.admitted {
+        if !self.admitted || (open && !self.cheats) {
             return;
         }
         if self.open != open {
@@ -967,7 +1011,7 @@ impl CheatPanelData {
     }
 
     fn toggle_open(&mut self) -> bool {
-        if !self.admitted {
+        if !self.admitted || !self.cheats {
             return false;
         }
         let next = !self.open;
@@ -999,6 +1043,9 @@ impl CheatPanelData {
                     // Keep the release captured so it cannot reach the map.
                     self.pressed = None;
                 }
+            }
+            if self.snapshot.houses != snapshot.houses {
+                self.streamer.guide_dirty = true;
             }
             self.snapshot = snapshot;
             if damage_changed && self.focused_field != Some(TextFieldId::DamageScale) {
@@ -1051,19 +1098,20 @@ impl CheatPanelData {
         }
     }
 
-    fn needs_catalog(&self, rules_hash: u64) -> bool {
-        self.catalog_rules_hash != Some(rules_hash)
+    fn needs_catalog(&self, generation: u64) -> bool {
+        self.catalog_generation != Some(generation)
     }
 
     fn install_catalog(
         &mut self,
         catalog: Vec<SpawnCatalogEntry>,
         super_catalog: Vec<SuperweaponCatalogEntry>,
-        rules_hash: u64,
+        generation: u64,
     ) {
         self.catalog = catalog;
         self.super_catalog = super_catalog;
-        self.catalog_rules_hash = Some(rules_hash);
+        self.catalog_generation = Some(generation);
+        self.streamer.guide_dirty = true;
         self.rebuild_filtered_spawn();
         self.rebuild_filtered_super();
         self.touch();
@@ -1912,7 +1960,7 @@ impl CheatPanelData {
         if self.open {
             layout.panel.contains(px, py)
         } else {
-            layout.collapsed_chip.contains(px, py)
+            !self.use_pause_menu && self.cheats && layout.collapsed_chip.contains(px, py)
         }
     }
 
@@ -1979,6 +2027,9 @@ impl CheatPanelData {
         }
         let layout = self.layout();
         if !self.open {
+            if self.use_pause_menu || !self.cheats {
+                return None;
+            }
             return layout
                 .collapsed_chip
                 .contains(px, py)
@@ -2582,7 +2633,7 @@ impl CheatPanelData {
     fn activate(&mut self, target: HitTarget) -> Option<CheatPanelAction> {
         match target {
             HitTarget::CollapsedChip => {
-                self.open = true;
+                self.toggle_open();
                 None
             }
             HitTarget::CloseButton => {
@@ -3078,9 +3129,24 @@ RechargeTime=1
     }
 
     #[test]
+    fn desktop_closed_panel_leaves_the_command_bar_and_battlefield_clickable() {
+        let mut state = CheatPanelState::new();
+        state.set_admitted(true);
+        state.data.use_pause_menu = true;
+        let chip = state.layout().collapsed_chip;
+        for (x, y) in [(365., 752.), (835., 718.), (chip.x + 5., chip.y + 5.)] {
+            assert!(!state.contains_point(x, y));
+            assert!(!state.pointer_button(x, y, MouseButton::Left, true).0);
+            assert!(!state.pointer_button(x, y, MouseButton::Left, false).0);
+            assert!(!state.is_open());
+        }
+    }
+
+    #[test]
     fn collapsed_chip_click_opens_panel_and_close_button_closes_it() {
         let mut state = CheatPanelState::new();
         state.set_admitted(true);
+        state.data.use_pause_menu = false;
         let chip = state.layout().collapsed_chip;
         let cx = chip.x + chip.w * 0.5;
         let cy = chip.y + chip.h * 0.5;
@@ -3630,6 +3696,7 @@ RechargeTime=1
         assert!(!state.is_dragging());
 
         // Collapsed [CHEATS] chip can also be dragged freely without opening it.
+        state.data.use_pause_menu = false;
         state.set_open(false);
         let chip = state.layout().collapsed_chip;
         assert_eq!(
@@ -3880,6 +3947,7 @@ RechargeTime=1
         );
 
         // Collapsed chip dragged to bottom edge flips the armed spawn banner above the chip.
+        state.data.use_pause_menu = false;
         state.set_open(false);
         let mut snap = state.snapshot().clone();
         snap.active_spawn_prompt = Some("CLICK MAP: 10x MTNK".to_owned());

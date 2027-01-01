@@ -789,6 +789,8 @@ pub(super) fn emit_fired_effect_layers(
     native_unique_ids: &mut Option<NativeUniqueIdCursor>,
     session: &ScenarioSession,
     house_alliances: &HouseAlliances,
+    houses: &Houses,
+    bombs: &crate::sim::bomb::BombList,
     lifecycle_outputs: &mut FrameChannel<LifecycleOutput>,
     lifecycle_test_events: &mut LifecycleTestEvents,
     projectiles: &mut ProjectileStore,
@@ -825,6 +827,8 @@ pub(super) fn emit_fired_effect_layers(
         main_rng,
         native_unique_ids,
         house_alliances,
+        houses,
+        bombs,
         lifecycle_outputs,
         lifecycle_test_events,
         projectiles,
@@ -944,11 +948,18 @@ pub(super) fn debit_ammo_and_reveal(
         {
             ammo.decrease_by(1);
         }
-        if let Some(object) =
-            master_type_ref.and_then(|type_ref| interner.object_type(type_ref, rules))
-            && let Some(entity) = substrate.entities.get_mut(master_id)
+        if master_type_ref
+            .and_then(|type_ref| interner.object_type(type_ref, rules))
+            .is_some()
         {
-            entity.start_reloading_ammo(object, binary_frame as i32);
+            // Phobos shared-ammo hook 0x6FB086 sits at StartReloading entry.
+            crate::sim::transport_reloaders::start_reloading_ammo_with_shared(
+                &mut substrate.entities,
+                interner,
+                rules,
+                master_id,
+                binary_frame as i32,
+            );
         }
     }
     // `0x006FF66C`, after DecreaseAmmo (`0x006FF656`): RevealOnFire.

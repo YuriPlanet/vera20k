@@ -1200,6 +1200,7 @@ fn push_object_piece(
             | ObjectTexture::UnitPosePage(_)
             | ObjectTexture::ShpPage(_)
             | ObjectTexture::TerrainShp(crate::render::terrain_draw::TerrainPiece::Body)
+            | ObjectTexture::TerrainShp4x(crate::render::terrain_draw::TerrainPiece::Body)
     ) && piece.instance.draw_state.native_selector_bits() & 6 != 0
         && piece.instance.draw_state.fx_flags & crate::render::draw_state::FX_SHADOW == 0;
     // Anim42389E can select the no-Z shadow leaf496250. Its nonzero index

@@ -298,12 +298,29 @@ pub(crate) fn choose(
         use crate::sim::production::{FactoryHolder, ProductionCategory};
         let commitment = |category| {
             let line = production.factories().factory(FactoryHolder::House(owner, category))?;
-            line.object()?;
-            Some(line.queue().iter().fold(line.balance().max(0), |sum, entry| {
-                let cost = interner.object_type(entry.type_id, rules)
-                    .map_or(i32::MAX, |ty| cost_of(interner, houses, owner, ty, rules));
-                sum.saturating_add(cost.max(0))
-            }))
+            let active = line.object()?;
+            let pending = std::iter::once((active.type_id, Some(line.balance())))
+                .chain(line.queue().iter().map(|entry| (entry.type_id, None)));
+            let mut debt = 0i32;
+            let mut counted_replacement = false;
+            for (id, balance) in pending {
+                let Some(ty) = interner.object_type(id, rules) else {
+                    return Some(i32::MAX);
+                };
+                let mut cost = balance.unwrap_or_else(|| cost_of(interner, houses, owner, ty, rules));
+                // Both purchase paths also deduct the plan reserve. Without a
+                // yard that reserve covers the first active or queued MCV.
+                if !counted_replacement
+                    && ty.deploys_into.as_deref().and_then(|name| rules.object(name))
+                        .is_some_and(|building| building.construction_yard)
+                    && let Some(plan) = yard_replacement(interner, house, rules)
+                {
+                    cost = cost.saturating_sub(plan.reserve);
+                    counted_replacement = true;
+                }
+                debt = debt.saturating_add(cost.max(0));
+            }
+            Some(debt)
         };
         idle_line(commitment(ProductionCategory::Vehicle), commitment(ProductionCategory::Ship))
     } else {

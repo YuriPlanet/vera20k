@@ -59,13 +59,7 @@ fn air_target_scene(rules: &RuleSet, building: &str, target_owner: &str) -> (Sim
     let kirov = sim
         .spawn_object_at_height("ZEP", target_owner, 21, 16, 0, 6, rules)
         .unwrap();
-    assert!(
-        sim.entities()
-            .get(kirov)
-            .unwrap()
-            .air_spatial_bucket()
-            .is_some()
-    );
+    assert!(sim.entities().air_spatial_bucket(kirov).is_some());
     sim.fog_mut_for_test().reveal_all_for_owner(owner);
     (sim, defense, kirov)
 }

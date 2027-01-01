@@ -589,6 +589,23 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
             self.rules.ares_form(),
             self.rules.keeps_interrupted_burst(),
         ) {
+            // Phobos `0x6FCF3E`: `UpdateGattlingRateDownReset` runs right
+            // after the target store, before the spawn-manager clear.
+            crate::sim::combat::gattling::apply_rate_down_target_reset(
+                &mut sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.sound_events,
+                &sim.houses,
+                sim.map.resolved_terrain.as_ref(),
+                &sim.super_weapons,
+                &sim.terrain_objects,
+                prepared.receiver,
+                self.rules,
+                &mut self.frame_effects,
+            );
             // `0x006FCF38..0x006FCF4E`: a stored NULL target reaches
             // SpawnManagerClass::SetTarget (`0x006B7B90`), dropping only its
             // queued retarget. The world-owned manager applies that write.
@@ -600,6 +617,11 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
             {
                 sim.substrate.clear_spawn_manager_target(prepared.receiver);
             }
+            let selection_world = crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+                houses: &sim.houses,
+                bombs: &sim.bombs,
+                occupancy: Some(&sim.substrate.occupancy),
+            };
             assign_target_fire_teardown(
                 &sim.substrate.occupancy,
                 &mut sim.substrate.entities,
@@ -612,6 +634,7 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
                 prepared.receiver,
                 self.rules,
                 Some(self.rules.overlay_registry()),
+                Some(&selection_world),
             );
             // Wasm module `TargetChanged` after the store (`0x006FCF3E`).
             if let Some(event) = ModuleEvent::target_changed(
@@ -969,7 +992,7 @@ pub(crate) fn represented_assign_target(
     requested: Option<TargetKind>,
     ares: bool,
     npatch: bool,
-) {
+) -> bool {
     debug_assert!(
         !matches!(requested, Some(TargetKind::Entity(_))),
         "an object target needs assign_target_stored"
@@ -983,7 +1006,7 @@ pub(crate) fn represented_assign_target(
         requested,
         ares,
         npatch,
-    );
+    )
 }
 
 /// The represented `Assign_Target` write set, entity-local; `stored` is
