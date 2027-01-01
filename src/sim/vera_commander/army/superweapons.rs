@@ -10,6 +10,7 @@
 //!   passable 3x3 landing zone (never hitting friendly infantry).
 
 mod grid;
+mod infiltration;
 pub(in crate::sim::vera_commander) mod party;
 
 const CURTAIN_CHARGE: u8 = 55;
@@ -556,6 +557,19 @@ fn try_chronosphere(
     // A forecast is not a ready squad. Do not spend a live opportunity
     // waiting for tanks that may still be in production. A formed raid
     // competes on its actual net return below.
+    // Preserve a live kill or an assembled attack. A boarded spy can
+    // otherwise use a clear landing that lines up with the current rear exit.
+    if tuning.next_gen && target.is_none() && !state.insertions.is_empty()
+        && find_friendly_chrono_cluster(view,profiles,main,true)
+            .is_none_or(|(_,ids,_)| ids.len()<6)
+        && let Some((id,src,dest))=infiltration::delivery(sim,rules,view,memory,profiles,state)
+    {
+        orders.launch_super_weapon(sphere_id,src);
+        orders.launch_super_weapon(warp_id,dest);
+        orders.hold(id);
+        log.push(format!("superweapon: deliver spy carrier {id} from {src:?} to {dest:?}"));
+        return vec![id];
+    }
     if tuning.next_gen && !enemy_buildings.is_empty() && target.is_none()
         && grid::gather(sim, view, profiles, state, orders, main, true)
     {

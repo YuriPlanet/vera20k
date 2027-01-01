@@ -235,8 +235,24 @@ pub(crate) fn pick_exit_octant(
     binary_frame: u32,
     entity: &GameEntity,
 ) -> Option<((u16, u16), usize)> {
+    pick_exit_octant_at(occupancy,raw_occupation,entities,interner,alliances,terrain,
+        binary_frame,entity,(entity.position.rx(),entity.position.ry()))
+}
+
+/// Preview an exit at a proposed landing cell using the current body facing.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn pick_exit_octant_at(
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    binary_frame: u32,
+    entity: &GameEntity,
+    base: (u16,u16),
+) -> Option<((u16, u16), usize)> {
     let owner = entity.owner();
-    let base = (entity.position.rx(), entity.position.ry());
     // `0x00740B9F..BAD`: the body's `Current()` (`+0x388`), full 16 bits.
     let facing16 = entities
         .body_facing_current(entity.stable_id(), binary_frame)

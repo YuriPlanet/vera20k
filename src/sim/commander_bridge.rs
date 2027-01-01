@@ -2112,6 +2112,22 @@ pub fn passenger_exit(sim: &Simulation, id: u64) -> Option<(u16, u16)> {
     .map(|(exit, _)| exit)
 }
 
+/// Evaluate a proposed warp without moving the transport or changing its facing.
+pub fn passenger_exit_at(sim: &Simulation, id: u64, at:(u16,u16)) -> Option<(u16, u16)> {
+    crate::sim::transport_unload::pick_exit_octant_at(
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        sim.entities(),
+        sim.interner(),
+        &sim.house_alliances,
+        sim.map.resolved_terrain.as_ref(),
+        sim.session().binary_frame(),
+        sim.entities().get(id)?,
+        at,
+    )
+    .map(|(exit, _)| exit)
+}
+
 pub fn safe_shore_power(rules: &RuleSet, ty: &ObjectType) -> bool {
     !crate::sim::ai_tech_sites::explodes(ty)
         && rules

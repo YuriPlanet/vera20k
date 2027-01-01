@@ -670,6 +670,19 @@ pub(super) fn manage_raids(
             continue;
         }
         r.boarded = true;
+        // Recheck the real exit after a warp. The enemy may have occupied
+        // the preferred cell since the two targeting commands were issued.
+        if r.spy && !air && let Some(e)=target
+            && distance_sq(u.cell,e.cell)<=36
+            && let Some(at)=crate::sim::commander_bridge::passenger_exit(sim,u.id)
+            && distance_sq(at,e.cell)<=4 && !o.blocks_ground_cell(at,true)
+            && u.mission!=Some(MissionType::Unload)
+        {
+            o.unload(u.id);
+            s.insertions.push(r);
+            continue;
+        }
+
         if r.target != 0 && age < 2100 && u.mission == Some(MissionType::Unload) {
             s.insertions.push(r);
             continue;
