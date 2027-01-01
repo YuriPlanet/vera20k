@@ -509,6 +509,10 @@ struct FrameCompletion {
     spawned_entities: bool,
     destroyed_structure: bool,
     ownership_changed: bool,
+    /// Kept in the saved schema so older frozen saves and their layouts keep
+    /// the same fields. New frames record bridge changes in
+    /// `navigation_requests`; a resumed older continuation folds this flag in.
+    bridge_state_changed: bool,
     /// Frame-end navigation work owned before a suspension; a snapshot keeps
     /// it with the frame continuation.
     #[serde(default)]

@@ -418,6 +418,7 @@ impl Simulation {
             spawned_entities: false,
             destroyed_structure: false,
             ownership_changed: false,
+            bridge_state_changed: false,
             navigation_requests: NavigationRequests::default(),
         };
         let request = LogicRequest {
@@ -2202,6 +2203,7 @@ impl Simulation {
             mut spawned_entities,
             mut destroyed_structure,
             mut ownership_changed,
+            bridge_state_changed: legacy_bridge_state_changed,
             navigation_requests,
         } = frame;
         macro_rules! profile_phase {
@@ -2217,6 +2219,9 @@ impl Simulation {
         // result.
         let mut navigation = navigation_requests;
         navigation.merge(self.navigation_requests.take());
+        if legacy_bridge_state_changed {
+            navigation.bridge_changed();
+        }
         let bridge_state_changed = navigation.bridges;
         destroyed_structure |= navigation.structures;
         self.frame_overlay_updates = finalize_frame_overlays_and_navigation(

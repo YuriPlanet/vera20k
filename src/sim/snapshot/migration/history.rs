@@ -1558,6 +1558,13 @@ const HISTORY: &[Writer] = &[
         after: &[0xB70D_D7B7, 0xA167_3D16],
         adds: &[],
     },
+    // Frame-end navigation work carried across a suspended frame. Older saves
+    // read no carried requests; their legacy bridge flag is folded in on resume.
+    Writer {
+        layout: 0xC1CF_31D1,
+        after: &[0xC227_B025],
+        adds: &[Fields("FrameCompletion", &["navigation_requests"])],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.
