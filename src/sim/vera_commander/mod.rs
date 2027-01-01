@@ -1848,7 +1848,7 @@ fn think_with_cache(
         && plans_strategy
         && tuning.expand_bases
         && has_yard
-        && (REFINERIES_FIRST..FIELD_REFINERIES_MOST).contains(&refineries)
+        && refineries >= REFINERIES_FIRST
         && wanted_refinery
             .and_then(|i| rules.building_type_at(i))
             .is_some_and(crate::sim::commander_bridge::stationary_refinery);
@@ -1857,12 +1857,16 @@ fn think_with_cache(
             sim, rules, &view, profiles, rules.building_type_at(wanted_refinery?)?,
         ))
         .flatten();
-    let arriving = landed.or_else(|| reserve_field
+    // Cap speculative expansion, but not the first profitable dock on a
+    // disconnected land mass where a yard already provides build range.
+    let arriving = landed.or_else(|| (reserve_field && refineries < FIELD_REFINERIES_MOST)
         .then(|| army::expand::arriving(sim, rules, &view, &state.memory, profiles, &state.army))
         .flatten());
     let field_target = || {
         if refineries < REFINERIES_FIRST {
             REFINERIES_FIRST
+        } else if landed.is_some() {
+            refineries + 1
         } else if refineries >= FIELD_REFINERIES_MOST {
             refineries
         } else {

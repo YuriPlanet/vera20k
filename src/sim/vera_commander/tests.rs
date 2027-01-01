@@ -6671,3 +6671,34 @@ fn a_bridge_trip_does_not_staff_a_tech_capture() {
     assert!(covers_tech(Some(19), &sites));
     assert!(!covers_tech(Some(23), &sites));
 }
+
+#[test]
+fn the_first_island_refinery_can_exceed_the_global_field_limit() {
+    let rules = field_rules();
+    let water: Vec<_> = (0..64).flat_map(|y| [(32, y), (33, y)]).collect();
+    let refinery = rules.object("GAREFN").unwrap().base_plan_type_index;
+    for (ore, served) in [(true, false), (true, true), (false, false)] {
+        let mut sites = vec![(15, 23), (21, 23), (27, 23), (14, 34), (19, 39), (25, 39)];
+        if served {
+            sites[5] = (45, 31);
+        }
+        let fields = if ore { &[(48, 32)][..] } else { &[] };
+        let (mut sim, owner) = field_arena_with_water(&rules, fields, &sites, &water);
+        sim.spawn_object("GACNST", "Russians", 41, 32, 0, &rules).unwrap();
+        sim.session_mut_for_test().set_binary_frame_for_test(27_000);
+        sim.houses_mut_for_test().get_mut(&owner).unwrap().economy_mut().add_credits(10_000);
+        let profiles = model::Profiles::new(sim.interner(), &rules);
+        let tuning = BrainTuning {
+            next_gen: true,
+            expand_bases: true,
+            refinery_at_ore: true,
+            refineries_per_field: true,
+            ..BrainTuning::default()
+        };
+        let mut state = CommanderState::default();
+        think(&sim, &rules, &profiles, &tuning, owner, &mut state, Dice::new(1), true);
+        let needed = ore && !served;
+        assert_eq!(state.wanted_building == Some(refinery), needed, "{ore} {served}");
+        assert_eq!(state.outpost_refinery.map(|r| r.goal), needed.then_some((41, 32)));
+    }
+}
