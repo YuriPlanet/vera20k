@@ -765,11 +765,24 @@ impl HostRules {
             && !self.retail_pathfinding
             && self.wasm_budget == 0
             && !self.automation_allowed
-            && self.crate_maximum.is_none()
-            && self.crate_minimum.is_none()
-            && self.crate_regen_minutes.is_none()
-            && self.tiberium_value_percent.is_none()
-            && self.tiberium_growth_percent.is_none()
+            && !self.has_economy_overrides()
+    }
+
+    pub fn has_economy_overrides(&self) -> bool {
+        self.crate_maximum.is_some()
+            || self.crate_minimum.is_some()
+            || self.crate_regen_minutes.is_some()
+            || self.tiberium_value_percent.is_some()
+            || self.tiberium_growth_percent.is_some()
+    }
+
+    /// Keep all older room rules when the lobby cannot share the economy settings.
+    pub fn clear_economy_overrides(&mut self) {
+        self.crate_maximum = None;
+        self.crate_minimum = None;
+        self.crate_regen_minutes = None;
+        self.tiberium_value_percent = None;
+        self.tiberium_growth_percent = None;
     }
 
     /// The host's own rules as its room shares them: its Terrain Deformation
