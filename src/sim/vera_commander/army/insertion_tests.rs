@@ -221,6 +221,12 @@ fn a_spy_takes_the_short_exit_before_a_pursuing_detector_can_reach_it() {
         }
     }
     assert!(just_delivered(&sim, owner, &state));
+    let mut lost = state.clone();
+    lost.insertions[0].carrier = car + 10000;
+    assert!(just_delivered(&sim, owner, &lost));
+    assert!(step(&sim, &mut lost).contains(&Command::CaptureBuilding {
+        engineer_id: rider, target_building_id: plant
+    }));
     assert!(sim.apply_command(
         "Russians",
         &Command::Attack { attacker_id: dog, target_id: rider },
