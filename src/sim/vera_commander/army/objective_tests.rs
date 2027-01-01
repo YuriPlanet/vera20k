@@ -1278,7 +1278,13 @@ fn a_local_gun_cannot_cover_a_second_alarm_out_of_range() {
     think(&f.sim, &f.rules, &view, &f.memory(&view.seen), &f.profiles,
         &f.tuning, &mut state, &mut orders, &[], &mut Dice::new(1), &mut vec![]);
     assert_eq!(state.orders[&id].target, plant);
-    assert_eq!(state.orders[&91].kind, ATTACK_MOVE);
+    // The defense task may distinguish an intercept in its own records.
+    // Check what the backup actually receives.
+    assert!(orders.groups().iter().flatten().any(|env| matches!(env.payload,
+        crate::sim::command::Command::AttackMove {
+            entity_id: 91, target: None, destination: Some(TargetKind::Cell(24, 10))
+        }
+    )));
     assert_eq!(decode_cell_key(state.orders[&91].target), (24, 10));
 }
 
