@@ -1261,7 +1261,7 @@ fn own_harvesters<'a>(
 }
 
 /// Its refineries' middles (not Yuri's slave miners, which move).
-fn refineries(view: &View, profiles: &Profiles) -> Vec<(u16, u16)> {
+fn refineries(view: &View, profiles: &Profiles, accepts: impl Fn(InternedId, (u16, u16)) -> bool) -> Vec<(u16, u16)> {
     view.own
         .iter()
         .filter_map(|object| {
@@ -1273,10 +1273,11 @@ fn refineries(view: &View, profiles: &Profiles) -> Vec<(u16, u16)> {
                 return None;
             }
             let (width, height) = profile.foundation;
-            Some((
+            let center = (
                 object.cell.0.saturating_add(width / 2),
                 object.cell.1.saturating_add(height / 2),
-            ))
+            );
+            accepts(object.type_id, center).then_some(center)
         })
         .collect()
 }
@@ -1517,7 +1518,7 @@ fn send(
                 .find_map(|at| field_at(cell_fields, at));
             standing.is_some_and(|field| {
                 headed.is_none_or(|target| target == field)
-                    && fields[field].bales < harvester.capacity - harvester.cargo
+                    && (adaptive || fields[field].bales < harvester.capacity - harvester.cargo)
             })
         }
         Why::Lost => {
@@ -1537,13 +1538,16 @@ fn send(
     }
     let threats = Threats::read(view, memory, profiles, &routes.losses);
     let dangers: Vec<Option<Danger>> = fields.iter().map(|field| threats.danger(field)).collect();
-    let refineries = refineries(view, profiles);
-    let local: Vec<_> = fields.iter().zip(&dangers).map(|(field, danger)| {
-        if adaptive && *danger == Some(Danger::Doorstep) {
-            threats.home_end(field, &refineries)
-        } else {
-            None
-        }
+    let docks = refineries(view, profiles, |_, _| true);
+    let split = adaptive && dangers.iter().any(|d| matches!(d, Some(Danger::Doorstep | Danger::Defense)));
+    // Harvesters with different Dock= lists or movement zones can share
+    // the survey, but not necessarily the same end of a seam.
+    let mut portions = BTreeMap::new();
+    let mut destinations: Vec<_> = harvesters.iter().map(|h| {
+        let id = h.own.id;
+        heading(sim, id, h.own.cell).into_iter().flatten()
+            .find(|&at| field_at(cell_fields, at).is_some())
+            .or_else(|| routes.trips.get(&id).copied())
     }).collect();
     let jump_range = i64::from(rules.general.chrono_harv_too_far_distance.max(0));
     // Who actively works or heads for each field, and the remaining room they
@@ -1601,6 +1605,29 @@ fn send(
             frames_per_cell: frames_per_cell(harvester.speed),
             reach: reach_of(sim, profiles, harvester.own),
         };
+        let eligible;
+        let refineries = if split {
+            let Some(ty) = sim.interner().object_type(harvester.own.type_id, rules) else {continue};
+            eligible = refineries(view, profiles, |kind, center| {
+                ty.dock.iter().any(|name| name.eq_ignore_ascii_case(sim.interner().resolve(kind)))
+                    && hauler.reach.is_none_or(|reach| super::army::reaches(sim, reach, center, 1))
+            });
+            &eligible
+        } else {
+            &docks
+        };
+        let local = portions.entry(refineries.clone()).or_insert_with(|| {
+            fields.iter().zip(&dangers).map(|(field, danger)| {
+                if split && matches!(danger, Some(Danger::Doorstep | Danger::Defense)) {
+                    threats.home_end(field, refineries)
+                } else {None}
+            }).collect::<Vec<_>>()
+        });
+        if why == Why::Spent && let Some(f) = field_at(cell_fields, harvester.own.cell)
+            && local[f].as_ref().unwrap_or(&fields[f]).bales >= room
+        {
+            continue;
+        }
         let at = working[index];
         let mut best: Option<Choice> = None;
         let mut current: Option<Choice> = None;
@@ -1610,27 +1637,35 @@ fn send(
                 None if dangers[field].is_some() => continue,
                 None => field_data,
             };
-            let (count, claimed_total) = field_load[field];
-            let (others, claimed) = if at == Some(field) {
-                (count - 1, claimed_total - room)
+            let (others, claimed) = if local[field].is_some() {
+                // Miners working the far side cannot drain the near end.
+                destinations.iter().enumerate().filter(|&(i, dest)| {
+                    i != index && working[i].is_some()
+                        && dest.is_some_and(|at| field_data.within(at, 0))
+                }).fold((0, 0), |(n, b), (i, _)| {
+                    (n + 1, b + (harvesters[i].capacity - harvesters[i].cargo).max(0))
+                })
             } else {
-                (count, claimed_total)
+                let (n, b) = field_load[field];
+                if at == Some(field) { (n - 1, b - room) } else { (n, b) }
             };
             let Some(choice) = weigh(
                 sim,
                 &hauler,
                 field,
                 field_data,
-                &refineries,
+                refineries,
                 others,
                 claimed,
                 opens,
             ) else {
                 continue;
             };
-            if at == Some(field) && local[field].as_ref().is_none_or(|part| {
-                routes.trips.get(&id).is_some_and(|&to| part.within(to, 0))
-            }) {
+            if let Some(part) = &local[field] {
+                if let Some(cell) = destinations[index].filter(|&cell| part.within(cell, 0)) {
+                    current = Some(Choice { cell, ..choice });
+                }
+            } else if at == Some(field) {
                 current = Some(choice);
             }
             if best.is_none_or(|top| {
@@ -1650,6 +1685,7 @@ fn send(
             continue;
         };
         if let Some(current) = current.filter(|&current| keeps(why, current, best)) {
+            destinations[index] = Some(current.cell);
             routes.trips.insert(id, current.cell);
             assign_working(
                 &mut working,
@@ -1666,6 +1702,7 @@ fn send(
             }
             continue;
         }
+        destinations[index] = Some(best.cell);
         routes.trips.insert(id, best.cell);
         assign_working(&mut working, &mut field_load, index, room, Some(best.field));
         if matches!(why, Why::Idle | Why::Spent)

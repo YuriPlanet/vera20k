@@ -57,7 +57,7 @@ fn miner_site_rules(range: i32, defense: &str) -> RuleSet {
          [GAREFN]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=GACNST\nRefinery=yes\nTechLevel=1\nFoundation=3x3\n\
          [GAWEAP]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=GACNST\nFactory=UnitType\nTechLevel=1\nFoundation=3x3\n\
          [GAPILL]\nStrength=400\nCost=500\nOwner=Americans,Russians\nIsBaseDefense=yes\nPrimary=Cannon\nTechLevel=1\n\
-         [HARV]\nStrength=1000\nCost=1400\nSpeed=4\nSight=4\nHarvester=yes\nOwner=Americans,Russians\nTechLevel=1\n\
+         [HARV]\nStrength=1000\nCost=1400\nSpeed=4\nSight=4\nHarvester=yes\nDock=GAREFN\nOwner=Americans,Russians\nTechLevel=1\n\
          [CMIN]\nStrength=1000\nCost=1400\nSpeed=6\nSight=4\nHarvester=yes\nTeleporter=yes\nOwner=Americans,Russians\nTechLevel=1\n\
          [HTNK]\nStrength=400\nCost=900\nSpeed=6\nSight=6\nOwner=Americans,Russians\nPrimary=Cannon\nTechLevel=1\n\
          [Mortar]\nDamage=60\nROF=10\nRange=7\nMinimumRange=4\nWarhead=AP\nProjectile=SHELL\n\
@@ -2525,16 +2525,45 @@ fn a_shared_seam_keeps_its_safe_home_ore_in_the_trip_comparison() {
     let rules = rules();
     let far = (16, 51);
     let (mut sim, owner) = arena(&rules, &[ORE, (25, 31), (30, 31), far], &[], &[]);
-    sim.spawn_object("GACNST", "Americans", 39, 31, 0, &rules).unwrap();
-    let id = harvester(&mut sim, &rules, PAD, MissionType::Harvest, MinerState::SearchOre, 0);
+    sim.spawn_object("GACNST", "Americans", 39, 31, 0, &rules)
+        .unwrap();
+    let id = harvester(
+        &mut sim,
+        &rules,
+        PAD,
+        MissionType::Harvest,
+        MinerState::SearchOre,
+        0,
+    );
+    let native = (20, 32);
+    sim.entity_mut_for_test(id)
+        .unwrap()
+        .navigation
+        .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::cell(
+            native.0, native.1,
+        )));
     let mut options = tuning(true);
     for adaptive in [false, true] {
         options.next_gen = adaptive;
         let mut routes = Routes::default();
-        let orders = sent(&sim, &rules, owner, &options, &mut explored_state(), &mut routes);
+        let orders = sent(
+            &sim,
+            &rules,
+            owner,
+            &options,
+            &mut explored_state(),
+            &mut routes,
+        );
         let &at = routes.trips_for_test().get(&id).unwrap();
-        assert!(near(at, if adaptive { ORE } else { far }), "{adaptive} {at:?} {orders:?}");
-        assert!(super::distance_sq(at, (39,31)) > super::DOORSTEP_CELLS.pow(2));
+        assert!(
+            near(at, if adaptive { ORE } else { far }),
+            "{adaptive} {at:?} {orders:?}"
+        );
+        if adaptive {
+            assert_eq!(at, native);
+            assert!(orders.is_empty(), "keep the engine's safe destination");
+        }
+        assert!(super::distance_sq(at, (39, 31)) > super::DOORSTEP_CELLS.pow(2));
     }
 }
 
@@ -2557,4 +2586,46 @@ fn home_ore_does_not_borrow_richness_or_safety_from_the_far_side() {
     t.defenses.clear();
     t.bases.push((33, 31));
     assert!(t.home_end(&local, docks).is_none());
+}
+
+#[test]
+fn safe_home_end_competes_with_profitable_gems_and_does_not_keep_an_unsafe_heading() {
+    let r = rules();
+    for rich in [false, true] {
+        let gems = [(16, 42)];
+        let (mut sim, owner) = arena(
+            &r,
+            &[ORE, (25, 31), (30, 31)],
+            if rich { &gems } else { &[] },
+            &[],
+        );
+        sim.spawn_object("GACNST", "Americans", 39, 31, 0, &r)
+            .unwrap();
+        let id = harvester(
+            &mut sim,
+            &r,
+            PAD,
+            MissionType::Harvest,
+            MinerState::SearchOre,
+            0,
+        );
+        sim.entity_mut_for_test(id)
+            .unwrap()
+            .navigation
+            .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::cell(28, 31)));
+        let mut options = tuning(true);
+        options.next_gen = true;
+        let mut routes = Routes::default();
+        let orders = sent(
+            &sim,
+            &r,
+            owner,
+            &options,
+            &mut explored_state(),
+            &mut routes,
+        );
+        let at = routes.trips_for_test()[&id];
+        assert!(near(at, if rich { gems[0] } else { ORE }), "{rich} {at:?}");
+        assert_eq!(orders, [(id, at)]);
+    }
 }
