@@ -61,7 +61,7 @@ fn spy_changes_for_the_route_then_the_door_but_not_for_a_detector() {
     let model = Seen {
         id: a,
         cell: (44, 21),
-        kind: Kind::Infantry,
+        kind: p.get(uniform).unwrap().kind,
         hp: 100,
         type_id: uniform,
         ..goal.clone()
@@ -92,7 +92,7 @@ fn spy_changes_for_the_route_then_the_door_but_not_for_a_detector() {
             .acquire(0, Some(uniform), Some(house));
     };
     let choose = |sim: &Simulation, v: &View, next| {
-        change(sim, &rules, v, &p, &spy, next, &goal).map(|e| e.id)
+        change(sim, &rules, v, &p, &spy, next, Some(&goal)).map(|e| e.id)
     };
     wear(&mut sim, enemy);
     assert_eq!(
@@ -150,6 +150,23 @@ fn spy_changes_for_the_route_then_the_door_but_not_for_a_detector() {
     view.seen[3].type_id = armed;
     wear(&mut sim, third);
     assert_eq!(choose(&sim, &view, goal.cell), None, "stay covered");
+    assert_eq!(
+        choose(&sim, &view, (14, 35)),
+        None,
+        "finish a safe detour before changing for the door"
+    );
+    let bypass = &mut view;
+    bypass.own[0].mission = Some(MissionType::Move);
+    state.orders.insert(
+        id,
+        LastOrder {
+            kind: MOVE,
+            target: cell_key((14, 35)),
+            frame: 470,
+        },
+    );
+    assert!(plan(&sim, bypass, &mut state).is_empty());
+    assert_eq!(state.orders[&id].target, cell_key((14, 35)));
     view.seen.push(Seen {
         id: 503,
         cell: (18, 20),

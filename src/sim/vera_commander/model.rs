@@ -353,6 +353,17 @@ fn reach_of(weapon: &crate::rules::weapon_type::WeaponType, rules: &RuleSet) -> 
         .map_or((false, true), |projectile| (projectile.aa, projectile.ag))
 }
 
+/// One special effect wins. Copying infantry must not issue a different attack.
+pub(super) fn copies_disguise(wh: &crate::rules::warhead_type::WarheadType) -> bool {
+    use crate::sim::projectile::{
+        SpecialDetonationAction, SpecialDetonationFlags, SpecialDetonationTarget,
+        projectile_special_detonation_action,
+    };
+    wh.makes_disguise && projectile_special_detonation_action(
+        SpecialDetonationFlags::of(wh), SpecialDetonationTarget::default(),
+    ) == SpecialDetonationAction::MakesDisguise
+}
+
 /// Keep the projectile, effect and reach from the same mobile weapon.
 /// Some units force slot two on land or have an anti-air primary.
 pub(crate) fn raid_weapon<'a>(
@@ -530,7 +541,7 @@ impl Profile {
         if profile.ground_range > 0 {
             profile.ground_range += bonus;
         }
-        for r in profile.control_range.iter_mut().filter(|r| **r > 0) {
+        for r in profile.control_range.iter_mut().chain(&mut profile.damaging_range).filter(|r| **r > 0) {
             *r = r.saturating_add(bonus);
         }
         profile.crushable = false;
@@ -605,7 +616,7 @@ impl Profile {
         if profile.ground_range > 0 {
             profile.ground_range = reach;
         }
-        for r in profile.control_range.iter_mut().filter(|r| **r > 0) {
+        for r in profile.control_range.iter_mut().chain(&mut profile.damaging_range).filter(|r| **r > 0) {
             *r = reach;
         }
         profile.speed = 0;
@@ -844,18 +855,8 @@ impl Profile {
             };
             // Disguise selection consumes the shot without dealing its
             // nominal damage. Do not extend the range of the real weapon.
-            if warhead.makes_disguise {
-                use crate::sim::projectile::{
-                    SpecialDetonationAction, SpecialDetonationFlags, SpecialDetonationTarget,
-                    projectile_special_detonation_action,
-                };
-                if projectile_special_detonation_action(
-                    SpecialDetonationFlags::of(warhead),
-                    SpecialDetonationTarget::default(),
-                ) == SpecialDetonationAction::MakesDisguise
-                {
-                    continue;
-                }
+            if copies_disguise(warhead) {
+                continue;
             }
             let rof = i64::from(weapon.rof.max(1));
             let mut rate = match &spawns {

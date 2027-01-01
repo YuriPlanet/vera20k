@@ -1362,17 +1362,14 @@ pub(super) fn manage_spies(
         state.spy_goals.remove(&spy.id);
         // Step 1: Must wear an enemy uniform before walking into enemy turrets.
         if !spy.disguised_as_enemy {
-            if let Some(enemy_inf) = view
-                .seen
-                .iter()
-                .filter(|enemy| {
-                    enemy.kind == Kind::Infantry
-                        && !profiles
-                            .get(enemy.type_id)
-                            .is_some_and(|p| p.detect_disguise || p.spy)
-                })
-                .min_by_key(|enemy| (distance_sq(enemy.cell, spy.cell), enemy.id))
-            {
+            let model = if tuning.next_gen {
+                uniform::change(sim, rules, view, profiles, spy, spy.cell, None)
+            } else {
+                view.seen.iter().filter(|enemy| enemy.kind == Kind::Infantry
+                    && !profiles.get(enemy.type_id).is_some_and(|p| p.detect_disguise || p.spy))
+                    .min_by_key(|enemy| (distance_sq(enemy.cell, spy.cell), enemy.id))
+            };
+            if let Some(enemy_inf) = model {
                 orders.attack(state, &[spy], enemy_inf);
                 log.push(format!(
                     "spy {}: disguising as {} ({})",
@@ -1507,7 +1504,7 @@ pub(super) fn manage_spies(
                         && spy.mission == Some(MissionType::Move)
                         && frame.saturating_sub(o.frame) < 180)
                     .map_or(goal.cell, |o| decode_cell_key(o.target));
-                if let Some(model) = uniform::change(sim, rules, view, profiles, spy, next, goal) {
+                if let Some(model) = uniform::change(sim, rules, view, profiles, spy, next, Some(goal)) {
                     orders.attack(s, &[spy], model);
                     orders.hold(spy.id);
                     return true;

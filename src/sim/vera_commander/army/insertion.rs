@@ -101,9 +101,10 @@ fn spare_spy_car(sim: &Simulation, v: &View, p: &Profiles, s: &ArmyState, u: &Ow
 // A staged spy may have left home before its ride is built.
 fn pickup(sim: &Simulation, v: &View, p: &Profiles, car: &Own, spy: &Own) -> bool {
     let d = distance_sq(car.cell, spy.cell);
-    d <= 18 * 18 || (d <= 48 * 48 && p.get(car.type_id).is_some_and(|hull|
-        !hull.flies && unit_reaches(sim, p, car, spy.cell, 1)
-            && !v.contacts().any(|e| exposure(p, e, hull, car.cell, spy.cell) > 0)))
+    let Some(hull) = p.get(car.type_id) else { return false };
+    if d > 48 * 48 || control_risk(v, p, hull, car.cell, spy.cell) { return false; }
+    d <= 18 * 18 || (!hull.flies && unit_reaches(sim, p, car, spy.cell, 1)
+        && !v.contacts().any(|e| exposure(p, e, hull, car.cell, spy.cell) > 0))
 }
 
 // Keep the last two failed foot assignments per still-useful upgrade.
@@ -273,7 +274,10 @@ pub(crate) fn request_carrier(
                 continue;
             }
             let ramp = if spy {
-                reach.and_then(|road| ramp(sim, v, p, e, v.base_center, road, p.get(rider)?.speed, None))
+                reach.and_then(|road| {
+                    ramps(sim, v, p, e, v.base_center, road, p.get(rider)?.speed, None)
+                        .into_iter().find(|&at| !control_risk(v, p, ty, at, at))
+                })
             } else { None };
             let Some(at) = ramp.or_else(|| drop_site(zones, v, p, v.base_center, e, reach)) else { continue };
             if spy && !ty.flies && control_risk(v, p, ty, at, at) {
@@ -572,11 +576,6 @@ fn entrance(p: &Profiles, e: &Seen, from: Cell) -> Cell {
 
 /// Try the full perimeter before asking for an escort. The exit and the
 /// second cell behind it must be open, and the driver needs room to turn.
-fn ramp(sim: &Simulation, v: &View, p: &Profiles, target: &Seen, from: Cell,
-    road: Reach, speed: i32, taken: Option<Cell>) -> Option<Cell> {
-    ramps(sim, v, p, target, from, road, speed, taken).into_iter().next()
-}
-
 fn ramps(sim: &Simulation, v: &View, p: &Profiles, target: &Seen, from: Cell,
     road: Reach, speed: i32, taken: Option<Cell>) -> Vec<Cell> {
     let Some(size) = p.get(target.type_id).map(|t| t.foundation) else { return Vec::new() };
@@ -1112,6 +1111,24 @@ pub(super) fn manage_raids(
             cover.is_some()
         });
         if !aboard {
+            // A controller may have moved into the pickup lane since dispatch.
+            if r.spy && !air && let Some(w) = rider
+                && p.get(u.type_id).is_some_and(|h| control_risk(v, p, h, u.cell, w.cell))
+            {
+                for unit in [u, w] {
+                    if (unit.id == u.id && u.mission == Some(MissionType::Move)
+                        || unit.id == w.id && w.mission == Some(MissionType::Enter))
+                        && s.orders.get(&unit.id).is_some_and(|last|
+                            unit.id == u.id && last.kind == MOVE
+                            || unit.id == w.id && last.kind == ENTER && last.target == u.id)
+                    {
+                        o.push([Command::Stop { entity_id: unit.id }]);
+                        s.orders.remove(&unit.id);
+                        o.hold(unit.id);
+                    }
+                }
+                continue;
+            }
             if let Some(w) = rider
                 // Keep a confirmed pickup when a moving patrol briefly
                 // blocks the door. Still require the target and a landing,

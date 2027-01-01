@@ -25,10 +25,14 @@ pub(super) fn change<'a>(
     profiles: &Profiles,
     spy: &Own,
     next: (u16, u16),
-    goal: &Seen,
+    goal: Option<&Seen>,
 ) -> Option<&'a Seen> {
     let body = profiles.get(spy.type_id)?;
-    let current = sim.entities().get(spy.id)?.active_disguise()?.house()?;
+    let current = if spy.disguised_as_enemy {
+        Some(sim.entities().get(spy.id)?.active_disguise()?.house()?)
+    } else {
+        None
+    };
     let allied = |observer, uniform| {
         crate::sim::combat::combat_weapon::is_ally_by_object(
             Some(sim.house_alliances()),
@@ -74,12 +78,17 @@ pub(super) fn change<'a>(
                 ahead += far;
             }
         }
-        (now, ahead, allied(goal.owner, uniform))
+        (
+            now,
+            ahead,
+            goal.is_some_and(|g| next == g.cell && allied(g.owner, uniform)),
+        )
     };
-    let keep = protection(current);
+    let keep = current.map(protection);
     let improves = |(now, ahead, door): (i64, i64, bool)| {
         // Keep the present cover through close calls. Do not trade
         // protection under live guns for a better uniform at the door.
+        let Some(keep) = keep else { return true };
         if now != keep.0 {
             return now * 4 > keep.0 * 5;
         }
@@ -119,14 +128,14 @@ pub(super) fn change<'a>(
         )?;
         let w = selected?.weapon;
         (!w.never_use
-            && rules.weapon_warhead(w)?.makes_disguise
+            && super::super::model::copies_disguise(rules.weapon_warhead(w)?)
             && tactics::can_fire_now(sim, rules, spy.id, id))
         .then_some(())
     };
     let mut candidates = BTreeMap::new();
     view.contacts()
         .filter_map(|e| {
-            if e.kind != Kind::Infantry || e.hp <= 0 || e.owner == current {
+            if e.hp <= 0 || Some(e.owner) == current {
                 return None;
             }
             let score = *candidates
