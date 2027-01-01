@@ -47,10 +47,7 @@ use crate::sim::intern::InternedId;
 use crate::sim::world::{FrameEffects, LifecycleOutput, Simulation, command_sender};
 pub use crate::skirmish_launch::AiDifficulty;
 
-/// The computer that plays a leaver's base on for their team: VERA AI, which
-/// plays by a player's own prices and rules, so the team neither gains nor
-/// loses by the change. The extra ore it gets as an opponent, it doesn't get
-/// here (`effective_purifier_count`).
+/// VERA AI takes over a leaver's base at the player's prices and harvest rate.
 const LEAVERS_LEVEL: AiDifficulty = AiDifficulty::Vera;
 
 /// How often a player's game says that they are here, in seconds of play.
