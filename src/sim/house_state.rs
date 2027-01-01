@@ -587,6 +587,24 @@ impl HouseUiName {
     }
 }
 
+/// A Phobos `LimboDelivery` building: a type counted as owned and tracked in
+/// limbo without a map object. `limbo_id` is the `LimboKill.IDs` value
+/// assigned at creation (Phobos `BuildingExt::LimboID`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct PhobosLimboBuilding {
+    pub type_id: InternedId,
+    pub limbo_id: i32,
+}
+
+/// Phobos `HouseExt::SuspendedEMPulseSWs` entry: `suspender` is the firing
+/// `[SuperWeaponTypes]` index and `suspended` the superweapon indices it
+/// holds until its EMP cannon selects a weapon.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct PhobosSuspendedEmpulse {
+    pub suspender: i32,
+    pub suspended: Vec<i32>,
+}
+
 /// Per-player game state.
 ///
 /// Created once per player at game start, lives for the duration of the match.
@@ -1002,6 +1020,23 @@ pub struct HouseState {
     /// (`0x004F5B9D..0x004F5BA8`). Persisted and hashed (schema v234).
     #[serde(default = "strategy_timer_at_construction")]
     strategy_timer: CdTimer,
+    /// Phobos `LimboDelivery` virtual buildings owned by this house.
+    #[serde(default)]
+    phobos_limbo_buildings: Vec<PhobosLimboBuilding>,
+    /// Phobos `HouseExt::SuperExts` per-definition shot counts, incremented
+    /// by every accepted `SWTypeExt::FireSuperWeaponExt` launch regardless of
+    /// route; `SW.Shots` availability compares against these.
+    #[serde(default)]
+    phobos_sw_shot_counts: std::collections::BTreeMap<InternedId, i32>,
+    /// Phobos `SuspendedEMPulseSWs`: superweapons another EMPulse super
+    /// suspended, keyed by the suspender's `[SuperWeaponTypes]` index.
+    #[serde(default)]
+    phobos_suspended_empulse: Vec<PhobosSuspendedEmpulse>,
+    /// Phobos HouseExt `AISuperWeaponDelayTimer`: counts the configured
+    /// `[General] AISuperWeaponDelay=` between computer `AI_TryFireSW` calls.
+    /// The constructor leaves it expired, as `CDTimerClass {}` does.
+    #[serde(default = "strategy_timer_at_construction")]
+    phobos_ai_super_weapon_timer: CdTimer,
     /// House+5640/+5648. Post_Map_Init00686A12..00686A2B starts it once;
     /// AI_Building_Strategy004FD50F..004FD538 only reads it. HouseSave504080
     /// preserves it in the raw House payload; snapshots and hashes do too.
@@ -2357,6 +2392,130 @@ impl HouseState {
         &self.strategy_timer
     }
 
+    pub const fn phobos_ai_super_weapon_timer(&self) -> &CdTimer {
+        &self.phobos_ai_super_weapon_timer
+    }
+
+    pub fn phobos_limbo_buildings(&self) -> &[PhobosLimboBuilding] {
+        &self.phobos_limbo_buildings
+    }
+
+    pub fn phobos_limbo_building_count(&self, type_id: InternedId) -> i32 {
+        self.phobos_limbo_buildings
+            .iter()
+            .filter(|building| building.type_id == type_id)
+            .count()
+            .try_into()
+            .unwrap_or(i32::MAX)
+    }
+
+    pub(crate) fn push_phobos_limbo_building(
+        &mut self,
+        type_id: InternedId,
+        limbo_id: i32,
+        object: &crate::rules::object_type::ObjectType,
+        phobos: bool,
+    ) {
+        self.base_projection.push_limbo_plant(limbo_id, object, phobos);
+        self.phobos_limbo_buildings
+            .push(PhobosLimboBuilding { type_id, limbo_id });
+    }
+
+    pub fn phobos_shot_count_entries(&self) -> &std::collections::BTreeMap<InternedId, i32> {
+        &self.phobos_sw_shot_counts
+    }
+
+    pub fn phobos_shot_count(&self, type_id: InternedId) -> i32 {
+        self.phobos_sw_shot_counts
+            .get(&type_id)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    pub fn record_phobos_shot(&mut self, type_id: InternedId) {
+        let count = self.phobos_sw_shot_counts.entry(type_id).or_insert(0);
+        *count = count.wrapping_add(1);
+    }
+
+    /// Remove virtual buildings matching `ids` in list order, at most
+    /// `counts[i]` per ID (missing counts mean unlimited) and removing each
+    /// distinct ID once, as Phobos `ApplyLimboKill` does.
+    pub(crate) fn remove_phobos_limbo_buildings(
+        &mut self,
+        ids: &[i32],
+        counts: &[i32],
+    ) -> Vec<PhobosLimboBuilding> {
+        let mut removed = Vec::new();
+        let mut seen_ids = std::collections::BTreeSet::new();
+        for (index, &id) in ids.iter().enumerate() {
+            if !seen_ids.insert(id) {
+                continue;
+            }
+            let limit = counts.get(index).copied().unwrap_or(i32::MAX).max(0);
+            let mut taken = 0i32;
+            let mut kept = Vec::with_capacity(self.phobos_limbo_buildings.len());
+            for building in self.phobos_limbo_buildings.drain(..) {
+                if building.limbo_id == id && taken < limit {
+                    taken += 1;
+                    self.base_projection.remove_limbo_plant(building.limbo_id);
+                    removed.push(building);
+                } else {
+                    kept.push(building);
+                }
+            }
+            self.phobos_limbo_buildings = kept;
+        }
+        removed
+    }
+
+    pub fn phobos_suspended_empulse(&self, suspender: i32) -> &[i32] {
+        self.phobos_suspended_empulse
+            .iter()
+            .find(|entry| entry.suspender == suspender)
+            .map_or(&[], |entry| entry.suspended.as_slice())
+    }
+
+    pub fn phobos_suspended_empulse_entries(&self) -> &[PhobosSuspendedEmpulse] {
+        &self.phobos_suspended_empulse
+    }
+
+    pub(crate) fn add_phobos_suspended_empulse(&mut self, suspender: i32, suspended: Vec<i32>) {
+        if suspended.is_empty() {
+            return;
+        }
+        if let Some(entry) = self
+            .phobos_suspended_empulse
+            .iter_mut()
+            .find(|entry| entry.suspender == suspender)
+        {
+            for index in suspended {
+                if !entry.suspended.contains(&index) {
+                    entry.suspended.push(index);
+                }
+            }
+        } else {
+            self.phobos_suspended_empulse.push(PhobosSuspendedEmpulse {
+                suspender,
+                suspended,
+            });
+        }
+    }
+
+    pub(crate) fn take_phobos_suspended_empulse(&mut self, suspender: i32) -> Vec<i32> {
+        let Some(position) = self
+            .phobos_suspended_empulse
+            .iter()
+            .position(|entry| entry.suspender == suspender)
+        else {
+            return Vec::new();
+        };
+        self.phobos_suspended_empulse.remove(position).suspended
+    }
+
+    pub(crate) fn start_phobos_ai_super_weapon_timer(&mut self, frame: i32, delay: i32) {
+        self.phobos_ai_super_weapon_timer.start(frame, delay);
+    }
+
     pub(crate) const fn enemy_search_timer(&self) -> &CdTimer {
         &self.enemy_search_timer
     }
@@ -2440,6 +2599,7 @@ impl HouseState {
         }
         for timer in [
             &mut self.strategy_timer,
+            &mut self.phobos_ai_super_weapon_timer,
             &mut self.enemy_search_timer,
             &mut self.eva_funds_timer,
             &mut self.repair_latch_timer,
@@ -3946,6 +4106,10 @@ impl HouseState {
             economy: Economy::new(credits),
             strategy_emergency: HouseStrategyEmergencyState::default(),
             strategy_timer: strategy_timer_at_construction(),
+            phobos_limbo_buildings: Vec::new(),
+            phobos_sw_shot_counts: std::collections::BTreeMap::new(),
+            phobos_suspended_empulse: Vec::new(),
+            phobos_ai_super_weapon_timer: strategy_timer_at_construction(),
             enemy_search_timer: enemy_search_timer_at_construction(),
             team_creation: Default::default(),
             ai_activation: HouseAiActivationLatches::default(),

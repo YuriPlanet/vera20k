@@ -17,7 +17,9 @@
 use std::sync::OnceLock;
 
 use super::save_codec::PreviousLayout;
-use super::{KRATOS_AE_CATALOG_DEFAULT, KRATOS_AE_STATE_DEFAULT};
+use super::{
+    KRATOS_AE_CATALOG_DEFAULT, KRATOS_AE_STATE_DEFAULT, PHOBOS_SUPER_WEAPON_METADATA_DEFAULT,
+};
 
 /// A layout that some writer gave its saves.
 struct Writer {
@@ -1594,6 +1596,30 @@ const HISTORY: &[Writer] = &[
         after: &[0x8606_BD7C, 0xB73C_7FE7],
         adds: &[],
     },
+    // Phobos FireSuperWeaponExt state merged with main: virtual LimboDelivery
+    // buildings and their retained factory plants, suspended EMPulse entries,
+    // per-super shot counts, and the AI superweapon delay timer.
+    Writer {
+        layout: 0x8C9A_1BA7,
+        after: &[0xB70D_D7B7],
+        adds: &[
+            Fields(
+                "HouseState",
+                &[
+                    "phobos_ai_super_weapon_timer",
+                    "phobos_limbo_buildings",
+                    "phobos_sw_shot_counts",
+                    "phobos_suspended_empulse",
+                ],
+            ),
+            Fields("HouseBaseState", &["limbo_plants"]),
+            Filled(
+                "ProcessedType",
+                "super_weapon_phobos",
+                PHOBOS_SUPER_WEAPON_METADATA_DEFAULT,
+            ),
+        ],
+    },
     // What this merges.
     Writer {
         layout: 0xC5D0_CA5C,
@@ -1616,8 +1642,20 @@ const HISTORY: &[Writer] = &[
     },
     // What this merges.
     Writer {
+        layout: 0xE7D1_8C6C,
+        after: &[0x8C9A_1BA7, 0xC227_B025],
+        adds: &[],
+    },
+    // What this merges.
+    Writer {
         layout: 0xB2FA_7556,
         after: &[0xC5D0_CA5C, 0xC227_B025],
+        adds: &[],
+    },
+    // What this merges.
+    Writer {
+        layout: 0xC065_9263,
+        after: &[0xE7D1_8C6C, 0xB2FA_7556],
         adds: &[],
     },
 ];

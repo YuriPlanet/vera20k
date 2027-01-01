@@ -686,7 +686,7 @@ fn outcome_viewpoints(session: &ScenarioSession, houses: &Houses) -> Vec<Interne
 
 /// The defeat gate's test (`0x004F8E92..0x004F8F77`): a house neither
 /// defeated nor `MultiplayPassive=` whose counts say it holds nothing.
-fn house_holds_nothing(
+pub(crate) fn house_holds_nothing(
     entities: &EntityStore,
     interner: &StringInterner,
     session: &ScenarioSession,
@@ -698,6 +698,12 @@ fn house_holds_nothing(
         return false;
     };
     if house.is_defeated() || house.multiplay_passive() {
+        return false;
+    }
+    if crate::sim::house_tracking::phobos_limbo_keep_alive_count(
+        houses, owner, interner, rules,
+    ) > 0
+    {
         return false;
     }
     // Pure lazy type lookups: retail consumes exactly three entries;

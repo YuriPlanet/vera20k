@@ -4,6 +4,7 @@
 use super::*;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
+use crate::sim::intern::StringInterner;
 
 /// Hooks.cpp's Enabled/IsBeingDeleted controls. Only synchronous loading and
 /// UnInit change these; stable save/tick boundaries are enabled at depth zero.
@@ -65,6 +66,20 @@ impl HouseTracking {
         *count = count.wrapping_add(delta);
     }
 
+    /// `AddToLimboTracking` for one delivered building: its type's separate
+    /// limbo counter rises by one. Callers skip types with Insignificant or
+    /// DontScore, as `LimboCreate` does.
+    pub(crate) fn add_limbo_delivered_tracking(
+        &mut self,
+        category: EntityCategory,
+        type_id: InternedId,
+    ) {
+        let count = self.phobos_limbo_counts[category_index(category)]
+            .entry(type_id)
+            .or_default();
+        *count = count.wrapping_add(1);
+    }
+
     /// `RemoveFromLimboTracking` for one delivered building: its type's
     /// separate limbo counter drops by one.
     pub(crate) fn remove_limbo_delivered_tracking(
@@ -80,6 +95,16 @@ impl HouseTracking {
 }
 
 impl HouseState {
+    /// `AddToLimboTracking` for a delivered building.
+    pub(crate) fn add_limbo_delivered_tracking(
+        &mut self,
+        category: EntityCategory,
+        type_id: InternedId,
+    ) {
+        self.tracking_mut(WRITE)
+            .add_limbo_delivered_tracking(category, type_id);
+    }
+
     /// `RemoveFromLimboTracking` for a delivered building.
     pub(crate) fn remove_limbo_delivered_tracking(
         &mut self,
@@ -212,6 +237,41 @@ impl PhobosLimboControl {
     pub(crate) fn end_uninit(&mut self) {
         self.deletion_depth -= 1;
     }
+}
+
+/// Phobos `LimboCreate` virtual buildings that count as Ares KeepAlive
+/// buildings for `owner`: Ares' house survival and its KeepAlive trigger
+/// events (87/88) read these once Phobos is active.
+pub(crate) fn phobos_limbo_keep_alive_count(
+    houses: &Houses,
+    owner: InternedId,
+    interner: &StringInterner,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> i32 {
+    if !rules.ares_form() || !rules.phobos() {
+        return 0;
+    }
+    let Some(house) = houses.get(&owner) else {
+        return 0;
+    };
+    house
+        .phobos_limbo_buildings()
+        .iter()
+        .filter(|building| {
+            interner
+                .object_type(building.type_id, rules)
+                .is_some_and(|object| {
+                    super::TrackingFacts::of(
+                        crate::map::entities::EntityCategory::Structure,
+                        object,
+                        rules,
+                    )
+                    .keep_alive()
+                })
+        })
+        .count()
+        .try_into()
+        .unwrap_or(i32::MAX)
 }
 
 /// TechnoClass_Captured_UpdateTracking @ 0x007015C9 transfers limbo counts
