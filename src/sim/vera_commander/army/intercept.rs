@@ -149,6 +149,7 @@ pub(super) fn protect_miners<'a>(
     spare: &[&'a Own],
 ) -> Vec<&'a Own> {
     let mut sent = Vec::new();
+    let mut advance_guard = BTreeSet::new();
     for e in v
         .contacts()
         .filter(|e| !e.invulnerable && e.hp > 0 && !e.kind.building())
@@ -172,10 +173,20 @@ pub(super) fn protect_miners<'a>(
             continue;
         }
         let margin = if victim.flies { 12 } else { 4 };
-        if distance_sq(e.cell, miner.cell) > (victim.ground_range.clamp(1, 32) + margin).pow(2) {
+        let distance = distance_sq(e.cell, miner.cell);
+        let incoming = distance > (victim.ground_range.clamp(1, 32) + margin).pow(2);
+        // A reserve can take as long to reach the mine as its attacker.
+        // Prepare one screen at home when a mobile ground attacker has
+        // already committed. Do not send it out to meet a distant contact.
+        if incoming && (victim.flies || victim.naval || victim.speed <= 0
+            || distance > 48 * 48 || advance_guard.contains(&miner.id)
+            || !v.own.iter().any(|u| u.kind.building()
+                && distance_sq(u.cell, miner.cell) <= 10 * 10
+                && p.get(u.type_id).is_some_and(|b| b.refinery || b.construction_yard)))
+        {
             continue;
         }
-        let post = if victim.flies { miner.cell } else { e.cell };
+        let post = if victim.flies { miner.cell } else { toward(miner.cell, e.cell, 3) };
         let mut help: Vec<_> = spare
             .iter()
             .copied()
@@ -189,7 +200,8 @@ pub(super) fn protect_miners<'a>(
                     || !o.available_for(u.id, Duty::Defend)
                     || out_with_attack(s, u.id)
                     || !(s.guard.contains(&u.id) || oil_post::available(v, s, u))
-                    || distance_sq(post, u.cell) > 22 * 22
+                    || distance_sq(miner.cell, u.cell) > 22 * 22
+                    || incoming && u.mission == Some(MissionType::Attack)
                 {
                     return None;
                 }
@@ -207,7 +219,7 @@ pub(super) fn protect_miners<'a>(
                 let shot = !victim.airport_bound && tactics::can_fire_now(sim, rules, u.id, e.id);
                 if !shot
                     && (!unit_reaches(sim, p, u, post, 2)
-                        || (!victim.flies && covered(v, p, gun, e)))
+                        || (!incoming && !victim.flies && covered(v, p, gun, e)))
                 {
                     return None;
                 }
@@ -221,12 +233,21 @@ pub(super) fn protect_miners<'a>(
                 if shot {
                     o.attack(s, &[unit], e);
                 } else {
-                    o.attack_move(s, &[unit], post);
+                    // Retain a nearby defensive post as the miner loads.
+                    let keep = s.orders.get(&unit.id).filter(|last|
+                        last.kind == ATTACK_MOVE && o.duty_of(s, unit.id) == Some(Duty::Defend)
+                        && distance_sq(decode_cell_key(last.target), post) <= 4 * 4);
+                    let at = keep.map_or(post, |last| decode_cell_key(last.target));
+                    o.attack_move(s, &[unit], at);
                 }
             });
             if o.duty_of(s, unit.id) == Some(Duty::Defend) {
                 o.hold(unit.id);
                 sent.push(unit);
+                if incoming {
+                    advance_guard.insert(miner.id);
+                    break;
+                }
                 if sent.len() - before == 2 {
                     break;
                 }

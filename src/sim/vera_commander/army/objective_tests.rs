@@ -2037,6 +2037,7 @@ fn miner_reserves_use_live_fire_and_do_not_chase_a_sortie() {
     for (threat, defender, opposite, cell) in [
         ("RAIDER", "SCOUT", "TANK", (34, 10)),
         ("TANK", "TANK", "SCOUT", (18, 10)),
+        ("TANK", "TANK", "SCOUT", (47, 10)),
     ] {
         let mut f = Field::new();
         let miner = f
@@ -2069,6 +2070,10 @@ fn miner_reserves_use_live_fire_and_do_not_chase_a_sortie() {
                 ..f.tank(u)
             });
         }
+        let approach = cell.0 == 47;
+        if approach {
+            own.push(Own { type_id:f.key("REF"), kind:Kind::Building, ..engineer_at(1000,(20,13)) });
+        }
         let mut v = huts_view(900, own, vec![]);
         v.enemies = vec![f.key("Russians")];
         v.seen = vec![f.enemy(id, threat, cell, 180)];
@@ -2100,6 +2105,12 @@ fn miner_reserves_use_live_fire_and_do_not_chase_a_sortie() {
         let sent =
             intercept::protect_miners(&f.sim, &f.rules, &v, &f.profiles, &mut s, &mut o, &spare);
         o.finish_tasks(&mut s, &mut vec![]);
+        if approach {
+            assert_eq!(sent.len(), 1);
+            let order = &s.orders[&sent[0].id];
+            assert_eq!((order.kind,order.target),(ATTACK_MOVE,cell_key((24,10))));
+            continue;
+        }
         assert_eq!(
             sent.iter().map(|u| u.id).collect::<Vec<_>>(),
             [v.own[3].id, v.own[4].id],
