@@ -163,24 +163,28 @@ pub(crate) fn wave_update_context(
     } else {
         None
     };
-    // Ares WaveClass_Update_Beam (Ares.dll 10057290) asks GetFLH for the
-    // owner's wave slot (TechnoExt+8), not index 0. NPatch item 14 (#2944)
-    // asks for the emitting FireAt slot instead.
-    let flh_index = |entity: &crate::sim::game_entity::GameEntity| {
-        if rules.waves_follow_emitting_weapon()
-            && let Some(index) = wave.emitting_weapon_index()
-        {
-            return index;
-        }
-        ares_weapon.map_or(0, |_| i32::from(entity.ares_wave_weapon_slot()))
-    };
-
     // WaveClass keeps raw owner/target pointers through the represented
     // dying interval. Only PointerExpired makes either identity null.
     let owner_with_status = wave
         .owner_id()
         .and_then(|owner_id| entities.get_with_status(owner_id));
     let owner = owner_with_status.map(|(entity, _)| entity);
+    // Ares WaveClass_Update_Beam (Ares.dll 10057290) asks GetFLH for the
+    // owner's wave slot (TechnoExt+8), not index 0. NPatch item 14 (#2944)
+    // asks for the emitting FireAt slot instead. Capture the store's `u8`
+    // once, after the owner is resolved; both readers below use the
+    // captured value rather than re-reading through the `&GameEntity`.
+    let ares_wave_weapon_slot = wave
+        .owner_id()
+        .map_or(0, |owner_id| entities.ares_wave_weapon_slot(owner_id));
+    let flh_index = || {
+        if rules.waves_follow_emitting_weapon()
+            && let Some(index) = wave.emitting_weapon_index()
+        {
+            return index;
+        }
+        ares_weapon.map_or(0, |_| i32::from(ares_wave_weapon_slot))
+    };
     // The tracking distance reads Location (`0x00762BB4`), independently
     // of the GetFLH(0, null) geometry call (`0x00762AF0`).
     let owner_position = owner_with_status.map(|(entity, status)| {
@@ -212,7 +216,7 @@ pub(crate) fn wave_update_context(
                     owner_current_target,
                 ),
                 object,
-                flh_index(entity),
+                flh_index(),
                 burst_index,
                 crate::rules::flh::Flh::default(),
             )
@@ -281,7 +285,7 @@ pub(crate) fn wave_update_context(
                         rules,
                         entity.stable_id(),
                         target,
-                        i32::from(entity.ares_wave_weapon_slot()),
+                        i32::from(ares_wave_weapon_slot),
                     )
                 } else {
                     // Owner GetCoords (vt+0x48) to the target's vt+0x58:

@@ -563,6 +563,7 @@ pub(super) fn finish_sleep_check(
         check.expected_invulnerability.as_ref(),
         check.expected_foot_air.as_ref(),
         &check.expected_parasite,
+        0,
     );
     let after_fires = crate::util::sparse::Sparse::from_value(*store.damage_fires_at(slot));
     let after_gattling = crate::util::sparse::Sparse::from_value(*store.gattling_at(slot));
@@ -582,6 +583,7 @@ pub(super) fn finish_sleep_check(
         store.invulnerability_slot_at(slot).as_ref(),
         store.foot_air_slot_at(slot).as_deref(),
         store.parasite_at(slot),
+        store.ares_wave_weapon_slot_at(slot),
     );
     // A map can serialize in a different order. Compare values if the bytes differ.
     if serde_json::to_vec(&before).expect("an entity serializes")

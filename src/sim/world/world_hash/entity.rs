@@ -108,6 +108,7 @@ pub(super) fn hash_entity(
     invulnerability: Option<vera20k_sim_world::sim::superweapon::invulnerability_state::InvulnerabilityState>,
     foot_air: &vera20k_sim_world::sim::game_entity::foot_air_state::FootAirState,
     parasite: &vera20k_sim_world::sim::combat::parasite_state::FootParasite,
+    ares_wave_weapon_slot: u8,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -529,9 +530,9 @@ pub(super) fn hash_entity(
         b"ares-original-factory-country-v1".hash(hasher);
         country.hash(hasher);
     }
-    if entity.ares_wave_weapon_slot() != 0 {
+    if ares_wave_weapon_slot != 0 {
         b"ares-wave-weapon-slot-v1".hash(hasher);
-        entity.ares_wave_weapon_slot().hash(hasher);
+        ares_wave_weapon_slot.hash(hasher);
     }
     // Techno+14C survives ChangeOwner and controls an AI building capture's
     // automatic sale. Preserve the untouched-owner stream, but distinguish

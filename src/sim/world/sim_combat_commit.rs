@@ -487,11 +487,12 @@ pub(crate) fn commit_fired_wave(
         weapon_index,
     ) {
         // Ares CreateWave (Ares.dll 10055160) stores the BYTE weapon index
-        // in the owner's TechnoExt before the constructor runs.
-        if rules.ares()
-            && let Some(owner) = substrate.entities.get_mut(event.attacker_id)
-        {
-            owner.record_ares_wave_weapon_slot(weapon_index as u8);
+        // in the owner's TechnoExt before the constructor runs. The store
+        // writer wakes unconditionally, as the old `get_mut` hand-out did.
+        if rules.ares() {
+            substrate
+                .entities
+                .record_ares_wave_weapon_slot(event.attacker_id, weapon_index as u8);
         }
         admit_fired_wave(
             substrate,

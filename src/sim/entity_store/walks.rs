@@ -147,6 +147,12 @@ impl<'a> LiveSlot<'a> {
     pub fn parasite(&self) -> &crate::sim::combat::parasite_state::FootParasite {
         self.store.parasite_at(self.slot)
     }
+
+    /// The object's Ares wave weapon slot.
+    #[inline]
+    pub fn ares_wave_weapon_slot(&self) -> u8 {
+        self.store.ares_wave_weapon_slot_at(self.slot)
+    }
 }
 
 impl EntityStore {

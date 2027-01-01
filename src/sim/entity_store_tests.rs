@@ -414,6 +414,8 @@ fn saved_form_is_the_ordered_map_form() {
                     store.foot_air(id),
                     // This store never installed parasite state.
                     store.parasite(id),
+                    // This store never installed an Ares wave weapon slot.
+                    store.ares_wave_weapon_slot(id),
                 ),
             )
         })
@@ -3361,6 +3363,109 @@ fn parasite_writes_wake_ungated_and_reads_do_not() {
     assert!(store.parasite_if_stored_mut(42).is_none());
     assert!(store.parasite_class_mut(42).is_none());
     assert_eq!(store.hand_outs(), hand_outs + 2, "absent ids do nothing");
+    assert!(!store.contains(42));
+}
+
+#[test]
+fn ares_wave_weapon_slot_insert_defaults_and_middle_insert() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(5));
+    assert_eq!(store.ares_wave_weapon_slot(1), 0);
+    assert_eq!(store.ares_wave_weapon_slot(5), 0);
+    assert_eq!(store.ares_wave_weapon_slot(42), 0, "absent reads as 0");
+
+    store.record_ares_wave_weapon_slot(1, 3);
+    assert_eq!(store.ares_wave_weapon_slot(1), 3);
+
+    // Middle-row insert keeps the column aligned.
+    store.insert(make_entity(3));
+    assert_eq!(store.slot_ids(), [1, 3, 5]);
+    assert_eq!(store.ares_wave_weapon_slot(1), 3);
+    assert_eq!(store.ares_wave_weapon_slot(3), 0);
+    let slot = store.slot_of(3).unwrap();
+    assert_eq!(store.ares_wave_weapon_slot_at(slot), 0);
+    // `LiveSlot` delegates to the same column.
+    let live = store.live_slot(1).unwrap();
+    assert_eq!(live.id(), 3);
+    assert_eq!(live.ares_wave_weapon_slot(), 0);
+}
+
+#[test]
+fn ares_wave_weapon_slot_replace_resets_and_remove_deferred_compaction() {
+    let mut store = store_of([1, 2, 3, 4]);
+    store.record_ares_wave_weapon_slot(3, 7);
+    assert_eq!(store.ares_wave_weapon_slot(3), 7);
+
+    // Replacement overwrites the column wholesale.
+    store.insert(make_entity(3));
+    assert_eq!(store.ares_wave_weapon_slot(3), 0, "replace resets to 0");
+
+    store.set_defer_compaction(true);
+    assert!(store.remove(2).is_some());
+    assert_eq!(store.ares_wave_weapon_slot(2), 0, "absent reads as 0");
+    assert!(store.slot_ids().contains(&2), "deferred hole stays in slot_ids");
+
+    store.set_defer_compaction(false);
+    store.compact();
+    assert_eq!(store.slot_ids(), [1, 3, 4]);
+
+    // Re-inserting a removed id starts from 0, not the hole.
+    store.insert(make_entity(2));
+    assert_eq!(store.ares_wave_weapon_slot(2), 0);
+}
+
+#[test]
+fn ares_wave_weapon_slot_round_trip_without_attachments() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.insert(make_entity(3));
+    store.record_ares_wave_weapon_slot(1, 4);
+    store.record_ares_wave_weapon_slot(2, 2);
+
+    let bytes = save(&store);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    for id in [1, 2, 3] {
+        assert_eq!(
+            restored.ares_wave_weapon_slot(id),
+            store.ares_wave_weapon_slot(id),
+            "id {id}"
+        );
+        // A wave-slot-only load materialises no `Attachments` box.
+        assert!(!restored.get(id).unwrap().has_attachments(), "id {id}");
+    }
+    assert_eq!(save(&restored), bytes);
+}
+
+#[test]
+fn ares_wave_weapon_slot_writes_wake_unconditionally_and_reads_do_not() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.sleep_until(1, 50, 0);
+    store.sleep_until(2, 50, 0);
+    let hand_outs = store.hand_outs();
+    let slot = store.slot_of(1).unwrap();
+    // Reads never wake.
+    assert_eq!(store.ares_wave_weapon_slot(1), 0);
+    assert_eq!(store.ares_wave_weapon_slot(42), 0);
+    assert_eq!(store.ares_wave_weapon_slot_at(slot), 0);
+    assert_eq!(store.hand_outs(), hand_outs, "reads hand nothing out");
+    assert_eq!(store.sleeps_until(1), Some((50, 0)), "reads never wake");
+
+    // The writer wakes unconditionally, even writing the stored value.
+    store.record_ares_wave_weapon_slot(1, 0);
+    assert_eq!(store.hand_outs(), hand_outs + 1, "redundant write wakes");
+    assert!(store.sleeps_until(1).is_none());
+    store.record_ares_wave_weapon_slot(1, 3);
+    assert_eq!(store.hand_outs(), hand_outs + 2, "write wakes");
+    assert_eq!(store.ares_wave_weapon_slot(1), 3);
+
+    // Absent ids are no-ops.
+    store.record_ares_wave_weapon_slot(42, 9);
+    assert_eq!(store.hand_outs(), hand_outs + 2, "absent ids do nothing");
+    assert_eq!(store.ares_wave_weapon_slot(42), 0);
     assert!(!store.contains(42));
 }
 

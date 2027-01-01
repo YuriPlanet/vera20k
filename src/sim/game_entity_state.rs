@@ -1131,9 +1131,10 @@ pub struct AresPart {
     /// Ares3.0 TechnoExt+8 `idxSlot_Wave`: the weapon index (a BYTE) of the
     /// last wave this object fired. CreateWave 10055160 writes it before the
     /// WaveClass constructor; WaveClass_Update_Beam 10057290 reads it for the
-    /// owner's range test and GetFLH.
-    #[serde(default)]
-    ares_wave_weapon_slot: u8,
+    /// owner's range test and GetFLH. The `EntityStore` column owns the
+    /// value; preserve the released file position through this placeholder.
+    #[serde(default, rename = "ares_wave_weapon_slot")]
+    wire_ares_wave_weapon_slot: save_order::AresWaveWeaponSlot,
     /// A building's Ares Prism network (BuildingExt `+0x10`), an
     /// [`AresPrismForwarding`] that `techno_ai::building_missions` owns.
     ///
@@ -1995,15 +1996,6 @@ impl GameEntity {
 
     pub fn original_factory_country(&self) -> Option<crate::rules::ruleset::CountryIdx> {
         self.seldom.ares.original_factory_country
-    }
-
-    pub fn ares_wave_weapon_slot(&self) -> u8 {
-        self.seldom.ares.ares_wave_weapon_slot
-    }
-
-    /// CreateWave 10055160's write, by the wave's own creator only.
-    pub fn record_ares_wave_weapon_slot(&mut self, slot: u8) {
-        self.seldom.ares.ares_wave_weapon_slot = slot;
     }
 
     /// InitManagers1004A776 and the conversion10045B54 use the same retained

@@ -38,6 +38,7 @@ pub fn read_early_columns<T>(read: impl FnOnce() -> T) -> T {
 struct Columns {
     rearm: RearmTimer,
     selected: bool,
+    ares_wave_weapon_slot: u8,
 }
 
 // A standalone cold record has no enclosing row to update.
@@ -91,19 +92,47 @@ impl<'de> Deserialize<'de> for RearmSlot {
     }
 }
 
-pub(super) struct SavedCold<'a>(pub &'a Seldom, pub RearmTimer, pub bool);
+/// The Ares wave weapon slot (`ares_wave_weapon_slot`) at its released
+/// position inside `AresPart`. The `EntityStore` column owns the value;
+/// this placeholder serializes the enclosing row's slot and captures
+/// the loaded `u8` into the enclosing `Columns` scope, leaving the
+/// placeholder at its default so a wave-slot-only save materializes no
+/// `AresPart`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct AresWaveWeaponSlot;
+
+impl Serialize for AresWaveWeaponSlot {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        COLUMNS
+            .get()
+            .unwrap_or_default()
+            .ares_wave_weapon_slot
+            .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for AresWaveWeaponSlot {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let slot = u8::deserialize(deserializer)?;
+        read_column(|row| row.ares_wave_weapon_slot = slot);
+        Ok(Self)
+    }
+}
+
+pub(super) struct SavedCold<'a>(pub &'a Seldom, pub RearmTimer, pub bool, pub u8);
 
 impl Serialize for SavedCold<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let columns = Columns {
             rearm: self.1,
             selected: self.2,
+            ares_wave_weapon_slot: self.3,
         };
         COLUMNS.with(|cell| scoped(cell, Some(columns), || self.0.serialize(serializer)))
     }
 }
 
-pub(super) struct LoadedCold(pub Box<Seldom>, pub RearmTimer, pub bool);
+pub(super) struct LoadedCold(pub Box<Seldom>, pub RearmTimer, pub bool, pub u8);
 
 impl<'de> Deserialize<'de> for LoadedCold {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -111,7 +140,12 @@ impl<'de> Deserialize<'de> for LoadedCold {
             scoped(cell, Some(Columns::default()), || {
                 let cold = Box::<Seldom>::deserialize(deserializer)?;
                 let row = cell.get().expect("active entity row");
-                Ok(Self(cold, row.rearm, row.selected))
+                Ok(Self(
+                    cold,
+                    row.rearm,
+                    row.selected,
+                    row.ares_wave_weapon_slot,
+                ))
             })
         })
     }

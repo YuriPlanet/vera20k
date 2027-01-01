@@ -152,6 +152,7 @@ impl<'a> GameEntityWireRef<'a> {
         invulnerability: Option<&'a InvulnerabilityState>,
         foot_air: Option<&'a crate::sim::game_entity::foot_air_state::FootAirState>,
         parasite: &'a crate::sim::combat::parasite_state::FootParasite,
+        ares_wave_weapon_slot: u8,
     ) -> Self {
         let status = hot.status();
         let attachments = entity.attachments();
@@ -235,7 +236,12 @@ impl<'a> GameEntityWireRef<'a> {
             parasite,
             turret_anim_frame: hot.turret_anim_frame(),
             cached_spatial_threat: hot.cached_spatial_threat(),
-            seldom: save_order::SavedCold(&entity.seldom, hot.rearm_timer(), hot.is_selected()),
+            seldom: save_order::SavedCold(
+                &entity.seldom,
+                hot.rearm_timer(),
+                hot.is_selected(),
+                ares_wave_weapon_slot,
+            ),
             kratos_aircraft_attitude,
         }
     }
@@ -433,7 +439,9 @@ impl GameEntityWire {
         Option<InvulnerabilityState>,
         Option<Box<crate::sim::game_entity::foot_air_state::FootAirState>>,
         crate::sim::combat::parasite_state::FootParasite,
+        u8,
     ) {
+        let ares_wave_weapon_slot = self.seldom.3;
         let mut locomotor = self.locomotor;
         let warped = self.being_warped_out.unwrap_or_else(|| {
             // Recover the common latch once for worlds saved before it existed.
@@ -565,6 +573,7 @@ impl GameEntityWire {
             self.invulnerability,
             foot_air,
             self.parasite,
+            ares_wave_weapon_slot,
         )
     }
 }
@@ -593,6 +602,7 @@ mod tests {
                 None,
                 None,
                 parasite,
+                0,
             ))
             .unwrap()
         };
@@ -613,6 +623,7 @@ mod tests {
                 _,
                 _,
                 loaded_parasite,
+                _,
             ) = restored.into_parts();
             assert_eq!(encode(&loaded, &loaded_parasite), bytes);
             (loaded, loaded_parasite)
@@ -670,12 +681,13 @@ mod tests {
                 None,
                 None,
                 &crate::sim::combat::parasite_state::FootParasite::UNLINKED,
+                0,
             ))
             .unwrap()
         };
         let bytes = encode(entity);
         let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-        let (loaded, _, _, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
+        let (loaded, _, _, _, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
         assert_eq!(encode(&loaded), bytes);
         (bytes, loaded)
     }

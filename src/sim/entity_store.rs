@@ -36,6 +36,7 @@
 pub use vera20k_sim_storage::sim::slots::EntitySlot;
 use vera20k_sim_storage::sim::slots::Slots;
 
+mod ares_wave_weapon_slot;
 mod berserk;
 mod blocker_changes;
 mod classes;
@@ -222,6 +223,11 @@ struct Columns {
     /// `insert` installs `UNLINKED` and a load transfers the wire's
     /// value by move.
     parasite: Vec<crate::sim::combat::parasite_state::FootParasite>,
+    /// Ares wave weapon slot (TechnoExt+8 `idxSlot_Wave`), slot-aligned
+    /// with `slots.ids()`. A dense value column: `0` is a real value,
+    /// for stock games and never-fired objects. `insert` installs `0`
+    /// and a load transfers the wire's value by move.
+    ares_wave_weapon_slot: Vec<u8>,
 }
 
 /// Only the entity store decides which mutations affect each reader.
