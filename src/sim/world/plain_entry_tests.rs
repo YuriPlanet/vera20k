@@ -252,11 +252,22 @@ fn stand(
     );
 }
 
-/// Fully cloaked.
-fn cloaked(object: &mut GameEntity) {
+/// Fully cloaked cloak runtime.
+fn fully_cloaked_runtime() -> CloakRuntime {
     let mut cloak = CloakRuntime::new(0);
     cloak.set_state_for_test(2);
-    object.set_cloak_for_test(Some(Box::new(cloak)));
+    cloak
+}
+
+fn cloak_object(sim: &mut Simulation, id: u64) {
+    sim.substrate
+        .entities
+        .set_cloak_for_test(id, Some(fully_cloaked_runtime()));
+}
+
+fn stand_cloaked(sim: &mut Simulation, id: u64, name: &str, house: &str, category: EntityCategory) {
+    stand(sim, id, name, house, category, |_| {});
+    cloak_object(sim, id);
 }
 
 /// Disguised.
@@ -967,7 +978,7 @@ fn a_walked_list_of_several_objects_answers_as_the_full_body() {
         &|sim| {
             stand(sim, 100, "ENGINEER", "Russians", infantry, |_| {});
             stand(sim, 101, "TANK", "Russians", unit, |_| {});
-            stand(sim, 102, "GI", "Russians", infantry, cloaked);
+            stand_cloaked(sim, 102, "GI", "Russians", infantry);
         },
         &[],
     );
@@ -1070,7 +1081,7 @@ fn every_mover_checks_the_same_occupants_with_its_own_rules() {
         [seven, five, seven, five, five, zero, seven],
     );
     priced_as(
-        &|sim| stand(sim, 100, "GI", "Russians", infantry, cloaked),
+        &|sim| stand_cloaked(sim, 100, "GI", "Russians", infantry),
         [one; 7],
     );
     priced_as(
@@ -1094,7 +1105,8 @@ fn every_mover_checks_the_same_occupants_with_its_own_rules() {
     );
     priced_as(
         &|sim| {
-            enemy(sim, 100, cloaked);
+            enemy(sim, 100, |_| {});
+            cloak_object(sim, 100);
             reserve(sim, 0x1c);
         },
         [seven, five, one, one, one, one, one],
@@ -1112,7 +1124,7 @@ fn every_mover_checks_the_same_occupants_with_its_own_rules() {
         &|sim| {
             enemy(sim, 100, |_| {});
             enemy(sim, 101, crushable);
-            stand(sim, 102, "TANK", "Russians", unit, cloaked);
+            stand_cloaked(sim, 102, "TANK", "Russians", unit);
         },
         [seven, one, seven, five, five, one, seven],
     );

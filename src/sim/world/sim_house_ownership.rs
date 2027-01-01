@@ -221,8 +221,9 @@ pub(crate) fn house_added_to_game(
     };
     let owner = entity.owner();
     let category = entity.category();
+    let nominal_survivor = entities.nominal_survivor(stable_id);
     if let Some(house) = houses.get_mut(&owner) {
-        house.add_to_game_tracking(entity);
+        house.add_to_game_tracking(entity, nominal_survivor);
         if category.is_structure() {
             let drain = power_system::building_power_drain(entity, status, rules, interner);
             power_states.house_mut(owner).add_building_drain(drain);

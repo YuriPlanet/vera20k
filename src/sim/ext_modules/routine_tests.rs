@@ -787,9 +787,10 @@ fn attached_routine_respects_cloak_disguise_and_state_hash_neutrality() {
     for id in [arena.us_tank, arena.us_tank2] {
         let mut cloak = CloakRuntime::new(0);
         cloak.set_state_for_test(2);
-        if let Some(ent) = arena.sim.entity_mut_for_test(id) {
-            ent.install_cloak(Some(Box::new(cloak)));
-        }
+        arena
+            .sim
+            .entities_mut_for_test()
+            .install_cloak_record(id, cloak);
     }
 
     let (_, status) = call_action(

@@ -13,7 +13,13 @@ use crate::util::save_codec;
 use serde_json::{Value, json};
 
 fn authority(sim: &Simulation, source: u64, expected_load: bool) -> Value {
-    let actor = sim.test_parts().substrate.entities.get(source).unwrap().clone();
+    let actor = sim
+        .test_parts()
+        .substrate
+        .entities
+        .get(source)
+        .unwrap()
+        .clone();
     let mut hot = sim.test_parts().substrate.entities.hot_of(source).unwrap();
     if expected_load {
         // Unit/Foot Load executes FootClass::Load's audio-reset tail
@@ -23,7 +29,8 @@ fn authority(sim: &Simulation, source: u64, expected_load: bool) -> Value {
         hot.clear_move_sound_for_test();
     }
     let bullets: Vec<_> = sim
-        .test_parts().projectiles
+        .test_parts()
+        .projectiles
         .iter()
         .map(|(_, bullet)| {
             let mut bullet = bullet.clone();
@@ -48,7 +55,7 @@ fn authority(sim: &Simulation, source: u64, expected_load: bool) -> Value {
         crate::util::sparse::Sparse::from_value(*entities.gattling(source));
     let rare_links = crate::util::sparse::Sparse::from_value(*entities.rare_links(source));
     json!({
-        "actor":actor,"actor_hot":crate::util::sha256::sha256_hex(&save_codec::serialize(&crate::sim::game_entity::GameEntityWireRef::from_parts(&actor, hot, &damage_fires, voxel_recoil, entities.rocking(source), entities.berserk(source), entities.low_bridge_tube_slot_at(entities.slot_of(source).unwrap()).as_deref(), &gattling, entities.kratos_aircraft_attitude_slot_at(entities.slot_of(source).unwrap()).as_deref(), &rare_links, entities.invulnerability_slot_at(entities.slot_of(source).unwrap()).as_ref(), entities.foot_air_slot_at(entities.slot_of(source).unwrap()).as_deref(), entities.parasite(source))).unwrap()),
+        "actor":actor,"actor_hot":crate::util::sha256::sha256_hex(&save_codec::serialize(&crate::sim::game_entity::GameEntityWireRef::from_parts(&actor, hot, entities.cloak(source), &damage_fires, voxel_recoil, entities.rocking(source), entities.berserk(source), entities.low_bridge_tube_slot_at(entities.slot_of(source).unwrap()).as_deref(), &gattling, entities.kratos_aircraft_attitude_slot_at(entities.slot_of(source).unwrap()).as_deref(), &rare_links, entities.invulnerability_slot_at(entities.slot_of(source).unwrap()).as_ref(), entities.foot_air_slot_at(entities.slot_of(source).unwrap()).as_deref(), entities.parasite(source), entities.production_start_price(source), entities.nominal_survivor(source))).unwrap()),
         "actor_in_logic":sim.in_logic_vector(actor.stable_id()),
         "bullets":bullets,
         "anims":sim.test_parts().substrate.anims.iter().map(|(_, anim)|
@@ -68,11 +75,13 @@ fn authority(sim: &Simulation, source: u64, expected_load: bool) -> Value {
 }
 
 fn transient_ids(sim: &Simulation, ambient: &AmbientAnims) -> Vec<u64> {
-    sim.test_parts().projectiles
+    sim.test_parts()
+        .projectiles
         .iter()
         .map(|(id, _)| *id)
         .chain(
-            sim.test_parts().substrate
+            sim.test_parts()
+                .substrate
                 .anims
                 .iter()
                 .filter(|(id, _)| !ambient.contains(id))
@@ -128,7 +137,8 @@ fn checkpoint(
         ),
         transients: transient_ids(sim, ambient),
         collapsed: sim
-            .test_parts().map
+            .test_parts()
+            .map
             .overlay_grid
             .as_ref()
             .unwrap()
@@ -163,7 +173,14 @@ fn retail_fv_pursuit_missiles_collapse_and_guard_survive_restore_with_map_streng
     let map_path = directory.path().join("XMP03T4.MAP");
     let pristine = {
         let (healthy, _) = prepared_paid_scene("healthy", Some(&map_path));
-        healthy.sim().test_parts().map.resolved_terrain.as_ref().unwrap().clone()
+        healthy
+            .sim()
+            .test_parts()
+            .map
+            .resolved_terrain
+            .as_ref()
+            .unwrap()
+            .clone()
     };
     let (mut scene, ambient) = prepared_paid_scene("damaged", Some(&map_path));
     assert_eq!(
@@ -204,7 +221,8 @@ fn retail_fv_pursuit_missiles_collapse_and_guard_survive_restore_with_map_streng
                 Some("pursuing")
             }
             1 if sim
-                .test_parts().projectiles
+                .test_parts()
+                .projectiles
                 .iter()
                 .filter(|(_, bullet)| bullet.source_id() == source && bullet.guidance().is_some())
                 .count()
@@ -215,7 +233,8 @@ fn retail_fv_pursuit_missiles_collapse_and_guard_survive_restore_with_map_streng
             2 if output.tick.bridge_state_changed
                 && entities.attack_target_of(source).is_none()
                 && sim
-                    .test_parts().map
+                    .test_parts()
+                    .map
                     .overlay_grid
                     .as_ref()
                     .unwrap()
@@ -281,8 +300,16 @@ fn retail_fv_pursuit_missiles_collapse_and_guard_survive_restore_with_map_streng
             saved.name
         );
         assert_eq!(
-            rng_state(&first.test_parts().scenario_rng, &first.test_parts().main_rng, &first.test_parts().mapgen_rng),
-            rng_state(&second.test_parts().scenario_rng, &second.test_parts().main_rng, &second.test_parts().mapgen_rng)
+            rng_state(
+                &first.test_parts().scenario_rng,
+                &first.test_parts().main_rng,
+                &first.test_parts().mapgen_rng
+            ),
+            rng_state(
+                &second.test_parts().scenario_rng,
+                &second.test_parts().main_rng,
+                &second.test_parts().mapgen_rng
+            )
         );
         assert!(
             rebuilt_graphs(&first) == rebuilt_graphs(&second),
@@ -311,7 +338,11 @@ fn retail_fv_pursuit_missiles_collapse_and_guard_survive_restore_with_map_streng
             );
             assert_eq!(
                 scene.sim().rng_state(),
-                rng_state(&second.test_parts().scenario_rng, &second.test_parts().main_rng, &second.test_parts().mapgen_rng),
+                rng_state(
+                    &second.test_parts().scenario_rng,
+                    &second.test_parts().main_rng,
+                    &second.test_parts().mapgen_rng
+                ),
                 "{} restored RNG{frame}",
                 saved.name
             );
@@ -327,8 +358,23 @@ fn retail_fv_pursuit_missiles_collapse_and_guard_survive_restore_with_map_streng
         for id in saved.transients {
             assert!(scene.sim().test_parts().projectiles.get(id).is_none());
             assert!(scene.sim().test_parts().substrate.anims.get(id).is_none());
-            assert!(!scene.sim().test_parts().substrate.logic.snapshot().contains(&id));
-            assert!(!scene.sim().test_parts().substrate.pending_delete.contains_object(&id));
+            assert!(
+                !scene
+                    .sim()
+                    .test_parts()
+                    .substrate
+                    .logic
+                    .snapshot()
+                    .contains(&id)
+            );
+            assert!(
+                !scene
+                    .sim()
+                    .test_parts()
+                    .substrate
+                    .pending_delete
+                    .contains_object(&id)
+            );
         }
         if saved.collapsed {
             assert!(

@@ -182,7 +182,7 @@ fn an_army_way_weighs_the_enemy_that_beat_it_back() {
 fn a_ground_way_detours_around_a_thin_cliff_splitting_a_tile() {
     use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid, zone_class};
     use crate::rules::locomotor_type::MovementZone;
-    use crate::sim::pathfinding::{PathGrid, passability::LandType, zone_map::ZoneGrid};
+    use crate::sim::pathfinding::{LandType, PathGrid, test_support::ZoneGrid};
 
     // 80x80 ground arena with a 2-cell vertical cliff at x = 41..=42 (inside
     // tile tx = 10, which spans x = 40..=43!) for y = 20..=60. An opening
@@ -295,7 +295,8 @@ fn a_ground_way_takes_a_bridge_an_engineer_just_repaired() {
 fn an_army_uses_the_distant_ramp_even_when_both_cliff_edges_share_a_zone() {
     use crate::map::resolved_terrain::{test_clear_cell, test_grid};
     use crate::rules::locomotor_type::MovementZone;
-    use crate::sim::pathfinding::{PathGrid, zone_map::ZoneGrid};
+    use crate::sim::pathfinding::PathGrid;
+    use crate::sim::pathfinding::zone::ZoneGrid;
 
     // Place the drop both inside a routing tile and on a tile boundary.
     // Every cell is walkable, but the only descent is near the top of the map.

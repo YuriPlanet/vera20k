@@ -19,7 +19,7 @@ use super::view::{Memory, View};
 use crate::rules::locomotor_type::MovementZone;
 use crate::sim::intern::InternedId;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneMap;
+use crate::sim::pathfinding::zone::ZoneMap;
 use crate::sim::world::Simulation;
 
 /// Cells per side of a tile.

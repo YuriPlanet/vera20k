@@ -265,6 +265,7 @@ impl<'a> EntryReadContext<'a> {
         let core = self.entities.core_at(slot);
         Some(BlockerFacts::of(
             entity,
+            self.entities.cloak(entity.stable_id()),
             core.mover_facts(),
             core.body_facing(),
             core.status(),

@@ -6,7 +6,7 @@ use crate::rules::object_type::ObjectCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::team_ai_ini::{AiTriggerOwnerIni, TeamAiDefinitionSource, TeamAiIniRegistry};
 use crate::sim::intern::{InternedId, StringInterner};
-use crate::sim::pathfinding::passability::combine_team_movement_zones;
+use crate::sim::pathfinding::combine_team_movement_zones;
 
 use super::definitions::{
     TeamAiTriggerDefinition, TeamAiTriggerOwner, TeamDefinitions, TeamScriptAction,

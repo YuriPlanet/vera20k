@@ -352,6 +352,7 @@ pub(super) fn gather_with_team(
         let force = force_of(&group, profiles);
         let mobile = group.iter().filter(|u| u.kind != Kind::Infantry).count();
         let center = centroid(&group).unwrap_or(state.rally);
+        let start = way_start(sim, &group, center);
         let minimum = i64::from(tuning.min_attack_value);
         let screening = state.strategy.approach == Approach::Defend
             && force.value < i64::from(tuning.full_attack_value);
@@ -375,7 +376,7 @@ pub(super) fn gather_with_team(
                 let fire = dangers.defense_fire_at(profiles, &force);
                 let reach = group_reach(sim, profiles, &group);
                 let direct =
-                    army_way_with_fire(sim, dangers, &fire, force.hp, reach, center, sector)?;
+                    army_way_with_fire(sim, dangers, &fire, force.hp, reach, start, sector)?;
                 Some(tactics::maybe_flank_way_with_fire(
                     sim,
                     memory,
@@ -387,7 +388,7 @@ pub(super) fn gather_with_team(
                     reach,
                     state.lean,
                     &group,
-                    center,
+                    start,
                     sector,
                     direct,
                 ))
@@ -424,7 +425,7 @@ pub(super) fn gather_with_team(
             state.guard = guard;
             state.via = via;
             state.route = turns;
-            state.step = toward(center, via.unwrap_or(sector), tuning.step_cells);
+            state.step = toward(start, via.unwrap_or(sector), tuning.step_cells);
             state.step_frame = frame;
             let launched = |unit: &&Own| state.wave.contains(&unit.id);
             let marching: Vec<_> = main.iter().copied().filter(launched).collect();
@@ -451,6 +452,7 @@ pub(super) fn gather_with_team(
             .collect();
         let force = force_of(&group, profiles);
         let center = centroid(&group).unwrap_or(state.rally);
+        let start = way_start(sim, &group, center);
         let gathered = frame.saturating_sub(state.mode_frame);
         // The odds each rule asks for, raised by the doubt that attacks
         // which went badly left, and moved a little by the leaning.
@@ -558,7 +560,7 @@ pub(super) fn gather_with_team(
                 let fire = dangers.defense_fire_at(profiles, &force);
                 let reach = group_reach(sim, profiles, &group);
                 let direct =
-                    army_way_with_fire(sim, dangers, &fire, force.hp, reach, center, target.cell)?;
+                    army_way_with_fire(sim, dangers, &fire, force.hp, reach, start, target.cell)?;
                 Some(tactics::maybe_flank_way_with_fire(
                     sim,
                     memory,
@@ -570,7 +572,7 @@ pub(super) fn gather_with_team(
                     reach,
                     state.lean,
                     &group,
-                    center,
+                    start,
                     target.cell,
                     direct,
                 ))
@@ -854,7 +856,7 @@ pub(super) fn gather_with_team(
                 state.guard = guard;
                 state.via = via;
                 state.route = turns;
-                state.step = toward(center, via.unwrap_or(target.cell), tuning.step_cells);
+                state.step = toward(start, via.unwrap_or(target.cell), tuning.step_cells);
                 state.step_frame = frame;
             } else if want_hold_log {
                 let trust_note = if tuning.trust_odds && state.distrust > 0 {
@@ -913,9 +915,16 @@ pub(super) fn gather_with_team(
                 }
                 state.target = None;
                 state.target_cell = cell;
-                state.via = None;
-                state.route.clear();
-                state.step = toward(center, cell, tuning.step_cells);
+                state.route = dangers
+                    .filter(|_| tuning.next_gen)
+                    .and_then(|dangers| army_way(sim, profiles, dangers, main, center, cell))
+                    .map_or_else(Vec::new, |way| turns_before_end(&way));
+                state.via = state.route.first().copied();
+                state.step = toward(
+                    way_start(sim, main, center),
+                    state.via.unwrap_or(cell),
+                    tuning.step_cells,
+                );
                 state.step_frame = frame;
                 launch(state, memory, main, frame);
             }

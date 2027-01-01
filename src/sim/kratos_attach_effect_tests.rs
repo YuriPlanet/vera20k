@@ -2117,11 +2117,7 @@ fn animation_idle_remove_in_cloak_hides_and_respawns() {
         0,
         "cloaking kills the idle animation with RemoveInCloak"
     );
-    sim.substrate
-        .entities
-        .get_mut(target)
-        .unwrap()
-        .install_cloak(None);
+    sim.substrate.entities.remove_cloak(target);
     sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
     assert_eq!(
         sim.anims().count(),
@@ -2166,11 +2162,7 @@ fn animation_translucent_in_cloak_fades_and_restores_idle_anim() {
             .kratos_translucent,
         "cloaking with RemoveInCloak=no turns the idle anim translucent"
     );
-    sim.substrate
-        .entities
-        .get_mut(target)
-        .unwrap()
-        .install_cloak(None);
+    sim.substrate.entities.remove_cloak(target);
     sim.update_kratos_attach_effects(target, &rules, &mut FrameEffects::empty());
     assert!(
         !sim.substrate

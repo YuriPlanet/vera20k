@@ -299,6 +299,7 @@ impl<'a> StandardSeatView<'a> {
             self.sim.resolved_terrain(),
             self.rules,
             entity,
+            self.sim.entities().cloak(entity.stable_id()),
             status,
         ) {
             return Sight::Unseen;
@@ -1703,8 +1704,9 @@ impl<'a> StandardSeatView<'a> {
         {
             return (0, Status::Ok);
         }
-        let fully_cloaked = entity
-            .cloak()
+        let fully_cloaked = sim
+            .entities()
+            .cloak(entity.stable_id())
             .is_some_and(|cloak| cloak.is_fully_cloaked());
         if fully_cloaked && !sim.fog().has_sensor_for_house(self.house(), x, y) {
             return (0, Status::Ok);
@@ -2942,8 +2944,9 @@ impl<'a> StandardSeatView<'a> {
         if allied(sim.interner().resolve(owner)) {
             return (0, Status::Ok);
         }
-        let fully_cloaked = entity
-            .cloak()
+        let fully_cloaked = sim
+            .entities()
+            .cloak(entity.stable_id())
             .is_some_and(|cloak| cloak.is_fully_cloaked());
         if fully_cloaked && !sim.fog().has_sensor_for_house(house, x, y) {
             return (0, Status::Ok);
@@ -3215,7 +3218,10 @@ impl<'a> StandardSeatView<'a> {
         if !self.cell_in_sight(x, y) {
             return (0, Status::Ok);
         }
-        let fully_cloaked = entity.cloak().is_some_and(|cloak| cloak.is_fully_cloaked());
+        let fully_cloaked = sim
+            .entities()
+            .cloak(entity.stable_id())
+            .is_some_and(|cloak| cloak.is_fully_cloaked());
         let visible = !fully_cloaked || sim.fog().has_sensor_for_house(house, x, y);
         (i64::from(visible), Status::Ok)
     }

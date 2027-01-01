@@ -370,6 +370,24 @@ impl ObjectType {
         phobos && self.multi_weapon && self.weapon_count > 0 && !self.is_gattling && !self.gunner
     }
 
+    /// Phobos `AutoTargetOwnPosition=`; inactive while the Phobos switch is
+    /// off, matching the extension reader's gate.
+    pub fn auto_target_own_position_enabled(&self, phobos: bool) -> bool {
+        phobos && self.auto_target_own_position
+    }
+
+    /// Phobos `AutoTargetOwnPosition.Self=`: pass the object itself to
+    /// `Assign_Target` rather than its own cell; native `Assign_Target` then
+    /// folds that self target to the object's cell (`0x006FCEB8`).
+    pub fn auto_target_own_position_targets_self(&self) -> bool {
+        self.auto_target_own_position_self
+    }
+
+    /// Phobos `RevengeWeapon=`, active only while Phobos is on.
+    pub fn revenge_weapon_name(&self, phobos: bool) -> Option<&str> {
+        phobos.then_some(self.revenge_weapon.as_deref()).flatten()
+    }
+
     /// Number of leading weapon slots evaluated by Phobos `MultiWeapon`
     /// selection and guard range (`MultiWeapon.SelectCount=`, default 2,
     /// bounded by `WeaponCount` and `weapon_record_count()`).
@@ -2353,6 +2371,19 @@ impl ObjectType {
             self.voice_elite_weapon_attacks.clear();
             self.voice_elite_weapon_attack_suppressed.clear();
         }
+        // Rules passes store resolved cues when SOUNDMD was already fixed, and
+        // raw names when a fixture deferred sound binding. Reconcile both
+        // against the one catalog being bound now.
+        for voices in [
+            &mut self.voice_weapon_attacks,
+            &mut self.voice_elite_weapon_attacks,
+        ] {
+            for cue in voices {
+                *cue = cue
+                    .as_deref()
+                    .and_then(|name| sounds.get(name).map(|entry| entry.id.clone()));
+            }
+        }
         if crate::rules::ares_switch::ares_way() {
             self.ares_voice_repair = section
                 .and_then(|section| sounds.read_rules_reference(section, "VoiceRepair", None));
@@ -2513,6 +2544,7 @@ impl ObjectType {
             &self.voice_capture,
             &self.voice_pickup,
             &self.ares_voice_repair,
+            &self.phobos_voice_ifv_repair,
             &self.create_sound,
             &self.damage_sound,
             &self.crashing_sound,

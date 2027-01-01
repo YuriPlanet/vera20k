@@ -1054,7 +1054,7 @@ pub(crate) enum DamageNote {
     Area {
         impact: crate::sim::projectile::ProjectileCoord,
         damage: i32,
-        affects_tiberium: bool,
+        kind: crate::sim::combat::world_receiver::AreaDamageKind,
         origin: (u64, Option<InternedId>, InternedId),
     },
     /// One receiver of a non-combat area hit, checked live as the area's
@@ -2701,7 +2701,7 @@ impl Simulation {
             DamageNote::Area {
                 impact,
                 damage,
-                affects_tiberium,
+                kind,
                 origin,
             } => {
                 // The callee named a warhead the rules hold.
@@ -2713,7 +2713,7 @@ impl Simulation {
                         impact,
                         damage,
                         warhead,
-                        affects_tiberium,
+                        kind,
                         origin,
                         frame_effects,
                     );

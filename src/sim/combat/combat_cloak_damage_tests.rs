@@ -90,11 +90,11 @@ fn store(attacker_type: &str, attacker_owner: &str) -> EntityStore {
         &mut store,
         GameEntity::test_default(1, attacker_type, attacker_owner, 10, 10),
     );
-    let mut victim = GameEntity::test_default(2, "DLPH", "Soviet", 11, 10);
+    let victim = GameEntity::test_default(2, "DLPH", "Soviet", 11, 10);
     let mut cloak = CloakRuntime::new(0);
     cloak.establish_unlimbo_fully_cloaked();
-    victim.install_cloak(Some(Box::new(cloak)));
     insert_live(&mut store, victim);
+    store.install_cloak_record(2, cloak);
     store
 }
 
@@ -182,11 +182,12 @@ fn hit_records(
         &mut sound_sink,
     );
 
-    let (victim, victim_core) = entities
+    let cloak_state = entities.cloak(2).map_or(-1, |cloak| cloak.state());
+    let (_, victim_core) = entities
         .get_with_core(2)
         .expect("victim survives the fixture");
     Landed {
-        cloak_state: victim.cloak().map_or(-1, |cloak| cloak.state()),
+        cloak_state,
         sounds: collected,
         victim_hp: victim_core.health().current(),
     }

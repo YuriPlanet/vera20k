@@ -384,7 +384,8 @@ impl RetailRulesSources {
                         .map_err(|error| {
                             log::warn!("Failed to parse startup rules projection: {error}")
                         })
-                        .ok();
+                        .ok()
+                        .map(|rules| *rules);
                     if let Some(rules) = compatibility_rules.as_mut() {
                         native_owner.bind_type_audio_references(rules, &processed);
                     }
