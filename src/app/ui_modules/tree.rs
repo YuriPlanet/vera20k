@@ -67,9 +67,24 @@ pub(crate) const MAP_LAYOUT: Origin = Origin::External(3);
 /// The player's co-pilot client module's nodes (`Copilots/<name>.wasm`).
 pub(crate) const PLAYER_MODULE: Origin = Origin::External(4);
 
-/// The published Auto Commander sends literal English button captions. Give
-/// those exact buttons string-table labels so measurement and drawing use the
-/// same translation. Other co-pilots can use the same words independently.
+/// Auto Commander sends literal English captions. Keep the original for
+/// players whose installed language files predate these string-table keys.
+pub(super) const AUTO_COMMANDER_BUTTONS: [(&str, &str); 12] = [
+    ("Auto Commander: ON", "VERA:AutoCommanderOn"),
+    ("Auto Commander: OFF", "VERA:AutoCommanderOff"),
+    ("Settings", "VERA:AutoCommanderSettings"),
+    ("Close", "VERA:AutoCommanderClose"),
+    ("Build Base: ON", "VERA:AutoCommanderBuildOn"),
+    ("Build Base: OFF", "VERA:AutoCommanderBuildOff"),
+    ("Train Army: ON", "VERA:AutoCommanderTrainOn"),
+    ("Train Army: OFF", "VERA:AutoCommanderTrainOff"),
+    ("Fight & Attack: ON", "VERA:AutoCommanderFightOn"),
+    ("Fight & Attack: OFF", "VERA:AutoCommanderFightOff"),
+    ("Superweapons: ON", "VERA:AutoCommanderSuperweaponsOn"),
+    ("Superweapons: OFF", "VERA:AutoCommanderSuperweaponsOff"),
+];
+
+/// Only the loaded co-pilot's own buttons get its translations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PlayerLabels {
     Original,
@@ -91,21 +106,10 @@ impl PlayerLabels {
         if self == Self::Original {
             return text;
         }
-        match text {
-            "Auto Commander: ON" => "VERA:AutoCommanderOn",
-            "Auto Commander: OFF" => "VERA:AutoCommanderOff",
-            "Settings" => "VERA:AutoCommanderSettings",
-            "Close" => "VERA:AutoCommanderClose",
-            "Build Base: ON" => "VERA:AutoCommanderBuildOn",
-            "Build Base: OFF" => "VERA:AutoCommanderBuildOff",
-            "Train Army: ON" => "VERA:AutoCommanderTrainOn",
-            "Train Army: OFF" => "VERA:AutoCommanderTrainOff",
-            "Fight & Attack: ON" => "VERA:AutoCommanderFightOn",
-            "Fight & Attack: OFF" => "VERA:AutoCommanderFightOff",
-            "Superweapons: ON" => "VERA:AutoCommanderSuperweaponsOn",
-            "Superweapons: OFF" => "VERA:AutoCommanderSuperweaponsOff",
-            _ => text,
-        }
+        AUTO_COMMANDER_BUTTONS
+            .iter()
+            .find_map(|&(caption, key)| (caption == text).then_some(key))
+            .unwrap_or(text)
     }
 }
 

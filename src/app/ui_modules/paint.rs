@@ -63,7 +63,7 @@ use crate::render::ui_pictures::{ArtPlay, ButtonLook, UiPictures, is_picture_nam
 use crate::ui::added_parts::{Holder, TextValue};
 
 use super::UiModules;
-use super::tree::{Measure, UiTree};
+use super::tree::{AUTO_COMMANDER_BUTTONS, Measure, UiTree};
 
 /// The two layers the frame draws, bottom to top.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -182,12 +182,23 @@ fn label_text(csf: Option<&CsfFile>, label: &str) -> String {
     if let Some(text) = csf.and_then(|csf| csf.get(label)) {
         return text.to_owned();
     }
-    if label.starts_with("VERA:AutoCommander")
-        && let Some(text) = crate::i18n::find(label)
-    {
-        return text;
+    if label.starts_with("VERA:AutoCommander") {
+        if crate::i18n::show_string_keys() {
+            return label.to_ascii_uppercase();
+        }
+        return auto_commander_text(label, crate::i18n::find(label));
     }
     label.to_owned()
+}
+
+fn auto_commander_text(label: &str, translation: Option<String>) -> String {
+    translation.unwrap_or_else(|| {
+        AUTO_COMMANDER_BUTTONS
+            .iter()
+            .find_map(|&(caption, key)| (key == label).then_some(caption))
+            .unwrap_or(label)
+            .to_owned()
+    })
 }
 
 /// Lays out and paints the match's client nodes for the frame about to be
@@ -613,6 +624,16 @@ mod tests {
             label_text(None, "VERA:AutoCommanderFuture"),
             "VERA:AutoCommanderFuture"
         );
+    }
+
+    #[test]
+    fn auto_commander_keeps_readable_buttons_with_older_language_files() {
+        for (caption, key) in AUTO_COMMANDER_BUTTONS {
+            assert_eq!(auto_commander_text(key, None), caption);
+        }
+        let key = "VERA:AutoCommanderSettings";
+        assert_eq!(auto_commander_text(key, Some("设置".into())), "设置");
+        assert_eq!(auto_commander_text("Future task", None), "Future task");
     }
 
     #[test]
