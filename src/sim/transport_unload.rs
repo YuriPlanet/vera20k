@@ -822,7 +822,17 @@ fn eject_head_passenger(
                     flags: 0,
                 });
             }
-            crate::sim::commander_bridge::observe_exit(sim, rules, transport_id, pax_id);
+            crate::sim::commander_bridge::observe_exit(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.houses,
+                rules,
+                transport_id,
+                pax_id,
+            );
             Ok(())
         },
         effects,
@@ -2330,7 +2340,17 @@ fn eject_from_aircraft(
                     .with_unlimbo_facing(Some(facing)),
             );
             DepartureFailure::from_ground_reveal(outcome)?;
-            crate::sim::commander_bridge::observe_exit(sim, rules, aircraft_id, pax_id);
+            crate::sim::commander_bridge::observe_exit(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.fog,
+                &sim.house_alliances,
+                &mut sim.houses,
+                rules,
+                aircraft_id,
+                pax_id,
+            );
             // KickOutUnit leaves the passenger's target alone
             // (`0x00415BF9..0x00415C21`).
             // Aircraft415C05 queues Move directly before destination415C21,

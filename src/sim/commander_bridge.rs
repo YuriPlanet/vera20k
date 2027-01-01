@@ -35,39 +35,41 @@ use crate::sim::world::{FrameEffects, Simulation, TypeTechLevels};
 
 /// A completed vehicle exit is visible evidence even when the passenger
 /// takes on a friendly disguise. No inspection of units still in the hold.
-pub(crate) fn observe_exit(sim: &mut Simulation, rules: &RuleSet, vehicle: u64, passenger: u64) {
+pub(crate) fn observe_exit(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &crate::sim::vision::FogState,
+    alliances: &crate::sim::house_diplomacy::HouseAlliances,
+    houses: &mut Houses,
+    rules: &RuleSet,
+    vehicle: u64,
+    passenger: u64,
+) {
     use crate::map::entities::EntityCategory;
-    let Some(unit) = sim.entities().get(passenger) else {
+    let Some(unit) = entities.get(passenger) else {
         return;
     };
-    let Some(ty) = sim.interner().object_type(unit.type_ref(), rules) else {
+    let Some(ty) = interner.object_type(unit.type_ref(), rules) else {
         return;
     };
     if !unit.category().is_infantry() || !(ty.engineer || (ty.agent && ty.infiltrate)) {
         return;
     }
-    let Some(carrier) = sim.entities().get(vehicle) else {
+    let Some(carrier) = entities.get(vehicle) else {
         return;
     };
     let cell = (unit.position.rx(), unit.position.ry());
-    let hostile = |owner, other| {
-        owner != other
-            && !sim
-                .house_alliances()
-                .is_allied(sim.interner(), owner, other)
-    };
+    let hostile = |owner, other| owner != other && !alliances.is_allied(interner, owner, other);
     let mut witnesses = std::collections::BTreeSet::new();
-    for (site, status) in sim
-        .entities()
-        .values_of_category_with_status(EntityCategory::Structure)
-    {
+    for (site, status) in entities.values_of_category_with_status(EntityCategory::Structure) {
         let owner = site.owner();
         if !status.is_object_alive()
             || status.is_dying()
             || status.in_limbo()
             || !hostile(owner, carrier.owner())
             || !hostile(owner, unit.owner())
-            || !sim.houses().get(&owner).is_some_and(|h| {
+            || !houses.get(&owner).is_some_and(|h| {
                 h.plays_commander()
                     && !h.is_defeated()
                     && h.ai_rules(rules)
@@ -77,7 +79,7 @@ pub(crate) fn observe_exit(sim: &mut Simulation, rules: &RuleSet, vehicle: u64, 
         {
             continue;
         }
-        let Some(b) = sim.interner().object_type(site.type_ref(), rules) else {
+        let Some(b) = interner.object_type(site.type_ref(), rules) else {
             continue;
         };
         if b.wall || b.gate || b.insignificant || (ty.engineer && !b.capturable) {
@@ -92,26 +94,26 @@ pub(crate) fn observe_exit(sim: &mut Simulation, rules: &RuleSet, vehicle: u64, 
         let y = axis(cell.1, site.position.ry(), h);
         if x * x + y * y <= 25
             && identified_by(
-                sim.interner(),
-                sim.session(),
-                sim.fog(),
-                sim.house_alliances(),
+                interner,
+                session,
+                fog,
+                alliances,
                 carrier,
-                sim.entities().cloak(vehicle),
+                entities.cloak(vehicle),
                 rules,
                 owner,
             )
             && crate::sim::world::object_visible_on_known_cell(
-                sim.interner(),
-                sim.session(),
-                sim.fog(),
-                sim.house_alliances(),
+                interner,
+                session,
+                fog,
+                alliances,
                 unit,
-                sim.entities().cloak(passenger),
+                entities.cloak(passenger),
                 rules,
                 owner,
             )
-            && sim.fog().by_owner().get(&owner).is_none_or(|fog| {
+            && fog.by_owner().get(&owner).is_none_or(|fog| {
                 fog.is_visible(cell.0, cell.1)
                     && fog.is_visible(carrier.position.rx(), carrier.position.ry())
             })
@@ -119,13 +121,9 @@ pub(crate) fn observe_exit(sim: &mut Simulation, rules: &RuleSet, vehicle: u64, 
             witnesses.insert(owner);
         }
     }
-    let frame = sim.session().battle_frame();
+    let frame = session.battle_frame();
     for owner in witnesses {
-        if let Some(state) = sim
-            .houses
-            .get_mut(&owner)
-            .and_then(|h| h.vera_commander_mut())
-        {
+        if let Some(state) = houses.get_mut(&owner).and_then(|h| h.vera_commander_mut()) {
             state.army.observed_drops.insert(passenger, frame);
         }
     }

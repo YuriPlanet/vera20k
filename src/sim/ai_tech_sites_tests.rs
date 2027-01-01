@@ -2366,7 +2366,17 @@ fn a_concealed_transport_does_not_give_away_its_passenger() {
         .entities_mut_for_test()
         .install_cloak_record(car, cloak);
     for (s, expected) in [(&mut hidden, false), (&mut sim, true)] {
-        crate::sim::commander_bridge::observe_exit(s, &rules, car, passenger);
+        crate::sim::commander_bridge::observe_exit(
+            &s.substrate.entities,
+            &s.interner,
+            &s.session,
+            &s.fog,
+            &s.house_alliances,
+            &mut s.houses,
+            &rules,
+            car,
+            passenger,
+        );
         assert_eq!(
             s.houses[&owner]
                 .vera_commander()
