@@ -99,16 +99,13 @@ pub(crate) fn reset_parasite_grapple(
 /// Put the grapple's phase, stage and delay back. Answers the held animation,
 /// which the caller destroys before [`clear_grapple`].
 pub(super) fn reset_grapple_progress(entities: &mut EntityStore, owner: u64) -> Option<u64> {
-    let state = entities.get_mut(owner)?.parasite_class_mut()?;
+    let state = entities.parasite_class_mut(owner)?;
     state.grapple_mut().reset_progress()
 }
 
 /// Clear the held pointer and the invalidation latch with the rest.
 pub(super) fn clear_grapple(entities: &mut EntityStore, owner: u64) {
-    if let Some(state) = entities
-        .get_mut(owner)
-        .and_then(|entity| entity.parasite_class_mut())
-    {
+    if let Some(state) = entities.parasite_class_mut(owner) {
         state.grapple_mut().clear_all();
     }
 }
@@ -126,11 +123,7 @@ fn advance_grapple_stage(
         .entities
         .body_facing_current(victim, session.binary_frame())
         .unwrap_or(0);
-    let Some(state) = substrate
-        .entities
-        .get_mut(owner)
-        .and_then(|entity| entity.parasite_class_mut())
-    else {
+    let Some(state) = substrate.entities.parasite_class_mut(owner) else {
         return false;
     };
     let (base, cadence) = match state.grapple().phase() {
@@ -176,11 +169,7 @@ pub(super) fn start_grapple_roll(
     rules: &RuleSet,
 ) {
     let choice = rng.next_range_i32_inclusive(0, 1);
-    if let Some(state) = substrate
-        .entities
-        .get_mut(owner)
-        .and_then(|entity| entity.parasite_class_mut())
-    {
+    if let Some(state) = substrate.entities.parasite_class_mut(owner) {
         state
             .grapple_mut()
             .enter_phase(if choice == 0 { 3 } else { 2 });
@@ -263,12 +252,11 @@ pub(super) fn grapple_step(
     let ParasiteVisit { owner, victim, .. } = *visit;
     substrate
         .entities
-        .get_mut(victim)
+        .parasite_mut(victim)
         .unwrap()
-        .parasite_mut()
         .arm_paralysis(session.binary_frame(), visit.warhead.paralyzes);
     let grapple = |substrate: &ObjectSubstrate| {
-        let state = substrate.entities.get(owner).unwrap().parasite().class();
+        let state = substrate.entities.parasite(owner).class();
         let grapple = state.unwrap().grapple();
         (grapple.phase(), grapple.stage())
     };
@@ -289,9 +277,12 @@ pub(super) fn grapple_step(
         1 => GrappleStep::Hold,
         2 | 3 => {
             if advance_grapple_stage(session, substrate, owner, victim) {
-                let state = substrate.entities.get_mut(owner).unwrap();
-                let state = state.parasite_class_mut().unwrap();
-                state.grapple_mut().enter_phase(4);
+                substrate
+                    .entities
+                    .parasite_class_mut(owner)
+                    .unwrap()
+                    .grapple_mut()
+                    .enter_phase(4);
                 advance_grapple_stage(session, substrate, owner, victim);
             }
             let (_, stage) = grapple(substrate);
@@ -324,16 +315,16 @@ pub(super) fn open_grapple(
 /// Whether `owner` still holds `victim`.
 pub(super) fn grapple_holds(entities: &EntityStore, owner: u64, victim: u64) -> bool {
     entities
-        .get(owner)
-        .and_then(|entity| entity.parasite().class())
+        .parasite(owner)
+        .class()
         .and_then(|state| state.victim())
         == Some(victim)
 }
 
 /// A squid that let go can act at once.
 pub(super) fn end_owner_paralysis(entities: &mut EntityStore, owner: u64, frame: u32) {
-    if let Some(source) = entities.get_mut(owner) {
-        source.parasite_mut().end_paralysis(frame);
+    if let Some(parasite) = entities.parasite_mut(owner) {
+        parasite.end_paralysis(frame);
     }
 }
 
@@ -350,8 +341,8 @@ pub(super) fn attach_grapple_anim(
 ) {
     let Some(anim) = substrate
         .entities
-        .get(owner)
-        .and_then(|entity| entity.parasite().class())
+        .parasite(owner)
+        .class()
         .and_then(|state| state.grapple().anim())
     else {
         return;
@@ -733,11 +724,7 @@ impl GrappleCull {
 impl crate::sim::world::ObjectSubstrate {
     /// PointerExpired62A484..62A490, reached by Anim's dedicated subscribers.
     pub(crate) fn parasite_anim_pointer_expired(&mut self, owner: u64, expired: u64) {
-        if let Some(state) = self
-            .entities
-            .get_mut(owner)
-            .and_then(|entity| entity.parasite_class_mut())
-        {
+        if let Some(state) = self.entities.parasite_class_mut(owner) {
             state.grapple_mut().expire_anim(expired);
         }
     }

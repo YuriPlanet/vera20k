@@ -363,30 +363,7 @@ impl RulesPassProcessor {
                     self.family_mut(RulesTypeFamily::SuperWeapon)[index]
                         .super_weapon_aux_building = building;
                 }
-                #[cfg(feature = "phobos")]
-                {
-                    // Phobos SWTypeExt reads its three gates in the same
-                    // ordered body as the Ares keys: level first, then the two
-                    // techno vectors. An absent key retains, a reached empty
-                    // list replaces.
-                    let mut availability = self.family_mut(RulesTypeFamily::SuperWeapon)[index]
-                        .super_weapon_phobos_availability
-                        .clone();
-                    availability
-                        .set_tech_level(raw.read_int("SW.TechLevel", availability.tech_level()));
-                    if let Some(aux) =
-                        self.resolve_existing_techno_list_from(&raw, "SW.AuxTechnos", 0x800)
-                    {
-                        availability.set_aux_technos(aux);
-                    }
-                    if let Some(neg) =
-                        self.resolve_existing_techno_list_from(&raw, "SW.NegTechnos", 0x800)
-                    {
-                        availability.set_neg_technos(neg);
-                    }
-                    self.family_mut(RulesTypeFamily::SuperWeapon)[index]
-                        .super_weapon_phobos_availability = availability;
-                }
+                self.process_phobos_super_weapon(index, &raw, _fixed_eva);
                 if ares_way {
                     let _ares = crate::rules::ares_switch::ares_reads();
                     // LoadFromINIFile10033250: the first call runs the Type

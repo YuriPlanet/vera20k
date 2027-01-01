@@ -481,6 +481,12 @@ pub(crate) fn dispatch_retail_hotkey(
     settings: &mut RetailOptionsProfile,
     command: HotkeyCommand,
 ) {
+    if crate::app::input::hotkeys::is_controller_command(command)
+        && !match_state.input.controller_keys()
+        && !match_state.sim_runtime.copilot_active()
+    {
+        return;
+    }
     let mut sounds = UiSounds::default();
     if matches!(
         command,
@@ -1301,6 +1307,7 @@ pub(crate) fn dispatch_retail_hotkey(
                 match_state.sim_runtime.toggle_copilot(match_state.live_network.as_mut(),
                     || Box::new(WasmCopilot::default()))
             };
+            match_state.refresh_network_controller_keys();
             let message = result.unwrap_or_else(|error| format!("Copilot OFF: {error}"));
             log::info!(target: "copilot", "{message}");
             let mut ctx = match_state.message_ctx(platform, renderer, diag, frontend,

@@ -13,7 +13,7 @@ mod movement_phase;
 #[cfg(all(test, tests_sim_world_t_z))]
 pub(super) use movement_phase::serial_arrivals_for_test;
 
-use super::{Simulation, techno_ai};
+use super::{NavigationRequests, Simulation, techno_ai};
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
@@ -173,7 +173,6 @@ pub(super) struct LiveObjectPassOutcome {
     /// which just left already has an empty tube byte.
     pub(super) tube_turns: std::collections::BTreeSet<u64>,
     pub destroyed_structure: bool,
-    pub bridge_state_changed: bool,
     ownership_changed: bool,
 }
 
@@ -186,7 +185,6 @@ impl LiveObjectPassOutcome {
 #[derive(Default)]
 pub(crate) struct GroundLocomotorOutcome {
     pub(super) movement: movement::MovementTickStats,
-    pub(super) bridge_state_changed: bool,
 }
 
 #[derive(Default)]
@@ -194,11 +192,16 @@ pub(super) struct ObjectTurnOutcome {
     tube_turn: bool,
     movement: movement::MovementTickStats,
     destroyed_structure: bool,
-    bridge_state_changed: bool,
     ownership_changed: bool,
     /// When running [`TurnStage::PreMovement`], the Foot suspended before its
     /// locomotor Process so the parallel movement phase can batch it.
     suspended: Option<movement::parallel_pass::MoveCandidate>,
+}
+
+/// Whether a structure was removed since `generation` was sampled, so a phase
+/// reacts only to its own events and not to earlier phases' frame-wide flag.
+fn structure_changed_since(navigation: &NavigationRequests, generation: u64) -> bool {
+    navigation.structure_generation() != generation
 }
 
 /// Phase salts for independent per-object, per-phase deterministic RNG streams
@@ -239,23 +242,18 @@ pub(crate) struct LocomotorProcess {
     /// FootClass::AI admitted the Process (`0x004DA806..0x004DA877`).
     admitted: bool,
     movement: movement::MovementTickStats,
-    bridge_state_changed: bool,
     /// The Process ran `Per_Cell_Process(2)`: a Hover, tube-exit, touchdown
     /// or warp arrival.
     per_cell_ran: bool,
-    /// The Process UnInit its owner: an aircraft impact or a dead missile.
+    /// The process lost its owner to an impact, removal or warp weapon.
     ended: bool,
 }
 
 impl LocomotorProcess {
-    pub(crate) fn bridge_state_changed(&self) -> bool {
-        self.bridge_state_changed
-    }
     fn from_ground(ground: GroundLocomotorOutcome) -> Self {
         Self {
             admitted: true,
             movement: ground.movement,
-            bridge_state_changed: ground.bridge_state_changed,
             per_cell_ran: false,
             ended: false,
         }
@@ -492,7 +490,6 @@ impl Simulation {
         {
             return Ok(LocomotorProcess {
                 admitted: true,
-                bridge_state_changed: module.bridge_state_changed,
                 per_cell_ran: module.per_cell_ran,
                 ..LocomotorProcess::default()
             });
@@ -523,7 +520,6 @@ impl Simulation {
                 self.process_hover_locomotor(stable_id, rules, overlay_registry, &mut ctx.effects)
                     .map(|hover| LocomotorProcess {
                         admitted: true,
-                        bridge_state_changed: hover.bridge_state_changed,
                         per_cell_ran: hover.per_cell_ran,
                         ..LocomotorProcess::default()
                     })
@@ -533,11 +529,10 @@ impl Simulation {
             }
             LocomotorKind::Teleport => self.process_teleport_locomotor(stable_id, rules, ctx),
             LocomotorKind::Rocket => {
-                let outcome = self.process_rocket(stable_id, rules, &mut ctx.effects);
+                self.process_rocket(stable_id, rules, &mut ctx.effects);
                 Ok(process_rocket_locomotor(
                     &self.substrate.entities,
                     stable_id,
-                    outcome.bridge_state_changed,
                 ))
             }
             LocomotorKind::Tunnel => {
@@ -564,7 +559,6 @@ impl Simulation {
                 );
                 Ok(LocomotorProcess {
                     admitted: true,
-                    bridge_state_changed: tunnel.bridge_state_changed,
                     per_cell_ran: tunnel.per_cell_ran,
                     ..LocomotorProcess::default()
                 })
@@ -617,13 +611,12 @@ impl Simulation {
             overlay_registry,
             effects,
         )?;
-        process.bridge_state_changed |= air.bridge_state_changed;
         if air.touched_down && jumpjet {
             // Jumpjet54C8F0/54C8FF run the class PerCell2 and NULL
             // setter synchronously while the installed instance is phase4.
             process.per_cell_ran = true;
         } else if air.touched_down {
-            process.bridge_state_changed |= self.per_cell_process(
+            self.per_cell_process(
                 stable_id,
                 movement::PerCellReason::Arrival,
                 rules,
@@ -651,8 +644,7 @@ impl Simulation {
         // cleared Object+90 (`0x004DA87E`) and the class AI after it
         // (`AircraftClass::AI 0x00414DAA`).
         if jumpjet {
-            process.bridge_state_changed |=
-                self.jumpjet_crash_impact(stable_id, rules, overlay_registry, effects);
+            self.jumpjet_crash_impact(stable_id, rules, overlay_registry, effects);
         } else {
             self.fly_crash_impact(stable_id, rules, overlay_registry, effects);
         }
@@ -715,10 +707,9 @@ impl Simulation {
             .get(stable_id)
             .is_some_and(|entity| entity.active_chrono_warp().is_some())
         {
-            let bridge_state_changed = self.process_chrono_warp(stable_id, rules, ctx)?;
+            self.process_chrono_warp(stable_id, rules, ctx)?;
             return Ok(LocomotorProcess {
                 admitted: true,
-                bridge_state_changed,
                 per_cell_ran: true,
                 ..LocomotorProcess::default()
             });
@@ -751,6 +742,7 @@ impl Simulation {
             teleport_movement::warp_destination_reached(entity, sim.map.resolved_terrain.as_ref())
         });
         let teleport_relocating = teleport_armed && !teleport_reached;
+        let mut warp_distance: Option<i32> = None;
         if teleport_relocating {
             // `0x007193C7`: the detach sweep (`0x0070D4A0`) with the owner,
             // so every Techno aiming at it restores its mission and takes the
@@ -771,6 +763,15 @@ impl Simulation {
                 stable_id,
                 rules,
             );
+            let warp_out_weapon = if rules.phobos() {
+                sim.substrate
+                    .entities
+                    .get(stable_id)
+                    .and_then(|entity| sim.interner.object_type(entity.type_ref(), rules))
+                    .and_then(|object| object.warp_out_weapon.clone())
+            } else {
+                None
+            };
             // `0x00719442`: the departure WarpOut at its Location.
             teleport_warp_anim(
                 sim.object_placement_scope_depth(),
@@ -797,14 +798,50 @@ impl Simulation {
                 rules,
                 Some(&sim.houses),
             );
+            // Phobos `Hooks.Teleport.cpp`: WarpOutWeapon detonates at the
+            // teleporter right after its departure anim, before the warp
+            // distance is measured. `FireAsSelf` was removed in DevBuild#28,
+            // so the caller and target are both the teleporter itself.
+            if rules.phobos()
+                && let Some(weapon) = warp_out_weapon.as_deref()
+            {
+                if let Some(hit) = crate::sim::world::sim_combat_commit::self_detonation(
+                    &sim.substrate.entities,
+                    &mut sim.interner,
+                    sim.map.resolved_terrain.as_ref(),
+                    stable_id,
+                    weapon,
+                    None,
+                    rules,
+                ) {
+                    sim.commit_projectile_detonations(
+                        rules,
+                        overlay_registry,
+                        &[hit],
+                        &mut ctx.effects,
+                    );
+                }
+            }
+            if rules.phobos() {
+                warp_distance = sim.substrate.entities.get_with_status(stable_id).and_then(
+                    |(entity, status)| {
+                        let destination = entity.teleport_state()?.destination_coord()?;
+                        let owner = crate::sim::movement::ground_pose::object_get_coords(
+                            entity,
+                            status.on_bridge(),
+                            sim.map.resolved_terrain.as_ref(),
+                        );
+                        Some(crate::util::native_x87::sqrt_approx_length([
+                            owner.x.wrapping_sub(destination.x),
+                            owner.z.wrapping_sub(destination.z),
+                            owner.y.wrapping_sub(destination.y),
+                        ]))
+                    },
+                )
+            }
             // 0x007195BF..0x007195CF: a parasite is ejected (ExitUnit, no
             // suppression).
-            if let Some(eater) = sim
-                .substrate
-                .entities
-                .get(stable_id)
-                .and_then(|entity| entity.parasite().eater())
-            {
+            if let Some(eater) = sim.substrate.entities.parasite(stable_id).eater() {
                 sim.parasite_release(eater, ParasiteRelease::Exit, rules, &mut ctx.effects);
             }
             // `0x007195DB` Mark(UP) and `0x007196BF` Mark(DOWN) bracket the
@@ -857,7 +894,7 @@ impl Simulation {
             );
             // Relocation 0x0071971C calls vt+0x18C(2), including a same-cell
             // relocation; ordinary Fly motion has no such call.
-            process.bridge_state_changed |= sim.per_cell_process(
+            sim.per_cell_process(
                 stable_id,
                 movement::PerCellReason::Arrival,
                 rules,
@@ -917,6 +954,57 @@ impl Simulation {
                 rules,
                 Some(&sim.houses),
             );
+            // Phobos `Hooks.Teleport.cpp`: WarpInWeapon / a min-range
+            // replacement detonates at the arrival right after the WarpIn
+            // anim; distance < ChronoRangeMinimum chooses the min-range
+            // weapon, and UseDistanceAsDamage replaces its Damage with the
+            // whole cells crossed.
+            if rules.phobos() {
+                let warp_in: Option<(String, bool)> = sim
+                    .substrate
+                    .entities
+                    .get(stable_id)
+                    .and_then(|entity| sim.interner.object_type(entity.type_ref(), rules))
+                    .and_then(|object| {
+                        let in_min_range = warp_distance
+                            .is_some_and(|distance| distance < object.chrono_range_minimum(rules));
+                        let weapon: Option<&str> = if in_min_range {
+                            object
+                                .warp_in_min_range_weapon
+                                .as_deref()
+                                .or(object.warp_in_weapon.as_deref())
+                        } else {
+                            object.warp_in_weapon.as_deref()
+                        };
+                        weapon.map(|name| {
+                            (
+                                name.to_owned(),
+                                object.warp_in_weapon_use_distance_as_damage,
+                            )
+                        })
+                    });
+                if let Some((weapon, use_distance)) = warp_in {
+                    let damage = use_distance.then(|| {
+                        warp_distance.unwrap_or(0) / crate::util::lepton::LEPTONS_PER_CELL_I32
+                    });
+                    if let Some(hit) = crate::sim::world::sim_combat_commit::self_detonation(
+                        &sim.substrate.entities,
+                        &mut sim.interner,
+                        sim.map.resolved_terrain.as_ref(),
+                        stable_id,
+                        &weapon,
+                        damage,
+                        rules,
+                    ) {
+                        sim.commit_projectile_detonations(
+                            rules,
+                            overlay_registry,
+                            &[hit],
+                            &mut ctx.effects,
+                        );
+                    }
+                }
+            }
         }
         Ok(process)
     }
@@ -926,13 +1014,8 @@ impl Simulation {
 /// which the caller runs) did to the Foot's AI. A detonation UnInits its
 /// owner, which ends `FootClass::AI` and `AircraftClass::AI`
 /// (`0x004DA87A`).
-fn process_rocket_locomotor(
-    entities: &EntityStore,
-    stable_id: u64,
-    bridge_state_changed: bool,
-) -> LocomotorProcess {
+fn process_rocket_locomotor(entities: &EntityStore, stable_id: u64) -> LocomotorProcess {
     let mut process = LocomotorProcess::admitted();
-    process.bridge_state_changed = bridge_state_changed;
     process.ended = !entities.is_object_alive(stable_id);
     process
 }
@@ -1014,10 +1097,7 @@ impl Simulation {
         // locomotor, so it keeps its coordinate, facing and pending route
         // untouched (`TechnoStatus::OnUpdate_Freeze` stops it every update).
         if frozen_for_movement(&self.substrate.entities, &self.interner, stable_id, rules) {
-            return Ok(GroundLocomotorOutcome {
-                movement: Default::default(),
-                bridge_state_changed: false,
-            });
+            return Ok(GroundLocomotorOutcome::default());
         }
         // Sleep-check keeps the full native Process in the loop.
         if !self.idle_sleep.check && self.substrate.entities.is_locomotor_resting(stable_id) {
@@ -1181,7 +1261,7 @@ impl Simulation {
                     overlay_registry,
                 ) {
                     if let movement::MechHead::Completed(head) = head {
-                        outcome.bridge_state_changed |= sim.run_completed_walk_step(
+                        sim.run_completed_walk_step(
                             stable_id,
                             head,
                             rules,
@@ -1198,13 +1278,7 @@ impl Simulation {
                     sim.session.binary_frame(),
                     stable_id,
                 );
-                match sim.process_track_turn(
-                    stable_id,
-                    rules,
-                    overlay_registry,
-                    effects,
-                    &mut outcome.bridge_state_changed,
-                )? {
+                match sim.process_track_turn(stable_id, rules, overlay_registry, effects)? {
                     movement::track_turn::TrackProcessEntry::Movement => {}
                     movement::track_turn::TrackProcessEntry::Tail => {
                         track_process_rest_tail(
@@ -1421,7 +1495,6 @@ impl Simulation {
                     .map_err(|cause| frame_error(sim, cause))?,
                 None => Default::default(),
             };
-            outcome.bridge_state_changed |= pass.bridge_state_changed;
             pending_movement.record_track_movement(pass.moved);
             // Only the FIRST, active-track call tests Process_Track's AL
             // (4B057B). The post-fresh call ignores AL and goes through the
@@ -1468,8 +1541,7 @@ impl Simulation {
             retry = true;
         }
         if let Some((id, head)) = pending_movement.take_walk_per_cell() {
-            outcome.bridge_state_changed |=
-                sim.run_completed_walk_step(id, head, rules, overlay_registry, effects)?;
+            sim.run_completed_walk_step(id, head, rules, overlay_registry, effects)?;
         }
         if let Some((id, coord)) = pending_movement.take_walk_boundary() {
             run_walk_boundary(
@@ -1788,6 +1860,15 @@ impl Simulation {
                         next
                     }
                 };
+                if self.projectiles.get(stable_id).is_some() {
+                    emit_projectile_laser_trail_sample(
+                        &self.substrate.entities,
+                        &self.projectiles,
+                        &mut self.lifecycle_outputs,
+                        stable_id,
+                        rules,
+                    );
+                }
                 if let Err(error) =
                     visit_full_turn(self, stable_id, rules, &mut object_ctx, &mut outcome, None)
                 {
@@ -1843,6 +1924,7 @@ impl Simulation {
                 &self.house_alliances,
                 &*self.team_script_vm,
                 &self.houses,
+                Some(&self.bombs),
                 &self.map,
                 &self.trigger_runtime,
                 self.path_batch.is_some(),
@@ -1858,6 +1940,8 @@ impl Simulation {
             let mut debug_before_list: Vec<
                 Option<crate::sim::debug_event_log::DebugObservation>,
             > = Vec::new();
+            let pass_start_structures = self.navigation_requests.structure_generation();
+            let pass_start_bridges = self.navigation_requests.bridge_generation();
             {
                 let binary_frame = self.session.binary_frame();
                 let house_heal_due = super::techno_ai::house_heal_frame(binary_frame, rules);
@@ -1893,10 +1977,15 @@ impl Simulation {
                             radiation_changed: self.radiation.generation() != rad_gen_before,
                             ownership_changed: outcome.ownership_changed
                                 || self.substrate.entities.owner_changes() != owner_changes_before,
-                            bridge_state_changed: outcome.bridge_state_changed,
+                            bridge_state_changed: self.navigation_requests.bridge_generation()
+                                != pass_start_bridges,
                             building_entries_changed: self.substrate.occupancy.building_entries()
                                 != building_entries_before,
-                            destroyed_structure: outcome.destroyed_structure,
+                            destroyed_structure: outcome.destroyed_structure
+                                || structure_changed_since(
+                                    &self.navigation_requests,
+                                    pass_start_structures,
+                                ),
                             zone_grid_changed: self
                                 .map
                                 .zone_grid
@@ -1957,12 +2046,13 @@ impl Simulation {
                                         .effects
                                         .flush_sound(|| self.client_world(), rules);
                                     if let Some(pending) = DamageConsequences::no_fire(&self.map) {
-                                        let receipt =
+                                        let _ =
                                             pending.commit(self, rules, &mut object_ctx.effects);
-                                        outcome.bridge_state_changed |=
-                                            receipt.bridge_state_changed;
-                                        outcome.destroyed_structure |= receipt.structure_destroyed;
                                     }
+                                    outcome.destroyed_structure |= structure_changed_since(
+                                        &self.navigation_requests,
+                                        pass_start_structures,
+                                    );
                                     changes = None;
                                 }
                                 continue;
@@ -2048,9 +2138,11 @@ impl Simulation {
                         .effects
                         .flush_sound(|| self.client_world(), rules);
                     if let Some(pending) = DamageConsequences::no_fire(&self.map) {
-                        let receipt = pending.commit(self, rules, &mut object_ctx.effects);
-                        outcome.bridge_state_changed |= receipt.bridge_state_changed;
-                        outcome.destroyed_structure |= receipt.structure_destroyed;
+                        let _ = pending.commit(self, rules, &mut object_ctx.effects);
+                        outcome.destroyed_structure |= structure_changed_since(
+                            &self.navigation_requests,
+                            pass_start_structures,
+                        );
                     }
                     // A later turn can remove a mover and reinsert it as a new
                     // registration. Only the appended pass owns its new turn.
@@ -2105,9 +2197,9 @@ impl Simulation {
                 if walked.is_ok()
                     && let Some(pending) = DamageConsequences::no_fire(&self.map)
                 {
-                    let receipt = pending.commit(self, rules, &mut object_ctx.effects);
-                    outcome.bridge_state_changed |= receipt.bridge_state_changed;
-                    outcome.destroyed_structure |= receipt.structure_destroyed;
+                    let _ = pending.commit(self, rules, &mut object_ctx.effects);
+                    outcome.destroyed_structure |=
+                        structure_changed_since(&self.navigation_requests, pass_start_structures);
                 }
 
                 // Fused Phase 2 post-move & Phase 3 post-turn parallel compute,
@@ -2224,6 +2316,19 @@ impl Simulation {
                 let phase4_appended_mark = self.substrate.logic.append_watermark();
                 let phase4_removals_before = self.substrate.logic.removals();
                 if !bullet_ids.is_empty() {
+                    // Phobos `Ext/Bullet/Hooks.cpp:99-124` updates a trail at
+                    // the start of BulletClass::AI, before flight moves it.
+                    // Output copy-only pre-move state for the presentation
+                    // owner; nothing in simulation state or RNG changes.
+                    for &id in bullet_ids.iter() {
+                        emit_projectile_laser_trail_sample(
+                            &self.substrate.entities,
+                            &self.projectiles,
+                            &mut self.lifecycle_outputs,
+                            id,
+                            rules,
+                        );
+                    }
                     let post_flight_bullets = {
                         let _area = crate::sim::frame_profile::area(
                             crate::sim::frame_profile::phase::BULLETS,
@@ -2265,6 +2370,8 @@ impl Simulation {
                     // Invalidate only for changes made since the workers
                     // read the world. Earlier phases are already in that view.
                     let mut flight = LiveObjectPassOutcome::default();
+                    let phase4_structures_before = self.navigation_requests.structure_generation();
+                    let phase4_bridges_before = self.navigation_requests.bridge_generation();
                     let phase4_terrain_objs_before = self.terrain_objects.objects().len();
                     let phase4_wall_epoch_before = self
                         .map
@@ -2282,8 +2389,9 @@ impl Simulation {
                         {
                             continue;
                         }
-                        let geometry_changed = flight.bridge_state_changed
-                            || flight.destroyed_structure
+                        let geometry_changed = flight.destroyed_structure
+                            || self.navigation_requests.bridge_generation()
+                                != phase4_bridges_before
                             || self.terrain_objects.objects().len() != phase4_terrain_objs_before
                             || self
                                 .map
@@ -2316,8 +2424,11 @@ impl Simulation {
                             walked = Err(error);
                             break;
                         }
+                        flight.destroyed_structure |= structure_changed_since(
+                            &self.navigation_requests,
+                            phase4_structures_before,
+                        );
                     }
-                    outcome.bridge_state_changed |= flight.bridge_state_changed;
                     outcome.destroyed_structure |= flight.destroyed_structure;
                     outcome.ownership_changed |= flight.ownership_changed;
                     outcome.tube_turns.append(&mut flight.tube_turns);
@@ -2649,7 +2760,6 @@ fn visit_full_turn(
             if has_world_follow_ups(&sim.substrate.anims, &sim.substrate.discovery_follow_ups) {
                 sim.apply_world_follow_ups(rules, &mut ctx.effects);
             }
-            outcome.bridge_state_changed |= ai.bridge_state_changed;
             outcome.destroyed_structure |= ai.destroyed_structure;
             outcome.ownership_changed |= ai.ownership_changed();
             Ok(())
@@ -2737,7 +2847,6 @@ fn visit_live_object(
         outcome.tube_turns.insert(stable_id);
     }
     outcome.destroyed_structure |= turn.destroyed_structure;
-    outcome.bridge_state_changed |= turn.bridge_state_changed;
     outcome.ownership_changed |= turn.ownership_changed;
     if let Some(candidate) = turn.suspended {
         return Ok(Some(SuspendedFoot {
@@ -2798,6 +2907,33 @@ fn visit_live_object(
     Ok(None)
 }
 
+/// Emit a copy-only pre-move projectile sample for Phobos LaserTrail
+/// presentation. Called at the start of a projectile's Bullet AI in both the
+/// batched (`Phase 4a`) and serial live-object turn passes.
+fn emit_projectile_laser_trail_sample(
+    entities: &EntityStore,
+    projectiles: &crate::sim::projectile::ProjectileStore,
+    lifecycle_outputs: &mut FrameChannel<crate::sim::world::LifecycleOutput>,
+    id: u64,
+    rules: &RuleSet,
+) {
+    if !rules.phobos() || rules.art().laser_trails().is_empty() {
+        return;
+    }
+    let Some(projectile) = projectiles.get(id) else {
+        return;
+    };
+    let owner = entities.get(projectile.source_id()).map(|entity| entity.owner());
+    let sample = crate::sim::world::ProjectileLaserTrailSample {
+        id,
+        projectile_type: projectile.payload().projectile_type(),
+        owner,
+        position: projectile.position(),
+        velocity: projectile.velocity(),
+    };
+    lifecycle_outputs.emit(crate::sim::world::LifecycleOutput::ProjectileLaserTrailSample(sample));
+}
+
 impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn advance_live_object_turn(
@@ -2817,6 +2953,7 @@ impl Simulation {
         object_ctx: &mut techno_ai::ObjectAiCtx<'_>,
     ) -> Result<ObjectTurnOutcome, super::FrameAdvanceError> {
         let sim = self;
+        let structures_at_entry = sim.navigation_requests.structure_generation();
         let overlay_registry = object_ctx.overlay_registry;
         let mut outcome = ObjectTurnOutcome::default();
         // The turn looks this object up by id about a hundred times; from
@@ -2905,8 +3042,8 @@ impl Simulation {
                 if let Some(error) = ai.frame_error.take() {
                     return Err(error);
                 }
-                outcome.bridge_state_changed |= ai.bridge_state_changed;
-                outcome.destroyed_structure |= ai.destroyed_structure;
+                outcome.destroyed_structure |= ai.destroyed_structure
+                    || structure_changed_since(&sim.navigation_requests, structures_at_entry);
                 outcome.ownership_changed |= ai.ownership_changed();
                 // One read serves the three gates after the AI visit.
                 let Some((entity, status)) = sim.substrate.entities.get_with_status(stable_id)
@@ -2977,10 +3114,10 @@ impl Simulation {
                         );
                         // A visit that fires nothing commits no consequences.
                         if let Some(pending) = DamageConsequences::no_fire(&sim.map) {
-                            let receipt = pending.commit(sim, rules, &mut object_ctx.effects);
-                            outcome.bridge_state_changed |= receipt.bridge_state_changed;
-                            outcome.destroyed_structure |= receipt.structure_destroyed;
+                            let _ = pending.commit(sim, rules, &mut object_ctx.effects);
                         }
+                        outcome.destroyed_structure |=
+                            structure_changed_since(&sim.navigation_requests, structures_at_entry);
                     }
                     return Ok(outcome);
                 }
@@ -3068,11 +3205,10 @@ impl Simulation {
                         dose,
                         overlay_registry,
                         &mut object_ctx.effects,
-                        |receipt| {
-                            outcome.destroyed_structure |= receipt.structure_destroyed;
-                            outcome.bridge_state_changed |= receipt.bridge_state_changed;
-                        },
+                        || {},
                     );
+                    outcome.destroyed_structure |=
+                        structure_changed_since(&sim.navigation_requests, structures_at_entry);
                 }
                 // Foot4DA62F reloads Object+90 after the synchronous receiver.
                 if !tube_active_at_entry
@@ -3197,7 +3333,6 @@ impl Simulation {
                     )?;
                     LocomotorProcess {
                         movement: tube.movement,
-                        bridge_state_changed: tube.bridge_state_changed,
                         per_cell_ran: tube.per_cell_ran,
                         ..LocomotorProcess::default()
                     }
@@ -3210,7 +3345,6 @@ impl Simulation {
                     full_drew_scenario_rng |= !sim.scenario_rng.same_state_as(&before);
                 }
                 outcome.movement.merge(process.movement);
-                outcome.bridge_state_changed |= process.bridge_state_changed;
                 // `0x004DA87A`: the Process may have converted or removed the owner.
                 if process.ended || !sim.substrate.entities.is_active(stable_id) {
                     if full_switched_phase && !full_drew_scenario_rng {
@@ -3438,21 +3572,20 @@ impl Simulation {
                     cause,
                 })?;
                 sim.apply_call_follow_ups(rules, &mut object_ctx.effects);
-                let receipt = sim
-                    .infantry_action_turn(
-                        stable_id,
-                        rules,
-                        overlay_registry,
-                        &mut object_ctx.effects,
-                    )
-                    .map_err(|cause| super::FrameAdvanceError {
-                        tick: sim.session.tick(),
-                        binary_frame: sim.session.binary_frame(),
-                        entity_id: stable_id,
-                        cause,
-                    })?;
-                outcome.bridge_state_changed |= receipt.bridge_state_changed;
-                outcome.destroyed_structure |= receipt.structure_destroyed;
+                sim.infantry_action_turn(
+                    stable_id,
+                    rules,
+                    overlay_registry,
+                    &mut object_ctx.effects,
+                )
+                .map_err(|cause| super::FrameAdvanceError {
+                    tick: sim.session.tick(),
+                    binary_frame: sim.session.binary_frame(),
+                    entity_id: stable_id,
+                    cause,
+                })?;
+                outcome.destroyed_structure |=
+                    structure_changed_since(&sim.navigation_requests, structures_at_entry);
                 if !sim.substrate.entities.is_ai_alive(stable_id) {
                     break 'post;
                 }
@@ -3487,6 +3620,8 @@ impl Simulation {
                 &sim.terrain_objects,
                 &sim.substrate.occupancy,
                 &sim.house_alliances,
+                &sim.houses,
+                &sim.bombs,
                 sim.map.resolved_terrain.as_ref(),
                 sim.map.overlay_grid.as_ref(),
                 sim.session.binary_frame(),
@@ -3537,7 +3672,7 @@ impl Simulation {
             if !infantry {
                 // A quiet unit's fire visit fires nothing and changes nothing
                 // (`world::quiet_units`); its commit remains.
-                let receipt = if quiet(sim) {
+                let _ = if quiet(sim) {
                     DamageConsequences::no_fire(&sim.map)
                         .map(|pending| pending.commit(sim, rules, &mut object_ctx.effects))
                         .unwrap_or_default()
@@ -3549,8 +3684,8 @@ impl Simulation {
                         &mut object_ctx.effects,
                     )
                 };
-                outcome.bridge_state_changed |= receipt.bridge_state_changed;
-                outcome.destroyed_structure |= receipt.structure_destroyed;
+                outcome.destroyed_structure |=
+                    structure_changed_since(&sim.navigation_requests, structures_at_entry);
                 // Unit73666B..736685: a visceroid's UpdateVisceroid737180.
                 unit_update_visceroid(
                     sim.playfield_bounds(),

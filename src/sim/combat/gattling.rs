@@ -112,8 +112,6 @@ pub(crate) fn unit_fire_tail(outcome: UnitFireOutcome) -> StageCall {
     }
 }
 
-
-
 /// Whether the unit update advances `+0x148`, the turret animation counter
 /// (`0x007370D5`, `0x007370F2`, `0x0073713A`): a gattling type while its
 /// value is positive after the tail, any other type on OK and REARM.
@@ -334,6 +332,7 @@ pub(crate) fn gattling_increase(
         &obj.gattling_stages,
         elite,
         ticks,
+        rules.phobos(),
         ares_cycle,
         |index| weapon(index).map(|weapon| weapon.map_or(0, |weapon| weapon.report_count())),
         || {
@@ -419,6 +418,77 @@ impl crate::sim::world::Simulation {
     }
 }
 
+/// Phobos `TechnoExt::UpdateGattlingRateDownReset`
+/// (`Ext/Techno/Hooks.cpp` at `SetTarget 0x6FCF3E` and the bare attack-move
+/// writes `0x4DF3D3`/`0x4DF46A`/`0x4DF4A5`). Called after a target store:
+/// when `RateDown.Reset=yes` and the target is absent or changed, the
+/// Gattling value and stage reset, and a previously non-zero stage runs
+/// `GattlingRateDown(0)` through the production update path.
+pub(crate) fn apply_rate_down_target_reset(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    fog: &FogState,
+    alliances: &HouseAlliances,
+    sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
+    houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    super_weapons: &SuperWeapons,
+    terrain_objects: &crate::sim::terrain_object::TerrainObjectStore,
+    id: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+    frame_effects: &mut crate::sim::world::FrameEffects<'_>,
+) {
+    if !rules.phobos() {
+        return;
+    }
+    let Some(entity) = entities.get(id) else {
+        return;
+    };
+    let Some(obj) = interner.object_type(entity.type_ref(), rules) else {
+        return;
+    };
+    if !obj.is_gattling || !obj.phobos_rate_down.reset {
+        return;
+    }
+    let settings = obj.phobos_rate_down;
+    let target_unique = match entities.attack_target_of(id) {
+        Some(crate::sim::combat::TargetKind::Entity(target)) => entities
+            .get(target)
+            .map(|target| target.native_unique_id() as u32)
+            .or_else(|| {
+                terrain_objects
+                    .get(target)
+                    .and_then(|target| target.native_unique_id())
+                    .map(|unique| unique as u32)
+            }),
+        // RESIDUAL: Ground-targeted Cell targets carry map coordinates
+        // rather than an AbstractClass UniqueID, so they currently read
+        // as "no target" and always take the reset branch.
+        _ => None,
+    };
+    let mut state = *entities.gattling(id);
+    let old_stage_nonzero = state.reset_rate_down(&settings, target_unique);
+    entities.set_gattling(id, state);
+    if old_stage_nonzero {
+        gattling_update(
+            entities,
+            interner,
+            session,
+            fog,
+            alliances,
+            sounds,
+            houses,
+            terrain,
+            super_weapons,
+            id,
+            rules,
+            0,
+            frame_effects,
+        );
+    }
+}
+
 /// `UpdateGattlingStage(ticks)` on one techno.
 pub(crate) fn gattling_update(
     entities: &mut EntityStore,
@@ -442,31 +512,57 @@ pub(crate) fn gattling_update(
         return;
     };
     let elite = is_elite(entity);
+    let ammo = entity.ammo_current();
     let mut state = *entities.gattling(id);
-    state.update(&obj.gattling_stages, elite, ticks, || {
-        // Update70E013 reaches Release406060 before latch/value writes,
-        // including an already cleared handle. The sound owner validates
-        // Type0/stale handles. Source: gattling_loop.json's Unit release.
-        sounds.emit(crate::sim::world::SimSoundEvent::GattlingLoopRelease {
-            owner: gattling_sound_owner(id),
+    let settings = obj.phobos_rate_down;
+    // Update70E013 reaches Release406060 before latch/value writes,
+    // including an already cleared handle. The sound owner validates
+    // Type0/stale handles. Source: gattling_loop.json's Unit release.
+    if rules.phobos() {
+        state.update_phobos(&obj.gattling_stages, elite, ticks, &settings, ammo, || {
+            sounds.emit(crate::sim::world::SimSoundEvent::GattlingLoopRelease {
+                owner: gattling_sound_owner(id),
+            });
+            frame_effects.flush_sound(
+                || {
+                    client_world(
+                        session,
+                        interner,
+                        houses,
+                        alliances,
+                        fog,
+                        terrain,
+                        &*entities,
+                        &*sounds,
+                        super_weapons,
+                    )
+                },
+                rules,
+            );
         });
-        frame_effects.flush_sound(
-            || {
-                client_world(
-                    session,
-                    interner,
-                    houses,
-                    alliances,
-                    fog,
-                    terrain,
-                    &*entities,
-                    &*sounds,
-                    super_weapons,
-                )
-            },
-            rules,
-        );
-    });
+    } else {
+        state.update(&obj.gattling_stages, elite, ticks, || {
+            sounds.emit(crate::sim::world::SimSoundEvent::GattlingLoopRelease {
+                owner: gattling_sound_owner(id),
+            });
+            frame_effects.flush_sound(
+                || {
+                    client_world(
+                        session,
+                        interner,
+                        houses,
+                        alliances,
+                        fog,
+                        terrain,
+                        &*entities,
+                        &*sounds,
+                        super_weapons,
+                    )
+                },
+                rules,
+            );
+        });
+    }
     entities.set_gattling(id, state);
 }
 
@@ -538,6 +634,9 @@ pub(crate) fn gattling_limbo(
     entities.set_gattling(id, state);
 }
 
+#[cfg(all(test, tests_sim_combat_d_z))]
+#[path = "gattling_rate_down_tests.rs"]
+mod rate_down_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
 #[path = "gattling_tests.rs"]
 mod tests;

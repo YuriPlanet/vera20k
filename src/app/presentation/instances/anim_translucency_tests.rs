@@ -243,7 +243,9 @@ fn attached_effect_sharing_canopy_art_keeps_its_lighting() {
     // The fall state is one of the rare states stored apart; give them storage
     // so the payload lists the fall state with every other field.
     let mut owner = sim.entities().get(9001).unwrap().clone();
-    owner.parasite_mut();
+    // Fall storage alone materialises the attachments box; parasite state
+    // now lives in the store column, not in the payload.
+    owner.begin_bomb_fall();
     let mut saved = serde_json::to_value(&owner).unwrap();
     saved["attachments"]["fall"]["parachute_animation"] = serde_json::json!(id);
     sim.entities_mut_for_test()
@@ -1181,9 +1183,7 @@ fn free_anim_cloaked_translucency_uses_techno_cloak_state_1_2_only() {
         let mut cloak = CloakRuntime::new(0);
         cloak.set_state_for_test(state);
         sim.entities_mut_for_test()
-            .get_mut_for_test(9001)
-            .unwrap()
-            .set_cloak_for_test(Some(Box::new(cloak)));
+            .set_cloak_for_test(9001, Some(cloak));
         let out = emit(&sim, &rules, id, &atlas);
         assert_eq!(out.len(), 1, "cloak state {state}");
         assert_eq!(
@@ -1198,9 +1198,7 @@ fn free_anim_cloaked_translucency_uses_techno_cloak_state_1_2_only() {
     let mut cloak = CloakRuntime::new(0);
     cloak.set_state_for_test(2);
     sim.entities_mut_for_test()
-        .get_mut_for_test(9001)
-        .unwrap()
-        .set_cloak_for_test(Some(Box::new(cloak)));
+        .set_cloak_for_test(9001, Some(cloak));
     sim.anims_mut_for_test()
         .set_owner_entity_for_test(id, Some(777_777));
     let non_techno = emit(&sim, &rules, id, &atlas);

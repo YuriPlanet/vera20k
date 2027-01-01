@@ -12,7 +12,6 @@ use crate::rules::ares_armor::ArmorCatalog;
 use crate::rules::ares_prerequisites::GenericPrerequisites;
 use crate::rules::armor::armor_index;
 use crate::rules::attach_effect::AttachEffectTypeCatalog;
-use crate::rules::kratos_attach_effect::KratosAeCatalog;
 use crate::rules::color_add::ColorAddSelectors;
 use crate::rules::color_add::ColorAddTable;
 use crate::rules::compatibility::RulesCompatibility;
@@ -23,6 +22,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::ini_parser::IniSection;
 use crate::rules::ini_parser::is_native_none_type_name;
 use crate::rules::insignia_type::InsigniaTypeCatalog;
+use crate::rules::kratos_attach_effect::KratosAeCatalog;
 use crate::rules::missile_spawn::MissileSpawnRules;
 use crate::rules::object_image::ImageTheater;
 use crate::rules::phobos_radiation::RadiationTypeCatalog;
@@ -816,6 +816,52 @@ impl RulesPassProcessor {
             .map(|entry| entry.map(|index| self.resolved_type_key(family, index)))
     }
 
+    /// Phobos `Nullable<T>::Read<true, false>` for a layered scalar reference:
+    /// `ReadString` must return a non-empty value (missing and empty entries keep
+    /// the prior layer), `<default>`/`none`/`<none>` (`IsBlank`) reset the value
+    /// (`Some(None)`), and any other name allocates and resolves as the new
+    /// value. `None` means the key did not decide this layer.
+    pub(super) fn resolve_scalar_clearing_from(
+        &mut self,
+        section: &IniSection,
+        key: &str,
+        family: RulesTypeFamily,
+        capacity: usize,
+    ) -> Option<Option<String>> {
+        let incoming = section.read_string(key, "", capacity);
+        if incoming.is_empty() {
+            return None;
+        }
+        if incoming.eq_ignore_ascii_case("<default>") || is_native_none_type_name(&incoming) {
+            return Some(None);
+        }
+        let index = self.find_or_allocate(family, &incoming)?;
+        Some(Some(self.resolved_type_key(family, index)))
+    }
+
+    /// Phobos `Valueable<T>::Read<true>` for a layered scalar reference:
+    /// `ReadString` must return a non-empty value (missing and empty entries
+    /// keep the prior layer), `none`/`<none>` (`IsBlank`) store the null pointer
+    /// (`Some(None)`), and every other name — including `<default>` — goes to
+    /// `FindOrAllocate`. `None` means the key did not decide this layer.
+    pub(super) fn resolve_scalar_valueable_from(
+        &mut self,
+        section: &IniSection,
+        key: &str,
+        family: RulesTypeFamily,
+        capacity: usize,
+    ) -> Option<Option<String>> {
+        let incoming = section.read_string(key, "", capacity);
+        if incoming.is_empty() {
+            return None;
+        }
+        if is_native_none_type_name(&incoming) {
+            return Some(None);
+        }
+        let index = self.find_or_allocate(family, &incoming)?;
+        Some(Some(self.resolved_type_key(family, index)))
+    }
+
     /// Preserve the actual entry when its stored name alone is ambiguous.
     pub(super) fn resolve_scalar_index_from(
         &mut self,
@@ -1002,6 +1048,32 @@ impl RulesPassProcessor {
                     } else {
                         ares_type_index_of_name(token, ids)
                     }
+                })
+                .collect(),
+        )
+    }
+
+    /// Phobos `ValueableIdxVector<SuperWeaponTypeClass>`: comma-separated
+    /// superweapon section IDs, resolved against the current registry. Unknown
+    /// tokens are skipped; a present empty list clears.
+    pub(super) fn resolve_existing_super_weapon_list_from(
+        &self,
+        section: &IniSection,
+        key: &str,
+    ) -> Option<Vec<String>> {
+        let tokens = section.read_list(key, 2048)?;
+        let members = self.families.get(&RulesTypeFamily::SuperWeapon)?;
+        Some(
+            tokens
+                .into_iter()
+                .filter_map(|token| {
+                    super_weapon_index_of_name(
+                        token,
+                        members
+                            .iter()
+                            .map(|member| member.native_stored_id.as_str()),
+                    )
+                    .map(|index| self.resolved_type_key(RulesTypeFamily::SuperWeapon, index))
                 })
                 .collect(),
         )

@@ -551,7 +551,6 @@ fn prism_support_beam_matches_the_original() {
             supporter,
             &fixture.rules,
             &mut ObjectAiCtx::default(),
-            &mut false,
         );
         assert!(fixture.sim.fire_events.is_empty(), "{name}");
         assert_eq!(
@@ -676,7 +675,6 @@ fn prism_cadence_matches_the_original() {
                     id,
                     &fixture.rules,
                     &mut ObjectAiCtx::default(),
-                    &mut false,
                 );
                 let mission = fixture
                     .sim
@@ -740,7 +738,6 @@ fn prism_cadence_matches_the_original() {
                         id,
                         &fixture.rules,
                         &mut ObjectAiCtx::default(),
-                        &mut false,
                     )
                 });
                 assert_eq!(beaming, native_event("beam").is_some(), "{at} beam");
@@ -900,7 +897,6 @@ fn ares_visit(fixture: &mut Fixture, ids: &[u64]) {
             id,
             &fixture.rules,
             &mut ObjectAiCtx::default(),
-            &mut false,
         );
     }
 }

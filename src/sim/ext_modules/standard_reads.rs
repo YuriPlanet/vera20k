@@ -299,6 +299,7 @@ impl<'a> StandardSeatView<'a> {
             self.sim.resolved_terrain(),
             self.rules,
             entity,
+            self.sim.entities().cloak(entity.stable_id()),
             status,
         ) {
             return Sight::Unseen;
@@ -841,7 +842,7 @@ impl<'a> StandardSeatView<'a> {
             // The shared reader names the parasite. This seat gets that
             // reference only for an object it can see; `HasParasite` says
             // whether one is attached.
-            return Ok(match entity.parasite().eater() {
+            return Ok(match self.sim.entities().parasite(entity.stable_id()).eater() {
                 None => (0, Status::Ok),
                 Some(eater) if self.sees_object_id(eater) => (eater as i64, Status::Ok),
                 Some(_) => HIDDEN,
@@ -1703,8 +1704,9 @@ impl<'a> StandardSeatView<'a> {
         {
             return (0, Status::Ok);
         }
-        let fully_cloaked = entity
-            .cloak()
+        let fully_cloaked = sim
+            .entities()
+            .cloak(entity.stable_id())
             .is_some_and(|cloak| cloak.is_fully_cloaked());
         if fully_cloaked && !sim.fog().has_sensor_for_house(self.house(), x, y) {
             return (0, Status::Ok);
@@ -2942,8 +2944,9 @@ impl<'a> StandardSeatView<'a> {
         if allied(sim.interner().resolve(owner)) {
             return (0, Status::Ok);
         }
-        let fully_cloaked = entity
-            .cloak()
+        let fully_cloaked = sim
+            .entities()
+            .cloak(entity.stable_id())
             .is_some_and(|cloak| cloak.is_fully_cloaked());
         if fully_cloaked && !sim.fog().has_sensor_for_house(house, x, y) {
             return (0, Status::Ok);
@@ -3215,7 +3218,10 @@ impl<'a> StandardSeatView<'a> {
         if !self.cell_in_sight(x, y) {
             return (0, Status::Ok);
         }
-        let fully_cloaked = entity.cloak().is_some_and(|cloak| cloak.is_fully_cloaked());
+        let fully_cloaked = sim
+            .entities()
+            .cloak(entity.stable_id())
+            .is_some_and(|cloak| cloak.is_fully_cloaked());
         let visible = !fully_cloaked || sim.fog().has_sensor_for_house(house, x, y);
         (i64::from(visible), Status::Ok)
     }
@@ -4467,7 +4473,10 @@ impl<'a> StandardSeatView<'a> {
                 // Native `Observation::has_parasite` (observation.rs:1296):
                 // whether a parasite is attached to this own victim. Only the
                 // boolean crosses the seat boundary, never the eater identity.
-                (i64::from(entity.parasite().eater().is_some()), Status::Ok)
+                (
+                    i64::from(sim.entities().parasite(entity.stable_id()).eater().is_some()),
+                    Status::Ok,
+                )
             }
             "TankBunker" => {
                 // Native `Observation::own_tank_bunker` (observation.rs:2665):

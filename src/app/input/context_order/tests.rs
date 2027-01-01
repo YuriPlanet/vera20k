@@ -604,13 +604,13 @@ fn represented_infantry_controllability_gates_match_native_hut_clicks() {
                 ));
         }
         if gates["paralysis_start"].is_number() {
-            sim.entity_mut_for_test(engineer)
-                .unwrap()
-                .parasite_mut()
-                .set_paralysis_for_test(CdTimer::from_raw(
+            sim.entities_mut_for_test().set_paralysis_for_test(
+                engineer,
+                CdTimer::from_raw(
                     gates["paralysis_start"].as_i64().unwrap() as i32,
                     gates["paralysis_duration"].as_i64().unwrap() as i32,
-                ));
+                ),
+            );
         }
         if gates["warp_out"] == true {
             let (entity, status) = sim

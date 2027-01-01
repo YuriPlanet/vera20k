@@ -9,9 +9,7 @@ impl Attachments {
         emp: Sparse::EMPTY,
         passenger_role: Sparse::EMPTY,
         pending_entry: crate::sim::docking::building_dock_state::PendingEntry::EMPTY,
-        cloak: None,
         capture_manager: None,
-        parasite: FootParasite::UNLINKED,
         flight_attitude: FlightAttitude::LEVEL,
         sinking: SinkingState::AFLOAT,
         fall: Sparse::EMPTY,
@@ -28,9 +26,8 @@ impl Default for Attachments {
 
 impl GameEntity {
     /// Whether this entity carries any out-of-line [`Attachments`] storage.
-    /// When `false`, every attachment-backed state (sinking, parasite, cloak,
-    /// passenger role, lift, temporal, EMP, fall) is guaranteed to hold its
-    /// default value.
+    /// When `false`, every attachment-backed state (sinking, passenger role,
+    /// lift, temporal, EMP, fall) is guaranteed to hold its default value.
     #[inline]
     pub const fn has_attachments(&self) -> bool {
         self.attachments.is_some()
@@ -54,31 +51,6 @@ impl GameEntity {
 /// `*_if_stored_mut` lends it only once it exists, for a writer that leaves
 /// the default unchanged (a clear, a stop or a count-down).
 impl GameEntity {
-    /// The parasite fields ([`parasite`](crate::sim::combat::parasite)).
-    #[inline]
-    pub fn parasite(&self) -> &FootParasite {
-        &self.attachments().parasite
-    }
-
-    #[inline]
-    pub fn parasite_mut(&mut self) -> &mut FootParasite {
-        &mut self.attachments_mut().parasite
-    }
-
-    #[inline]
-    pub fn parasite_if_stored_mut(&mut self) -> Option<&mut FootParasite> {
-        self.attachments
-            .as_deref_mut()
-            .map(|fields| &mut fields.parasite)
-    }
-
-    /// The class this object owns as a parasite, if any. An object without
-    /// attachments owns none, so this never allocates.
-    #[inline]
-    pub fn parasite_class_mut(&mut self) -> Option<&mut ParasiteState> {
-        self.parasite_if_stored_mut()?.class_mut()
-    }
-
     /// The approach pitch.
     #[inline]
     pub fn flight_attitude(&self) -> &FlightAttitude {

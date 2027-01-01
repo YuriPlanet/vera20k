@@ -39,6 +39,7 @@ use vera20k_sim_storage::sim::slots::Slots;
 mod berserk;
 mod blocker_changes;
 mod classes;
+mod cloak;
 mod components;
 mod damage_fires;
 #[cfg(any(test, feature = "test-support"))]
@@ -52,17 +53,22 @@ mod indexes;
 mod invulnerability;
 mod kratos_aircraft_attitude;
 mod layout;
+mod parasite;
+mod production_start_price;
 mod rare_links;
 mod low_bridge_tube;
 mod mut_views;
+mod nominal_survivor;
 mod records;
 mod rest;
 mod rocking;
+mod sparse;
 mod turn;
 mod views;
 mod voxel_recoil;
 mod walks;
 
+pub use parasite::ParasiteFacts;
 pub use walks::DescendingIds;
 pub use walks::LiveSlot;
 
@@ -78,6 +84,7 @@ pub use views::ChecksumColumns;
 
 use crate::map::entities::EntityCategory;
 use crate::sim::anim_class::damage_fire_state::DamageFires;
+use crate::sim::cloak_disguise_state::CloakRuntime;
 use crate::sim::combat::BerserkState;
 use crate::sim::combat::gattling_state::GattlingState;
 use crate::sim::game_entity::voxel_recoil_state::VoxelRecoil;
@@ -87,6 +94,7 @@ use crate::sim::movement::state::LowBridgeTubeMovementState;
 use crate::sim::rocking::rocking_state::RockingState;
 use crate::sim::touch_log::{TouchLog, Touched};
 use crate::util::sparse::Sparse;
+use sparse::SparseColumn;
 
 pub use crate::sim::authority_tokens::{
     AirMembershipAuthority, AnimHolderAuthority, OwnerChangeAuthority, UnreadNamesAuthority,
@@ -163,6 +171,8 @@ struct Columns {
     /// Dense slot-indexed SoA hot per-frame component columns (authoritative,
     /// joined to each actor when saving). Row placement keeps the columns aligned.
     hot: components::HotComponents,
+    /// Optional cloak runtime per slot, aligned with the entity rows.
+    cloaks: SparseColumn<CloakRuntime>,
     /// Damage-fire transition cache and animation slots, slot-aligned with
     /// `slots.ids()`. An absent row reads as the default; `insert` stores
     /// `Sparse::EMPTY` and a load transfers the wire's value by move.
@@ -214,6 +224,23 @@ struct Columns {
     /// as `FootAirState::new(stable_id)`. `insert` installs `None` and a
     /// load transfers the wire's value by move.
     foot_air: Vec<Option<Box<crate::sim::game_entity::foot_air_state::FootAirState>>>,
+    /// Parasite state, slot-aligned with `slots.ids()`. A dense value
+    /// column: `UNLINKED` is a real value, and an inactive state with
+    /// a nonzero paralysis clock is distinct from `UNLINKED`.
+    /// `insert` installs `UNLINKED` and a load transfers the wire's
+    /// value by move.
+    parasite: Vec<crate::sim::combat::parasite_state::FootParasite>,
+    /// Production start price (Techno+300), slot-aligned with
+    /// `slots.ids()`. A dense value column: `0` is a real value,
+    /// distinct from the reserved `i32::MIN` free-clone marker.
+    /// `insert` installs `0` and a load transfers the wire's
+    /// value by move.
+    production_start_price: Vec<i32>,
+    /// Nominal-survivor identity (Infantry+6D9), slot-aligned with
+    /// `slots.ids()`. A dense value column: `false` is a real value,
+    /// `insert` installs it and a load transfers the wire's value by
+    /// move.
+    nominal_survivor: Vec<bool>,
 }
 
 /// Only the entity store decides which mutations affect each reader.

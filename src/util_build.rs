@@ -33,6 +33,14 @@ fn main() {
             "_seh_filter_exe"
         };
         println!("cargo::rustc-link-arg=/include:{symbol}");
+        if std::env::var("CARGO_CFG_TARGET_FEATURE")
+            .is_ok_and(|features| features.split(',').any(|feature| feature == "crt-static"))
+        {
+            // Static UCRT's exception_filter.obj also defines the override and is
+            // still pulled in for its signal tables. Keep the first definition
+            // (this crate's) instead of failing the link with a duplicate symbol.
+            println!("cargo::rustc-link-arg=/force:multiple");
+        }
     }
 }
 

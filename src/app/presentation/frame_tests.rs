@@ -421,18 +421,11 @@ fn ares_alpha_shapes_capture_visibility_and_facing_frame_for_presentation_copy()
     // relies on Ares's draw-time visibility check to stay hidden.
     let initial_frame = sim.session().binary_frame();
     sim.entities_mut_for_test()
-        .get_mut_for_test(cloaking)
-        .unwrap()
-        .set_cloak_for_test(Some(Box::new(CloakRuntime::new(initial_frame as i32))));
+        .set_cloak_for_test(cloaking, Some(CloakRuntime::new(initial_frame as i32)));
     for _ in 0..3 {
         sim.advance_tick(&[], Some(&rules), None, None, 22);
     }
-    let cloak = sim
-        .entities()
-        .get(cloaking)
-        .unwrap()
-        .cloak()
-        .expect("cloak state");
+    let cloak = sim.entities().cloak(cloaking).expect("cloak state");
     assert_eq!(cloak.state(), 1, "vehicle is actively cloaking");
     assert!(
         cloak.depth() > 0,

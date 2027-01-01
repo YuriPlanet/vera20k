@@ -86,6 +86,11 @@ impl VoxelAnimObject {
         self.location = value.to_array();
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_in_limbo_for_test(&mut self, in_limbo: bool) {
+        self.lifecycle.set_in_limbo_for_test(in_limbo);
+    }
+
     pub const fn stable_id(&self) -> u64 {
         self.stable_id
     }
@@ -306,6 +311,18 @@ impl crate::sim::world::Simulation {
     /// Read-only access for presentation.
     pub fn voxel_anims(&self) -> &VoxelAnimStore {
         &self.substrate.voxel_anims
+    }
+
+    /// Test-only insertion of a live debris piece.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn insert_voxel_anim_for_test(&mut self, piece: VoxelAnimObject) -> u64 {
+        self.substrate.voxel_anims.insert(piece)
+    }
+
+    /// Test-only removal of a live debris piece.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn remove_voxel_anim_for_test(&mut self, id: u64) -> Option<VoxelAnimObject> {
+        self.substrate.voxel_anims.remove(id)
     }
 }
 

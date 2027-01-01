@@ -17,7 +17,7 @@ use crate::app::frontend::shell_cursor::ShellCursorContext;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::skirmish_shell_render::gui_paint::{CellRow, GuiStyle, paint_gui_into};
 use crate::app::input::state::MatchInputState;
-use crate::app::mod_library::Standing;
+use crate::app::mod_library::{Standing, package_title};
 use crate::app::mods::{Listed, Mods};
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
@@ -68,19 +68,21 @@ fn detail_lines(row: &Listed, state: Option<String>) -> [Option<String>; 5] {
     ]
 }
 
-fn library_title(offered: &LibraryMod) -> String {
-    let key = match offered.kind {
-        PackageKind::Mod => return offered.title(),
-        PackageKind::Bot => "VERA:BotChoice",
-        PackageKind::Copilot => "VERA:CopilotMenuCaption",
-    };
-    crate::i18n::tr_fill(key, &[("name", &offered.title())])
-}
-
 /// A download's size in MB: whole ones from 10 on, and never nothing.
 fn megabytes(bytes: u64) -> String {
     let size = (bytes as f64 / (1024.0 * 1024.0)).max(0.1);
     format!("{size:.*}", usize::from(size < 10.0))
+}
+
+fn library_description(offered: &LibraryMod) -> Option<String> {
+    let about = offered.about.as_deref()?;
+    if offered.kind == PackageKind::Copilot
+        && offered.name == "Auto Commander"
+        && let Some(text) = crate::i18n::translate_if_unchanged("VERA:AutoCommanderAbout", about)
+    {
+        return Some(text);
+    }
+    Some(about.to_owned())
 }
 
 /// [`detail_lines`] for a mod of the library.
@@ -101,10 +103,10 @@ fn library_lines(offered: &LibraryMod, standing: Standing) -> [Option<String>; 5
         Some(crate::i18n::tr_fill(key, &[(name, text)]))
     };
     [
-        Some(library_title(offered)),
+        Some(package_title(offered.kind, offered.title())),
         Some(state),
         filled("VERA:ModAuthor", "author", &offered.author),
-        offered.about.clone(),
+        library_description(offered),
         filled("VERA:ModTerms", "terms", &offered.terms),
     ]
 }
@@ -338,7 +340,7 @@ impl ModsPage<'_> {
                     &[("size", &megabytes(offered.byte_length))],
                 ),
             };
-            return Some((library_title(offered), Some(mark)));
+            return Some((package_title(offered.kind, offered.title()), Some(mark)));
         }
         let listed = installed.get(index)?;
         let title = listed.title().into_owned();
@@ -693,6 +695,39 @@ pub fn render_mods_page(
 mod tests {
     use super::*;
     use crate::app::mods::Mods;
+
+    #[test]
+    fn auto_commander_keeps_revised_or_absent_catalog_instructions() {
+        let mut offered = LibraryMod {
+            kind: PackageKind::Copilot,
+            name: "Auto Commander".into(),
+            version: "0.1.0".into(),
+            about: None,
+            author: None,
+            terms: None,
+            needs: None,
+            file_name: "Auto Commander 0.1.0.wasm".into(),
+            sha256: "a".repeat(64),
+            byte_length: 8,
+            installed_length: 8,
+        };
+        assert_eq!(library_description(&offered), None);
+        offered.about = Some("The controls have changed.".into());
+        assert_eq!(library_description(&offered), offered.about);
+        offered.about = Some(
+            concat!(
+                "Offline Skirmish. Choose Yes if prompted. On 0.5.4, pick Auto Commander in ",
+                "Co-pilot, then reopen that menu and enable Allow Automation. Click Auto ",
+                "Commander at bottom left to start or stop. Pick tasks in Settings. Leave ",
+                "the MCV unselected and ungrouped to let it deploy.",
+            )
+            .into(),
+        );
+        assert_eq!(
+            library_description(&offered),
+            Some(crate::i18n::tr("VERA:AutoCommanderAbout"))
+        );
+    }
 
     #[test]
     fn the_mix_caption_tracks_the_list_hint_when_reusing_the_dialog() {

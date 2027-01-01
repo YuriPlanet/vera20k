@@ -31,6 +31,17 @@ const CATALOG: Catalog = Catalog {
     max_bytes: 8 * 1024 * 1024,
 };
 
+/// Use the same role in the list, the confirmation and the result. The bot
+/// and co-pilot can have identical names and versions.
+pub fn package_title(kind: PackageKind, title: String) -> String {
+    let key = match kind {
+        PackageKind::Mod => return title,
+        PackageKind::Bot => "VERA:BotChoice",
+        PackageKind::Copilot => "VERA:CopilotMenuCaption",
+    };
+    crate::i18n::tr_fill(key, &[("name", &title)])
+}
+
 /// What Delete or Uninstall takes off this computer once the player agrees.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Removal {
@@ -40,6 +51,14 @@ pub struct Removal {
 }
 
 impl Removal {
+    /// A bot and a co-pilot may share a filename.
+    pub fn removes_copilot(&self, directory: &Path, selected: &str) -> bool {
+        matches!(&self.place, Place::File(path)
+            if path.parent() == Some(directory)
+                && path.file_name().and_then(|name| name.to_str())
+                    .is_some_and(|name| name.eq_ignore_ascii_case(selected)))
+    }
+
     /// The title for the question, with the folder where the title does not
     /// tell it: two mods can have the same name.
     pub fn named(&self) -> String {
@@ -227,12 +246,14 @@ impl ModLibrary {
                 .filter_map(|file| {
                     let stem = file.get(..file.len().saturating_sub(5))?;
                     let (name, version) = stem.rsplit_once(' ')?;
+                    if !name.eq_ignore_ascii_case(&offered.name) {
+                        return None;
+                    }
                     let removal = Removal {
-                        title: stem.to_owned(),
+                        title: package_title(offered.kind, stem.to_owned()),
                         place: Place::File(settings.join(dir).join(file)),
                     };
-                    name.eq_ignore_ascii_case(&offered.name)
-                        .then(|| (version.to_owned(), removal))
+                    Some((version.to_owned(), removal))
                 })
                 .collect(),
         )
@@ -360,6 +381,20 @@ mod tests {
     }
 
     #[test]
+    fn copilot_uninstall_only_clears_the_selected_file_in_its_own_folder() {
+        let selected = "Helper 1.0.wasm";
+        let removal = |folder: &str, name: &str| Removal {
+            title: "Helper".into(),
+            place: Place::File(Path::new(folder).join(name)),
+        };
+        let dir = Path::new("Copilots");
+        assert!(removal("Copilots", "helper 1.0.WASM").removes_copilot(dir, selected));
+        assert!(!removal("Copilots", "Helper 2.0.wasm").removes_copilot(dir, selected));
+        assert!(!removal("Bots", selected).removes_copilot(dir, selected));
+        assert!(!removal("Copilots", selected).removes_copilot(dir, ""));
+    }
+
+    #[test]
     fn version_status_is_separate_for_mods_bots_and_copilots() {
         let mut library = ModLibrary::default();
         let mut item = offered("1.2", None);
@@ -383,7 +418,11 @@ mod tests {
         // Uninstall takes that file, not the older one or a mod of the name.
         let settings = Path::new("settings");
         let (removal, newer) = library.installed_as(&item, &mods, settings).unwrap();
-        assert_eq!((removal.title.as_str(), newer), ("Snow Rhino 1.10", true));
+        assert!(newer);
+        assert_eq!(
+            removal.title,
+            crate::i18n::tr_fill("VERA:BotChoice", &[("name", &"Snow Rhino 1.10")])
+        );
         assert_eq!(
             removal.place,
             Place::File(settings.join("Bots").join("Snow Rhino 1.10.wasm"))
@@ -393,7 +432,35 @@ mod tests {
         // The library's own version goes before a newer one.
         item.version = "1.1".into();
         let (removal, newer) = library.installed_as(&item, &mods, settings).unwrap();
-        assert_eq!((removal.title.as_str(), newer), ("snow rhino 1.1", false));
+        assert!(!newer);
+        assert_eq!(
+            removal.title,
+            crate::i18n::tr_fill("VERA:BotChoice", &[("name", &"snow rhino 1.1")])
+        );
+    }
+
+    #[test]
+    fn copilot_uninstall_distinguishes_a_bot_with_the_same_filename() {
+        let mut item = offered("1.2", None);
+        let mut library = ModLibrary::default();
+        let name = "Snow Rhino 1.2";
+        item.file_name = format!("{name}.wasm");
+        library.bots.push(item.file_name.clone());
+        library.copilots.push(item.file_name.clone());
+        let settings = Path::new("settings");
+        for (role, key, folder) in [
+            (PackageKind::Bot, "VERA:BotChoice", "Bots"),
+            (PackageKind::Copilot, "VERA:CopilotMenuCaption", "Copilots"),
+        ] {
+            item.kind = role;
+            let (removal, newer) = library.installed_as(&item, &[], settings).unwrap();
+            assert!(!newer);
+            assert_eq!(removal.named(), crate::i18n::tr_fill(key, &[("name", &name)]));
+            assert_eq!(
+                removal.place,
+                Place::File(settings.join(folder).join(&item.file_name))
+            );
+        }
     }
 
     #[test]

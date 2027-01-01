@@ -10,12 +10,12 @@
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::DriveCoord;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::intern::StringInterner;
 use crate::sim::miner::CargoBale;
 use crate::sim::movement::teleport_movement::ChronoWarp;
-use crate::sim::cell_rect::PlayfieldBounds;
-use crate::sim::intern::StringInterner;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 use crate::sim::world::WorldMap;
@@ -139,7 +139,7 @@ pub(crate) fn chrono_reinforcement_move_to(
     sounds: &mut crate::sim::world::FrameChannel<crate::sim::world::SimSoundEvent>,
     teams: &dyn crate::sim::teams::TeamRoster,
     houses: &crate::sim::houses::Houses,
-    zone_grid: Option<&crate::sim::pathfinding::zone_map::ZoneGrid>,
+    zone_grid: Option<&crate::sim::pathfinding::zone::ZoneGrid>,
     path_grid_slot: &Option<std::sync::Arc<crate::sim::pathfinding::PathGrid>>,
     resolved_terrain: &Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
     shared_cell_dummy: &crate::map::resolved_terrain::SharedCellDummy,

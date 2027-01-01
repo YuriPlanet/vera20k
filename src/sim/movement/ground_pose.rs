@@ -18,7 +18,7 @@ use crate::sim::movement::foot_mark::foot_mark_remove;
 use crate::sim::movement::navcom::navigation_target_coordinate;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
@@ -327,6 +327,7 @@ pub(crate) fn foot_set_location(
     rules: &crate::rules::ruleset::RuleSet,
     interner: &crate::sim::intern::StringInterner,
 ) {
+    let eater_before = entities.parasite(id).eater();
     let Some(entity) = entities.get_mut(id) else {
         return;
     };
@@ -335,7 +336,7 @@ pub(crate) fn foot_set_location(
     if changed {
         let eater = rules
             .parasite_follows_set_location()
-            .then(|| entity.parasite().eater())
+            .then_some(eater_before)
             .flatten();
         let has_passengers = entity
             .passenger_role()

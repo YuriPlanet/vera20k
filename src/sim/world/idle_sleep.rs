@@ -129,6 +129,8 @@ pub(super) struct SleepCheck {
     expected: GameEntity,
     /// The object's hot SoA components the turn must leave.
     expected_hot: crate::sim::entity_store::HotRow,
+    /// The object's cloak column state the turn must leave.
+    expected_cloak: Option<crate::sim::cloak_disguise::CloakRuntime>,
     /// The object's damage-fire column value the turn must leave.
     expected_damage_fires: vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires,
     /// The object's voxel-recoil column value the turn must leave.
@@ -143,6 +145,12 @@ pub(super) struct SleepCheck {
     /// The object's kratos aircraft-attitude column value the turn must leave.
     expected_kratos_aircraft_attitude:
         Option<vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>,
+    /// The object's parasite column value the turn must leave.
+    expected_parasite: vera20k_sim_world::sim::combat::parasite_state::FootParasite,
+    /// The object's production start price column value the turn must leave.
+    expected_production_start_price: i32,
+    /// The object's nominal-survivor column value the turn must leave.
+    expected_nominal_survivor: bool,
     /// The object's foot-air column value the turn must leave.
     expected_foot_air:
         Option<vera20k_sim_world::sim::game_entity::foot_air_state::FootAirState>,
@@ -474,10 +482,12 @@ impl Simulation {
             self.substrate.entities.undo_probe_visit(id);
             hash
         });
+        let expected_cloak = self.substrate.entities.cloak(id).copied();
         SleepCheck {
             what,
             expected,
             expected_hot,
+            expected_cloak,
             expected_damage_fires,
             expected_voxel_recoil,
             expected_rocking,
@@ -490,6 +500,12 @@ impl Simulation {
                 .substrate
                 .entities
                 .kratos_aircraft_attitude(id),
+            expected_parasite: self.substrate.entities.parasite(id).clone(),
+            expected_production_start_price: self
+                .substrate
+                .entities
+                .production_start_price(id),
+            expected_nominal_survivor: self.substrate.entities.nominal_survivor(id),
             expected_foot_air: self.substrate.entities.foot_air(id).copied(),
             expected_gattling,
             expected_rare_links: *self.substrate.entities.rare_links(id),
@@ -549,6 +565,7 @@ pub(super) fn finish_sleep_check(
     let before = crate::sim::game_entity::GameEntityWireRef::from_parts(
         &check.expected,
         check.expected_hot,
+        check.expected_cloak.as_ref(),
         &before_fires,
         check.expected_voxel_recoil.as_deref(),
         check.expected_rocking.as_ref(),
@@ -559,6 +576,9 @@ pub(super) fn finish_sleep_check(
         &before_rare_links,
         check.expected_invulnerability.as_ref(),
         check.expected_foot_air.as_ref(),
+        &check.expected_parasite,
+        check.expected_production_start_price,
+        check.expected_nominal_survivor,
     );
     let after_fires = crate::util::sparse::Sparse::from_value(*store.damage_fires_at(slot));
     let after_gattling = crate::util::sparse::Sparse::from_value(*store.gattling_at(slot));
@@ -567,6 +587,7 @@ pub(super) fn finish_sleep_check(
     let after = crate::sim::game_entity::GameEntityWireRef::from_parts(
         entity,
         store.hot_at(slot),
+        store.cloak(id),
         &after_fires,
         store.voxel_recoil_slot_at(slot).as_deref(),
         store.rocking_at(slot),
@@ -577,6 +598,9 @@ pub(super) fn finish_sleep_check(
         &after_rare_links,
         store.invulnerability_slot_at(slot).as_ref(),
         store.foot_air_slot_at(slot).as_deref(),
+        store.parasite_at(slot),
+        store.production_start_price_at(slot),
+        store.nominal_survivor_at(slot),
     );
     // A map can serialize in a different order. Compare values if the bytes differ.
     if serde_json::to_vec(&before).expect("an entity serializes")
@@ -814,7 +838,7 @@ fn building_sleep(
         && entity.capture_manager().is_none()
         && world.spawn_managers.get(id).is_none()
         && view.slave_managers.get(id).is_none()
-        && entity.cloak().is_none()
+        && entities.cloak(id).is_none()
         && entities.rocking_at(slot).is_none()
         && entity.passenger_role().occupants().is_empty()
         && entity.passenger_role().passenger_count() == 0
@@ -824,7 +848,7 @@ fn building_sleep(
         && entity.drain.draining_me().is_none()
         && entity.drain.target().is_none()
         && !entity.building.repairing.is_on()
-        && entity.parasite().eater().is_none()
+        && entities.parasite_at(slot).eater().is_none()
         && entity.pending_entry().is_none()
         && !view.object_custom_sounds.contains_key(&id)
         && !crate::sim::combat::combat_weapon::is_armed(
@@ -1019,8 +1043,7 @@ pub(crate) fn infantry_sleep_at_slot(
     // `MissionClass::AI @ 0x005B3060`'s dispatch timer: the Guard and
     // Area Guard handlers run when it is out, the idle fidget
     // (`InfantryClass::UpdateIdleAction @ 0x0051CDB0`) inside them.
-    let mut frames =
-        u32::try_from(mission.dispatch_timer().remaining_if_pending(now)?).ok()?;
+    let mut frames = u32::try_from(mission.dispatch_timer().remaining_if_pending(now)?).ok()?;
     // The passive block of `TechnoClass::AI_Update` (`0x006FA65A`) scans
     // when its targeting timer runs out, if it would act at all.
     if super::techno_ai::passive_block_acts(view, slot, entity) {
@@ -1075,9 +1098,9 @@ fn infantry_rests(
         && slave_managers.get(entity.stable_id()).is_none()
         && entity.capture_manager().is_none()
         && spawn_managers.get(entity.stable_id()).is_none()
-        && entity.cloak().is_none()
+        && entities.cloak(entity.stable_id()).is_none()
         && entities.stage_at(slot).rests()
         && entity.mission_leaf.foot_idle_entry_latch() == 0
         && entity.pending_entry().is_none()
-        && entity.parasite().eater().is_none()
+        && entities.parasite_at(slot).eater().is_none()
 }

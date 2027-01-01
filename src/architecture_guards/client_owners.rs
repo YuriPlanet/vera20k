@@ -555,6 +555,8 @@ const KEPT_STATICS: &[(&str, &str, usize, Why)] = &[
     ("render/entity_atlas_growth.rs", "other", 1, LOG_ONCE),
     ("render/gpu.rs", "Mutex", 1, PANIC_HOOK),
     ("render/gpu.rs", "OnceLock", 1, PANIC_HOOK),
+    // The fatal GPU error callback reads the HD picture diagnostics from any thread.
+    ("render/gpu_memory.rs", "Mutex", 1, PANIC_HOOK),
     ("render/hd_ground.rs", "OnceLock", 1, PROCESS_INPUT),
     ("render/hd_switch.rs", "OnceLock", 2, PROCESS_INPUT),
     ("render/overlay_assets.rs", "OnceLock", 2, PROCESS_INPUT),

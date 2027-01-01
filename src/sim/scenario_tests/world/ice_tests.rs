@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::map::resolved_terrain::IceTiles;
-use crate::sim::world::ice::*;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::terrain_rules::LandType;
 use crate::sim::game_entity::GameEntity;
@@ -10,6 +9,7 @@ use crate::sim::house_state::HouseState;
 use crate::sim::movement::ground_pose::position_world_coord;
 use crate::sim::occupancy::CellListInsertion;
 use crate::sim::vision_fixtures::FogStateFixtures;
+use crate::sim::world::ice::*;
 
 /// Ice1/2/3Set, WaterSet and ShorePieces, apart so no window overlaps.
 const TILES: IceTiles = IceTiles {
@@ -43,7 +43,8 @@ fn snow(ice: bool) -> Simulation {
         }
     }
     let owner = sim.test_parts_mut().interner.intern("Americans");
-    sim.test_parts_mut().houses
+    sim.test_parts_mut()
+        .houses
         .register(HouseState::new(owner, 0, None, false, 0, 10));
     sim.test_parts_mut().session.set_ice_growth(1);
     sim.test_parts_mut().session.set_binary_frame_for_test(10);
@@ -79,7 +80,8 @@ fn place(sim: &mut Simulation, id: u64, kind: &str, cell: (u16, u16)) {
 
 fn tile(sim: &Simulation, cell: (u16, u16)) -> (i32, u8) {
     let cell = sim
-        .test_parts().map
+        .test_parts()
+        .map
         .resolved_terrain
         .as_ref()
         .unwrap()
@@ -567,7 +569,15 @@ fn heavy_units_crack_then_break_the_ice_and_what_stood_there_sinks() {
     assert_eq!(sim.test_parts().scenario_rng.native_state_hex(), rng);
     assert_eq!(tile(&sim, (5, 5)).0, TILES.ice[0]);
     assert!(sim.map_mut_for_test().ice_cracks_for_test().is_empty());
-    assert!(!sim.test_parts_mut().substrate.entities.get(1).unwrap().sinking().is_active());
+    assert!(
+        !sim.test_parts_mut()
+            .substrate
+            .entities
+            .get(1)
+            .unwrap()
+            .sinking()
+            .is_active()
+    );
 
     let mut sim = snow(true);
     place(&mut sim, 1, "LIGHT", (5, 5));
@@ -577,11 +587,26 @@ fn heavy_units_crack_then_break_the_ice_and_what_stood_there_sinks() {
         sim.map_for_test().ice_cracks_for_test(),
         [CrackedIce::new_for_test((5, 5), 510)]
     );
-    assert!(!sim.test_parts_mut().substrate.entities.get(1).unwrap().sinking().is_active());
+    assert!(
+        !sim.test_parts_mut()
+            .substrate
+            .entities
+            .get(1)
+            .unwrap()
+            .sinking()
+            .is_active()
+    );
 
     // Facing north breaks the 2x2 footprint stepping north-east.
     place(&mut sim, 2, "HEAVY", (5, 5));
-    let before = position_world_coord(&sim.test_parts_mut().substrate.entities.get(2).unwrap().position);
+    let before = position_world_coord(
+        &sim.test_parts_mut()
+            .substrate
+            .entities
+            .get(2)
+            .unwrap()
+            .position,
+    );
     arrive(&mut sim, &rules, 2);
     for cell in [(5, 5), (5, 4), (6, 5), (6, 4)] {
         let (tile, land) = tile(&sim, cell);
@@ -590,13 +615,26 @@ fn heavy_units_crack_then_break_the_ice_and_what_stood_there_sinks() {
     }
     assert_eq!(tile(&sim, (4, 5)).1, LandType::Ice.as_index());
     for id in [1, 2] {
-        let sinking = sim.test_parts_mut().substrate.entities.get(id).unwrap().sinking();
+        let sinking = sim
+            .test_parts_mut()
+            .substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .sinking();
         assert!(sinking.is_active() && sinking.is_ice(), "{id}");
     }
 
     // The hull drifts three leptons north and nine down per frame.
     assert!(!sim.tick_ship_sinking(2, &rules, None, &mut FrameEffects::default()));
-    let after = position_world_coord(&sim.test_parts_mut().substrate.entities.get(2).unwrap().position);
+    let after = position_world_coord(
+        &sim.test_parts_mut()
+            .substrate
+            .entities
+            .get(2)
+            .unwrap()
+            .position,
+    );
     assert_eq!(
         (after.x, after.y, after.z),
         (before.x, before.y - 3, before.z - 9)
@@ -632,7 +670,12 @@ fn bundled_ice_slows_the_whole_sink_without_extending_the_drift() {
             assert_eq!(sim.entities().is_object_alive(1), !gone);
             if gone {
                 // The turn queues the dead hull for end-of-frame removal.
-                assert!(sim.test_parts().substrate.pending_delete.contains_object(&1));
+                assert!(
+                    sim.test_parts()
+                        .substrate
+                        .pending_delete
+                        .contains_object(&1)
+                );
                 break;
             }
             let now = coord(&sim);
@@ -655,7 +698,8 @@ fn bundled_ice_slows_the_whole_sink_without_extending_the_drift() {
 fn a_heavy_unit_on_open_water_breaks_no_ice() {
     let rules = rules();
     let mut sim = snow(true);
-    sim.test_parts_mut().map
+    sim.test_parts_mut()
+        .map
         .resolved_terrain
         .as_mut()
         .unwrap()
@@ -666,7 +710,15 @@ fn a_heavy_unit_on_open_water_breaks_no_ice() {
     assert_eq!(sim.test_parts().scenario_rng.native_state_hex(), rng);
     assert_eq!(tile(&sim, (5, 5)).0, TILES.water);
     assert_eq!(tile(&sim, (6, 4)).0, TILES.ice[0]);
-    assert!(!sim.test_parts_mut().substrate.entities.get(1).unwrap().sinking().is_active());
+    assert!(
+        !sim.test_parts_mut()
+            .substrate
+            .entities
+            .get(1)
+            .unwrap()
+            .sinking()
+            .is_active()
+    );
 }
 
 #[test]
@@ -964,23 +1016,25 @@ fn naval_ice_rules() -> RuleSet {
 fn finalize_ice_navigation(sim: &mut Simulation, rules: &RuleSet) {
     let rebuild = sim.take_navigation_requests_land_for_test();
     let mut frame_overlay_removals = Vec::new();
-    let _ = { let __h_0_playfield_bounds = sim.playfield_bounds(); let __tp = sim.test_parts_mut(); crate::sim::world::sim_navigation_rebuild::finalize_frame_overlays_and_navigation(
-        __h_0_playfield_bounds,
-        &*__tp.substrate.entities,
-        &*__tp.interner,
-        &mut frame_overlay_removals,
-        __tp.map.zone_grid,
-        __tp.map.path_grid,
-        __tp.map.structure_navigation_cells,
-        __tp.map.resolved_terrain,
-        __tp.map.bridge_state.as_ref(),
-        __tp.map.overlay_grid,
-        rules,
-        None,
-        rebuild,
-        false,
-        false,
-    ) };
+    let _ = {
+        let __h_0_playfield_bounds = sim.playfield_bounds();
+        let __tp = sim.test_parts_mut();
+        crate::sim::world::sim_navigation_rebuild::finalize_frame_overlays_and_navigation(
+            __h_0_playfield_bounds,
+            &*__tp.substrate.entities,
+            &*__tp.interner,
+            &mut frame_overlay_removals,
+            __tp.map.zone_grid,
+            __tp.map.path_grid,
+            __tp.map.structure_navigation_cells,
+            __tp.map.resolved_terrain,
+            __tp.map.bridge_state.as_ref(),
+            __tp.map.overlay_grid,
+            rules,
+            None,
+            rebuild,
+        )
+    };
 }
 
 /// Regression test for post-save-load full zone rebuilds (e.g. ice breaking
@@ -1011,11 +1065,14 @@ fn post_user_load_ice_break_preserves_ocean_water_zones_and_naval_routing() {
     }));
     sim.set_playfield_size_height_for_test(Some(span));
     let owner = sim.test_parts_mut().interner.intern("Americans");
-    sim.test_parts_mut().houses
+    sim.test_parts_mut()
+        .houses
         .register(HouseState::new(owner, 0, None, true, 0, 10));
     sim.test_parts_mut().session.set_ice_growth(1);
     sim.test_parts_mut().session.set_binary_frame_for_test(10);
-    sim.test_parts_mut().session.set_current_house_for_test(Some(owner));
+    sim.test_parts_mut()
+        .session
+        .set_current_house_for_test(Some(owner));
     *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(12, 12);
     sim.fog_mut_for_test().reveal_all_for_owner(owner);
 
@@ -1058,11 +1115,19 @@ fn post_user_load_ice_break_preserves_ocean_water_zones_and_naval_routing() {
             .user_load_land_values()
             .expect("saved land values")
     };
-    let saved_zones =
-        serde_json::to_string(sim.test_parts_mut().map.zone_grid.as_ref().unwrap()).expect("serialize ZoneGrid");
-    *sim.test_parts_mut().map.zone_grid = Some(serde_json::from_str(&saved_zones).expect("deserialize ZoneGrid"));
-    let mut rebuilt = sim.test_parts().map.resolved_terrain.as_ref().unwrap().clone();
-    sim.test_parts_mut().map
+    let saved_zones = serde_json::to_string(sim.test_parts_mut().map.zone_grid.as_ref().unwrap())
+        .expect("serialize ZoneGrid");
+    *sim.test_parts_mut().map.zone_grid =
+        Some(serde_json::from_str(&saved_zones).expect("deserialize ZoneGrid"));
+    let mut rebuilt = sim
+        .test_parts()
+        .map
+        .resolved_terrain
+        .as_ref()
+        .unwrap()
+        .clone();
+    sim.test_parts_mut()
+        .map
         .resolved_terrain
         .as_mut()
         .unwrap()
@@ -1075,7 +1140,8 @@ fn post_user_load_ice_break_preserves_ocean_water_zones_and_naval_routing() {
     assert_eq!(rebuilt.cells().to_vec(), loaded.cells().to_vec());
     assert!(rebuilt.zone_types_cleared_by_user_load());
     assert_eq!(
-        sim.test_parts().map
+        sim.test_parts()
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -1191,13 +1257,18 @@ fn fresh_game_ice_break_merges_separated_water_zones() {
     }
     assert!(sim.rebuild_dynamic_navigation(&rules));
     assert!(
-        !sim.test_parts_mut().map.zone_grid.as_ref().unwrap().can_reach(
-            MovementZone::Water,
-            (3, 5),
-            MovementLayer::Ground,
-            (8, 5),
-            MovementLayer::Ground,
-        ),
+        !sim.test_parts_mut()
+            .map
+            .zone_grid
+            .as_ref()
+            .unwrap()
+            .can_reach(
+                MovementZone::Water,
+                (3, 5),
+                MovementLayer::Ground,
+                (8, 5),
+                MovementLayer::Ground,
+            ),
         "ice barrier separates west and east water zones initially"
     );
 
@@ -1208,13 +1279,18 @@ fn fresh_game_ice_break_merges_separated_water_zones() {
     finalize_ice_navigation(&mut sim, &rules);
 
     assert!(
-        sim.test_parts_mut().map.zone_grid.as_ref().unwrap().can_reach(
-            MovementZone::Water,
-            (3, 5),
-            MovementLayer::Ground,
-            (8, 5),
-            MovementLayer::Ground,
-        ),
+        sim.test_parts_mut()
+            .map
+            .zone_grid
+            .as_ref()
+            .unwrap()
+            .can_reach(
+                MovementZone::Water,
+                (3, 5),
+                MovementLayer::Ground,
+                (8, 5),
+                MovementLayer::Ground,
+            ),
         "breaking the ice channel must rebuild Water zones and connect west/east oceans"
     );
 }
@@ -1242,7 +1318,7 @@ fn post_user_load_action_40_recalc_clears_user_load_flag_and_expands_zones() {
         terrain.set_land_speed_rules_for_test(&rules.terrain_rules);
         // Mark cell (9, 9) initially outside playfield in retained ZoneGrid,
         // on Ice (`Wheel=100%` in `naval_ice_rules`) so Action 40 admits it as GROUND.
-        let ice_land = crate::sim::pathfinding::passability::LandType::Ice.as_index();
+        let ice_land = crate::sim::pathfinding::LandType::Ice.as_index();
         let ice_costs = terrain.land_speed_costs(i32::from(ice_land));
         let cell = terrain.cell_mut_for_test(9, 9).unwrap();
         cell.land_type = ice_land;
@@ -1252,7 +1328,8 @@ fn post_user_load_action_40_recalc_clears_user_load_flag_and_expands_zones() {
     }
     assert!(sim.rebuild_dynamic_navigation(&rules));
     assert_eq!(
-        sim.test_parts().map
+        sim.test_parts()
+            .map
             .zone_grid
             .as_ref()
             .unwrap()
@@ -1269,14 +1346,16 @@ fn post_user_load_action_40_recalc_clears_user_load_flag_and_expands_zones() {
             .user_load_land_values()
             .expect("saved land values")
     };
-    sim.test_parts_mut().map
+    sim.test_parts_mut()
+        .map
         .resolved_terrain
         .as_mut()
         .unwrap()
         .restore_user_loaded_land(&saved_land)
         .unwrap();
     assert!(
-        sim.test_parts().map
+        sim.test_parts()
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -1286,30 +1365,37 @@ fn post_user_load_action_40_recalc_clears_user_load_flag_and_expands_zones() {
     // Action 40 recalculates playfield attributes for every cell, clearing the
     // user-load flag so the subsequent full zone rebuild reads recomputed cells
     // rather than leaving newly admitted cells stuck OUTSIDE.
-    sim.test_parts_mut().map
+    sim.test_parts_mut()
+        .map
         .resolved_terrain
         .as_mut()
         .unwrap()
         .recalc_playfield_attributes(initial_bounds);
     assert!(
-        !sim.test_parts().map
+        !sim.test_parts()
+            .map
             .resolved_terrain
             .as_ref()
             .unwrap()
             .zone_types_cleared_by_user_load()
     );
     let path_grid = sim.test_parts().map.path_grid.clone().unwrap();
-    { let __h_0_playfield_bounds = sim.playfield_bounds(); let __tp = sim.test_parts_mut(); crate::sim::world::sim_navigation_rebuild::rebuild_zone_grid_full(
-        __h_0_playfield_bounds,
-        __tp.map.zone_grid,
-        __tp.map.path_grid,
-        __tp.map.resolved_terrain.as_ref(),
-        __tp.map.bridge_state.as_ref(),
-        __tp.map.overlay_grid.as_ref(),
-        path_grid,
-    ) };
+    {
+        let __h_0_playfield_bounds = sim.playfield_bounds();
+        let __tp = sim.test_parts_mut();
+        crate::sim::world::sim_navigation_rebuild::rebuild_zone_grid_full(
+            __h_0_playfield_bounds,
+            __tp.map.zone_grid,
+            __tp.map.path_grid,
+            __tp.map.resolved_terrain.as_ref(),
+            __tp.map.bridge_state.as_ref(),
+            __tp.map.overlay_grid.as_ref(),
+            path_grid,
+        )
+    };
     assert_eq!(
-        sim.test_parts().map
+        sim.test_parts()
+            .map
             .zone_grid
             .as_ref()
             .unwrap()
@@ -1320,7 +1406,7 @@ fn post_user_load_action_40_recalc_clears_user_load_flag_and_expands_zones() {
 }
 
 #[test]
-fn bridge_only_frame_finalization_preserves_incremental_zone_reuse() {
+fn non_land_frame_finalization_preserves_incremental_zone_reuse() {
     let rules = naval_ice_rules();
     let mut sim = snow(true);
     sim.intern_rule_type_ids(&rules);
@@ -1328,7 +1414,7 @@ fn bridge_only_frame_finalization_preserves_incremental_zone_reuse() {
     assert!(sim.rebuild_dynamic_navigation(&rules));
 
     // Refresh a cell attribute without changing PathGrid (mirroring incremental
-    // bridge or wall publication), then finalize with only `bridge_state_changed`.
+    // bridge or wall publication), then finalize without a land rebuild.
     {
         let tp = sim.test_parts_mut();
         let terrain = tp.map.resolved_terrain.as_ref().unwrap();
@@ -1336,7 +1422,8 @@ fn bridge_only_frame_finalization_preserves_incremental_zone_reuse() {
         let _ = zones.refresh_base_cell_attributes_at(terrain, 4, 4);
     }
     let ptr_before = sim
-        .test_parts().map
+        .test_parts()
+        .map
         .zone_grid
         .as_ref()
         .and_then(|z| z.map_for(MovementZone::Normal))
@@ -1345,25 +1432,28 @@ fn bridge_only_frame_finalization_preserves_incremental_zone_reuse() {
         .as_ptr() as usize;
 
     let mut removals = Vec::new();
-    let _ = { let __h_0_playfield_bounds = sim.playfield_bounds(); let __tp = sim.test_parts_mut(); crate::sim::world::sim_navigation_rebuild::finalize_frame_overlays_and_navigation(
-        __h_0_playfield_bounds,
-        &*__tp.substrate.entities,
-        &*__tp.interner,
-        &mut removals,
-        __tp.map.zone_grid,
-        __tp.map.path_grid,
-        __tp.map.structure_navigation_cells,
-        __tp.map.resolved_terrain,
-        __tp.map.bridge_state.as_ref(),
-        __tp.map.overlay_grid,
-        &rules,
-        None,
-        false,
-        true,
-        false,
-    ) };
+    let _ = {
+        let __h_0_playfield_bounds = sim.playfield_bounds();
+        let __tp = sim.test_parts_mut();
+        crate::sim::world::sim_navigation_rebuild::finalize_frame_overlays_and_navigation(
+            __h_0_playfield_bounds,
+            &*__tp.substrate.entities,
+            &*__tp.interner,
+            &mut removals,
+            __tp.map.zone_grid,
+            __tp.map.path_grid,
+            __tp.map.structure_navigation_cells,
+            __tp.map.resolved_terrain,
+            __tp.map.bridge_state.as_ref(),
+            __tp.map.overlay_grid,
+            &rules,
+            None,
+            false,
+        )
+    };
     let ptr_after = sim
-        .test_parts().map
+        .test_parts()
+        .map
         .zone_grid
         .as_ref()
         .and_then(|z| z.map_for(MovementZone::Normal))
@@ -1372,6 +1462,6 @@ fn bridge_only_frame_finalization_preserves_incremental_zone_reuse() {
         .as_ptr() as usize;
     assert_eq!(
         ptr_before, ptr_after,
-        "bridge-only finalization must reuse unchanged ZoneGrid rather than rebuilding"
+        "non-land finalization must reuse unchanged ZoneGrid rather than rebuilding"
     );
 }

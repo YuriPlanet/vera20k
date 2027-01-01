@@ -28,7 +28,7 @@ use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
 use crate::sim::movement::ground_pose::object_location;
 use crate::sim::passenger::BoardingArm;
-use crate::sim::pathfinding::passability::LandType;
+use crate::sim::pathfinding::LandType;
 use crate::sim::world::{
     CallFollowUp, FrameEffects, Simulation, UninitContext, WorldMap,
 };
@@ -328,7 +328,12 @@ impl Simulation {
             return false;
         }
         if passenger.seldom.mind_control.is_mind_controlled()
-            || passenger.parasite().eater().is_some()
+            || self
+                .substrate
+                .entities
+                .parasite(passenger_id)
+                .eater()
+                .is_some()
             || passenger
                 .capture_manager()
                 .is_some_and(|manager| manager.has_any())
