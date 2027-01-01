@@ -54,6 +54,10 @@ pub(super) fn low_span(sim: &Simulation, cell: (u16, u16)) -> bool {
     standing_span(overlay)
 }
 
+pub(super) fn transit(sim: &Simulation, cell: (u16,u16)) -> bool {
+    low_span(sim, cell) || deck_at(sim, cell)
+}
+
 fn standing_span(overlay: Option<u16>) -> bool {
     use crate::sim::bridge_state::{ordinary, ramp_repair::Family};
     overlay.is_some_and(|id| ordinary::standing(i32::from(id), Family::Low)
