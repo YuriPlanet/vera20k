@@ -1036,6 +1036,11 @@ fn shelter(
         .contacts()
         .filter_map(|e| {
             let p = profiles.get(e.type_id)?;
+            // Packing interrupts mining for longer than a bombing pass.
+            // Even a direct strike calls for AA support, not relocation.
+            if p.airport_bound && (hull.mobile_refinery || hull.deploys_into_refinery) {
+                return None;
+            }
             let radius = p.ground_range.clamp(1, 64) + 4;
             let threatens = p.rate_vs(hull) > 0;
             let avoid = threatens || packed.is_some_and(|vehicle| p.rate_vs(vehicle) > 0);

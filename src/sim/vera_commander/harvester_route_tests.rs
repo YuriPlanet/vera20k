@@ -46,6 +46,7 @@ fn miner_site_rules(range: i32, defense: &str) -> RuleSet {
          [Countries]\n0=Americans\n1=Russians\n\
          [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
          [BuildingTypes]\n0=GACNST\n1=GAREFN\n2=GAWEAP\n3=GAPILL\n4=PATCH\n\
+         [AircraftTypes]\n0=SORTIE\n[SORTIE]\nAirportBound=yes\nAmmo=1\nSpeed=14\nStrength=180\nCost=1000\nPrimary=Cannon\nOwner=Americans\n\
          [VehicleTypes]\n0=HARV\n1=CMIN\n2=HTNK\n3=FIELD\n4=RIG\n[FIELD]\nStrength=2000\nArmor=heavy\nCost=1500\nSpeed=4\nEnslaves=WORKER\nDeploysInto=GAREFN\nOwner=Russians\n\
          [InfantryTypes]\n0=HAND\n[HAND]\nSlaved=yes\n[PATCH]\n{defense}Strength=1000\nRefinery=yes\nUndeploysInto=RIG\nFoundation=2x2\n[RIG]\n{defense}Strength=1000\nResourceGatherer=yes\nSpeed=5\nEnslaves=HAND\nDeploysInto=PATCH\n\
          [Warheads]\n0=AP\n\
@@ -2157,6 +2158,54 @@ fn a_mobile_refinery_escapes_without_a_harvest_trip() {
         &mut Routes::default(),
     );
     assert!(commands.iter().flatten().any(|e|matches!(e.payload,Command::Move{entity_id,target_rx,..} if entity_id==id && target_rx<GEMS.0)),"{commands:?}");
+}
+
+#[test]
+fn a_bombing_pass_does_not_interrupt_mining_even_when_aimed_at_the_refinery() {
+    let mut r = rules();
+    r.set_buildup_control_for_test("PATCH", [0, 17, 3]);
+    let (mut sim, owner) = arena(&r, &[], &[], &[]);
+    let mine = sim
+        .spawn_object("PATCH", "Russians", 29, 31, 0, &r)
+        .unwrap();
+    let other = sim.spawn_object("HARV", "Russians", 42, 31, 0, &r).unwrap();
+    let plane = sim
+        .spawn_object("SORTIE", "Americans", 35, 31, 0, &r)
+        .unwrap();
+    let profiles = model::Profiles::new(sim.interner(), &r);
+    let mut options = tuning(true);
+    options.next_gen = true;
+    let packs = |sim: &Simulation| {
+        think_and_route(
+            sim,
+            &r,
+            &profiles,
+            &options,
+            owner,
+            &mut explored_state(),
+            Dice::new(1),
+            true,
+            &mut Routes::default(),
+        )
+        .iter()
+        .flatten()
+        .any(|e| {
+            matches!(e.payload,
+                Command::UndeployBuilding { entity_id } if entity_id == mine)
+        })
+    };
+    assert!(!packs(&sim));
+    for target_id in [other, mine] {
+        assert!(sim.apply_command(
+            "Americans",
+            &Command::Attack {
+                attacker_id: plane,
+                target_id,
+            },
+            Some(&r)
+        ));
+        assert!(!packs(&sim));
+    }
 }
 
 #[test]
