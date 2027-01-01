@@ -1772,6 +1772,13 @@ const HISTORY: &[Writer] = &[
         after: &[0x9A09_0C53, 0x89A5_B05D],
         adds: &[],
     },
+    // Track current aircraft assignments and missed strikes. Older saves
+    // resume without a pending shot or a penalty from an earlier pass.
+    Writer {
+        layout: 0xB7E5_0AF1,
+        after: &[0x9FF6_06F3],
+        adds: &[Fields("ArmyState", &["air_passes", "missed_strikes"])],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.
