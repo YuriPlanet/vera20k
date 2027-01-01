@@ -2942,6 +2942,7 @@ pub fn attacker_facts_with_effective_mission_and_gattling_stage(
 #[inline]
 pub fn techno_target_facts<'a>(
     target: &'a GameEntity,
+    target_cloak: Option<&'a crate::sim::cloak_disguise_state::CloakRuntime>,
     target_status: crate::sim::entity_store::HotStatus,
     target_obj: &'a ObjectType,
     terrain: Option<&'a ResolvedTerrainGrid>,
@@ -2973,9 +2974,8 @@ pub fn techno_target_facts<'a>(
         on_bridge: target_status.on_bridge(),
         cell_bridge,
         cell_land_type,
-        submerged: target.has_attachments()
-            && target.cloak().is_some_and(|cloak| cloak.state() != 0),
-        cloak_state: target.cloak().map_or(0, |cloak| cloak.state()),
+        submerged: target_cloak.is_some_and(|cloak| cloak.state() != 0),
+        cloak_state: target_cloak.map_or(0, |cloak| cloak.state()),
         disguised: target
             .disguise_state()
             .is_some_and(|disguise| disguise.is_disguised()),
@@ -3452,6 +3452,7 @@ fn select_weapon_index_against_in_query_resolved(
                 let target_status = entities.status(target_id).unwrap_or_default();
                 let mut facts = techno_target_facts(
                     target_entity,
+                    entities.cloak(target_id),
                     target_status,
                     target_obj,
                     terrain,

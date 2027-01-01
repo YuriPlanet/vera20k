@@ -766,16 +766,12 @@ fn scenario_rules_ini<'a>(
     process_assets: &'a ProcessAssets,
     runtime: &'a crate::sim::runtime::SimRuntime,
 ) -> Option<&'a IniFile> {
-    runtime
-        .simulation
-        .ext_modules()
-        .rules_ini()
-        .or_else(|| {
-            process_assets
-                .native_rules()
-                .and_then(|rules| rules.saved_scenario_rules())
-                .map(|processed| processed.ini())
-        })
+    runtime.simulation.ext_modules().rules_ini().or_else(|| {
+        process_assets
+            .native_rules()
+            .and_then(|rules| rules.saved_scenario_rules())
+            .map(|processed| processed.ini())
+    })
 }
 
 fn source_label(source: Source) -> &'static str {
@@ -947,9 +943,7 @@ fn battlefield_cell(
         && y >= top as f32
         && x < (left + width) as f32
         && y < (top + height) as f32;
-    inside.then(|| {
-        crate::app::input::camera::screen_point_to_world_cell(input, sim_runtime, x, y)
-    })
+    inside.then(|| crate::app::input::camera::screen_point_to_world_cell(input, sim_runtime, x, y))
 }
 
 /// Client nodes still get first refusal over the unit drawer, but the
@@ -1295,7 +1289,9 @@ pub fn install(
         };
         let mut out = CallOutput::default();
         let gui = ctx.match_state.match_presentation.dialog_ui_mut().gui_mut();
-        ui.call_each(gui, &view, &inputs, &mut out, |module, host| module.init(host));
+        ui.call_each(gui, &view, &inputs, &mut out, |module, host| {
+            module.init(host)
+        });
         lines.extend(out.lines);
         // `client_init` may only look names up and log (appendix 2.2):
         // nothing of it reaches the app.
@@ -1339,7 +1335,8 @@ pub fn install(
     {
         ctx.match_state
             .match_presentation
-            .effects_mut().frame_cache_mut()
+            .effects_mut()
+            .frame_cache_mut()
             .capture_status_amounts(ctx.match_state.sim_runtime, ui.status.has_templates());
         *ctx.match_state.ui_modules = Some(ui);
         rebind_game_keys(ctx.match_state.ui_modules, ctx.match_state.input);
@@ -1359,10 +1356,12 @@ pub fn drop_modules(
         return;
     };
     match_presentation
-        .effects_mut().frame_cache_mut()
+        .effects_mut()
+        .frame_cache_mut()
         .set_local_looks(sim_runtime, Default::default());
     match_presentation
-        .effects_mut().frame_cache_mut()
+        .effects_mut()
+        .frame_cache_mut()
         .capture_status_amounts(sim_runtime, false);
     let gui = match_presentation.dialog_ui_mut().gui_mut();
     for slot in &old.slots {
@@ -1554,7 +1553,10 @@ fn flatten_control_groups(
     let mut out = Vec::new();
     for (digit, members) in slots.iter().enumerate() {
         for &id in members {
-            if entities.get(id).is_some_and(|entity| entity.owner() == owner) {
+            if entities
+                .get(id)
+                .is_some_and(|entity| entity.owner() == owner)
+            {
                 out.push((id, digit as i32));
             }
         }
@@ -1575,7 +1577,8 @@ fn publish_local_looks(
         return;
     };
     match_presentation
-        .effects_mut().frame_cache_mut()
+        .effects_mut()
+        .frame_cache_mut()
         .capture_status_amounts(sim_runtime, ui.status.has_templates());
     let revision = ui.tree.attached_revision();
     if ui.published_looks == Some(revision) {
@@ -1609,7 +1612,8 @@ fn publish_local_looks(
     }
     looks.retain(|_, look| look.tint.is_some() || look.hidden);
     match_presentation
-        .effects_mut().frame_cache_mut()
+        .effects_mut()
+        .frame_cache_mut()
         .set_local_looks(sim_runtime, looks);
 }
 
@@ -1921,9 +1925,15 @@ mod tests {
         intern_rule_type_ids(sim.interner_mut_for_test(), &rules);
         sim.resolve_type_handles(&rules);
         let owner = sim.interner().get("Americans").expect("Americans");
-        let own_a = sim.spawn_object("MTNK", "Americans", 4, 4, 0, &rules).unwrap();
-        let own_b = sim.spawn_object("MTNK", "Americans", 6, 4, 0, &rules).unwrap();
-        let enemy = sim.spawn_object("MTNK", "Russians", 8, 4, 0, &rules).unwrap();
+        let own_a = sim
+            .spawn_object("MTNK", "Americans", 4, 4, 0, &rules)
+            .unwrap();
+        let own_b = sim
+            .spawn_object("MTNK", "Americans", 6, 4, 0, &rules)
+            .unwrap();
+        let enemy = sim
+            .spawn_object("MTNK", "Russians", 8, 4, 0, &rules)
+            .unwrap();
 
         let mut slots: [Vec<u64>; 10] = std::array::from_fn(|_| Vec::new());
         slots[0].push(own_a);
@@ -1956,12 +1966,20 @@ mod tests {
         sim.session_mut_for_test()
             .set_current_house_for_test(Some(owner));
         let house_index = sim.houses().index_of(owner).expect("house index");
-        let unit_zero = sim.spawn_object("MTNK", "Americans", 4, 4, 0, &rules).unwrap();
-        let unit_three = sim.spawn_object("MTNK", "Americans", 6, 4, 0, &rules).unwrap();
-        let unassigned = sim.spawn_object("MTNK", "Americans", 8, 4, 0, &rules).unwrap();
+        let unit_zero = sim
+            .spawn_object("MTNK", "Americans", 4, 4, 0, &rules)
+            .unwrap();
+        let unit_three = sim
+            .spawn_object("MTNK", "Americans", 6, 4, 0, &rules)
+            .unwrap();
+        let unassigned = sim
+            .spawn_object("MTNK", "Americans", 8, 4, 0, &rules)
+            .unwrap();
         // Enemy unit carrying a stored Techno group (e.g. map Group= or captured unit)
         // must never report a player control-group digit.
-        let enemy_grouped = sim.spawn_object("MTNK", "Russians", 10, 4, 0, &rules).unwrap();
+        let enemy_grouped = sim
+            .spawn_object("MTNK", "Russians", 10, 4, 0, &rules)
+            .unwrap();
         let enemy_owner = sim.interner().get("Russians").expect("Russians");
         sim.session_mut_for_test()
             .set_current_house_for_test(Some(enemy_owner));
@@ -2089,9 +2107,8 @@ mod tests {
         let pictures = crate::render::ui_pictures::UiPictures::default();
         let mut status = status::ModuleStatus::default();
         let mut local = LocalState::new();
-        let dir = crate::assets::asset_manager::test_support::TestDirectory::new(
-            "frame-host-rules-get",
-        );
+        let dir =
+            crate::assets::asset_manager::test_support::TestDirectory::new("frame-host-rules-get");
         let mut storage = Storage::open(dir.path(), "test");
         let mut effects = LocalEffects::default();
         let mut log = Vec::new();
@@ -2185,7 +2202,14 @@ mod tests {
 
         // Mod creates a node; Player creates its own overlay node + decoration.
         let (mod_node, status_mod) = tree
-            .create(&mut gui, Source::Mod, MapUi::Full, node_kind::BUTTON, 0, &[])
+            .create(
+                &mut gui,
+                Source::Mod,
+                MapUi::Full,
+                node_kind::BUTTON,
+                0,
+                &[],
+            )
             .unwrap();
         assert_eq!(status_mod, Status::Ok);
         tree.set_player(Some("test.wasm"));
@@ -2216,14 +2240,28 @@ mod tests {
         let visible_prop = vera20k_wasm_ext::property_id("Visible").unwrap();
         // Player cannot mutate Mod's node even under MapUI=full.
         assert_eq!(
-            tree.set(&mut gui, Source::Player, MapUi::Full, mod_node, visible_prop, 0)
-                .unwrap(),
+            tree.set(
+                &mut gui,
+                Source::Player,
+                MapUi::Full,
+                mod_node,
+                visible_prop,
+                0
+            )
+            .unwrap(),
             Status::Refused
         );
         // Mod cannot mutate or remove Player's node.
         assert_eq!(
-            tree.set(&mut gui, Source::Mod, MapUi::Full, player_node, visible_prop, 0)
-                .unwrap(),
+            tree.set(
+                &mut gui,
+                Source::Mod,
+                MapUi::Full,
+                player_node,
+                visible_prop,
+                0
+            )
+            .unwrap(),
             Status::Refused
         );
         assert_eq!(
@@ -2233,8 +2271,15 @@ mod tests {
         );
         // Player can mutate its own node, and its decoration never restyles.
         assert_eq!(
-            tree.set(&mut gui, Source::Player, MapUi::No, player_node, visible_prop, 0)
-                .unwrap(),
+            tree.set(
+                &mut gui,
+                Source::Player,
+                MapUi::No,
+                player_node,
+                visible_prop,
+                0
+            )
+            .unwrap(),
             Status::Ok
         );
         let attached = tree.attached();
@@ -2282,7 +2327,10 @@ mod tests {
         assert_eq!(host.send_message(b"ping").unwrap(), Status::Refused);
         assert!(host.effects.commands.is_empty());
         // Qualified mod.* variable resolves; unqualified name is NotFound.
-        assert_eq!(host.lookup(NAME_VARIABLE, "Score").unwrap(), (-1, Status::NotFound));
+        assert_eq!(
+            host.lookup(NAME_VARIABLE, "Score").unwrap(),
+            (-1, Status::NotFound)
+        );
         let (var_id, var_status) = host.lookup(NAME_VARIABLE, "mod.Score").unwrap();
         assert_eq!(var_status, Status::Ok);
         assert!(var_id >= 1000);
@@ -2298,10 +2346,8 @@ mod tests {
         assert_eq!(host.status.hidden(), 0);
         for i in 0..8 {
             assert_eq!(
-                host.status_template(&format!(
-                    "Name=Cp{i}\nElement1=Number,0,0,Health,#FFFFFF\n"
-                ))
-                .unwrap(),
+                host.status_template(&format!("Name=Cp{i}\nElement1=Number,0,0,Health,#FFFFFF\n"))
+                    .unwrap(),
                 Status::Ok
             );
         }
@@ -2343,7 +2389,9 @@ mod tests {
         sim.resolve_type_handles(&rules);
         let owner = sim.interner().get("Americans").expect("Americans");
         let house_index = sim.houses().index_of(owner).expect("house index");
-        let unit = sim.spawn_object("MTNK", "Americans", 4, 4, 0, &rules).unwrap();
+        let unit = sim
+            .spawn_object("MTNK", "Americans", 4, 4, 0, &rules)
+            .unwrap();
         let runtime = SimRuntime {
             simulation: sim,
             resources: std::sync::Arc::new(SimResources::new(rules)),
@@ -2365,10 +2413,24 @@ mod tests {
         let mut tree = UiTree::new();
         tree.set_player(Some("test.wasm"));
         let (player_btn, _) = tree
-            .create(&mut gui, Source::Player, MapUi::Full, node_kind::BUTTON, 0, &[])
+            .create(
+                &mut gui,
+                Source::Player,
+                MapUi::Full,
+                node_kind::BUTTON,
+                0,
+                &[],
+            )
             .unwrap();
         let (mod_btn, _) = tree
-            .create(&mut gui, Source::Mod, MapUi::Full, node_kind::BUTTON, 0, &[])
+            .create(
+                &mut gui,
+                Source::Mod,
+                MapUi::Full,
+                node_kind::BUTTON,
+                0,
+                &[],
+            )
             .unwrap();
         let cursor_ref = (REF_KIND_CLIENT_GLOBAL << 48) | CLIENT_CURSOR;
         let capture_prop = vera20k_wasm_ext::property_id("CaptureMapClick").unwrap();
@@ -2378,8 +2440,15 @@ mod tests {
             Status::Refused
         );
         assert_eq!(
-            tree.set(&mut gui, Source::Mod, MapUi::Full, cursor_ref, capture_prop, 1)
-                .unwrap(),
+            tree.set(
+                &mut gui,
+                Source::Mod,
+                MapUi::Full,
+                cursor_ref,
+                capture_prop,
+                1
+            )
+            .unwrap(),
             Status::Ok
         );
         assert_eq!(
@@ -2458,7 +2527,11 @@ mod tests {
 
         // Even with clicks + hotkey events supplied, Source::Player gets zero input-order bypass
         // when AutomationAllowed == false.
-        local.begin_input(Source::Player, &[hotkey_event.clone(), player_click, map_click], 2);
+        local.begin_input(
+            Source::Player,
+            &[hotkey_event.clone(), player_click, map_click],
+            2,
+        );
         assert_eq!(
             local
                 .send_order(&mut effects, &view, Source::Player, false, &stop_order)
@@ -2527,15 +2600,22 @@ mod tests {
         let owner = sim.interner().get("Americans").expect("Americans");
         let house_index = sim.houses().index_of(owner).expect("house index");
 
-        let own_unit = sim.spawn_object("MTNK", "Americans", 4, 4, 0, &rules).unwrap();
-        let visible_enemy = sim.spawn_object("MTNK", "Russians", 6, 4, 0, &rules).unwrap();
-        let shrouded_enemy = sim.spawn_object("MTNK", "Russians", 24, 24, 0, &rules).unwrap();
-        let cloaked_enemy = sim.spawn_object("MTNK", "Russians", 8, 4, 0, &rules).unwrap();
+        let own_unit = sim
+            .spawn_object("MTNK", "Americans", 4, 4, 0, &rules)
+            .unwrap();
+        let visible_enemy = sim
+            .spawn_object("MTNK", "Russians", 6, 4, 0, &rules)
+            .unwrap();
+        let shrouded_enemy = sim
+            .spawn_object("MTNK", "Russians", 24, 24, 0, &rules)
+            .unwrap();
+        let cloaked_enemy = sim
+            .spawn_object("MTNK", "Russians", 8, 4, 0, &rules)
+            .unwrap();
         let mut cloak = CloakRuntime::new(0);
         cloak.set_state_for_test(2);
-        sim.entity_mut_for_test(cloaked_enemy)
-            .expect("cloaked enemy")
-            .install_cloak(Some(Box::new(cloak)));
+        sim.entities_mut_for_test()
+            .install_cloak_record(cloaked_enemy, cloak);
 
         *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(32, 32);
         sim.fog_mut_for_test().reveal_cells_for_owner(
@@ -2644,7 +2724,13 @@ mod tests {
         };
         assert_eq!(
             fog_local
-                .send_order(&mut fog_effects, &fog_view, Source::Player, true, &attack_fogged)
+                .send_order(
+                    &mut fog_effects,
+                    &fog_view,
+                    Source::Player,
+                    true,
+                    &attack_fogged
+                )
                 .unwrap(),
             Status::Gone
         );

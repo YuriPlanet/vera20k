@@ -1144,8 +1144,8 @@ fn allocating_attachment_handouts_have_pinned_callers() {
                 // The attachment owner and the sim-world writers it serves.
                 ("sim/game_entity/attachments.rs", 7),
                 ("sim/game_entity/emp_entity.rs", 4),
-                ("sim/game_entity/fixtures.rs", 3),
-                ("sim/game_entity_state.rs", 4),
+                ("sim/game_entity/fixtures.rs", 2),
+                ("sim/game_entity_state.rs", 3),
                 // Ares EMP (`game_entity::emp`): every use writes Techno+504
                 // or the held sparkle after deciding to change it.
                 ("sim/game_entity/emp.rs", 6),
@@ -1702,6 +1702,55 @@ fn production_start_price_is_owned_only_by_the_entity_store_column() {
                 "fn set_production_start_price(",
                 "fn record_match_free_clone(",
                 "fn record_production_start_price(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
+/// Cloak state lives only in the `Columns` column
+/// (`sim/entity_store/cloak.rs`). `GameEntity` and `Attachments` no
+/// longer carry a cloak field, and no other production file defines a
+/// cloak accessor or writer: readers and writers go through the store.
+/// `sim/game_entity/wire.rs` keeps only the serialized wire field.
+#[test]
+fn cloak_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if matches!(
+            file.rel.as_str(),
+            "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
+        ) {
+            assert!(
+                !production.contains("\n    cloak:"),
+                "{} still carries a cloak field",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        if file.rel.as_str() != "sim/entity_store/cloak.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn cloak(",
+                "fn cloak_at(",
+                "fn cloak_mut(",
+                "fn install_cloak(",
+                "fn install_cloak_record(",
+                "fn install_cloak_state(",
+                "fn update_cloak(",
+                "fn remove_cloak(",
+                "fn set_cloak_for_test(",
+                "fn cloak_or_insert_for_test(",
+                "fn take_cloak_for_test(",
+                "fn cloak_mut_for_test(",
             ] {
                 assert!(
                     !production.contains(accessor),

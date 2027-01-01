@@ -129,6 +129,8 @@ pub(super) struct SleepCheck {
     expected: GameEntity,
     /// The object's hot SoA components the turn must leave.
     expected_hot: crate::sim::entity_store::HotRow,
+    /// The object's cloak column state the turn must leave.
+    expected_cloak: Option<crate::sim::cloak_disguise::CloakRuntime>,
     /// The object's damage-fire column value the turn must leave.
     expected_damage_fires: vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires,
     /// The object's voxel-recoil column value the turn must leave.
@@ -480,10 +482,12 @@ impl Simulation {
             self.substrate.entities.undo_probe_visit(id);
             hash
         });
+        let expected_cloak = self.substrate.entities.cloak(id).copied();
         SleepCheck {
             what,
             expected,
             expected_hot,
+            expected_cloak,
             expected_damage_fires,
             expected_voxel_recoil,
             expected_rocking,
@@ -561,6 +565,7 @@ pub(super) fn finish_sleep_check(
     let before = crate::sim::game_entity::GameEntityWireRef::from_parts(
         &check.expected,
         check.expected_hot,
+        check.expected_cloak.as_ref(),
         &before_fires,
         check.expected_voxel_recoil.as_deref(),
         check.expected_rocking.as_ref(),
@@ -582,6 +587,7 @@ pub(super) fn finish_sleep_check(
     let after = crate::sim::game_entity::GameEntityWireRef::from_parts(
         entity,
         store.hot_at(slot),
+        store.cloak(id),
         &after_fires,
         store.voxel_recoil_slot_at(slot).as_deref(),
         store.rocking_at(slot),
@@ -832,7 +838,7 @@ fn building_sleep(
         && entity.capture_manager().is_none()
         && world.spawn_managers.get(id).is_none()
         && view.slave_managers.get(id).is_none()
-        && entity.cloak().is_none()
+        && entities.cloak(id).is_none()
         && entities.rocking_at(slot).is_none()
         && entity.passenger_role().occupants().is_empty()
         && entity.passenger_role().passenger_count() == 0
@@ -1037,8 +1043,7 @@ pub(crate) fn infantry_sleep_at_slot(
     // `MissionClass::AI @ 0x005B3060`'s dispatch timer: the Guard and
     // Area Guard handlers run when it is out, the idle fidget
     // (`InfantryClass::UpdateIdleAction @ 0x0051CDB0`) inside them.
-    let mut frames =
-        u32::try_from(mission.dispatch_timer().remaining_if_pending(now)?).ok()?;
+    let mut frames = u32::try_from(mission.dispatch_timer().remaining_if_pending(now)?).ok()?;
     // The passive block of `TechnoClass::AI_Update` (`0x006FA65A`) scans
     // when its targeting timer runs out, if it would act at all.
     if super::techno_ai::passive_block_acts(view, slot, entity) {
@@ -1093,7 +1098,7 @@ fn infantry_rests(
         && slave_managers.get(entity.stable_id()).is_none()
         && entity.capture_manager().is_none()
         && spawn_managers.get(entity.stable_id()).is_none()
-        && entity.cloak().is_none()
+        && entities.cloak(entity.stable_id()).is_none()
         && entities.stage_at(slot).rests()
         && entity.mission_leaf.foot_idle_entry_latch() == 0
         && entity.pending_entry().is_none()

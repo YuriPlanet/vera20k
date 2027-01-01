@@ -441,9 +441,6 @@ pub struct Attachments {
     ///
     /// [`PendingEntry`]: crate::sim::docking::building_dock::PendingEntry
     pending_entry: crate::sim::docking::building_dock_state::PendingEntry,
-    /// Per-entity cloak, serialized in the snapshot manager block.
-    #[serde(skip)]
-    cloak: Option<Box<CloakRuntime>>,
     /// Per-controller mind control, serialized in the same block.
     #[serde(skip)]
     capture_manager: Option<Box<crate::sim::capture_manager_state::CaptureManagerState>>,
@@ -1716,6 +1713,7 @@ impl GameEntity {
     /// own override (`BuildingClass::GetVisualState @ 0x004544A0`).
     pub fn visual_character(
         &self,
+        cloak: Option<&CloakRuntime>,
         cloaking_stages: i32,
         invisible: bool,
         owned_by_current_house: bool,
@@ -1732,7 +1730,7 @@ impl GameEntity {
         {
             return 4 + u8::from(query.forced());
         }
-        let stage = self.building_cloak_stage();
+        let stage = self.building_cloak_stage(cloak);
         if stage != 0 {
             return crate::sim::cloak_disguise_state::building_stage_visual_character(
                 stage,
@@ -1741,9 +1739,7 @@ impl GameEntity {
                 query,
             );
         }
-        let (state, progress) = self
-            .cloak()
-            .map_or((0, 0), |c| (c.state(), c.depth() as i32));
+        let (state, progress) = cloak.map_or((0, 0), |c| (c.state(), c.depth() as i32));
         crate::sim::cloak_disguise_state::visual_character(
             state,
             progress,
@@ -1758,11 +1754,8 @@ impl GameEntity {
 
     /// A Building's fade stage, `BuildingClass+0x6ED` (0 opaque, 15 faded
     /// out); 0 for every other object.
-    pub fn building_cloak_stage(&self) -> u8 {
-        self.cloak().map_or(
-            0,
-            crate::sim::cloak_disguise_state::CloakRuntime::building_stage,
-        )
+    pub fn building_cloak_stage(&self, cloak: Option<&CloakRuntime>) -> u8 {
+        cloak.map_or(0, CloakRuntime::building_stage)
     }
 
     /// The building door's phase.
@@ -2111,23 +2104,6 @@ impl GameEntity {
         let _ = self.note_names();
         if let Some(fields) = self.attachments.as_mut() {
             fields.capture_manager = None;
-        }
-    }
-
-    /// The cloak runtime owned by this entity, if any.
-    pub fn cloak(&self) -> Option<&CloakRuntime> {
-        self.attachments.as_ref()?.cloak.as_deref()
-    }
-
-    /// Cloak state contains no object references.
-    pub fn cloak_mut(&mut self) -> Option<&mut CloakRuntime> {
-        self.attachments.as_mut()?.cloak.as_deref_mut()
-    }
-
-    pub fn install_cloak(&mut self, cloak: Option<Box<CloakRuntime>>) {
-        let _ = self.note_names();
-        if cloak.is_some() || self.attachments.is_some() {
-            self.attachments_mut().cloak = cloak;
         }
     }
 

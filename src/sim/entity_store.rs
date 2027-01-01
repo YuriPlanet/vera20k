@@ -39,6 +39,7 @@ use vera20k_sim_storage::sim::slots::Slots;
 mod berserk;
 mod blocker_changes;
 mod classes;
+mod cloak;
 mod components;
 mod damage_fires;
 #[cfg(any(test, feature = "test-support"))]
@@ -61,6 +62,7 @@ mod nominal_survivor;
 mod records;
 mod rest;
 mod rocking;
+mod sparse;
 mod turn;
 mod views;
 mod voxel_recoil;
@@ -82,6 +84,7 @@ pub use views::ChecksumColumns;
 
 use crate::map::entities::EntityCategory;
 use crate::sim::anim_class::damage_fire_state::DamageFires;
+use crate::sim::cloak_disguise_state::CloakRuntime;
 use crate::sim::combat::BerserkState;
 use crate::sim::combat::gattling_state::GattlingState;
 use crate::sim::game_entity::voxel_recoil_state::VoxelRecoil;
@@ -91,6 +94,7 @@ use crate::sim::movement::state::LowBridgeTubeMovementState;
 use crate::sim::rocking::rocking_state::RockingState;
 use crate::sim::touch_log::{TouchLog, Touched};
 use crate::util::sparse::Sparse;
+use sparse::SparseColumn;
 
 pub use crate::sim::authority_tokens::{
     AirMembershipAuthority, AnimHolderAuthority, OwnerChangeAuthority, UnreadNamesAuthority,
@@ -167,6 +171,8 @@ struct Columns {
     /// Dense slot-indexed SoA hot per-frame component columns (authoritative,
     /// joined to each actor when saving). Row placement keeps the columns aligned.
     hot: components::HotComponents,
+    /// Optional cloak runtime per slot, aligned with the entity rows.
+    cloaks: SparseColumn<CloakRuntime>,
     /// Damage-fire transition cache and animation slots, slot-aligned with
     /// `slots.ids()`. An absent row reads as the default; `insert` stores
     /// `Sparse::EMPTY` and a load transfers the wire's value by move.

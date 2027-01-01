@@ -87,7 +87,7 @@ pub struct GameEntityWireRef<'a> {
     )]
     legacy_slave_wire: legacy_slave_wire::Slot,
     #[serde(skip_serializing_if = "legacy_manager_cache::absent")]
-    cloak: &'a Option<Box<CloakRuntime>>,
+    cloak: Option<&'a CloakRuntime>,
     stealth_ability: &'a StealthAbility,
     low_bridge_tube_state: Option<&'a LowBridgeTubeMovementState>,
     #[serde(skip_serializing_if = "legacy_manager_cache::absent")]
@@ -139,6 +139,7 @@ impl<'a> GameEntityWireRef<'a> {
     pub fn from_parts(
         entity: &'a GameEntity,
         hot: HotRow,
+        cloak: Option<&'a CloakRuntime>,
         damage_fires: &'a Sparse<crate::sim::anim_class::damage_fire_state::DamageFires>,
         voxel_recoil: Option<&'a VoxelRecoil>,
         rocking: Option<&'a crate::sim::rocking::rocking_state::RockingState>,
@@ -205,7 +206,7 @@ impl<'a> GameEntityWireRef<'a> {
             animation: hot.animation(),
             legacy_miner_wire: legacy_miner_wire::Slot,
             legacy_slave_wire: legacy_slave_wire::Slot,
-            cloak: &attachments.cloak,
+            cloak,
             stealth_ability: &entity.stealth_ability,
             low_bridge_tube_state,
             capture_manager: &attachments.capture_manager,
@@ -430,6 +431,7 @@ impl GameEntityWire {
     ) -> (
         GameEntity,
         HotRow,
+        Option<Box<CloakRuntime>>,
         Sparse<crate::sim::anim_class::damage_fire_state::DamageFires>,
         Option<Box<VoxelRecoil>>,
         Option<Box<crate::sim::rocking::rocking_state::RockingState>>,
@@ -447,6 +449,7 @@ impl GameEntityWire {
         let production_start_price = self.seldom.3;
         let nominal_survivor = self.seldom.4;
         let mut locomotor = self.locomotor;
+        let cloak = self.cloak;
         let warped = self.being_warped_out.unwrap_or_else(|| {
             // Recover the common latch once for worlds saved before it existed.
             locomotor
@@ -513,7 +516,6 @@ impl GameEntityWire {
         let linked = self.emp.is_stored()
             || self.passenger_role.is_stored()
             || self.pending_entry.get().is_some()
-            || self.cloak.is_some()
             || self.capture_manager.is_some()
             || self.flight_attitude != crate::sim::movement::fly_height::FlightAttitude::LEVEL
             || !self.sinking.is_default()
@@ -525,7 +527,6 @@ impl GameEntityWire {
                 emp: self.emp,
                 passenger_role: self.passenger_role,
                 pending_entry: self.pending_entry,
-                cloak: self.cloak,
                 capture_manager: self.capture_manager,
                 flight_attitude: self.flight_attitude,
                 sinking: self.sinking,
@@ -566,6 +567,7 @@ impl GameEntityWire {
         (
             entity,
             hot,
+            cloak,
             self.damage_fires,
             self.voxel_recoil,
             self.rocking,
@@ -599,6 +601,7 @@ mod tests {
             save_codec::serialize(&GameEntityWireRef::from_parts(
                 e,
                 hot,
+                None,
                 &Sparse::EMPTY,
                 None,
                 None,
@@ -634,6 +637,7 @@ mod tests {
                 _,
                 _,
                 _,
+                _,
                 loaded_parasite,
                 loaded_production_start_price,
                 loaded_nominal_survivor,
@@ -652,7 +656,6 @@ mod tests {
 
         // Empty updates and reads are common on ordinary ground units.
         entity.clear_capture_manager();
-        entity.install_cloak(None);
         entity.set_emp_remaining_for_test(0);
         entity.clear_pending_entry();
         assert!(entity.attachments.is_none());
@@ -698,6 +701,7 @@ mod tests {
             save_codec::serialize(&GameEntityWireRef::from_parts(
                 e,
                 hot,
+                None,
                 &Sparse::EMPTY,
                 None,
                 None,
@@ -716,7 +720,7 @@ mod tests {
         };
         let bytes = encode(entity);
         let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-        let (loaded, _, _, _, _, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
+        let (loaded, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
         assert_eq!(encode(&loaded), bytes);
         (bytes, loaded)
     }

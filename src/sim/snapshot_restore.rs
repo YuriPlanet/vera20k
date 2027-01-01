@@ -723,8 +723,10 @@ pub fn manager_state_fixture_for_test() -> (Simulation, u64) {
         false,
         &[],
     )));
-    entity.install_cloak(Some(Box::new(CloakRuntime::new(0))));
     sim.substrate.entities.insert(entity);
+    sim.substrate
+        .entities
+        .install_cloak_record(id, CloakRuntime::new(0));
     sim.substrate.install_miner_record(id, miner);
     sim.substrate
         .spawn_managers
@@ -769,8 +771,10 @@ pub fn seed_legacy_manager_entity_for_test(sim: &mut Simulation) -> u64 {
     entity.seed_legacy_spawn_for_test(spawn.clone());
     let manager = SlaveManager::new(slave_type, [None, None], 500, 25, 7);
     entity.seed_legacy_slave_for_test(manager.clone());
-    entity.install_cloak(Some(Box::new(CloakRuntime::new(0))));
     sim.substrate.entities.insert(entity);
+    sim.substrate
+        .entities
+        .install_cloak_record(id, CloakRuntime::new(0));
     sim.substrate.install_miner_record(id, miner);
     sim.substrate.spawn_managers.install(id, spawn);
     sim.substrate.install_slave_manager_record(id, manager);
@@ -824,8 +828,8 @@ mod tests {
             for id in [400, 7, 90] {
                 let mut actor = GameEntity::test_default(id, "MTNK", "Americans", 5, 6);
                 actor.install_capture_manager(Box::new(source.clone()));
-                actor.install_cloak(Some(Box::new(CloakRuntime::new(id as i32))));
                 actors.insert(actor);
+                actors.install_cloak_record(id, CloakRuntime::new(id as i32));
             }
             actors.remove(7).unwrap();
             let stored = actors.get(90).unwrap().capture_manager().unwrap();

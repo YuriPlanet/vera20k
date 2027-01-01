@@ -5680,8 +5680,7 @@ impl Simulation {
         let host_cloaked = self
             .substrate
             .entities
-            .get(id)
-            .and_then(|entity| entity.cloak())
+            .cloak(id)
             .is_some_and(|cloak| cloak.is_cloaked_or_changing());
         let host_power_off = self.substrate.entities.get(id).is_some_and(|entity| {
             let owner = entity.owner();
@@ -8345,8 +8344,7 @@ impl Simulation {
                 let cloaked = self
                     .substrate
                     .entities
-                    .get(id)
-                    .and_then(|entity| entity.cloak())
+                    .cloak(id)
                     .is_some_and(|cloak| cloak.state() != 0);
                 let mut anim_damage = tick.damage;
                 if tick.damage > 0 && cloaked && !tick.decloak {

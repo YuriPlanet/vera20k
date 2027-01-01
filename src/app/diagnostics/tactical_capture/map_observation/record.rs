@@ -214,7 +214,7 @@ impl TacticalCaptureSession {
                 // timer or inferring a phase from the rendered pixels. Signed
                 // +224 progress is what the native visual query consumes.
                 let status = hot.status();
-                let cloak = if let Some(cloak) = entity.cloak() {
+                let cloak = if let Some(cloak) = sim.entities().cloak(entity.stable_id()) {
                     let rules = rules.context("cloak observation rules absent")?;
                     let object = rules
                         .object(type_name)

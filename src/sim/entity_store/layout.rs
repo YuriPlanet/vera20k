@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 
 use super::{Columns, EntityStore, GameEntity, HotRow};
+use crate::sim::cloak_disguise_state::CloakRuntime;
 use crate::sim::combat::BerserkState;
 use crate::sim::game_entity::voxel_recoil_state::VoxelRecoil;
 use crate::sim::game_entity_state::{GameEntityWire, GameEntityWireRef};
@@ -22,6 +23,7 @@ impl Columns {
         self.classes.reserve(additional);
         self.rest.reserve(additional);
         self.hot.reserve(additional);
+        self.cloaks.reserve(additional);
         self.damage_fires.reserve(additional);
         self.voxel_recoil.reserve(additional);
         self.rocking.reserve(additional);
@@ -44,6 +46,7 @@ impl Columns {
         id: u64,
         entity: GameEntity,
         hot: HotRow,
+        cloak: Option<CloakRuntime>,
         damage_fires: Sparse<crate::sim::anim_class::damage_fire_state::DamageFires>,
         voxel_recoil: Option<Box<VoxelRecoil>>,
         rocking: Option<Box<crate::sim::rocking::rocking_state::RockingState>>,
@@ -95,6 +98,7 @@ impl Columns {
         self.classes.write(edit, entity.category());
         self.rest.write(edit);
         self.hot.write(edit, hot);
+        self.cloaks.write(edit, cloak);
         edit.write(&mut self.damage_fires, damage_fires);
         edit.write(&mut self.voxel_recoil, voxel_recoil);
         edit.write(&mut self.rocking, rocking);
@@ -149,6 +153,7 @@ impl EntityStore {
             id,
             entity,
             hot,
+            None,
             Sparse::EMPTY,
             voxel_recoil,
             None,
@@ -182,6 +187,7 @@ impl EntityStore {
         let removed = cols.entities[slot]
             .take()
             .expect("a live slot has an entity");
+        cols.cloaks.clear(slot);
         let foot_air = cols.foot_air[slot]
             .as_deref()
             .copied()
@@ -257,6 +263,7 @@ impl EntityStore {
             cols.owners[dest] = cols.owners[src];
             cols.rest.move_row(src, dest);
             cols.hot.move_row(src, dest);
+            cols.cloaks.move_row(src, dest);
             cols.damage_fires[dest] = std::mem::take(&mut cols.damage_fires[src]);
             cols.voxel_recoil[dest] = std::mem::take(&mut cols.voxel_recoil[src]);
             cols.rocking[dest] = std::mem::take(&mut cols.rocking[src]);
@@ -280,6 +287,7 @@ impl EntityStore {
         cols.classes.compact();
         cols.rest.truncate(kept);
         cols.hot.truncate(kept);
+        cols.cloaks.truncate(kept);
         cols.damage_fires.truncate(kept);
         cols.voxel_recoil.truncate(kept);
         cols.rocking.truncate(kept);
@@ -312,6 +320,7 @@ impl serde::Serialize for EntityStore {
                 &GameEntityWireRef::from_parts(
                     entity,
                     self.hot_at(slot),
+                    self.cloak_at(slot),
                     self.damage_fires_sparse_at(slot),
                     self.voxel_recoil_slot_at(slot).as_deref(),
                     self.rocking_at(slot),
@@ -341,6 +350,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
             let (
                 entity,
                 hot,
+                cloak,
                 damage_fires,
                 voxel_recoil,
                 rocking,
@@ -359,6 +369,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 id,
                 entity,
                 hot,
+                cloak.map(|cloak| *cloak),
                 damage_fires,
                 voxel_recoil,
                 rocking,

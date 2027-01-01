@@ -1046,6 +1046,7 @@ impl BlockerFacts {
     /// phases and ticks. An individual step reads the same facts directly.
     pub(super) fn of(
         b: &GameEntity,
+        cloak: Option<&crate::sim::cloak_disguise::CloakRuntime>,
         mover_facts: crate::sim::world::MoverFacts,
         body_facing: crate::sim::movement::FacingClass,
         status: crate::sim::entity_store::HotStatus,
@@ -1087,7 +1088,7 @@ impl BlockerFacts {
         if status.is_warped_out() {
             flags |= Self::FLAG_WARPED_OUT;
         }
-        if b.cloak().is_some_and(|s| s.is_fully_cloaked()) {
+        if cloak.is_some_and(|s| s.is_fully_cloaked()) {
             flags |= Self::FLAG_FULLY_CLOAKED;
         }
         if crush.category.is_infantry() && b.active_disguise().is_some() {
@@ -1319,6 +1320,7 @@ mod tests {
 
         let check_parity =
             |entity: &GameEntity,
+            cloak: Option<&crate::sim::cloak_disguise::CloakRuntime>,
              mover_facts: crate::sim::world::MoverFacts,
              body_facing: crate::sim::movement::FacingClass,
              status: crate::sim::entity_store::HotStatus,
@@ -1328,6 +1330,7 @@ mod tests {
              invulnerability: Option<InvulnerabilityState>| {
                 let kept = BlockerFacts::of(
                     entity,
+                cloak,
                     mover_facts,
                     body_facing,
                     status,
@@ -1365,7 +1368,7 @@ mod tests {
                 assert_eq!(kept.warped_out(), status.is_warped_out());
                 assert_eq!(
                     kept.fully_cloaked(),
-                    entity.cloak().is_some_and(|s| s.is_fully_cloaked())
+                    cloak.is_some_and(|s| s.is_fully_cloaked())
                 );
                 assert_eq!(
                     kept.disguised(),
@@ -1400,6 +1403,7 @@ mod tests {
         let default_mission = crate::sim::mission::MissionCom::default();
         check_parity(
             &base,
+            None,
             crate::sim::world::MoverFacts::default(),
             default_facing,
             default_status,
@@ -1411,6 +1415,7 @@ mod tests {
         assert_eq!(
             BlockerFacts::of(
                 &base,
+                None,
                 Default::default(),
                 default_facing,
                 default_status,
@@ -1439,6 +1444,7 @@ mod tests {
         ));
         check_parity(
             &rich,
+            None,
             omni_resistant_facts,
             rich_facing,
             default_status,
@@ -1449,6 +1455,7 @@ mod tests {
         );
         let rich_facts = BlockerFacts::of(
             &rich,
+            None,
             omni_resistant_facts,
             rich_facing,
             default_status,
@@ -1476,6 +1483,7 @@ mod tests {
         mover.locomotor = Some(walk);
         check_parity(
             &mover,
+            None,
             crate::sim::world::MoverFacts::default(),
             default_facing,
             default_status,
@@ -1487,6 +1495,7 @@ mod tests {
         assert_eq!(
             BlockerFacts::of(
                 &mover,
+                None,
                 Default::default(),
                 default_facing,
                 default_status,
@@ -1503,6 +1512,7 @@ mod tests {
     fn blocker(id: u64, rx: u16) -> BlockerFacts {
         BlockerFacts::of(
             &GameEntity::test_default(id, "MTNK", "Americans", rx, 0),
+            None,
             crate::sim::world::MoverFacts::default(),
             crate::sim::movement::FacingClass::default(),
             crate::sim::entity_store::HotStatus::default(),
@@ -1875,6 +1885,7 @@ mod tests {
         assert!(live_a4, "fixture must exercise positive occupant_slot_a4");
         let kept = BlockerFacts::of(
             &inf,
+            None,
             crate::sim::world::MoverFacts::default(),
             crate::sim::movement::FacingClass::default(),
             crate::sim::entity_store::HotStatus::default(),
@@ -1960,6 +1971,7 @@ mod tests {
             let slot = sim.substrate.entities.slot_of(id).unwrap();
             BlockerFacts::of(
                 e,
+                sim.substrate.entities.cloak(id),
                 sim.substrate.entities.mover_facts_at(slot),
                 sim.substrate.entities.body_facing_at(slot),
                 sim.substrate.entities.status_at(slot),

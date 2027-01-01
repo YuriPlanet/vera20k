@@ -392,6 +392,7 @@ fn saved_form_is_the_ordered_map_form() {
                 GameEntityWireRef::from_parts(
                     store.get(id).unwrap(),
                     store.hot_of(id).unwrap(),
+                    store.cloak(id),
                     // This store never lit a damage fire.
                     &crate::util::sparse::Sparse::EMPTY,
                     // This store never installed voxel recoil.
@@ -453,6 +454,36 @@ fn saved_form_is_the_ordered_map_form() {
         crate::util::save_codec::serialize(&restored).unwrap(),
         saved
     );
+}
+
+#[test]
+fn cloak_column_follows_rows_across_removal_compaction_and_replacement() {
+    use crate::sim::cloak_disguise_state::CloakRuntime;
+
+    let mut store = EntityStore::new();
+    for id in [4, 9, 2, 7] {
+        store.insert(make_entity(id));
+    }
+    for (id, depth) in [(4, 40), (2, 20), (7, 70)] {
+        let mut cloak = CloakRuntime::new(id as i32);
+        cloak.set_state_for_test(2);
+        cloak.set_depth_for_test(depth);
+        store.install_cloak_record(id, cloak);
+    }
+    store.remove(9);
+    store.remove(4);
+    store.compact();
+
+    assert!(store.cloak(4).is_none());
+    assert!(store.cloak(9).is_none());
+    assert_eq!(store.cloak(2).unwrap().depth(), 20);
+    assert_eq!(store.cloak(7).unwrap().depth(), 70);
+    let copy = store.clone();
+    assert_eq!(copy.cloak(2).unwrap().depth(), 20);
+    assert_eq!(copy.cloak(7).unwrap().depth(), 70);
+
+    store.insert(make_entity(2));
+    assert!(store.cloak(2).is_none());
 }
 
 fn registry_ids(store: &EntityStore, at: fn(&EntityStore, usize) -> Option<u64>) -> Vec<u64> {

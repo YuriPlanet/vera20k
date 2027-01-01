@@ -324,7 +324,9 @@ pub fn building_spotlight(
         return None;
     }
     if rules.ares()
-        && (parent.cloak().is_some_and(|cloak| cloak.state() >= 2)
+        && (entities
+            .cloak(parent.stable_id())
+            .is_some_and(|cloak| cloak.state() >= 2)
             || parent_status.is_offline()
             || parent_status.is_warped_out()
             || crate::sim::movement::air_movement::current_fly_height(

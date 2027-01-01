@@ -1194,8 +1194,10 @@ impl Simulation {
                 || status.is_warped_out()
                 || entity.crash.is_crashing()
                 || entity.sinking().is_active()
-                || entity
-                    .cloak()
+                || self
+                    .substrate
+                    .entities
+                    .cloak(stable_id)
                     .is_some_and(|cloak| matches!(cloak.state(), 1 | 2))
             {
                 continue;

@@ -1292,6 +1292,7 @@ impl SimRoutineOracle<'_> {
                         self.sim.map.resolved_terrain.as_ref(),
                         self.rules,
                         entity,
+                        self.sim.substrate.entities.cloak(candidate_id),
                         status,
                     )
                 } else {
@@ -1301,6 +1302,7 @@ impl SimRoutineOracle<'_> {
                         &self.sim.fog,
                         &self.sim.house_alliances,
                         entity,
+                        self.sim.substrate.entities.cloak(candidate_id),
                         self.rules,
                         self.actor_owner,
                     )

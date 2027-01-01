@@ -2798,7 +2798,7 @@ fn build_approach_key(
                         !t.category().is_structure() && t_status.on_bridge(),
                         Some(t.owner()),
                         Some(t.type_ref()),
-                        t.cloak().is_some_and(|c| c.is_fully_cloaked()),
+                        entities.cloak(tid).is_some_and(|c| c.is_fully_cloaked()),
                     )
                 } else if let Some(tobj) = terrain_objects.objects().get(&tid) {
                     let c = tobj.world_coord();

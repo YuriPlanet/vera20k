@@ -543,6 +543,7 @@ impl Simulation {
             let foot_air = slot.foot_air();
             Some(entity_digest(
                 entity,
+                entities.cloak(entity.stable_id()),
                 slot,
                 entities.damage_fires(slot.id()),
                 slot.rocking(),
@@ -1627,6 +1628,7 @@ fn hash_super_weapons(
 /// these in stable ID order; a hole in the store contributes none.
 fn entity_digest(
     entity: &GameEntity,
+    cloak: Option<&crate::sim::cloak_disguise::CloakRuntime>,
     slot: LiveSlot<'_>,
     damage_fires: &vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires,
     rocking: Option<&crate::sim::rocking::RockingState>,
@@ -1653,6 +1655,7 @@ fn entity_digest(
     hash_entity(
         entity,
         slot.hot(),
+        cloak,
         damage_fires,
         rocking,
         berserk,
