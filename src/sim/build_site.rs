@@ -25,7 +25,6 @@ use crate::rules::locomotor_type::SpeedType;
 use crate::rules::object_type::ObjectType;
 use crate::rules::overlay_types::{OverlayId, OverlayTypeRegistry};
 use crate::rules::ruleset::RuleSet;
-use crate::sim::building_upgrades::can_install_building_upgrade;
 use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::cheats::debug_flags_for;
@@ -305,11 +304,26 @@ pub fn preview_known_building_footprint(
     let to_tile = resolved_to_tile(terrain, ty);
     let clear = |&(x, y): &(u16, u16)| {
         is_clear_to_build(
-            playfield_bounds, object_placement_scope_depth, occupancy,
-            raw_occupation, entities, interner, terrain_objects, session,
-            debug_tools, houses, Some(terrain), overlays, rules, registry,
-            native_cells.lookup((x as i16, y as i16)), speed, Some(ty),
-            Some(owner), Some(&native_cells), None,
+            playfield_bounds,
+            object_placement_scope_depth,
+            occupancy,
+            raw_occupation,
+            entities,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            houses,
+            Some(terrain),
+            overlays,
+            rules,
+            registry,
+            native_cells.lookup((x as i16, y as i16)),
+            speed,
+            Some(ty),
+            Some(owner),
+            Some(&native_cells),
+            None,
         )
     };
     // Preserve the old preview's evaluation of every cell (including the
@@ -526,7 +540,9 @@ pub(crate) fn flush_for_placement(
         if object.category().is_structure() {
             // Flush45EF68..45EF7B skips this host, then scans the remaining
             // foundation cells. Overlay admission above still applies.
-            if can_install_building_upgrade(entities, interner, id, ty, house, rules) {
+            if crate::sim::building_upgrades::can_install_building_upgrade_with_alliances(
+                entities, interner, id, ty, house, rules, houses, alliances,
+            ) {
                 continue;
             }
             return Flush::Blocked;

@@ -517,7 +517,10 @@ pub(crate) fn opening_production(
 ) -> bool {
     session.battle_frame() < crate::sim::commander_bridge::OPENING_FRAMES
         && house.plays_commander()
-        && house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen && t.smart_macro)
+        && house
+            .ai_rules(rules)
+            .vera_brain_tuning()
+            .is_some_and(|t| t.next_gen && t.smart_macro)
 }
 
 /// `HouseClass::Update`'s chooser block (`0x004F9038..0x004F9265`): a house
@@ -562,6 +565,7 @@ pub(crate) fn update_production_choices(
     rules: &RuleSet,
     owner: InternedId,
     registry: Option<&OverlayTypeRegistry>,
+    alliances: Option<&crate::sim::house_diplomacy::HouseAlliances>,
 ) {
     let policy = session.rule_policy();
     let Some(house) = houses.get(&owner) else {
@@ -575,8 +579,15 @@ pub(crate) fn update_production_choices(
     let opening = opening_production(session, house, rules);
     // House production runs before the commander. A newly placed
     // structure wakes it later this frame, so wait for the fresh plan.
-    if opening && house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.think_frames > 1)
-        && house.vera_commander().is_some_and(|state| state.next_think <= session.battle_frame()) {
+    if opening
+        && house
+            .ai_rules(rules)
+            .vera_brain_tuning()
+            .is_some_and(|t| t.think_frames > 1)
+        && house
+            .vera_commander()
+            .is_some_and(|state| state.next_think <= session.battle_frame())
+    {
         return;
     }
     if !opening && !rules.ra2() && (session.binary_frame() as i32) % 8 != 0 {
@@ -619,8 +630,8 @@ pub(crate) fn update_production_choices(
             }
         }
     };
-    let choose_building = |rng: &mut SimRng, houses: &mut Houses| {
-        choose_building(
+    let choose_building_choice = |rng: &mut SimRng, houses: &mut Houses| {
+        choose_building_inner(
             playfield_bounds,
             playfield_size_height,
             object_placement_scope_depth,
@@ -643,6 +654,7 @@ pub(crate) fn update_production_choices(
             rules,
             owner,
             registry,
+            alliances,
         );
     };
     let has_factory = |houses: &Houses, ty: &ObjectType| {
@@ -685,7 +697,7 @@ pub(crate) fn update_production_choices(
     };
     match mode {
         0 | 1 => {
-            choose_building(rng, houses);
+            choose_building_choice(rng, houses);
             if mode == 0 {
                 choose_units(rng, houses, &ALL);
                 return;
@@ -721,7 +733,7 @@ pub(crate) fn update_production_choices(
                         .is_some_and(|ty| has_factory(houses, ty))
             });
             if none_chosen || unbuildable {
-                choose_building(rng, houses);
+                choose_building_choice(rng, houses);
             }
         }
         _ => {}
@@ -761,14 +773,16 @@ fn unit_choice_is_harvester(
 /// through the defense/wall placement branch rather than direct construction.
 fn is_unplaced_wall_tower(rules: &RuleSet, node: &BasePlanNode) -> bool {
     node.packed_cell == 0
-        && rules.building_type_at(node.type_or_control).is_some_and(|ty| {
-            rules
-                .general
-                .building_types
-                .wall_tower
-                .as_deref()
-                .is_some_and(|name| name.eq_ignore_ascii_case(&ty.id))
-        })
+        && rules
+            .building_type_at(node.type_or_control)
+            .is_some_and(|ty| {
+                rules
+                    .general
+                    .building_types
+                    .wall_tower
+                    .as_deref()
+                    .is_some_and(|name| name.eq_ignore_ascii_case(&ty.id))
+            })
 }
 
 /// The commander may already have replaced a destroyed lab or radar
@@ -835,7 +849,9 @@ fn supplies_prerequisite(
 ) -> bool {
     use crate::rules::prerequisite::Prerequisite;
     let center = Prerequisite::Building(site);
-    if rules.ares_form() && let Some(group) = rules.ares_prerequisite_group(entry) {
+    if rules.ares_form()
+        && let Some(group) = rules.ares_prerequisite_group(entry)
+    {
         return group.members().contains(&center);
     }
     match entry {
@@ -855,26 +871,43 @@ impl crate::sim::house_state::HouseState {
         vehicle: &ObjectType,
     ) -> Option<i32> {
         let current = self.ai_production().building_choice();
-        let planned = self.base_plan().nodes().iter()
+        let planned = self
+            .base_plan()
+            .nodes()
+            .iter()
             .filter(|node| node.retry_count < crate::sim::commander_state::FAILED_SITES)
             .map(|node| node.type_or_control);
-        std::iter::once(current).chain(planned)
+        std::iter::once(current)
+            .chain(planned)
             .filter_map(|index| rules.building_type_at(index))
-            .filter(|ty| ty.powers_unit.as_deref().is_some_and(|v| v.eq_ignore_ascii_case(&vehicle.id)))
-            .filter(|ty| crate::sim::production::owns_prerequisites(entities, interner, rules, self, ty))
+            .filter(|ty| {
+                ty.powers_unit
+                    .as_deref()
+                    .is_some_and(|v| v.eq_ignore_ascii_case(&vehicle.id))
+            })
+            .filter(|ty| {
+                crate::sim::production::owns_prerequisites(entities, interner, rules, self, ty)
+            })
             .min_by_key(|ty| {
                 // Prefer a site that unlocks production. A captured or
                 // independently built vehicle can need power without it.
                 let site = ty.base_plan_type_index;
                 let unlocks = vehicle.ares_prerequisite_lists().any(|list| {
                     let provides = |entry| supplies_prerequisite(rules, site, entry);
-                    list.iter().copied().any(provides) && list.iter().all(|&entry| {
-                        provides(entry) || crate::sim::production::prerequisite_on_map(
-                            entities, interner, rules, self, entry,
-                        )
-                    })
+                    list.iter().copied().any(provides)
+                        && list.iter().all(|&entry| {
+                            provides(entry)
+                                || crate::sim::production::prerequisite_on_map(
+                                    entities, interner, rules, self, entry,
+                                )
+                        })
                 });
-                (site != current, !unlocks, rules.cost_of_with(ty, Some(self)), site)
+                (
+                    site != current,
+                    !unlocks,
+                    rules.cost_of_with(ty, Some(self)),
+                    site,
+                )
             })
             .map(|ty| ty.base_plan_type_index)
     }
@@ -891,22 +924,49 @@ fn defer_robot_center(
     ty: &ObjectType,
 ) -> bool {
     use crate::rules::locomotor_type::MovementZone;
-    let Some(name) = ty.powers_unit.as_deref() else { return false };
-    if !house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen)
+    let Some(name) = ty.powers_unit.as_deref() else {
+        return false;
+    };
+    if !house
+        .ai_rules(rules)
+        .vera_brain_tuning()
+        .is_some_and(|t| t.next_gen)
         || !crate::sim::ai_tech_sites::is_tech_building(ty)
-        || ty.power > 0 || ty.radar || ty.spy_sat || ty.cloning || ty.factory_plant
-        || ty.ore_purifier || ty.produce_cash_amount > 0 || rules.is_build_tech(&ty.id)
-        || crate::sim::superweapon::type_super_weapons(ty).next().is_some()
+        || ty.power > 0
+        || ty.radar
+        || ty.spy_sat
+        || ty.cloning
+        || ty.factory_plant
+        || ty.ore_purifier
+        || ty.produce_cash_amount > 0
+        || rules.is_build_tech(&ty.id)
+        || crate::sim::superweapon::type_super_weapons(ty)
+            .next()
+            .is_some()
     {
         return false;
     }
-    let Some(commander) = house.vera_commander() else { return false };
-    let Some(index) = rules.type_array_index(ObjectCategory::Vehicle, name) else { return false };
-    let Some(vehicle) = rules.type_array_at(ObjectCategory::Vehicle, index) else { return false };
-    if !vehicle.powered_unit || vehicle.naval || vehicle.harvester || vehicle.speed <= 0
-        || vehicle.land_targeting == 1 || ground_reach(rules, vehicle) == 0
-        || !matches!(vehicle.movement_zone, MovementZone::Amphibious
-            | MovementZone::AmphibiousCrusher | MovementZone::AmphibiousDestroyer)
+    let Some(commander) = house.vera_commander() else {
+        return false;
+    };
+    let Some(index) = rules.type_array_index(ObjectCategory::Vehicle, name) else {
+        return false;
+    };
+    let Some(vehicle) = rules.type_array_at(ObjectCategory::Vehicle, index) else {
+        return false;
+    };
+    if !vehicle.powered_unit
+        || vehicle.naval
+        || vehicle.harvester
+        || vehicle.speed <= 0
+        || vehicle.land_targeting == 1
+        || ground_reach(rules, vehicle) == 0
+        || !matches!(
+            vehicle.movement_zone,
+            MovementZone::Amphibious
+                | MovementZone::AmphibiousCrusher
+                | MovementZone::AmphibiousDestroyer
+        )
     {
         return false;
     }
@@ -917,24 +977,39 @@ fn defer_robot_center(
         if node.type_or_control == ty.base_plan_type_index {
             return false;
         }
-        let Some(other) = rules.building_type_at(node.type_or_control) else { return false };
-        other.ares_prerequisite_lists().any(|list| list.iter().copied().any(supplies))
+        let Some(other) = rules.building_type_at(node.type_or_control) else {
+            return false;
+        };
+        other
+            .ares_prerequisite_lists()
+            .any(|list| list.iter().copied().any(supplies))
             && node_building(substrate, owner, node).is_none()
             && !crate::sim::production::owns_prerequisites(
-                &substrate.entities, interner, rules, house, other,
+                &substrate.entities,
+                interner,
+                rules,
+                house,
+                other,
             )
     }) {
         return false;
     }
     let needed = commander.plan().unit.contains(&index)
         || house.ai_unit_choices().get(UnitChoiceKind::Unit) == index
-        || substrate.entities.owned_ids(owner, EntityCategory::Unit).iter().any(|&id| {
-            substrate.entities.get(id).is_some_and(|unit| {
-                interner.resolve(unit.type_ref()).eq_ignore_ascii_case(&vehicle.id)
-            })
-        });
-    !needed || house.planned_robot_center(&substrate.entities, interner, rules, vehicle)
-        != Some(ty.base_plan_type_index)
+        || substrate
+            .entities
+            .owned_ids(owner, EntityCategory::Unit)
+            .iter()
+            .any(|&id| {
+                substrate.entities.get(id).is_some_and(|unit| {
+                    interner
+                        .resolve(unit.type_ref())
+                        .eq_ignore_ascii_case(&vehicle.id)
+                })
+            });
+    !needed
+        || house.planned_robot_center(&substrate.entities, interner, rules, vehicle)
+            != Some(ty.base_plan_type_index)
 }
 
 /// A fixed upgrade order keeps its host address while the building is
@@ -949,6 +1024,7 @@ fn planned_upgrade_site(
     owner: InternedId,
     index: usize,
     ty: &ObjectType,
+    alliances: Option<&crate::sim::house_diplomacy::HouseAlliances>,
 ) -> Option<u32> {
     let house = houses.get(&owner)?;
     let plan = house.base_plan().nodes();
@@ -965,14 +1041,28 @@ fn planned_upgrade_site(
         ((host.position.rx(), host.position.ry()) == (x, y)).then_some(id)
     };
     let ready = |id, upgrade: &ObjectType, position: usize| {
-        if !crate::sim::building_upgrades::can_install_building_upgrade(
-            &substrate.entities,
-            interner,
-            id,
-            upgrade,
-            owner,
-            rules,
-        ) {
+        let admitted = if let Some(alliances) = alliances {
+            crate::sim::building_upgrades::can_install_building_upgrade_with_alliances(
+                &substrate.entities,
+                interner,
+                id,
+                upgrade,
+                owner,
+                rules,
+                houses,
+                alliances,
+            )
+        } else {
+            crate::sim::building_upgrades::can_install_building_upgrade(
+                &substrate.entities,
+                interner,
+                id,
+                upgrade,
+                owner,
+                rules,
+            )
+        };
+        if !admitted {
             return false;
         }
         let Some((host, status)) = substrate.entities.get_with_status(id) else {
@@ -1009,14 +1099,16 @@ fn planned_upgrade_site(
             return true;
         }
         let order = &plan[position];
-        order.packed_cell != 0 && plan[..position]
-            .iter()
-            .filter(|other| {
-                other.packed_cell == order.packed_cell
-                    && other.type_or_control == order.type_or_control
-            })
-            .take(installed)
-            .count() == installed
+        order.packed_cell != 0
+            && plan[..position]
+                .iter()
+                .filter(|other| {
+                    other.packed_cell == order.packed_cell
+                        && other.type_or_control == order.type_or_control
+                })
+                .take(installed)
+                .count()
+                == installed
     };
     if node.packed_cell != 0 {
         return ready(host_at(node.packed_cell)?, ty, index).then_some(node.packed_cell);
@@ -1051,10 +1143,16 @@ fn planned_upgrade_ready(
     owner: InternedId,
     index: usize,
     node: &BasePlanNode,
+    alliances: Option<&crate::sim::house_diplomacy::HouseAlliances>,
 ) -> Option<bool> {
     let ty = rules.building_type_at(node.type_or_control)?;
     ty.building_upgrade().host()?;
-    Some(planned_upgrade_site(substrate, interner, houses, rules, owner, index, ty).is_some())
+    Some(
+        planned_upgrade_site(
+            substrate, interner, houses, rules, owner, index, ty, alliances,
+        )
+        .is_some(),
+    )
 }
 
 /// Read-only counterpart of [`find_node`]'s open-node test (`wanted == -1`):
@@ -1070,17 +1168,18 @@ fn node_is_open_in_plan(
     index: usize,
     node: &BasePlanNode,
     registry: Option<&OverlayTypeRegistry>,
+    alliances: Option<&crate::sim::house_diplomacy::HouseAlliances>,
 ) -> bool {
     if let Some(ty) = rules.building_type_at(node.type_or_control)
-        && houses.get(&owner).is_some_and(|house| {
-            redundant_tech(substrate, interner, house, rules, owner, ty)
-        })
+        && houses
+            .get(&owner)
+            .is_some_and(|house| redundant_tech(substrate, interner, house, rules, owner, ty))
     {
         return false;
     }
-    if let Some(ready) =
-        planned_upgrade_ready(substrate, interner, houses, rules, owner, index, node)
-    {
+    if let Some(ready) = planned_upgrade_ready(
+        substrate, interner, houses, rules, owner, index, node, alliances,
+    ) {
         return ready;
     }
     if node_satisfied(substrate, overlays, rules, owner, node, registry) {
@@ -1160,6 +1259,7 @@ fn queue_next_planned_building(
     rules: &RuleSet,
     owner: InternedId,
     registry: Option<&OverlayTypeRegistry>,
+    alliances: Option<&crate::sim::house_diplomacy::HouseAlliances>,
 ) {
     if let Some(house) = houses.get_mut(&owner) {
         house.prune_ai_building_queue();
@@ -1184,6 +1284,7 @@ fn queue_next_planned_building(
     for (index, node) in house.base_plan().nodes().iter().enumerate() {
         if !node_is_open_in_plan(
             substrate, interner, session, houses, overlays, rules, owner, index, node, registry,
+            alliances,
         ) {
             continue;
         }
@@ -1272,6 +1373,7 @@ fn can_promote_queued_building(
     rules: &RuleSet,
     owner: InternedId,
     registry: Option<&OverlayTypeRegistry>,
+    alliances: Option<&crate::sim::house_diplomacy::HouseAlliances>,
 ) -> bool {
     let Some(house) = houses.get(&owner) else {
         return false;
@@ -1306,6 +1408,7 @@ fn can_promote_queued_building(
     for (index, node) in house.base_plan().nodes().iter().enumerate() {
         if !node_is_open_in_plan(
             substrate, interner, session, houses, overlays, rules, owner, index, node, registry,
+            alliances,
         ) {
             continue;
         }
@@ -1317,9 +1420,10 @@ fn can_promote_queued_building(
         {
             continue;
         }
-        if rules.building_type_at(node.type_or_control).is_some_and(|ty| {
-            defer_robot_center(substrate, interner, house, rules, owner, ty)
-        }) {
+        if rules
+            .building_type_at(node.type_or_control)
+            .is_some_and(|ty| defer_robot_center(substrate, interner, house, rules, owner, ty))
+        {
             continue;
         }
         return !node.filled
@@ -1355,6 +1459,58 @@ pub(crate) fn choose_building(
     owner: InternedId,
     registry: Option<&OverlayTypeRegistry>,
 ) {
+    choose_building_inner(
+        playfield_bounds,
+        playfield_size_height,
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        type_tech_levels,
+        production,
+        terrain_objects,
+        session,
+        debug_tools,
+        rng,
+        houses,
+        zone_grid,
+        path_grid,
+        terrain,
+        overlays,
+        power_states,
+        triggers,
+        ext_modules,
+        rules,
+        owner,
+        registry,
+        None,
+    );
+}
+
+fn choose_building_inner(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    object_placement_scope_depth: u32,
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    production: &ProductionState,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    rng: &mut SimRng,
+    houses: &mut Houses,
+    zone_grid: Option<&ZoneGrid>,
+    path_grid: Option<&PathGrid>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    power_states: &PowerStates,
+    triggers: &TriggerRuntime,
+    ext_modules: &ExtModules,
+    rules: &RuleSet,
+    owner: InternedId,
+    registry: Option<&OverlayTypeRegistry>,
+    alliances: Option<&crate::sim::house_diplomacy::HouseAlliances>,
+) {
     let Some(house) = houses.get(&owner) else {
         return;
     };
@@ -1376,6 +1532,7 @@ pub(crate) fn choose_building(
                 rules,
                 owner,
                 registry,
+                alliances,
             );
         }
         return;
@@ -1439,6 +1596,7 @@ pub(crate) fn choose_building(
         -1,
         registry,
         Some((type_tech_levels, power_states)),
+        alliances,
     ) else {
         ai_observation::record_transition(owner, "building", "no_open_plan_node", None, 0, 0, 0);
         return;
@@ -1459,6 +1617,7 @@ pub(crate) fn choose_building(
             -1,
             registry,
             Some((type_tech_levels, power_states)),
+            alliances,
         ) else {
             ai_observation::record_transition(
                 owner,
@@ -2483,6 +2642,7 @@ pub(crate) fn exit_building(
                 rules,
                 owner,
                 registry,
+                Some(&sim.house_alliances),
             );
         if let Some(house) = sim.houses.get_mut(&owner) {
             house.ai_production_mut().advance_building_choice(promote);
@@ -2503,7 +2663,7 @@ fn exit_building_placement(
     let policy = sim.session.rule_policy();
     // `0x0042EB20` with the product type's index (`+0xDF8`): the node or none.
     let node = rules.building_type_index(&ty.id).and_then(|index| {
-        find_node(
+        find_node_with(
             &sim.substrate,
             &sim.interner,
             &sim.session,
@@ -2513,6 +2673,8 @@ fn exit_building_placement(
             owner,
             index,
             registry,
+            None,
+            Some(&sim.house_alliances),
         )
     });
     // Phobos `BuildingClass_KickOutUnit_CleanUpAIBuildingSpace @ 0x4451F8`:
@@ -2544,6 +2706,7 @@ fn exit_building_placement(
             owner,
             index,
             ty,
+            Some(&sim.house_alliances),
         ) else {
             return BuildingExit::Failed;
         };
@@ -2598,7 +2761,12 @@ fn exit_building_placement(
             owner,
             vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
         ) && redundant_tech(
-            &sim.substrate, &sim.interner, &sim.houses[&owner], rules, owner, ty,
+            &sim.substrate,
+            &sim.interner,
+            &sim.houses[&owner],
+            rules,
+            owner,
+            ty,
         ) {
             return None;
         }
@@ -2614,7 +2782,9 @@ fn exit_building_placement(
             ty,
             node,
         ) {
-            Some(Ok(cell)) if !player_rules || sim.player_build_area_admits(rules, owner, ty, cell) => {
+            Some(Ok(cell))
+                if !player_rules || sim.player_build_area_admits(rules, owner, ty, cell) =>
+            {
                 Some(cell)
             }
             Some(_) => {
@@ -2631,18 +2801,16 @@ fn exit_building_placement(
         } else {
             let house = &sim.houses[&owner];
             let brain = house.vera_commander();
-            let reservation = brain
-                .and_then(|s| s.outpost_refinery)
-                .filter(|r| {
-                    crate::sim::commander_bridge::stationary_refinery(ty)
-                        && r.product.is_none_or(|p| p == product)
-                        && !module_claims(
-                            &sim.houses,
-                            &sim.ext_modules,
-                            owner,
-                            vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
-                        )
-                });
+            let reservation = brain.and_then(|s| s.outpost_refinery).filter(|r| {
+                crate::sim::commander_bridge::stationary_refinery(ty)
+                    && r.product.is_none_or(|p| p == product)
+                    && !module_claims(
+                        &sim.houses,
+                        &sim.ext_modules,
+                        owner,
+                        vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
+                    )
+            });
             let ore_site = refinery_ore_site(
                 sim.playfield_bounds(),
                 sim.object_placement_scope_depth(),
@@ -2694,23 +2862,30 @@ fn exit_building_placement(
                     owner,
                     ty,
                 };
-                gap_site(&test, &sim.power_states, &sim.ext_modules)
-                    .or_else(|| {
-                        let control = !module_claims(
-                            test.houses,
-                            &sim.ext_modules,
-                            owner,
-                            vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
-                        );
-                        crate::sim::ai_tech_sites::tech_site(&test, control)
-                    })
+                gap_site(&test, &sim.power_states, &sim.ext_modules).or_else(|| {
+                    let control = !module_claims(
+                        test.houses,
+                        &sim.ext_modules,
+                        owner,
+                        vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
+                    );
+                    crate::sim::ai_tech_sites::tech_site(&test, control)
+                })
             })
         };
-        let vera_site = if player_rules && locked_wall_site.is_none() && vera_site.is_none()
-            && (ty.naval || ty.power > 0 && ty.base_normal && crate::sim::commander_bridge::safe_shore_power(rules,ty))
-            && sim.houses[&owner].ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen)
+        let vera_site = if player_rules
+            && locked_wall_site.is_none()
+            && vera_site.is_none()
+            && (ty.naval
+                || ty.power > 0
+                    && ty.base_normal
+                    && crate::sim::commander_bridge::safe_shore_power(rules, ty))
+            && sim.houses[&owner]
+                .ai_rules(rules)
+                .vera_brain_tuning()
+                .is_some_and(|t| t.next_gen)
         {
-            sim.map.resolved_terrain.as_ref().and_then(|terrain|{
+            sim.map.resolved_terrain.as_ref().and_then(|terrain| {
                 let test = OpenSiteTest {
                     bounds: sim.playfield_bounds(),
                     placement_depth: sim.object_placement_scope_depth(),
@@ -2722,7 +2897,10 @@ fn exit_building_placement(
                     alliances: &sim.house_alliances,
                     houses: &sim.houses,
                     map: &sim.map,
-                    terrain, rules, owner, ty,
+                    terrain,
+                    rules,
+                    owner,
+                    ty,
                 };
                 let memory = test.houses.get(&owner)?.vera_commander().map(|c| &c.memory);
                 shore_yard_site(&test, false, memory).map(|choice| choice.0)
@@ -2777,12 +2955,22 @@ fn exit_building_placement(
                 ty,
                 site,
             );
-        let retry_shipyard = ty.naval && player_rules
+        let retry_shipyard = ty.naval
+            && player_rules
             && node.is_some_and(|i| plan_node(&sim.houses, owner, i).retry_count > 0);
         let needs_open_site = locked_wall_site.is_none()
             && vera_site.is_none()
-            && (building_site_invalid || touches_tech_wall || retry_shipyard
-                || near_pending_refinery(&sim.houses, owner, sim.session.battle_frame(), rules, ty, site));
+            && (building_site_invalid
+                || touches_tech_wall
+                || retry_shipyard
+                || near_pending_refinery(
+                    &sim.houses,
+                    owner,
+                    sim.session.battle_frame(),
+                    rules,
+                    ty,
+                    site,
+                ));
         let site = if commander && needs_open_site {
             match open_site(
                 sim.playfield_bounds(),
@@ -3044,7 +3232,9 @@ fn open_site(
         && !ty.gate
         && !ty.refinery
         && !ty.construction_yard
-        && crate::sim::superweapon::type_super_weapons(ty).next().is_none()
+        && crate::sim::superweapon::type_super_weapons(ty)
+            .next()
+            .is_none()
         && !crate::sim::ai_tech_sites::is_tech_building(ty);
     let provider_bounds = (!ty.naval && !remote && center != (0, 0)).then(|| {
         let expansion = ty.adjacent.max(0).saturating_add(1);
@@ -3086,10 +3276,17 @@ fn open_site(
     // A legal coastal footprint can still fail at placement. Vary the next
     // attempt among legal alternatives, falling back if the shore is narrow.
     let retry = if ty.naval && house.commander_uses_player_rules(session.rule_policy()) {
-        house.base_plan().nodes().iter()
+        house
+            .base_plan()
+            .nodes()
+            .iter()
             .filter(|n| n.type_or_control == ty.base_plan_type_index)
-            .map(|n| n.retry_count).max().unwrap_or(0)
-    } else { 0 };
+            .map(|n| n.retry_count)
+            .max()
+            .unwrap_or(0)
+    } else {
+        0
+    };
     let search = |anchor: (u16, u16), max_reach: i32| {
         let mut alternatives = Vec::new();
         if anchor == (0, 0) {
@@ -3107,7 +3304,9 @@ fn open_site(
                     if let Some(site) =
                         test.admits_cached(x, y, center_level, Some(&providers), walls.as_ref())
                     {
-                        if retry <= 0 { return Some(site); }
+                        if retry <= 0 {
+                            return Some(site);
+                        }
                         alternatives.push(site);
                         if alternatives.len() == 12 {
                             return Some(alternatives[retry as usize % 12]);
@@ -3130,10 +3329,7 @@ fn open_site(
     substrate.entities.iter_sorted().find_map(|(id, provider)| {
         let status = substrate.entities.status(id)?;
         let category = provider.category();
-        if status.in_limbo()
-            || status.is_dying()
-            || (!category.is_structure() && !has_mobile)
-        {
+        if status.in_limbo() || status.is_dying() || (!category.is_structure() && !has_mobile) {
             return None;
         }
         let provider_type = crate::sim::world::entity_object_type(interner, provider, rules)?;
@@ -3171,98 +3367,176 @@ fn open_site(
 /// Compare all permitted construction areas, including captured derricks.
 /// Prefer safe sites that open a new sea before expanding an existing one.
 pub(crate) fn shore_yard_site(
-    test: &OpenSiteTest<'_>, capacity: bool,
+    test: &OpenSiteTest<'_>,
+    capacity: bool,
     memory: Option<&crate::sim::commander_state::Memory>,
 ) -> Option<((i16, i16), bool)> {
     use crate::rules::locomotor_type::MovementZone;
-    use std::collections::{BTreeSet, BTreeMap};
-    let (owner,ty,rules)=(test.owner,test.ty,test.rules);
+    use std::collections::{BTreeMap, BTreeSet};
+    let (owner, ty, rules) = (test.owner, test.ty, test.rules);
     let house = test.houses.get(&owner)?;
     let map = test.map.zone_grid.as_ref()?.map_for(MovementZone::Water)?;
     let zone = |x: i32, y: i32| {
-        let z = map.zone_at(u16::try_from(x).ok()?, u16::try_from(y).ok()?, MovementLayer::Ground);
+        let z = map.zone_at(
+            u16::try_from(x).ok()?,
+            u16::try_from(y).ok()?,
+            MovementLayer::Ground,
+        );
         (z != 0).then_some(z)
     };
     let mut covered = BTreeSet::new();
-    for (e, status) in test.substrate.entities.values_of_category_with_status(EntityCategory::Structure) {
-        if e.owner() != owner || status.in_limbo() || status.is_dying() { continue; }
+    for (e, status) in test
+        .substrate
+        .entities
+        .values_of_category_with_status(EntityCategory::Structure)
+    {
+        if e.owner() != owner || status.in_limbo() || status.is_dying() {
+            continue;
+        }
         if let Some(b) = test.interner.object_type(e.type_ref(), rules)
-            && b.naval && b.factory_type() == Some(FactoryType::UnitType)
+            && b.naval
+            && b.factory_type() == Some(FactoryType::UnitType)
         {
-            let (w,h) = crate::sim::ai_base_site::foundation_size(b);
-            if let Some(z) = zone(i32::from(e.position.rx()) + w/2, i32::from(e.position.ry()) + h/2) {
+            let (w, h) = crate::sim::ai_base_site::foundation_size(b);
+            if let Some(z) = zone(
+                i32::from(e.position.rx()) + w / 2,
+                i32::from(e.position.ry()) + h / 2,
+            ) {
                 covered.insert(z);
             }
         }
     }
     // Extend along a shore only with a regular utility building, after
     // the first yard ran out of legal sites. Never expose a reactor.
-    if !ty.naval && (!covered.is_empty() || !house.base_plan().nodes().iter().any(|n|
-        n.retry_count > 0 && rules.building_type_at(n.type_or_control).is_some_and(|b| b.naval)))
-    { return None; }
+    if !ty.naval
+        && (!covered.is_empty()
+            || !house.base_plan().nodes().iter().any(|n| {
+                n.retry_count > 0
+                    && rules
+                        .building_type_at(n.type_or_control)
+                        .is_some_and(|b| b.naval)
+            }))
+    {
+        return None;
+    }
     let size = crate::sim::ai_base_site::foundation_size(ty);
     let boxes = crate::sim::ai_tech_sites::build_area_provider_boxes(test, size);
     let mut targets = BTreeSet::new();
     let mut guns = Vec::new();
     if let Some(memory) = memory {
         for obj in memory.objects.values().filter(|o| !o.lost) {
-            let Some(b) = test.interner.object_type(obj.type_id, rules) else { continue };
-            let (x,y) = (i32::from(obj.cell.0), i32::from(obj.cell.1));
+            let Some(b) = test.interner.object_type(obj.type_id, rules) else {
+                continue;
+            };
+            let (x, y) = (i32::from(obj.cell.0), i32::from(obj.cell.1));
             if b.naval || obj.building && !b.wall && !b.insignificant {
                 let r = if b.naval { 2 } else { 14 };
                 for i in -r..=r {
                     for j in -r..=r {
-                        if i*i+j*j <= r*r && let Some(z) = zone(x+i,y+j) {
+                        if i * i + j * j <= r * r
+                            && let Some(z) = zone(x + i, y + j)
+                        {
                             targets.insert(z);
                         }
                     }
                 }
             }
             let range = ground_reach(rules, b);
-            if range > 0 { guns.push((x,y,range.min(64)+2)); }
+            if range > 0 {
+                guns.push((x, y, range.min(64) + 2));
+            }
         }
     }
     let providers = crate::sim::production::BuildAreaProviders::of_in_bounds(
-        &test.substrate.occupancy, &test.substrate.entities, test.interner, test.session,
-        test.debug_tools, test.alliances, test.houses, rules, owner, None);
+        &test.substrate.occupancy,
+        &test.substrate.entities,
+        test.interner,
+        test.session,
+        test.debug_tools,
+        test.alliances,
+        test.houses,
+        rules,
+        owner,
+        None,
+    );
     let walls = crate::sim::ai_tech_sites::ring_walls(test);
     let mut checked = BTreeSet::new();
     let mut choices = BTreeMap::new();
     let origin = house.base_origin();
-    for (x0,x1,y0,y1) in boxes {
-        for x in x0.max(1)..=x1.min(i32::from(test.terrain.width())-1) {
-            for y in y0.max(1)..=y1.min(i32::from(test.terrain.height())-1) {
-                if !checked.insert((x,y)) { continue; }
-                let (cx,cy) = (x+size.0/2,y+size.1/2);
-                let sea = zone(cx,cy);
-                if ty.naval != sea.is_some() { continue; }
-                let Some(site) = test.admits_cached(x,y,test.level(cx,cy),Some(&providers),walls.as_ref()) else {continue};
-                let exposed = guns.iter().any(|&(a,b,r)| (cx-a).pow(2)+(cy-b).pow(2)<=r*r);
-                let (z, distance) = if let Some(z) = sea { (z,0) } else {
-                    if exposed {continue;}
-                    let Some((r,z)) = (1i32..=10).find_map(|r|
-                        (-r..=r).find_map(|d| [(r,d),(-r,d),(d,r),(d,-r)].into_iter()
-                            .find_map(|(i,j)| zone(cx+i,cy+j).map(|z| (r,z)))))
-                    else {continue};
-                    (z,r)
+    for (x0, x1, y0, y1) in boxes {
+        for x in x0.max(1)..=x1.min(i32::from(test.terrain.width()) - 1) {
+            for y in y0.max(1)..=y1.min(i32::from(test.terrain.height()) - 1) {
+                if !checked.insert((x, y)) {
+                    continue;
+                }
+                let (cx, cy) = (x + size.0 / 2, y + size.1 / 2);
+                let sea = zone(cx, cy);
+                if ty.naval != sea.is_some() {
+                    continue;
+                }
+                let Some(site) =
+                    test.admits_cached(x, y, test.level(cx, cy), Some(&providers), walls.as_ref())
+                else {
+                    continue;
+                };
+                let exposed = guns
+                    .iter()
+                    .any(|&(a, b, r)| (cx - a).pow(2) + (cy - b).pow(2) <= r * r);
+                let (z, distance) = if let Some(z) = sea {
+                    (z, 0)
+                } else {
+                    if exposed {
+                        continue;
+                    }
+                    let Some((r, z)) = (1i32..=10).find_map(|r| {
+                        (-r..=r).find_map(|d| {
+                            [(r, d), (-r, d), (d, r), (d, -r)]
+                                .into_iter()
+                                .find_map(|(i, j)| zone(cx + i, cy + j).map(|z| (r, z)))
+                        })
+                    }) else {
+                        continue;
+                    };
+                    (z, r)
                 };
                 // A power plant only bridges the way to a sea worth sailing.
-                if !ty.naval && !targets.contains(&z) { continue; }
+                if !ty.naval && !targets.contains(&z) {
+                    continue;
+                }
                 let useful = targets.contains(&z) && !covered.contains(&z);
-                let home = (cx-i32::from(origin.0)).abs()+(cy-i32::from(origin.1)).abs();
+                let home = (cx - i32::from(origin.0)).abs() + (cy - i32::from(origin.1)).abs();
                 let active = ty.naval && targets.contains(&z) && covered.contains(&z);
-                let rank = if useful { 0 } else if active { 1 } else { 2 };
-                choices.insert((exposed,rank,distance,home,site), useful || capacity && active);
+                let rank = if useful {
+                    0
+                } else if active {
+                    1
+                } else {
+                    2
+                };
+                choices.insert(
+                    (exposed, rank, distance, home, site),
+                    useful || capacity && active,
+                );
             }
         }
     }
     let first = choices.keys().next()?;
-    let retry = house.base_plan().nodes().iter()
+    let retry = house
+        .base_plan()
+        .nodes()
+        .iter()
         .filter(|n| !n.filled && n.type_or_control == ty.base_plan_type_index)
-        .map(|n| n.retry_count.max(0) as usize).max().unwrap_or(0);
-    let peers = choices.iter().take_while(|(k,_)| (k.0,k.1)==(first.0,first.1));
+        .map(|n| n.retry_count.max(0) as usize)
+        .max()
+        .unwrap_or(0);
+    let peers = choices
+        .iter()
+        .take_while(|(k, _)| (k.0, k.1) == (first.0, first.1));
     let count = peers.clone().count();
-    peers.skip(retry % count).next().map(|(k,&useful)| (k.4,useful && !first.0))
+    peers
+        .skip(retry % count)
+        .next()
+        .map(|(k, &useful)| (k.4, useful && !first.0))
 }
 
 /// The test [`open_site`] puts a site to: the top-left cell (x, y) of `ty`'s
@@ -3289,15 +3563,27 @@ pub(crate) struct OpenSiteTest<'a> {
 // A factory started at home can finish on the frame an outpost deploys.
 // Prefer another legal site while its first refinery is waiting for a slot.
 pub(super) fn near_pending_refinery(
-    houses: &Houses, owner: InternedId, frame: u32, rules: &RuleSet,
-    ty: &ObjectType, site: (i16, i16),
+    houses: &Houses,
+    owner: InternedId,
+    frame: u32,
+    rules: &RuleSet,
+    ty: &ObjectType,
+    site: (i16, i16),
 ) -> bool {
-    let Some(house) = houses.get(&owner) else { return false };
+    let Some(house) = houses.get(&owner) else {
+        return false;
+    };
     let Some(trip) = house.vera_commander().and_then(|s| s.outpost_refinery) else {
         return false;
     };
-    if frame.saturating_sub(trip.since) >= 180 || ty.naval || ty.refinery
-        || ty.construction_yard || !house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen)
+    if frame.saturating_sub(trip.since) >= 180
+        || ty.naval
+        || ty.refinery
+        || ty.construction_yard
+        || !house
+            .ai_rules(rules)
+            .vera_brain_tuning()
+            .is_some_and(|t| t.next_gen)
     {
         return false;
     }
@@ -3349,9 +3635,14 @@ impl OpenSiteTest<'_> {
         if (sx, sy) == (0, 0) {
             return None;
         }
-        if near_pending_refinery(self.houses, self.owner, self.session.battle_frame(),
-            self.rules, ty, (sx, sy))
-        {
+        if near_pending_refinery(
+            self.houses,
+            self.owner,
+            self.session.battle_frame(),
+            self.rules,
+            ty,
+            (sx, sy),
+        ) {
             return None;
         }
         if let Some(providers) = providers
@@ -3823,10 +4114,17 @@ pub(crate) fn refinery_ore_site_and_value(
             candidate.yard_level,
             Some(&providers),
             walls.as_ref(),
-        ) else { continue };
+        ) else {
+            continue;
+        };
         first.get_or_insert((site, candidate.value));
-        let Some(centers) = field_centers.as_deref_mut() else { break };
-        centers.push(crate::sim::ai_ore_sites::middle((site.0 as u16, site.1 as u16), ty));
+        let Some(centers) = field_centers.as_deref_mut() else {
+            break;
+        };
+        centers.push(crate::sim::ai_ore_sites::middle(
+            (site.0 as u16, site.1 as u16),
+            ty,
+        ));
     }
     first
 }
@@ -4596,7 +4894,7 @@ pub(crate) fn find_node(
     registry: Option<&OverlayTypeRegistry>,
 ) -> Option<usize> {
     find_node_with(
-        substrate, interner, session, houses, overlays, rules, owner, wanted, registry, None,
+        substrate, interner, session, houses, overlays, rules, owner, wanted, registry, None, None,
     )
 }
 
@@ -4615,6 +4913,7 @@ pub(crate) fn find_node_with(
     wanted: i32,
     registry: Option<&OverlayTypeRegistry>,
     planning: Option<(&TypeTechLevels, &PowerStates)>,
+    alliances: Option<&crate::sim::house_diplomacy::HouseAlliances>,
 ) -> Option<usize> {
     let policy = session.rule_policy().ai_base();
     let tech_walls = crate::sim::ai_tech_sites::tech_walls_enabled(&*houses, rules, owner);
@@ -4625,9 +4924,9 @@ pub(crate) fn find_node_with(
     // The count is re-read every step (`0x0042EBAE`).
     while index < houses.get(&owner)?.base_plan().nodes().len() {
         let node = plan_node(&*houses, owner, index);
-        if let Some(ready) =
-            planned_upgrade_ready(substrate, interner, houses, rules, owner, index, &node)
-        {
+        if let Some(ready) = planned_upgrade_ready(
+            substrate, interner, houses, rules, owner, index, &node, alliances,
+        ) {
             if ready && (wanted == -1 || wanted == node.type_or_control) {
                 return Some(index);
             }
@@ -4715,7 +5014,10 @@ pub(crate) fn find_node_with(
                         )
                     });
                     if let Some((_, grid)) = planning
-                        && houses.get(&owner)?.vera_commander().and_then(|s| s.wanted_building)
+                        && houses
+                            .get(&owner)?
+                            .vera_commander()
+                            .and_then(|s| s.wanted_building)
                             == Some(node.type_or_control)
                     {
                         caps.allows_request(rules, ty, grid.get(&owner), session.binary_frame())
@@ -4755,9 +5057,7 @@ pub(crate) fn find_node_with(
                         &node,
                     )
                 {
-                    if !is_tech_wall_node
-                        && let Some(house) = houses.get_mut(&owner)
-                    {
+                    if !is_tech_wall_node && let Some(house) = houses.get_mut(&owner) {
                         house.base_plan_mut().assign_site(index, 0);
                     }
                     return Some(index);

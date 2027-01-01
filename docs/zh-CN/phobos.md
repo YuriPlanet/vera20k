@@ -41,6 +41,7 @@ lang: zh-CN
 - [全局默认值](phobos-global-defaults.md)（`[CombatDamage] Warhead.PreventScatter`、`[AudioVisual] LeptonMindControlOffset` 与 `MindControlRingOffset`）
 - [钻地移动高度与速度](phobos-subterranean.md)（`[General]` 与每类型 `SubterraneanHeight` / `SubterraneanSpeed`）
 - [电厂增强器](phobos-power-plant-enhancer.md)
+- [建筑扩展](phobos-building-extensions.md)（`Adjacent.*`、`NoBuildAreaOnBuildup`、`IsDestroyableObstacle`、工程师维修、`PowersUp.Owner`/`Buildings` 与渗透超武）
 - [建筑受损音效开关](phobos-disable-damage-sound.md)
 - [围墙链式伤害](phobos-adjacent-wall-damage.md)（`[CombatDamage] AdjacentWallDamage=` 替换原版传给相连邻格的 200 点伤害）
 - [Airstrike flare](phobos-airstrike-flare.md)
@@ -166,6 +167,7 @@ lang: zh-CN
 - [Timer blink colour](phobos-timer-blink-color.md)（`[AudioVisual] TimerBlinkColorScheme=` 命名 `[Colors]` 条目）
 - [Missing cameo](phobos-missing-cameo.md)（`[AudioVisual] MissingCameo=` 适用于没有图标艺术的类型）
 - [Power plant enhancers](phobos-power-plant-enhancer.md)（`PowerPlantEnhancer.*`输出增强、`PowerPlant.DamageFactor`和放置范围环）
+- [建筑扩展](phobos-building-extensions.md)（`Adjacent.*`、`NoBuildAreaOnBuildup`、`IsDestroyableObstacle`、工程师维修、`PowersUp.Owner`/`Buildings` 与渗透超武）
 - [建筑受损音效开关](phobos-disable-damage-sound.md)（`BuildingType` 的 `DisableDamageSound` 关闭自身与全局受损提示音）
 - [自定义建筑过载充能逻辑](phobos-custom-overpower.md)（`Overpower.KeepOnline`、`Overpower.ChargeWeapon` 与 `ElectricAssaultLevel` 设置磁暴线圈充能阈值）
 - [坦克碉堡增强](phobos-tank-bunker-improvements.md)（奇数占地使用占地中心、`BunkerStateUpdateDelay` 更新间隔与 `BunkerableAnyway` 准入放宽）

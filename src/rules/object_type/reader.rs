@@ -1972,9 +1972,7 @@ impl ObjectType {
                     section,
                     &crate::rules::kratos_attach_effect::KratosAeAssign::default(),
                 );
-                crate::rules::kratos_attach_effect::KratosAeAssign::read_groups(
-                    section, &assign,
-                )
+                crate::rules::kratos_attach_effect::KratosAeAssign::read_groups(section, &assign)
             }),
             weapon_count: 0,
             multi_weapon: false,
@@ -2338,6 +2336,76 @@ impl ObjectType {
                 phobos_read(|| section.read_phobos_int("FactoryPlant.MaxCount", -1))
             } else {
                 -1
+            },
+            engineer_repair_amount: phobos_read(|| {
+                section.read_phobos_int("EngineerRepairAmount", 0)
+            }),
+            building_repaired_sound: if category == ObjectCategory::Building {
+                phobos_read(|| {
+                    crate::rules::sound_ini::SoundRegistry::read_nullable_reference(
+                        None,
+                        section,
+                        "BuildingRepairedSound",
+                    )
+                })
+            } else {
+                None
+            },
+            adjacent_allowed: if category == ObjectCategory::Building {
+                phobos_read(|| {
+                    section
+                        .read_list("Adjacent.Allowed", 0x800)
+                        .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+                        .unwrap_or_default()
+                })
+            } else {
+                Vec::new()
+            },
+            adjacent_disallowed: if category == ObjectCategory::Building {
+                phobos_read(|| {
+                    section
+                        .read_list("Adjacent.Disallowed", 0x800)
+                        .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+                        .unwrap_or_default()
+                })
+            } else {
+                Vec::new()
+            },
+            adjacent_disallowed_prohibit: category == ObjectCategory::Building
+                && phobos_read(|| section.read_bool("Adjacent.Disallowed.Prohibit", false)),
+            adjacent_disallowed_prohibit_distance: if category == ObjectCategory::Building {
+                phobos_read(|| section.read_phobos_int("Adjacent.Disallowed.ProhibitDistance", 0))
+            } else {
+                0
+            },
+            no_build_area_on_buildup: category == ObjectCategory::Building
+                && phobos_read(|| section.read_bool("NoBuildAreaOnBuildup", false)),
+            is_destroyable_obstacle: category == ObjectCategory::Building
+                && phobos_read(|| section.read_bool("IsDestroyableObstacle", false)),
+            spy_effect_victim_super_weapon: if category == ObjectCategory::Building {
+                phobos_read(|| {
+                    section
+                        .read_name("SpyEffect.VictimSuperWeapon", 0x100)
+                        .map(str::to_owned)
+                })
+            } else {
+                None
+            },
+            spy_effect_infiltrator_super_weapon: if category == ObjectCategory::Building {
+                phobos_read(|| {
+                    section
+                        .read_name("SpyEffect.InfiltratorSuperWeapon", 0x100)
+                        .map(str::to_owned)
+                })
+            } else {
+                None
+            },
+            phobos_spy_effect_custom: if category == ObjectCategory::Building {
+                crate::rules::phobos_switch::phobos_shared_key_read(|| {
+                    section.read_bool("SpyEffect.Custom", false)
+                })
+            } else {
+                false
             },
             phobos_drop_pod: Default::default(),
         }

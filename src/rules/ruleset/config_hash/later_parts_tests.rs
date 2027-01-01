@@ -62,8 +62,57 @@ fn phobos_build_limit_group_part_is_droppable_for_saves_of_its_layout() {
          BuildLimitGroup.Types=A\nBuildLimitGroup.Nums=1\n",
     ))
     .unwrap();
+    let index = LATER_PARTS
+        .iter()
+        .position(|part| part.tag == "phobos-build-limit-group-v1")
+        .expect("later parts");
+    let part = &LATER_PARTS[index];
+    let through = &LATER_PARTS[..=index];
+    let without = rules.digest_with(&LATER_PARTS[..index]);
+    assert_ne!(rules.digest_with(through), without);
+    assert!(rules.matches_without_newest(through, part.under, without));
+}
+
+#[test]
+fn phobos_building_extensions_fold_single_host_list_and_ignore_invalid_hosts() {
+    let base = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n[BuildingTypes]\n0=HOST\n1=UPGRADE\n\
+         [HOST]\nStrength=100\n[UPGRADE]\nStrength=100\nPowersUp.Buildings=HOST\n",
+    ))
+    .unwrap();
+    let empty = base.object("HOST").unwrap();
+    assert!(empty.building_upgrade().host().is_none());
+    let upgrade = base.object("UPGRADE").unwrap();
+    assert_eq!(upgrade.building_upgrade().host(), Some("HOST"));
+    let without = base.digest_with(&LATER_PARTS[..LATER_PARTS.len() - 1]);
+    assert_ne!(base.simulation_config_hash(), without);
+
+    let invalid = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n[BuildingTypes]\n0=HOST\n1=UPGRADE\n\
+         [HOST]\nStrength=100\n\
+         [UPGRADE]\nStrength=100\nPowersUp.Buildings=NO_SUCH_BUILDING\n",
+    ))
+    .unwrap();
+    assert!(
+        invalid
+            .object("UPGRADE")
+            .unwrap()
+            .building_upgrade()
+            .host()
+            .is_none(),
+        "invalid BuildingType tokens are dropped like Phobos's pointer vector"
+    );
+}
+
+#[test]
+fn phobos_building_extensions_part_is_droppable_for_saves_of_its_layout() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n[BuildingTypes]\n0=A\n[A]\nStrength=100\n\
+         EngineerRepairAmount=10\n",
+    ))
+    .unwrap();
     let part = LATER_PARTS.last().expect("later parts");
-    assert_eq!(part.tag, "phobos-build-limit-group-v1");
+    assert_eq!(part.tag, "phobos-building-extensions-v1");
     let without = rules.digest_with(&LATER_PARTS[..LATER_PARTS.len() - 1]);
     assert_ne!(rules.simulation_config_hash(), without);
     assert!(rules.matches_save_without_newest_parts(part.under, without));

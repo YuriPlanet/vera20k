@@ -111,24 +111,23 @@ impl Simulation {
         houses: &mut Houses,
         stable_id: u64,
     ) {
-        let Some((owner, type_index, packed_cell, is_base_defense, in_limbo)) =
-            substrate
-                .entities
-                .get_with_status(stable_id)
-                .and_then(|(entity, status)| {
-                    (entity.category().is_structure()
-                        && entity.seldom.type_facts.base_plan_type_index() >= 0)
-                        .then_some((
-                            entity.owner(),
-                            entity.seldom.type_facts.base_plan_type_index(),
-                            crate::sim::base_plan::pack_base_plan_cell(
-                                i32::from(entity.position.rx()),
-                                i32::from(entity.position.ry()),
-                            ),
-                            entity.seldom.type_facts.base_plan_is_defense(),
-                            status.in_limbo(),
-                        ))
-                })
+        let Some((owner, type_index, packed_cell, is_base_defense, in_limbo)) = substrate
+            .entities
+            .get_with_status(stable_id)
+            .and_then(|(entity, status)| {
+                (entity.category().is_structure()
+                    && entity.seldom.type_facts.base_plan_type_index() >= 0)
+                    .then_some((
+                        entity.owner(),
+                        entity.seldom.type_facts.base_plan_type_index(),
+                        crate::sim::base_plan::pack_base_plan_cell(
+                            i32::from(entity.position.rx()),
+                            i32::from(entity.position.ry()),
+                        ),
+                        entity.seldom.type_facts.base_plan_is_defense(),
+                        status.in_limbo(),
+                    ))
+            })
         else {
             return;
         };
@@ -306,6 +305,14 @@ impl Simulation {
         put: BuildingPut,
         context: UninitContext<'_>,
     ) -> bool {
+        set_destroyable_obstacle_cells_on_put(
+            &self.substrate.entities,
+            &self.interner,
+            context.rules(),
+            &mut self.map.resolved_terrain,
+            stable_id,
+            &put.cells,
+        );
         finish_building_put(
             self.playfield_bounds(),
             &mut self.substrate.raw_cell_occupation,
@@ -328,6 +335,88 @@ impl Simulation {
             put,
             context,
         )
+    }
+}
+
+/// Phobos `BuildingClass::Unlimbo` hook 0x440D01 for `IsDestroyableObstacle`:
+/// the marked foundation classifies its cells as Wall (RecalcZoneType 0x483D8E)
+/// before the cell publication rebuilds path/zone caches.
+fn set_destroyable_obstacle_cells_on_put(
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &StringInterner,
+    rules: &crate::rules::ruleset::RuleSet,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    stable_id: u64,
+    cells: &[(u16, u16)],
+) {
+    if !rules.phobos() {
+        return;
+    }
+    let Some(object) = entities
+        .get(stable_id)
+        .and_then(|entity| interner.object_type(entity.type_ref(), rules))
+    else {
+        return;
+    };
+    if !object.is_destroyable_obstacle() {
+        return;
+    }
+    let Some(terrain) = resolved_terrain.as_mut() else {
+        return;
+    };
+    for &cell in cells {
+        terrain.recalc_destroyable_obstacle_at(cell, true);
+    }
+}
+
+/// Phobos `BuildingClass::Limbo` hook 0x445D87: recalculate the foundation
+/// cells, keeping Wall when another marked destroyable-obstacle building still
+/// occupies the cell.
+fn restore_destroyable_obstacle_cells(
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    rules: &crate::rules::ruleset::RuleSet,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
+    cells: &[(u16, u16)],
+) {
+    if !rules.phobos() {
+        return;
+    }
+    let Some(terrain) = resolved_terrain.as_mut() else {
+        return;
+    };
+    for &(rx, ry) in cells {
+        let mut occupied_by_obstacle = false;
+        for member in substrate
+            .occupancy
+            .get(rx, ry)
+            .into_iter()
+            .flat_map(|occupants| {
+                occupants.iter_layer(crate::sim::movement::locomotor::MovementLayer::Ground)
+            })
+        {
+            if !member.is_building {
+                continue;
+            }
+            let Some(entity) = substrate.entities.get(member.entity_id) else {
+                continue;
+            };
+            if !substrate
+                .entities
+                .status(member.entity_id)
+                .is_some_and(|status| status.cell_marked())
+            {
+                continue;
+            }
+            if interner
+                .object_type(entity.type_ref(), rules)
+                .is_some_and(|object| object.is_destroyable_obstacle())
+            {
+                occupied_by_obstacle = true;
+                break;
+            }
+        }
+        terrain.recalc_destroyable_obstacle_at((rx, ry), occupied_by_obstacle);
     }
 }
 
@@ -417,6 +506,14 @@ pub(crate) fn mark_entity_put_leaving_discovery(
             );
         }
     }
+    set_destroyable_obstacle_cells_on_put(
+        &substrate.entities,
+        interner,
+        context.rules(),
+        resolved_terrain,
+        stable_id,
+        &put.cells,
+    );
     finish_building_put(
         playfield_bounds,
         &mut substrate.raw_cell_occupation,
@@ -1002,6 +1099,10 @@ pub(crate) fn unmark_entity_remove(
     if !status.cell_marked() {
         return false;
     }
+    let was_destroyable_obstacle = context.rules.phobos()
+        && interner
+            .object_type(entity.type_ref(), context.rules)
+            .is_some_and(|object| object.is_destroyable_obstacle());
     status.lifecycle_mut().replace_cell_marked(false);
     let cells = entity_occupancy_cells(entity);
     let layer = cell_list_layer_for_entity(entity, *status, resolved_terrain.as_ref());
@@ -1049,6 +1150,15 @@ pub(crate) fn unmark_entity_remove(
                 LifecycleTestEvent::RawOccupationCleared,
             );
         }
+    }
+    if was_destroyable_obstacle {
+        restore_destroyable_obstacle_cells(
+            substrate,
+            interner,
+            context.rules(),
+            resolved_terrain,
+            &cells,
+        );
     }
     // Building Mark43F180 -> PlaceUp5687F0 unlinks each Cell47EA90,
     // clears occupation453DC0 and recalculates47D2B0 before Conceal

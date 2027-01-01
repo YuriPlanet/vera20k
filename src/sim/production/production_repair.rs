@@ -304,22 +304,56 @@ pub(crate) fn engineer_repair(
     alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     id: u64,
+    engineer_id: u64,
 ) -> bool {
-    let Some(strength) = substrate
+    let Some((strength, building_amount, building_sound)) = substrate
         .entities
         .get(id)
         .and_then(|entity| interner.object_type(entity.type_ref(), rules))
-        .map(|object| object.strength)
+        .map(|object| {
+            (
+                object.strength,
+                object.engineer_repair_amount(),
+                object
+                    .building_repaired_sound()
+                    .map(|sound| sound.map(str::to_owned)),
+            )
+        })
     else {
         return false;
+    };
+    let engineer_amount = substrate
+        .entities
+        .get(engineer_id)
+        .and_then(|entity| interner.object_type(entity.type_ref(), rules))
+        .map_or(0, |object| object.engineer_repair_amount());
+    let current = substrate
+        .entities
+        .get_with_core(id)
+        .map_or(strength, |(_, core)| core.health().current());
+    let repaired_health = if strength > 0 {
+        let health_percentage = f64::from(current) / f64::from(strength);
+        let repair = |amount: i32| -> i32 {
+            if amount > 0 {
+                current.saturating_add(amount).clamp(0, strength)
+            } else if amount < 0 {
+                let percentage = (health_percentage - f64::from(amount) / 100.0).clamp(0.0, 1.0);
+                (f64::from(strength) * percentage).round() as i32
+            } else {
+                strength
+            }
+        };
+        repair(building_amount).min(repair(engineer_amount))
+    } else {
+        current
     };
     let Some((entity, health)) = substrate.entities.get_mut_with_health(id) else {
         return false;
     };
-    health.set(strength);
+    health.set(repaired_health);
     let is_structure = entity.category().is_structure();
     if let Some(est) = substrate.entities.estimated_health_mut(id) {
-        est.reset(strength);
+        est.reset(repaired_health);
     }
     if !is_structure {
         return true;
@@ -362,7 +396,12 @@ pub(crate) fn engineer_repair(
         id,
         rules,
     );
-    if let Some(sound) = rules.general.building_repaired_sound.as_deref()
+    let sound = match building_sound {
+        Some(sound) => sound,
+        None => rules.general.building_repaired_sound.clone(),
+    };
+    if let Some(sound) = sound.as_deref()
+        && !sound.is_empty()
         && let Some((entity, status)) = substrate.entities.get_with_status(id)
     {
         let coord = crate::sim::movement::ground_pose::object_get_coords(
@@ -628,7 +667,8 @@ pub(crate) fn update_repair_and_power(
             ) {
                 return;
             }
-        } else if !crate::sim::cheats::debug_flags_for(session, debug_tools, houses, owner).auto_repair
+        } else if !crate::sim::cheats::debug_flags_for(session, debug_tools, houses, owner)
+            .auto_repair
         {
             // Custom IQ rules can enable this paid start for a human house.
             // Keep the low-credit sale decision independent of the trainer.
@@ -923,9 +963,9 @@ pub(crate) fn repair_step(
         // stays on (0x4509BB) and retries on a later period.
         let keeps_repairing = rules.ares_form()
             && !rules.ares_repair_stop_on_insufficient_funds()
-            && houses
-                .get(&owner)
-                .is_some_and(|house| house.uses_player_economy_or_combat_rules(session.rule_policy()));
+            && houses.get(&owner).is_some_and(|house| {
+                house.uses_player_economy_or_combat_rules(session.rule_policy())
+            });
         if !keeps_repairing {
             set_repairing(substrate, id, false, RepairToggleSource::Automatic);
         }

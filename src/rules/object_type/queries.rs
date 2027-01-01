@@ -319,9 +319,7 @@ impl ObjectType {
     }
 
     /// Kratos AE assignment keys and passenger groups for this type.
-    pub fn kratos_attach_effect(
-        &self,
-    ) -> &crate::rules::kratos_attach_effect::KratosAeAssign {
+    pub fn kratos_attach_effect(&self) -> &crate::rules::kratos_attach_effect::KratosAeAssign {
         &self.kratos_attach_effect
     }
 
@@ -1807,6 +1805,57 @@ impl ObjectType {
         self.factory_plant_max_count
     }
 
+    /// Phobos `TechnoTypeExt::EngineerRepairAmount=`.
+    pub const fn engineer_repair_amount(&self) -> i32 {
+        self.engineer_repair_amount
+    }
+
+    /// Phobos `BuildingTypeExt::BuildingRepairedSound=`. Outer `Some` is an
+    /// explicit override; inner `None` silences the repair cue.
+    pub fn building_repaired_sound(&self) -> Option<Option<&str>> {
+        self.building_repaired_sound
+            .as_ref()
+            .map(|sound| sound.as_deref())
+    }
+
+    /// Phobos `BuildingTypeExt::Adjacent.Allowed=`.
+    pub fn adjacent_allowed(&self) -> &[String] {
+        &self.adjacent_allowed
+    }
+
+    /// Phobos `BuildingTypeExt::Adjacent.Disallowed=`.
+    pub fn adjacent_disallowed(&self) -> &[String] {
+        &self.adjacent_disallowed
+    }
+
+    pub const fn adjacent_disallowed_prohibit(&self) -> bool {
+        self.adjacent_disallowed_prohibit
+    }
+
+    pub const fn adjacent_disallowed_prohibit_distance(&self) -> i32 {
+        self.adjacent_disallowed_prohibit_distance
+    }
+
+    pub const fn no_build_area_on_buildup(&self) -> bool {
+        self.no_build_area_on_buildup
+    }
+
+    pub const fn is_destroyable_obstacle(&self) -> bool {
+        self.is_destroyable_obstacle
+    }
+
+    pub fn spy_effect_victim_super_weapon(&self) -> Option<&str> {
+        self.spy_effect_victim_super_weapon.as_deref()
+    }
+
+    pub fn spy_effect_infiltrator_super_weapon(&self) -> Option<&str> {
+        self.spy_effect_infiltrator_super_weapon.as_deref()
+    }
+
+    pub const fn phobos_spy_effect_custom(&self) -> bool {
+        self.phobos_spy_effect_custom
+    }
+
     /// Building GetSensorRange4566B0. The caller supplies retained+268 and
     /// GetCurrentWeapon70E1A0's resolved range; Option already represents the
     /// null WeaponStruct/WeaponType test70E240. No General.GapRadius fallback.
@@ -2426,11 +2475,7 @@ impl ObjectType {
             .and_then(|section| sounds.read_rules_reference(section, "MindClearedSound", None));
         self.overload_death_sound = section.and_then(|section| {
             crate::rules::phobos_switch::phobos_read(|| {
-                SoundRegistry::read_nullable_reference(
-                    Some(sounds),
-                    section,
-                    "Overload.DeathSound",
-                )
+                SoundRegistry::read_nullable_reference(Some(sounds), section, "Overload.DeathSound")
             })
         });
         if self.category == ObjectCategory::Building {
@@ -2443,6 +2488,15 @@ impl ObjectType {
             };
             self.bunker_walls_up_sound = wall_cue("BunkerWallsUpSound");
             self.bunker_walls_down_sound = wall_cue("BunkerWallsDownSound");
+            self.building_repaired_sound = section.and_then(|section| {
+                crate::rules::phobos_switch::phobos_read(|| {
+                    SoundRegistry::read_nullable_reference(
+                        Some(sounds),
+                        section,
+                        "BuildingRepairedSound",
+                    )
+                })
+            });
         }
         // The Ares TypeExt sound keys bind only for Rules read the Ares way.
         if !crate::rules::ares_switch::ares_way() {
@@ -2547,7 +2601,11 @@ impl ObjectType {
             .promotion_sounds
             .iter()
             .chain(&self.cloak_sounds)
-            .chain([&self.bunker_walls_up_sound, &self.bunker_walls_down_sound])
+            .chain([
+                &self.bunker_walls_up_sound,
+                &self.bunker_walls_down_sound,
+                &self.building_repaired_sound,
+            ])
             .chain([&self.overload_death_sound])
             .flatten();
         let airstrike_voices = [false, true]

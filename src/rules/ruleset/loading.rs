@@ -915,8 +915,13 @@ impl RuleSet {
         }
         for (name, upgrade) in processed.building_upgrade_states() {
             if let Some(handle) = self.object_handle_by_id(ObjectCategory::Building, name) {
+                let mut upgrade = upgrade.clone();
+                upgrade.retain_valid_hosts(|host| {
+                    self.type_handle_in_category(ObjectCategory::Building, host)
+                        .is_some()
+                });
                 let building = &mut self.object_list[handle.0 as usize];
-                building.project_building_upgrade(upgrade.clone());
+                building.project_building_upgrade(upgrade);
             }
         }
         for (name, extra_power) in processed.building_extra_power_states() {

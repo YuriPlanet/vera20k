@@ -14,7 +14,6 @@ use crate::sim::building_art::restore_building_art_after_power_up;
 use crate::sim::building_art::set_building_anim_slot;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
-use crate::sim::factory_owners::grant_factory_plans;
 use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::ore_growth::OreGrowthConfig;
@@ -107,6 +106,7 @@ mod tests {
             &mut sim.projectiles,
             &mut sim.waves,
             &mut sim.houses,
+            &sim.house_alliances,
             &mut sim.expiry_listeners,
             &mut sim.map,
             &mut sim.dirty_cells,
@@ -157,8 +157,9 @@ mod tests {
         };
         let image = inputs["host_image"].as_str().unwrap_or(host);
         let voxel = inputs["voxel"] == true;
+        let extra = inputs["extra"].as_str().unwrap_or("");
         let text = format!(
-            "{tower}[BuildingTypes]\n0={host}\n1=UPGRADE\n[{host}]\nStrength=100\nImage={image}\nTurretAnimIsVoxel={voxel}\nUpgrades={slots}\n[UPGRADE]\nStrength=100\nPowersUpBuilding={requested}\nPowersUpToLevel={level}\n"
+            "{tower}[BuildingTypes]\n0={host}\n1=UPGRADE\n[{host}]\nStrength=100\nImage={image}\nTurretAnimIsVoxel={voxel}\nUpgrades={slots}\n[UPGRADE]\nStrength=100\nPowersUpBuilding={requested}\n{extra}PowersUpToLevel={level}\n"
         );
         let rules =
             RuleSet::from_ini_with_fixed_art_for_test(&IniFile::from_str(&text), &IniFile::empty())
@@ -208,6 +209,36 @@ mod tests {
     }
 
     #[test]
+    fn powers_up_owner_all_and_buildings_list_allow_foreign_host() {
+        let (mut sim, rules, host, upgrade) = fixture(&serde_json::json!({
+            "host": "POWER", "requested": "POWER", "same_owner": false,
+            "extra": "PowersUp.Buildings=POWER,OTHER\nPowersUp.Owner=all\n",
+        }));
+        let owner = sim.substrate.entities.get(upgrade).unwrap().owner();
+        let object = rules.object("UPGRADE").unwrap();
+        assert!(can_install_building_upgrade_with_alliances(
+            &sim.substrate.entities,
+            &sim.interner,
+            host,
+            object,
+            owner,
+            &rules,
+            &sim.houses,
+            &sim.house_alliances,
+        ));
+        assert!(install(&mut sim, upgrade, host, &rules));
+        assert_eq!(
+            sim.substrate
+                .entities
+                .get(host)
+                .unwrap()
+                .building_upgrades()
+                .count(),
+            1
+        );
+    }
+
+    #[test]
     fn wall_tower_identity_bypasses_only_the_ordinary_power_up_capacity_check() {
         // Original452670 ->4408DF ->451400 controls, including the
         // zero-capacity WallTower and ordinary contrasts. See the native
@@ -241,13 +272,15 @@ mod tests {
             let object = rules.object("UPGRADE").unwrap();
             let owner = sim.substrate.entities.get(upgrade).unwrap().owner();
             assert_eq!(
-                can_install_building_upgrade(
+                can_install_building_upgrade_with_alliances(
                     &sim.substrate.entities,
                     &sim.interner,
                     host,
                     object,
                     owner,
-                    &rules
+                    &rules,
+                    &sim.houses,
+                    &sim.house_alliances,
                 ),
                 row["admitted"] == true,
                 "{}",
@@ -450,11 +483,18 @@ pub(crate) fn count_owned_building_upgrades(
     upgrade: &ObjectType,
     rules: &RuleSet,
 ) -> Option<i32> {
-    let host = rules.object_in_category(
-        crate::rules::object_type::ObjectCategory::Building,
-        upgrade.building_upgrade().host()?,
-    )?;
-    let host_id = interner.get(&host.id)?;
+    let hosts = upgrade.building_upgrade().hosts();
+    if hosts.is_empty() {
+        return None;
+    }
+    let host_ids: Vec<InternedId> = hosts
+        .iter()
+        .filter_map(|name| {
+            rules
+                .object_in_category(crate::rules::object_type::ObjectCategory::Building, name)
+                .and_then(|host| interner.get(&host.id))
+        })
+        .collect();
     let upgrade_id = interner.get(&upgrade.id)?;
     Some(houses.get(&owner).map_or(0, |house| {
         house
@@ -463,7 +503,7 @@ pub(crate) fn count_owned_building_upgrades(
             .iter()
             .filter_map(|id| entities.get(*id))
             .filter(|building| {
-                building.type_ref() == host_id && building.building_upgrades().count() != 0
+                host_ids.contains(&building.type_ref()) && building.building_upgrades().count() != 0
             })
             .map(|building| {
                 building
@@ -479,6 +519,9 @@ pub(crate) fn count_owned_building_upgrades(
 
 /// Original Building452670; Unlimbo4408DF repeats this same predicate.
 /// One owner serves placement UI, flush, site search and installation.
+/// Without alliance state only the `PowersUp.Owner` own-house relation can be
+/// decided; placement and installation call
+/// [`can_install_building_upgrade_with_alliances`].
 pub(crate) fn can_install_building_upgrade(
     entities: &EntityStore,
     interner: &StringInterner,
@@ -487,20 +530,71 @@ pub(crate) fn can_install_building_upgrade(
     owner: InternedId,
     rules: &RuleSet,
 ) -> bool {
+    can_install_building_upgrade_inner(entities, interner, host_id, upgrade, owner, rules, None)
+}
+
+/// [`can_install_building_upgrade`] with the house relations required by
+/// Phobos `PowersUp.Owner=`.
+pub(crate) fn can_install_building_upgrade_with_alliances(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    host_id: u64,
+    upgrade: &ObjectType,
+    owner: InternedId,
+    rules: &RuleSet,
+    houses: &crate::sim::houses::Houses,
+    alliances: &crate::sim::house_diplomacy::HouseAlliances,
+) -> bool {
+    can_install_building_upgrade_inner(
+        entities,
+        interner,
+        host_id,
+        upgrade,
+        owner,
+        rules,
+        Some((houses, alliances)),
+    )
+}
+
+fn can_install_building_upgrade_inner(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    host_id: u64,
+    upgrade: &ObjectType,
+    owner: InternedId,
+    rules: &RuleSet,
+    relation: Option<(
+        &crate::sim::houses::Houses,
+        &crate::sim::house_diplomacy::HouseAlliances,
+    )>,
+) -> bool {
     let Some(host) = entities.get(host_id) else {
         return false;
     };
-    if !host.category().is_structure() || host.owner() != owner {
+    if !host.category().is_structure() {
+        return false;
+    }
+    let owner_flags = upgrade.building_upgrade().owner();
+    let allowed = if let Some((houses, alliances)) = relation {
+        crate::sim::combat::can_target_house(
+            owner_flags,
+            owner,
+            host.owner(),
+            houses,
+            alliances,
+            interner,
+        )
+    } else {
+        host.owner() == owner
+            && owner_flags.contains(crate::rules::phobos_shields::AffectedHouse::OWNER)
+    };
+    if !allowed {
         return false;
     }
     let Some(host_type) = interner.object_type(host.type_ref(), rules) else {
         return false;
     };
-    if !upgrade
-        .building_upgrade()
-        .host()
-        .is_some_and(|name| name.eq_ignore_ascii_case(&host_type.id))
-    {
+    if !upgrade.building_upgrade().matches_host(&host_type.id) {
         return false;
     }
     let count = host.building_upgrades().count();
@@ -539,6 +633,7 @@ pub(crate) fn try_install_building_upgrade(
     projectiles: &mut ProjectileStore,
     waves: &mut WaveStore,
     houses: &mut crate::sim::houses::Houses,
+    alliances: &crate::sim::house_diplomacy::HouseAlliances,
     expiry_listeners: &mut ExpiryListeners,
     map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
@@ -562,21 +657,27 @@ pub(crate) fn try_install_building_upgrade(
     let Some(upgrade) = interner.object_type(type_id, rules) else {
         return false;
     };
-    if !can_install_building_upgrade(
+    if !can_install_building_upgrade_with_alliances(
         &substrate.entities,
         interner,
         host_id,
         upgrade,
         owner,
         rules,
+        houses,
+        alliances,
     ) {
         return false;
     }
     let level = upgrade.building_upgrade().level();
     let image = upgrade.image.clone();
     let host = substrate.entities.get(host_id).unwrap();
-    let (host_type, old_count) = (host.type_ref(), host.building_upgrades().count());
-    Simulation::invalidate_house_power(houses, power_states, owner, true);
+    let (host_type, old_count, host_owner) = (
+        host.type_ref(),
+        host.building_upgrades().count(),
+        host.owner(),
+    );
+    Simulation::invalidate_house_power(houses, power_states, host_owner, true);
     set_building_upgrade_art_name(
         interner,
         building_upgrade_art_names,
@@ -631,7 +732,14 @@ pub(crate) fn try_install_building_upgrade(
             host_id,
             upgrade.produce_cash_delay,
         );
-        grant_factory_plans(&substrate.entities, interner, houses, temporary_id, rules);
+        crate::sim::factory_owners::grant_factory_plans_for_owner(
+            &substrate.entities,
+            interner,
+            houses,
+            temporary_id,
+            host_owner,
+            rules,
+        );
     }
     crate::sim::superweapon::grant_provided_supers(
         substrate,
@@ -641,9 +749,9 @@ pub(crate) fn try_install_building_upgrade(
         power_states,
         super_weapons,
         rules,
-        owner,
+        host_owner,
     );
-    houses.request_house_tech_tree_recheck(owner);
+    houses.request_house_tech_tree_recheck(host_owner);
     true
 }
 

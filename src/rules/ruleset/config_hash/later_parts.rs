@@ -302,6 +302,26 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
         ],
         fold: fold_phobos_build_limit_group,
     },
+    DigestPart {
+        tag: "phobos-building-extensions-v1",
+        under: 0xC065_9263,
+        keys: &[
+            "EngineerRepairAmount",
+            "BuildingRepairedSound",
+            "Adjacent.Allowed",
+            "Adjacent.Disallowed",
+            "Adjacent.Disallowed.Prohibit",
+            "Adjacent.Disallowed.ProhibitDistance",
+            "NoBuildAreaOnBuildup",
+            "IsDestroyableObstacle",
+            "PowersUp.Owner",
+            "PowersUp.Buildings",
+            "SpyEffect.Custom",
+            "SpyEffect.VictimSuperWeapon",
+            "SpyEffect.InfiltratorSuperWeapon",
+        ],
+        fold: fold_phobos_building_extensions,
+    },
 ];
 
 /// Older rules with ordinary turrets can have allocated but empty voice
@@ -803,6 +823,49 @@ fn fold_phobos_build_limit_group(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
 
 /// The hasher a [`DigestPart`] folds into. The part's tag goes in before its
 /// first value, so a part that folds nothing leaves the digest as it was.
+fn fold_phobos_building_extensions(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    for object in &rules.object_list {
+        let upgrade = object.building_upgrade();
+        let authored = object.engineer_repair_amount() != 0
+            || object.building_repaired_sound().is_some()
+            || !object.adjacent_allowed().is_empty()
+            || !object.adjacent_disallowed().is_empty()
+            || object.adjacent_disallowed_prohibit()
+            || object.adjacent_disallowed_prohibit_distance() != 0
+            || object.no_build_area_on_buildup()
+            || object.is_destroyable_obstacle()
+            || object.spy_effect_victim_super_weapon().is_some()
+            || object.spy_effect_infiltrator_super_weapon().is_some()
+            || object.phobos_spy_effect_custom()
+            || upgrade.hosts_explicit()
+            || upgrade.hosts().len() > 1
+            || upgrade.owner() != crate::rules::phobos_shields::AffectedHouse::OWNER;
+        if !authored {
+            continue;
+        }
+        1_u8.hash(hasher);
+        object.category.hash(hasher);
+        object.id.to_ascii_uppercase().hash(hasher);
+        object.engineer_repair_amount().hash(hasher);
+        object.building_repaired_sound().hash(hasher);
+        object.adjacent_allowed().hash(hasher);
+        object.adjacent_disallowed().hash(hasher);
+        object.adjacent_disallowed_prohibit().hash(hasher);
+        object.adjacent_disallowed_prohibit_distance().hash(hasher);
+        object.no_build_area_on_buildup().hash(hasher);
+        object.is_destroyable_obstacle().hash(hasher);
+        object.spy_effect_victim_super_weapon().hash(hasher);
+        object.spy_effect_infiltrator_super_weapon().hash(hasher);
+        object.phobos_spy_effect_custom().hash(hasher);
+        upgrade.hosts_explicit().hash(hasher);
+        upgrade.hosts().hash(hasher);
+        upgrade.owner().bits().hash(hasher);
+    }
+}
+
 pub(in crate::rules) struct PartHasher<'a> {
     hasher: &'a mut StateHasher,
     tag: Option<&'static str>,

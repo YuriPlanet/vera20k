@@ -3869,6 +3869,33 @@ pub struct ObjectType {
     factory_plant_max_count: i32,
     /// Phobos `DroppodTypeClass` overrides for a non-Building type.
     pub phobos_drop_pod: PhobosDropPod,
+    /// Phobos `TechnoTypeExt::EngineerRepairAmount=`: positive restores that
+    /// many hit points, negative restores that percentage, 0 restores all.
+    engineer_repair_amount: i32,
+    /// Phobos `BuildingTypeExt::BuildingRepairedSound=`, bound to a cue ID.
+    /// Outer `Some` records an explicit override; inner `None` is silence.
+    building_repaired_sound: Option<Option<String>>,
+    /// Phobos `BuildingTypeExt::Adjacent.Allowed=`: provider building types
+    /// this building may use as build-area neighbours (empty allows all).
+    adjacent_allowed: Vec<String>,
+    /// Phobos `BuildingTypeExt::Adjacent.Disallowed=`: provider types this
+    /// building may not use (or may not stand near when `Prohibit`).
+    adjacent_disallowed: Vec<String>,
+    /// Phobos `BuildingTypeExt::Adjacent.Disallowed.Prohibit=`.
+    adjacent_disallowed_prohibit: bool,
+    /// Phobos `BuildingTypeExt::Adjacent.Disallowed.ProhibitDistance=`.
+    adjacent_disallowed_prohibit_distance: i32,
+    /// Phobos `BuildingTypeExt::NoBuildAreaOnBuildup=`.
+    no_build_area_on_buildup: bool,
+    /// Phobos `BuildingTypeExt::IsDestroyableObstacle=`.
+    is_destroyable_obstacle: bool,
+    /// Phobos `BuildingTypeExt::SpyEffect.VictimSuperWeapon=`.
+    spy_effect_victim_super_weapon: Option<String>,
+    /// Phobos `BuildingTypeExt::SpyEffect.InfiltratorSuperWeapon=`.
+    spy_effect_infiltrator_super_weapon: Option<String>,
+    /// Phobos `BuildingTypeExt::SpyEffect.Custom=`: the Phobos spy effect
+    /// branch reads this Ares-shared key itself, so it works without Ares.
+    phobos_spy_effect_custom: bool,
 }
 
 /// One entry of the native ability table.

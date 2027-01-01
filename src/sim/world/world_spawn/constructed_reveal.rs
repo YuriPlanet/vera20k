@@ -72,6 +72,7 @@ impl Simulation {
                     &mut self.projectiles,
                     &mut self.waves,
                     &mut self.houses,
+                    &self.house_alliances,
                     &mut self.expiry_listeners,
                     &mut self.map,
                     &mut self.dirty_cells,
@@ -202,8 +203,7 @@ impl Simulation {
             return;
         };
         let origin = (entity.position.rx(), entity.position.ry());
-        for cell in
-            crate::sim::crew_survival::foundation_cells(origin.0, origin.1, &ty.foundation)
+        for cell in crate::sim::crew_survival::foundation_cells(origin.0, origin.1, &ty.foundation)
         {
             let Some(id) = self.terrain_objects.id_at(cell) else {
                 continue;

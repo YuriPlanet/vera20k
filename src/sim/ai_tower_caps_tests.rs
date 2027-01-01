@@ -349,7 +349,10 @@ fn naval_launchers_warn_before_the_first_missile() {
     assert!(b.threat().value > 0);
     let memory = &b.sim.houses()[&b.owner].vera_commander().unwrap().memory;
     let own = own_buildings(b.sim.entities(), b.sim.interner(), &b.rules, b.owner);
-    assert_eq!(air_threat_of(true, memory, b.sim.interner(), &b.rules, &own).value, 2000);
+    assert_eq!(
+        air_threat_of(true, memory, b.sim.interner(), &b.rules, &own).value,
+        2000
+    );
 }
 
 #[test]
@@ -374,7 +377,10 @@ fn bomber_warning_leaves_time_to_build_before_weapon_range() {
     assert_eq!(b.threat().value, 0);
     let memory = &b.sim.houses()[&b.owner].vera_commander().unwrap().memory;
     let own = own_buildings(b.sim.entities(), b.sim.interner(), &b.rules, b.owner);
-    assert_eq!(air_threat_of(true, memory, b.sim.interner(), &b.rules, &own).value, 2000);
+    assert_eq!(
+        air_threat_of(true, memory, b.sim.interner(), &b.rules, &own).value,
+        2000
+    );
 }
 
 /// A jet that reloads at an airfield threatens within 20 cells of a
@@ -671,36 +677,53 @@ fn powered_tower_must_reach_incoming_siege_but_aa_is_still_available() {
     assert!(!cap.allows(&b.rules, b.ty("PRISM")));
     assert!(cap.allows(&b.rules, b.ty("FLAK")));
     let costly = base_with_rules(&rules.replace("Cost=1000", "Cost=1500"));
-    assert!(matches!(tower(&costly.rules, costly.ty("FLAK")), Some(Tower::Powered)));
+    assert!(matches!(
+        tower(&costly.rules, costly.ty("FLAK")),
+        Some(Tower::Powered)
+    ));
     assert!(cap.allows(&costly.rules, costly.ty("FLAK")));
     // A later survey that no longer sees the column releases the cap.
-    b.sim.vera_commander_mut(b.owner).unwrap().memory.objects.clear();
+    b.sim
+        .vera_commander_mut(b.owner)
+        .unwrap()
+        .memory
+        .objects
+        .clear();
     assert!(b.towers(2).allows(&b.rules, b.ty("PRISM")));
 }
 
 #[test]
-fn france_can_build_a_second_cannon_and_keep_power_in_reserve(){
-    let b=base_with_rules(&RULES.replace("PRISM","GTGCAN").replace("Power=-75","Power=-100\nRequiredHouses=French").replace("Range=6","Range=15"));
-    let mut cap=b.towers(0);
-    cap.siege_reserve=true;
-    cap.powered=1;
-    cap.cannons=1;
-    cap.spare_power=199;
-    assert!(!cap.allows(&b.rules,b.ty("GTGCAN")));
-    cap.spare_power=200;
-    assert!(cap.allows(&b.rules,b.ty("GTGCAN")));
-    cap.cannons=2;
-    assert!(!cap.allows(&b.rules,b.ty("GTGCAN")));
+fn france_can_build_a_second_cannon_and_keep_power_in_reserve() {
+    let b = base_with_rules(
+        &RULES
+            .replace("PRISM", "GTGCAN")
+            .replace("Power=-75", "Power=-100\nRequiredHouses=French")
+            .replace("Range=6", "Range=15"),
+    );
+    let mut cap = b.towers(0);
+    cap.siege_reserve = true;
+    cap.powered = 1;
+    cap.cannons = 1;
+    cap.spare_power = 199;
+    assert!(!cap.allows(&b.rules, b.ty("GTGCAN")));
+    cap.spare_power = 200;
+    assert!(cap.allows(&b.rules, b.ty("GTGCAN")));
+    cap.cannons = 2;
+    assert!(!cap.allows(&b.rules, b.ty("GTGCAN")));
 }
 
 #[test]
-fn an_asw_aircraft_and_its_ship_do_not_threaten_land(){
-    let mut b=base_with_rules(&RULES.replace("[HORNET]","[HORNET]\nLandTargeting=1\nNavalTargeting=2"));
-    b.remember(1,"CARRIER",(10,6),800);
-    b.remember(2,"HORNET",(6,8),100);
-    let memory=&b.sim.houses()[&b.owner].vera_commander().unwrap().memory;
-    let own=own_buildings(b.sim.entities(),b.sim.interner(),&b.rules,b.owner);
-    assert_eq!(air_threat_of(true,memory,b.sim.interner(),&b.rules,&own).value,0);
+fn an_asw_aircraft_and_its_ship_do_not_threaten_land() {
+    let mut b =
+        base_with_rules(&RULES.replace("[HORNET]", "[HORNET]\nLandTargeting=1\nNavalTargeting=2"));
+    b.remember(1, "CARRIER", (10, 6), 800);
+    b.remember(2, "HORNET", (6, 8), 100);
+    let memory = &b.sim.houses()[&b.owner].vera_commander().unwrap().memory;
+    let own = own_buildings(b.sim.entities(), b.sim.interner(), &b.rules, b.owner);
+    assert_eq!(
+        air_threat_of(true, memory, b.sim.interner(), &b.rules, &own).value,
+        0
+    );
 }
 
 #[test]
@@ -756,7 +779,10 @@ fn missiles_only_increase_cover_where_they_can_reach() {
     let mut power = crate::sim::power_system::PowerState::default();
     power.set_total_output_for_test(50);
     assert!(together.allows_request(&b.rules, b.ty("FLAK"), Some(&power), 0));
-    assert!(!b.allows("FLAK", 0), "ordinary slots keep their original cap");
+    assert!(
+        !b.allows("FLAK", 0),
+        "ordinary slots keep their original cap"
+    );
     let guard = b
         .sim
         .spawn_object("FLAK", "Russians", 9, 2, 0, &b.rules)
@@ -935,6 +961,7 @@ fn an_extra_interceptor_needs_a_live_request_power_and_compatible_ammo() {
                 -1,
                 None,
                 Some((&b.sim.type_tech_levels, &b.sim.power_states)),
+                Some(&b.sim.house_alliances),
             )
         };
         assert_eq!(next(&mut b, None, true, false), Some(1));

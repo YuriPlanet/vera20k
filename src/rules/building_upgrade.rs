@@ -7,6 +7,7 @@
 //! Upgrades464727..46473D after the intervening fixed-ART animation reads.
 
 use crate::rules::ini_parser::IniSection;
+use crate::rules::phobos_shields::{AffectedHouse, read_affected_house};
 
 /// BuildingType F4C +44*slot. Constructor45E3BE..45E414 clears names and
 /// coordinates;4647CD..464912 retains empty names and current integer defaults.
@@ -60,6 +61,16 @@ impl BuildingPowerUpArt {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct BuildingUpgradeRules {
     host: String,
+    /// All host BuildingType IDs (`PowersUp.Buildings`, with the legacy
+    /// `PowersUpBuilding` host folded in as Phobos does).
+    #[serde(default)]
+    hosts: Vec<String>,
+    /// Whether `PowersUp.Buildings` was authored in any processed layer.
+    #[serde(default)]
+    hosts_explicit: bool,
+    /// Phobos `PowersUp.Owner=`, default `owner/self`.
+    #[serde(default = "default_powers_up_owner")]
+    owner: AffectedHouse,
     level: i32,
     slots: i32,
     /// One authority for both fixed-ART reads and installation's name writes.
@@ -71,6 +82,9 @@ impl Default for BuildingUpgradeRules {
     fn default() -> Self {
         Self {
             host: String::new(),
+            hosts: Vec::new(),
+            hosts_explicit: false,
+            owner: AffectedHouse::OWNER,
             level: -1,
             slots: 0,
             power_up_art: Default::default(),
@@ -78,9 +92,51 @@ impl Default for BuildingUpgradeRules {
     }
 }
 
+fn default_powers_up_owner() -> AffectedHouse {
+    AffectedHouse::OWNER
+}
+
 impl BuildingUpgradeRules {
     pub fn host(&self) -> Option<&str> {
         (!self.host.is_empty()).then_some(self.host.as_str())
+    }
+
+    pub fn hosts(&self) -> &[String] {
+        &self.hosts
+    }
+
+    pub const fn hosts_explicit(&self) -> bool {
+        self.hosts_explicit
+    }
+
+    /// Drop `PowersUp.Buildings` entries that do not name a Building type, as
+    /// Phobos `ValueableVector<BuildingTypeClass*>` does, then re-derive the
+    /// legacy host from the first valid listed host when it is empty/invalid.
+    pub(crate) fn retain_valid_hosts(&mut self, exists: impl Fn(&str) -> bool) {
+        let legacy = (!self.host.is_empty() && exists(&self.host)).then(|| self.host.clone());
+        self.hosts.retain(|host| exists(host));
+        if let Some(legacy) = &legacy
+            && !self
+                .hosts
+                .iter()
+                .any(|host| host.eq_ignore_ascii_case(legacy))
+        {
+            self.hosts.push(legacy.clone());
+        }
+        self.host = match legacy {
+            Some(legacy) => legacy,
+            None => self.hosts.first().cloned().unwrap_or_default(),
+        };
+    }
+
+    pub const fn owner(&self) -> AffectedHouse {
+        self.owner
+    }
+
+    pub fn matches_host(&self, name: &str) -> bool {
+        self.hosts
+            .iter()
+            .any(|host| host.eq_ignore_ascii_case(name))
     }
 
     /// Signed PowersUpToLevel, without a reader-side clamp.
@@ -115,6 +171,27 @@ impl BuildingUpgradeRules {
         let host = section.read_string("PowersUpBuilding", "", 0x18);
         if !host.is_empty() {
             self.host = host;
+        }
+        crate::rules::phobos_switch::phobos_read(|| {
+            self.owner = read_affected_house(section, "PowersUp.Owner", self.owner);
+            if let Some(tokens) = section.read_list("PowersUp.Buildings", 0x800) {
+                self.hosts = tokens.into_iter().map(str::to_owned).collect();
+                self.hosts_explicit = true;
+            }
+        });
+        // Phobos copies the first PowersUp.Buildings host into the legacy
+        // PowersUpBuilding when it is empty, and appends a legacy host to the
+        // list when it is not already present.
+        if self.host.is_empty() {
+            if let Some(first) = self.hosts.first() {
+                self.host = first.clone();
+            }
+        } else if !self
+            .hosts
+            .iter()
+            .any(|h| h.eq_ignore_ascii_case(&self.host))
+        {
+            self.hosts.push(self.host.clone());
         }
         self.level = section.read_int("PowersUpToLevel", self.level);
         self.slots = section.read_int("Upgrades", self.slots);
