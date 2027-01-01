@@ -609,6 +609,7 @@ impl Simulation {
                 owner_house,
                 list.active_count(type_index),
                 false,
+                &self.substrate.entities,
             ));
             anims.extend(list.remove(index).take_anim());
         }
@@ -844,6 +845,7 @@ impl Simulation {
                 owner_house,
                 active_count,
                 false,
+                &self.substrate.entities,
             ) {
                 expire_shots.push(shot);
             }
@@ -1101,6 +1103,7 @@ impl Simulation {
                     owner_house,
                     active_count,
                     false,
+                    &self.substrate.entities,
                 ) {
                     expire_shots.push(shot);
                 }
