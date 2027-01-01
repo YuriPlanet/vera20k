@@ -69,7 +69,8 @@ the digest such a launch is checked against. The effective launch policy is part
 the network agreement where it decides the game ([Networking](Networking.md#room-rules)):
 a player set to Off plays the original game with players set to Auto, and is refused
 only where an Ares key would turn Ares on for them. A save keeps the answer it was
-started with.
+started with. It loads only while the game reads its INIs the same way, with Ares or
+without; otherwise the error box says which setting to go back to.
 
 A save records no Ares capability; a save from an older build with the retired `ares`
 feature does not load.

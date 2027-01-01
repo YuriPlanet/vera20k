@@ -14,7 +14,6 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::radiation::{RadSiteId, RadiationState};
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
-use crate::sim::world::damage_consequences::DamageCommitReceipt;
 use crate::sim::world::gated::ReceiverFixture;
 use crate::sim::world::{ObjectSubstrate, WorldMap};
 
@@ -421,11 +420,12 @@ pub(crate) fn apply_radiation(
     dose: RadiationDose<'_>,
     overlay_registry: Option<&OverlayTypeRegistry>,
     effects: &mut FrameEffects<'_>,
-    mut on_hit: impl FnMut(DamageCommitReceipt),
+    mut on_hit: impl FnMut(),
 ) -> bool {
     let (own_cell, foundation) = match dose {
         RadiationDose::Total(hit) => {
-            on_hit(world.commit_direct_damage_receiver(rules, overlay_registry, hit, effects));
+            world.commit_direct_damage_receiver(rules, overlay_registry, hit, effects);
+            on_hit();
             return false;
         }
         RadiationDose::Cell(cell) => (Some(cell), None),
@@ -489,12 +489,8 @@ pub(crate) fn apply_radiation(
                     // that survived it and leave the object active.
                     let alive = !building && world.substrate.entities.is_alive(stable_id);
                     let goes_on = falls_or_sinks(&world.substrate.entities, stable_id);
-                    on_hit(world.commit_direct_damage_receiver(
-                        rules,
-                        overlay_registry,
-                        hit,
-                        effects,
-                    ));
+                    world.commit_direct_damage_receiver(rules, overlay_registry, hit, effects);
+                    on_hit();
                     if alive && !world.substrate.entities.is_alive(stable_id) {
                         if !goes_on {
                             return true;

@@ -419,6 +419,7 @@ impl Simulation {
             destroyed_structure: false,
             ownership_changed: false,
             bridge_state_changed: false,
+            navigation_requests: NavigationRequests::default(),
         };
         let request = LogicRequest {
             ingress: commands,
@@ -717,8 +718,7 @@ impl Simulation {
                 // `:293-301`) follows the AutoDeath sweep at the same hook.
                 self.update_transport_reloaders(rules);
                 if !self.map.ice_charges.is_empty() {
-                    frame.bridge_state_changed |=
-                        self.tick_ice_charges(rules, overlay_registry, effects);
+                    self.tick_ice_charges(rules, overlay_registry, effects);
                 }
                 Self::bomb_list_update(
                     &self.interner,
@@ -734,8 +734,7 @@ impl Simulation {
             FrameStep::TeamScript => self.run_team_ai_pass(rules, overlay_registry, effects),
             FrameStep::DiskLasers => {
                 // FireAt births below wait until next tick.
-                frame.bridge_state_changed |=
-                    self.tick_disk_lasers(rules, overlay_registry, effects);
+                self.tick_disk_lasers(rules, overlay_registry, effects);
                 self.lifecycle_outputs.emit(LifecycleOutput::LaserUpdate {
                     frame: self.session.binary_frame() as i32,
                 });
@@ -743,13 +742,12 @@ impl Simulation {
             // Runs whatever the superweapons option: a map's NUKE weapon
             // starts the nuke flash without a Super.
             FrameStep::LightningStorm => {
-                frame.bridge_state_changed |=
-                    crate::sim::superweapon::tick_active_superweapon_effects(
-                        self,
-                        rules,
-                        overlay_registry,
-                        effects,
-                    );
+                crate::sim::superweapon::tick_active_superweapon_effects(
+                    self,
+                    rules,
+                    overlay_registry,
+                    effects,
+                );
             }
             FrameStep::Radiation => {
                 let mut light_deltas = Vec::new();
@@ -792,7 +790,6 @@ impl Simulation {
                 self.service_fuel(rules, effects);
                 frame.spawned_entities |= std::mem::take(&mut self.mission_spawned_entities);
                 frame.destroyed_structure |= object_pass.destroyed_structure;
-                frame.bridge_state_changed |= object_pass.bridge_state_changed;
                 // Gate Open runs in Building Mission AI; factory clearance
                 // runs in the arriving Unit's Per_Cell_Process before
                 // Ready/Commence.
@@ -940,8 +937,7 @@ impl Simulation {
                         );
                         continue;
                     }
-                    frame.bridge_state_changed |= self
-                        .visit_anim(id, rules, overlay_registry, effects)
+                    self.visit_anim(id, rules, overlay_registry, effects)
                         .map_err(|error| {
                             FrameAdvanceError::new(
                                 self.session.tick(),
@@ -957,8 +953,7 @@ impl Simulation {
             }
             // Follows the object loop.
             FrameStep::IonBlasts => {
-                frame.bridge_state_changed |=
-                    self.update_ion_blasts(rules, overlay_registry, effects);
+                self.update_ion_blasts(rules, overlay_registry, effects);
                 self.alpha_shapes.purge_disabled();
             }
             FrameStep::CrateRegen => {
@@ -1041,13 +1036,15 @@ impl Simulation {
                         && let Some(grid) = self.map.overlay_grid.as_ref()
                         && let Some(terrain) = self.map.resolved_terrain.as_ref()
                     {
-                        frame.bridge_state_changed |= refresh_bridges_after_crate_regeneration(
+                        if refresh_bridges_after_crate_regeneration(
                             self.playfield_bounds(),
                             self.playfield_size_height(),
                             terrain,
                             grid,
                             &mut self.map.bridge_state,
-                        );
+                        ) {
+                            self.navigation_requests.bridge_changed();
+                        }
                     }
                 }
             }
@@ -2100,16 +2097,15 @@ impl Simulation {
         frame_clock: Option<crate::sim::frame_profile::FrameClock>,
     ) -> MasterFrameOutput {
         let tick_ms = inputs.tick_ms;
-        frame.bridge_state_changed |= self
-            .trigger_effects
-            .iter()
-            .any(|effect| matches!(effect, TriggerEffect::BridgeStateChanged));
         // An owner change outside the object pass (a MindControl shot)
         // reaches the tick's report too.
         frame.ownership_changed |= std::mem::take(&mut self.ownership_changed_since_output);
         let frame_committed = if let FrameTailResult::Complete(committed) = result {
             committed
         } else {
+            frame
+                .navigation_requests
+                .merge(self.navigation_requests.take());
             let tick = TickResult {
                 tick: self.session.tick(),
                 frame_committed: false,
@@ -2117,9 +2113,10 @@ impl Simulation {
                 state_hash: None,
                 terminal_score_finalized: false,
                 spawned_entities: frame.spawned_entities,
-                destroyed_structure: frame.destroyed_structure,
+                destroyed_structure: frame.destroyed_structure
+                    || frame.navigation_requests.structures,
                 ownership_changed: frame.ownership_changed,
-                bridge_state_changed: frame.bridge_state_changed,
+                bridge_state_changed: frame.navigation_requests.bridges,
             };
             let trigger_movie_waiting = matches!(result, FrameTailResult::TriggerMovie(_));
             let (network_failure, network_waiting, outcome_waiting) = match result {
@@ -2206,7 +2203,8 @@ impl Simulation {
             mut spawned_entities,
             mut destroyed_structure,
             mut ownership_changed,
-            mut bridge_state_changed,
+            bridge_state_changed: legacy_bridge_state_changed,
+            navigation_requests,
         } = frame;
         macro_rules! profile_phase {
             ($phase:ident) => {
@@ -2216,14 +2214,15 @@ impl Simulation {
             };
         }
         spawned_entities |= std::mem::take(&mut self.mission_spawned_entities);
-        bridge_state_changed |= self
-            .trigger_effects
-            .iter()
-            .any(|effect| matches!(effect, TriggerEffect::BridgeStateChanged));
-        // What the frame's owners asked of navigation, also reported in the
-        // tick's result.
-        let navigation = self.navigation_requests.take();
-        bridge_state_changed |= navigation.bridges;
+        // What the frame's owners asked of navigation, including requests
+        // carried across a suspended continuation, also reported in the tick's
+        // result.
+        let mut navigation = navigation_requests;
+        navigation.merge(self.navigation_requests.take());
+        if legacy_bridge_state_changed {
+            navigation.bridge_changed();
+        }
+        let bridge_state_changed = navigation.bridges;
         destroyed_structure |= navigation.structures;
         self.frame_overlay_updates = finalize_frame_overlays_and_navigation(
             self.playfield_bounds(),
@@ -2239,8 +2238,6 @@ impl Simulation {
             rules,
             overlay_registry,
             navigation.land,
-            bridge_state_changed,
-            destroyed_structure || spawned_entities,
         );
         profile_phase!(OVERLAYS);
         #[cfg(debug_assertions)]

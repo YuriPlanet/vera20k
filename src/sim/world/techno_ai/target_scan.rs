@@ -271,8 +271,7 @@ fn attack_move_paused(
     on_bridge: bool,
     rules: &RuleSet,
 ) -> bool {
-    if !entity.category().is_aircraft() || !entity.seldom.mega_mission.is_attack_move()
-    {
+    if !entity.category().is_aircraft() || !entity.seldom.mega_mission.is_attack_move() {
         return false;
     }
     let extended = interner

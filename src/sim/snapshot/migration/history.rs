@@ -1672,6 +1672,13 @@ const HISTORY: &[Writer] = &[
         after: &[0xB70D_D7B7, 0xA167_3D16],
         adds: &[],
     },
+    // Frame-end navigation work carried across a suspended frame. Older saves
+    // read no carried requests; their legacy bridge flag is folded in on resume.
+    Writer {
+        layout: 0xC1CF_31D1,
+        after: &[0xC227_B025],
+        adds: &[Fields("FrameCompletion", &["navigation_requests"])],
+    },
     // What this merges.
     Writer {
         layout: 0xE7D1_8C6C,
@@ -1684,6 +1691,13 @@ const HISTORY: &[Writer] = &[
         after: &[0xC5D0_CA5C, 0xC227_B025],
         adds: &[],
     },
+    // Suspended-frame navigation requests and the later main branch were
+    // added on separate branches.
+    Writer {
+        layout: 0xED02_FB2B,
+        after: &[0xC1CF_31D1, 0xB2FA_7556],
+        adds: &[],
+    },
     // What this merges.
     Writer {
         layout: 0xC065_9263,
@@ -1694,6 +1708,19 @@ const HISTORY: &[Writer] = &[
     Writer {
         layout: 0x97BB_C3BD,
         after: &[0xA9B8_B00F, 0xC065_9263],
+        adds: &[],
+    },
+    // Suspended-frame navigation requests and the superweapon branch were
+    // added on separate branches.
+    Writer {
+        layout: 0xE15C_B71E,
+        after: &[0xED02_FB2B, 0xC065_9263],
+        adds: &[],
+    },
+    // Preserve air raid plans alongside suspended navigation requests.
+    Writer {
+        layout: 0xABC4_1BB0,
+        after: &[0x97BB_C3BD, 0xE15C_B71E],
         adds: &[],
     },
 ];

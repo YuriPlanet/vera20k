@@ -402,7 +402,6 @@ impl ModuleTriggers {
         !self.production_grants.is_empty()
     }
 
-
     /// The TechnoType IDs bound to a trigger with a decision handler for
     /// `kind`, ascending.
     pub fn decided_types(&self, kind: i32) -> BTreeSet<u32> {
