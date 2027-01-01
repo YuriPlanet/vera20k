@@ -97,6 +97,34 @@ fn skirmish_scenario_records_in(
     csf: Option<&CsfFile>,
     maps_dir: Option<&Path>,
 ) -> Result<Vec<SkirmishScenarioRecord>> {
+    collect_scenario_records(ra2_dir, assets, csf, maps_dir, MapScan::Menu)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MapScan {
+    Menu,
+    Options,
+}
+
+/// The desktop settings probe must see exactly the maps Choose Map can
+/// load, including PKT and YRO maps, but never install maps on a read.
+pub fn installed_maps_have_ui(
+    ra2_dir: &Path,
+    assets: &mut AssetManager,
+    maps_dir: &Path,
+) -> bool {
+    let _ares_way = crate::rules::ares_switch::read_ares_way(assets.ships_ares());
+    collect_scenario_records(ra2_dir, assets, None, Some(maps_dir), MapScan::Options)
+        .is_ok_and(|records| records.iter().any(|map| map.has_ui_module))
+}
+
+fn collect_scenario_records(
+    ra2_dir: &Path,
+    assets: &mut AssetManager,
+    csf: Option<&CsfFile>,
+    maps_dir: Option<&Path>,
+    scan: MapScan,
+) -> Result<Vec<SkirmishScenarioRecord>> {
     let mut records = Vec::new();
 
     if let (Some(client), Some(root)) = (assets.client_install(), assets.mod_dir()) {
@@ -158,7 +186,7 @@ fn skirmish_scenario_records_in(
     let stock_yr = assets.mod_dir().is_none()
         && assets.ini_roots().is_stock()
         && !crate::util::ra2_launch::enabled();
-    if stock_yr
+    if scan == MapScan::Menu && stock_yr
         && let Some(dir) = maps_dir
         && let Err(error) = crate::map::installed::install_ice_crossings(dir, assets)
     {
@@ -330,21 +358,6 @@ fn append_loose_map_records(
     maps_folder: Option<&Path>,
     assets: &AssetManager,
 ) -> Result<()> {
-    for (path, file_name) in loose_map_files(game_folders, maps_folder, records)? {
-        if let Some(record) = loose_map_record(&path, file_name, records.len(), Some(assets)) {
-            records.push(record);
-        }
-    }
-    Ok(())
-}
-
-/// Same folder priority, extensions and nested packs for the desktop Options
-/// probe as for Choose Map. The probe has no existing PKT rows to exclude.
-fn loose_map_files(
-    game_folders: &[&Path],
-    maps_folder: Option<&Path>,
-    records: &[SkirmishScenarioRecord],
-) -> Result<Vec<(PathBuf, String)>> {
     let installed = native_listing_over(game_folders)?;
     // Lookup tries each name literally, then with a map suffix appended, in
     // the mod folder before the game folder and both before the user's Maps.
@@ -398,56 +411,20 @@ fn loose_map_files(
         .iter()
         .map(|record| record.file_name.to_ascii_lowercase())
         .collect();
-    files.retain(|(path, file_name)| {
+    for (path, file_name) in files {
         let key = file_name.to_ascii_lowercase();
-        installed_names
+        if installed_names
             .get(&key)
-            .is_none_or(|&rank| rank <= folder_rank(path))
-            && listed.insert(key)
-    });
-    Ok(files)
-}
-
-/// Quick read-only discovery for the desktop launcher. Skip the normal INI
-/// parse for plain maps that cannot contain a UI pack. A possible match
-/// must still pass the chooser's map and header checks.
-#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-pub fn loose_maps_have_ui(game_folders: &[&Path], maps_folder: &Path) -> bool {
-    use crate::map::map_file::{MAX_MAP_FILE_BYTES, ini_from_file_bytes};
-    use std::io::{BufRead, Read};
-
-    let Ok(files) = loose_map_files(game_folders, Some(maps_folder), &[]) else {
-        return false;
-    };
-    let mut bytes = Vec::new();
-    files.into_iter().any(|(path, name)| {
-        let Ok(file) = crate::util::file_system::regular_file(&path) else {
-            return false;
-        };
-        bytes.clear();
-        if file.take(MAX_MAP_FILE_BYTES + 1).read_to_end(&mut bytes).is_err()
-            || bytes.len() as u64 > MAX_MAP_FILE_BYTES
+            .is_some_and(|&rank| rank > folder_rank(&path))
+            || !listed.insert(key)
         {
-            return false;
+            continue;
         }
-        if !bytes.starts_with(&[0, 0]) && !crate::util::content_crypt::is_encrypted(&bytes) {
-            let pack = crate::map::ext_module_pack::UI_PACK.as_bytes();
-            let mut rest = bytes.as_slice();
-            loop {
-                if !matches!(rest.skip_until(b'['), Ok(1..)) {
-                    return false;
-                }
-                if rest.trim_ascii_start().get(..pack.len())
-                    .is_some_and(|key| key.eq_ignore_ascii_case(pack))
-                {
-                    break;
-                }
-            }
+        if let Some(record) = loose_map_record(&path, file_name, records.len(), Some(assets)) {
+            records.push(record);
         }
-        ini_from_file_bytes(bytes.as_slice().into()).ok()
-            .and_then(|ini| loose_record_from_ini(&path, name, 0, &ini))
-            .is_some_and(|map| map.has_ui_module)
-    })
+    }
+    Ok(())
 }
 
 /// The Choose Map row of a loose multiplayer map, from its own `[Basic]`;
@@ -463,16 +440,7 @@ pub fn loose_map_record(
         Some(assets) => crate::map::source::read_effective_loose_map_ini(path, assets)?,
         None => read_map_ini_for_metadata(path)?,
     };
-    loose_record_from_ini(path, file_name, ordinal, &ini)
-}
-
-fn loose_record_from_ini(
-    path: &Path,
-    file_name: String,
-    ordinal: usize,
-    ini: &IniFile,
-) -> Option<SkirmishScenarioRecord> {
-    if crate::map::source::is_mpr_map_name(path) {
+    if mpr {
         let basic = ini.section("Basic")?;
         if ini.section("Map").is_none() || !basic.read_bool("MultiplayerOnly", true) {
             return None;
@@ -482,7 +450,7 @@ fn loose_record_from_ini(
         ordinal,
         SkirmishScenarioSource::LooseMap(file_name.clone()),
         &file_name,
-        ini,
+        &ini,
     ))
 }
 
@@ -988,7 +956,10 @@ mod tests {
     fn copilot_probe_recognizes_listed_map_clients_only() {
         let game = TestDirectory::new("map-ui-game");
         let maps = TestDirectory::new("map-ui-maps");
-        let available = || loose_maps_have_ui(&[game.path()], maps.path());
+        let available = || {
+            let mut assets = AssetManager::from_loose_root_for_test(game.path());
+            installed_maps_have_ui(game.path(), &mut assets, maps.path())
+        };
         let client = b"[Basic]\nName=Local\n[Map]\nSize=0,0,64,64\n[VeraWasmUIPack]\n1=payload\n";
         maps.write("Mission.mpr", b"[Basic]\nMultiplayerOnly=no\n[Map]\nSize=0,0,64,64\n[VeraWasmUIPack]\n1=payload\n");
         maps.write("Other.map", b"; [VeraWasmUIPack]\n[VeraWasmRulesPack]\n1=payload\n");
@@ -999,6 +970,35 @@ mod tests {
         std::fs::create_dir_all(maps.path().join("Arena")).unwrap();
         maps.write("Arena/Local.map", client);
         assert!(available());
+    }
+
+    #[test]
+    fn copilot_probe_recognizes_catalog_and_included_clients_without_installing_maps() {
+        let pkt = b"[MultiMaps]\n0=TEST\n[TEST]\nGameMode=standard\n";
+        let client = b"[Basic]\nName=Map\n[Map]\nSize=0,0,64,64\n[VeraWasmUIPack]\n1=payload\n";
+        for kind in ["pkt", "yro", "mpr"] {
+            let game = TestDirectory::new("map-ui-catalog");
+            let maps = game.path().join("Maps");
+            match kind {
+                "pkt" => {
+                    game.write("Pack.pkt", pkt);
+                    game.write("TEST.MAP", client);
+                }
+                "yro" => {
+                    let bytes = crate::map::source::test_support::make_new_format_mix_bytes(&[
+                        ("Pack.PKT", pkt), ("TEST.MAP", client),
+                    ]);
+                    game.write("Pack.yro", &bytes);
+                }
+                _ => {
+                    game.write("Test.mpr", b"[$Include]\n0=Extra.ini\n");
+                    game.write("Extra.ini", client);
+                }
+            }
+            let mut assets = AssetManager::from_loose_root_for_test(game.path());
+            assert!(installed_maps_have_ui(game.path(), &mut assets, &maps), "{kind}");
+            assert!(!maps.exists());
+        }
     }
 
     #[test]

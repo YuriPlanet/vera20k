@@ -275,14 +275,21 @@ fn list(id: List, p: &mut Profile, change: Option<&Value>, devices: &Devices) ->
                     )
                 }),
             );
-            select(
+            let missing = change.is_none() && !saved.is_empty() && current.is_empty();
+            let mut field = select(
                 (current, String::new()),
                 options,
                 change,
                 |v| v.0.clone(),
                 |v| v.1.clone(),
                 |v| p.choose_copilot(v.0),
-            )
+            )?;
+            // An explicit Off must be selectable even when the saved file
+            // is missing. Older launchers still display the safe Off value.
+            if missing {
+                field["missingSelection"] = json!(true);
+            }
+            Ok(field)
         }
     }
 }
@@ -506,5 +513,10 @@ pub(super) fn edit(
             .all(|k| k == LEGACY_DIFFICULTY || rows.iter().any(|r| r["id"] == k.as_str())),
         "Unknown game option"
     );
+    // Validate against the controls offered before Apply. Then return the
+    // controls that are usable after it, including a last grant just revoked.
+    if devices.copilots.is_empty() && !devices.other_automation && !p.automation_allowed() {
+        rows.retain(|row| row["id"] != "AutomationAllowed");
+    }
     Ok((p, rows))
 }

@@ -292,7 +292,10 @@ pub(super) fn run(
         window.height as u32,
         &copilots_dirs,
     );
-    if devices.copilots.is_empty() && !devices.other_automation && !before.automation_allowed() {
+    if devices.copilots.is_empty()
+        && !devices.other_automation
+        && (!before.automation_allowed() || request.changes.contains_key("AutomationAllowed"))
+    {
         devices.other_automation = installed_map_ui(&config, &before, active.as_ref());
     }
     let (after, rows) = controls::edit(&before, &request.changes, &devices)?;
@@ -340,25 +343,14 @@ pub(super) fn run(
     Ok(result)
 }
 
-/// This probe doesn't open Choose Map or install any files. Only read the
-/// active rules policy if a local map could expose the permission.
+/// Inspect the same map sources and root INI as the game without building
+/// the rest of its rules or writing to the player's Maps directory.
 fn installed_map_ui(
     config: &GameConfig,
     profile: &RetailOptionsProfile,
     active: Option<&mods::ActiveMod>,
 ) -> bool {
-    use crate::map::scenario_sources;
     use crate::sim::ext_modules::MapUi;
-    let root = &config.paths.ra2_dir;
-    let loose = || {
-        let folders = crate::map::source::game_folders(root);
-        scenario_sources::loose_maps_have_ui(&folders, &config.paths.downloaded_maps_dir())
-    };
-    // Without a mod there is no imported client catalog. Avoid even opening
-    // the game archives on the common path with no client modules.
-    if active.is_none() && !loose() {
-        return false;
-    }
     let Ok((mut assets, _resources)) = crate::app::spawn_probe::open_probe_assets(
         config,
         RetailStartupOptions::default().media_archive_mode,
@@ -369,18 +361,18 @@ fn installed_map_ui(
     ) else {
         return false;
     };
-    if assets.client_install().is_some() && assets.mod_dir().is_some() {
-        // The imported client has its own list, which replaces loose maps.
-        if !scenario_sources::list_skirmish_scenario_records_with_assets(root, &mut assets, None)
-            .is_ok_and(|records| records.iter().any(|map| map.has_ui_module))
-        {
-            return false;
-        }
-    } else if active.is_some() && !loose() {
+    let Ok(root) = crate::rules::retail_sources::select_ini(&assets, assets.ini_roots().rules()) else {
+        return false;
+    };
+    if MapUi::read(&root.ini) == MapUi::No {
         return false;
     }
-    crate::rules::retail_sources::select_ini(&assets, assets.ini_roots().rules())
-        .is_ok_and(|rules| MapUi::read(&rules.ini) != MapUi::No)
+    let _ = assets.register_neutral_archives();
+    crate::map::scenario_sources::installed_maps_have_ui(
+        &config.paths.ra2_dir,
+        &mut assets,
+        &config.paths.downloaded_maps_dir(),
+    )
 }
 
 #[cfg(all(test, tests_app_frontend))]
