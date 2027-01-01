@@ -571,3 +571,32 @@ fn a_short_hop_limit_does_not_strand_a_raider_at_the_waterline() {
         o.payload, Command::Move{entity_id,target_rx,..} if entity_id == unit && target_rx >= 18
     )), "{groups:?}");
 }
+
+#[test]
+fn a_raider_approaching_from_behind_lands_outside_the_target() {
+    let Some(data) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("amazon.mmx")
+    else {return};
+    let rules = &data.rules;
+    for (x, y) in [(15, 18), (18, 15), (18, 18)] {
+        let mut sim = rival_arena(rules, 37);
+        let grid = flat_arena(&mut sim, rules);
+        sim.intern_rule_type_ids(rules);
+        sim.resolve_type_handles(rules);
+        let owner = sim.interner().get("Russians").unwrap();
+        let unit = sim.spawn_object("CCOMAND", "Russians", x, y, 0, rules).unwrap();
+        let target = sim.spawn_object("GAPOWR", "Americans", 15, 15, 0, rules).unwrap();
+        sim.attach_drivers(crate::sim::drivers::SimDrivers {
+            commander: Some(super::super::super::driver()),
+            ext: None,
+            teams: None,
+        });
+        let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Adaptive, rules, 0, 0);
+        crate::sim::arena_fixture::discover(&mut sim, unit);
+        for _ in 0..150 {
+            sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
+        }
+        assert!(sim.entities().health(target).is_none_or(|h| h.current() <= 0), "{x} {y}");
+    }
+}

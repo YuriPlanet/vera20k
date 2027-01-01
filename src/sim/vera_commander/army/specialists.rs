@@ -482,6 +482,14 @@ pub(super) fn act(
             reach_at(sim, p.zone, cell).is_some()
                 && !orders.blocks_ground_cell(cell, true)
                 && (raider || unit_reaches(sim, profiles, u, cell, 0))
+                // Ordinary attacks can enter an enemy footprint. A teleport
+                // move needs a free landing, including on the far side of
+                // a multi-cell target. Check the actual occupied cells.
+                && !(raider && sim.occupancy().get(cell.0, cell.1).is_some_and(|tile| {
+                    use crate::sim::movement::locomotor::MovementLayer;
+                    tile.iter_layer(MovementLayer::Ground).any(|occ|
+                        view.contact(occ.entity_id).is_some_and(|e| e.kind.building()))
+                }))
         };
         // A fast target can leave and re-enter the acquisition radius in
         // one scan. Finish our local move instead of reversing towards the
