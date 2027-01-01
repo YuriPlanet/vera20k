@@ -38,12 +38,15 @@ BuildLimitGroup.ExtraLimit.MaxNum=100              ; 提升后每项上限的最
   总数中；多个数值时与 `Types` 按位置一一对应，每个成员使用自己的上限。
 - `Factor` 默认为 1，表示每个实例占用多少上限（例如枪兵 1 人口、狂热者
   2 人口）。
-- `ContentIfAnyMatch` 默认为 false。设为 true 时，任一成员达到自己的上限
-  后全组视为达到上限；为 false 时按类型各自判断。
+- `ContentIfAnyMatch` 默认为 false。`Nums` 有多个数值时，设为 true 时任一
+  成员的“拥有数量 * Factor”达到其对应上限（待建造成员还会计入新单位的占用）
+  就视为整组达到上限；为 false 时只有所有成员都满足各自的上限条件才视为达到
+  上限。
 - `NotBuildableIfQueueMatch` 默认为 false。设为 true 时订单中的等待单位也
-  计入上限，达到上限后会移除多余等待订单；为 false 时只计算实际存活单位
-  （包括正在工厂中制造的活动单位）。这两个布尔值都可以在 `[General]` 设
-  全局默认值，并在具体 TechnoType 上覆盖。
+  计入上限，达到上限后会移除多余等待订单；为 false 时忽略等待订单，只计算
+  实际存活单位（包括正在工厂中制造的活动单位），因此等待订单会一直保留到
+  实际数量达到上限后才清理。这两个布尔值都可以在 `[General]` 设全局默认值，
+  并在具体 TechnoType 上覆盖。
 - `ExtraLimit.Types` 与 `ExtraLimit.Nums` 按拥有的额外类型实例扩充上限：
   `MaxCount` 限制每种额外类型最多读取的实例数，`MaxNum` 限制扩充后的每项
   上限。建筑升级类型按已安装的升级数量统计。

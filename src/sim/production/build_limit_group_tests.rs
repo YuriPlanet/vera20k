@@ -117,6 +117,42 @@ fn content_if_any_match_blocks_every_member_and_can_be_overridden_per_type() {
 }
 
 #[test]
+fn content_any_match_off_requires_every_member_at_its_limit() {
+    let (mut sim, rules, owner) = world_with(
+        "[Countries]\n0=C0\n[VehicleTypes]\n0=A\n1=B\n\
+         [A]\nStrength=100\nBuildLimitGroup.Types=A,B\nBuildLimitGroup.Nums=1,1\n\
+         [B]\nStrength=100\nBuildLimitGroup.Types=A,B\nBuildLimitGroup.Nums=1,1\n",
+    );
+    sim.spawn_object("A", "H", 8, 8, 0, &rules).unwrap();
+    // A is at its paired limit, but B is not: with ContentIfAnyMatch=false the
+    // group is not full until every member's condition holds.
+    assert_eq!(can(&sim, &rules, owner, "A"), CanBuild::Yes);
+    assert_eq!(can(&sim, &rules, owner, "B"), CanBuild::Yes);
+    sim.spawn_object("B", "H", 10, 8, 0, &rules).unwrap();
+    assert_eq!(can(&sim, &rules, owner, "A"), CanBuild::AtLimit);
+    assert_eq!(can(&sim, &rules, owner, "B"), CanBuild::AtLimit);
+}
+
+#[test]
+fn content_any_match_checks_other_members_against_their_own_limits() {
+    let (mut sim, rules, owner) = world_with(
+        "[Countries]\n0=C0\n[VehicleTypes]\n0=A\n1=B\n\
+         [General]\nBuildLimitGroup.ContentIfAnyMatch=yes\n\
+         [A]\nStrength=100\nBuildLimitGroup.Types=A,B\nBuildLimitGroup.Nums=2,2\n\
+         BuildLimitGroup.Factor=1\n\
+         [B]\nStrength=100\nBuildLimitGroup.Types=A,B\nBuildLimitGroup.Nums=2,2\n\
+         BuildLimitGroup.Factor=2\n",
+    );
+    sim.spawn_object("A", "H", 8, 8, 0, &rules).unwrap();
+    // A has 1 of its 2 points; B's own 2-point Factor must not make A look
+    // full when checking whether B may build.
+    assert_eq!(can(&sim, &rules, owner, "B"), CanBuild::Yes);
+    sim.spawn_object("A", "H", 10, 8, 0, &rules).unwrap();
+    assert_eq!(can(&sim, &rules, owner, "A"), CanBuild::AtLimit);
+    assert_eq!(can(&sim, &rules, owner, "B"), CanBuild::AtLimit);
+}
+
+#[test]
 fn extra_limit_nums_apply_per_owned_extra_with_max_count_and_max_num() {
     let (mut sim, rules, owner) = world_with(
         "[Countries]\n0=C0\n[VehicleTypes]\n0=A\n[BuildingTypes]\n0=FACTORY\n\
@@ -209,7 +245,7 @@ fn queue_match_off_ignores_orders_until_owned_reaches_the_cap() {
             .factories_mut()
             .test_enqueue_kernel(owner, category, type_id, 0, 0)
     );
-    for order in 1..=2 {
+    for order in 1..=3 {
         sim.production
             .factories_mut()
             .test_enqueue_kernel(owner, category, type_id, order, 0);
@@ -221,8 +257,8 @@ fn queue_match_off_ignores_orders_until_owned_reaches_the_cap() {
         .unwrap()
         .set_progress_for_test(progress);
 
-    // With queue matching off, waiting orders are ignored for admission and
-    // the empty owned count leaves them alone.
+    // With queue matching off, waiting orders are ignored and pile up until
+    // the owned count itself reaches the cap.
     assert_eq!(can(&sim, &rules, owner, "A"), CanBuild::Yes);
     let removed = trim_build_limit_group_queues(
         &sim.substrate.entities,
@@ -241,12 +277,33 @@ fn queue_match_off_ignores_orders_until_owned_reaches_the_cap() {
             .unwrap()
             .queue()
             .len(),
-        2
+        3
+    );
+
+    // One live A is still below the cap of two, so all waiting orders stay.
+    sim.spawn_object("A", "H", 8, 8, 0, &rules).unwrap();
+    assert_eq!(can(&sim, &rules, owner, "A"), CanBuild::Yes);
+    assert!(!trim_build_limit_group_queues(
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.production,
+        &sim.houses,
+        &rules,
+        owner,
+        category,
+    ));
+    assert_eq!(
+        sim.production
+            .factories()
+            .factory(FactoryHolder::House(owner, category))
+            .unwrap()
+            .queue()
+            .len(),
+        3
     );
 
     // Once two live A's reach the cap, waiting orders are dropped while the
     // active factory object keeps its progress.
-    sim.spawn_object("A", "H", 8, 8, 0, &rules).unwrap();
     sim.spawn_object("A", "H", 10, 8, 0, &rules).unwrap();
     assert_eq!(can(&sim, &rules, owner, "A"), CanBuild::AtLimit);
     let removed = trim_build_limit_group_queues(

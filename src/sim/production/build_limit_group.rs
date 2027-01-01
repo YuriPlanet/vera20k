@@ -39,6 +39,7 @@ pub(crate) fn build_limit_group_reached(
         return false;
     }
     let include_queued = queue_match_enabled(rules, obj);
+    let target_capacity = i64::from(obj.build_limit_group.factor.max(1));
     reached_with_extra(
         entities,
         interner,
@@ -49,6 +50,7 @@ pub(crate) fn build_limit_group_reached(
         obj,
         include_queued,
         None,
+        target_capacity,
     )
 }
 
@@ -121,6 +123,14 @@ pub(crate) fn trim_build_limit_group_queues(
         };
         if obj.build_limit_group.is_configured() {
             let include_queued = queue_match_enabled(rules, obj);
+            let target_capacity = if include_queued {
+                i64::from(obj.build_limit_group.factor.max(1))
+            } else {
+                // With queue matching off, waiting orders are only dropped once
+                // owned units alone reach the cap; they do not consume the
+                // remaining capacity while owned is still below it.
+                1
+            };
             let blocked = if include_queued {
                 reached_with_extra(
                     entities,
@@ -132,10 +142,20 @@ pub(crate) fn trim_build_limit_group_queues(
                     obj,
                     false,
                     Some(&kept_extra),
+                    target_capacity,
                 )
             } else {
                 reached_with_extra(
-                    entities, interner, production, houses, rules, owner, obj, false, None,
+                    entities,
+                    interner,
+                    production,
+                    houses,
+                    rules,
+                    owner,
+                    obj,
+                    false,
+                    None,
+                    target_capacity,
                 )
             };
             if blocked {
@@ -194,6 +214,7 @@ fn reached_with_extra(
     target: &ObjectType,
     include_queued: bool,
     extra: Option<&BTreeMap<InternedId, i64>>,
+    target_capacity: i64,
 ) -> bool {
     let cfg = &target.build_limit_group;
     if !cfg.is_configured() {
@@ -202,7 +223,6 @@ fn reached_with_extra(
     let Some(house) = houses.get(&owner) else {
         return false;
     };
-    let target_factor = i64::from(cfg.factor.max(1));
     let mut limits: Vec<i64> = cfg
         .nums
         .iter()
@@ -236,7 +256,7 @@ fn reached_with_extra(
         }
     }
 
-    let mut contributions: Vec<(bool, i64, i64)> = Vec::with_capacity(cfg.types.len());
+    let mut contributions: Vec<(bool, i64)> = Vec::with_capacity(cfg.types.len());
     for type_name in &cfg.types {
         let Some(member) = rules.object(type_name) else {
             continue;
@@ -258,47 +278,40 @@ fn reached_with_extra(
         let contribution = owned.saturating_add(queued).saturating_mul(member_factor);
         let is_target =
             member.category == target.category && member.id.eq_ignore_ascii_case(&target.id);
-        contributions.push((is_target, contribution, member_factor));
+        contributions.push((is_target, contribution));
     }
 
     if limits.len() == 1 {
         let mut sum = 0_i64;
-        for &(_, contribution, _) in &contributions {
+        for &(_, contribution) in &contributions {
             sum = sum.saturating_add(contribution);
         }
-        return sum.saturating_add(target_factor) > limits[0];
+        return sum.saturating_add(target_capacity) > limits[0];
     }
 
     let size = limits.len().min(contributions.len());
     if size == 0 {
         return false;
     }
-    if content_any_enabled(rules, target) {
-        for (index, &(_, contribution, _)) in contributions.iter().take(size).enumerate() {
-            if contribution.saturating_add(target_factor) > limits[index] {
-                return true;
-            }
+    let reached = |index: usize, is_target: bool, contribution: i64| {
+        if is_target {
+            contribution.saturating_add(target_capacity) > limits[index]
+        } else {
+            contribution >= limits[index]
         }
-        return false;
+    };
+    if content_any_enabled(rules, target) {
+        return contributions
+            .iter()
+            .take(size)
+            .enumerate()
+            .any(|(index, &(is_target, contribution))| reached(index, is_target, contribution));
     }
-    let target_indices: Vec<usize> = contributions
+    contributions
         .iter()
         .take(size)
         .enumerate()
-        .filter_map(|(index, &(is_target, _, _))| is_target.then_some(index))
-        .collect();
-    if target_indices.is_empty() {
-        // A non-member type authored with a group block shares the group: it
-        // fits only while every paired member still has capacity.
-        return contributions.iter().take(size).enumerate().any(
-            |(index, &(_, contribution, _))| {
-                contribution.saturating_add(target_factor) > limits[index]
-            },
-        );
-    }
-    target_indices
-        .into_iter()
-        .any(|index| contributions[index].1.saturating_add(target_factor) > limits[index])
+        .all(|(index, &(is_target, contribution))| reached(index, is_target, contribution))
 }
 
 /// Owned count for a `BuildLimitGroup.Types` member: installed upgrades for

@@ -40,14 +40,17 @@ BuildLimitGroup.ExtraLimit.MaxNum=100              ; per-limit cap after extras 
   each member has its own limit.
 - `Factor` defaults to 1 and counts how much capacity each owned instance
   uses (for example a 1-point infantry and a 2-point Zealot).
-- `ContentIfAnyMatch` defaults to false. When true, one member at its limit
-  makes the whole group count as full; when false, per-type limits stay
-  independent.
+- `ContentIfAnyMatch` defaults to false. With several `Nums` values, true
+  treats the group as full when any member's `owned * Factor` reaches its
+  paired limit (a target member also accounts for the new unit's capacity);
+  false treats it as full only when every member has reached its paired
+  condition.
 - `NotBuildableIfQueueMatch` defaults to false. When true, waiting orders
   count toward the limit and are removed when the group stops production;
-  when false only live owned units (including an active factory product)
-  count. Both booleans can be set globally in `[General]` and overridden per
-  TechnoType.
+  when false waiting orders are ignored and only live owned units (including
+  an active factory product) count, so they remain queued until the owned
+  count reaches the cap. Both booleans can be set globally in `[General]` and
+  overridden per TechnoType.
 - `ExtraLimit.Types` and `ExtraLimit.Nums` add capacity for every owned
   extra-type instance (`MaxCount` caps the counted instances, `MaxNum` caps
   each resulting limit). For building upgrade types the installed upgrade

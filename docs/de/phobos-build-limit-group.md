@@ -41,14 +41,17 @@ BuildLimitGroup.ExtraLimit.MaxNum=100              ; Obergrenze jedes Limits (0 
   geben jedem Mitglied ein eigenes Limit.
 - `Factor` ist standardmäßig 1 und gibt an, wie viel Platz eine eigene
   Einheit belegt (z. B. Infanterie 1, Zelot 2).
-- `ContentIfAnyMatch` ist standardmäßig false. Bei true gilt die ganze Gruppe
-  als voll, sobald ein Mitglied sein Limit erreicht; bei false bleiben die
-  Limits je Typ unabhängig.
+- `ContentIfAnyMatch` ist standardmäßig false. Bei mehreren `Nums`-Werten
+  gilt die Gruppe bei true als voll, sobald ein Mitglied mit
+  `Anzahl * Factor` sein zugeordnetes Limit erreicht (beim Zieltyp zählt
+  zusätzlich der Platz der neuen Einheit); bei false erst, wenn alle
+  Mitglieder ihre jeweilige Bedingung erfüllen.
 - `NotBuildableIfQueueMatch` ist standardmäßig false. Bei true zählen auch
-  wartende Aufträge und werden bei erreichtem Limit entfernt; bei false
-  zählen nur vorhandene Einheiten (inklusive des aktiven Fabrikstücks). Beide
-  Wahrheitswerte lassen sich in `[General]` setzen und je TechnoType
-  überschreiben.
+  wartende Aufträge und werden bei erreichtem Limit entfernt; bei false werden
+  wartende Aufträge ignoriert und nur vorhandene Einheiten (inklusive des
+  aktiven Fabrikstücks) gezählt. Sie bleiben daher in der Warteschlange, bis
+  die vorhandene Anzahl das Limit erreicht. Beide Wahrheitswerte lassen sich in
+  `[General]` setzen und je TechnoType überschreiben.
 - `ExtraLimit.Types` und `ExtraLimit.Nums` erhöhen die Limits je eigener
   Zusatzeinheit (`MaxCount` begrenzt die gezählten Einheiten je Typ, `MaxNum`
   jedes Ergebnislimit). Bei Gebäude-Upgrades zählt die installierte Anzahl.

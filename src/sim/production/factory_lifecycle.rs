@@ -498,8 +498,12 @@ pub(super) fn start_active_production(
     // i32::MIN is reserved for a native free-copy marker only in an
     // approved B2 profile. A native indefinite/negative quote has no
     // payable debt already; retain that zero-debt meaning without the tag.
-    let start_price = if start_price==i32::MIN
-        && rules.match_cheat().is_some_and(|p|p.any_mobile_clones()) {0} else {start_price};
+    let start_price =
+        if start_price == i32::MIN && rules.match_cheat().is_some_and(|p| p.any_mobile_clones()) {
+            0
+        } else {
+            start_price
+        };
     let linked = sim
         .production
         .edit_factories()
@@ -975,9 +979,6 @@ pub(in crate::sim) fn cancel_production_notes<'k>(
                 owner_id,
                 FactoryHolder::House(owner_id, category),
                 object,
-            );
-            super::trim_build_limit_group_queues(
-                entities, interner, production, houses, rules, owner_id, category,
             );
             call_follow_ups.push(crate::sim::world::CallFollowUp::FinishHouseAbandon {
                 owner: owner_id,
