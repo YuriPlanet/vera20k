@@ -6,6 +6,11 @@ type Cell = (u16, u16);
 const MOST_REFUSED: u8 = 8;
 
 pub(super) fn live(sim: &Simulation, rules: &RuleSet) -> Vec<Cell> {
+    // Production and dispatch share this list. A map or trigger can leave
+    // a crate overlay even when random crates are switched off.
+    if !sim.session().game_options().crates {
+        return Vec::new();
+    }
     let Some(grid) = sim.overlay_grid() else {
         return vec![];
     };

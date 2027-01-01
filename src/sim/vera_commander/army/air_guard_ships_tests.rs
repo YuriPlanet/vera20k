@@ -736,6 +736,7 @@ fn crate_runs_respect_water_islands_and_passengers() {
 #[test]
 fn crate_runs_use_live_overlay_flags_and_take_the_nearest_free_unit() {
     let mut a = arena();
+    a.sim.session_mut_for_test().game_options_mut_for_test().crates = true;
     let slot = a.sim.crate_authority_mut_for_test().slot_mut_for_test(0);
     slot.cell_x = 20;
     slot.cell_y = 30;
@@ -773,6 +774,7 @@ fn crate_runs_use_live_overlay_flags_and_take_the_nearest_free_unit() {
 #[test]
 fn crate_runs_request_an_extra_empty_craft_even_just_offshore() {
     let mut a = arena();
+    a.sim.session_mut_for_test().game_options_mut_for_test().crates = true;
     let mut view = a.view();
     view.frame = 100;
     view.base_center = (20, 30);
@@ -796,6 +798,13 @@ fn crate_runs_request_an_extra_empty_craft_even_just_offshore() {
     assert!(!wants(&view));
     view.own.last_mut().unwrap().passengers = 1;
     assert!(wants(&view));
+
+    // Leave the offshore crate and occupied transport in place.
+    a.sim.session_mut_for_test().game_options_mut_for_test().crates = false;
+    assert!(!super::super::pickups::wants_boat(
+        &a.sim, &a.rules, &view, &a.profiles, &ArmyState::default(),
+    ));
+    assert!(super::super::pickups::live(&a.sim, &a.rules).is_empty());
 }
 
 #[test]
@@ -941,4 +950,26 @@ fn an_idle_watcher_can_claim_one_safe_step_without_leaving_the_post() {
     assert!(orders.held(92));
     view.own.last_mut().unwrap().mission = Some(MissionType::Attack);
     assert_eq!(run(&view, &[(20, 30)]).0, vec![93]);
+}
+
+#[test]
+fn disabling_crates_removes_land_and_island_recruitment_demand() {
+    use super::super::pickups;
+    let mut a = arena();
+    let mut view = a.view();
+    view.base_center = (20, 30);
+    for (i, x) in [20, 56].into_iter().enumerate() {
+        let slot = a.sim.crate_authority_mut_for_test().slot_mut_for_test(i);
+        slot.cell_x = x;
+        slot.cell_y = 50;
+        a.sim.overlay_cell_mut_for_test(x as u16, 50).overlay_id =
+            a.rules.overlay_registry().id_for_name("PRIZE");
+    }
+    for enabled in [true, false] {
+        a.sim.session_mut_for_test().game_options_mut_for_test().crates = enabled;
+        for blink in [false, true] {
+            let wanted = pickups::remote_land(&a.sim, &a.rules, &view, &a.profiles, blink);
+            assert_eq!(wanted, if enabled { 1 + usize::from(blink) } else { 0 });
+        }
+    }
 }
