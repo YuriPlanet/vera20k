@@ -28,7 +28,10 @@ and never change your original game installation.
 <a id="try-the-trade-center-mod"></a>
 ## Try VERA20k Extended
 
-Open **Options → Mods**, choose **VERA20k Extended** and press **Play**.
+On Windows, macOS or Linux, open **Options → Mods → Get Mods**, select
+**VERA20k Extended** and press **Download**. Choose **Restart** to play it now.
+If you already have Extended, select it under **Options → Mods** and press **Play**.
+
 Start a local skirmish with any faction. Select a unit to open its command
 panel. Select several types to see the commands they share. Click a portrait to
 select just that type.
@@ -71,15 +74,11 @@ to the fixed rate. That part can change during the term. Both rates are per
 game minute on face value. The price of a fixed bond generally rises when
 market rates fall. Holding it to maturity returns its face value.
 
-Choose **No mod** to return to the original game. The game installs the release copy
-in `Mods/VERA20kExtended` once. It leaves existing copies of Extended and the
-older `Mods/BullionVault` installation alone.
+Choose **No mod** to return to the original game. Updates keep existing copies of
+Extended. To remove one, select that copy under **Options → Mods** and press
+**Delete**. The game won't reinstall it on startup. You can download it again
+from **Get Mods**.
 
-To restore a deleted copy or replace an older one, choose **Open Mods Folder**, then quit
-the game. Show hidden files in that folder, rename or delete `VERA20kExtended` if it is
-still there, delete `.VERA20kExtended.installed`, and start the game again. A renamed copy
-still opens the saves made with it.
-You can also import the release ZIP as a **New mod** with **Add Mod**.
 See [the mod source and build instructions](https://github.com/YuriPlanet/vera20k/tree/main/tools/bullion_vault).
 
 ## Quick start: make your first mod
