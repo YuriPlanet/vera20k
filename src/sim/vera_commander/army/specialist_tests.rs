@@ -14,6 +14,8 @@ fn retail_raid_fights_from_the_edge_and_respects_enemy_reach() {
         ("E1", 16, 5, false, false),
         ("E1", 15, 5, true, false),
         ("E1", 14, 5, true, true),
+        ("GGI", 16, 3, false, false),
+        ("GGI", 16, 1, true, false),
         ("GAPOWR", 14, 1, false, false),
         ("HTNK", 4, 1, false, false),
         ("ATESLA", 5, 1, false, false),
@@ -98,7 +100,10 @@ fn retail_raid_fights_from_the_edge_and_respects_enemy_reach() {
             "{name} deployed={deployed} elite={elite} hp={} left={left} fast={fast} exposure={max_fire} steps={steps:?}",
             hp(unit)
         );
-        if elite {
+        if name == "GGI" {
+            assert_eq!(left, 0);
+            assert!(hp(unit) > 0);
+        } else if elite {
             assert!(hp(unit) > 0 && left < targets.len());
             assert!(max_fire <= 1);
         } else {
@@ -539,4 +544,30 @@ fn two_raiders_split_the_flanks_before_either_can_fire() {
         }
         assert!(steps.iter().any(|&(id,x)| id==two && x>15), "{steps:?}");
     }
+}
+
+#[test]
+fn a_short_hop_limit_does_not_strand_a_raider_at_the_waterline() {
+    let Some(data) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("amazon.mmx")
+    else {return};
+    let rules = &data.rules;
+    let mut sim = rival_arena(rules, 37);
+    let _grid = flat_arena(&mut sim, rules);
+    crate::sim::arena_fixture::flood(&mut sim, rules, 32,
+        (0..32).flat_map(|y| (10..=17).map(move |x| (x,y))));
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let owner = sim.interner().get("Americans").unwrap();
+    let unit = sim.spawn_object("CCOMAND", "Americans", 9, 16, 0, rules).unwrap();
+    sim.spawn_object("GAPOWR", "Russians", 26, 16, 0, rules).unwrap();
+    // A distant mobile gun favors six-cell hops, shorter than the channel.
+    sim.spawn_object("HTNK", "Russians", 29, 29, 0, rules).unwrap();
+    let profiles = Profiles::new(sim.interner(), rules);
+    let v = View::read(&sim, rules, &profiles, owner, true, true).unwrap();
+    let mut orders = Orders::new(owner, sim.session().tick(), 0);
+    act(&sim, rules, &v, &profiles, &mut ArmyState::default(), &mut orders, &mut BTreeSet::new());
+    let groups = orders.into_groups();
+    assert!(groups.iter().flatten().any(|o| matches!(
+        o.payload, Command::Move{entity_id,target_rx,..} if entity_id == unit && target_rx >= 18
+    )), "{groups:?}");
 }

@@ -777,6 +777,23 @@ pub(super) fn act(
                 })
                 .min()
                 .map(|(_, _, _, _, c)| c);
+            // Water and cliffs can remove every landing on the preferred
+            // short hop. Try the nearest safe crossing before giving up.
+            // Check the full recovery time, including a mobile gun closing
+            // from the far bank. Never jump straight into a firefight.
+            let next = next.or_else(|| {
+                if !raider || step == short || step >= 20 {
+                    return None;
+                }
+                let remaining = distance_sq(u.cell, goal);
+                disk(u.cell, 20)
+                    .filter(|&c| distance_sq(c, goal) < remaining)
+                    .filter(|&c| !armored(c) && danger(c).incoming == 0 && valid(c))
+                    .min_by_key(|&c| {
+                        let jump = distance_sq(c, u.cell);
+                        (isqrt(jump), distance_sq(c, stand), jump, c)
+                    })
+            });
             if let Some(cell) = next {
                 step_to(orders, state, u, cell, raider);
                 acted = true;
