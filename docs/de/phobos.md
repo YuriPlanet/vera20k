@@ -92,6 +92,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Update für Schussanimationen](phobos-firing-anim-update.md) (`[AudioVisual] FiringAnim.Update`, `[WeaponType] Anim.Update`)
 - [Laser-Z-Anpassung](phobos-laser-z-adjust.md) (`[AudioVisual] LaserZAdjust`, `[WeaponType] LaserZAdjust`)
 - Werftziel: Schüsse und Angriffslinien auf ein Gebäude gehen auf den Punkt, den sein `TargetCoordOffset=` angibt (in den Originalregeln die drei Werften), statt auf seine Mitte
+- [Laser-Spuren (LaserTrail)](phobos-laser-trail.md) (`[LaserTrailTypes]`, `LaserTrailN.*`, `LaserTrail.Types`)
 - [Landeanimationen und Drehung beim Absturz](phobos-fly-landing-and-crash-spin.md)
 - [Steigflug und Drehung von Jumpjets](phobos-jumpjet-climb.md)
 - Jumpjet-Neigung: Ein gelandetes Jumpjet-Fahrzeug neigt sich mit dem Hang, auf dem es steht, und schwankt, wenn eine Explosion es erschüttert. Die Startpunkte seiner Schüsse folgen. Beim Absturz rollt und nickt es weiterhin nur mit `TiltCrashJumpjet=yes`

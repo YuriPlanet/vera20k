@@ -165,7 +165,9 @@ fn a_previous_layout_moves_every_cache_into_the_store_block_body() {
     );
     migration::migrate(&mut old).expect("convert the manager caches");
 
-    let restored = GameSnapshot::load(&old).expect("converted snapshot").sim;
+    let restored_snapshot = GameSnapshot::load(&old).expect("converted snapshot");
+    assert!(restored_snapshot.saved_laser_trails.is_none());
+    let restored = restored_snapshot.sim;
     let carried = restored.entities().get(split).unwrap();
     assert!(carried.seldom.slave.cargo().is_empty());
     assert_eq!(restored.miner_of(carried).unwrap().cargo(), [ore]);
