@@ -106,7 +106,9 @@ pub(in crate::sim::vera_commander) fn between(
                     && (!sim
                         .interner()
                         .object_type(u.type_id, rules)
-                        .is_some_and(|ty| lab_infantry(rules, ty))
+                        .is_some_and(|ty| lab_infantry(rules, ty)
+                            || super::super::model::raid_weapon(ty,rules)
+                                .and_then(|w| rules.weapon_warhead(w)).is_some_and(|wh|wh.temporal))
                         || !profiles.get(u.type_id).is_some_and(|p| p.teleport_move)
                         || !state
                             .orders
@@ -297,6 +299,68 @@ fn ring(center: Tile, radius: i16) -> impl Iterator<Item = Tile> {
     })
 }
 
+// A temporal weapon must stay on the same building through the entire
+// erasure. Allow for a mobile patrol moving into range after landing.
+fn quiet(fire: &[Threat], c: Tile) -> bool {
+    !fire.iter().any(|&(at, radius, fixed, _, _)| {
+        distance_sq(c, at) <= (isqrt(radius) + if fixed { 1 } else { 3 }).pow(2)
+    })
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "shared production and targeting checks"
+)]
+fn exposed(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    p: &Profile,
+    e: &Seen,
+    t: &Profile,
+    fire: &[Threat],
+    valid: impl Fn(Tile) -> bool,
+) -> bool {
+    if !e.kind.building()
+        || e.invulnerable
+        || e.hp <= 0
+        || t.hits_ground()
+        || t.bridge_hut
+        || t.is_wall
+        || t.is_insignificant
+        || t.naval
+        || !view.enemies.contains(&e.owner)
+        || !(t.cost > 0 || t.factory.is_some() || t.is_power_plant)
+        || !sim.can_erase_target(e.id, rules)
+        || p.rate_vs(t) <= 0
+    {
+        return false;
+    }
+    disk(e.cell, (p.ground_range - 1).clamp(1, 10)).any(|c| valid(c) && quiet(fire, c))
+}
+
+pub(in super::super) fn temporal_opening(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    profiles: &Profiles,
+    p: &Profile,
+) -> bool {
+    let fire = threats(sim, rules, view, profiles, p);
+    view.contacts().any(|e| {
+        profiles.get(e.type_id).is_some_and(|t| {
+            (t.cost >= p.cost / 2 || t.factory.is_some() || t.is_power_plant)
+                && exposed(sim, rules, view, p, e, t, &fire, |c| {
+                    reach_at(sim, p.zone, c).is_some()
+                        && sim
+                            .occupancy()
+                            .first_building_on_layer(c.0, c.1, MovementLayer::Ground)
+                            .is_none()
+                })
+        })
+    })
+}
+
 pub(super) fn act(
     sim: &Simulation,
     rules: &RuleSet,
@@ -338,7 +402,19 @@ pub(super) fn act(
         if !p.hits_land || p.speed <= 0 {
             continue;
         }
-        let raider = crate::sim::commander_bridge::teleport_raider(rules, ty) && !p.only_submerged;
+        let erase = wh.temporal && p.teleport_move && !p.only_submerged;
+        // Switching targets resets the entire beam, including a defensive
+        // shot already in progress. Keep the unit until the link breaks.
+        if erase && let Some(victim) = sim.entities().get(u.id).and_then(|e| e.temporal().warp_target())
+            && sim.entities().get(victim).is_some_and(|e| e.temporal().is_warped())
+        {
+            taken.insert(victim);
+            orders.hold(u.id);
+            reserved.insert(u.id);
+            continue;
+        }
+        let raider = erase
+            || (crate::sim::commander_bridge::teleport_raider(rules, ty) && !p.only_submerged);
         let controller = wh.mind_control;
         if !controller && !raider {
             continue;
@@ -547,6 +623,9 @@ pub(super) fn act(
                         || (!e.kind.building() && t.kind.fights() && p.rate_vs(t) > 0))
                         && can_link(sim, rules, u.id, e.id);
                 }
+                if erase {
+                    return exposed(sim, rules, view, p, e, t, fire, valid);
+                }
                 if p.rate_vs(t) <= 0
                     || (wh.ivan_bomb && (!e.kind.building() || has_charge(sim, e.id)))
                 {
@@ -588,7 +667,7 @@ pub(super) fn act(
                     },
                     controller != e.kind.building(),
                     slow_release,
-                    if controller || wh.ivan_bomb { -cost } else { 0 },
+                    if controller || wh.ivan_bomb || erase { -cost } else { 0 },
                     d,
                     e.id,
                 )
@@ -598,6 +677,10 @@ pub(super) fn act(
         if raider && let Some(e) = target {
             taken.insert(e.id);
             fronts.push(e.cell);
+        }
+        if erase && !recovering && target.is_none() && here.incoming == 0 {
+            // No opportunity. Leave the infantry available to the army.
+            continue;
         }
         if recovering {
             orders.hold(u.id);
@@ -715,6 +798,14 @@ pub(super) fn act(
             let goal = e.cell;
             let step = if controller || distance_sq(u.cell, goal) <= (range + 4).pow(2) {
                 short
+            } else if erase {
+                // Finish with a short jump. Keep the longest recovery away
+                // from the base, where a patrol might otherwise catch us.
+                let remaining = isqrt(distance_sq(u.cell, goal));
+                let last = (remaining - range - short).max(short);
+                (short..=last.min(20)).rev()
+                    .find(|&n|warp_frames(ty, rules, n) <= warp_frames(ty, rules, 1).saturating_add(45))
+                    .unwrap_or(short)
             } else if air_risk || !moving.is_empty() {
                 6
             } else {
@@ -727,7 +818,7 @@ pub(super) fn act(
                 goal,
                 u.cell,
                 if !controller && e.kind.building() {
-                    if step > short { short + 1 } else { 1 }
+                    if erase { (range-1).max(1) } else if step > short { short + 1 } else { 1 }
                 } else if controller {
                     (range - 1).max(1)
                 } else {
@@ -756,6 +847,7 @@ pub(super) fn act(
                         && fires
                         && r.shooters == 1
                         && can_trade(r);
+                    if erase && !quiet(fire, c) { return None; }
                     if r.incoming > 0 && !trades {
                         return None;
                     }
@@ -796,7 +888,7 @@ pub(super) fn act(
                 let remaining = distance_sq(u.cell, goal);
                 disk(u.cell, 20)
                     .filter(|&c| distance_sq(c, goal) < remaining)
-                    .filter(|&c| !armored(c) && danger(c).incoming == 0 && valid(c))
+                    .filter(|&c| (!erase || quiet(fire, c)) && !armored(c) && danger(c).incoming == 0 && valid(c))
                     .min_by_key(|&c| {
                         let jump = distance_sq(c, u.cell);
                         (isqrt(jump), distance_sq(c, stand), jump, c)

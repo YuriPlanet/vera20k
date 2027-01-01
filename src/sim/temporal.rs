@@ -431,15 +431,7 @@ impl Simulation {
         let Some(target) = target else {
             return;
         };
-        if !can_warp_target(
-            &self.substrate.occupancy,
-            &self.substrate.entities,
-            &self.interner,
-            &self.ares_chrono_warps,
-            self.session.binary_frame(),
-            target,
-            rules,
-        ) {
+        if !self.can_erase_target(target, rules) {
             return;
         }
         // Ares TemporalClass_Fire_PrismForwardAndWarpable (10016BD0, hook
@@ -751,6 +743,19 @@ fn can_warp_target(
 }
 
 impl Simulation {
+    /// Use the same immunity and factory checks for a proposed shot as for a live beam.
+    pub fn can_erase_target(&self, target: u64, rules: &RuleSet) -> bool {
+        can_warp_target(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &self.interner,
+            &self.ares_chrono_warps,
+            self.session.binary_frame(),
+            target,
+            rules,
+        )
+    }
+
     /// `TemporalClass::Update @ 0x0071A760`, run for `head` by its target.
     fn temporal_update_head(
         &mut self,

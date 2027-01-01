@@ -1282,11 +1282,26 @@ pub(crate) fn plan_with_roster(
             if profile.kind == Kind::Naval && !situation.naval_reach && !(Some(type_id) == raider) {
                 continue;
             }
+            // Fund one available temporal raider only for a real opening.
+            // A collector or an occupied transport seat cannot take the raid.
+            let erasure = tuning.next_gen && !tuning.turtle && profile.teleport_move
+                && profile.kind == Kind::Infantry && profile.speed > 0 && profile.hits_land
+                && !profile.only_submerged && !needs_cover && !situation.incoming_siege
+                && !situation.income_inactive && !situation.save_for_mcv && !situation.wants_mcv
+                && money.saturating_sub(situation.building_reserve)
+                    >= 1500i32.saturating_add(cost_of(sim.interner(),sim.houses(),owner,object,rules))
+                && super::model::raid_weapon(object,rules).and_then(|w|rules.weapon_warhead(w))
+                    .is_some_and(|wh|wh.temporal)
+                && !view.own.iter().any(|u| !u.in_team && u.type_id == type_id)
+                && !super::supply::pending(sim,view).any(|id|id==type_id)
+                && can_build_obj(object)
+                && super::army::specialists::temporal_opening(sim,rules,view,profiles,profile);
             // Land units only where they reach the enemy or transports carry
             // them, or to defend. A unit that swims or hovers over the water
             // (a Navy SEAL, a Robot Tank) gets there by itself.
             if matches!(profile.kind, Kind::Infantry | Kind::Vehicle)
                 && !situation.land_reach
+                && !erasure
                 && !(prep && profile.chrono_striker)
                 && !(tuning.next_gen && profile.teleport_move && profile.speed > 0
                     && crate::sim::commander_bridge::lab_infantry(rules,object)
@@ -1464,6 +1479,10 @@ pub(crate) fn plan_with_roster(
             {
                 let factor = balance_armor(carriers, armor, gun_carrier(profile), line_vehicle(profile));
                 entry.0 = entry.0.saturating_mul(factor) / 100;
+            }
+            if erasure {
+                raiders.insert(type_id);
+                unlocked.insert(type_id);
             }
             if tuning.next_gen && crate::sim::commander_bridge::lab_infantry(rules, object)
                 && let Some(h) = house

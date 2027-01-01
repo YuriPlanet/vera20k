@@ -600,3 +600,104 @@ fn a_raider_approaching_from_behind_lands_outside_the_target() {
         assert!(sim.entities().health(target).is_none_or(|h| h.current() <= 0), "{x} {y}");
     }
 }
+
+#[test]
+fn temporal_infantry_stages_outside_a_defended_base_and_finishes_one_building() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("amazon.mmx")
+    else {
+        return;
+    };
+    let rules = &retail.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 37, 96);
+    sim.set_input_delay_ticks(0);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let owner = sim.interner().get("Russians").unwrap();
+    let unit = sim
+        .spawn_object("CLEG", "Russians", 26, 48, 0, rules)
+        .unwrap();
+    let goal = sim
+        .spawn_object("GAPOWR", "Americans", 68, 48, 0, rules)
+        .unwrap();
+    let guarded = sim
+        .spawn_object("GACNST", "Americans", 52, 65, 0, rules)
+        .unwrap();
+    for (x, y) in [(48, 65), (57, 65), (52, 61), (52, 69)] {
+        sim.spawn_object("GAPILL", "Americans", x, y, 0, rules)
+            .unwrap();
+    }
+    let profiles = Profiles::new(sim.interner(), rules);
+    let h = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+    h.set_difficulty_for_test(HouseDifficulty::Hard);
+    h.play_ai_profile(AiProfile::Adaptive, rules, 0, 0);
+    sim.run_commanders_idle_for_test();
+    let mut state = ArmyState::default();
+    let mut hops = Vec::new();
+    let mut linked = false;
+    for f in 0..1200 {
+        if f % 6 == 0 {
+            let v = View::read(&sim, rules, &profiles, owner, true, true).unwrap();
+            let mut o = Orders::new(owner, sim.session().tick(), f);
+            let mut reserved = BTreeSet::new();
+            if f == 0 {
+                let p = profiles.get(sim.interner().get("CLEG").unwrap()).unwrap();
+                assert!(temporal_opening(&sim, rules, &v, &profiles, p));
+                reserved.insert(unit);
+                act(
+                    &sim,
+                    rules,
+                    &v,
+                    &profiles,
+                    &mut state,
+                    &mut o,
+                    &mut reserved,
+                );
+                assert!(o.into_groups().is_empty());
+                reserved.clear();
+                o = Orders::new(owner, sim.session().tick(), f);
+            }
+            act(
+                &sim,
+                rules,
+                &v,
+                &profiles,
+                &mut state,
+                &mut o,
+                &mut reserved,
+            );
+            for cmd in o.into_groups().into_iter().flatten() {
+                match cmd.payload {
+                    Command::Move {
+                        target_rx,
+                        target_ry,
+                        ..
+                    } => hops.push((target_rx, target_ry)),
+                    Command::Attack { target_id, .. } => assert_eq!(target_id, goal),
+                    _ => panic!("unexpected raid command"),
+                }
+                assert!(sim.apply_command("Russians", &cmd.payload, Some(rules)));
+            }
+        }
+        sim.advance_tick(&[], Some(rules), None, None, 67);
+        linked |= sim.entities().get(unit).unwrap().temporal().warp_target() == Some(goal);
+        if sim.entities().get(goal).is_none() {
+            break;
+        }
+    }
+    eprintln!(
+        "steps {hops:?}, completed frame {}",
+        sim.session().battle_frame()
+    );
+    assert!(hops.len() >= 2 && linked, "{hops:?} linked={linked}");
+    assert!(
+        sim.entities().get(goal).is_none(),
+        "did not finish {hops:?}"
+    );
+    assert!(sim.entities().get(guarded).is_some());
+    let v = View::read(&sim, rules, &profiles, owner, true, true).unwrap();
+    let p = profiles.get(sim.interner().get("CLEG").unwrap()).unwrap();
+    assert!(
+        !temporal_opening(&sim, rules, &v, &profiles, p),
+        "only the guarded yard remains"
+    );
+}
