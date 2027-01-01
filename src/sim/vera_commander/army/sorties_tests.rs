@@ -990,7 +990,7 @@ fn spy_cover_waits_for_one_live_guard_and_enters_only_after_clearance() {
             &t,
             &mut s,
             &mut o,
-            &[&view.own[0]],
+            &view.own.iter().filter(|u| u.type_id == view.own[0].type_id).collect::<Vec<_>>(),
             &[],
             Some(&danger),
             &mut vec![],
@@ -1040,6 +1040,11 @@ fn spy_cover_waits_for_one_live_guard_and_enters_only_after_clearance() {
     v.seen[1].hp = 100;
     v.seen.push(Seen { id: 53, ..sentry });
     assert!(!decide(&v).0);
+    v.own.push(Own { id: 3, ..v.own[0].clone() });
+    let (pair, s) = run(&v, ArmyState::default());
+    assert_eq!(pair, (true, Some(51), None));
+    assert_eq!(s.orders[&3].target, 53);
+    v.own.pop();
     v.seen.pop();
     assert!(!insertion::clear_dash(&sim, &v, &p, id("SCOUT"), (34, 30), factory.cell));
     v.seen.remove(1);

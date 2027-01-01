@@ -151,7 +151,7 @@ pub(crate) fn request_carrier(
             if !v.enemies.contains(&e.owner)
                 || !e.kind.building()
                 || e.invulnerable
-                || s.insertions.iter().any(|r| r.target == e.id)
+                || s.insertions.iter().any(|r| r.target == e.id && !(spy && r.spy))
             {
                 continue;
             }
@@ -187,22 +187,29 @@ pub(crate) fn request_carrier(
             } else if !distant || !prize(sim, rules, p, e) {
                 continue;
             }
-            let Some(at) = drop_site(zones, v, p, v.base_center, e, reach) else { continue };
-            let mut ready = owned;
-            if spy && !ty.flies && !clear_dash(sim, v, p, rider, at, e.cell) {
-                let Some((gunner, _)) = escort(sim, v, p, s, at, e.cell, |_| true) else { continue };
-                // A sole loaded escort cannot carry the spy as well.
-                if gunner.type_id == id {
-                    ready = crate::sim::commander_bridge::spare_or_ordered(
-                        house, sim.production(), obj, id, 1,
-                    );
-                    if !ready && (money.saturating_sub(price) < fare.max(1000)
-                        || !roster.can_build(sim, rules, obj))
-                    {
-                        continue;
-                    }
-                }
+            let ramp = if spy {
+                reach.and_then(|road| ramp(sim, v, p, e, v.base_center, road, p.get(rider)?.speed, None))
+            } else { None };
+            let Some(at) = ramp.or_else(|| drop_site(zones, v, p, v.base_center, e, reach)) else { continue };
+            // A loaded escort, mechanic or transport on another trip
+            // cannot board a spy. Count orders and vehicles at the exit.
+            let ready = if spy {
+                super::super::supply::orders(sim, v.owner).any(|(queued, _)| queued == id)
+                    || v.own.iter().any(|u| u.type_id == id
+                        && (u.docked || available(v, p, s, u, true))
+                        && !s.insertions.iter().any(|r| r.carrier == u.id && r.released.is_none())
+                        && distance_sq(u.cell, v.base_center) <= 24 * 24)
+            } else {
+                owned
+            };
+            if spy && !ty.flies && ramp.is_none()
+                && !clear_dash(sim, v, p, rider, at, e.cell)
+                && escort(sim, v, p, s, at, e.cell, |_| true).is_none()
+            {
+                continue;
             }
+            if !ready && (money.saturating_sub(price) < fare.max(1000)
+                || !roster.can_build(sim, rules, obj)) { continue; }
             // Rank the route before the price. A car at home cannot
             // cover a channel or displace a safe flight past a screen.
             let rank = (spy && !ty.flies, !ready, price);
@@ -443,6 +450,58 @@ fn escort<'a>(
         .map(|car| (car, guard))
 }
 
+// A spy can enter from the side away from the patrol. The anchor alone
+// makes a detector at one corner appear to cover every side of a factory.
+fn entrance(p: &Profiles, e: &Seen, from: Cell) -> Cell {
+    let (w, h) = p.get(e.type_id).map_or((1, 1), |t| t.foundation);
+    (from.0.clamp(e.cell.0, e.cell.0.saturating_add(w.saturating_sub(1))),
+     from.1.clamp(e.cell.1, e.cell.1.saturating_add(h.saturating_sub(1))))
+}
+
+/// Try the full perimeter before asking for an escort. The exit and the
+/// second cell behind it must be open, and the driver needs room to turn.
+fn ramp(sim: &Simulation, v: &View, p: &Profiles, target: &Seen, from: Cell,
+    road: Reach, speed: i32, taken: Option<Cell>) -> Option<Cell> {
+    let size = p.get(target.type_id)?.foundation;
+    let mut best = None;
+    let mut entries = spy_watch::entries(target.cell, size, from, v.map_size);
+    // Also try the ends of each side. A parked tank can obstruct the
+    // middle of a factory wall without blocking its other entrances.
+    let (x, y) = target.cell;
+    let (w, h) = size;
+    for dx in 0..w.min(64) {
+        for row in [y.checked_sub(1), y.checked_add(h)].into_iter().flatten() {
+            entries.push((x.saturating_add(dx), row));
+        }
+    }
+    for dy in 0..h.min(64) {
+        for col in [x.checked_sub(1), x.checked_add(w)].into_iter().flatten() {
+            entries.push((col, y.saturating_add(dy)));
+        }
+    }
+    entries.sort_unstable();
+    entries.dedup();
+    for entry in entries {
+        let door = entrance(p, target, entry);
+        let away = |(x,y): Cell| Some((x.checked_add_signed(entry.0.cmp(&door.0) as i16)?,
+            y.checked_add_signed(entry.1.cmp(&door.1) as i16)?));
+        let Some(at) = away(entry) else { continue };
+        let Some(turn) = away(at) else { continue };
+        if !reaches(sim, road, at, 0) || !reaches(sim, road, turn, 0)
+            || v.contacts().any(|e| e.kind.building()
+                && [entry, at, turn].iter().any(|&cell| entrance(p, e, cell) == cell))
+            || !reach_at(sim, MovementZone::Infantry, at)
+                .is_some_and(|feet| reaches(sim, feet, entry, 0))
+            || !dash_except(sim, v, p, at, door, None, speed) {
+            continue;
+        }
+        let crowded = taken.is_some_and(|other| distance_sq(other, at) <= 9);
+        let key = (crowded, distance_sq(at, door), distance_sq(from, at), at);
+        if best.is_none_or(|old| key < old) { best = Some(key); }
+    }
+    best.map(|(_,_,_,at)| at)
+}
+
 fn can_cover(
     sim: &Simulation,
     v: &View,
@@ -459,14 +518,16 @@ pub(super) fn can_drive(
     sim: &Simulation, rules: &RuleSet, v: &View, p: &Profiles, s: &ArmyState, rider: &Own, id: u64,
 ) -> bool {
     v.contact(id).is_some_and(|target| {
-        distance_sq(target.cell, rider.cell) > 15 * 15 && v.own.iter().any(|u| {
+        distance_sq(target.cell, rider.cell) > 5 * 5 && v.own.iter().any(|u| {
             p.get(u.type_id).is_some_and(|ty| !ty.flies)
                 && distance_sq(u.cell, rider.cell) <= 18 * 18
                 && available(v, p, s, u, true)
                 && tech_rides::fits(sim, rules, u, rider)
                 && unit_reaches(sim, p, rider, u.cell, 1)
-                && approach(sim.zone_grid(), v, p, u, target, false)
-                    .is_some_and(|at| can_cover(sim, v, p, s, at, target.cell, rider.type_id))
+                && (reach_of(sim, p, u).and_then(|road|
+                    ramp(sim, v, p, target, u.cell, road, p.get(rider.type_id)?.speed, None)).is_some()
+                    || approach(sim.zone_grid(), v, p, u, target, false)
+                        .is_some_and(|at| can_cover(sim, v, p, s, at, target.cell, rider.type_id)))
         })
     })
 }
@@ -619,12 +680,16 @@ pub(super) fn manage_raids(
     }
     let launch = launch && enabled;
     let mut raids = std::mem::take(&mut s.insertions);
-    if launch && frame >= s.insertion_retry && s.mode != Mode::Retreat {
-        for rider in &v.own {
-            if raids.len() >= 3 {
-                break;
-            }
+    // The caller already removed defenders from the free pool. A local
+    // alarm must not cancel boarding in an otherwise idle car.
+    let staging = enabled && !s.spy_goals.is_empty();
+    if (launch || staging) && frame >= s.insertion_retry && s.mode != Mode::Retreat {
+        let mut riders: Vec<_> = v.own.iter().filter(|u| u.kind == Kind::Engineer
+            || s.spy_goals.contains_key(&u.id)).collect();
+        riders.sort_by_key(|u| !s.spy_goals.contains_key(&u.id));
+        for rider in riders {
             let spy = rider.disguised_as_enemy && p.get(rider.type_id).is_some_and(|t| t.spy);
+            if !spy && (!launch || raids.len() >= 3) { continue; }
             if !(spy || rider.kind == Kind::Engineer)
                 || rider.in_team
                 || rider.docked
@@ -675,11 +740,11 @@ pub(super) fn manage_raids(
                 .iter()
                 .filter(|e| {
                     v.enemies.contains(&e.owner)
-                        && !raids.iter().any(|r| r.target == e.id)
+                        && !raids.iter().any(|r| r.target == e.id && !(spy && r.spy))
                         && if spy {
                             // A short flight can be the only way across a channel.
                             s.spy_goals.get(&rider.id) == Some(&e.id)
-                                && (distance_sq(e.cell, rider.cell) > 15 * 15
+                                && (distance_sq(e.cell, rider.cell) > 5 * 5
                                     || !unit_reaches(sim, p, rider, e.cell, 4))
                         } else {
                             distance_sq(e.cell, rider.cell) > 15 * 15 && prize(sim, rules, p, e)
@@ -707,6 +772,11 @@ pub(super) fn manage_raids(
                     .copied()
                     .find(|u| {
                         p.get(u.type_id).is_some_and(|t| {
+                            if spy && !t.flies && reach_of(sim, p, u).and_then(|road|
+                                ramp(sim, v, p, e, u.cell, road, p.get(rider.type_id)?.speed, None)).is_some()
+                            {
+                                return true;
+                            }
                             approach(sim.zone_grid(), v, p, u, e, t.flies).is_some_and(|at| {
                                 // A wide berth around defenses can put the exit
                                 // beyond the usual walking threshold. Don't pick
@@ -739,6 +809,7 @@ pub(super) fn manage_raids(
     let waiting = raids
         .iter()
         .any(|r| !r.boarded && frame.saturating_sub(r.since) < 180);
+    let mut exits = BTreeMap::new();
     for mut r in raids {
         let age = frame.saturating_sub(r.since);
         let rider = v.unit(r.passenger).filter(|u| !u.in_team && !u.docked);
@@ -793,7 +864,7 @@ pub(super) fn manage_raids(
                             && sim.interner().object_type(e.type_id, rules)
                                 .is_some_and(|ty| rewards::score(sim, rules, v.owner, e.owner, ty, 0).is_some())
                             && !v.enemies.iter().any(|&h| sim.fog().detects_disguise_for_house(h, e.cell.0, e.cell.1))
-                            && p.get(w.type_id).is_some_and(|spy| dash_except(sim, v, p, w.cell, e.cell, None, spy.speed))
+                            && p.get(w.type_id).is_some_and(|spy| dash_except(sim, v, p, w.cell, entrance(p, e, w.cell), None, spy.speed))
                             && unit_reaches(sim, p, w, e.cell, 3)
                     })
                 {
@@ -827,7 +898,8 @@ pub(super) fn manage_raids(
             }
             continue;
         }
-        if !aboard && (age > 450 || !launch || rider.is_none() || u.passengers > 0) {
+        let continue_pickup = launch || (enabled && r.spy && s.mode != Mode::Retreat);
+        if !aboard && (age > 450 || !continue_pickup || rider.is_none() || u.passengers > 0) {
             if rider.is_some_and(|w| w.mission == Some(MissionType::Enter))
                 && s.orders
                     .get(&r.passenger)
@@ -858,8 +930,17 @@ pub(super) fn manage_raids(
         });
         let pace = sim.entities().get(r.passenger)
             .and_then(|w| p.get(w.type_ref())).map_or(0, |w| w.speed);
-        let dash = |from, door| dash_except(sim, v, p, from, door, None, pace);
-        let landing = target.and_then(|e| approach(sim.zone_grid(), v, p, u, e, air));
+        let dash = |from, door| dash_except(sim, v, p, from,
+            target.map_or(door, |e| entrance(p, e, from)), None, pace);
+        let landing = target.and_then(|e| {
+            if r.spy && !air && let Some(road) = reach_of(sim, p, u)
+                && let Some(at) = ramp(sim, v, p, e, u.cell, road, pace, exits.get(&e.id).copied())
+            {
+                exits.insert(e.id, at);
+                return Some(at);
+            }
+            approach(sim.zone_grid(), v, p, u, e, air)
+        });
         let mut cover = None;
         let site = landing.filter(|&at| {
             let Some(e) = target else { return false };
@@ -869,7 +950,11 @@ pub(super) fn manage_raids(
         });
         if !aboard {
             if let Some(w) = rider
-                && site.is_some()
+                // Keep a confirmed pickup when a moving patrol briefly
+                // blocks the door. Still require the target and a landing,
+                // then check the dash again before driving and unloading.
+                && (site.is_some() || (r.spy && !air && landing.is_some()
+                    && w.mission == Some(MissionType::Enter)))
             {
                 // A lift can be close across water. Let it reach the spy's
                 // shore before asking the passenger to walk to it.
@@ -931,7 +1016,7 @@ pub(super) fn manage_raids(
         if age < 2100 && cover.is_none()
             && let (Some(e), Some(at)) = (target, site)
         {
-            if waiting && age < 180 && s.mode != Mode::Advance {
+            if !r.spy && waiting && age < 180 && s.mode != Mode::Advance {
                 s.insertions.push(r);
                 continue;
             }
@@ -953,11 +1038,11 @@ pub(super) fn manage_raids(
                     o.move_to_exact(s, u, turn);
                 }
                 send = true;
-            } else if distance_sq(u.cell, at) <= 1 {
+            } else if u.cell == at || (!r.spy || air) && distance_sq(u.cell, at) <= 1 {
                 // The unload routine prefers the rear. Take a short step away
                 // from the building so the passenger exits toward its door.
                 if !air
-                    && let Some(turn) = turn_away(u.cell, e.cell, |turn, exit| {
+                    && let Some(turn) = turn_away(u.cell, if r.spy { entrance(p, e, u.cell) } else { e.cell }, |turn, exit| {
                         unit_reaches(sim, p, u, turn, 0)
                             && (!r.spy || dash(exit, e.cell) && dash(u.cell, e.cell))
                             && !o.blocks_ground_cell(turn, false)

@@ -85,6 +85,13 @@ fn a_loaded_escort_clears_a_single_guard_before_the_spy_can_exit() {
     assert!(!can_cover(&sim, &v, &p, &s, drop, (40, 20), id("SPY")));
     v.own[1].cargo[0] = id("SNIPE");
     assert!(can_cover(&sim, &v, &p, &s, drop, (40, 20), id("SPY")));
+    // The patrol at the front door leaves the other side exposed.
+    let mut split = s.clone();
+    drive(&mut split, &v);
+    assert_eq!(split.orders[&van].kind, MOVE);
+    assert!(!split.orders.contains_key(&(van + 10)));
+    // Close the far side as well. Only the front leg can use the escort.
+    v.seen.push(Seen { id: 903, cell: (44, 21), ..dog.clone() });
     v.seen.push(Seen { id: 902, ..dog });
     assert!(!can_cover(&sim, &v, &p, &s, drop, (40, 20), id("SPY")));
     drive(&mut s, &v);
@@ -104,6 +111,7 @@ fn a_loaded_escort_clears_a_single_guard_before_the_spy_can_exit() {
     assert_eq!(s.orders[&(van + 11)].target, 901);
     assert_eq!(s.insertions[0].target, 900);
     assert!(s.orders.get(&van).is_none_or(|o|o.kind==MOVE && distance_sq(decode_cell_key(o.target),(40,20))>16));
+    v.seen.pop();
     v.seen.pop();
     v.frame += 30;
     s.orders.clear();
@@ -231,4 +239,267 @@ fn a_spy_takes_the_short_exit_before_a_pursuing_detector_can_reach_it() {
         advance(&mut sim);
     }
     assert!(sim.houses().get(&owner).unwrap().veteran_infantry());
+}
+
+#[test]
+fn simultaneous_spies_pick_each_upgrade_and_reuse_a_guarded_producer() {
+    use super::super::tests::{engineer_at, huts_view};
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[VehicleTypes]\n0=CAR\n[CAR]\nStrength=200\nSpeed=9\nPassengers=1\nSizeLimit=1\n\
+         [InfantryTypes]\n0=AGENT\n1=WATCH\n\
+         [AGENT]\nStrength=80\nSize=1\nSpeed=5\nAgent=yes\nInfiltrate=yes\nCanDisguise=yes\n\
+         [WATCH]\nStrength=80\nSpeed=7\nDetectDisguise=yes\n\
+         [BuildingTypes]\n0=WORKS\n1=ANNEX\n2=SCHOOL\n3=OTHER\n\
+         [WORKS]\nSpyable=yes\nFactory=UnitType\n[ANNEX]\nSpyable=yes\nFactory=UnitType\n\
+         [SCHOOL]\nSpyable=yes\nFactory=InfantryType\n[OTHER]\nSpyable=no\nFactory=UnitType\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 7, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let p = Profiles::new(sim.interner(), &rules);
+    let id = |name: &str| sim.interner().get(name).unwrap();
+    let mut v = huts_view(12200, vec![], vec![]);
+    v.map_size = (64, 64);
+    v.owner = id("Americans");
+    v.enemies = vec![id("Russians")];
+    let agent = |i| Own {
+        kind: Kind::Other,
+        type_id: id("AGENT"),
+        disguised_as_enemy: true,
+        ..engineer_at(i, (10, 15))
+    };
+    for (i, name, x, y) in [
+        (40, "WORKS", 40, 15),
+        (41, "ANNEX", 46, 15),
+        (42, "SCHOOL", 40, 40),
+        (43, "OTHER", 14, 15),
+        (44, "WATCH", 42, 21),
+    ] {
+        v.seen.push(Seen {
+            id: i,
+            type_id: id(name),
+            cell: (x, y),
+            hp: 100,
+            kind: if i == 44 { Kind::Infantry } else { Kind::Building },
+            owner: v.enemies[0],
+            invulnerable: false,
+            on_bridge: false,
+            cargo: vec![],
+        });
+    }
+    let tuning = BrainTuning {
+        next_gen: true,
+        multi_tactics: true,
+        ..Default::default()
+    };
+    let plan = |v: &View, mut s: ArmyState| {
+        let buildings = v
+            .seen
+            .iter()
+            .filter(|e| e.kind.building())
+            .map(|e| (e.id, e.cell, e.type_id))
+            .collect::<Vec<_>>();
+        let mut o = Orders::new(v.owner, 1, v.frame);
+        tactics::manage_spies(
+            &sim,
+            &rules,
+            v,
+            &Memory::default(),
+            &p,
+            &tuning,
+            &mut s,
+            &mut o,
+            &buildings,
+            &mut vec![],
+        );
+        s
+    };
+    let need = |v: &View, s: &ArmyState, funds| {
+        let mut memory = Memory::default();
+        v.remember(&mut memory);
+        rewards::demand(&sim, &rules, v, &memory, &p, s, funds)
+    };
+    let empty = ArmyState::default();
+    assert!(need(&v, &empty, 2000));
+    v.own.push(agent(1));
+    assert!(!need(&v, &empty, 1500));
+    assert!(need(&v, &empty, 2000));
+    v.own.push(agent(2));
+    assert!(!need(&v, &empty, 2000));
+    assert!(need(&v, &empty, 4000));
+    v.own.push(agent(3));
+    assert!(!need(&v, &empty, 4000));
+    for i in 4..=6 {
+        v.own.push(Own {
+            kind: Kind::Vehicle,
+            type_id: id("CAR"),
+            ..engineer_at(i, (11, 15))
+        });
+    }
+    let mut s = plan(&v, ArmyState::default());
+    assert_eq!(s.spy_goals, BTreeMap::from([(1, 40), (2, 42), (3, 41)]));
+    v.seen.retain(|e| e.id != 41);
+    s = plan(&v, s);
+    assert_eq!(s.spy_goals, BTreeMap::from([(1, 40), (2, 42), (3, 40)]));
+    let free = v.own[3..].iter().collect::<Vec<_>>();
+    let mut o = Orders::new(v.owner, 2, v.frame + 30);
+    manage_raids(&sim, &rules, &v, &p, None, &mut s, &mut o, &free, &tuning, true);
+    assert_eq!(s.insertions.iter().filter(|r| r.target == 40).count(), 2);
+    assert_eq!(
+        s.insertions
+            .iter()
+            .map(|r| r.carrier)
+            .collect::<BTreeSet<_>>()
+            .len(),
+        3
+    );
+    v.own.retain(|u| u.id != 1);
+    s.insertions[0].boarded = true;
+    assert!(!need(&v, &s, 4000));
+    v.seen.retain(|e| e.id == 43);
+    v.own.clear();
+    assert!(!need(&v, &empty, 4000));
+}
+
+#[test]
+fn three_spies_earn_both_training_upgrades_and_research_in_parallel() {
+    use crate::sim::world::{FrameEffects, TickLane};
+    let Some(ret) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &ret.rules;
+
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 8, 64);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    sim.session_mut_for_test().game_options_mut_for_test().short_game = false;
+    let owner = sim.interner().get("Americans").unwrap();
+    let enemy = sim.interner().get("Russians").unwrap();
+    let mut cars = vec![];
+    for y in [20, 26, 14] {
+        cars.push(sim.spawn_object("FV", "Americans", 11, y, 0, rules).unwrap());
+        sim.spawn_object("SPY", "Americans", 9, y, 0, rules).unwrap();
+    }
+
+    use crate::sim::commander_bridge::PlayerBuildRoster;
+    let can = |sim: &Simulation| {
+        PlayerBuildRoster::of(sim, rules, owner).can_build(sim, rules, rules.object("CCOMAND").unwrap())
+    };
+    for (i, kind) in ["GACNST", "GAPOWR", "GAPILE", "GAWEAP", "GATECH", "GAAIRC"]
+        .iter()
+        .enumerate()
+    {
+        sim.spawn_object(kind, "Americans", 9 + (i as u16) * 6, 38, 0, rules)
+            .unwrap();
+    }
+    let lab = sim.spawn_object("GATECH", "Russians", 29, 14, 0, rules).unwrap();
+    let barracks = sim.spawn_object("GAPILE", "Russians", 36, 26, 0, rules).unwrap();
+    let plant = sim.spawn_object("GAWEAP", "Russians", 44, 20, 0, rules).unwrap();
+
+    // A guard covers the rear of the factory. Its front entrance is
+    // close enough for a passenger to beat the guard after unloading.
+    let guard = sim.spawn_object("ADOG", "Russians", 49, 21, 0, rules).unwrap();
+    let model = sim.spawn_object("E2", "Russians", 51, 24, 0, rules).unwrap();
+    let advance = |sim: &mut Simulation| {
+        sim.advance_app_frame(&[], rules, 67, TickLane::Ordinary, &mut FrameEffects::default())
+            .unwrap()
+    };
+    for _ in 0..8 {
+        advance(&mut sim);
+    }
+    let mut state = ArmyState::default();
+    let p = Profiles::new(sim.interner(), rules);
+    let step = |sim: &Simulation, s: &mut ArmyState| {
+        let mut v = View::read(sim, rules, &p, owner, false, true).unwrap();
+        v.base_center = (10, 20);
+        v.enemies = vec![enemy];
+        for (id, kind) in [
+            (plant, Kind::Building),
+            (guard, Kind::Infantry),
+            (model, Kind::Infantry),
+            (lab, Kind::Building),
+            (barracks, Kind::Building),
+        ] {
+            let unit = sim.entities().get(id).unwrap();
+            if v.contact(id).is_none() {
+                v.seen.push(Seen {
+                    id,
+                    kind,
+                    type_id: unit.type_ref(),
+                    owner: enemy,
+                    cell: (unit.position.rx(), unit.position.ry()),
+                    hp: 100,
+                    on_bridge: false,
+                    cargo: vec![],
+                    invulnerable: false,
+                });
+            }
+        }
+        let mut o = Orders::new(owner, sim.session().tick(), v.frame);
+        let tuning = BrainTuning {
+            next_gen: true,
+            multi_tactics: true,
+            ..Default::default()
+        };
+        let free = v.own.iter().filter(|u| cars.contains(&u.id)).collect::<Vec<_>>();
+        let dangers = Dangers::new(&v, &Memory::default(), &p, &[]);
+        manage_raids(sim, rules, &v, &p, Some(&dangers), s, &mut o, &free, &tuning, true);
+        let targets = [lab, barracks, plant].map(|i| {
+            let t = v.contact(i).unwrap();
+            (i, t.cell, t.type_id)
+        });
+        tactics::manage_spies(
+            sim,
+            rules,
+            &v,
+            &Memory::default(),
+            &p,
+            &tuning,
+            s,
+            &mut o,
+            &targets,
+            &mut vec![],
+        );
+        o.into_groups()
+            .into_iter()
+            .flatten()
+            .map(|e| e.payload)
+            .collect::<Vec<_>>()
+    };
+    let h = &sim.houses()[&owner];
+    let side = rules.object("GATECH").unwrap().ai_base_planning_side;
+    assert!(!h.veteran_units() && !h.veteran_infantry() && !h.has_lab_technology(side) && !can(&sim));
+
+    let mut parallel = false;
+    for tick in 0..1200 {
+        advance(&mut sim);
+        if tick % 30 == 0 || just_delivered(&sim, owner, &state) {
+            let out = step(&sim, &mut state);
+            for c in out {
+                assert!(sim.apply_command("Americans", &c, Some(rules)));
+            }
+            let aboard = state
+                .insertions
+                .iter()
+                .filter(|r| r.spy && r.boarded && r.released.is_none());
+            if aboard.clone().count() == 3 {
+                assert_eq!(
+                    aboard.map(|r| r.target).collect::<BTreeSet<_>>(),
+                    BTreeSet::from([lab, barracks, plant])
+                );
+                parallel = true;
+            }
+            let h = &sim.houses()[&owner];
+            if h.veteran_units() && h.veteran_infantry() && can(&sim) {
+                break;
+            }
+        }
+    }
+    let h = &sim.houses()[&owner];
+    assert!(parallel);
+    assert!(h.veteran_units());
+    assert!(h.veteran_infantry());
+    assert!(h.has_lab_technology(side) && can(&sim));
 }
