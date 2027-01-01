@@ -864,3 +864,16 @@ fn a_stopped_infantry_collector_aims_at_the_live_crate() {
         entity_id: 92, target_rx: 20, target_ry: 30
     }]), "{sent:?}");
 }
+
+#[test]
+fn a_quiet_home_post_does_not_reverse_the_fleet() {
+    let arena = arena();
+    let mut view = arena.view();
+    view.own.retain(|u| u.id > 4);
+    let ships: Vec<_> = view.army().collect();
+    let mut orders = Orders::new(view.owner, u64::from(view.frame), view.frame);
+    lead_navy(&arena.sim, &arena.rules, &view, &Memory::default(), &arena.profiles,
+        &BrainTuning { next_gen: true, ..on() }, &mut ArmyState::default(), &mut orders,
+        &ships, &[], &mut Vec::new());
+    assert!(commands(orders).is_empty());
+}

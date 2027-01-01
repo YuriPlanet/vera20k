@@ -931,6 +931,8 @@ pub(super) fn screen_air(
                 (d <= 40 * 40 && p.rate_vs(target) > 0).then_some((d, enemy))
             })
             .collect();
+        let attacking = |e: &Seen, id| sim.entities().attack_target_of(e.id)
+            .and_then(|t| t.object_id()) == Some(id);
         let ward = protect.iter().copied().filter(|u| u.id != ship.id && !escorts.contains(&u.id)
             && super::counterbattery::same_sea(sim, ship.cell, u.cell))
             .filter_map(|u| {
@@ -938,8 +940,10 @@ pub(super) fn screen_air(
                 let exposed = air.iter().any(|(e, plane)| distance_sq(u.cell, e.cell) <= 20 * 20
                     && p.rate_vs(plane) > 0 && plane.rate_vs(hull) > 0);
                 let capital = hull.ground_range >= crate::sim::ai_tower_caps::SIEGE_RANGE;
+                let under_fire = exposed && air.iter().any(|(e, plane)|
+                    attacking(e, u.id) && p.rate_vs(plane) > 0 && plane.rate_vs(hull) > 0);
                 (!p.hits_ground() || exposed || capital)
-                    .then_some(((!exposed, !capital, distance_sq(ship.cell, u.cell), u.id), u))
+                    .then_some(((!under_fire, !exposed, !capital, distance_sq(ship.cell, u.cell), u.id), u))
             })
             .min_by_key(|&(key, _)| key)
             .map(|(_, u)| u);
@@ -967,6 +971,8 @@ pub(super) fn screen_air(
                 .sum::<i64>()
         };
         let here = exposure(ship.cell);
+        // Prefer an equally safe exit on the side of the ship under attack.
+        let cover = ward.filter(|u| contacts.iter().any(|&(_,e)| attacking(e,u.id)));
         if here > 0 {
             let (x, y) = ship.cell;
             let mut best = None;
@@ -979,6 +985,7 @@ pub(super) fn screen_air(
                     let danger = exposure(at);
                     let key = (
                         danger,
+                        cover.map_or(0, |u| distance_sq(at, u.cell)),
                         distance_sq(at, view.base_center),
                         distance_sq(at, ship.cell),
                         at,
@@ -990,7 +997,7 @@ pub(super) fn screen_air(
                     }
                 }
             }
-            if let Some((_, _, _, at)) = best {
+            if let Some((_, _, _, _, at)) = best {
                 orders.move_to_exact(state, ship, at);
                 return false;
             }
@@ -1001,7 +1008,9 @@ pub(super) fn screen_air(
             contacts.retain(|&(d, e)| d <= radius*radius
                 || distance_sq(u.cell, e.cell) <= (radius + 3).pow(2));
         }
-        contacts.sort_by_key(|&(d, e)| (d, e.hp, e.id));
+        contacts.sort_by_key(|&(d, e)| (
+            !cover.is_some_and(|u| attacking(e, u.id)), d, e.hp, e.id,
+        ));
         for (d, enemy) in contacts.into_iter().take(6) {
             if d <= p.air_range.min(64).pow(2) {
                 orders.attack(state, &[ship], enemy);
@@ -2341,6 +2350,17 @@ fn lead_component(
             }
         }
         _ => {
+            // A temporary loss of a safe firing angle is not a recall.
+            // Surface contacts, emergency escape and rescue already ran.
+            // Do not reverse an entire outbound fleet to an empty post.
+            if tuning.next_gen && !view.contacts().any(|e| {
+                distance_sq(e.cell, view.base_center) <= tuning.base_radius.saturating_pow(2)
+                    && naval.iter().any(|u| profiles.get(u.type_id).zip(profiles.get(e.type_id))
+                        .is_some_and(|(gun, target)| gun.rate_vs(target) > 0))
+            }) {
+                state.naval_target = state.naval_target.filter(|&id| view.contact(id).is_some());
+                return;
+            }
             state.naval_target = None;
             // Guard the water near the base: with `AirGuardShips=`, on its
             // side towards the enemy aircraft it remembers, else towards the

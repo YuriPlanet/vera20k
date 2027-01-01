@@ -601,6 +601,19 @@ fn a_land_route_does_not_starve_the_first_bombardment_ship() {
     assert_eq!(next.lead[1], 1);
     assert_eq!(decide(&sim, true, 8000).lead[1], 0);
     assert_eq!(decide(&sim, false, 0).lead[1], 0);
+    // The second launcher no longer needs double its price after a
+    // full screen is afloat. Do not spend its savings on more escorts.
+    for x in 16..=18 {
+        sim.spawn_object("BOAT", "Russians", x, 12, 0, &rules).unwrap();
+    }
+    crate::sim::arena_fixture::flood(&mut sim, &rules, 32,
+        (0..32).flat_map(|y| (10..32).map(move |x| (x,y))));
+    let more = decide(&sim, true, 8800);
+    assert_eq!(more.naval.first(), first.naval.first());
+    assert_eq!(more.lead[1], 1);
+    let escort = index(&rules, ObjectCategory::Vehicle, "BOAT");
+    assert!(!more.naval.contains(&escort));
+    assert!(!decide(&sim, true, 9500).naval.contains(&escort));
 }
 
 #[test]

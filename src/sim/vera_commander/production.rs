@@ -1227,6 +1227,24 @@ pub(crate) fn plan_with_roster(
                 && sim.interner().object_type(id,rules).is_some_and(|ty|
                     super::army::sonar::wave(ty,rules,0).is_none() && can_build_obj(ty))
         });
+    // Cheap line ships must not consume every instalment of a carrier.
+    // Only suppress routine orders. Rescue, counterbattery and invasion
+    // responses below still evaluate the actual sea under attack.
+    let screen_stocked = tuning.next_gen && !tuning.turtle && screen >= 6
+        && screen >= 3 * (launchers + 1) && incoming.is_empty()
+        && !yards.is_empty() && yards.iter().all(|&yard| {
+            let same = |cell| super::army::counterbattery::same_sea(sim, yard, cell);
+            let mut line = 0;
+            let mut artillery = 0;
+            for ship in view.army().filter(|u| u.kind == Kind::Naval && same(u.cell)) {
+                let Some(p) = profiles.get(ship.type_id) else {continue};
+                if bombardment(p) { artillery += 1; }
+                else if !ship.docked && ship.hp > p.hp / 3 && p.hits_ships && p.hits_ground() {line += 1;}
+            }
+            let hostiles = view.contacts().filter(|e| e.kind == Kind::Naval
+                && profiles.get(e.type_id).is_some_and(|p|p.hits_ships) && same(e.cell)).count();
+            line >= (3 * (artillery + 1)).max(2 * hostiles).max(6)
+        });
     let mut want_ship = tuning.next_gen && !tuning.turtle
         && !situation.wants_mcv
         && (situation.naval_reach || raid_coast)
@@ -1433,6 +1451,11 @@ pub(crate) fn plan_with_roster(
             }
             if line_available && profile.kind == Kind::Naval
                 && super::army::sonar::wave(object, rules, 0).is_some() {
+                continue;
+            }
+            if screen_stocked && profile.kind == Kind::Naval && profile.hits_ships
+                && profile.hits_ground() && !bombardment(profile) && !profile.parasite
+            {
                 continue;
             }
             // Warships only where water reaches the enemy.
@@ -1820,7 +1843,7 @@ pub(crate) fn plan_with_roster(
                 (if raid_coast {Some(entry.2)==raider} else {profiles.get(entry.2).is_some_and(bombardment)})
                     && rules.type_array_at(category, entry.1).is_some_and(|ty| {
                         let price = cost_of(sim.interner(), sim.houses(), owner, ty, rules);
-                        let funded_screen = launchers == 0 && screen >= 3
+                        let funded_screen = (launchers == 0 && screen >= 3 || screen_stocked)
                             && !situation.income_inactive && !situation.incoming_siege;
                         // Building bills are paid in instalments. With an escort
                         // already afloat, start saving before another cheap hull.
