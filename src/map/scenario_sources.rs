@@ -106,6 +106,44 @@ enum MapScan {
     Options,
 }
 
+impl MapScan {
+    /// A catalog entry claims its filename even when its map has no UI.
+    /// Keep that row for precedence but skip the expensive terrain and preview
+    /// text parse when Options needs only the presence of a client module.
+    fn archived_ini(self, bytes: &[u8]) -> Option<IniFile> {
+        if self == Self::Options && !could_have_ui(bytes) {
+            Some(IniFile::empty())
+        } else {
+            IniFile::from_bytes(bytes).ok()
+        }
+    }
+
+    fn needs_file(self, path: &Path) -> bool {
+        self == Self::Menu
+            || crate::util::content_crypt::read_bounded(path, crate::map::map_file::MAX_MAP_FILE_BYTES)
+                .is_ok_and(|bytes| could_have_ui(&bytes))
+    }
+}
+
+/// Skip long runs of packed data. A wrapper or include needs the normal
+/// reader, and a marker alone never grants a map a control.
+fn could_have_ui(mut bytes: &[u8]) -> bool {
+    use std::io::BufRead;
+    if bytes.starts_with(&[0, 0]) {
+        return true;
+    }
+    let pack = crate::map::ext_module_pack::UI_PACK.as_bytes();
+    while let Ok(1..) = bytes.skip_until(b'[') {
+        let header = bytes.trim_ascii_start();
+        if matches!(header.first(), Some(b'$' | b'#'))
+            || header.get(..pack.len()).is_some_and(|name| name.eq_ignore_ascii_case(pack))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 /// The desktop settings probe must see exactly the maps Choose Map can
 /// load, including PKT and YRO maps, but never install maps on a read.
 pub fn installed_maps_have_ui(
@@ -139,7 +177,11 @@ fn collect_scenario_records(
             }) {
                 continue;
             }
-            let Some(ini) = read_map_ini_for_metadata(&root.join(&map.file_name)) else {
+            let path = root.join(&map.file_name);
+            if !scan.needs_file(&path) {
+                continue;
+            }
+            let Some(ini) = read_map_ini_for_metadata(&path) else {
                 continue;
             };
             let mut record = SkirmishScenarioRecord::concrete_from_ini(
@@ -171,17 +213,17 @@ fn collect_scenario_records(
             &pkt,
             SkirmishScenarioSource::MissionsMdPkt,
             csf,
-            |file_name| archived_map_ini(assets, file_name),
+            |file_name| archived_map_ini(assets, file_name, scan),
         );
     }
 
-    append_loose_pkt_records(&mut records, ra2_dir, assets, csf)?;
+    append_loose_pkt_records(&mut records, ra2_dir, assets, csf, scan)?;
     // `.yro` (official YR skirmish maps) is a Yuri's Revenge format. An
     // original-RA2 launch must not surface it in the Skirmish chooser — RA2
     // maps come from MAPS01/02 and missions.pkt. Loose-map scanning also reads
     // RA2's own `.mpr` maps, so it stays available in both modes.
     if !crate::util::ra2_launch::enabled() {
-        append_loose_yro_records(&mut records, ra2_dir, assets, csf)?;
+        append_loose_yro_records(&mut records, ra2_dir, assets, csf, scan)?;
     }
     let stock_yr = assets.mod_dir().is_none()
         && assets.ini_roots().is_stock()
@@ -197,6 +239,7 @@ fn collect_scenario_records(
         &game_folders_in(ra2_dir, assets.mod_dir()),
         maps_dir,
         assets,
+        scan,
     )?;
 
     // The stock YR catalog also looks up its release maps by name. The loose
@@ -278,6 +321,7 @@ fn append_loose_pkt_records(
     ra2_dir: &Path,
     assets: &AssetManager,
     csf: Option<&CsfFile>,
+    scan: MapScan,
 ) -> Result<()> {
     let paths = native_listing_over(&game_folders_in(ra2_dir, assets.mod_dir()))?;
     for (path, file_name) in loose_files_with_extensions(paths, &["pkt"]) {
@@ -298,7 +342,7 @@ fn append_loose_pkt_records(
             csf,
             |map_file| {
                 read_map_ini_for_metadata(&game_folder_file_in(ra2_dir, assets.mod_dir(), map_file))
-                    .or_else(|| archived_map_ini(assets, map_file))
+                    .or_else(|| archived_map_ini(assets, map_file, scan))
             },
         );
     }
@@ -310,6 +354,7 @@ fn append_loose_yro_records(
     ra2_dir: &Path,
     manager: &mut AssetManager,
     csf: Option<&CsfFile>,
+    scan: MapScan,
 ) -> Result<()> {
     let paths = native_listing_over(&game_folders_in(ra2_dir, manager.mod_dir()))?;
     for (path, file_name) in
@@ -346,7 +391,7 @@ fn append_loose_yro_records(
             &pkt,
             SkirmishScenarioSource::LooseYro(file_name),
             csf,
-            |map_file| archived_map_ini(manager, map_file),
+            |map_file| archived_map_ini(manager, map_file, scan),
         );
     }
     Ok(())
@@ -357,6 +402,7 @@ fn append_loose_map_records(
     game_folders: &[&Path],
     maps_folder: Option<&Path>,
     assets: &AssetManager,
+    scan: MapScan,
 ) -> Result<()> {
     let installed = native_listing_over(game_folders)?;
     // Lookup tries each name literally, then with a map suffix appended, in
@@ -417,6 +463,7 @@ fn append_loose_map_records(
             .get(&key)
             .is_some_and(|&rank| rank > folder_rank(&path))
             || !listed.insert(key)
+            || !scan.needs_file(&path)
         {
             continue;
         }
@@ -545,18 +592,14 @@ pub fn relabel_records(records: &mut [SkirmishScenarioRecord], csf: &CsfFile) {
 /// The INI of a map a PKT lists, read once for its Choose Map row. The
 /// browser build reads it as a share its archive does not keep: the retail
 /// archives list hundreds of maps, and wasm memory never shrinks.
-fn archived_map_ini(assets: &AssetManager, name: &str) -> Option<IniFile> {
+fn archived_map_ini(assets: &AssetManager, name: &str, scan: MapScan) -> Option<IniFile> {
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     {
-        assets
-            .get_ref(name)
-            .and_then(|bytes| IniFile::from_bytes(bytes).ok())
+        scan.archived_ini(assets.get_ref(name)?)
     }
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
     {
-        assets
-            .get_shared(name)
-            .and_then(|bytes| IniFile::from_bytes(&bytes).ok())
+        scan.archived_ini(&assets.get_shared(name)?)
     }
 }
 
@@ -660,7 +703,7 @@ pub fn official_duel_pkt_maps(
         return Vec::new();
     };
     official_duel_pkt_maps_from_pkt(&pkt, mode, csf, |file_name| {
-        archived_map_ini(assets, file_name)
+        archived_map_ini(assets, file_name, MapScan::Menu)
     })
 }
 
@@ -951,7 +994,6 @@ mod tests {
         }
     }
 
-    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     #[test]
     fn copilot_probe_recognizes_listed_map_clients_only() {
         let game = TestDirectory::new("map-ui-game");
@@ -1002,6 +1044,27 @@ mod tests {
     }
 
     #[test]
+    fn copilot_probe_keeps_archive_precedence_and_reads_wrapped_maps() {
+        use crate::map::source::test_support::make_new_format_mix_bytes;
+        let game = TestDirectory::new("map-ui-precedence");
+        let maps = TestDirectory::new("map-ui-wrapped");
+        let header = b"[Map]\nSize=0,0,64,64\n[Basic]\nName=Map\n";
+        let client = [header.as_slice(), b"[VeraWasmUIPack]\n1=payload\n"].concat();
+        game.write("Pack.yro", &make_new_format_mix_bytes(&[
+            ("Pack.PKT", b"[MultiMaps]\n0=TEST\n"),
+            ("TEST.MAP", header),
+        ]));
+        maps.write("TEST.MAP", &client);
+        let available = || {
+            let mut assets = AssetManager::from_loose_root_for_test(game.path());
+            installed_maps_have_ui(game.path(), &mut assets, maps.path())
+        };
+        assert!(!available());
+        maps.write("Wrapped.map", &make_new_format_mix_bytes(&[("Inner.MAP", &client)]));
+        assert!(available());
+    }
+
+    #[test]
     fn nested_maps_keep_relative_names_and_respect_game_folder_precedence() {
         let game = TestDirectory::new("pack-game");
         let maps = TestDirectory::new("pack-maps");
@@ -1041,7 +1104,8 @@ mod tests {
 
         let assets = AssetManager::from_loose_root_for_test(game.path());
         let mut rows = Vec::new();
-        append_loose_map_records(&mut rows, &[game.path()], Some(maps.path()), &assets).unwrap();
+        append_loose_map_records(&mut rows, &[game.path()], Some(maps.path()), &assets, MapScan::Menu)
+            .unwrap();
         let expected = [
             "Arena.map",
             "A pack/Snow.YRM",

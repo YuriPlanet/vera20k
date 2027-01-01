@@ -515,7 +515,9 @@ pub(super) fn edit(
     );
     // Validate against the controls offered before Apply. Then return the
     // controls that are usable after it, including a last grant just revoked.
-    if devices.copilots.is_empty() && !devices.other_automation && !p.automation_allowed() {
+    if before.automation_allowed() && !p.automation_allowed()
+        && devices.copilots.is_empty() && !devices.other_automation
+    {
         rows.retain(|row| row["id"] != "AutomationAllowed");
     }
     Ok((p, rows))
