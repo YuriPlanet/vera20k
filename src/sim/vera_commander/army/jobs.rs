@@ -204,3 +204,24 @@ fn service_is_incompatible_with_a_delivery_only_until_release() {
         state.tech_ride = None;
     }
 }
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn delivery_drivers_ignore_retaliation_until_unloaded_even_between_orders() {
+    use crate::sim::commander_state::{CommanderState, Insertion};
+    let mut state = CommanderState::default();
+    for (carrier, spy) in [(33, true), (12, false)] {
+        state.army.insertions.push(Insertion {
+            carrier, passenger: carrier + 1, spy, ..Default::default()
+        });
+        assert!(state.holds_vehicle(carrier));
+        assert!(!state.holds_vehicle(carrier + 1));
+    }
+    state.army.insertions[0].boarded = true;
+    assert_eq!(state.held_vehicles().collect::<Vec<_>>(), [12, 33]);
+    state.army.insertions[0].released = Some(90);
+    assert!(!state.holds_vehicle(33));
+    assert_eq!(state.held_vehicles().collect::<Vec<_>>(), [12]);
+    state.army.insertions.clear();
+    assert!(state.held_vehicles().next().is_none());
+}

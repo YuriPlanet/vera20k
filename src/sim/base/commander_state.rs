@@ -887,18 +887,35 @@ pub struct CommanderState {
 }
 
 impl CommanderState {
-    /// While a crew boards or a patient awaits service, a hit must not
-    /// replace its destination with the attacker. A reserved infantry
-    /// seat alone does not put its passenger on hold.
-    pub fn holds_vehicle(&self, id: u64) -> bool {
+    /// A delivery owns the hull from rendezvous through unloading. The
+    /// passenger can still enter the target and the escort can still fire.
+    fn delivery_carriers(&self) -> impl Iterator<Item = u64> + '_ {
+        self.army.insertions.iter()
+            .filter(|ride| ride.released.is_none())
+            .map(|ride| ride.carrier)
+    }
+
+    fn held_by_task(&self, id: u64) -> bool {
         self.army.tasks.get(&id).is_some_and(|task| {
             task.duty == Duty::Service
                 || (task.duty == Duty::Crew && self.army.crew_wait.contains_key(&id))
         })
     }
 
+    pub fn holds_vehicle(&self, id: u64) -> bool {
+        self.held_by_task(id) || self.delivery_carriers().any(|carrier| carrier == id)
+    }
+
     pub fn held_vehicles(&self) -> impl Iterator<Item = u64> + '_ {
-        self.army.tasks.keys().copied().filter(|&id| self.holds_vehicle(id))
+        // A carrier can be waiting for a passenger without a movement
+        // task. Replay the same holds even during that gap.
+        let mut ids: Vec<_> = self.army.tasks.keys().copied()
+            .filter(|&id| self.held_by_task(id))
+            .chain(self.delivery_carriers())
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids.into_iter()
     }
 
     #[cfg(any(test, feature = "test-support"))]
