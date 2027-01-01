@@ -1148,10 +1148,8 @@ fn think_with_cache(
         .with_commander_control(tuning.commander_control);
     // At spawn a single rally across the truck can invalidate a legal
     // deployment during the engine's turn animation.
-    if controls_forces && tuning.next_gen && tuning.expand_bases
-        && army::expand::open_yard(sim, rules, &view, profiles, &mut state.army, &mut orders)
-    {
-        return (orders.into_groups(), log);
+    if controls_forces && tuning.next_gen && tuning.expand_bases {
+        army::expand::open_yard(sim, rules, &view, profiles, &mut state.army, &mut orders);
     }
     if controls_forces && tuning.next_gen && !tuning.turtle && (tuning.multi_tactics || tuning.air_drops) {
         orders.begin_jobs(&state.army, &view);
@@ -1914,7 +1912,7 @@ fn think_with_cache(
     // finance a defense, spare cash need not wait for another factory.
     let funded = tuning.next_gen && tuning.smart_macro && land_reach
         && money >= 2 * LAB_CREDITS && tech_time(0);
-    let (wants_radar, wants_lab) = if land_reach && !funded {
+    let (wants_radar, wants_lab) = if land_reach {
         // A protected economy can race to the lab. Fortifications and
         // aircraft are also reasons to unlock specialist counters early.
         let adapt = tuning.next_gen
@@ -2403,7 +2401,10 @@ fn think_with_cache(
                     if !funded {
                         return None;
                     }
-                    let index = tech()?;
+                    let index = wanted_building_with_context(
+                        sim, rules, &view, profiles, Some(&roster),
+                        false, true, tuning.smart_macro, false, false, factories.airfields,
+                    )?;
                     let ty = rules.building_type_at(index)?;
                     let unlock = rules.build_radar_types.iter().chain(&rules.build_tech_types)
                         .any(|name| name.eq_ignore_ascii_case(&ty.id));

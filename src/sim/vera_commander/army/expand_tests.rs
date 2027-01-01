@@ -872,13 +872,13 @@ fn inland_mcv_ignores_a_drifting_center_after_a_short_route_turn() {
 
 #[test]
 fn first_yard_gets_the_footprint_before_starting_units_rally() {
-    let ini = clear_ground_ini(
+    for (x, speed) in [(21, 8), (24, 8), (21, 0)] {
+        let ini = clear_ground_ini(&format!(
         "[General]\nBaseUnit=RIG\n[AI]\nBuildConst=HOME\n[Countries]\n0=Americans\n1=Russians\n\
          [BuildingTypes]\n0=HOME\n[VehicleTypes]\n0=RIG\n1=SCOUT\n\
-         [RIG]\nStrength=300\nSpeed=6\nDeploysInto=HOME\n[SCOUT]\nStrength=300\nSpeed=8\n\
-         [HOME]\nConstructionYard=yes\nStrength=1000\nFoundation=3x3\nFactory=BuildingType\n");
-    let rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &ini).unwrap();
-    for x in [21, 24] {
+         [RIG]\nStrength=300\nSpeed=6\nDeploysInto=HOME\n[SCOUT]\nStrength=300\nSpeed={speed}\n\
+         [HOME]\nConstructionYard=yes\nStrength=1000\nFoundation=3x3\nFactory=BuildingType\n"));
+        let rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &ini).unwrap();
         let mut sim = rival_arena_with_size(&rules, 9, SIZE);
         sim.intern_rule_type_ids(&rules);
         sim.resolve_type_handles(&rules);
@@ -889,13 +889,25 @@ fn first_yard_gets_the_footprint_before_starting_units_rally() {
         let mut view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
         let mut state = CommanderState::default();
         let mut out = super::Orders::new(owner, 1, 1);
-        assert!(super::open_yard(&sim, &rules, &view, &profiles, &mut state.army, &mut out));
+        let clear = super::open_yard(&sim, &rules, &view, &profiles, &mut state.army, &mut out);
+        assert_eq!(clear, speed > 0);
+        assert_eq!(out.held(scout), speed > 0);
+        assert_eq!(out.held(truck), speed > 0 && x == 21);
+        if speed == 0 { continue; }
         let orders = out.into_groups().into_iter().flatten().map(|e| e.payload).collect::<Vec<_>>();
         if x == 21 {
             assert!(matches!(orders.as_slice(), [Command::Move { entity_id, target_rx, target_ry }]
                 if *entity_id == scout && (target_rx.abs_diff(20) > 1 || target_ry.abs_diff(20) > 1)));
         } else {
-            assert_eq!(orders, [Command::DeployMcv { entity_id: truck }]);
+            assert!(orders.is_empty());
+            let tuning = BrainTuning { expand_bases: true, next_gen: true, ..Default::default() };
+            let groups = think(&sim, &rules, &profiles, &tuning, owner, &mut state, Dice::new(1), true);
+            assert!(groups.iter().flatten().any(|e| matches!(e.payload,
+                Command::DeployMcv { entity_id } if entity_id == truck
+            )), "{groups:?}");
+            assert!(!groups.iter().flatten().any(|e| matches!(e.payload,
+                Command::Move { entity_id, .. } | Command::AttackMove { entity_id, .. } if entity_id == scout
+            )));
         }
         view.frame = 300;
         assert!(!super::open_yard(&sim, &rules, &view, &profiles, &mut state.army,

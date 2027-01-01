@@ -325,7 +325,13 @@ pub(crate) fn open_yard(
         return false;
     }
     if can_deploy_at(sim, rules, yard, truck.cell, Some(&LiftedUnit::of(sim, truck.id))) {
-        orders.deploy_mcv(state, truck);
+        // Leave site selection to manage_mcv so an island start can
+        // still move into shipyard range.
+        for unit in &view.own {
+            if unit.kind != Kind::Mcv && !unit.in_team && !unit.docked {
+                orders.hold(unit.id);
+            }
+        }
         return true;
     }
     let origin = mcv_deploy_origin(truck.cell);
@@ -335,7 +341,7 @@ pub(crate) fn open_yard(
     let mut exits = Vec::new();
     for unit in &view.own {
         if unit.id == truck.id || unit.docked || unit.in_team || !inside(unit.cell)
-            || profiles.get(unit.type_id).is_none_or(|p| p.flies)
+            || profiles.get(unit.type_id).is_none_or(|p| p.flies || p.speed <= 0)
         {
             continue;
         }
@@ -348,6 +354,8 @@ pub(crate) fn open_yard(
         if let Some(at) = away {
             exits.push(at);
             orders.move_to_exact(state, unit, at);
+            orders.hold(unit.id);
+            orders.hold(truck.id);
         }
     }
     !exits.is_empty()
