@@ -458,13 +458,15 @@ fn a_controller_stays_only_while_its_captive_fights_beside_it() {
 
 #[test]
 fn the_armor_map_answers_as_the_guns_do() {
-    let guns: Vec<Threat> = vec![
-        ((5, 5), 9, false, true, 10),
-        ((20, 3), 49, true, true, 10),
-        ((12, 12), 100, false, false, 10),
-        ((23, 23), 16, false, true, 10),
-        ((9, 20), 0, false, true, 10),
-    ];
+    let guns = [
+        ((5, 5), 3, false, true),
+        ((20, 3), 7, true, true),
+        ((12, 12), 10, false, false),
+        ((23, 23), 4, false, true),
+        ((9, 20), 0, false, true),
+    ].map(|(at, reach, fixed, armor)| Threat {
+        at, reach, fixed, armor, rate: 10, ..Default::default()
+    });
     for size in [(24, 24), (0, 0)] {
         let map = ArmorCover::new(&guns, size);
         for cell in (0..30).flat_map(|x| (0..30).map(move |y| (x, y))) {
@@ -703,27 +705,55 @@ fn temporal_infantry_stages_outside_a_defended_base_and_finishes_one_building() 
 }
 
 #[test]
-fn temporal_infantry_disables_a_building_until_the_pursuer_closes() {
+fn temporal_infantry_freezes_one_pursuer_and_resumes_the_raid() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("amazon.mmx")
     else {
         return;
     };
-    let rules = &retail.rules;
-    for (distance, freeze_first) in [(2, false), (6, true)] {
+    #[derive(Debug, PartialEq)]
+    enum Response {
+        FreezeFirst,
+        Interrupt,
+        DodgeThenFreeze,
+        FinishFirst,
+        Escape,
+    }
+    use Response::*;
+    for (kind, gap, start, count, immune, response) in [
+        ("ADOG", 6, 0, 1, false, FreezeFirst),
+        ("APOC", 4, 0, 1, false, FreezeFirst),
+        ("ADOG", 4, 180, 1, false, Interrupt),
+        ("ADOG", 4, 15, 1, false, DodgeThenFreeze),
+        ("ADOG", 4, 930, 1, false, FinishFirst),
+        ("ADOG", 4, 180, 2, false, Escape),
+        ("ADOG", 4, 180, 1, true, Escape),
+    ] {
+        let mut rules = retail.rules.clone();
+        if immune {
+            rules.object_mut_for_test(kind).unwrap().warpable = false;
+        }
+        // Give another infantry type the same teleport and beam capabilities.
+        let shooter = if kind == "APOC" {
+            let mut copy = rules.object("CLEG").unwrap().clone();
+            copy.id = "E1".into();
+            *rules.object_mut_for_test("E1").unwrap() = copy;
+            "E1"
+        } else {
+            "CLEG"
+        };
+        let rules = &rules;
         let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 37, 96);
         sim.set_input_delay_ticks(0);
         sim.intern_rule_type_ids(rules);
         sim.resolve_type_handles(rules);
         let owner = sim.interner().get("Russians").unwrap();
         let unit = sim
-            .spawn_object("CLEG", "Russians", 44, 48, 0, rules)
+            .spawn_object(shooter, "Russians", 44, 48, 0, rules)
             .unwrap();
         let goal = sim
             .spawn_object("GAPOWR", "Americans", 47, 48, 0, rules)
             .unwrap();
-        let dog = sim
-            .spawn_object("ADOG", "Americans", 44 - distance, 48, 0, rules)
-            .unwrap();
+        let hp = sim.entities().health(goal).unwrap().current();
         sim.attach_drivers(crate::sim::drivers::SimDrivers {
             commander: Some(super::super::super::driver()),
             ext: None,
@@ -733,45 +763,84 @@ fn temporal_infantry_disables_a_building_until_the_pursuer_closes() {
         h.set_difficulty_for_test(HouseDifficulty::Hard);
         h.play_ai_profile(AiProfile::Adaptive, rules, 0, 0);
         crate::sim::arena_fixture::discover(&mut sim, unit);
-        let hp = sim.entities().health(goal).unwrap().current();
-        let mut frozen = 0;
-        let mut escaped = false;
-        for frame in 0..160 {
-            // Reacquire after a jump so the first hop alone cannot pass.
-            if frame % 3 == 0
-                && sim
-                    .entities()
-                    .attack_target_of(dog)
-                    .and_then(|t| t.object_id())
-                    != Some(unit)
-            {
-                sim.apply_command(
-                    "Americans",
-                    &Command::Attack {
-                        attacker_id: dog,
-                        target_id: unit,
-                    },
-                    Some(rules),
-                );
-            }
-            sim.advance_tick(&[], Some(rules), None, None, 67);
-            let u = sim.entities().get(unit).expect("escaped before contact");
-            if !escaped {
-                let linked = sim.entities().get(goal).unwrap().temporal().is_warped();
-                frozen += usize::from(linked);
-                if (u.position.rx(), u.position.ry()) != (44, 48) {
-                    assert!(!linked);
-                    assert_eq!(sim.entities().health(goal).unwrap().current(), hp);
-                    escaped = true;
+        let mut enemies = Vec::new();
+        let mut jumped = false;
+        let mut beams = Vec::new();
+        for frame in 0..2200 {
+            if frame == start {
+                for i in 0..count {
+                    enemies.push(
+                        sim.spawn_object(kind, "Americans", 44 - gap, 48 + i, 0, rules)
+                            .unwrap(),
+                    );
                 }
             }
+            // Reacquire after a jump so one lucky escape is insufficient.
+            for &foe in &enemies {
+                if (frame - start) % 3 == 0
+                    && sim
+                        .entities()
+                        .get(foe)
+                        .is_some_and(|e| !e.temporal().is_warped())
+                    && sim
+                        .entities()
+                        .attack_target_of(foe)
+                        .and_then(|x| x.object_id())
+                        != Some(unit)
+                {
+                    sim.apply_command(
+                        "Americans",
+                        &Command::Attack {
+                            attacker_id: foe,
+                            target_id: unit,
+                        },
+                        Some(rules),
+                    );
+                }
+            }
+            sim.advance_tick(&[], Some(rules), None, None, 67);
+            let u = sim.entities().get(unit).expect("survived pursuit");
+            if (u.position.rx(), u.position.ry()) != (44, 48) {
+                jumped = true;
+            }
+            if let Some(id) = u.temporal().warp_target()
+                && beams.last() != Some(&id)
+            {
+                if id != goal
+                    && let Some(h) = sim.entities().health(goal)
+                {
+                    assert_eq!(h.current(), hp, "no partial damage from a released beam");
+                }
+                beams.push(id);
+            }
+            if enemies.is_empty() {
+                continue;
+            }
+            if response == Escape && frame >= start + 120 {
+                break;
+            }
+            if sim.entities().get(goal).is_none() && sim.entities().get(enemies[0]).is_none() {
+                break;
+            }
         }
-        assert!(escaped);
-        assert_eq!(
-            frozen > 0,
-            freeze_first,
-            "distance {distance}, frozen {frozen}"
-        );
+        let foe = enemies[0];
         assert!(sim.entities().health(unit).is_some_and(|h| h.current() > 0));
+        assert_eq!(
+            jumped,
+            matches!(response, Escape | DodgeThenFreeze),
+            "{kind} {response:?}"
+        );
+        if response == Escape {
+            assert!(beams.iter().all(|&id| id == goal));
+            continue;
+        }
+        let expected = match response {
+            FreezeFirst => vec![foe, goal],
+            Interrupt | DodgeThenFreeze => vec![goal, foe, goal],
+            FinishFirst => vec![goal, foe],
+            Escape => unreachable!(),
+        };
+        assert_eq!(beams, expected, "{kind} {response:?}");
+        assert!(sim.entities().get(foe).is_none() && sim.entities().get(goal).is_none());
     }
 }

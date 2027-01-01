@@ -1115,7 +1115,7 @@ fn a_spy_raider_counts_the_occupant_even_when_the_building_has_no_weapon() {
     let mut view = huts_view(1000, vec![gun], vec![]);
     let us = f.profiles.get(f.key("RIFLE")).unwrap();
     let sees_fire = |v: &View| specialists::threats(&f.sim, &f.rules, v, &f.profiles, us)
-        .into_iter().any(|(_, _, fixed, _, damage)| fixed && damage > 0);
+        .into_iter().any(|g| g.fixed && g.rate > 0);
     let cargo = std::mem::take(&mut post.cargo);
     view.seen.push(post);
     assert!(!sees_fire(&view));
