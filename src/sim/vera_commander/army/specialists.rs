@@ -331,7 +331,15 @@ fn exposed(
         || t.naval
         || !view.enemies.contains(&e.owner)
         || !(t.cost > 0 || t.factory.is_some() || t.is_power_plant)
-        || !sim.can_erase_target(e.id, rules)
+        || !crate::sim::temporal::can_warp_target(
+            sim.occupancy(),
+            sim.entities(),
+            sim.interner(),
+            sim.chrono_warps(),
+            sim.session().binary_frame(),
+            e.id,
+            rules,
+        )
         || p.rate_vs(t) <= 0
     {
         return false;

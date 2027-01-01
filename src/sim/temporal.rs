@@ -431,7 +431,15 @@ impl Simulation {
         let Some(target) = target else {
             return;
         };
-        if !self.can_erase_target(target, rules) {
+        if !can_warp_target(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &self.interner,
+            &self.ares_chrono_warps,
+            self.session.binary_frame(),
+            target,
+            rules,
+        ) {
             return;
         }
         // Ares TemporalClass_Fire_PrismForwardAndWarpable (10016BD0, hook
@@ -690,7 +698,7 @@ fn temporal_warp_start_notice(
 /// `UNWARPABLE` rank ability, a building must not be AboutToChronoshift
 /// (registered with an Ares ChronoWarp), and only a Unit in a war factory
 /// that is not Naval stays (GetWarFactoryOf `10045580`, excludeNaval).
-fn can_warp_target(
+pub fn can_warp_target(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
     interner: &StringInterner,
@@ -743,19 +751,6 @@ fn can_warp_target(
 }
 
 impl Simulation {
-    /// Use the same immunity and factory checks for a proposed shot as for a live beam.
-    pub fn can_erase_target(&self, target: u64, rules: &RuleSet) -> bool {
-        can_warp_target(
-            &self.substrate.occupancy,
-            &self.substrate.entities,
-            &self.interner,
-            &self.ares_chrono_warps,
-            self.session.binary_frame(),
-            target,
-            rules,
-        )
-    }
-
     /// `TemporalClass::Update @ 0x0071A760`, run for `head` by its target.
     fn temporal_update_head(
         &mut self,
