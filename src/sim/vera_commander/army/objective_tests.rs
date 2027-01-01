@@ -1257,6 +1257,21 @@ fn a_local_gun_releases_a_departed_contact_without_blocking_new_orders() {
 }
 
 #[test]
+fn a_fleet_and_a_short_weapon_do_not_fill_the_land_battery() {
+    use crate::sim::vera_commander::production::line_gun;
+    let f = Field::new();
+    let target = f.profiles.get(f.key("RIFLE")).unwrap();
+    let posts = [(target, 5)];
+    let mut gun = f.profiles.get(f.key("ARTYTRUCK")).unwrap().clone();
+    assert!(line_gun(&gun, &posts));
+    gun.naval = true;
+    assert!(!line_gun(&gun, &posts));
+    gun.naval = false;
+    gun.damaging_range[target.armor] = 5;
+    assert!(!line_gun(&gun, &posts));
+}
+
+#[test]
 fn a_local_gun_cannot_cover_a_second_alarm_out_of_range() {
     let mut f = Field::new();
     let (gun, _) = occupied_post(&mut f, 22);

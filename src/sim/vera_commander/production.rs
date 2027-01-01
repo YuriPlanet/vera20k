@@ -542,6 +542,17 @@ fn ambush_vehicle(p: &Profile, ty: &ObjectType) -> bool {
         && p.hits_land && p.hits_ground()
 }
 
+// Count only weapons which can win a range duel with a deployed line.
+// A full fleet cannot substitute for artillery on an inland approach.
+pub(super) fn line_gun(gun: &Profile, posts: &[(&Profile, i32)]) -> bool {
+    gun.kind == Kind::Vehicle && !gun.flies && !gun.naval && gun.hits_land
+        && gun.ground_range >= 8
+        && posts.iter().any(|&(target, reach)| {
+            gun.ground_range > reach && gun.damaging_range[target.armor] > reach
+                && gun.rate_vs(target) > 0
+        })
+}
+
 fn siege_weight(defenses: i64, share: i64) -> i128 {
     match (defenses, share) {
         (5000.., ..30) => 220,
@@ -1027,7 +1038,9 @@ pub(crate) fn plan_with_roster(
     let infantry_share = infantry_value * 100 / army.value.max(1);
     let siege_share = siege_value * 100 / army.value.max(1);
     let posts: Vec<_> = if tuning.next_gen && situation.land_reach && !needs_cover {
-        view.contacts().filter_map(|e|Some((e,super::army::emplacement(sim,profiles,e)?))).collect()
+        view.contacts().filter_map(|e| {
+            Some((profiles.get(e.type_id)?, super::army::emplacement(sim, profiles, e)?))
+        }).collect()
     } else {Vec::new()};
     // Infantry the barracks may build for the carriers that fire with it
     // aboard, and what each costs.
@@ -1499,17 +1512,27 @@ pub(crate) fn plan_with_roster(
         }
         // A line of deployed weapons can stall short-range armor even
         // when the opponent has not built a single defensive structure.
-        if kind==UnitChoiceKind::Unit && posts.len()>=3 && siege_share<30
+        if kind == UnitChoiceKind::Unit && posts.len() >= 3
             && !situation.wants_mcv && !situation.save_for_mcv && !situation.income_inactive
-            && !situation.incoming_siege && situation.approach!=Approach::LastStand {
-            let top=scored.iter().map(|e|e.0).max().unwrap_or(0);
-            for entry in &mut scored {
-                let Some(gun)=profiles.get(entry.2) else {continue};
-                if entry.0<=0 || gun.flies || gun.naval || gun.ground_range<8 || !gun.hits_land
-                    || !posts.iter().any(|(e,r)|gun.ground_range>*r
-                        && profiles.get(e.type_id).is_some_and(|p|gun.damaging_range[p.armor]>*r && gun.rate_vs(p)>0))
-                {continue;}
-                entry.0=entry.0.max(top.saturating_mul(if siege_share<12 {135} else {105})/100);
+            && !situation.incoming_siege && situation.approach != Approach::LastStand
+        {
+            let mut column = 0;
+            let mut guns = 0;
+            for u in view.army() {
+                let Some(p) = profiles.get(u.type_id) else { continue };
+                if p.kind != Kind::Vehicle || p.flies || p.naval || !p.hits_land { continue; }
+                column += p.value(u.hp);
+                if line_gun(p, &posts) { guns += p.value(u.hp); }
+            }
+            let share = guns * 100 / column.max(1);
+            let top = scored.iter().map(|e| e.0).max().unwrap_or(0);
+            if share < 30 {
+                let floor = top.saturating_mul(if share < 12 { 135 } else { 105 }) / 100;
+                for entry in &mut scored {
+                    if entry.0 > 0 && profiles.get(entry.2).is_some_and(|p| line_gun(p, &posts)) {
+                        entry.0 = entry.0.max(floor);
+                    }
+                }
             }
         }
         // An ambusher that outranges enemy armor can join the close choices
