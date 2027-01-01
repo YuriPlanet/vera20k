@@ -50,6 +50,11 @@ def build(target, cargo_dir, profile_flag, debuginfo=False):
     command = ['cargo', 'build', '--locked', '--profile', 'shipping', '--target', target,
                '--target-dir', str(cargo_dir), '--no-default-features', '-p', 'vera20k',
                '--bin', 'vera20k']
+    if debuginfo and target == 'aarch64-unknown-linux-gnu':
+        # With line tables, the large game crates compiled side by side
+        # exhausted the 16 GB ARM64 runner, which stopped with exit code 137
+        # (runs 53041918112 and 53120086894). Compile them one at a time.
+        command += ['--jobs', '1']
     env = {**os.environ, 'CARGO_ENCODED_RUSTFLAGS': '\x1f'.join(flags)}
     if target.endswith('-apple-darwin'):
         # cc 1.2 forwards Rust's PGO flags to Apple Clang. Its profile records
