@@ -170,7 +170,12 @@ impl Scene {
     }
 
     fn assert_state(&self, expected: &Value, context: &str) {
-        let (plane, plane_hot) = self.sim.substrate.entities.get_with_hot(self.victim).unwrap();
+        let (plane, plane_hot) = self
+            .sim
+            .substrate
+            .entities
+            .get_with_hot(self.victim)
+            .unwrap();
         let loco = plane.locomotor.as_ref().unwrap();
         let coord = crate::sim::movement::ground_pose::position_world_coord(&plane.position);
         let nav = match plane.navigation.nav_com() {
@@ -275,8 +280,8 @@ fn magnetron_aircraft_hit_and_release_match_original_composition() {
                 assert!(!try_end_piggyback(
                     &scene.sim.substrate.occupancy,
                     &mut scene.sim.substrate.entities,
-            &scene.sim.substrate.miners,
-            &mut scene.sim.substrate.call_follow_ups,
+                    &scene.sim.substrate.miners,
+                    &mut scene.sim.substrate.call_follow_ups,
                     &scene.sim.interner,
                     &scene.sim.houses,
                     scene.sim.map.resolved_terrain.as_ref(),
@@ -304,8 +309,8 @@ fn magnetron_aircraft_hit_and_release_match_original_composition() {
                 assert!(try_end_piggyback(
                     &scene.sim.substrate.occupancy,
                     &mut scene.sim.substrate.entities,
-            &scene.sim.substrate.miners,
-            &mut scene.sim.substrate.call_follow_ups,
+                    &scene.sim.substrate.miners,
+                    &mut scene.sim.substrate.call_follow_ups,
                     &scene.sim.interner,
                     &scene.sim.houses,
                     scene.sim.map.resolved_terrain.as_ref(),

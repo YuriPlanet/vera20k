@@ -388,12 +388,17 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
                         gate_mission = Some(mission);
                     }
                 }
-                if node["cloaked"].as_bool().unwrap_or(false) {
+                let pending_cloak = if node["cloaked"].as_bool().unwrap_or(false) {
                     let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(100);
                     cloak.establish_unlimbo_fully_cloaked();
-                    blocker.install_cloak(Some(Box::new(cloak)));
-                }
+                    Some(cloak)
+                } else {
+                    None
+                };
                 sim.entities_mut_for_test().insert(blocker);
+                if let Some(cloak) = pending_cloak {
+                    sim.entities_mut_for_test().install_cloak_record(id, cloak);
+                }
                 if let Some(mission) = gate_mission {
                     *sim.entities_mut_for_test()
                         .mission_mut_for_test(id)

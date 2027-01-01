@@ -28,7 +28,7 @@ use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::teams::TeamRoster;
@@ -217,16 +217,14 @@ impl Simulation {
     /// unit targets its own cell (vt+0x3C8), fires weapon 0 at the Target it
     /// then holds when GetFireError (vt+0x3C0, range checked) answers OK
     /// (FireAt vt+0x3CC), keeps that Target and returns one Scenario draw
-    /// `RandomRanged(0, 2)` plus 14. Returns the delay and whether the shot
-    /// changed bridge state.
+    /// `RandomRanged(0, 2)` plus 14. Returns the delay.
     pub(crate) fn unit_deploy_fire_unload(
         &mut self,
         id: u64,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
-    ) -> (i32, bool) {
-        let mut bridge_changed = false;
+    ) -> i32 {
         // Native always has a cell; without one VERA fires at nothing rather
         // than at a Target the unit held before.
         let targeted = own_map_cell(
@@ -270,23 +268,18 @@ impl Simulation {
                     .then_some(target)
             });
         if let Some(target) = shot {
-            bridge_changed = self
-                .commit_fire_visit(
-                    crate::sim::combat::world_fire::FireVisit::Direct {
-                        id,
-                        target,
-                        weapon_index: 0,
-                    },
-                    rules,
-                    overlay_registry,
-                    effects,
-                )
-                .bridge_state_changed;
+            self.commit_fire_visit(
+                crate::sim::combat::world_fire::FireVisit::Direct {
+                    id,
+                    target,
+                    weapon_index: 0,
+                },
+                rules,
+                overlay_registry,
+                effects,
+            );
         }
-        (
-            self.scenario_rng.next_range_u32_inclusive(0, 2) as i32 + 14,
-            bridge_changed,
-        )
+        self.scenario_rng.next_range_u32_inclusive(0, 2) as i32 + 14
     }
 }
 

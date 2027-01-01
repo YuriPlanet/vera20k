@@ -4,6 +4,78 @@ use crate::sim::movement::infantry_entry::InfantryEntryArgs;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::occupancy::CellListInsertion;
 
+/// Phobos mounts 0x73F495 on every Unit wall entry, not only when
+/// `AllowWeaponSelectAgainstWalls` is on. `GetWeaponIndexAgainstWall` still
+/// returns the current gattling-stage weapon, so a stage-1 GAT must enter a
+/// wooden wall with `Weapon3` (Wall=yes) even though the default flag is off
+/// and `Weapon1` (slot 0) cannot damage the wall.
+#[test]
+fn phobos_wall_entry_uses_gattling_stage_weapon_with_default_wall_flag() {
+    let (mut sim, rules, _registry) =
+        crate::sim::world::entry_test_fixture::gattling_wall_fixture();
+    assert!(rules.phobos());
+    assert!(!rules.phobos_globals.allow_weapon_select_against_walls);
+    let gat = rules.object("GAT").unwrap();
+    assert!(gat.is_gattling && gat.turret_count == 1);
+    assert!(gat.weapon_at(2).is_some(), "Weapon3 is read");
+    assert!(rules.overlay_registry().flags(0).unwrap().wall);
+    let enemy = sim.intern("Russians");
+    sim.session.set_binary_frame_for_test(100);
+    {
+        let grid = sim.map.overlay_grid.as_mut().unwrap();
+        grid.place_overlay(11, 10, 0, 0);
+        grid.cell_mut_for_test(11, 10).wall_owner = Some(enemy);
+    }
+    let mut mover = GameEntity::test_default(90, "GAT", "Americans", 10, 10);
+    mover.set_owner_for_test(sim.intern("Americans"));
+    mover.set_type_ref_for_test(sim.intern("GAT"));
+    mover.set_category_for_test(EntityCategory::Unit);
+    mover.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
+    sim.substrate.entities.insert(mover);
+    *sim.substrate.entities.gattling_mut(90).unwrap() =
+        crate::sim::combat::gattling::GattlingState::from_fields(1, 600, true);
+    sim.substrate
+        .mission_assign_exact(90, crate::sim::mission::MissionId::from_raw(5), 100)
+        .unwrap();
+    let cell = sim
+        .map
+        .resolved_terrain
+        .as_ref()
+        .unwrap()
+        .native_cell_identity((11, 10));
+    let live = EntryReadContext {
+        playfield_bounds: sim.playfield_bounds(),
+        object_placement_scope_depth: sim.object_placement_scope_depth(),
+        occupancy: &sim.substrate.occupancy,
+        raw_occupation: &sim.substrate.raw_cell_occupation,
+        entities: &sim.substrate.entities,
+        slave_managers: &sim.substrate.slave_managers,
+        interner: &sim.interner,
+        terrain_objects: &sim.terrain_objects,
+        session: &sim.session,
+        debug_tools: &sim.debug_tools,
+        fog: &sim.fog,
+        alliances: &sim.house_alliances,
+        teams: &*sim.team_script_vm,
+        houses: &sim.houses,
+        terrain: sim.map.resolved_terrain.as_ref(),
+        overlays: sim.map.overlay_grid.as_ref(),
+        ares_firestorm: &sim.ares_firestorm,
+        rules: &rules,
+        facts: None,
+    };
+    let args = InfantryEntryArgs {
+        direction: -1,
+        height: -1,
+        previous_cell: None,
+    };
+    assert_eq!(
+        classify_entry(&live, CellObjectMember::Entity(90), cell, args),
+        Ok(5),
+        "stage-1 Weapon3 has Wall=yes, so enemy wooden wall entry succeeds"
+    );
+}
+
 /// A closed gate's House asks about the mover (`IsAlliedWith @ 0x004F9A50`,
 /// `0x0073F6F5..0x0073F702`). A gate whose House allies the mover one way
 /// makes it wait (3, as for an own gate); the mover's one-way alliance alone
@@ -237,10 +309,11 @@ fn unit_post_walk_tail_matches_original_crush_controls() {
                         InvulnKind::IronCurtain,
                     ));
                     sim.substrate.entities.insert(target);
-                    assert!(sim
-                        .substrate
-                        .entities
-                        .set_invulnerability_for_test(id, invulnerability));
+                    assert!(
+                        sim.substrate
+                            .entities
+                            .set_invulnerability_for_test(id, invulnerability)
+                    );
                     sim.substrate
                         .entities
                         .mover_facts_mut_for_test(id)

@@ -87,7 +87,7 @@ pub struct GameEntityWireRef<'a> {
     )]
     legacy_slave_wire: legacy_slave_wire::Slot,
     #[serde(skip_serializing_if = "legacy_manager_cache::absent")]
-    cloak: &'a Option<Box<CloakRuntime>>,
+    cloak: Option<&'a CloakRuntime>,
     stealth_ability: &'a StealthAbility,
     low_bridge_tube_state: Option<&'a LowBridgeTubeMovementState>,
     #[serde(skip_serializing_if = "legacy_manager_cache::absent")]
@@ -139,6 +139,7 @@ impl<'a> GameEntityWireRef<'a> {
     pub fn from_parts(
         entity: &'a GameEntity,
         hot: HotRow,
+        cloak: Option<&'a CloakRuntime>,
         damage_fires: &'a Sparse<crate::sim::anim_class::damage_fire_state::DamageFires>,
         voxel_recoil: Option<&'a VoxelRecoil>,
         rocking: Option<&'a crate::sim::rocking::rocking_state::RockingState>,
@@ -152,6 +153,8 @@ impl<'a> GameEntityWireRef<'a> {
         invulnerability: Option<&'a InvulnerabilityState>,
         foot_air: Option<&'a crate::sim::game_entity::foot_air_state::FootAirState>,
         parasite: &'a crate::sim::combat::parasite_state::FootParasite,
+        production_start_price: i32,
+        nominal_survivor: bool,
         building_entry: crate::sim::building_entry_state::BuildingEntryLatches,
     ) -> Self {
         let status = hot.status();
@@ -204,7 +207,7 @@ impl<'a> GameEntityWireRef<'a> {
             animation: hot.animation(),
             legacy_miner_wire: legacy_miner_wire::Slot,
             legacy_slave_wire: legacy_slave_wire::Slot,
-            cloak: &attachments.cloak,
+            cloak,
             stealth_ability: &entity.stealth_ability,
             low_bridge_tube_state,
             capture_manager: &attachments.capture_manager,
@@ -240,6 +243,8 @@ impl<'a> GameEntityWireRef<'a> {
                 &entity.seldom,
                 hot.rearm_timer(),
                 hot.is_selected(),
+                production_start_price,
+                nominal_survivor,
                 building_entry,
             ),
             kratos_aircraft_attitude,
@@ -428,6 +433,7 @@ impl GameEntityWire {
     ) -> (
         GameEntity,
         HotRow,
+        Option<Box<CloakRuntime>>,
         Sparse<crate::sim::anim_class::damage_fire_state::DamageFires>,
         Option<Box<VoxelRecoil>>,
         Option<Box<crate::sim::rocking::rocking_state::RockingState>>,
@@ -439,9 +445,14 @@ impl GameEntityWire {
         Option<InvulnerabilityState>,
         Option<Box<crate::sim::game_entity::foot_air_state::FootAirState>>,
         crate::sim::combat::parasite_state::FootParasite,
+        i32,
+        bool,
         crate::sim::building_entry_state::BuildingEntryLatches,
     ) {
+        let production_start_price = self.seldom.3;
+        let nominal_survivor = self.seldom.4;
         let mut locomotor = self.locomotor;
+        let cloak = self.cloak;
         let warped = self.being_warped_out.unwrap_or_else(|| {
             // Recover the common latch once for worlds saved before it existed.
             locomotor
@@ -500,7 +511,7 @@ impl GameEntityWire {
         let foot_air = (self.foot_air
             != crate::sim::game_entity::foot_air_state::FootAirState::new(self.stable_id))
         .then(|| Box::new(self.foot_air));
-        let building_entry = self.seldom.3;
+        let building_entry = self.seldom.5;
         // A rare state at its default keeps no storage, so an ordinary
         // object loads without attachments.
         // Loading a store column alone must leave attachments empty.
@@ -509,7 +520,6 @@ impl GameEntityWire {
         let linked = self.emp.is_stored()
             || self.passenger_role.is_stored()
             || self.pending_entry.get().is_some()
-            || self.cloak.is_some()
             || self.capture_manager.is_some()
             || self.flight_attitude != crate::sim::movement::fly_height::FlightAttitude::LEVEL
             || !self.sinking.is_default()
@@ -521,7 +531,6 @@ impl GameEntityWire {
                 emp: self.emp,
                 passenger_role: self.passenger_role,
                 pending_entry: self.pending_entry,
-                cloak: self.cloak,
                 capture_manager: self.capture_manager,
                 flight_attitude: self.flight_attitude,
                 sinking: self.sinking,
@@ -562,6 +571,7 @@ impl GameEntityWire {
         (
             entity,
             hot,
+            cloak,
             self.damage_fires,
             self.voxel_recoil,
             self.rocking,
@@ -573,6 +583,8 @@ impl GameEntityWire {
             self.invulnerability,
             foot_air,
             self.parasite,
+            production_start_price,
+            nominal_survivor,
             building_entry,
         )
     }
@@ -587,10 +599,15 @@ mod tests {
     fn unloaded_controllers_need_no_storage_and_keep_wire_order() {
         let mut entity = GameEntity::test_default(17, "MTNK", "Americans", 8, 8);
         let hot = HotRow::constructed(0, 100);
-        let encode = |e: &GameEntity, parasite: &crate::sim::combat::parasite_state::FootParasite| {
+        let encode = |e: &GameEntity,
+                      parasite: &crate::sim::combat::parasite_state::FootParasite,
+                      production_start_price: i32,
+                      nominal_survivor: bool,
+                      building_entry: crate::sim::building_entry_state::BuildingEntryLatches| {
             save_codec::serialize(&GameEntityWireRef::from_parts(
                 e,
                 hot,
+                None,
                 &Sparse::EMPTY,
                 None,
                 None,
@@ -602,12 +619,24 @@ mod tests {
                 None,
                 None,
                 parasite,
-                crate::sim::building_entry_state::BuildingEntryLatches::default(),
+                production_start_price,
+                nominal_survivor,
+                building_entry,
             ))
             .unwrap()
         };
-        let round_trip = |e: &GameEntity, parasite: &crate::sim::combat::parasite_state::FootParasite| {
-            let bytes = encode(e, parasite);
+        let round_trip = |e: &GameEntity,
+                          parasite: &crate::sim::combat::parasite_state::FootParasite,
+                          production_start_price: i32,
+                          nominal_survivor: bool,
+                          building_entry: crate::sim::building_entry_state::BuildingEntryLatches| {
+            let bytes = encode(
+                e,
+                parasite,
+                production_start_price,
+                nominal_survivor,
+                building_entry,
+            );
             let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
             let (
                 loaded,
@@ -622,23 +651,42 @@ mod tests {
                 _,
                 _,
                 _,
-                loaded_parasite,
                 _,
+                loaded_parasite,
+                loaded_production_start_price,
+                loaded_nominal_survivor,
+                loaded_building_entry,
             ) = restored.into_parts();
-            assert_eq!(encode(&loaded, &loaded_parasite), bytes);
+            assert_eq!(
+                encode(
+                    &loaded,
+                    &loaded_parasite,
+                    loaded_production_start_price,
+                    loaded_nominal_survivor,
+                    loaded_building_entry,
+                ),
+                bytes
+            );
             (loaded, loaded_parasite)
         };
 
         // Empty updates and reads are common on ordinary ground units.
         entity.clear_capture_manager();
-        entity.install_cloak(None);
         entity.set_emp_remaining_for_test(0);
         entity.clear_pending_entry();
         assert!(entity.attachments.is_none());
-        assert!(round_trip(&entity, &crate::sim::combat::parasite_state::FootParasite::UNLINKED)
+        assert!(
+            round_trip(
+                &entity,
+                &crate::sim::combat::parasite_state::FootParasite::UNLINKED,
+                0,
+                false,
+                crate::sim::building_entry_state::BuildingEntryLatches::default(),
+            )
             .0
             .attachments
-            .is_none());
+            .is_none()
+        );
 
         entity.set_pending_entry(Some(u64::MAX));
         entity.set_emp_remaining_for_test(23);
@@ -648,7 +696,13 @@ mod tests {
         parasite.mark_limbo_reselect();
         parasite.attach_eater(0);
         parasite.allocate_class(36);
-        let (mut loaded, loaded_parasite) = round_trip(&entity, &parasite);
+        let (mut loaded, loaded_parasite) = round_trip(
+            &entity,
+            &parasite,
+            0,
+            false,
+            crate::sim::building_entry_state::BuildingEntryLatches::default(),
+        );
         assert!(loaded_parasite.class().is_some());
         assert_eq!(loaded_parasite.eater(), Some(0));
         assert!(loaded_parasite.is_paralyzed(9));
@@ -670,6 +724,7 @@ mod tests {
             save_codec::serialize(&GameEntityWireRef::from_parts(
                 e,
                 hot,
+                None,
                 &Sparse::EMPTY,
                 None,
                 None,
@@ -681,13 +736,16 @@ mod tests {
                 None,
                 None,
                 &crate::sim::combat::parasite_state::FootParasite::UNLINKED,
+                0,
+                false,
                 crate::sim::building_entry_state::BuildingEntryLatches::default(),
             ))
             .unwrap()
         };
         let bytes = encode(entity);
         let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-        let (loaded, _, _, _, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
+        let (loaded, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _) =
+            restored.into_parts();
         assert_eq!(encode(&loaded), bytes);
         (bytes, loaded)
     }
@@ -890,6 +948,33 @@ mod tests {
         let plain_restored: EntityStore = save_codec::deserialize(&plain_bytes).unwrap();
         assert_eq!(plain_restored.foot_air(17), None);
         assert_eq!(plain_restored.air_spatial_enter_order(17), 17);
+        assert_eq!(save_codec::serialize(&plain_restored).unwrap(), plain_bytes);
+    }
+
+    #[test]
+    fn nominal_survivor_round_trips_through_the_entity_store_column() {
+        use crate::sim::entity_store::EntityStore;
+
+        let mut store = EntityStore::new();
+        store.insert(GameEntity::test_default(17, "E1", "Americans", 8, 8));
+        assert!(!store.nominal_survivor(17));
+        assert!(!store.get(17).unwrap().has_attachments());
+
+        store.set_nominal_survivor_for_test(17, true);
+        let bytes = save_codec::serialize(&store).unwrap();
+        let restored: EntityStore = save_codec::deserialize(&bytes).unwrap();
+        assert!(restored.nominal_survivor(17));
+        assert!(restored.nominal_survivor_at(restored.slot_of(17).unwrap()));
+        // A nominal-survivor-only load materialises no `Attachments` box.
+        assert!(!restored.get(17).unwrap().has_attachments());
+        assert_eq!(save_codec::serialize(&restored).unwrap(), bytes);
+
+        // An unwritten row stays clear through a round trip.
+        let mut plain = EntityStore::new();
+        plain.insert(GameEntity::test_default(17, "E1", "Americans", 8, 8));
+        let plain_bytes = save_codec::serialize(&plain).unwrap();
+        let plain_restored: EntityStore = save_codec::deserialize(&plain_bytes).unwrap();
+        assert!(!plain_restored.nominal_survivor(17));
         assert_eq!(save_codec::serialize(&plain_restored).unwrap(), plain_bytes);
     }
 }

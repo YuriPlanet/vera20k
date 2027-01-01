@@ -6667,11 +6667,10 @@ fn standard_contact_cloak_sensor_and_disguise_are_not_leaked() {
         sim.fog_mut_for_test().mark_visible_for_owner(russians, x, y);
     }
     {
-        let entity = sim.entities_mut_for_test().get_mut(cloak_enemy).expect("cloaked enemy");
-        entity.set_cloak_for_test(Some(Box::new(
-            crate::sim::cloak_disguise::CloakRuntime::new(0),
-        )));
-        entity.cloak_mut_for_test().expect("cloak runtime").set_state_for_test(2);
+        let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
+        cloak.set_state_for_test(2);
+        sim.entities_mut_for_test()
+            .set_cloak_for_test(cloak_enemy, Some(cloak));
     }
     sim.entities_mut_for_test()
         .get_mut(disguise_enemy)
@@ -8523,11 +8522,10 @@ fn standard_gap_abi_clear_wall_placement_previews_are_visible_footprint_safe() {
     let cloaked = sim.spawn_object("MTNK", "Americans", 13, 10, 0, &rules)
         .expect("cloaked occupant");
     {
-        let entity = sim.entities_mut_for_test().get_mut(cloaked).expect("cloaked entity");
-        entity.set_cloak_for_test(Some(Box::new(
-            crate::sim::cloak_disguise::CloakRuntime::new(0),
-        )));
-        entity.cloak_mut_for_test().expect("cloak runtime").set_state_for_test(2);
+        let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
+        cloak.set_state_for_test(2);
+        sim.entities_mut_for_test()
+            .set_cloak_for_test(cloaked, Some(cloak));
     }
     sim.resolve_type_handles(&rules);
     sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
@@ -9999,11 +9997,10 @@ fn standard_deploy_admits_cell_facts_are_own_visible_maker_only() {
     let cloaked = sim.spawn_object("TANK", "Americans", 9, 9, 0, &rules)
         .expect("cloaked enemy occupant");
     {
-        let entity = sim.entities_mut_for_test().get_mut(cloaked).expect("cloaked entity");
-        entity.set_cloak_for_test(Some(Box::new(
-            crate::sim::cloak_disguise::CloakRuntime::new(0),
-        )));
-        entity.cloak_mut_for_test().expect("cloak runtime").set_state_for_test(2);
+        let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
+        cloak.set_state_for_test(2);
+        sim.entities_mut_for_test()
+            .set_cloak_for_test(cloaked, Some(cloak));
     }
     sim.resolve_type_handles(&rules);
     sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {

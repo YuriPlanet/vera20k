@@ -526,6 +526,7 @@ mod context_click_route_tests {
                 },
             ],
             ares_show_cameo: true,
+            phobos_tab_index: 1,
         };
 
         // Clicking ready silo #1 (101) keeps `can_fire == true`.

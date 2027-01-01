@@ -30,7 +30,7 @@ use crate::sim::overlay_grid::{
     OverlayGrid, WallDamageTransactionHost, WallDirtyStep, WallPointerTarget,
     damage_wall_overlay_with_runtime_host,
 };
-use crate::sim::pathfinding::zone_incremental::ZoneRepairKind;
+use crate::sim::pathfinding::zone::ZoneRepairKind;
 use crate::sim::rng::SimRng;
 use crate::util::fixed_math::SimFixed;
 use crate::util::lepton::{CELL_CENTER_LEPTON, LEPTONS_PER_LEVEL, ground_height_leptons};
@@ -715,11 +715,9 @@ impl AoECollector {
                     .wrapping_mul(LEPTONS_PER_LEVEL as i32),
             });
 
-        result.object_list_layer = layer_context
-            .terrain
-            .map_or(ListLayer::Ground, |terrain| {
-                select_object_damage_layer(terrain, impact_rx, impact_ry, exact_impact)
-            });
+        result.object_list_layer = layer_context.terrain.map_or(ListLayer::Ground, |terrain| {
+            select_object_damage_layer(terrain, impact_rx, impact_ry, exact_impact)
+        });
 
         let native_occupancy = layer_context
             .occupancy

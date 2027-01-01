@@ -200,6 +200,10 @@ fn retail_hills_engineer_cliff_start_is_rejected() {
 #[test]
 #[ignore = "physical Hills ordinary Engineer approach, entry and repair"]
 fn retail_hills_engineer_enters_hut_and_repairs() {
+    crate::test_fixture::on_game_stack(engineer_enters_hut_and_repairs);
+}
+
+fn engineer_enters_hut_and_repairs() {
     use crate::sim::command::CommandEnvelope;
     use crate::sim::world::TickLane;
 

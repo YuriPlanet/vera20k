@@ -293,6 +293,7 @@ pub fn render_launcher_options(
                     .hovered_profile_description()
                     .map(str::to_owned)
                     .or_else(|| dialog.shell_status_help().map(|key| strings.text(key)))
+                    .or_else(|| layout.category.gpu_risk_hint().map(|key| strings.text(key)))
             })
             .unwrap_or_default();
         let status = crate::app::frontend::menu_page_render::paint_shell_status_line(

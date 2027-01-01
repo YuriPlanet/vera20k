@@ -1156,6 +1156,7 @@ pub(crate) fn plan_with_roster(
         let mut raiders = std::collections::BTreeSet::new();
         let mut scored: Vec<(i128, i32, InternedId, Option<InternedId>, bool)> = Vec::new();
         let mut field_guard = None;
+        let mut line_guard = None;
         let mut engineer = None;
         let mut spy = None;
         let mut detector = None;
@@ -1274,6 +1275,24 @@ pub(crate) fn plan_with_roster(
             {
                 field_guard = Some(index as i32);
                 continue;
+            }
+            // Defenders need no land route to a rival. Keep building savings,
+            // critical recruits and the crews already waiting for seats ahead.
+            if kind == UnitChoiceKind::Infantry && profile.deploys
+                && super::army::line_guard::enabled(tuning)
+                && !situation.save_for_mcv && !situation.income_inactive
+                && situation.approach != Approach::LastStand && !infantry_waits
+                && line_guard.is_none() && can_build_obj(object)
+                && ((tuning.rich_infantry_credits > 0
+                    && money.saturating_sub(situation.building_reserve) >= tuning.rich_infantry_credits)
+                    || land_raid(view, profiles) || situation.enemy_air.value > 0)
+                && super::army::line_guard::needed(
+                    sim, view, profiles, profile,
+                    money.saturating_sub(situation.building_reserve).saturating_sub(tuning.infantry_credits),
+                    cost_of(sim.interner(), sim.houses(), owner, object, rules),
+                )
+            {
+                line_guard = Some(index as i32);
             }
             if drone(profile) && drones >= drones_most {
                 continue;
@@ -1671,12 +1690,18 @@ pub(crate) fn plan_with_roster(
         if saving_for_mcv {
             scored.clear();
         }
+        if scored.iter().any(|entry| entry.4) {
+            line_guard = None;
+        } else if let Some(index) = line_guard {
+            scored.retain(|entry| entry.1 != index);
+        }
         let mut list: Vec<i32> = mcv
             .into_iter()
             .chain(engineer)
             .chain(spy)
             .chain(detector)
             .chain(field_guard)
+            .chain(line_guard)
             .chain(repairer)
             .chain(transport)
             .chain(first_ship.filter(|_| kind == UnitChoiceKind::NavalUnit))

@@ -276,11 +276,13 @@ fn nominal_active_counts_match_executed_native_histories() {
         let id = sim
             .spawn_object_limbo_at_height(kind, "Americans", 10, 10, 0, 0, &rules)
             .unwrap();
-        let entity = sim.substrate.entities.get_mut(id).unwrap();
-        if row["input"]["nominal"] == true {
-            entity.mark_nominal_survivor();
+        let nominal = row["input"]["nominal"] == true;
+        if nominal {
+            sim.substrate
+                .entities
+                .set_nominal_survivor_for_test(id, true);
         }
-        let entity = entity.clone();
+        let entity = sim.substrate.entities.get(id).unwrap().clone();
         let tracking = sim.houses.get_mut(&owner).unwrap().tracking_mut_for_test();
         tracking.set_active_for_test(
             EntityCategory::Infantry,
@@ -289,7 +291,7 @@ fn nominal_active_counts_match_executed_native_histories() {
         );
         for step in row["steps"].as_array().unwrap() {
             match step["operation"].as_str().unwrap() {
-                "add" => tracking.added_to_game(&entity, &factors),
+                "add" => tracking.added_to_game(&entity, &factors, nominal),
                 "remove" => tracking.removed_from_game(&entity, &factors),
                 operation => panic!("unexpected counter operation {operation}"),
             }

@@ -197,23 +197,13 @@ fn nominal_type_does_not_mark_ordinary_infantry_and_marker_changes_hash() {
     let mut sim = sim_with_houses(31);
     let house = sim.interner.intern("Americans");
     let id = spawn(&mut sim, &rules, "CTECH", "Americans", 10, 10);
-    assert!(
-        !sim.substrate
-            .entities
-            .get(id)
-            .unwrap()
-            .is_nominal_survivor()
-    );
+    assert!(!sim.substrate.entities.nominal_survivor(id));
     let counts = {
         let tracking = sim.houses[&house].tracking();
         (tracking.active_for_test(), tracking.infantry())
     };
     let before = sim.state_hash();
-    sim.substrate
-        .entities
-        .get_mut(id)
-        .unwrap()
-        .mark_nominal_survivor();
+    assert!(sim.substrate.entities.mark_nominal_survivor(id));
     assert_ne!(
         sim.state_hash(),
         before,
@@ -278,7 +268,7 @@ fn nominal_building_crew_matches_executed_first_admission() {
         assert_eq!(ids.len(), 1, "{input}");
         let survivor = sim.substrate.entities.get(ids[0]).unwrap();
         assert_eq!(
-            survivor.is_nominal_survivor(),
+            sim.substrate.entities.nominal_survivor(ids[0]),
             row["after"]["nominal"].as_u64().unwrap() != 0,
             "{input}"
         );
@@ -335,14 +325,7 @@ fn nominal_survivor_capture_and_snapshot_retain_counter_drift() {
     restored.restore_after_snapshot_load().unwrap();
     assert_eq!(restored.state_hash(), expected);
     for candidate in [&mut sim, &mut restored] {
-        assert!(
-            candidate
-                .substrate
-                .entities
-                .get(id)
-                .unwrap()
-                .is_nominal_survivor()
-        );
+        assert!(candidate.substrate.entities.nominal_survivor(id));
         candidate.uninit_with_rules(id, &rules);
         assert_eq!(candidate.houses[&second].tracking().active_for_test().1, -1);
         candidate.flush_pending_delete();

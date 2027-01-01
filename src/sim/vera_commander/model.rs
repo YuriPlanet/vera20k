@@ -178,6 +178,8 @@ pub(crate) struct Profile {
     /// the move.
     pub deployed_vs: [i32; ARMORS],
     pub deployed_vs_air: [i32; ARMORS],
+    /// The deployed weapon may acquire this armour without an attack order.
+    pub deployed_auto: [bool; ARMORS],
     pub deployed_range: i32,
     pub walking_vs: [i32; ARMORS],
     pub walking_vs_air: [i32; ARMORS],
@@ -691,6 +693,7 @@ impl Profile {
                 && !object.immune_to_radiation,
             deployed_vs: [0; ARMORS],
             deployed_vs_air: [0; ARMORS],
+            deployed_auto: [false; ARMORS],
             deployed_range: 0,
             walking_vs: [0; ARMORS],
             walking_vs_air: [0; ARMORS],
@@ -979,6 +982,12 @@ impl Profile {
                     profile.vs_air[armor] = profile.vs_air[armor].max(air);
                 }
                 if profile.deploys || profile.simple_deployer {
+                    // The deployed infantry scan uses the warhead interaction
+                    // directly and skips land for LandTargeting=2.
+                    if deployed && object.land_targeting != 2 {
+                        let hit = warhead.interaction(crate::rules::armor::ArmorId::from_index(armor));
+                        profile.deployed_auto[armor] = hit.can_fire() && hit.can_passively_acquire();
+                    }
                     let (vs, vs_air) = if deployed {
                         (&mut profile.deployed_vs, &mut profile.deployed_vs_air)
                     } else {
@@ -1133,6 +1142,7 @@ impl Profile {
         hull.repair = [0; ARMORS];
         hull.deployed_vs = [0; ARMORS];
         hull.deployed_vs_air = [0; ARMORS];
+        hull.deployed_auto = [false; ARMORS];
         hull.walking_vs = [0; ARMORS];
         hull.walking_vs_air = [0; ARMORS];
         hull.range = 0;

@@ -245,19 +245,25 @@ impl ShellExitThen {
                     );
                 }
             }
-            Self::OpenLauncherOptions => crate::app::shell_main_menu::open_launcher_options_dialog(
-                &state.platform,
-                &state.config,
-                &state.renderer,
-                &mut state.shell_art,
-                &mut state.frontend.chrome,
-                &mut state.frontend.main_menu,
-                &mut state.dialogs,
-                &state.process_assets,
-                &state.strings,
-                &state.audio,
-                &state.settings,
-            ),
+            Self::OpenLauncherOptions => {
+                let has_map_module = crate::app::ui_modules::allows_map_ui(&state.process_assets)
+                    && state.maps.catalog().records().iter()
+                        .any(|map| !map.is_online() && map.has_ui_module);
+                state.frontend.main_menu.set_options_have_map_module(has_map_module);
+                crate::app::shell_main_menu::open_launcher_options_dialog(
+                    &state.platform,
+                    &state.config,
+                    &state.renderer,
+                    &mut state.shell_art,
+                    &mut state.frontend.chrome,
+                    &mut state.frontend.main_menu,
+                    &mut state.dialogs,
+                    &state.process_assets,
+                    &state.strings,
+                    &state.audio,
+                    &state.settings,
+                )
+            }
             Self::ConfirmQuit => {
                 let rules_source = state.frontend.chrome.rules_source();
                 App::confirm_quit(

@@ -246,7 +246,7 @@ fn restore_production_pair(sim: &Simulation, rules: &RuleSet) -> Simulation {
     // with the entities. Damage must see the same subcell/ground context.
     restored.rebuild_caches_after_load(
         flat_level_zero_terrain(16, 16),
-        crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
+        crate::sim::pathfinding::TerrainSpeedConfig::default(),
         rules,
     );
     // Complete original LoadContent's hierarchy publication after terrain

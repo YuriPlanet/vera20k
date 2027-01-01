@@ -39,6 +39,8 @@ pub fn read_early_columns<T>(read: impl FnOnce() -> T) -> T {
 struct Columns {
     rearm: RearmTimer,
     selected: bool,
+    production_start_price: i32,
+    nominal_survivor: bool,
     building_entry: BuildingEntryLatches,
 }
 
@@ -94,6 +96,27 @@ impl<'de> Deserialize<'de> for RearmSlot {
 }
 
 #[derive(Clone, Debug, Default)]
+pub(super) struct ProductionStartPriceSlot;
+
+impl Serialize for ProductionStartPriceSlot {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        COLUMNS
+            .get()
+            .unwrap_or_default()
+            .production_start_price
+            .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for ProductionStartPriceSlot {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = i32::deserialize(deserializer)?;
+        read_column(|row| row.production_start_price = value);
+        Ok(Self)
+    }
+}
+
+#[derive(Clone, Debug, Default)]
 pub(super) struct BuildingEntrySlot;
 
 impl Serialize for BuildingEntrySlot {
@@ -114,20 +137,61 @@ impl<'de> Deserialize<'de> for BuildingEntrySlot {
     }
 }
 
-pub(super) struct SavedCold<'a>(pub &'a Seldom, pub RearmTimer, pub bool, pub BuildingEntryLatches);
+/// The nominal-survivor column value at the `Seldom` field's position.
+/// Serializes the enclosing row's value; deserializes `bool` directly,
+/// as [`SelectionSlot`] does, so the traced layout keeps the original
+/// `nominal_survivor` name and type.
+#[derive(Clone, Debug, Default)]
+pub(super) struct NominalSurvivorSlot;
+
+impl Serialize for NominalSurvivorSlot {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        COLUMNS
+            .get()
+            .unwrap_or_default()
+            .nominal_survivor
+            .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for NominalSurvivorSlot {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let nominal_survivor = bool::deserialize(deserializer)?;
+        read_column(|row| row.nominal_survivor = nominal_survivor);
+        Ok(Self)
+    }
+}
+
+pub(super) struct SavedCold<'a>(
+    pub &'a Seldom,
+    pub RearmTimer,
+    pub bool,
+    pub i32,
+    pub bool,
+    pub BuildingEntryLatches,
+);
 
 impl Serialize for SavedCold<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let columns = Columns {
             rearm: self.1,
             selected: self.2,
-            building_entry: self.3,
+            production_start_price: self.3,
+            nominal_survivor: self.4,
+            building_entry: self.5,
         };
         COLUMNS.with(|cell| scoped(cell, Some(columns), || self.0.serialize(serializer)))
     }
 }
 
-pub(super) struct LoadedCold(pub Box<Seldom>, pub RearmTimer, pub bool, pub BuildingEntryLatches);
+pub(super) struct LoadedCold(
+    pub Box<Seldom>,
+    pub RearmTimer,
+    pub bool,
+    pub i32,
+    pub bool,
+    pub BuildingEntryLatches,
+);
 
 impl<'de> Deserialize<'de> for LoadedCold {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -139,6 +203,8 @@ impl<'de> Deserialize<'de> for LoadedCold {
                     cold,
                     row.rearm,
                     row.selected,
+                    row.production_start_price,
+                    row.nominal_survivor,
                     row.building_entry,
                 ))
             })

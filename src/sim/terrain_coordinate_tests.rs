@@ -285,7 +285,7 @@ fn bridge_neighbor_terrain_retains_native_surface_coords_through_damage_and_rest
         restored.restore_after_snapshot_load().unwrap();
         restored.rebuild_caches_after_load(
             changed_grid,
-            crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
+            crate::sim::pathfinding::TerrainSpeedConfig::default(),
             &rules,
         );
         assert_eq!(

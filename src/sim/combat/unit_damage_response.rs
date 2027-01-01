@@ -39,7 +39,7 @@ use crate::sim::movement::bump_crush::{CrushTarget, object_is_crushable_by};
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::production::ProductionState;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::radio::{RadioMessage, RadioPayload, RadioResponse};
@@ -435,8 +435,11 @@ fn unit_should_crush(
     };
     let terrain = resolved_terrain;
     let coords = |entity: &GameEntity, status: crate::sim::entity_store::HotStatus| {
-        let coord =
-            crate::sim::movement::ground_pose::object_get_coords(entity, status.on_bridge(), terrain);
+        let coord = crate::sim::movement::ground_pose::object_get_coords(
+            entity,
+            status.on_bridge(),
+            terrain,
+        );
         [coord.x, coord.y, coord.z]
     };
     CrushCharge {

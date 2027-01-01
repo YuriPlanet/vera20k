@@ -50,7 +50,7 @@ use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::production::ProductionState;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
@@ -2741,6 +2741,22 @@ pub(crate) fn effective_purifier_count(
     // The AI virtual bonus needs the owner's house to say it is a computer.
     let Some(house) = houses.get(&refinery_owner) else {
         return real;
+    };
+    let real = if rules.phobos() {
+        let limbo = house
+            .phobos_limbo_buildings()
+            .iter()
+            .filter(|building| {
+                interner
+                    .object_type(building.type_id, rules)
+                    .is_some_and(|object| object.ore_purifier)
+            })
+            .count()
+            .try_into()
+            .unwrap_or(i32::MAX);
+        real.saturating_add(limbo)
+    } else {
+        real
     };
     let policy = session.rule_policy();
     if house.is_human() || !policy.uses_ai_economy() || house.bot_uses_player_economy(policy) {

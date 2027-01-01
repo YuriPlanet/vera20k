@@ -1266,6 +1266,11 @@ fn phobos_stop_sends_an_attacking_aircraft_home_at_once() {
 #[ignore = "physical retail map, rules and art (RA2_DIR)"]
 fn attack_loop_on_an_airfield_cannot_hurry_reload_or_free_a_pad_with_the_fix() {
     use crate::sim::command::{Command, CommandEnvelope};
+    // The original's loop frees the first pad every 30 to 40 frames, and an
+    // aircraft still in the air then loses the pad again. Leaving 10 frames
+    // earlier or later, the fifth still lands before that. The whole scene
+    // shares one random stream, so an unrelated draw can move these frames.
+    const FIFTH_LEAVES: i32 = 445;
     for fix in [false, true] {
         let crate::headless_scenario::RetailHarrierDockScene {
             mut runtime,
@@ -1323,7 +1328,7 @@ fn attack_loop_on_an_airfield_cannot_hurry_reload_or_free_a_pad_with_the_fix() {
             let sim = &runtime.simulation;
             let tick = sim.test_parts().session.tick() + 1;
             let mut cmds = Vec::new();
-            if frame == 5 || frame == 400 {
+            if frame == 5 || frame == FIFTH_LEAVES {
                 for &id in if frame == 5 {
                     &planes[..4]
                 } else {
