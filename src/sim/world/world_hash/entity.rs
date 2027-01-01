@@ -108,6 +108,7 @@ pub(super) fn hash_entity(
     invulnerability: Option<vera20k_sim_world::sim::superweapon::invulnerability_state::InvulnerabilityState>,
     foot_air: &vera20k_sim_world::sim::game_entity::foot_air_state::FootAirState,
     parasite: &vera20k_sim_world::sim::combat::parasite_state::FootParasite,
+    capture_manager: Option<&vera20k_sim_world::sim::capture_manager_state::CaptureManagerState>,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -1088,7 +1089,7 @@ pub(super) fn hash_entity(
     // CaptureManager capacity and MCNode order gate future fire/mission
     // decisions. As with SpawnManager, absent managers add no bytes so
     // worlds without a mind-control controller keep legacy hashes.
-    if let Some(manager) = entity.capture_manager() {
+    if let Some(manager) = capture_manager {
         3u8.hash(hasher);
         manager.hash(hasher);
     }

@@ -354,7 +354,7 @@ pub(super) fn act(
         } else {
             3
         };
-        let manager = sim.entities().get(u.id).and_then(|e| e.capture_manager());
+        let manager = sim.entities().capture_manager(u.id);
         let busy = controller && manager.is_some_and(|m| m.has_any());
         // Replacing a single link releases its old victim. Do not give
         // back an armed threat beside its controller, interrupt a sale

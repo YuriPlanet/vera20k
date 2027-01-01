@@ -334,8 +334,10 @@ impl Simulation {
                 .parasite(passenger_id)
                 .eater()
                 .is_some()
-            || passenger
-                .capture_manager()
+            || self
+                .substrate
+                .entities
+                .capture_manager(passenger_id)
                 .is_some_and(|manager| manager.has_any())
         {
             return false;

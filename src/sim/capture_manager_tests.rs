@@ -507,8 +507,7 @@ fn stock_gate_refuses_a_mind_controlled_mcv_deploy() {
 fn victims(sim: &Simulation, controller: u64) -> Vec<u64> {
     sim.substrate
         .entities
-        .get(controller)
-        .and_then(|entity| entity.capture_manager())
+        .capture_manager(controller)
         .map(|manager| manager.victims().collect())
         .unwrap_or_default()
 }
@@ -995,8 +994,10 @@ fn native_overload_update_corpus() {
             constructed["flash"].as_i64().unwrap() as i32,
             "{name}: constructor pip countdown"
         );
+        sim.substrate
+            .entities
+            .set_capture_manager_for_test(mind, Some(manager));
         let (entity, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(mind).unwrap();
-        entity.install_capture_manager(Box::new(manager));
         if input.get("kill").is_some() {
             // Dies to the first damaging row, as the fixture's owner does.
             hot.health_mut().set_for_test(50);
@@ -1044,10 +1045,7 @@ fn native_overload_update_corpus() {
             // the legacy killing callback does not establish its lifetime.
             if let (Some(native), Some(manager)) = (
                 native_frames.get(&frame),
-                sim.substrate
-                    .entities
-                    .get(mind)
-                    .and_then(|entity| entity.capture_manager()),
+                sim.substrate.entities.capture_manager(mind),
             ) {
                 assert_eq!(
                     manager.overload_pip_countdown(),
@@ -1156,12 +1154,7 @@ fn native_overload_update_corpus() {
                 (final_state["lean"].as_f64().unwrap() as f32).to_bits(),
                 "{name}: final native sideways rate"
             );
-            let manager = sim
-                .substrate
-                .entities
-                .get(mind)
-                .and_then(|entity| entity.capture_manager())
-                .unwrap();
+            let manager = sim.substrate.entities.capture_manager(mind).unwrap();
             assert_eq!(
                 manager.overload_countdown(),
                 final_state["countdown"].as_i64().unwrap() as i32,
@@ -1255,7 +1248,7 @@ fn native_joined_overload_preserves_constructor_rng_ids_and_rate_words() {
     let compare_actor = |world: &Simulation, id: u64, expected: &Value| {
         let (actor, core) = world.substrate.entities.get_with_core(id).unwrap();
         let status = core.status();
-        let manager = actor.capture_manager().unwrap();
+        let manager = world.substrate.entities.capture_manager(id).unwrap();
         let point = crate::sim::movement::ground_pose::object_location(
             actor,
             status.on_bridge(),
@@ -1297,22 +1290,29 @@ fn native_joined_overload_preserves_constructor_rng_ids_and_rate_words() {
         let mind = world
             .spawn_object("MIND", "Americans", 8, 8, 128, &rules)
             .unwrap();
-        let entity = world.substrate.entities.get_mut(mind).unwrap();
-        let manager = entity.capture_manager_mut().unwrap();
+        let manager = world.substrate.entities.capture_manager(mind).unwrap();
         assert_eq!(json!(manager.max_control()), row["context"]["manager_max"]);
         assert_eq!(
             json!(u8::from(manager.infinite())),
             row["context"]["manager_infinite"]
         );
-        manager.set_nodes_for_test(
-            (0..count)
-                .map(|index| {
-                    ControlNode::new(1_000_000 + index, InternedId::default(), Default::default())
-                })
-                .collect(),
-        );
+        world.substrate.entities.update_capture_manager(mind, |manager| {
+            manager.set_nodes_for_test(
+                (0..count)
+                    .map(|index| {
+                        ControlNode::new(
+                            1_000_000 + index,
+                            InternedId::default(),
+                            Default::default(),
+                        )
+                    })
+                    .collect(),
+            );
+        });
         if through_techno {
-            manager.set_overload_countdown_for_test(input["countdown"].as_i64().unwrap() as i32);
+            world.substrate.entities.update_capture_manager(mind, |manager| {
+                manager.set_overload_countdown_for_test(input["countdown"].as_i64().unwrap() as i32)
+            });
             world
                 .session
                 .set_binary_frame_for_test(input["frame"].as_u64().unwrap() as u32);
@@ -1494,13 +1494,7 @@ fn mind_control_state_round_trips_and_is_hashed() {
         .expect("mind-control links resolve");
     assert_eq!(victims(&restored, yuri), [gi]);
     let americans = restored.interner.get("Americans").unwrap();
-    let manager = restored
-        .substrate
-        .entities
-        .get(yuri)
-        .unwrap()
-        .capture_manager()
-        .unwrap();
+    let manager = restored.substrate.entities.capture_manager(yuri).unwrap();
     assert_eq!(manager.original_owner(gi), Some(americans));
     assert_eq!(
         (
@@ -1515,21 +1509,13 @@ fn mind_control_state_round_trips_and_is_hashed() {
     assert!(entity.seldom.mind_control.ring_anim().is_some());
 
     let linked = restored.state_hash();
-    {
-        let entity = restored.substrate.entities.get_mut(yuri).unwrap();
-        entity
-            .capture_manager_mut()
-            .unwrap()
-            .set_overload_pip_countdown_for_test(4);
-    }
+    restored.substrate.entities.update_capture_manager(yuri, |manager| {
+        manager.set_overload_pip_countdown_for_test(4)
+    });
     assert_ne!(restored.state_hash(), linked, "the pip countdown is hashed");
-    {
-        let entity = restored.substrate.entities.get_mut(yuri).unwrap();
-        entity
-            .capture_manager_mut()
-            .unwrap()
-            .set_overload_pip_countdown_for_test(5);
-    }
+    restored.substrate.entities.update_capture_manager(yuri, |manager| {
+        manager.set_overload_pip_countdown_for_test(5)
+    });
     assert_eq!(restored.state_hash(), linked);
     restored
         .substrate
@@ -1547,8 +1533,10 @@ fn mind_control_state_round_trips_and_is_hashed() {
         .seldom
         .mind_control = MindControlLink::controlled_by_for_test(yuri);
     let without_ring = restored.state_hash();
-    let entity = restored.substrate.entities.get_mut(yuri).unwrap();
-    entity.capture_manager_mut().unwrap().pointer_expired(gi);
+    restored
+        .substrate
+        .entities
+        .update_capture_manager(yuri, |manager| manager.pointer_expired(gi));
     assert_ne!(restored.state_hash(), without_ring, "the nodes are hashed");
 }
 
@@ -1641,15 +1629,25 @@ fn a_due_ivan_bomb_precedes_the_same_turn_mastermind_overload() {
     let cycle = rules.mind_control.overload_frames[1] + 1;
     let attach_countdown = fuse_visits % cycle;
     for _ in 0..=cycle {
-        let controller = scene.simulation().entities().get(mind).unwrap();
-        if controller.capture_manager().unwrap().overload_countdown() == attach_countdown {
+        if scene
+            .simulation()
+            .entities()
+            .capture_manager(mind)
+            .unwrap()
+            .overload_countdown()
+            == attach_countdown
+        {
             break;
         }
         scene.step();
     }
-    let controller = scene.simulation().entities().get(mind).unwrap();
     assert_eq!(
-        controller.capture_manager().unwrap().overload_countdown(),
+        scene
+            .simulation()
+            .entities()
+            .capture_manager(mind)
+            .unwrap()
+            .overload_countdown(),
         attach_countdown
     );
     let ivan = scene
@@ -1663,7 +1661,7 @@ fn a_due_ivan_bomb_precedes_the_same_turn_mastermind_overload() {
 
     for _ in 0..=fuse_visits {
         let sim = scene.simulation();
-        let (controller, controller_status) = sim.entities().get_with_status(mind).unwrap();
+        let (_, controller_status) = sim.entities().get_with_status(mind).unwrap();
         assert!(controller_status.is_object_alive());
         let expired = sim
             .bombs
@@ -1672,7 +1670,7 @@ fn a_due_ivan_bomb_precedes_the_same_turn_mastermind_overload() {
             .expired(sim.session.binary_frame() as i32);
         if expired {
             assert_eq!(
-                controller.capture_manager().unwrap().overload_countdown(),
+                sim.entities().capture_manager(mind).unwrap().overload_countdown(),
                 0
             );
             assert!(
@@ -2236,11 +2234,7 @@ fn ra2_capture_requires_a_live_capture_manager() {
     let mut sim = sim(53);
     let controller = spawn(&mut sim, &rules, "YURI", "YuriCountry", 10, 10);
     let victim = spawn(&mut sim, &rules, "HTNK", "Russians", 12, 10);
-    sim.substrate
-        .entities
-        .get_mut(controller)
-        .unwrap()
-        .clear_capture_manager();
+    sim.substrate.entities.clear_capture_manager(controller);
 
     assert!(!sim.capture_unit(
         controller,
@@ -2717,9 +2711,7 @@ fn phobos_type_overload_uses_own_tables_sound_and_spark_count() {
     manager.set_overload_sound_played_for_test(false);
     sim.substrate
         .entities
-        .get_mut(mind)
-        .unwrap()
-        .install_capture_manager(Box::new(manager));
+        .install_capture_manager(mind, Some(Box::new(manager)));
     sim.scenario_rng = SimRng::new(77);
     let mut replay = sim.scenario_rng.clone();
     sim.capture_manager_update(
@@ -2761,8 +2753,7 @@ fn phobos_type_overload_uses_own_tables_sound_and_spark_count() {
     assert_eq!(
         sim.substrate
             .entities
-            .get(mind)
-            .and_then(|entity| entity.capture_manager())
+            .capture_manager(mind)
             .map(|manager| manager.overload_countdown()),
         Some(3)
     );
@@ -2783,9 +2774,7 @@ fn stock_overload_without_spark_system_still_consumes_five_rng_pairs() {
     manager.set_overload_sound_played_for_test(false);
     sim.substrate
         .entities
-        .get_mut(mind)
-        .unwrap()
-        .install_capture_manager(Box::new(manager));
+        .install_capture_manager(mind, Some(Box::new(manager)));
     sim.scenario_rng = SimRng::new(77);
     let mut replay = sim.scenario_rng.clone();
     sim.capture_manager_update(
@@ -2956,8 +2945,7 @@ fn convert_reset_mind_control_rebuilds_limits_and_frees_excess() {
     let manager = sim
         .substrate
         .entities
-        .get(mind)
-        .and_then(|entity| entity.capture_manager())
+        .capture_manager(mind)
         .expect("converted type with a mind-control weapon keeps a manager");
     assert_eq!(manager.max_control(), 1);
     assert!(!manager.infinite());
@@ -2973,11 +2961,7 @@ fn convert_reset_mind_control_rebuilds_limits_and_frees_excess() {
         &mut FrameEffects::default()
     ));
     assert!(
-        sim.substrate
-            .entities
-            .get(mind)
-            .and_then(|entity| entity.capture_manager())
-            .is_none(),
+        sim.substrate.entities.capture_manager(mind).is_none(),
         "a converted type without a mind-control weapon drops the manager"
     );
     assert!(victims(&sim, mind).is_empty());
@@ -3020,8 +3004,7 @@ fn convert_reset_mind_control_rebuilds_limits_and_frees_excess() {
     let manager = keep_sim
         .substrate
         .entities
-        .get(keep_mind)
-        .and_then(|entity| entity.capture_manager())
+        .capture_manager(keep_mind)
         .expect("manager stays when reset is off");
     assert_eq!(manager.max_control(), 3);
     assert!(manager.infinite());
@@ -3084,9 +3067,7 @@ fn phobos_overload_without_controller_type_uses_stock_semantics() {
         manager.set_overload_sound_played_for_test(false);
         sim.substrate
             .entities
-            .get_mut(mind)
-            .unwrap()
-            .install_capture_manager(Box::new(manager));
+            .install_capture_manager(mind, Some(Box::new(manager)));
         sim.scenario_rng = SimRng::new(97);
         let mut replay = sim.scenario_rng.clone();
         let hit = capture_overload_hit(&mut sim.substrate, &mut sim.interner, mind, &rules)
@@ -3117,9 +3098,7 @@ fn phobos_overload_without_controller_type_uses_stock_semantics() {
         assert_eq!(
             sim.substrate
                 .entities
-                .get(mind)
-                .unwrap()
-                .capture_manager()
+                .capture_manager(mind)
                 .unwrap()
                 .overload_countdown(),
             expected_frames,
@@ -3178,9 +3157,7 @@ fn phobos_overload_uses_raw_row_and_clamps_short_tables() {
         manager.set_overload_sound_played_for_test(false);
         sim.substrate
             .entities
-            .get_mut(mind)
-            .unwrap()
-            .install_capture_manager(Box::new(manager));
+            .install_capture_manager(mind, Some(Box::new(manager)));
         sim.scenario_rng = SimRng::new(91);
         let mut replay = sim.scenario_rng.clone();
         sim.capture_manager_update(
@@ -3194,7 +3171,6 @@ fn phobos_overload_uses_raw_row_and_clamps_short_tables() {
             490,
             "{counts}: short Damage/Frames lists clamp to their last row"
         );
-        let entity = sim.substrate.entities.get(mind).unwrap();
         let rate = sim
             .substrate
             .entities
@@ -3211,7 +3187,7 @@ fn phobos_overload_uses_raw_row_and_clamps_short_tables() {
             "{counts}: Phobos raw tier one uses 0.03; raw tier beyond the table uses 0.015"
         );
         assert_eq!(
-            entity.capture_manager().unwrap().overload_countdown(),
+            sim.substrate.entities.capture_manager(mind).unwrap().overload_countdown(),
             4,
             "{counts}: short Frames list clamps to its last row"
         );
@@ -3250,9 +3226,7 @@ fn phobos_overload_rock_skips_limbo_and_sinking_controllers() {
         manager.set_overload_sound_played_for_test(false);
         sim.substrate
             .entities
-            .get_mut(mind)
-            .unwrap()
-            .install_capture_manager(Box::new(manager));
+            .install_capture_manager(mind, Some(Box::new(manager)));
         match state {
             "limbo" => {
                 sim.substrate
@@ -3325,13 +3299,7 @@ fn convert_reset_mind_control_gates_on_effective_count_and_clears_zero_capacity(
         assert!(sim.capture_unit(mind, victim, &rules, None, &mut FrameEffects::default()));
     }
     assert!(sim.convert_techno_type(mind, &target("HTNK"), &rules, &mut FrameEffects::default()));
-    let manager = sim
-        .substrate
-        .entities
-        .get(mind)
-        .unwrap()
-        .capture_manager()
-        .unwrap();
+    let manager = sim.substrate.entities.capture_manager(mind).unwrap();
     assert_eq!(manager.max_control(), 2);
     assert!(!manager.infinite());
     assert_eq!(
@@ -3376,15 +3344,7 @@ fn convert_reset_mind_control_gates_on_effective_count_and_clears_zero_capacity(
         &mut FrameEffects::default()
     ));
     assert!(victims(&zero_sim, zero_mind).is_empty());
-    assert!(
-        zero_sim
-            .substrate
-            .entities
-            .get(zero_mind)
-            .unwrap()
-            .capture_manager()
-            .is_none()
-    );
+    assert!(zero_sim.substrate.entities.capture_manager(zero_mind).is_none());
     assert_eq!(owner(&zero_sim, first), "Americans");
     assert_eq!(owner(&zero_sim, second), "Americans");
 }
@@ -3398,14 +3358,7 @@ fn convert_mind_control_capacity_reads_wasm_module_weapon_override() {
     assert!(rules.phobos());
     let mut sim = sim(23);
     let mind = spawn(&mut sim, &rules, "MIND", "YuriCountry", 10, 10);
-    assert!(
-        sim.substrate
-            .entities
-            .get(mind)
-            .unwrap()
-            .capture_manager()
-            .is_some()
-    );
+    assert!(sim.substrate.entities.capture_manager(mind).is_some());
     let module_weapon = i64::from(rules.weapon_index("MultipleMindControlTank").unwrap());
     let mut effects = FrameEffects::default();
     sim.add_module_modifier(
@@ -3431,9 +3384,7 @@ fn convert_mind_control_capacity_reads_wasm_module_weapon_override() {
     let manager = sim
         .substrate
         .entities
-        .get(mind)
-        .unwrap()
-        .capture_manager()
+        .capture_manager(mind)
         .expect("module mind-control weapon keeps the manager");
     assert_eq!(manager.max_control(), 3);
     assert!(manager.infinite());

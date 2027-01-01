@@ -716,7 +716,7 @@ fn validate_capture_managers(
     entity: &GameEntity,
 ) -> Result<(), SnapshotRestoreError> {
     let entities = &sim.substrate.entities;
-    if let Some(manager) = entity.capture_manager() {
+    if let Some(manager) = entities.capture_manager(entity_id) {
         for target_id in manager.victims() {
             require_resolved_reference(
                 entities.contains(target_id),

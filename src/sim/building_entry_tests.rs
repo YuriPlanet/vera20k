@@ -754,17 +754,16 @@ fn an_absorber_refuses_a_controller() {
         RadioResponse::Roger
     );
 
-    sim.substrate
-        .entities
-        .get_mut(controller)
-        .unwrap()
-        .install_capture_manager(Box::new(
+    sim.substrate.entities.install_capture_manager(
+        controller,
+        Some(Box::new(
             crate::sim::capture_manager::CaptureManagerState::with_victims_for_test(
                 1,
                 false,
                 &[captive],
             ),
-        ));
+        )),
+    );
 
     assert_eq!(
         can_load(&mut sim, &rules, controller, reactor),

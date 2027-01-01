@@ -3415,7 +3415,7 @@ impl<'a> StandardSeatView<'a> {
         let Some(kind) = entity_object_type(sim.interner(), actor, self.rules) else {
             return (0, Status::Unsupported);
         };
-        if actor.capture_manager().is_none() {
+        if sim.entities().capture_manager(controller).is_none() {
             return (0, Status::Ok);
         }
         let Some(weapon) = crate::sim::combat::combat_weapon::current_weapon(
@@ -3797,8 +3797,9 @@ impl<'a> StandardSeatView<'a> {
         if !matches!(self.sight(controller, status), Sight::AsItself) {
             return (0, Status::Ok);
         }
-        let original = controller
-            .capture_manager()
+        let original = sim
+            .entities()
+            .capture_manager(controller.stable_id())
             .and_then(|manager| manager.original_owner(id));
         if original != Some(house) {
             return (0, Status::Ok);

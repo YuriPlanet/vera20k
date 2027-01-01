@@ -254,8 +254,7 @@ pub(crate) fn mind_control_threat_blocked(
         return false;
     };
     let Some(original_owner) = entities
-        .get(controller_id)
-        .and_then(|controller| controller.capture_manager())
+        .capture_manager(controller_id)
         .and_then(|manager| manager.original_owner(controlled.stable_id()))
     else {
         return false;

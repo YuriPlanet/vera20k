@@ -145,6 +145,9 @@ pub(super) struct SleepCheck {
         Option<vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>,
     /// The object's parasite column value the turn must leave.
     expected_parasite: vera20k_sim_world::sim::combat::parasite_state::FootParasite,
+    /// The object's capture-manager column value the turn must leave.
+    expected_capture_manager:
+        Option<Box<vera20k_sim_world::sim::capture_manager_state::CaptureManagerState>>,
     /// The object's foot-air column value the turn must leave.
     expected_foot_air:
         Option<vera20k_sim_world::sim::game_entity::foot_air_state::FootAirState>,
@@ -493,6 +496,12 @@ impl Simulation {
                 .entities
                 .kratos_aircraft_attitude(id),
             expected_parasite: self.substrate.entities.parasite(id).clone(),
+            expected_capture_manager: self
+                .substrate
+                .entities
+                .capture_manager(id)
+                .cloned()
+                .map(Box::new),
             expected_foot_air: self.substrate.entities.foot_air(id).copied(),
             expected_gattling,
             expected_rare_links: *self.substrate.entities.rare_links(id),
@@ -563,6 +572,7 @@ pub(super) fn finish_sleep_check(
         check.expected_invulnerability.as_ref(),
         check.expected_foot_air.as_ref(),
         &check.expected_parasite,
+        check.expected_capture_manager.as_deref(),
     );
     let after_fires = crate::util::sparse::Sparse::from_value(*store.damage_fires_at(slot));
     let after_gattling = crate::util::sparse::Sparse::from_value(*store.gattling_at(slot));
@@ -582,6 +592,7 @@ pub(super) fn finish_sleep_check(
         store.invulnerability_slot_at(slot).as_ref(),
         store.foot_air_slot_at(slot).as_deref(),
         store.parasite_at(slot),
+        store.capture_manager_slot_at(slot).as_deref(),
     );
     // A map can serialize in a different order. Compare values if the bytes differ.
     if serde_json::to_vec(&before).expect("an entity serializes")
@@ -816,7 +827,7 @@ fn building_sleep(
         && !mission.is_constructing_or_selling()
         && entity.building.pending_c4_detonation.pending().is_none()
         && entity.building.pending_building_fire.pending().is_none()
-        && entity.capture_manager().is_none()
+        && entities.capture_manager_at(slot).is_none()
         && world.spawn_managers.get(id).is_none()
         && view.slave_managers.get(id).is_none()
         && entity.cloak().is_none()
@@ -1078,7 +1089,7 @@ fn infantry_rests(
         && !entity.falling_edge_pending()
         && !bombed
         && slave_managers.get(entity.stable_id()).is_none()
-        && entity.capture_manager().is_none()
+        && entities.capture_manager_at(slot).is_none()
         && spawn_managers.get(entity.stable_id()).is_none()
         && entity.cloak().is_none()
         && entities.stage_at(slot).rests()

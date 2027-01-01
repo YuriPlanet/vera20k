@@ -38,6 +38,7 @@ use vera20k_sim_storage::sim::slots::Slots;
 
 mod berserk;
 mod blocker_changes;
+mod capture_manager;
 mod classes;
 mod components;
 mod damage_fires;
@@ -222,6 +223,12 @@ struct Columns {
     /// `insert` installs `UNLINKED` and a load transfers the wire's
     /// value by move.
     parasite: Vec<crate::sim::combat::parasite_state::FootParasite>,
+    /// Per-controller mind-control manager, slot-aligned with
+    /// `slots.ids()`. `None` until a producer installs one; `Some`
+    /// (even with no nodes) is a real saved/hash state, distinct
+    /// from `None`. `insert` installs `None` and a load transfers
+    /// the wire's value by move.
+    capture_manager: Vec<Option<Box<crate::sim::capture_manager_state::CaptureManagerState>>>,
 }
 
 /// Only the entity store decides which mutations affect each reader.

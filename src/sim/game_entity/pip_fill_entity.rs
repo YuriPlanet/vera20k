@@ -33,6 +33,7 @@ impl GameEntity {
         object: &ObjectType,
         rules: &RuleSet,
         controlled_count: Option<i32>,
+        capture_manager: Option<&crate::sim::capture_manager_state::CaptureManagerState>,
     ) -> i32 {
         let maximum = object.pip_max(rules);
         let (amount, denominator) = match object.pip_scale {
@@ -44,7 +45,7 @@ impl GameEntity {
                 maximum,
             ),
             PipScale::MindControl => {
-                let Some(manager) = self.capture_manager() else {
+                let Some(manager) = capture_manager else {
                     return 0;
                 };
                 (controlled_count.unwrap_or_else(|| manager.count()), maximum)

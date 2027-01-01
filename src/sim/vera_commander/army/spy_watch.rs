@@ -747,8 +747,7 @@ pub(crate) fn plan_with_cache(
                 // that took a spy over catches no other.
                 && !sim
                     .entities()
-                    .get(unit.id)
-                    .and_then(|entity| entity.capture_manager())
+                    .capture_manager(unit.id)
                     .is_some_and(|manager| {
                         let count = sim
                             .capture_effective_count(unit.id, rules)

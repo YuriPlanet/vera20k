@@ -782,15 +782,10 @@ fn slave_miner_custom_return_fire_obeys_mind_control_threat_delay() {
         .mission_mut_for_test(smin)
         .unwrap()
         .set_current_for_test(MissionId::from_known(MissionType::Guard), now);
-    sim.substrate
-        .entities
-        .get_mut(controller)
-        .unwrap()
-        .set_capture_manager_for_test(Box::new(CaptureManagerState::with_victims_for_test(
-            1,
-            false,
-            &[],
-        )));
+    sim.substrate.entities.set_capture_manager_for_test(
+        controller,
+        Some(CaptureManagerState::with_victims_for_test(1, false, &[])),
+    );
     assert!(sim.capture_unit_with_ring(
         controller,
         controlled,

@@ -1738,10 +1738,7 @@ fn blown_up_with(
 pub(crate) fn techno_original_owner(entities: &EntityStore, id: u64) -> Option<InternedId> {
     let entity = entities.get(id)?;
     if let Some(controller) = entity.seldom.mind_control.controller() {
-        entities
-            .get(controller)?
-            .capture_manager()?
-            .original_owner(id)
+        entities.capture_manager(controller)?.original_owner(id)
     } else if entity.seldom.mind_control.house_controller().is_some() {
         entity.seldom.mind_control.house_original_owner()
     } else {

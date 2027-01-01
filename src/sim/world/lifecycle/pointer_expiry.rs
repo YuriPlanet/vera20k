@@ -10,6 +10,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
 use crate::sim::combat::parasite::{ParasiteRelease, clear_parasite_eater, foot_parasite_expiry};
 use crate::sim::components::NavTargetRef;
+use crate::sim::capture_manager_state::CaptureManagerState;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
@@ -69,12 +70,20 @@ impl Simulation {
         listener_id: u64,
         spawn_managers: &SpawnManagerStore,
         parasite_eater: Option<u64>,
+        capture_manager: Option<&CaptureManagerState>,
         mut name: impl FnMut(u64),
     ) -> bool {
-        let _ = Self::entity_expiry_names(listener, attack_target, listener_id, spawn_managers, |id| {
-            name(id);
-            ControlFlow::Continue(())
-        });
+        let _ = Self::entity_expiry_names(
+            listener,
+            attack_target,
+            listener_id,
+            spawn_managers,
+            capture_manager,
+            |id| {
+                name(id);
+                ControlFlow::Continue(())
+            }
+        );
         Self::entity_expiry_reaches_all(listener, parasite_eater)
     }
 
@@ -84,6 +93,7 @@ impl Simulation {
         attack_target: crate::sim::combat::TarCom,
         listener_id: u64,
         spawn_managers: &SpawnManagerStore,
+        capture_manager: Option<&CaptureManagerState>,
         mut name: impl FnMut(u64) -> ControlFlow<()>,
     ) -> ControlFlow<()> {
         listener.held_anims().try_for_each(&mut name)?;
@@ -168,7 +178,7 @@ impl Simulation {
         {
             manager.expiry_names().try_for_each(&mut name)?;
         }
-        if let Some(manager) = listener.capture_manager() {
+        if let Some(manager) = capture_manager {
             manager.victims().try_for_each(&mut name)?;
         }
         listener
@@ -195,16 +205,24 @@ impl Simulation {
         expired_id: u64,
         spawn_managers: &SpawnManagerStore,
         parasite_eater: Option<u64>,
+        capture_manager: Option<&CaptureManagerState>,
     ) -> bool {
         listener_id == expired_id
             || Self::entity_expiry_reaches_all(listener, parasite_eater)
-            || Self::entity_expiry_names(listener, attack_target, listener_id, spawn_managers, |id| {
-                if id == expired_id {
-                    ControlFlow::Break(())
-                } else {
-                    ControlFlow::Continue(())
+            || Self::entity_expiry_names(
+                listener,
+                attack_target,
+                listener_id,
+                spawn_managers,
+                capture_manager,
+                |id| {
+                    if id == expired_id {
+                        ControlFlow::Break(())
+                    } else {
+                        ControlFlow::Continue(())
+                    }
                 }
-            })
+            )
             .is_break()
     }
 }

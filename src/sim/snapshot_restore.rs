@@ -718,13 +718,12 @@ pub fn manager_state_fixture_for_test() -> (Simulation, u64) {
     let id = sim.substrate.allocate_stable_id();
     let mut entity = GameEntity::test_default(id, "SMIN", "Americans", 4, 5);
     let miner = Miner::new(MinerKind::War, &MinerConfig::default(), 40);
-    entity.install_capture_manager(Box::new(CaptureManagerState::with_victims_for_test(
-        3,
-        false,
-        &[],
-    )));
     entity.install_cloak(Some(Box::new(CloakRuntime::new(0))));
     sim.substrate.entities.insert(entity);
+    sim.substrate.entities.set_capture_manager_for_test(
+        id,
+        Some(CaptureManagerState::with_victims_for_test(3, false, &[])),
+    );
     sim.substrate.install_miner_record(id, miner);
     sim.substrate
         .spawn_managers
@@ -760,17 +759,16 @@ pub fn seed_legacy_manager_entity_for_test(sim: &mut Simulation) -> u64 {
     let bomb = Bomb::for_test(Some(id), house, 5, 50);
     entity.seed_legacy_bomb_for_test(bomb.clone());
     sim.bombs.insert_for_test(id, bomb);
-    entity.install_capture_manager(Box::new(CaptureManagerState::with_victims_for_test(
-        3,
-        false,
-        &[],
-    )));
     let spawn = SpawnManagerState::for_test(spawn_type, Vec::new());
     entity.seed_legacy_spawn_for_test(spawn.clone());
     let manager = SlaveManager::new(slave_type, [None, None], 500, 25, 7);
     entity.seed_legacy_slave_for_test(manager.clone());
     entity.install_cloak(Some(Box::new(CloakRuntime::new(0))));
     sim.substrate.entities.insert(entity);
+    sim.substrate.entities.set_capture_manager_for_test(
+        id,
+        Some(CaptureManagerState::with_victims_for_test(3, false, &[])),
+    );
     sim.substrate.install_miner_record(id, miner);
     sim.substrate.spawn_managers.install(id, spawn);
     sim.substrate.install_slave_manager_record(id, manager);
@@ -823,12 +821,12 @@ mod tests {
             let source = actors.capture_manager(first).unwrap().clone();
             for id in [400, 7, 90] {
                 let mut actor = GameEntity::test_default(id, "MTNK", "Americans", 5, 6);
-                actor.install_capture_manager(Box::new(source.clone()));
                 actor.install_cloak(Some(Box::new(CloakRuntime::new(id as i32))));
                 actors.insert(actor);
+                actors.set_capture_manager_for_test(id, Some(source.clone()));
             }
             actors.remove(7).unwrap();
-            let stored = actors.get(90).unwrap().capture_manager().unwrap();
+            let stored = actors.capture_manager(90).unwrap();
             assert!(std::ptr::eq(stored, actors.capture_manager(90).unwrap()));
 
             let borrowed = ManagerStoresRef::capture(&sim);

@@ -869,13 +869,10 @@ fn harvester_can_guard_area_require_target_scan_obeys_threat_delay() {
             let controller = sim
                 .spawn_object("MTNK", "Russians", 30, 30, 0, &rules)
                 .unwrap();
-            sim.substrate
-                .entities
-                .get_mut(controller)
-                .unwrap()
-                .set_capture_manager_for_test(Box::new(
-                    CaptureManagerState::with_victims_for_test(1, false, &[]),
-                ));
+            sim.substrate.entities.set_capture_manager_for_test(
+                controller,
+                Some(CaptureManagerState::with_victims_for_test(1, false, &[])),
+            );
             let original_owner = sim.substrate.entities.get(victim).unwrap().owner();
             let controller_owner = sim.substrate.entities.get(controller).unwrap().owner();
             assert_ne!(original_owner, controller_owner);

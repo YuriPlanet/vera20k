@@ -368,9 +368,7 @@ fn salvage_spares_an_exceptional_tank_and_moves_its_controller_home() {
     }
     a.sim
         .entities_mut_for_test()
-        .get_mut(controller)
-        .unwrap()
-        .install_capture_manager(Box::new(manager));
+        .install_capture_manager(controller, Some(Box::new(manager)));
     let cmds = think_once(
         &a.sim,
         &rules,
@@ -473,9 +471,7 @@ fn salvage_prefers_nearby_neutral_refunds_and_skips_immune_units() {
     assert!(refunded);
     assert!(
         !sim.entities()
-            .get(controller)
-            .unwrap()
-            .capture_manager()
+            .capture_manager(controller)
             .unwrap()
             .victims()
             .any(|v| v == cow)
@@ -710,8 +706,9 @@ fn check_refund(row: u16, immediate: bool) {
             id, a.sim.interner().get("Americans").unwrap(), Default::default(),
         ));
     }
-    a.sim.entities_mut_for_test().get_mut(a.infantry).unwrap()
-        .install_capture_manager(Box::new(manager));
+    a.sim
+        .entities_mut_for_test()
+        .install_capture_manager(a.infantry, Some(Box::new(manager)));
     rules.warhead_mut("AP").unwrap().cell_spread_f64 = 0.5;
     for &id in &victims { send_to_grinder(&mut a.sim, &rules, id); }
     let profiles = Profiles::new(a.sim.interner(), &rules);
@@ -751,8 +748,9 @@ fn overload_skips_unreachable_subcells_and_releases_captives_for_recycling() {
             id, a.sim.interner().get("Americans").unwrap(), Default::default(),
         ));
     }
-    a.sim.entities_mut_for_test().get_mut(a.infantry).unwrap()
-        .install_capture_manager(Box::new(manager));
+    a.sim
+        .entities_mut_for_test()
+        .install_capture_manager(a.infantry, Some(Box::new(manager)));
     let mut state = Default::default();
     for (frame, spread) in [(0, 0.0), (30, 0.5), (60, 0.0), (120, 0.0)] {
         rules.warhead_mut("AP").unwrap().cell_spread_f64 = spread;
@@ -801,9 +799,7 @@ fn overload_remembers_a_pair_through_a_shield_below_the_threshold() {
     }
     a.sim
         .entities_mut_for_test()
-        .get_mut(a.infantry)
-        .unwrap()
-        .install_capture_manager(Box::new(manager));
+        .install_capture_manager(a.infantry, Some(Box::new(manager)));
     let profiles = Profiles::new(a.sim.interner(), &rules);
     let mut state = Default::default();
     for (limit, shield, blocked, shots) in [
@@ -1255,8 +1251,9 @@ fn healthy_controlled_carriers_and_line_infantry_free_their_slots() {
     manager.enlist(ControlNode::new(
         a.tanks[0], a.sim.interner().get("Americans").unwrap(), Default::default(),
     ));
-    a.sim.entities_mut_for_test().get_mut(a.tanks[1]).unwrap()
-        .install_capture_manager(Box::new(manager));
+    a.sim
+        .entities_mut_for_test()
+        .install_capture_manager(a.tanks[1], Some(Box::new(manager)));
     let commands = think_once(&a.sim, &rules, a.owner, AiProfile::Adaptive, &mut Default::default());
     let sold = |id| commands.iter().any(|c| matches!(c,
         Command::MegaMission { entity_id, mission: MissionType::Eaten, .. } if *entity_id == id));

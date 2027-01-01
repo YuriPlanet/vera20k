@@ -414,6 +414,8 @@ fn saved_form_is_the_ordered_map_form() {
                     store.foot_air(id),
                     // This store never installed parasite state.
                     store.parasite(id),
+                    // This store never installed a capture manager.
+                    store.capture_manager(id),
                 ),
             )
         })
@@ -1715,6 +1717,7 @@ fn insert_with_recoil(
         recoil,
         None,
         crate::sim::combat::parasite_state::FootParasite::UNLINKED,
+        None,
     );
 }
 
@@ -3321,9 +3324,92 @@ fn parasite_allocate_class_via_insert_with_hot_and_voxel_recoil() {
         None,
         None,
         parasite,
+        None,
     );
     assert!(store.parasite(7).class().is_some());
     assert_eq!(store.parasite(7).eater(), Some(9));
+}
+
+#[test]
+fn capture_manager_column_round_trips_without_attachments_and_aligns_after_remove() {
+    use crate::sim::capture_manager::CaptureManagerState;
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.insert(make_entity(3));
+    assert!(store.capture_manager(1).is_none(), "insert installs None");
+    store.set_capture_manager_for_test(2, Some(CaptureManagerState::constructed(3, true)));
+    store.set_capture_manager_for_test(
+        3,
+        Some(CaptureManagerState::with_victims_for_test(2, false, &[9, 8])),
+    );
+    // A middle-row remove must not resurrect or shift the neighbours.
+    store.remove(2);
+    assert!(store.capture_manager(2).is_none());
+    assert_eq!(
+        store.capture_manager(3).unwrap().victims().collect::<Vec<_>>(),
+        vec![9, 8]
+    );
+    let bytes = save(&store);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    assert_eq!(
+        restored.capture_manager(3).unwrap().victims().collect::<Vec<_>>(),
+        vec![9, 8]
+    );
+    assert!(!restored.get(3).unwrap().has_attachments(), "column-only load");
+    assert_eq!(save(&restored), bytes);
+    // Clone independence: mutating the clone leaves the original alone.
+    let mut cloned = store.clone();
+    cloned.update_capture_manager(3, |manager| {
+        manager.set_nodes_for_test(Vec::new())
+    });
+    assert_eq!(
+        store.capture_manager(3).unwrap().victims().collect::<Vec<_>>(),
+        vec![9, 8]
+    );
+}
+
+#[test]
+fn capture_manager_wake_census_peek_gated_update_and_install_clear() {
+    use crate::sim::capture_manager::CaptureManagerState;
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.sleep_until(1, 50, 0);
+    store.sleep_until(2, 50, 0);
+    let hand_outs = store.hand_outs();
+    // Reads and peek-gated updates on None / absent rows wake nothing.
+    assert!(store.capture_manager(1).is_none());
+    assert!(store.capture_manager(42).is_none());
+    assert_eq!(
+        store.update_capture_manager(1, |manager| manager.count()),
+        None
+    );
+    assert_eq!(
+        store.update_capture_manager(42, |manager| manager.count()),
+        None
+    );
+    assert_eq!(store.hand_outs(), hand_outs, "reads / None updates wake nothing");
+    assert_eq!(store.sleeps_until(1), Some((50, 0)));
+    // Install wakes exactly once; a Some update wakes exactly once.
+    store.install_capture_manager(
+        1,
+        Some(Box::new(CaptureManagerState::constructed(1, false))),
+    );
+    assert_eq!(store.hand_outs(), hand_outs + 1, "install wakes once");
+    assert!(store.sleeps_until(1).is_none());
+    store.sleep_until(1, 50, 0);
+    let hand_outs = store.hand_outs();
+    assert_eq!(store.update_capture_manager(1, |manager| manager.count()), Some(0));
+    assert_eq!(store.hand_outs(), hand_outs + 1, "Some update wakes once");
+    // Install / clear on an absent id wake nothing.
+    store.install_capture_manager(42, Some(Box::new(CaptureManagerState::constructed(
+        1,
+        false,
+    ))));
+    store.clear_capture_manager(42);
+    assert_eq!(store.hand_outs(), hand_outs + 1, "absent install/clear wake nothing");
+    assert!(store.capture_manager(1).is_some());
 }
 
 #[test]

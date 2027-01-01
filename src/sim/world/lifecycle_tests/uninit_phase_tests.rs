@@ -267,13 +267,12 @@ fn uninit_teardown_removes_cargo_and_controller_while_releasing_captive() {
         .get_mut(3)
         .unwrap()
         .set_owner_for_test(controller_owner);
-    sim.substrate
-        .entities
-        .get_mut(3)
-        .unwrap()
-        .set_capture_manager_for_test(Box::new(
-            crate::sim::capture_manager::CaptureManagerState::with_nodes_for_test(&[(4, american)]),
-        ));
+    sim.substrate.entities.set_capture_manager_for_test(
+        3,
+        Some(crate::sim::capture_manager::CaptureManagerState::with_nodes_for_test(&[
+            (4, american),
+        ])),
+    );
     let victim = sim.substrate.entities.get_mut(4).unwrap();
     victim.set_owner_for_test(controller_owner);
     victim.seldom.mind_control.capture(3, 0);

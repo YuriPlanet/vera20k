@@ -42,8 +42,8 @@ impl<'a> ManagerStoresRef<'a> {
     pub fn capture(sim: &'a Simulation) -> Self {
         let mut capture_managers = Vec::new();
         let mut cloaks = Vec::new();
-        for (id, actor) in sim.substrate.entities.iter_sorted() {
-            if let Some(manager) = actor.capture_manager() {
+        for (id, _) in sim.substrate.entities.iter_sorted() {
+            if let Some(manager) = sim.substrate.entities.capture_manager(id) {
                 capture_managers.push((id, manager));
             }
             if let Some(cloak) = actor.cloak() {
@@ -165,17 +165,14 @@ impl ManagerStores {
                 let id = entry.id();
                 let manager = self.capture_managers.get(&id);
                 let cloak = self.cloaks.get(&id);
-                let manager_changed = entry.get().capture_manager() != manager;
+                let manager_changed = entry.capture_manager() != manager;
                 let cloak_changed = entry.get().cloak() != cloak;
                 if !manager_changed && !cloak_changed {
                     return;
                 }
-                let actor = entry.into_mut();
+                let (actor, capture_manager_row) = entry.into_mut_with_capture_manager();
                 if manager_changed {
-                    match manager {
-                        Some(manager) => actor.install_capture_manager(Box::new(manager.clone())),
-                        None => actor.clear_capture_manager(),
-                    }
+                    *capture_manager_row = manager.cloned().map(Box::new);
                 }
                 if cloak_changed {
                     actor.install_cloak(cloak.copied().map(Box::new));

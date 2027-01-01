@@ -75,7 +75,7 @@ pub(super) fn quiet_candidate(
         || status.is_dying()
         || entities.active_tube_at(slot).is_some()
         || slave_managers.get(entity.stable_id()).is_some()
-        || entity.capture_manager().is_some()
+        || entities.capture_manager_at(slot).is_some()
         || spawn_managers.get(entity.stable_id()).is_some()
         || entity.cloak().is_some()
         || entity.pending_entry().is_some()

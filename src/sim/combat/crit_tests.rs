@@ -943,9 +943,7 @@ fn check_lethal_capture(second_type: &str) {
         .unwrap();
     let captives = |sim: &Simulation| {
         sim.entities()
-            .get(firer)
-            .unwrap()
-            .capture_manager()
+            .capture_manager(firer)
             .unwrap()
             .victims()
             .collect::<Vec<_>>()

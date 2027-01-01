@@ -222,13 +222,6 @@ impl GameEntity {
         legacy_miner_wire::seed(self.stable_id, miner);
     }
 
-    pub fn set_capture_manager_for_test(
-        &mut self,
-        manager: Box<crate::sim::capture_manager_state::CaptureManagerState>,
-    ) {
-        self.install_capture_manager(manager);
-    }
-
     /// Fixtures install an old-layout spawn manager into the same compatibility
     /// map; the historical writer and the converter read it back.
     pub fn seed_legacy_spawn_for_test(

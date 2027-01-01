@@ -4503,9 +4503,7 @@ fn standard_liberation_target_is_visible_victim_and_controller_only() {
     let link = |sim: &mut crate::sim::world::Simulation, controller_id: u64, victim_id: u64, original: crate::sim::intern::InternedId| {
         let manager = CaptureManagerState::with_nodes_for_test(&[(victim_id, original)]);
         sim.entities_mut_for_test()
-            .get_mut(controller_id)
-            .expect("controller")
-            .install_capture_manager(Box::new(manager));
+            .install_capture_manager(controller_id, Some(Box::new(manager)));
         sim.entities_mut_for_test()
             .get_mut(victim_id)
             .expect("victim")
@@ -5884,10 +5882,10 @@ fn standard_can_control_neutral_by_pair_uses_public_mind_control_gate() {
     let enemy = sim.spawn_object("CIV", "Americans", 16, 16, 0, &rules).expect("visible non-passive vehicle");
     let hidden = sim.spawn_object("CIV", "Neutral", 20, 20, 0, &rules).expect("hidden neutral");
     sim.resolve_type_handles(&rules);
-    sim.entities_mut_for_test()
-        .get_mut(controller)
-        .expect("controller")
-        .install_capture_manager(Box::new(CaptureManagerState::with_victims_for_test(1, false, &[])));
+    sim.entities_mut_for_test().install_capture_manager(
+        controller,
+        Some(CaptureManagerState::with_victims_for_test(1, false, &[])),
+    );
     let russians = sim.interner().get("Russians").expect("Russians");
     for (x, y) in [(10, 10), (12, 12), (14, 14), (16, 16)] {
         sim.fog_mut_for_test().mark_visible_for_owner(russians, x, y);

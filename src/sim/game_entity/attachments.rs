@@ -10,7 +10,6 @@ impl Attachments {
         passenger_role: Sparse::EMPTY,
         pending_entry: crate::sim::docking::building_dock_state::PendingEntry::EMPTY,
         cloak: None,
-        capture_manager: None,
         flight_attitude: FlightAttitude::LEVEL,
         sinking: SinkingState::AFLOAT,
         fall: Sparse::EMPTY,

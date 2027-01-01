@@ -146,12 +146,13 @@ impl MindScene {
     }
 
     pub fn step(&mut self) -> Vec<crate::sim::world::SimFireEvent> {
-        let before = self.sim.entities().get_with_core(self.mind).map(|(actor, core)| {
+        let before = self.sim.entities().get_with_core(self.mind).map(|(_actor, core)| {
             (
                 core.health().current(),
                 self.words(),
-                actor
-                    .capture_manager()
+                self.sim
+                    .entities()
+                    .capture_manager(self.mind)
                     .map(|manager| manager.victims().count()),
             )
         });
@@ -203,9 +204,7 @@ impl MindScene {
     pub fn victims(&self) -> Vec<u64> {
         self.sim
             .entities()
-            .get(self.mind)
-            .unwrap()
-            .capture_manager()
+            .capture_manager(self.mind)
             .unwrap()
             .victims()
             .collect()

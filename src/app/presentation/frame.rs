@@ -1027,7 +1027,7 @@ impl ObjectRecord {
                     )
                     && crate::sim::miner::on_harvest_field(at.sim, at.rules, entity),
             }),
-            capture_manager: entity.capture_manager().map(|_| ()),
+            capture_manager: at.sim.entities().capture_manager(entity.stable_id()).map(|_| ()),
             warped: entity.temporal().is_warped(),
             berserk: at.sim.entities().berserk_is_active(entity.stable_id()),
             crashing: entity.crash.is_crashing(),

@@ -305,13 +305,16 @@ fn a_frame_lists_the_objects_that_can_draw_a_line() {
         );
         match id {
             7 => hot.set_selected_for_test(true),
-            12 => entity.set_capture_manager_for_test(Box::new(
-                CaptureManagerState::with_victims_for_test(1, false, &[25]),
-            )),
             25 => *entity.seldom.mind_control = MindControlLink::controlled_by_for_test(12),
             _ => {}
         }
         sim.entities_mut_for_test().insert_pair((entity, hot));
+        if id == 12 {
+            sim.entities_mut_for_test().set_capture_manager_for_test(
+                12,
+                Some(CaptureManagerState::with_victims_for_test(1, false, &[25])),
+            );
+        }
     }
     let frame = PresentationFrame::of_test(&sim, crate::rules::ruleset::RuleSet::empty_for_test());
     let sources: Vec<u64> = frame

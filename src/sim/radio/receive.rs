@@ -685,7 +685,7 @@ pub(crate) fn can_load(
     // sender's Size= within SizeLimit= it answers ROGER; otherwise the later
     // arms decide (`0x0043C4F8`). `tunnel` is `None` without Ares.
     if let Some(tunnel) = tunnel {
-        if let Some(manager) = unit.capture_manager()
+        if let Some(manager) = entities.capture_manager(from)
             && (manager.has_any() || unit.seldom.mind_control.is_mind_controlled())
         {
             return CanLoad::Answer(RadioResponse::Negatory);
@@ -706,8 +706,8 @@ pub(crate) fn can_load(
             _ => false,
         };
         if class_refused
-            || unit
-                .capture_manager()
+            || entities
+                .capture_manager(from)
                 .is_some_and(|manager| manager.has_any())
         {
             return CanLoad::Answer(RadioResponse::Negatory);
@@ -763,8 +763,8 @@ pub(crate) fn can_load(
         // count" field is commented out) and treats that as unlimited healing;
         // only captives/mind-controlled are refused. On the RA2 profile drop
         // the Ammo==0 refusal. YR keeps the finite-count contract unchanged.
-        let refused = unit
-            .capture_manager()
+        let refused = entities
+            .capture_manager(from)
             .is_some_and(|manager| manager.has_any())
             || unit.seldom.mind_control.is_mind_controlled()
             || (!rules.ra2() && building.ammo().map_or(0, |ammo| ammo.current()) == 0);
@@ -779,8 +779,8 @@ pub(crate) fn can_load(
     // admits exactly one soldier. Captives and mind-controlled infantry are
     // refused just as they are at the Hospital.
     if building_type.armory() && unit.category().is_infantry() {
-        let refused = unit
-            .capture_manager()
+        let refused = entities
+            .capture_manager(from)
             .is_some_and(|manager| manager.has_any())
             || unit.seldom.mind_control.is_mind_controlled()
             || crate::sim::docking::armory::promotions_remaining(building) <= 0;
@@ -1968,8 +1968,8 @@ pub(crate) fn unit_can_enter_radio(
         .is_some()
         || passenger.seldom.mind_control.is_mind_controlled()
         || entities.parasite(passenger.stable_id()).eater().is_some()
-        || passenger
-            .capture_manager()
+        || entities
+            .capture_manager(passenger.stable_id())
             .is_some_and(|manager| manager.has_any())
     {
         return RadioResponse::None;

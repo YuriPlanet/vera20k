@@ -540,7 +540,7 @@ impl Simulation {
                     follows.push(index);
                 }
 
-                let (voxel_recoil, parasite) = Self::install_techno_components(
+                let (voxel_recoil, parasite, capture_manager) = Self::install_techno_components(
                     &mut self.interner,
                     &self.session,
                     &self.houses,
@@ -606,6 +606,7 @@ impl Simulation {
                     hot,
                     voxel_recoil,
                     parasite,
+                    capture_manager,
                     map_ent.health,
                     init.is_none() && map_ent.category.is_infantry(),
                     resolved_terrain,
@@ -1322,7 +1323,7 @@ impl Simulation {
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     ) -> Option<u64> {
-        let (ge, hot, voxel_recoil, parasite) = construct_resolved_runtime_techno(
+        let (ge, hot, voxel_recoil, parasite, capture_manager) = construct_resolved_runtime_techno(
             &mut self.substrate,
             &mut self.interner,
             &self.session,
@@ -1347,6 +1348,7 @@ impl Simulation {
                 hot,
                 voxel_recoil,
                 parasite,
+                capture_manager,
                 rules,
                 overlay_registry,
                 &mut FrameEffects::default(),
@@ -1530,7 +1532,7 @@ fn hold_resolved_object(
     rules: &RuleSet,
     frame_effects: &mut FrameEffects<'_>,
 ) -> u64 {
-    let (ge, hot, voxel_recoil, parasite) = construct_resolved_runtime_techno(
+    let (ge, hot, voxel_recoil, parasite, capture_manager) = construct_resolved_runtime_techno(
         substrate,
         interner,
         session,
@@ -1555,6 +1557,7 @@ fn hold_resolved_object(
         hot,
         voxel_recoil,
         parasite,
+        capture_manager,
         Some(obj),
     );
     commit_constructor_owned_techno_children(
@@ -2256,6 +2259,7 @@ impl Simulation {
         mut hot: crate::sim::entity_store::HotRow,
         voxel_recoil: Option<Box<VoxelRecoil>>,
         parasite: crate::sim::combat::parasite_state::FootParasite,
+        capture_manager: Option<Box<crate::sim::capture_manager_state::CaptureManagerState>>,
         obj: Option<&ObjectType>,
         invulnerability: Option<crate::sim::superweapon::invulnerability::InvulnerabilityState>,
     ) -> u64 {
@@ -2280,7 +2284,14 @@ impl Simulation {
         }
         substrate
             .entities
-            .insert_with_hot_and_voxel_recoil(ge, hot, voxel_recoil, invulnerability, parasite);
+            .insert_with_hot_and_voxel_recoil(
+                ge,
+                hot,
+                voxel_recoil,
+                invulnerability,
+                parasite,
+                capture_manager,
+            );
         // Constructor completion and tracking keep looking up this actor.
         substrate.entities.focus(stable_id);
         if let Some(object) = obj
@@ -2366,6 +2377,7 @@ impl Simulation {
         hot: crate::sim::entity_store::HotRow,
         voxel_recoil: Option<Box<VoxelRecoil>>,
         parasite: crate::sim::combat::parasite_state::FootParasite,
+        capture_manager: Option<Box<crate::sim::capture_manager_state::CaptureManagerState>>,
         obj: Option<&ObjectType>,
     ) -> u64 {
         Self::store_spawned_limbo(
@@ -2375,6 +2387,7 @@ impl Simulation {
             hot,
             voxel_recoil,
             parasite,
+            capture_manager,
             obj,
             None,
         )
@@ -2401,6 +2414,7 @@ impl Simulation {
             crate::sim::combat::parasite_state::FootParasite::UNLINKED,
             None,
             None,
+            None,
         );
         let outcome = self.try_reveal_entity(
             stable_id,
@@ -2423,6 +2437,7 @@ impl Simulation {
         hot: crate::sim::entity_store::HotRow,
         voxel_recoil: Option<Box<VoxelRecoil>>,
         parasite: crate::sim::combat::parasite_state::FootParasite,
+        capture_manager: Option<Box<crate::sim::capture_manager_state::CaptureManagerState>>,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
@@ -2441,6 +2456,7 @@ impl Simulation {
             hot,
             voxel_recoil,
             parasite,
+            capture_manager,
             rules,
             frame_effects,
             invulnerability,
@@ -2469,6 +2485,7 @@ fn store_with_constructor_managers(
     hot: crate::sim::entity_store::HotRow,
     voxel_recoil: Option<Box<VoxelRecoil>>,
     parasite: crate::sim::combat::parasite_state::FootParasite,
+    capture_manager: Option<Box<crate::sim::capture_manager_state::CaptureManagerState>>,
     rules: &RuleSet,
     frame_effects: &mut FrameEffects<'_>,
     invulnerability: Option<crate::sim::superweapon::invulnerability::InvulnerabilityState>,
@@ -2482,6 +2499,7 @@ fn store_with_constructor_managers(
         hot,
         voxel_recoil,
         parasite,
+        capture_manager,
         obj,
         invulnerability,
     );
@@ -3653,6 +3671,7 @@ impl Simulation {
             mut destination_hot,
             destination_voxel_recoil,
             destination_parasite,
+            destination_capture_manager,
         )) = construct_runtime_techno(
                 &mut self.substrate,
                 &mut self.interner,
@@ -3720,6 +3739,7 @@ impl Simulation {
             destination_hot,
             destination_voxel_recoil,
             destination_parasite,
+            destination_capture_manager,
             rules,
             registry,
             frame_effects,
@@ -4116,7 +4136,8 @@ impl Simulation {
         else {
             return;
         };
-        let Some((unit, unit_hot, unit_voxel_recoil, unit_parasite)) = construct_runtime_techno(
+        let Some((unit, unit_hot, unit_voxel_recoil, unit_parasite, unit_capture_manager)) =
+            construct_runtime_techno(
             &mut self.substrate,
             &mut self.interner,
             &self.session,
@@ -4162,6 +4183,7 @@ impl Simulation {
             unit_hot,
             unit_voxel_recoil,
             unit_parasite,
+            unit_capture_manager,
             rules,
             frame_effects,
             carried,

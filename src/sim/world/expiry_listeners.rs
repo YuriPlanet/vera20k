@@ -336,6 +336,7 @@ impl ExpiryListeners {
                         expired,
                         spawn_managers,
                         entities.parasite(id).eater(),
+                        entities.capture_manager(id),
                     )
                 }) {
                     reached.push((id, ObjectKind::Entity));
@@ -348,6 +349,7 @@ impl ExpiryListeners {
                                 id,
                                 spawn_managers,
                                 entities.parasite(id).eater(),
+                                entities.capture_manager(id),
                                 |name| names.push(name),
                             )
                         })
@@ -470,6 +472,7 @@ impl ExpiryListeners {
                     id,
                     spawn_managers,
                     entities.parasite(id).eater(),
+                    entities.capture_manager(id),
                     |name| names.push(name),
                 )
             })
@@ -965,13 +968,16 @@ mod tests {
     fn the_index_reaches_what_asking_every_entity_reaches() {
         let mut entities = EntityStore::new();
         insert_attacker(&mut entities, 1, 3);
-        let mut controller = GameEntity::test_default(2, "YURI", "Russians", 12, 12);
-        controller.install_capture_manager(Box::new(CaptureManagerState::with_victims_for_test(
-            3,
-            false,
-            &[3],
-        )));
+        let controller = GameEntity::test_default(2, "YURI", "Russians", 12, 12);
         entities.insert(controller);
+        entities.install_capture_manager(
+            2,
+            Some(Box::new(CaptureManagerState::with_victims_for_test(
+                3,
+                false,
+                &[3],
+            ))),
+        );
         entities.insert(GameEntity::test_default(3, "HTNK", "Russians", 14, 14));
         insert_attacker(&mut entities, 4, 3);
         entities.get_mut(4).unwrap().mark_live_contact_with(3);
@@ -1000,8 +1006,8 @@ mod tests {
         assert_eq!(reach(&mut index, &mut stores, 4), [1, 6]);
         assert_eq!(reach(&mut index, &mut stores, 3), [2, 3, 5, 6]);
         // A walk over every entity makes it re-read them all.
-        for entity in stores.entities.values_mut() {
-            entity.clear_capture_manager();
+        for id in stores.entities.keys_sorted() {
+            stores.entities.clear_capture_manager(id);
         }
         for id in stores.entities.keys_sorted() {
             stores.entities.set_eater_for_test(id, None);

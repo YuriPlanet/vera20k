@@ -1270,18 +1270,18 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                         entity.set_passenger_role_for_test(PassengerRole::transport(cargo));
                     }
                 }
-                if let Some(count) = actor["capture_count"].as_u64() {
-                    let weapon = object
-                        .weapon_at(0)
-                        .and_then(|name| rules.weapon(name))
-                        .unwrap();
-                    crate::sim::arena_fixture::install_status_capture_count(
-                        &mut entity,
-                        weapon.damage,
-                        weapon.infinite_mind_control,
-                        count as u32,
-                    );
-                }
+                let capture_manager_for_test =
+                    actor["capture_count"].as_u64().map(|count| {
+                        let weapon = object
+                            .weapon_at(0)
+                            .and_then(|name| rules.weapon(name))
+                            .unwrap();
+                        crate::sim::arena_fixture::install_status_capture_count(
+                            weapon.damage,
+                            weapon.infinite_mind_control,
+                            count as u32,
+                        )
+                    });
                 let mut status_miner = None;
                 if actor.get("ore_bales").is_some() || actor.get("gem_bales").is_some() {
                     status_miner = Some(crate::sim::arena_fixture::install_status_miner_cargo(
@@ -1307,7 +1307,8 @@ fn native_status_controls(fixture: &'static str, type_name: &str, category: Enti
                             status_miner.as_ref(),
                             object,
                             rules,
-                            None
+                            None,
+                            capture_manager_for_test.as_ref(),
                         )),
                         result["fill_count"].as_i64().unwrap(),
                     );

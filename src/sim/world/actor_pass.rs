@@ -167,7 +167,7 @@ fn stationary_move(
         || entity.is_unit_follower()
         || entity.unit_follower().is_some()
         || entity.cloak().is_some()
-        || entity.capture_manager().is_some()
+        || entities.capture_manager_at(slot).is_some()
         || world.spawn_managers.get(entity.stable_id()).is_some()
         || entities.invulnerability_at(slot).is_some()
         || entities.berserk_is_active_at(slot)

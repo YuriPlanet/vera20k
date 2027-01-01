@@ -40,14 +40,14 @@ pub(super) fn restore_object_timers_after_player_load(
     substrate.entities.for_each_entry_mut(
         |_| true,
         |entry| {
-            let actor = entry.into_mut();
+            let (actor, capture_manager_row) = entry.into_mut_with_capture_manager();
             if let Some(cloak) = actor.cloak_mut() {
                 cloak.restart_progress_after_player_load(frame);
             }
             actor
                 .mission_leaf
                 .reconstruct_building_repair_progress_after_player_load(frame);
-            if let Some(manager) = actor.capture_manager_mut() {
+            if let Some(manager) = capture_manager_row.as_deref_mut() {
                 manager.restart_timers_after_load(frame);
             }
         },

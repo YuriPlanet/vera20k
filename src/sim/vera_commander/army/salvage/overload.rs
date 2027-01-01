@@ -117,11 +117,7 @@ pub(super) fn resolve(
     let mut full = BTreeSet::new();
     let mut unlimited = BTreeSet::new();
     for controller in links.values().copied().collect::<BTreeSet<_>>() {
-        let Some(manager) = sim
-            .entities()
-            .get(controller)
-            .and_then(|e| e.capture_manager())
-        else {
+        let Some(manager) = sim.entities().capture_manager(controller) else {
             continue;
         };
         if !manager.has_any() {
@@ -160,8 +156,13 @@ pub(super) fn resolve(
             return false;
         };
         if super::useful(u.kind, p) || p.cost <= 0 || p.cost.saturating_mul(2) > master.cost
-            || sim.entities().get(u.id).is_none_or(|e| sim.entities().parasite(u.id).is_infested()
-                || e.capture_manager().is_some_and(|m| m.has_any())) {
+            || sim.entities().get(u.id).is_none_or(|_| {
+                sim.entities().parasite(u.id).is_infested()
+                    || sim
+                        .entities()
+                        .capture_manager(u.id)
+                        .is_some_and(|m| m.has_any())
+            }) {
             return false;
         }
         // A short, legal refund is worth the trip. A plant across the

@@ -637,7 +637,7 @@ impl Resting<'_> {
             || entities.rare_links_at(slot).behind_anim.is_some()
             || entity.is_falling_down()
             || self.slave_managers.get(id).is_some()
-            || entity.capture_manager().is_some()
+            || entities.capture_manager_at(slot).is_some()
             || self.spawn_managers.get(id).is_some()
             || entity.cloak().is_some()
             || super::techno_ai_cloak::cloak_producer_ticks(entity, object, self.rules.ares())

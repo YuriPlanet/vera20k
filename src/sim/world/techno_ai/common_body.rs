@@ -2102,7 +2102,7 @@ pub(super) fn techno_after_acquisition(
     if !quiet || sim.bombs.has_bomb(id) {
         if sim.bombs.has_bomb(id)
             || sim.substrate.slave_managers.get(id).is_some()
-            || entity.capture_manager().is_some()
+            || sim.substrate.entities.capture_manager_at(slot).is_some()
         {
             let Some((updated, updated_status)) =
                 update_attached_managers(sim, id, rules, ctx, outcome)

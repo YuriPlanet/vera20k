@@ -106,9 +106,7 @@ fn mind_control_event6_destroy_target_refreshes_bullet_but_retains_tag_actor() {
     assert!(
         sim.substrate
             .entities
-            .get(source)
-            .unwrap()
-            .capture_manager()
+            .capture_manager(source)
             .unwrap()
             .victims()
             .next()
@@ -189,9 +187,7 @@ fn mind_control_terrain_tags_use_object_alive_without_capturing_terrain() {
         assert!(
             sim.substrate
                 .entities
-                .get(source)
-                .unwrap()
-                .capture_manager()
+                .capture_manager(source)
                 .unwrap()
                 .victims()
                 .next()
@@ -247,9 +243,7 @@ fn mind_control_cell_and_null_targets_do_not_raise_nearby_object_tags() {
         assert!(
             sim.substrate
                 .entities
-                .get(source)
-                .unwrap()
-                .capture_manager()
+                .capture_manager(source)
                 .unwrap()
                 .victims()
                 .next()

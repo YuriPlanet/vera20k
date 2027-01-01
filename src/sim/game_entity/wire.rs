@@ -91,7 +91,7 @@ pub struct GameEntityWireRef<'a> {
     stealth_ability: &'a StealthAbility,
     low_bridge_tube_state: Option<&'a LowBridgeTubeMovementState>,
     #[serde(skip_serializing_if = "legacy_manager_cache::absent")]
-    capture_manager: &'a Option<Box<crate::sim::capture_manager_state::CaptureManagerState>>,
+    capture_manager: Option<&'a crate::sim::capture_manager_state::CaptureManagerState>,
     #[serde(
         rename = "spawn_manager",
         skip_serializing_if = "legacy_spawn_wire::absent",
@@ -152,6 +152,7 @@ impl<'a> GameEntityWireRef<'a> {
         invulnerability: Option<&'a InvulnerabilityState>,
         foot_air: Option<&'a crate::sim::game_entity::foot_air_state::FootAirState>,
         parasite: &'a crate::sim::combat::parasite_state::FootParasite,
+        capture_manager: Option<&'a crate::sim::capture_manager_state::CaptureManagerState>,
     ) -> Self {
         let status = hot.status();
         let attachments = entity.attachments();
@@ -206,7 +207,7 @@ impl<'a> GameEntityWireRef<'a> {
             cloak: &attachments.cloak,
             stealth_ability: &entity.stealth_ability,
             low_bridge_tube_state,
-            capture_manager: &attachments.capture_manager,
+            capture_manager,
             legacy_spawn_wire: legacy_spawn_wire::Slot,
             fall: &attachments.fall,
             invulnerability,
@@ -433,6 +434,7 @@ impl GameEntityWire {
         Option<InvulnerabilityState>,
         Option<Box<crate::sim::game_entity::foot_air_state::FootAirState>>,
         crate::sim::combat::parasite_state::FootParasite,
+        Option<Box<crate::sim::capture_manager_state::CaptureManagerState>>,
     ) {
         let mut locomotor = self.locomotor;
         let warped = self.being_warped_out.unwrap_or_else(|| {
@@ -502,7 +504,6 @@ impl GameEntityWire {
             || self.passenger_role.is_stored()
             || self.pending_entry.get().is_some()
             || self.cloak.is_some()
-            || self.capture_manager.is_some()
             || self.flight_attitude != crate::sim::movement::fly_height::FlightAttitude::LEVEL
             || !self.sinking.is_default()
             || self.fall.is_stored()
@@ -514,7 +515,6 @@ impl GameEntityWire {
                 passenger_role: self.passenger_role,
                 pending_entry: self.pending_entry,
                 cloak: self.cloak,
-                capture_manager: self.capture_manager,
                 flight_attitude: self.flight_attitude,
                 sinking: self.sinking,
                 fall: self.fall,
@@ -565,6 +565,7 @@ impl GameEntityWire {
             self.invulnerability,
             foot_air,
             self.parasite,
+            self.capture_manager,
         )
     }
 }
@@ -593,6 +594,7 @@ mod tests {
                 None,
                 None,
                 parasite,
+                None,
             ))
             .unwrap()
         };
@@ -613,13 +615,13 @@ mod tests {
                 _,
                 _,
                 loaded_parasite,
+                _,
             ) = restored.into_parts();
             assert_eq!(encode(&loaded, &loaded_parasite), bytes);
             (loaded, loaded_parasite)
         };
 
         // Empty updates and reads are common on ordinary ground units.
-        entity.clear_capture_manager();
         entity.install_cloak(None);
         entity.set_emp_remaining_for_test(0);
         entity.clear_pending_entry();
@@ -670,12 +672,13 @@ mod tests {
                 None,
                 None,
                 &crate::sim::combat::parasite_state::FootParasite::UNLINKED,
+                None,
             ))
             .unwrap()
         };
         let bytes = encode(entity);
         let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-        let (loaded, _, _, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
+        let (loaded, _, _, _, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
         assert_eq!(encode(&loaded), bytes);
         (bytes, loaded)
     }

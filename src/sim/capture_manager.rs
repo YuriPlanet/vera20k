@@ -261,7 +261,7 @@ pub fn selected_capture_link_coordinates(
     let Some(entity) = entities.get(id) else {
         return links;
     };
-    if entity.capture_manager().is_some() {
+    if entities.capture_manager(id).is_some() {
         return links;
     }
     if let Some(cargo) = entity.passenger_role().cargo() {
@@ -303,7 +303,7 @@ fn capture_link_coordinates_inner(
         return Vec::new();
     };
     let controller_attack_target = entities.attack_target_of(id);
-    let Some(manager) = controller.capture_manager() else {
+    let Some(manager) = entities.capture_manager(id) else {
         return Vec::new();
     };
     let Some(object) = interner.object_type(controller.type_ref(), rules) else {
@@ -494,7 +494,7 @@ impl CaptureControllerFacts {
         controller: &GameEntity,
         rules: &RuleSet,
     ) -> Option<Self> {
-        let manager = controller.capture_manager()?;
+        let manager = entities.capture_manager(controller.stable_id())?;
         let (ignore_size, release_victim) = if rules.phobos() {
             let object = interner.object_type(controller.type_ref(), rules)?;
             (
@@ -764,7 +764,7 @@ pub fn capture_effective_count(
     rules: &RuleSet,
 ) -> Option<i32> {
     let controller = entities.get(controller_id)?;
-    let manager = controller.capture_manager()?;
+    let manager = entities.capture_manager(controller_id)?;
     if !rules.phobos() {
         return Some(manager.count());
     }
@@ -784,10 +784,7 @@ pub(crate) fn capture_manager_is_full(
     controller_id: u64,
     rules: &RuleSet,
 ) -> bool {
-    let Some(manager) = entities
-        .get(controller_id)
-        .and_then(|controller| controller.capture_manager())
-    else {
+    let Some(manager) = entities.capture_manager(controller_id) else {
         return false;
     };
     let count = capture_effective_count(entities, interner, controller_id, rules)
@@ -895,7 +892,7 @@ pub(crate) fn can_capture(
         return false;
     };
     if rules.ra2() {
-        return controller.capture_manager().is_some()
+        return entities.capture_manager(controller_id).is_some()
             && ra2_can_capture_victim(
                 controller.owner(),
                 target,
@@ -1021,7 +1018,7 @@ impl Simulation {
         };
         let (Some(controller_object), Some(manager)) = (
             self.object_type(controller.type_ref(), rules),
-            controller.capture_manager(),
+            self.substrate.entities.capture_manager(controller_id),
         ) else {
             return false;
         };
@@ -1041,12 +1038,7 @@ impl Simulation {
             return true;
         }
         loop {
-            let Some(manager) = self
-                .substrate
-                .entities
-                .get(controller_id)
-                .and_then(|controller| controller.capture_manager())
-            else {
+            let Some(manager) = self.substrate.entities.capture_manager(controller_id) else {
                 break;
             };
             let count = manager.count();
@@ -1204,8 +1196,7 @@ impl Simulation {
             let released: Vec<u64> = self
                 .substrate
                 .entities
-                .get(controller_id)
-                .and_then(|controller| controller.capture_manager())
+                .capture_manager(controller_id)
                 .filter(|manager| manager.max_control() == 1)
                 .map(|manager| manager.victims().rev().collect())
                 .unwrap_or_default();
@@ -1679,7 +1670,12 @@ impl Simulation {
         let Some(firer) = self.substrate.entities.get(initial.source_id) else {
             return;
         };
-        if firer.capture_manager().is_none() {
+        if self
+            .substrate
+            .entities
+            .capture_manager(initial.source_id)
+            .is_none()
+        {
             return;
         }
         // 469249 casts to Object, not Techno. Terrain can raise the events
@@ -2126,12 +2122,7 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let Some(manager) = self
-            .substrate
-            .entities
-            .get(controller_id)
-            .and_then(|controller| controller.capture_manager())
-        else {
+        let Some(manager) = self.substrate.entities.capture_manager(controller_id) else {
             return false;
         };
         let matches: Vec<(usize, InternedId)> = manager
@@ -2335,8 +2326,7 @@ impl Simulation {
         let victims: Vec<u64> = self
             .substrate
             .entities
-            .get(controller_id)
-            .and_then(|controller| controller.capture_manager())
+            .capture_manager(controller_id)
             .map(|manager| manager.victims().rev().collect())
             .unwrap_or_default();
         for victim in victims {
@@ -2807,8 +2797,7 @@ pub(crate) fn capture_overload_hit(
     // effective-count lookup keeps finite managers off the size scan.
     let infinite = substrate
         .entities
-        .get(controller_id)
-        .and_then(|controller| controller.capture_manager())
+        .capture_manager(controller_id)
         .map(|manager| manager.infinite())?;
     if !infinite {
         return None;

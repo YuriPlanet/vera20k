@@ -853,13 +853,16 @@ fn gsi_04_07_damage_full_capture_manager_blocks_retaliation() {
                 crate::sim::capture_manager::MindControlLink::controlled_by_for_test(2);
             insert_marked(&mut entities, controlled);
         }
-        // The stock tower's link limit (`[MultipleMindControlTower] Damage=3`).
-        victim.install_capture_manager(Box::new(
-            crate::sim::capture_manager::CaptureManagerState::with_victims_for_test(
-                3, false, &links,
-            ),
-        ));
         insert_marked(&mut entities, victim);
+        // The stock tower's link limit (`[MultipleMindControlTower] Damage=3`).
+        entities.set_capture_manager_for_test(
+            2,
+            Some(crate::sim::capture_manager::CaptureManagerState::with_victims_for_test(
+                3,
+                false,
+                &links,
+            )),
+        );
 
         let event = EntityDamageEvent::area(2, 1, 0, 1, Some(source_owner), hit_wh);
         commit_hits(
@@ -872,14 +875,14 @@ fn gsi_04_07_damage_full_capture_manager_blocks_retaliation() {
             None,
         );
 
-        let (victim, victim_hot) = entities.get_with_hot(2).expect("tower survives");
+        let (_, victim_hot) = entities.get_with_hot(2).expect("tower survives");
         Outcome {
             health: victim_hot.health().current(),
             mission: victim_hot.mission().current(),
             suspended: victim_hot.mission().suspended(),
             target: victim_hot.attack_target().target(),
-            links: victim
-                .capture_manager()
+            links: entities
+                .capture_manager(2)
                 .expect("manager retained")
                 .victims()
                 .collect(),
@@ -1163,10 +1166,15 @@ fn phobos_mind_control_threat_delay_blocks_retaliation_until_expiry() {
     controller.set_owner_for_test(controller_owner);
     controller.set_type_ref_for_test(source_type);
     controller.set_category_for_test(EntityCategory::Unit);
-    controller.set_capture_manager_for_test(Box::new(
-        crate::sim::capture_manager::CaptureManagerState::with_victims_for_test(1, false, &[]),
-    ));
     insert_marked(&mut sim.substrate.entities, controller);
+    sim.substrate.entities.set_capture_manager_for_test(
+        3,
+        Some(crate::sim::capture_manager::CaptureManagerState::with_victims_for_test(
+            1,
+            false,
+            &[],
+        )),
+    );
     assert!(sim.capture_unit_with_ring(
         3,
         GATE_SOURCE,

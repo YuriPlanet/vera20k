@@ -91,6 +91,7 @@ pub(super) fn construct_runtime_techno<'k>(
     crate::sim::entity_store::HotRow,
     Option<Box<VoxelRecoil>>,
     crate::sim::combat::parasite_state::FootParasite,
+    Option<Box<crate::sim::capture_manager_state::CaptureManagerState>>,
 )> {
     let type_id = type_id.into();
     let obj = interner.key_object_type(type_id, rules)?;
@@ -203,6 +204,7 @@ pub(super) fn construct_resolved_runtime_techno(
     crate::sim::entity_store::HotRow,
     Option<Box<VoxelRecoil>>,
     crate::sim::combat::parasite_state::FootParasite,
+    Option<Box<crate::sim::capture_manager_state::CaptureManagerState>>,
 ) {
     // Native class constructors copy signed type Strength unchanged; a Phobos
     // `InitialStrength` hook replaces it at class Init (see [`initial_health`]).
@@ -230,7 +232,7 @@ pub(super) fn construct_resolved_runtime_techno(
         frame: session.binary_frame(),
     });
 
-    let (voxel_recoil, parasite) = Simulation::install_techno_components(
+    let (voxel_recoil, parasite, capture_manager) = Simulation::install_techno_components(
         &mut *interner,
         session,
         houses,
@@ -266,7 +268,7 @@ pub(super) fn construct_resolved_runtime_techno(
     {
         ge.seldom.ares.ares_initial_payload.mark_created();
     }
-    (ge, hot, voxel_recoil, parasite)
+    (ge, hot, voxel_recoil, parasite, capture_manager)
 }
 
 /// Phobos `TechnoClass_Init` (`0x6F42F7`): whether a new techno's first
@@ -396,6 +398,7 @@ impl Simulation {
     ) -> (
         Option<Box<VoxelRecoil>>,
         crate::sim::combat::parasite_state::FootParasite,
+        Option<Box<crate::sim::capture_manager_state::CaptureManagerState>>,
     ) {
         let category = ge.category();
         let initial = hot.body_facing().destination();
@@ -592,9 +595,10 @@ impl Simulation {
 
         // TechnoClass::Init_Managers — manager-owned children are committed
         // after this parent enters the limbo store and before its Unlimbo.
-        if let Some(manager) = crate::sim::capture_manager::init_capture_manager(obj, rules) {
-            ge.install_capture_manager(Box::new(manager));
-        }
+        // Staged for the capture-manager column: the caller installs it
+        // with the row, and nothing adds or removes it later.
+        let capture_manager = crate::sim::capture_manager::init_capture_manager(obj, rules)
+            .map(Box::new);
         ge.set_temporal(crate::sim::temporal::init_temporal(obj, rules));
         if let Some(manager) = crate::sim::spawn_manager::init_spawn_manager(
             obj,
@@ -645,7 +649,7 @@ impl Simulation {
                 crate::sim::world::techno_ai::PASSIVE_SCAN_CONSTRUCTION_DELAY_FRAMES + extra,
             );
         }
-        (voxel_recoil, parasite)
+        (voxel_recoil, parasite, capture_manager)
     }
 }
 

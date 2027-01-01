@@ -1142,7 +1142,7 @@ fn allocating_attachment_handouts_have_pinned_callers() {
                 ("sim/game_entity/attachments.rs", 7),
                 ("sim/game_entity/emp_entity.rs", 4),
                 ("sim/game_entity/fixtures.rs", 3),
-                ("sim/game_entity_state.rs", 4),
+                ("sim/game_entity_state.rs", 3),
                 // Ares EMP (`game_entity::emp`): every use writes Techno+504
                 // or the held sparkle after deciding to change it.
                 ("sim/game_entity/emp.rs", 6),
@@ -1652,6 +1652,59 @@ fn parasite_is_owned_only_by_the_entity_store_column() {
                 "fn parasite_facts_at(",
                 "fn with_entity_and_parasite(",
                 "fn hot_slot_with_parasite_mut(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
+/// Capture-manager state lives only in the `Columns` column
+/// (`sim/entity_store/capture_manager.rs`). `Attachments` no longer carries
+/// it, and no other production file defines a capture-manager accessor or
+/// writer: readers and writers go through the store. `walks.rs`
+/// `LiveSlot::capture_manager` / `EntryMut::into_mut_with_capture_manager`
+/// are delegates to the column, and `sim/game_entity/wire.rs` keeps the
+/// wire's own `capture_manager` field for the dual legacy cache.
+#[test]
+fn capture_manager_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if matches!(
+            file.rel.as_str(),
+            "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
+        ) {
+            assert!(
+                !production.contains("\n    capture_manager:")
+                    && !production.contains(".capture_manager"),
+                "{} still references Attachments.capture_manager",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        // `walks.rs` delegates to the column, `capture_manager_state.rs`
+        // owns the pure state, and `wire.rs` owns the wire field.
+        if file.rel.as_str() != "sim/entity_store/capture_manager.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "sim/capture_manager_state.rs"
+            && file.rel.as_str() != "sim/game_entity/wire.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn capture_manager(",
+                "fn capture_manager_at(",
+                "fn capture_manager_slot_at(",
+                "fn update_capture_manager(",
+                "fn install_capture_manager(",
+                "fn clear_capture_manager(",
+                "fn set_capture_manager_for_test(",
+                "fn into_mut_with_capture_manager(",
             ] {
                 assert!(
                     !production.contains(accessor),

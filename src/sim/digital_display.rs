@@ -68,7 +68,7 @@ pub fn values_for_display(
         }
         DigitalInfoType::Ammo => (entity.ammo()?.current(), object.ammo),
         DigitalInfoType::MindControl => {
-            let manager = entity.capture_manager()?;
+            let manager = sim.substrate.entities.capture_manager(entity.stable_id())?;
             let count = capture_effective_count(
                 &sim.substrate.entities,
                 &sim.interner,

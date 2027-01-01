@@ -802,7 +802,7 @@ fn worlds_with_objects_convert_from_the_writers_that_kept_managers_in_the_envelo
             let restored = GameSnapshot::load(&converted).unwrap().sim;
             let object = |id| restored.entities().get(id).unwrap();
             assert_eq!(
-                object(owner).capture_manager(),
+                restored.entities().capture_manager(owner),
                 snapshot.manager_stores.capture_managers().get(&owner),
                 "{layout:#010X}"
             );

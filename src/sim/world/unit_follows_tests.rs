@@ -363,12 +363,7 @@ fn mind_control_requires_the_follower_chain_to_transfer() {
                 accepted, !cycle,
                 "ra2={ra2}, cycle={cycle}, peer={peer_house}"
             );
-            let manager = sim
-                .entities()
-                .get(controller)
-                .unwrap()
-                .capture_manager()
-                .unwrap();
+            let manager = sim.entities().capture_manager(controller).unwrap();
             assert_eq!(
                 manager.victims().collect::<Vec<_>>(),
                 if cycle { vec![] } else { vec![head] }

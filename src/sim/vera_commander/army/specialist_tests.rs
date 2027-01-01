@@ -228,14 +228,7 @@ fn retail_controller_uses_a_live_link_against_the_other_tank() {
                     if matches!(e.payload,Command::Attack{attacker_id,target_id} if attacker_id==first && target_id==other)
                     {
                         assert!(v.unit(first).is_some());
-                        assert!(
-                            sim.entities()
-                                .get(unit)
-                                .unwrap()
-                                .capture_manager()
-                                .unwrap()
-                                .has_any()
-                        );
+                        assert!(sim.entities().capture_manager(unit).unwrap().has_any());
                         linked = true;
                     }
                     assert!(sim.apply_command("Americans", &e.payload, Some(rules)));

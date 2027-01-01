@@ -339,6 +339,7 @@ pub(crate) fn unit_damage_response(
             object,
             rules,
             capture_effective_count(&substrate.entities, interner, id, rules),
+            substrate.entities.capture_manager(id),
         ) <= 0
         || unit_core
             .health()

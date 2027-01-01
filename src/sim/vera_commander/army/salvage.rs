@@ -82,7 +82,7 @@ fn infestation_retreat(
         rules,
         sim.interner().object_type(u.type_id, rules)?,
     );
-    let manager = sim.entities().get(u.id)?.capture_manager()?;
+    let manager = sim.entities().capture_manager(u.id)?;
     let avoid = super::StructureAvoidance::new(sim, rules, view, profiles);
     std::iter::once(view.base_center)
         .chain(
@@ -121,7 +121,7 @@ pub(crate) fn plan(
         let Some(e) = sim.entities().get(u.id) else {
             continue;
         };
-        if let Some(manager) = e.capture_manager() {
+        if let Some(manager) = sim.entities().capture_manager(u.id) {
             for id in manager.victims() {
                 links.insert(id, u.id);
             }
@@ -160,8 +160,11 @@ pub(crate) fn plan(
         {
             return false;
         }
-        let unlimited = controller.is_some_and(|&id| sim.entities().get(id)
-            .and_then(|e| e.capture_manager()).is_some_and(|m| m.infinite()));
+        let unlimited = controller.is_some_and(|&id| {
+            sim.entities()
+                .capture_manager(id)
+                .is_some_and(|m| m.infinite())
+        });
         (controller.is_some() || wounded(u.hp, p.hp))
             && keep_fighting(unlimited, u.mission == Some(MissionType::Attack),
                 super::out_with_attack(state, u.id) || state.raiders.contains_key(&u.id),
@@ -173,9 +176,12 @@ pub(crate) fn plan(
         if reserve.contains(&u.id) || u.category != EntityCategory::Unit
             || u.docked || u.airborne || u.deploy_transitioning || u.invulnerable
             || (u.in_team && crate::sim::commander_bridge::in_team(sim, u.id))
-            || !sim.entities().get(u.id).is_some_and(|e| {
+            || !sim.entities().get(u.id).is_some_and(|_| {
                 (u.passengers > 0 || sim.entities().parasite(u.id).is_infested())
-                    && !e.capture_manager().is_some_and(|m| m.has_any())
+                    && !sim
+                        .entities()
+                        .capture_manager(u.id)
+                        .is_some_and(|m| m.has_any())
             })
             || !profiles.get(u.type_id).is_some_and(|p| p.speed > 0 && !p.flies && !p.naval)
         {
@@ -283,8 +289,7 @@ pub(crate) fn plan(
             || plants.is_empty()
             || sim
                 .entities()
-                .get(u.id)
-                .and_then(|e| e.capture_manager())
+                .capture_manager(u.id)
                 .is_some_and(|m| m.has_any())
         {
             continue;
@@ -393,8 +398,7 @@ fn neutrals(
             || !matches!(u.kind, Kind::Infantry | Kind::Vehicle)
             || !sim
                 .entities()
-                .get(u.id)
-                .and_then(|e| e.capture_manager())
+                .capture_manager(u.id)
                 .is_some_and(|m| !m.has_any())
             || !sim
                 .interner()

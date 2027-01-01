@@ -56,7 +56,7 @@ fn write_units(path: &std::path::Path) {
         },
         verify: |world, _| {
             let object = |name| world.entities().get(find(world, name)).unwrap();
-            let held = object("MIND").capture_manager().unwrap();
+            let held = world.entities().capture_manager(find(world, "MIND")).unwrap();
             assert!(held.victims_for_test().eq([find(world, "APC")]));
             assert_eq!(world.interner().resolve(object("APC").owner()), "Americans");
             assert_eq!(world.interner().resolve(object("RIG").owner()), "Russians");

@@ -484,7 +484,11 @@ impl Simulation {
             self.substrate.entities.get(id).map(|entity| {
                 let (max_control, infinite) =
                     crate::sim::capture_manager::mind_control_capacity(entity, destination, rules);
-                (max_control, infinite, entity.capture_manager().is_some())
+                (
+                    max_control,
+                    infinite,
+                    self.substrate.entities.capture_manager(id).is_some(),
+                )
             })
         else {
             return;
@@ -492,14 +496,15 @@ impl Simulation {
         let reset = rules.convert_reset_mind_control_for(source);
         if max_control > 0 {
             if !has_manager {
-                if let Some(entity) = self.substrate.entities.get_mut(id) {
-                    entity.install_capture_manager(Box::new(
+                self.substrate.entities.install_capture_manager(
+                    id,
+                    Some(Box::new(
                         crate::sim::capture_manager::CaptureManagerState::constructed(
                             max_control,
                             infinite,
                         ),
-                    ));
-                }
+                    )),
+                );
                 return;
             }
             if !reset {
@@ -518,8 +523,7 @@ impl Simulation {
                 let victims: Vec<u64> = self
                     .substrate
                     .entities
-                    .get(id)
-                    .and_then(|entity| entity.capture_manager())
+                    .capture_manager(id)
                     .map(|manager| {
                         manager
                             .nodes()
@@ -548,9 +552,7 @@ impl Simulation {
             if !self.substrate.entities.is_object_alive(id) {
                 return;
             }
-            if let Some(entity) = self.substrate.entities.get_mut(id) {
-                entity.clear_capture_manager();
-            }
+            self.substrate.entities.clear_capture_manager(id);
         }
     }
 }

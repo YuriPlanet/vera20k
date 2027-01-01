@@ -69,9 +69,12 @@ pub(in crate::sim::vera_commander) fn sell_captures(
             };
             let enemy = sim
                 .entities()
-                .get_if_object_alive(controller)
-                .filter(|e| e.owner() == view.owner)
-                .and_then(|e| e.capture_manager())
+                .capture_manager(controller)
+                .filter(|_| {
+                    sim.entities()
+                        .get_if_object_alive(controller)
+                        .is_some_and(|e| e.owner() == view.owner)
+                })
                 .and_then(|manager| manager.original_owner(id))
                 .is_some_and(|house| view.enemies.contains(&house));
             if !enemy || !eligible(b) {
@@ -150,13 +153,14 @@ fn sell_a_controlled_or_engineered_enemy_factory_but_keep_tech_and_returned_prop
     }
     let [controlled, engineered, returned, post, locked, handler] =
         std::array::from_fn(|i| own[i].id);
-    sim.entity_mut_for_test(handler)
-        .unwrap()
-        .set_capture_manager_for_test(Box::new(CaptureManagerState::with_nodes_for_test(&[
+    sim.entities_mut_for_test().set_capture_manager_for_test(
+        handler,
+        Some(CaptureManagerState::with_nodes_for_test(&[
             (controlled, enemy),
             (post, enemy),
             (locked, enemy),
-        ])));
+        ])),
+    );
     for id in [controlled, post, locked] {
         sim.entity_mut_for_test(id)
             .unwrap()

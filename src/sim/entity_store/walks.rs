@@ -147,6 +147,14 @@ impl<'a> LiveSlot<'a> {
     pub fn parasite(&self) -> &crate::sim::combat::parasite_state::FootParasite {
         self.store.parasite_at(self.slot)
     }
+
+    /// The object's capture manager, once installed.
+    #[inline]
+    pub fn capture_manager(
+        &self,
+    ) -> Option<&crate::sim::capture_manager_state::CaptureManagerState> {
+        self.store.capture_manager_at(self.slot)
+    }
 }
 
 impl EntityStore {
@@ -522,6 +530,14 @@ impl<'a> EntryMut<'a> {
         self.store.cols.hot.health(self.slot)
     }
 
+    /// Read the entry's capture manager without handing the entity out.
+    #[inline]
+    pub fn capture_manager(
+        &self,
+    ) -> Option<&crate::sim::capture_manager_state::CaptureManagerState> {
+        self.store.cols.capture_manager[self.slot].as_deref()
+    }
+
     /// Hand out the entry's cold entity alongside its [`HotMut`] view.
     #[inline]
     pub fn into_hot_mut(self) -> (&'a mut GameEntity, HotMut<'a>) {
@@ -532,5 +548,32 @@ impl<'a> EntryMut<'a> {
             .as_mut()
             .expect("the walk visits filled slots only");
         (entity, store.cols.hot.hot_mut(self.slot))
+    }
+
+    /// Hand out the entry's cold entity alongside its capture-manager
+    /// row, as one hand-out: a single `prepare_actor_edit` wakes once
+    /// and the entity is noted for the pointer-expiry index, as the
+    /// old `capture_manager_mut()` / `install_capture_manager()` /
+    /// `clear_capture_manager()` did. For snapshot restore, which
+    /// writes only the visited entity's own capture manager.
+    pub fn into_mut_with_capture_manager(
+        self,
+    ) -> (
+        &'a mut GameEntity,
+        &'a mut Option<Box<crate::sim::capture_manager_state::CaptureManagerState>>,
+    ) {
+        let id = self.id();
+        let store = self.store;
+        store.prepare_actor_edit(id, self.slot);
+        let super::Columns {
+            entities,
+            capture_manager,
+            ..
+        } = &mut store.cols;
+        let actor = entities[self.slot]
+            .as_mut()
+            .expect("the walk visits filled slots only");
+        let _ = actor.note_names();
+        (actor, &mut capture_manager[self.slot])
     }
 }

@@ -444,9 +444,6 @@ pub struct Attachments {
     /// Per-entity cloak, serialized in the snapshot manager block.
     #[serde(skip)]
     cloak: Option<Box<CloakRuntime>>,
-    /// Per-controller mind control, serialized in the same block.
-    #[serde(skip)]
-    capture_manager: Option<Box<crate::sim::capture_manager_state::CaptureManagerState>>,
     /// The approach pitch: zero at construction, written by the Fly approach
     /// and consumed by landing and Aircraft unload. Independent of body
     /// rocking and of the active or suspended locomotor.
@@ -2091,35 +2088,6 @@ impl GameEntity {
     pub fn passenger_role_mut(&mut self) -> &mut PassengerRole {
         let _ = self.note_names();
         &mut self.attachments_mut().passenger_role
-    }
-
-    /// The reversible mind-control manager owned by this controller, if any.
-    pub fn capture_manager(
-        &self,
-    ) -> Option<&crate::sim::capture_manager_state::CaptureManagerState> {
-        self.attachments.as_ref()?.capture_manager.as_deref()
-    }
-
-    pub fn capture_manager_mut(
-        &mut self,
-    ) -> Option<&mut crate::sim::capture_manager_state::CaptureManagerState> {
-        let _ = self.note_names();
-        self.attachments.as_mut()?.capture_manager.as_deref_mut()
-    }
-
-    pub fn install_capture_manager(
-        &mut self,
-        manager: Box<crate::sim::capture_manager_state::CaptureManagerState>,
-    ) {
-        let _ = self.note_names();
-        self.attachments_mut().capture_manager = Some(manager);
-    }
-
-    pub fn clear_capture_manager(&mut self) {
-        let _ = self.note_names();
-        if let Some(fields) = self.attachments.as_mut() {
-            fields.capture_manager = None;
-        }
     }
 
     /// The cloak runtime owned by this entity, if any.

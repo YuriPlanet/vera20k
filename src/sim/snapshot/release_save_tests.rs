@@ -837,9 +837,12 @@ fn resume_and_save_again(release: &str, layout: u32, mode: ScenarioGameMode) {
             };
             let owner = |name| sim.interner().resolve(find(name).1.owner());
             // The controller still holds the vehicle it took.
-            let (controller, mind) = find("MIND");
+            let (controller, _) = find("MIND");
             let (victim, held) = find("APC");
-            let manager = mind.capture_manager().expect("the saved capture manager");
+            let manager = sim
+                .entities()
+                .capture_manager(controller)
+                .expect("the saved capture manager");
             assert!(manager.victims_for_test().eq([victim]));
             assert_eq!(held.seldom.mind_control.controller(), Some(controller));
             assert_eq!((owner("APC"), owner("RIG")), ("Americans", "Russians"));

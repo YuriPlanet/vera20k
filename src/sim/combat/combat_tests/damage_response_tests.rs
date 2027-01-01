@@ -1413,9 +1413,7 @@ fn phobos_mind_control_threat_delay_scan_gate_uses_retail_weapons() {
     assert_eq!(
         sim.substrate
             .entities
-            .get(yuri)
-            .unwrap()
-            .capture_manager()
+            .capture_manager(yuri)
             .unwrap()
             .original_owner(victim),
         Some(russians)
