@@ -1,7 +1,6 @@
 //! Air locomotor Process visits with cell-list upkeep: the Fly phase
 //! completion and the Fly take-off callback.
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::NavTargetRef;
@@ -77,11 +76,21 @@ impl Simulation {
                 let stats = cruise_process(self, &mut runtime, stable_id, rules, effects);
                 reinstall_jumpjet_runtime(&mut self.substrate.entities, stable_id, runtime);
                 let stats = stats?;
-                // State 5's impact notice UnInits the wreck, so `Process`'s
+                // State 5's impact notice UnInits a wreck, so `Process`'s
                 // layer tail finds it dead (`0x0054B16C`); the object turn
-                // commits it.
+                // commits it. A soldier outlives the notice, which has set him
+                // on the ground or the deck (`0x00522B7D`), so the tail moves
+                // him down to that layer.
                 if stats.impact {
-                    return Ok(stats);
+                    if !self
+                        .substrate
+                        .entities
+                        .get(stable_id)
+                        .is_some_and(|entity| entity.category().is_infantry())
+                    {
+                        return Ok(stats);
+                    }
+                    self.crashed_soldier_impact(stable_id, rules, effects);
                 }
                 stats
             }
@@ -127,7 +136,7 @@ impl Simulation {
             return false;
         }
         let entity = self.substrate.entities.get(id).unwrap();
-        let non_landable_level = (entity.category() == EntityCategory::Aircraft)
+        let non_landable_level = (entity.category().is_aircraft())
             .then(|| {
                 self.interner
                     .object_type(entity.type_ref(), rules)

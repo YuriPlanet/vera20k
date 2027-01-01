@@ -13,11 +13,13 @@
 //!   module ([`MAP_MODULE`]), the map's `[VeraUI]` parts ([`MAP_LAYOUT`]),
 //!   and the player's co-pilot module ([`PLAYER_MODULE`]).
 //! - The mod module reads, writes and removes any non-player node. Under
-//!   `MapUI=overlay` the map module finds and reads any node but writes and
-//!   removes only the map's (`Refused` otherwise); under `MapUI=full` it
-//!   has the mod's rights. The player's co-pilot module writes and removes
-//!   only its own overlay nodes (`Refused` otherwise), and mod/map modules
-//!   cannot mutate player co-pilot nodes.
+//!   `MapUI=overlay` the map module finds and reads any non-player node but
+//!   writes and removes only the map's (`Refused` otherwise); under
+//!   `MapUI=full` it has the mod's rights. The player's co-pilot module finds,
+//!   reads, writes and removes only its own overlay nodes (`Refused`/
+//!   `NotFound` otherwise), cannot create or set `Dismissable` nodes or
+//!   `CaptureMapClick`, and mod/map modules cannot find, read, mutate or
+//!   receive events from player co-pilot nodes.
 //! - A mod module's top-level nodes go to [`Layer::Panels`]; the map's under
 //!   `MapUI=overlay`, the map's `[VeraUI]` parts always, and the player's
 //!   co-pilot nodes always go to [`Layer::Overlay`], drawn above the match
@@ -43,7 +45,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::ops::ControlFlow;
 
-use crate::render::ui_pictures::{ArtPlay, UiPictures};
+use crate::render::ui_pictures::{ArtFit, ArtPlay, UiPictures};
 use vera20k_gui::{Gui, Layer, NodeId, NodeKind, Origin, Prop, Rect, Refused, Value};
 use vera20k_wasm_ext::client::{
     CLIENT_CURSOR, REF_KIND_CLIENT_GLOBAL, REF_KIND_NODE, client_event, node_kind,
@@ -64,6 +66,52 @@ pub(crate) const MAP_MODULE: Origin = Origin::External(2);
 pub(crate) const MAP_LAYOUT: Origin = Origin::External(3);
 /// The player's co-pilot client module's nodes (`Copilots/<name>.wasm`).
 pub(crate) const PLAYER_MODULE: Origin = Origin::External(4);
+
+/// Auto Commander sends literal English captions. Keep the original for
+/// players whose installed language files predate these string-table keys.
+pub(super) const AUTO_COMMANDER_BUTTONS: [(&str, &str); 12] = [
+    ("Auto Commander: ON", "VERA:AutoCommanderOn"),
+    ("Auto Commander: OFF", "VERA:AutoCommanderOff"),
+    ("Settings", "VERA:AutoCommanderSettings"),
+    ("Close", "VERA:AutoCommanderClose"),
+    ("Build Base: ON", "VERA:AutoCommanderBuildOn"),
+    ("Build Base: OFF", "VERA:AutoCommanderBuildOff"),
+    ("Train Army: ON", "VERA:AutoCommanderTrainOn"),
+    ("Train Army: OFF", "VERA:AutoCommanderTrainOff"),
+    ("Fight & Attack: ON", "VERA:AutoCommanderFightOn"),
+    ("Fight & Attack: OFF", "VERA:AutoCommanderFightOff"),
+    ("Superweapons: ON", "VERA:AutoCommanderSuperweaponsOn"),
+    ("Superweapons: OFF", "VERA:AutoCommanderSuperweaponsOff"),
+];
+
+/// Only the loaded co-pilot's own buttons get its translations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PlayerLabels {
+    Original,
+    AutoCommander,
+}
+
+impl PlayerLabels {
+    fn for_file(file: &str) -> Self {
+        if crate::util::mod_library::module_name(file)
+            .is_some_and(|name| name.eq_ignore_ascii_case("Auto Commander"))
+        {
+            Self::AutoCommander
+        } else {
+            Self::Original
+        }
+    }
+
+    fn button(self, text: &str) -> &str {
+        if self == Self::Original {
+            return text;
+        }
+        AUTO_COMMANDER_BUTTONS
+            .iter()
+            .find_map(|&(caption, key)| (caption == text).then_some(key))
+            .unwrap_or(text)
+    }
+}
 
 /// The nine `Hold` values (appendix 8.3, enum 21), by their number.
 const HOLDS: [&str; 9] = [
@@ -225,6 +273,8 @@ enum Owner {
     /// The engine's and the mod's `veraui.ini`.
     Engine,
     Mod,
+    /// Stacked Multi-Mod `ui.wasm` layer (`Origin::External(100 + k)`).
+    ModLayer(u8),
     Map,
     /// The local player's co-pilot module (`Copilots/<name>.wasm`).
     Player,
@@ -234,26 +284,37 @@ impl Owner {
     fn of(origin: Origin) -> Self {
         match origin {
             MOD_MODULE => Owner::Mod,
+            Origin::External(n) if (100..132).contains(&n) => Owner::ModLayer((n - 100) as u8),
             MAP_MODULE | MAP_LAYOUT => Owner::Map,
             PLAYER_MODULE => Owner::Player,
             _ => Owner::Engine,
         }
     }
 
-    fn source(source: Source) -> Self {
-        match source {
-            Source::Mod => Owner::Mod,
-            Source::Map => Owner::Map,
-            Source::Player => Owner::Player,
+    fn for_slot_origin(origin: super::SlotOrigin) -> Self {
+        match origin {
+            super::SlotOrigin::Mod(0) => Owner::Mod,
+            super::SlotOrigin::Mod(k) => Owner::ModLayer(k),
+            super::SlotOrigin::Map => Owner::Map,
+            super::SlotOrigin::Player => Owner::Player,
         }
+    }
+
+    #[cfg(test)]
+    fn source(source: Source) -> Self {
+        Self::for_slot_origin(super::SlotOrigin::of_source(source))
     }
 }
 
-fn module_origin(source: Source) -> Origin {
-    match source {
-        Source::Mod => MOD_MODULE,
-        Source::Map => MAP_MODULE,
-        Source::Player => PLAYER_MODULE,
+fn slot_origin_of(origin: Origin) -> Option<super::SlotOrigin> {
+    match origin {
+        MOD_MODULE => Some(super::SlotOrigin::Mod(0)),
+        Origin::External(n) if (100..132).contains(&n) => {
+            Some(super::SlotOrigin::Mod((n - 100) as u8))
+        }
+        MAP_MODULE => Some(super::SlotOrigin::Map),
+        PLAYER_MODULE => Some(super::SlotOrigin::Player),
+        _ => None,
     }
 }
 
@@ -297,6 +358,11 @@ enum NodeProp {
     ArtFrames,
     ArtSpeed,
     ArtLoop,
+    /// A left press takes hold of the node until the button comes up
+    /// ([`Drag`]).
+    Draggable,
+    /// An image's or a button's picture fills the node.
+    ArtFit,
 }
 
 /// The cursor's properties (appendix 7.10, client global 3).
@@ -349,6 +415,8 @@ fn node_prop(prop: i32) -> Result<Option<NodeProp>, Invalid> {
         "ArtFrames" => NodeProp::ArtFrames,
         "ArtSpeed" => NodeProp::ArtSpeed,
         "ArtLoop" => NodeProp::ArtLoop,
+        "Draggable" => NodeProp::Draggable,
+        "ArtFit" => NodeProp::ArtFit,
         _ => return Ok(None),
     }))
 }
@@ -435,6 +503,16 @@ impl Place {
     }
 }
 
+/// What gives a node its `Dismiss` (appendix 7.10 `Dismissable`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Dismissal {
+    Never = 0,
+    /// A press outside it, which goes no further, and Esc.
+    PressOrEscape = 1,
+    /// Esc alone: a panel that stays while the player plays on.
+    Escape = 2,
+}
+
 /// One node a module holds a handle to.
 #[derive(Debug, Clone)]
 struct Record {
@@ -448,7 +526,8 @@ struct Record {
     gap: i32,
     clickable: bool,
     hoverable: bool,
-    dismissable: bool,
+    draggable: bool,
+    dismissable: Dismissal,
     /// A text over the battlefield stands on black (appendix 7.10
     /// `Backdrop`).
     backdrop: bool,
@@ -469,6 +548,10 @@ struct Record {
     art_play: ArtPlay,
     /// Its `ArtEnded` was given: it played once to its last frame.
     art_ended: bool,
+    /// How its picture sits on it.
+    art_fit: ArtFit,
+    /// `Tint` (`0xRRGGBB`): the colour it draws in instead of the side's.
+    tint: Option<u32>,
 }
 
 impl Record {
@@ -483,7 +566,8 @@ impl Record {
             // A button takes clicks unless told otherwise (appendix 7.10).
             clickable: kind == Kind::Button,
             hoverable: false,
-            dismissable: false,
+            draggable: false,
+            dismissable: Dismissal::Never,
             backdrop: true,
             value: None,
             command: None,
@@ -493,7 +577,7 @@ impl Record {
                 Box::new(Attached {
                     visible: true,
                     restyle: match owner {
-                        Owner::Mod => DecorationRestyle::Always,
+                        Owner::Mod | Owner::ModLayer(_) => DecorationRestyle::Always,
                         Owner::Map => DecorationRestyle::MapFull,
                         Owner::Player | Owner::Engine => DecorationRestyle::Never,
                     },
@@ -502,7 +586,15 @@ impl Record {
             }),
             art_play: ArtPlay::from(0),
             art_ended: false,
+            art_fit: ArtFit::Own,
+            tint: None,
         }
+    }
+
+    /// Whether it draws in a colour its `Tint` may say: a text, a button, a
+    /// bar or a list this tree places.
+    fn inked(&self) -> bool {
+        self.placed && matches!(self.kind, Kind::Text | Kind::Button | Kind::Bar | Kind::List)
     }
 
     /// Whether it plays a picture file's animation: an image or a button.
@@ -598,17 +690,40 @@ struct Cursor {
     cell: Option<(u16, u16)>,
 }
 
+/// How far the pointer moves on either axis from a press on a `Draggable`
+/// node before the press is a drag (screen pixels): the usual drag distance
+/// (`input::camera`). A shorter one is a click.
+const DRAG_DISTANCE: u32 = 4;
+
+/// The left press a `Draggable` node took hold of ([`UiTree::pointer_down`]).
+/// The pointer is that node's until the button comes up, wherever it goes.
+#[derive(Debug, Clone, Copy)]
+struct Drag {
+    serial: u64,
+    owner: Owner,
+    /// Where the press went down (screen pixels).
+    from: (i32, i32),
+    /// The `Click` value of the press, given on the release when the node
+    /// was not dragged.
+    row: i32,
+    /// Where the modules last heard the pointer is; `None` until the drag
+    /// starts ([`DRAG_DISTANCE`]).
+    told: Option<(i32, i32)>,
+}
+
 /// Client node handles and their sources, over the in-match `Gui`.
 pub(crate) struct UiTree {
     /// The node handles given to the modules; [`UiTree::find`] gives an
     /// engine node one the first time a module finds it.
     table: Table,
-    /// The nodes each module made, by `Source as usize`.
-    made: [usize; Source::COUNT],
-    events: Vec<ClientEvent>,
+    /// The nodes each slot origin made.
+    made: BTreeMap<super::SlotOrigin, usize>,
+    /// Pending client UI events partitioned by destination slot origin so
+    /// `Source::Player` and stacked `Mod(k)` layers stay isolated.
+    events: BTreeMap<super::SlotOrigin, Vec<ClientEvent>>,
     cursor: Cursor,
-    /// Each module's `CaptureMapClick`, by `Source as usize`.
-    capture: [bool; Source::COUNT],
+    /// Each slot origin's `CaptureMapClick`.
+    capture: BTreeMap<super::SlotOrigin, bool>,
     hovered: Option<NodeId>,
     /// The commands the map's buttons gave since the last take.
     commands: Vec<String>,
@@ -618,6 +733,8 @@ pub(crate) struct UiTree {
     /// The button of this tree's a left press went down on, until the
     /// release.
     held: Option<NodeId>,
+    /// The node a left press holds, until the release.
+    drag: Option<Drag>,
     /// Moves whenever [`UiTree::button_look`] or [`UiTree::backdrop`] may
     /// answer otherwise, for the redraw gate ([`UiTree::looks`]).
     looks: u64,
@@ -632,10 +749,11 @@ pub(crate) struct UiTree {
     /// The interface's clock (milliseconds) the animations play on
     /// ([`UiTree::set_clock`]).
     now_ms: u64,
-    /// Whether a player co-pilot slot is currently loaded, which reserves its
-    /// node slice out of the non-host share without shrinking mod/map limits
-    /// in matches without a co-pilot.
-    player_loaded: bool,
+    /// A loaded player co-pilot reserves its own share of nodes.
+    player: Option<PlayerLabels>,
+    /// Active stacked Multi-Mod `ui.wasm` layer indices (`k >= 1`) that receive
+    /// `Owner::Engine` and `MAP_CLICK` events.
+    active_mod_layers: Vec<u8>,
 }
 
 /// How one of the tree's buttons looks now ([`UiTree::button_look`]).
@@ -659,28 +777,27 @@ impl UiTree {
     pub(crate) fn new() -> Self {
         Self {
             table: Table::default(),
-            made: [0; Source::COUNT],
-            events: Vec::new(),
+            made: BTreeMap::new(),
+            events: BTreeMap::new(),
             cursor: Cursor::default(),
-            capture: [false; Source::COUNT],
+            capture: BTreeMap::new(),
             hovered: None,
             commands: Vec::new(),
             pointed: None,
             held: None,
+            drag: None,
             looks: 0,
             named_art: Vec::new(),
             pointer_seen: false,
             attached: 0,
             now_ms: 0,
-            player_loaded: false,
+            player: None,
+            active_mod_layers: Vec::new(),
         }
     }
 
-    /// Marks whether a player co-pilot slot is active in this match so mod and
-    /// map modules keep their full half of the non-host node cap whenever no
-    /// co-pilot is loaded.
-    pub(crate) fn set_player_loaded(&mut self, loaded: bool) {
-        self.player_loaded = loaded;
+    pub(crate) fn set_player(&mut self, file: Option<&str>) {
+        self.player = file.map(PlayerLabels::for_file);
     }
 
     /// The interface's clock is `now_ms`: what the nodes' animations play
@@ -717,11 +834,11 @@ impl UiTree {
             };
             if timeline.ended(record.art_play.position(now), false) {
                 record.art_ended = true;
-                ended.push(*serial);
+                ended.push((*serial, record.owner));
             }
         }
-        for serial in ended {
-            self.push(client_event::ART_ENDED, handle(serial), 0);
+        for (serial, owner) in ended {
+            self.push_node_event(owner, client_event::ART_ENDED, serial, 0);
         }
     }
 
@@ -781,7 +898,7 @@ impl UiTree {
     /// at least 1) and mod/map split the rest equally.
     fn cap(&self, gui: &Gui, source: Source) -> usize {
         let share = MOD_MODULE.share(gui.node_limit());
-        if !self.player_loaded {
+        if self.player.is_none() {
             return match source {
                 Source::Mod | Source::Map => share / 2,
                 Source::Player => 0,
@@ -791,6 +908,16 @@ impl UiTree {
         match source {
             Source::Player => player_cap,
             Source::Mod | Source::Map => share.saturating_sub(player_cap) / 2,
+        }
+    }
+
+    /// Whether `source`'s module may read a node of `owner`. Player co-pilots
+    /// may inspect only their own nodes; mod and map modules may inspect any
+    /// non-player node.
+    fn may_read(source: Source, owner: Owner) -> bool {
+        match source {
+            Source::Player => owner == Owner::Player,
+            Source::Mod | Source::Map => owner != Owner::Player,
         }
     }
 
@@ -807,6 +934,7 @@ impl UiTree {
     }
 
     /// `client_node_create`.
+    #[cfg(test)]
     pub(crate) fn create(
         &mut self,
         gui: &mut Gui,
@@ -816,6 +944,26 @@ impl UiTree {
         parent: i64,
         init: &[NodeInit],
     ) -> Result<(i64, Status), Invalid> {
+        self.create_for_origin(
+            gui,
+            super::SlotOrigin::of_source(source),
+            map_ui,
+            kind,
+            parent,
+            init,
+        )
+    }
+
+    pub(crate) fn create_for_origin(
+        &mut self,
+        gui: &mut Gui,
+        slot_origin: super::SlotOrigin,
+        map_ui: MapUi,
+        kind: i32,
+        parent: i64,
+        init: &[NodeInit],
+    ) -> Result<(i64, Status), Invalid> {
+        let source = slot_origin.abi_source();
         let kind = match Kind::created(kind)? {
             Ok(kind) => kind,
             Err(status) => return Ok((0, status)),
@@ -823,10 +971,10 @@ impl UiTree {
         if source == Source::Map && map_ui == MapUi::No {
             return Ok((0, Status::Refused));
         }
-        if self.made[source as usize] >= self.cap(gui, source) {
+        if self.made.get(&slot_origin).copied().unwrap_or(0) >= self.cap(gui, source) {
             return Ok((0, Status::Refused));
         }
-        let origin = module_origin(source);
+        let origin = slot_origin.gui_origin();
         if kind.attached() && parent != 0 {
             return Ok((0, Status::Refused));
         }
@@ -867,11 +1015,24 @@ impl UiTree {
         let serial = self.table.add(Record::new(
             node,
             kind,
-            Owner::source(source),
+            Owner::for_slot_origin(slot_origin),
             !kind.attached(),
         ));
-        self.made[source as usize] += 1;
+        *self.made.entry(slot_origin).or_insert(0) += 1;
         for value in init {
+            if source == Source::Player {
+                match node_prop(value.prop) {
+                    Ok(Some(NodeProp::Dismissable)) => {
+                        self.remove_subtree(gui, node);
+                        return Ok((0, Status::Refused));
+                    }
+                    Ok(_) => {}
+                    Err(invalid) => {
+                        self.remove_subtree(gui, node);
+                        return Err(invalid);
+                    }
+                }
+            }
             if let Err(invalid) = self.write(gui, serial, value.prop, value.value, None) {
                 self.remove_subtree(gui, node);
                 return Err(invalid);
@@ -926,8 +1087,9 @@ impl UiTree {
             if let Some(serial) = table.by_node.get(&id).copied() {
                 table.forget(serial);
             }
-            if let Some(source) = made_by(gui, id) {
-                let made = &mut self.made[source as usize];
+            if let Some(origin) = gui.origin(id).ok().and_then(slot_origin_of)
+                && let Some(made) = self.made.get_mut(&origin)
+            {
                 *made = made.saturating_sub(1);
             }
             if self.hovered == Some(id) {
@@ -949,23 +1111,44 @@ impl UiTree {
         }
     }
 
-    /// `client_node_find`: this source's nodes first, then the engine's,
-    /// the mod's and the map's; among one source's the first made. A
-    /// `veraui.ini` or `[VeraUI]` part is named by its part name, a
-    /// module's node by the `Name` it gave it ([`name`]).
+    /// `client_node_find`: for mod and map modules, this source's nodes first,
+    /// then the engine's and the other shared module's (never player co-pilot
+    /// nodes); for player co-pilots, only their own nodes. Among one source's
+    /// nodes, the first made. A `veraui.ini` or `[VeraUI]` part is named by
+    /// its part name, a module's node by the `Name` it gave it ([`name`]).
+    /// Record active stacked Multi-Mod `ui.wasm` layer indices (`k >= 1`).
+    pub(crate) fn set_active_mod_layers(&mut self, layers: Vec<u8>) {
+        self.active_mod_layers = layers;
+    }
+
+    #[cfg(test)]
     pub(crate) fn find(&mut self, gui: &Gui, source: Source, name: &str) -> (i64, Status) {
-        let own = Owner::source(source);
-        let order = [own, Owner::Engine, Owner::Mod, Owner::Map];
-        let table = &mut self.table;
-        for (at, &owner) in order.iter().enumerate() {
-            if order[..at].contains(&owner) {
-                continue;
+        self.find_for_origin(gui, super::SlotOrigin::of_source(source), name)
+    }
+
+    pub(crate) fn find_for_origin(
+        &mut self,
+        gui: &Gui,
+        slot_origin: super::SlotOrigin,
+        name: &str,
+    ) -> (i64, Status) {
+        let storage: [Owner; 3];
+        let order: &[Owner] = match slot_origin {
+            super::SlotOrigin::Player => &[Owner::Player],
+            super::SlotOrigin::Mod(0) => &[Owner::Mod, Owner::Engine, Owner::Map],
+            super::SlotOrigin::Mod(k) => {
+                storage = [Owner::ModLayer(k), Owner::Engine, Owner::Map];
+                &storage
             }
+            super::SlotOrigin::Map => &[Owner::Map, Owner::Engine, Owner::Mod],
+        };
+        let table = &mut self.table;
+        for &owner in order {
             let found = match owner {
                 Owner::Engine => [Origin::Host, Origin::Layout, Origin::Player]
                     .into_iter()
                     .find_map(|origin| gui.find_by(origin, name)),
-                Owner::Mod | Owner::Map | Owner::Player => table
+                Owner::Mod | Owner::ModLayer(_) | Owner::Map | Owner::Player => table
                     .records
                     .values()
                     .filter(|record| record.owner == owner)
@@ -991,21 +1174,42 @@ impl UiTree {
     pub(crate) fn get(
         &self,
         gui: &Gui,
+        source: Source,
         reference: i64,
         prop: i32,
     ) -> Result<(i64, Status), Invalid> {
-        self.get_with(gui, reference, prop, None)
+        self.get_with(gui, source, reference, prop, None)
     }
 
     /// [`Self::get`] with the picture files `pictures` the nodes' `ArtFrame`
     /// and `ArtFrames` read (none: a node shows its first of none).
+    #[cfg(test)]
     pub(crate) fn get_with(
         &self,
         gui: &Gui,
+        source: Source,
         reference: i64,
         prop: i32,
         pictures: Option<&UiPictures>,
     ) -> Result<(i64, Status), Invalid> {
+        self.get_with_origin(
+            gui,
+            super::SlotOrigin::of_source(source),
+            reference,
+            prop,
+            pictures,
+        )
+    }
+
+    pub(crate) fn get_with_origin(
+        &self,
+        gui: &Gui,
+        slot_origin: super::SlotOrigin,
+        reference: i64,
+        prop: i32,
+        pictures: Option<&UiPictures>,
+    ) -> Result<(i64, Status), Invalid> {
+        let source = slot_origin.abi_source();
         let serial = match target(reference) {
             Some(Target::Node(serial)) => serial,
             Some(Target::Cursor) => {
@@ -1013,7 +1217,9 @@ impl UiTree {
                     Some(CursorProp::X) => i64::from(self.cursor.x),
                     Some(CursorProp::Y) => i64::from(self.cursor.y),
                     Some(CursorProp::Cell) => self.cursor.cell.map_or(0, cell_ref),
-                    Some(CursorProp::CaptureMapClick) => i64::from(self.capture.contains(&true)),
+                    Some(CursorProp::CaptureMapClick) => {
+                        i64::from(self.capture.get(&slot_origin).copied().unwrap_or(false))
+                    }
                     None => return Ok((0, Status::Unsupported)),
                 };
                 return Ok((value, Status::Ok));
@@ -1021,11 +1227,15 @@ impl UiTree {
             Some(Target::OtherGlobal) => return Ok((0, Status::Unsupported)),
             None => return Err(Invalid(format!("{reference:#x} is no client reference"))),
         };
-        let Some(prop) = node_prop(prop)? else {
-            return Ok((0, Status::Unsupported));
-        };
+        prop_name(prop)?;
         let Some(record) = self.table.live(gui, serial) else {
             return Ok((0, Status::Gone));
+        };
+        if !Self::may_read(source, record.owner) {
+            return Ok((0, Status::Refused));
+        }
+        let Some(prop) = node_prop(prop)? else {
+            return Ok((0, Status::Unsupported));
         };
         if let Some(attached) = record.attached.as_deref() {
             return Ok(attached_get(attached, prop));
@@ -1061,9 +1271,10 @@ impl UiTree {
             NodeProp::Enabled if matches!(record.kind, Kind::Button | Kind::List) => {
                 bool_prop(Prop::Enabled)
             }
-            NodeProp::Dismissable => i64::from(record.dismissable),
+            NodeProp::Dismissable => record.dismissable as i64,
             NodeProp::Clickable => i64::from(record.clickable),
             NodeProp::Hoverable => i64::from(record.hoverable),
+            NodeProp::Draggable if record.placed => i64::from(record.draggable),
             NodeProp::Backdrop if record.kind == Kind::Text => i64::from(record.backdrop),
             NodeProp::Fill if record.kind == Kind::Bar => match gui.get(node, Prop::Fill) {
                 Ok(Some(Value::Int(fill))) => i64::from(*fill),
@@ -1071,6 +1282,8 @@ impl UiTree {
             },
             NodeProp::ArtSpeed if record.plays_art() => i64::from(record.art_play.speed()),
             NodeProp::ArtLoop if record.plays_art() => i64::from(record.art_play.looped()),
+            NodeProp::ArtFit if record.placed && record.plays_art() => record.art_fit as i64,
+            NodeProp::Tint if record.inked() => record.tint.map_or(-1, i64::from),
             NodeProp::ArtFrames if record.plays_art() => art_name(gui, node)
                 .zip(pictures)
                 .map_or(0, |(name, pictures)| pictures.frame_count(name) as i64),
@@ -1106,6 +1319,7 @@ impl UiTree {
         clippy::too_many_arguments,
         reason = "set's, and the pictures it reads"
     )]
+    #[cfg(test)]
     pub(crate) fn set_with(
         &mut self,
         gui: &mut Gui,
@@ -1116,12 +1330,41 @@ impl UiTree {
         value: i64,
         pictures: Option<&UiPictures>,
     ) -> Result<Status, Invalid> {
+        self.set_with_origin(
+            gui,
+            super::SlotOrigin::of_source(source),
+            map_ui,
+            reference,
+            prop,
+            value,
+            pictures,
+        )
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "set's, and the pictures it reads"
+    )]
+    pub(crate) fn set_with_origin(
+        &mut self,
+        gui: &mut Gui,
+        slot_origin: super::SlotOrigin,
+        map_ui: MapUi,
+        reference: i64,
+        prop: i32,
+        value: i64,
+        pictures: Option<&UiPictures>,
+    ) -> Result<Status, Invalid> {
+        let source = slot_origin.abi_source();
         let serial = match target(reference) {
             Some(Target::Node(serial)) => serial,
             Some(Target::Cursor) => {
                 return Ok(match cursor_prop(prop)? {
+                    Some(CursorProp::CaptureMapClick) if source == Source::Player => {
+                        Status::Refused
+                    }
                     Some(CursorProp::CaptureMapClick) => {
-                        self.capture[source as usize] = value != 0;
+                        self.capture.insert(slot_origin, value != 0);
                         Status::Ok
                     }
                     // Read only.
@@ -1223,7 +1466,14 @@ impl UiTree {
                 gui_set(gui, Prop::Enabled, Value::Bool(value != 0))
             }
             NodeProp::Dismissable => {
-                record.dismissable = value != 0;
+                if record.owner == Owner::Player {
+                    return Ok(Status::Refused);
+                }
+                record.dismissable = match value {
+                    0 => Dismissal::Never,
+                    2 => Dismissal::Escape,
+                    _ => Dismissal::PressOrEscape,
+                };
                 Status::Ok
             }
             NodeProp::Clickable => {
@@ -1232,6 +1482,11 @@ impl UiTree {
             }
             NodeProp::Hoverable => {
                 record.hoverable = value != 0;
+                Status::Ok
+            }
+            // The engine's own nodes stay where it places them.
+            NodeProp::Draggable if record.placed => {
+                record.draggable = value != 0;
                 Status::Ok
             }
             NodeProp::Backdrop if record.kind == Kind::Text => {
@@ -1281,12 +1536,37 @@ impl UiTree {
                 }
             }
             NodeProp::ArtFrames if record.plays_art() => Status::Refused,
+            NodeProp::ArtFit if record.placed && record.plays_art() => {
+                let fit = match value {
+                    0 => ArtFit::Own,
+                    1 => ArtFit::Stretch,
+                    2 => ArtFit::Cut,
+                    _ => return Ok(Status::Refused),
+                };
+                if record.art_fit != fit {
+                    record.art_fit = fit;
+                    // Not the GUI's: the redraw gate learns of it here.
+                    self.looks += 1;
+                }
+                Status::Ok
+            }
+            NodeProp::Tint if record.inked() => {
+                let Ok(tint) = tint(value) else {
+                    return Ok(Status::Refused);
+                };
+                if record.tint != tint {
+                    record.tint = tint;
+                    self.looks += 1;
+                }
+                Status::Ok
+            }
             _ => Status::Unsupported,
         })
     }
 
     /// `client_set_bytes` on a node: `Name` (see [`name`]), `Label`, `Art`,
     /// `Items` (one entry a line), `ItemTooltips`.
+    #[cfg(test)]
     pub(crate) fn set_bytes(
         &mut self,
         gui: &mut Gui,
@@ -1296,6 +1576,26 @@ impl UiTree {
         prop: i32,
         bytes: &[u8],
     ) -> Result<Status, Invalid> {
+        self.set_bytes_for_origin(
+            gui,
+            super::SlotOrigin::of_source(source),
+            map_ui,
+            reference,
+            prop,
+            bytes,
+        )
+    }
+
+    pub(crate) fn set_bytes_for_origin(
+        &mut self,
+        gui: &mut Gui,
+        slot_origin: super::SlotOrigin,
+        map_ui: MapUi,
+        reference: i64,
+        prop: i32,
+        bytes: &[u8],
+    ) -> Result<Status, Invalid> {
+        let source = slot_origin.abi_source();
         let serial = match target(reference) {
             Some(Target::Node(serial)) => serial,
             Some(Target::Cursor | Target::OtherGlobal) => {
@@ -1315,7 +1615,7 @@ impl UiTree {
             return Ok(Status::Refused);
         }
         if prop == Some(NodeProp::Name) {
-            return Ok(name(gui, table, source, serial, text));
+            return Ok(name_for_origin(gui, table, slot_origin, serial, text));
         }
         let Some(record) = table.records.get_mut(&serial) else {
             return Ok(Status::Gone);
@@ -1358,7 +1658,12 @@ impl UiTree {
                 if record.value.take().is_some() {
                     let _ = gui.clear(node, Prop::Text);
                 }
-                (Prop::Label, Value::Text(text.to_owned()))
+                let label = if slot_origin.is_player() && record.kind == Kind::Button {
+                    self.player.map_or(text, |player| player.button(text))
+                } else {
+                    text
+                };
+                (Prop::Label, Value::Text(label.to_owned()))
             }
             (Some(NodeProp::Art), Kind::Button | Kind::Image) => {
                 (Prop::Art, Value::Text(text.to_owned()))
@@ -1408,8 +1713,17 @@ impl UiTree {
     /// one of its nodes (for the mod also the engine's and its
     /// `veraui.ini` parts), or a `MapClick` while it captures map clicks.
     /// Player co-pilots (`Source::Player`) never receive input-order exemptions.
+    #[cfg(test)]
     pub(crate) fn module_input(&self, source: Source, event: &ClientEvent) -> bool {
-        if source == Source::Player {
+        self.module_input_for_origin(super::SlotOrigin::of_source(source), event)
+    }
+
+    pub(crate) fn module_input_for_origin(
+        &self,
+        origin: super::SlotOrigin,
+        event: &ClientEvent,
+    ) -> bool {
+        if origin.is_player() {
             return false;
         }
         match event.kind {
@@ -1418,25 +1732,40 @@ impl UiTree {
                 self.table
                     .records
                     .get(&serial)
-                    .is_some_and(|record| match source {
-                        Source::Mod => matches!(record.owner, Owner::Mod | Owner::Engine),
-                        Source::Map => record.owner == Owner::Map,
-                        Source::Player => false,
+                    .is_some_and(|record| match origin {
+                        super::SlotOrigin::Mod(0) => {
+                            matches!(record.owner, Owner::Mod | Owner::Engine)
+                        }
+                        super::SlotOrigin::Mod(k) => record.owner == Owner::ModLayer(k),
+                        super::SlotOrigin::Map => record.owner == Owner::Map,
+                        super::SlotOrigin::Player => false,
                     })
             }
-            client_event::MAP_CLICK => self.capture[source as usize],
+            client_event::MAP_CLICK => self.capture.get(&origin).copied().unwrap_or(false),
             _ => false,
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn remove_source(&mut self, gui: &mut Gui, source: Source) {
+        self.remove_origin_slot(gui, super::SlotOrigin::of_source(source));
+    }
+
+    pub(crate) fn remove_origin_slot(&mut self, gui: &mut Gui, origin: super::SlotOrigin) {
         self.attached += 1;
-        gui.remove_origin(module_origin(source));
+        gui.remove_origin(origin.gui_origin());
         self.table.prune(gui);
-        self.made[source as usize] = 0;
-        self.capture[source as usize] = false;
-        if source == Source::Player {
-            self.player_loaded = false;
+        self.drop_lost_drag(gui);
+        self.made.remove(&origin);
+        self.capture.remove(&origin);
+        self.events.remove(&origin);
+        if origin.is_player() {
+            self.player = None;
+        }
+        if let super::SlotOrigin::Mod(k) = origin
+            && k > 0
+        {
+            self.active_mod_layers.retain(|&layer| layer != k);
         }
         if self
             .hovered
@@ -1494,9 +1823,23 @@ impl UiTree {
             .is_none_or(|record| record.backdrop)
     }
 
+    /// How node `node`'s picture sits on it (appendix 7.10 `ArtFit`).
+    pub(crate) fn art_fit(&self, node: NodeId) -> ArtFit {
+        self.table
+            .of_node(node)
+            .map_or(ArtFit::Own, |record| record.art_fit)
+    }
+
+    /// The colour node `node` draws in instead of the side's (appendix 7.10
+    /// `Tint`), `0xRRGGBB`.
+    pub(crate) fn tint(&self, node: NodeId) -> Option<u32> {
+        self.table.of_node(node)?.tint
+    }
+
     /// What the buttons' looks are judged by in a redraw
     /// (`paint::layers_key`): it moves with every change of
-    /// [`UiTree::button_look`]'s answers.
+    /// [`UiTree::button_look`]'s, [`UiTree::backdrop`]'s,
+    /// [`UiTree::art_fit`]'s and [`UiTree::tint`]'s answers.
     pub(crate) fn looks(&self) -> u64 {
         self.looks
     }
@@ -1505,17 +1848,32 @@ impl UiTree {
     /// click.
     fn button_at(&self, gui: &Gui, x: i32, y: i32) -> Option<NodeId> {
         let table = &self.table;
-        clicked_at(table, gui, x, y).filter(|&id| {
+        pressed_at(table, gui, x, y).filter(|&id| {
             table
                 .of_node(id)
                 .is_some_and(|record| record.placed && record.kind == Kind::Button)
         })
     }
 
-    /// The frame's `Click`, `Hover`, `Dismiss` and `MapClick` events, for
-    /// every client module.
-    pub(crate) fn take_events(&mut self, out: &mut Vec<ClientEvent>) {
-        out.append(&mut self.events);
+    /// The frame's `Click`, `Hover`, `Dismiss`, `ArtEnded`, and `MapClick`
+    /// events, partitioned per destination source.
+    #[cfg(test)]
+    pub(crate) fn take_events(&mut self) -> [Vec<ClientEvent>; Source::COUNT] {
+        let mut by_origin = self.take_events_by_origin();
+        [
+            by_origin.remove(&super::SlotOrigin::Mod(0)).unwrap_or_default(),
+            by_origin.remove(&super::SlotOrigin::Map).unwrap_or_default(),
+            by_origin.remove(&super::SlotOrigin::Player).unwrap_or_default(),
+        ]
+    }
+
+    pub(crate) fn take_events_by_origin(&mut self) -> BTreeMap<super::SlotOrigin, Vec<ClientEvent>> {
+        std::mem::take(&mut self.events)
+    }
+
+    /// Drops queued tree events when no client Wasm slots are loaded.
+    pub(crate) fn clear_events(&mut self) {
+        self.events.clear();
     }
 
     /// The `Command=`s of the map's buttons clicked since the last take, for
@@ -1540,25 +1898,182 @@ impl UiTree {
             .filter(|extra| !extra.is_empty())
     }
 
-    fn push(&mut self, kind: i32, reference: i64, value: i32) {
-        self.events.push(ClientEvent {
-            kind,
-            source: Source::Mod,
-            reference,
-            id: -1,
-            value,
-            data: Vec::new(),
-        });
+    fn push_for(&mut self, source: Source, kind: i32, reference: i64, value: i32) {
+        self.push_for_origin(super::SlotOrigin::of_source(source), kind, reference, value);
+    }
+
+    fn push_for_origin(
+        &mut self,
+        origin: super::SlotOrigin,
+        kind: i32,
+        reference: i64,
+        value: i32,
+    ) {
+        self.events
+            .entry(origin)
+            .or_default()
+            .push(event(kind, reference, -1, value));
+    }
+
+    /// Routes node-scoped UI events (`Click`, `Hover`, `Dismiss`, `ArtEnded`,
+    /// the drags') to the [`listeners`] of the node's `owner`.
+    fn push_node_event(&mut self, owner: Owner, kind: i32, serial: u64, value: i32) {
+        match owner {
+            Owner::ModLayer(k) => {
+                self.push_for_origin(super::SlotOrigin::Mod(k), kind, handle(serial), value);
+            }
+            Owner::Engine => {
+                for &source in listeners(Owner::Engine) {
+                    self.push_for(source, kind, handle(serial), value);
+                }
+                let layers = self.active_mod_layers.clone();
+                for k in layers {
+                    self.push_for_origin(super::SlotOrigin::Mod(k), kind, handle(serial), value);
+                }
+            }
+            other => {
+                for &source in listeners(other) {
+                    self.push_for(source, kind, handle(serial), value);
+                }
+            }
+        }
+    }
+
+    /// `DragStarted` or `DragMoved` (`kind`) at `x`, `y`. A move right after
+    /// a move of the same node takes its place: the modules hear where the
+    /// pointer is now, not every step it took, so a fast mouse does not
+    /// fill the frame's events.
+    fn push_drag(&mut self, drag: Drag, kind: i32, (x, y): (i32, i32)) {
+        let told = event(kind, handle(drag.serial), x, y);
+        let push_one = |events: &mut BTreeMap<super::SlotOrigin, Vec<ClientEvent>>,
+                        origin: super::SlotOrigin| {
+            let queue = events.entry(origin).or_default();
+            match queue.last_mut() {
+                Some(last)
+                    if kind == client_event::DRAG_MOVED
+                        && last.kind == kind
+                        && last.reference == told.reference =>
+                {
+                    *last = told.clone();
+                }
+                _ => queue.push(told.clone()),
+            }
+        };
+        match drag.owner {
+            Owner::ModLayer(k) => push_one(&mut self.events, super::SlotOrigin::Mod(k)),
+            Owner::Engine => {
+                for &source in listeners(Owner::Engine) {
+                    push_one(&mut self.events, super::SlotOrigin::of_source(source));
+                }
+                for &k in &self.active_mod_layers {
+                    push_one(&mut self.events, super::SlotOrigin::Mod(k));
+                }
+            }
+            other => {
+                for &source in listeners(other) {
+                    push_one(&mut self.events, super::SlotOrigin::of_source(source));
+                }
+            }
+        }
+    }
+
+    /// The pointer is at `x`, `y` while a node holds it: the drag starts
+    /// [`DRAG_DISTANCE`] from the press, and each new place is told once. A
+    /// button dragged comes up again.
+    fn drag_to(&mut self, x: i32, y: i32) {
+        let Some(mut drag) = self.drag else {
+            return;
+        };
+        if drag.told.is_none() {
+            let (from_x, from_y) = drag.from;
+            if x.abs_diff(from_x).max(y.abs_diff(from_y)) < DRAG_DISTANCE {
+                return;
+            }
+            self.push_drag(drag, client_event::DRAG_STARTED, drag.from);
+            if self.held.take().is_some() | self.pointed.take().is_some() {
+                self.looks += 1;
+            }
+        }
+        if drag.told != Some((x, y)) {
+            self.push_drag(drag, client_event::DRAG_MOVED, (x, y));
+            drag.told = Some((x, y));
+        }
+        self.drag = Some(drag);
+    }
+
+    /// The node that held the pointer has it no longer: `DragEnded`, its
+    /// value 1 when the button came up (`released`), 0 when the pointer was
+    /// taken away. A press that never became a drag gives none.
+    fn end_drag(&mut self, released: bool) {
+        if let Some(drag) = self.drag.take()
+            && drag.told.is_some()
+        {
+            self.push_node_event(
+                drag.owner,
+                client_event::DRAG_ENDED,
+                drag.serial,
+                i32::from(released),
+            );
+        }
+    }
+
+    /// Ends a drag whose node went, was hidden or is `Draggable` no more.
+    fn drop_lost_drag(&mut self, gui: &Gui) {
+        if self.drag.is_some_and(|drag| {
+            !self
+                .table
+                .live(gui, drag.serial)
+                .is_some_and(|record| record.draggable && gui.shown(record.node))
+        }) {
+            self.end_drag(false);
+        }
+    }
+
+    /// The game took the pointer away (the window lost it, a menu opened):
+    /// what a press held is let go, as if it was never pressed.
+    pub(crate) fn cancel_pointer(&mut self) {
+        if self.held.take().is_some() {
+            self.looks += 1;
+        }
+        self.end_drag(false);
+    }
+
+    /// Whether a node holds the pointer ([`Drag`]): the game neither scrolls
+    /// at the screen's edge nor hovers anything meanwhile.
+    pub(crate) fn holds_pointer(&self) -> bool {
+        self.drag.is_some()
+    }
+
+    /// Whether a press where the pointer is would go to a node this tree
+    /// places, not to the game.
+    pub(crate) fn over_node(&self, gui: &Gui) -> bool {
+        let Cursor { x, y, .. } = self.cursor;
+        self.holds_pointer()
+            || self.pointer_seen
+                && pressed_at(&self.table, gui, x, y)
+                    .and_then(|node| self.table.of_node(node))
+                    .is_some_and(|record| record.placed)
     }
 
     /// The pointer moved to `x`, `y` (screen pixels), over map cell `cell`
     /// (none off the map): the cursor's `X`, `Y` and `Cell`, `Hover` as it
     /// enters and leaves `Hoverable` nodes, and the button it is over
-    /// ([`UiTree::button_look`]).
+    /// ([`UiTree::button_look`]). While a node holds the pointer
+    /// ([`Drag`]), that node's drag alone.
     pub(crate) fn pointer_move(&mut self, gui: &Gui, x: i32, y: i32, cell: Option<(u16, u16)>) {
         self.cursor = Cursor { x, y, cell };
         self.pointer_seen = true;
+        if self.holds_pointer() {
+            self.drag_to(x, y);
+            return;
+        }
         self.point_at(gui, x, y);
+        self.hover_at(gui, x, y);
+    }
+
+    /// `Hover` for the `Hoverable` node the pointer left and the one it is
+    /// over at `x`, `y` now.
+    fn hover_at(&mut self, gui: &Gui, x: i32, y: i32) {
         let table = &self.table;
         let over = gui.top_at(&POINTER_LAYERS, x, y, |id| {
             table.of_node(id).is_some_and(|record| record.hoverable)
@@ -1568,14 +2083,17 @@ impl UiTree {
         }
         let left = self
             .hovered
-            .and_then(|node| table.by_node.get(&node).copied());
-        let entered = over.and_then(|node| table.by_node.get(&node).copied());
+            .and_then(|node| table.by_node.get(&node).copied())
+            .and_then(|serial| table.records.get(&serial).map(|record| (serial, record.owner)));
+        let entered = over
+            .and_then(|node| table.by_node.get(&node).copied())
+            .and_then(|serial| table.records.get(&serial).map(|record| (serial, record.owner)));
         self.hovered = over;
-        if let Some(serial) = left {
-            self.push(client_event::HOVER, handle(serial), 0);
+        if let Some((serial, owner)) = left {
+            self.push_node_event(owner, client_event::HOVER, serial, 0);
         }
-        if let Some(serial) = entered {
-            self.push(client_event::HOVER, handle(serial), 1);
+        if let Some((serial, owner)) = entered {
+            self.push_node_event(owner, client_event::HOVER, serial, 1);
         }
     }
 
@@ -1583,16 +2101,20 @@ impl UiTree {
     /// map cell under it when the press would reach the map (none over the
     /// sidebar, a chrome control or off the map). In order:
     ///
-    /// - `Dismiss` for each shown `Dismissable` node the press is outside.
-    /// - `Click` on the topmost `Clickable` node under it (an enabled one,
-    ///   for a button or a list), its value the list row or −1; a right
-    ///   press only stops there. A map button's command is given too.
+    /// - `Dismiss` for each shown node the press is outside whose
+    ///   `Dismissable` is 1.
+    /// - The topmost `Clickable` or `Draggable` node under it (an enabled
+    ///   one, for a button or a list) takes it; a right press only stops
+    ///   there. A `Draggable` one holds the pointer until the release
+    ///   ([`Drag`]), and what the press was shows then. Another gets its
+    ///   `Click`, the value the list row or −1. A map button's command is
+    ///   given with its click.
     /// - Otherwise `MapClick` with the cell.
     ///
-    /// True: consumed, the game must not see it (a `Dismiss` press, a click
-    /// on a module's or the map's node, or a map click under
-    /// `CaptureMapClick`). A click on an engine node found by a module is
-    /// not consumed: the chrome acts on it as before.
+    /// True: consumed, the game must not see it (a `Dismiss` press, a press
+    /// on a module's or the map's node, any while a node holds the pointer,
+    /// or a map click under `CaptureMapClick`). A click on an engine node
+    /// found by a module is not consumed: the chrome acts on it as before.
     pub(crate) fn pointer_down(
         &mut self,
         gui: &mut Gui,
@@ -1601,6 +2123,13 @@ impl UiTree {
         button: u8,
         cell: Option<(u16, u16)>,
     ) -> bool {
+        if self.holds_pointer() {
+            if button != 0 {
+                return true;
+            }
+            // Its release never came.
+            self.end_drag(false);
+        }
         let (mut consumed, mut handled) = (false, false);
         self.point_at(gui, x, y);
         if button == 0 && self.pointed.is_some() && self.held != self.pointed {
@@ -1608,11 +2137,11 @@ impl UiTree {
             self.looks += 1;
         }
         let table = &self.table;
-        let dismissed: Vec<u64> = table
+        let dismissed: Vec<(u64, Owner)> = table
             .records
             .iter()
             .filter(|(_, record)| {
-                record.dismissable
+                record.dismissable == Dismissal::PressOrEscape
                     && gui.tree().kind(record.node).is_ok()
                     && gui.shown(record.node)
                     && !gui
@@ -1620,50 +2149,100 @@ impl UiTree {
                         .screen_hit_rect(record.node)
                         .is_ok_and(|rect| rect.contains(x, y))
             })
-            .map(|(serial, _)| *serial)
+            .map(|(serial, record)| (*serial, record.owner))
             .collect();
-        let clicked = clicked_at(table, gui, x, y);
-        let clicked = clicked.and_then(|node| {
+        let pressed = pressed_at(table, gui, x, y);
+        let pressed = pressed.and_then(|node| {
             let serial = *table.by_node.get(&node)?;
             let record = table.records.get(&serial)?;
-            Some((
-                node,
-                serial,
-                record.kind,
-                record.command.clone(),
-                record.row_height,
-            ))
+            let row = match record.kind {
+                Kind::List => list_row(gui, node, y, record.row_height).map_or(-1, |row| row as i32),
+                _ => -1,
+            };
+            Some((node, serial, record.owner, record.draggable, row))
         });
-        for serial in dismissed {
-            self.push(client_event::DISMISS, handle(serial), -1);
+        for (serial, owner) in dismissed {
+            self.push_node_event(owner, client_event::DISMISS, serial, -1);
             consumed = true;
             handled = true;
         }
-        if let Some((node, serial, kind, command, row_height)) = clicked {
+        if let Some((node, serial, owner, draggable, row)) = pressed {
             handled = true;
             consumed |= !gui.layer(node).is_ok_and(Layer::host_only);
-            if button == 0 {
-                let value = match kind {
-                    Kind::List => list_row(gui, node, y, row_height).map_or(-1, |row| row as i32),
-                    _ => -1,
-                };
-                self.push(client_event::CLICK, handle(serial), value);
-                self.commands.extend(command);
+            match button {
+                0 if draggable => {
+                    self.drag = Some(Drag {
+                        serial,
+                        owner,
+                        from: (x, y),
+                        row,
+                        told: None,
+                    });
+                }
+                0 => self.click(serial, row),
+                _ => {}
             }
         }
         if !handled && let Some(cell) = cell {
-            self.push(client_event::MAP_CLICK, cell_ref(cell), i32::from(button));
-            consumed = self.capture.contains(&true);
+            let reference = cell_ref(cell);
+            let button = i32::from(button);
+            let captured = self.capture.values().copied().any(|on| on);
+            self.push_for(Source::Mod, client_event::MAP_CLICK, reference, button);
+            let layers = self.active_mod_layers.clone();
+            for k in layers {
+                self.push_for_origin(
+                    super::SlotOrigin::Mod(k),
+                    client_event::MAP_CLICK,
+                    reference,
+                    button,
+                );
+            }
+            self.push_for(Source::Map, client_event::MAP_CLICK, reference, button);
+            if !captured {
+                self.push_for(Source::Player, client_event::MAP_CLICK, reference, button);
+            }
+            consumed = captured;
         }
         consumed
     }
 
-    /// A mouse release (`button` 0 left, 1 right): a held button comes up.
-    /// A release gives no event (a press clicks, appendix 4.6).
-    pub(crate) fn pointer_up(&mut self, button: u8) {
-        if button == 0 && self.held.take().is_some() {
+    /// `Click` on node `serial`, `row` its value, with a map button's
+    /// command.
+    fn click(&mut self, serial: u64, row: i32) {
+        let Some(record) = self.table.records.get(&serial) else {
+            return;
+        };
+        let (owner, command) = (record.owner, record.command.clone());
+        self.push_node_event(owner, client_event::CLICK, serial, row);
+        self.commands.extend(command);
+    }
+
+    /// A mouse release (`button` 0 left, 1 right) at `x`, `y`: a held button
+    /// comes up, and a node that held the pointer lets it go: `DragEnded`
+    /// when it was dragged, `Click` when it was not and still takes one. Any
+    /// other release gives no event (a press clicks, appendix 4.6).
+    pub(crate) fn pointer_up(&mut self, gui: &Gui, x: i32, y: i32, button: u8) {
+        if button != 0 {
+            return;
+        }
+        if self.held.take().is_some() {
             self.looks += 1;
         }
+        self.drag_to(x, y);
+        let Some(drag) = self.drag else {
+            return;
+        };
+        self.end_drag(true);
+        let clicks = drag.told.is_none()
+            && self.table.live(gui, drag.serial).is_some_and(|record| {
+                record.clickable && gui.shown(record.node) && takes_press(gui, record)
+            });
+        if clicks {
+            self.click(drag.serial, drag.row);
+        }
+        // Nothing hovered while the node held the pointer.
+        self.point_at(gui, x, y);
+        self.hover_at(gui, x, y);
     }
 
     /// The button the pointer is over at `x`, `y` now.
@@ -1675,20 +2254,29 @@ impl UiTree {
         }
     }
 
-    /// Esc: `Dismiss` for each shown `Dismissable` node; true when there
-    /// was one.
+    fn open_panels<'a>(&'a self, gui: &'a Gui) -> impl Iterator<Item = (&'a u64, &'a Record)> {
+        self.table.records.iter().filter(|(_, record)| {
+            record.dismissable != Dismissal::Never
+                && gui.tree().kind(record.node).is_ok()
+                && gui.shown(record.node)
+        })
+    }
+
+    pub(super) fn panel_rects<'a>(&'a self, gui: &'a Gui) -> impl Iterator<Item = Rect> + 'a {
+        self.open_panels(gui)
+            .filter_map(|(_, record)| gui.tree().screen_rect(record.node).ok())
+            .filter(|rect| rect.w > 0 && rect.h > 0)
+    }
+
+    /// Esc: `Dismiss` for each shown `Dismissable` node (1 or 2); true when
+    /// there was one.
     pub(crate) fn key_escape(&mut self, gui: &Gui) -> bool {
-        let dismissed: Vec<u64> = self
-            .table
-            .records
-            .iter()
-            .filter(|(_, record)| {
-                record.dismissable && gui.tree().kind(record.node).is_ok() && gui.shown(record.node)
-            })
-            .map(|(serial, _)| *serial)
+        let dismissed: Vec<(u64, Owner)> = self
+            .open_panels(gui)
+            .map(|(serial, record)| (*serial, record.owner))
             .collect();
-        for &serial in &dismissed {
-            self.push(client_event::DISMISS, handle(serial), -1);
+        for &(serial, owner) in &dismissed {
+            self.push_node_event(owner, client_event::DISMISS, serial, -1);
         }
         !dismissed.is_empty()
     }
@@ -1799,9 +2387,10 @@ impl UiTree {
                 let _ = gui.set(node, Prop::Rect, Value::Rect(rect));
             }
         }
+        self.drop_lost_drag(gui);
         // A button that came, went, moved or was disabled under a still
         // pointer.
-        if self.pointer_seen {
+        if self.pointer_seen && !self.holds_pointer() {
             let Cursor { x, y, .. } = self.cursor;
             self.point_at(gui, x, y);
         }
@@ -1916,16 +2505,25 @@ impl UiTree {
 /// name taken, or a node of the engine, of `veraui.ini` or of the other
 /// module: `Refused`. `veraui.ini` and `[VeraUI]` parts keep their part
 /// names, read only.
-fn name(gui: &mut Gui, table: &Table, source: Source, serial: u64, text: &str) -> Status {
+fn name_for_origin(
+    gui: &mut Gui,
+    table: &Table,
+    slot_origin: super::SlotOrigin,
+    serial: u64,
+    text: &str,
+) -> Status {
     let Some(record) = table.records.get(&serial) else {
         return Status::Gone;
     };
     let node = record.node;
     let named = |node: NodeId| matches!(gui.get(node, Prop::Name), Ok(Some(Value::Text(_))));
-    if text.is_empty() || made_by(gui, node) != Some(source) || named(node) {
+    let node_origin = gui.origin(node).ok().and_then(slot_origin_of);
+    let owned_here = node_origin == Some(slot_origin)
+        || (slot_origin == super::SlotOrigin::Map && gui.origin(node) == Ok(MAP_LAYOUT));
+    if text.is_empty() || !owned_here || named(node) {
         return Status::Refused;
     }
-    let own = Owner::source(source);
+    let own = Owner::for_slot_origin(slot_origin);
     let taken = table.records.values().any(|other| {
         other.owner == own
             && matches!(
@@ -1942,21 +2540,52 @@ fn name(gui: &mut Gui, table: &Table, source: Source, serial: u64, text: &str) -
     }
 }
 
-/// The topmost node at `x`, `y` a press clicks: a `Clickable` one, an
-/// enabled one for a button or a list.
-fn clicked_at(table: &Table, gui: &Gui, x: i32, y: i32) -> Option<NodeId> {
+/// The topmost node at `x`, `y` that takes a press.
+fn pressed_at(table: &Table, gui: &Gui, x: i32, y: i32) -> Option<NodeId> {
     gui.top_at(&POINTER_LAYERS, x, y, |id| {
-        table.of_node(id).is_some_and(|record| {
-            record.clickable
-                && (!matches!(record.kind, Kind::Button | Kind::List) || gui.enabled(id))
-        })
+        table
+            .of_node(id)
+            .is_some_and(|record| takes_press(gui, record))
     })
 }
 
+/// Whether a press on `record`'s node is the node's: a `Clickable` or
+/// `Draggable` one, an enabled one for a button or a list.
+fn takes_press(gui: &Gui, record: &Record) -> bool {
+    (record.clickable || record.draggable)
+        && (!matches!(record.kind, Kind::Button | Kind::List) || gui.enabled(record.node))
+}
+
+/// The modules that hear what happens on a node of `owner`: a player
+/// co-pilot its own nodes' events alone, the mod's and the map's those of
+/// every other node.
+fn listeners(owner: Owner) -> &'static [Source] {
+    match owner {
+        Owner::Player => &[Source::Player],
+        Owner::Engine | Owner::Mod | Owner::ModLayer(_) | Owner::Map => {
+            &[Source::Mod, Source::Map]
+        }
+    }
+}
+
+/// An event without data (appendix, `ClientEventRecord`).
+fn event(kind: i32, reference: i64, id: i32, value: i32) -> ClientEvent {
+    ClientEvent {
+        kind,
+        source: Source::Mod,
+        reference,
+        id,
+        value,
+        data: Vec::new(),
+    }
+}
+
 /// The module whose node `node` is.
+#[cfg(test)]
 fn made_by(gui: &Gui, node: NodeId) -> Option<Source> {
     match gui.origin(node) {
         Ok(MOD_MODULE) => Some(Source::Mod),
+        Ok(Origin::External(n)) if (100..132).contains(&n) => Some(Source::Mod),
         Ok(MAP_MODULE) => Some(Source::Map),
         Ok(PLAYER_MODULE) => Some(Source::Player),
         _ => None,
@@ -2048,6 +2677,16 @@ fn attached_get(attached: &Attached, prop: NodeProp) -> (i64, Status) {
     (value, Status::Ok)
 }
 
+/// A `Tint` as a module writes it: `0xRRGGBB`, -1 for none; any other is
+/// `Refused`.
+fn tint(value: i64) -> Result<Option<u32>, Status> {
+    match u32::try_from(value) {
+        Ok(rgb) if rgb <= 0xFF_FFFF => Ok(Some(rgb)),
+        _ if value == -1 => Ok(None),
+        _ => Err(Status::Refused),
+    }
+}
+
 /// `client_set` of a decoration's or marker's number property. `Anchor` is
 /// an object reference for a decoration, a cell or object reference for a
 /// marker (0 clears it); `Tint` -1 clears the colour.
@@ -2073,10 +2712,9 @@ fn attached_write(
         NodeProp::X => attached.x = value.clamp(-FAR, FAR) as i32,
         NodeProp::Y => attached.y = value.clamp(-FAR, FAR) as i32,
         NodeProp::Visible => attached.visible = value != 0,
-        NodeProp::Tint if value == -1 => attached.tint = None,
-        NodeProp::Tint => match u32::try_from(value) {
-            Ok(rgb) if rgb <= 0xFF_FFFF => attached.tint = Some(rgb),
-            _ => return Ok(Status::Refused),
+        NodeProp::Tint => match tint(value) {
+            Ok(tint) => attached.tint = tint,
+            Err(status) => return Ok(status),
         },
         NodeProp::TintIntensity if decoration => attached.intensity = value.clamp(-(1 << 20), 1 << 20),
         NodeProp::HideAnchor if decoration => attached.hide_anchor = value != 0,
@@ -2139,6 +2777,87 @@ mod tests {
 
     const SCREEN: Rect = Rect::new(0, 0, 800, 600);
 
+    #[test]
+    fn auto_commander_labels_belong_only_to_its_own_buttons() {
+        let mut tree = UiTree::new();
+        let mut gui = Gui::new(256);
+        tree.set_player(Some("Auto Commander 0.1.0.wasm"));
+        let set = |tree: &mut UiTree, gui: &mut Gui, source, kind, text: &str| {
+            let (handle, status) = tree
+                .create(gui, source, MapUi::Overlay, kind, 0, &[])
+                .unwrap();
+            assert_eq!(status, Status::Ok);
+            assert_eq!(
+                tree.set_bytes(
+                    gui,
+                    source,
+                    MapUi::Overlay,
+                    handle,
+                    prop("Label"),
+                    text.as_bytes()
+                )
+                .unwrap(),
+                Status::Ok
+            );
+            gui.get(node_of(tree, handle), Prop::Label)
+                .unwrap()
+                .cloned()
+        };
+        let settings = |tree: &mut UiTree, gui: &mut Gui, source| {
+            set(tree, gui, source, node_kind::BUTTON, "Settings")
+        };
+        for source in [Source::Map, Source::Mod] {
+            assert_eq!(
+                settings(&mut tree, &mut gui, source),
+                Some(Value::Text("Settings".into()))
+            );
+        }
+        assert_eq!(
+            set(
+                &mut tree,
+                &mut gui,
+                Source::Player,
+                node_kind::TEXT,
+                "Close"
+            ),
+            Some(Value::Text("Close".into()))
+        );
+        assert_eq!(
+            set(
+                &mut tree,
+                &mut gui,
+                Source::Player,
+                node_kind::BUTTON,
+                "New task"
+            ),
+            Some(Value::Text("New task".into()))
+        );
+        assert_eq!(
+            settings(&mut tree, &mut gui, Source::Player),
+            Some(Value::Text("VERA:AutoCommanderSettings".into()))
+        );
+        tree.remove_source(&mut gui, Source::Player);
+        assert_eq!(tree.cap(&gui, Source::Player), 0);
+        tree.set_player(Some("Another Helper 0.1.0.wasm"));
+        assert_eq!(
+            settings(&mut tree, &mut gui, Source::Player),
+            Some(Value::Text("Settings".into()))
+        );
+    }
+
+    #[test]
+    fn auto_commander_button_keys_round_trip_the_published_captions() {
+        let labels = PlayerLabels::for_file("Auto Commander 0.1.0.wasm");
+        let texts = crate::i18n::shipped_texts(|key| {
+            key.starts_with("VERA:AUTOCOMMANDER") && key != "VERA:AUTOCOMMANDERABOUT"
+        });
+        let english: Vec<_> = texts.iter().filter(|(tag, _, _)| tag == "en").collect();
+        assert_eq!(english.len(), 12);
+        for (_, key, text) in english {
+            assert_eq!(labels.button(text).to_ascii_uppercase(), *key);
+        }
+    }
+
     fn node_of(tree: &UiTree, handle: i64) -> NodeId {
         let Some(Target::Node(serial)) = target(handle) else {
             panic!("{handle:#x} is a node");
@@ -2146,10 +2865,10 @@ mod tests {
         tree.table.records[&serial].node
     }
 
-    fn events(tree: &mut UiTree) -> Vec<(i32, i64, i32)> {
-        let mut out = Vec::new();
-        tree.take_events(&mut out);
-        out.into_iter()
+    fn events(tree: &mut UiTree, source: Source) -> Vec<(i32, i64, i32)> {
+        let mut all = tree.take_events();
+        std::mem::take(&mut all[source as usize])
+            .into_iter()
             .map(|event| (event.kind, event.reference, event.value))
             .collect()
     }
@@ -2178,7 +2897,10 @@ mod tests {
             Ok(Some(&Value::Bool(false))),
             "held, not laid out"
         );
-        assert_eq!(tree.get(&gui, decoration, prop("Anchor")).unwrap(), (object, Status::Ok));
+        assert_eq!(
+            tree.get(&gui, Source::Map, decoration, prop("Anchor")).unwrap(),
+            (object, Status::Ok)
+        );
         assert_eq!(
             tree.set(&mut gui, Source::Map, MapUi::Overlay, decoration, prop("HideAnchor"), 1)
                 .unwrap(),
@@ -2244,10 +2966,13 @@ mod tests {
         assert_eq!(button & PAYLOAD, 1);
         assert_eq!(gui.origin(node_of(&tree, button)), Ok(MOD_MODULE));
         assert_eq!(gui.layer(node_of(&tree, button)), Ok(Layer::Panels));
-        assert_eq!(tree.get(&gui, button, prop("X")).unwrap(), (10, Status::Ok));
+        assert_eq!(
+            tree.get(&gui, Source::Mod, button, prop("X")).unwrap(),
+            (10, Status::Ok)
+        );
         // A button takes clicks unless told otherwise.
         assert_eq!(
-            tree.get(&gui, button, prop("Clickable")).unwrap(),
+            tree.get(&gui, Source::Mod, button, prop("Clickable")).unwrap(),
             (1, Status::Ok)
         );
         assert_eq!(
@@ -2256,10 +2981,10 @@ mod tests {
             Status::Ok
         );
         assert_eq!(
-            tree.get(&gui, button, prop("X")).unwrap(),
+            tree.get(&gui, Source::Mod, button, prop("X")).unwrap(),
             (0, Status::Gone)
         );
-        assert_eq!(tree.made, [0, 0, 0]);
+        assert_eq!(tree.made.values().sum::<usize>(), 0);
         // A cameo grid is the layout's alone; an unknown kind is invalid.
         assert_eq!(
             tree.create(
@@ -2277,7 +3002,7 @@ mod tests {
             tree.create(&mut gui, Source::Mod, MapUi::Overlay, 99, 0, &[])
                 .is_err()
         );
-        assert!(tree.get(&gui, button, -1).is_err());
+        assert!(tree.get(&gui, Source::Mod, button, -1).is_err());
     }
 
     #[test]
@@ -2311,7 +3036,10 @@ mod tests {
                 .unwrap(),
             Status::Refused
         );
-        assert_eq!(tree.get(&gui, panel, visible).unwrap(), (1, Status::Ok));
+        assert_eq!(
+            tree.get(&gui, Source::Map, panel, visible).unwrap(),
+            (1, Status::Ok)
+        );
         assert_eq!(
             tree.create(
                 &mut gui,
@@ -2366,8 +3094,14 @@ mod tests {
         );
         // Unloading the map's module takes its nodes away, not the mod's.
         tree.remove_source(&mut gui, Source::Map);
-        assert_eq!(tree.get(&gui, own, visible).unwrap(), (0, Status::Gone));
-        assert_eq!(tree.get(&gui, panel, visible).unwrap(), (0, Status::Ok));
+        assert_eq!(
+            tree.get(&gui, Source::Mod, own, visible).unwrap(),
+            (0, Status::Gone)
+        );
+        assert_eq!(
+            tree.get(&gui, Source::Mod, panel, visible).unwrap(),
+            (0, Status::Ok)
+        );
     }
 
     #[test]
@@ -2415,7 +3149,7 @@ mod tests {
         // With a co-pilot loaded, the player slot receives its bounded slice
         // (12 / 6 = 2) and mod/map split the rest (5 each).
         let (mut gui, mut tree) = (Gui::new(16), UiTree::new());
-        tree.set_player_loaded(true);
+        tree.set_player(Some("test.wasm"));
         for _ in 0..2 {
             let (_, status) = tree
                 .create(
@@ -2498,20 +3232,26 @@ mod tests {
             .unwrap();
         tree.layout(&mut gui, SCREEN, &Fixed);
         tree.pointer_move(&gui, 5, 6, Some((7, 8)));
-        assert_eq!(tree.get(&gui, CURSOR, prop("X")).unwrap(), (5, Status::Ok));
-        assert_eq!(tree.get(&gui, CURSOR, prop("Y")).unwrap(), (6, Status::Ok));
         assert_eq!(
-            tree.get(&gui, CURSOR, prop("Cell")).unwrap(),
+            tree.get(&gui, Source::Mod, CURSOR, prop("X")).unwrap(),
+            (5, Status::Ok)
+        );
+        assert_eq!(
+            tree.get(&gui, Source::Mod, CURSOR, prop("Y")).unwrap(),
+            (6, Status::Ok)
+        );
+        assert_eq!(
+            tree.get(&gui, Source::Mod, CURSOR, prop("Cell")).unwrap(),
             (cell_ref((7, 8)), Status::Ok)
         );
         tree.pointer_move(&gui, 6, 6, Some((7, 8)));
         tree.pointer_move(&gui, 50, 50, None);
         assert_eq!(
-            tree.get(&gui, CURSOR, prop("Cell")).unwrap(),
+            tree.get(&gui, Source::Mod, CURSOR, prop("Cell")).unwrap(),
             (0, Status::Ok)
         );
         assert_eq!(
-            events(&mut tree),
+            events(&mut tree, Source::Mod),
             [
                 (client_event::HOVER, text, 1),
                 (client_event::HOVER, text, 0)
@@ -2522,6 +3262,305 @@ mod tests {
                 .unwrap(),
             Status::Refused
         );
+    }
+
+    /// A panel (0,0)-(100,20) with a button at (60,0)-(80,20) over it, both
+    /// `Draggable`, and a `Hoverable` text at (200,0)-(220,20).
+    fn draggable_panel(gui: &mut Gui, tree: &mut UiTree) -> [i64; 3] {
+        let mut make = |kind, x: i64, width: i64, extra: NodeInit| {
+            tree.create(
+                gui,
+                Source::Mod,
+                MapUi::Overlay,
+                kind,
+                0,
+                &[init("X", x), init("Width", width), init("Height", 20), extra],
+            )
+            .unwrap()
+            .0
+        };
+        let nodes = [
+            make(node_kind::IMAGE, 0, 100, init("Draggable", 1)),
+            make(node_kind::BUTTON, 60, 20, init("Draggable", 1)),
+            make(node_kind::TEXT, 200, 20, init("Hoverable", 1)),
+        ];
+        tree.layout(gui, SCREEN, &Fixed);
+        nodes
+    }
+
+    /// The drags' events as (kind, node, id, value).
+    fn drags(tree: &mut UiTree) -> Vec<(i32, i64, i32, i32)> {
+        let mut all = tree.take_events();
+        std::mem::take(&mut all[Source::Mod as usize])
+            .into_iter()
+            .map(|event| (event.kind, event.reference, event.id, event.value))
+            .collect()
+    }
+
+    /// A `Draggable` node holds the pointer from the press to the release,
+    /// wherever it goes: the drag starts once the pointer moved, at the
+    /// press; its moves come as one until something else happens; nothing
+    /// else is hovered or pressed meanwhile.
+    #[test]
+    fn a_draggable_node_holds_the_pointer_until_the_release() {
+        let (mut gui, mut tree) = (Gui::new(256), UiTree::new());
+        let [panel, _, text] = draggable_panel(&mut gui, &mut tree);
+        assert!(!tree.holds_pointer());
+        assert!(tree.pointer_down(&mut gui, 10, 10, 0, Some((1, 1))), "the map has no part of it");
+        assert!(tree.holds_pointer());
+        tree.pointer_move(&gui, 13, 7, None);
+        assert_eq!(drags(&mut tree), [], "still a click");
+        tree.pointer_move(&gui, 14, 10, None);
+        tree.pointer_move(&gui, 90, 40, None);
+        // Over the hoverable text, over the map and off the screen.
+        tree.pointer_move(&gui, 210, 10, None);
+        assert!(tree.pointer_down(&mut gui, 210, 10, 1, Some((2, 2))), "a right press is taken");
+        tree.pointer_move(&gui, 500, -30, Some((3, 3)));
+        assert_eq!(
+            drags(&mut tree),
+            [
+                (client_event::DRAG_STARTED, panel, 10, 10),
+                (client_event::DRAG_MOVED, panel, 500, -30),
+            ]
+        );
+        tree.pointer_up(&gui, 210, 10, 0);
+        assert!(!tree.holds_pointer());
+        assert_eq!(
+            drags(&mut tree),
+            [
+                (client_event::DRAG_MOVED, panel, 210, 10),
+                (client_event::DRAG_ENDED, panel, -1, 1),
+                (client_event::HOVER, text, -1, 1),
+            ]
+        );
+        // The next release is not its.
+        tree.pointer_up(&gui, 210, 10, 0);
+        assert_eq!(drags(&mut tree), []);
+    }
+
+    /// A node both `Clickable` and `Draggable` clicks on the release when it
+    /// was not dragged, and only then; a button dragged comes up.
+    #[test]
+    fn a_draggable_button_clicks_when_it_was_not_dragged() {
+        let (mut gui, mut tree) = (Gui::new(256), UiTree::new());
+        let [_, button, _] = draggable_panel(&mut gui, &mut tree);
+        let node = node_of(&tree, button);
+        tree.pointer_move(&gui, 70, 10, None);
+        assert!(tree.pointer_down(&mut gui, 70, 10, 0, None));
+        assert_eq!(drags(&mut tree), [], "not on the press");
+        assert!(tree.button_look(node).pressed);
+        tree.pointer_up(&gui, 72, 10, 0);
+        assert_eq!(drags(&mut tree), [(client_event::CLICK, button, -1, -1)]);
+        assert!(!tree.button_look(node).pressed);
+
+        assert!(tree.pointer_down(&mut gui, 70, 10, 0, None));
+        tree.pointer_move(&gui, 70, 20, None);
+        assert_eq!(tree.button_look(node), ButtonLook::default());
+        // Back where it was pressed, it is still a drag.
+        tree.pointer_up(&gui, 70, 10, 0);
+        assert_eq!(
+            drags(&mut tree),
+            [
+                (client_event::DRAG_STARTED, button, 70, 10),
+                (client_event::DRAG_MOVED, button, 70, 10),
+                (client_event::DRAG_ENDED, button, -1, 1),
+            ]
+        );
+        // Disabled, it takes no press: the panel under it does.
+        tree.set(&mut gui, Source::Mod, MapUi::Overlay, button, prop("Enabled"), 0)
+            .unwrap();
+        assert!(tree.pointer_down(&mut gui, 70, 10, 0, None));
+        tree.pointer_up(&gui, 70, 10, 0);
+        assert_eq!(drags(&mut tree), [], "the panel takes no click");
+    }
+
+    /// A drag whose release never comes ends with value 0: the game took the
+    /// pointer, the node was hidden or removed, or another press came.
+    #[test]
+    fn a_drag_without_its_release_ends_unreleased() {
+        let (mut gui, mut tree) = (Gui::new(256), UiTree::new());
+        let [panel, button, _] = draggable_panel(&mut gui, &mut tree);
+        let ended = (client_event::DRAG_ENDED, panel, -1, 0);
+        let drag = |gui: &mut Gui, tree: &mut UiTree| {
+            assert!(tree.pointer_down(gui, 10, 10, 0, None));
+            tree.pointer_move(gui, 30, 10, None);
+        };
+        drag(&mut gui, &mut tree);
+        tree.cancel_pointer();
+        assert!(!tree.holds_pointer());
+        assert_eq!(drags(&mut tree).last(), Some(&ended));
+        // Its release, late, is nothing's.
+        tree.pointer_up(&gui, 30, 10, 0);
+        assert_eq!(drags(&mut tree), []);
+
+        drag(&mut gui, &mut tree);
+        drag(&mut gui, &mut tree);
+        assert_eq!(drags(&mut tree).iter().filter(|event| **event == ended).count(), 1);
+        for (name, value) in [("Visible", 0), ("Visible", 1), ("Draggable", 0), ("Draggable", 1)] {
+            tree.set(&mut gui, Source::Mod, MapUi::Overlay, panel, prop(name), value)
+                .unwrap();
+            tree.layout(&mut gui, SCREEN, &Fixed);
+            assert_eq!(drags(&mut tree).last() == Some(&ended), value == 0, "{name} {value}");
+            if value == 1 {
+                drag(&mut gui, &mut tree);
+            }
+        }
+        tree.remove(&mut gui, Source::Mod, MapUi::Overlay, panel).unwrap();
+        tree.layout(&mut gui, SCREEN, &Fixed);
+        assert_eq!(drags(&mut tree).last(), Some(&ended));
+        // A press that never became a drag ends in silence.
+        assert!(tree.pointer_down(&mut gui, 70, 10, 0, None));
+        assert!(tree.holds_pointer());
+        tree.cancel_pointer();
+        assert_eq!(drags(&mut tree), []);
+        // A module that is gone hears nothing more, and holds nothing.
+        assert!(tree.pointer_down(&mut gui, 70, 10, 0, None));
+        tree.pointer_move(&gui, 90, 10, None);
+        tree.remove_source(&mut gui, Source::Mod);
+        assert!(!tree.holds_pointer());
+        assert_eq!(drags(&mut tree), []);
+        assert_eq!(
+            tree.get(&gui, Source::Mod, button, prop("Draggable")).unwrap(),
+            (0, Status::Gone)
+        );
+    }
+
+    /// Over a node that takes a press the pointer is the interface's, and
+    /// over another it is the game's.
+    #[test]
+    fn the_pointer_is_over_the_nodes_that_take_a_press() {
+        let (mut gui, mut tree) = (Gui::new(256), UiTree::new());
+        assert!(!tree.over_node(&gui), "no pointer yet");
+        let [panel, ..] = draggable_panel(&mut gui, &mut tree);
+        for (x, over) in [(10, true), (150, false), (210, false), (99, true)] {
+            tree.pointer_move(&gui, x, 10, None);
+            assert_eq!(tree.over_node(&gui), over, "x {x}");
+        }
+        assert!(tree.pointer_down(&mut gui, 10, 10, 0, None));
+        tree.pointer_move(&gui, 400, 300, None);
+        assert!(tree.over_node(&gui), "held");
+        assert_eq!(drags(&mut tree).last().unwrap().1, panel);
+    }
+
+    /// A module's nodes say how their pictures sit on them and what colour
+    /// they draw in, and each change is a redraw; the engine's own nodes
+    /// neither drag nor look otherwise than it draws them.
+    #[test]
+    fn a_module_s_nodes_say_how_they_look() {
+        let (mut gui, mut tree) = (Gui::new(256), UiTree::new());
+        let [image, button, text] = draggable_panel(&mut gui, &mut tree);
+        let mut write = |tree: &mut UiTree, node, name, value| {
+            tree.set(&mut gui, Source::Mod, MapUi::Overlay, node, prop(name), value)
+                .unwrap()
+        };
+        for (node, name, value, status) in [
+            (image, "ArtFit", 1, Status::Ok),
+            (image, "ArtFit", 2, Status::Ok),
+            (image, "ArtFit", 3, Status::Refused),
+            (image, "ArtFit", 0, Status::Ok),
+            (button, "ArtFit", 1, Status::Ok),
+            (text, "ArtFit", 1, Status::Unsupported),
+            (image, "Tint", 0xFF_0000, Status::Unsupported),
+            (button, "Tint", 0x00_FF00, Status::Ok),
+            (text, "Tint", 0xFF_FFFF, Status::Ok),
+            (text, "Tint", 0x100_0000, Status::Refused),
+            (text, "Tint", -2, Status::Refused),
+            (text, "Tint", -1, Status::Ok),
+        ] {
+            let looks = tree.looks();
+            assert_eq!(write(&mut tree, node, name, value), status, "{name} {value}");
+            assert_eq!(tree.looks() != looks, status == Status::Ok, "{name} {value}");
+            write(&mut tree, node, name, value);
+            let again = tree.looks();
+            assert_eq!(again, looks + u64::from(status == Status::Ok), "written again");
+        }
+        assert_eq!(tree.art_fit(node_of(&tree, image)), ArtFit::Own);
+        assert_eq!(tree.art_fit(node_of(&tree, button)), ArtFit::Stretch);
+        assert_eq!(tree.tint(node_of(&tree, button)), Some(0x00_FF00));
+        assert_eq!(tree.tint(node_of(&tree, text)), None);
+        for (node, name, value) in [
+            (button, "ArtFit", 1),
+            (button, "Tint", 0x00_FF00),
+            (text, "Tint", -1),
+        ] {
+            assert_eq!(
+                tree.get(&gui, Source::Mod, node, prop(name)).unwrap(),
+                (value, Status::Ok),
+                "{name}"
+            );
+        }
+
+        let chrome = gui.create(NodeKind::Dialog, None).unwrap();
+        let engine = gui.create(NodeKind::Button, Some(chrome)).unwrap();
+        gui.set(engine, Prop::Name, Value::Text("EngineBtn".into()))
+            .unwrap();
+        let (engine, _) = tree.find(&gui, Source::Mod, "EngineBtn");
+        for name in ["Draggable", "ArtFit", "Tint"] {
+            assert_eq!(
+                tree.set(&mut gui, Source::Mod, MapUi::Overlay, engine, prop(name), 1)
+                    .unwrap(),
+                Status::Unsupported,
+                "{name}"
+            );
+            assert_eq!(
+                tree.get(&gui, Source::Mod, engine, prop(name)).unwrap(),
+                (0, Status::Unsupported),
+                "{name}"
+            );
+        }
+    }
+
+    /// `Dismissable` 1 is a press outside or Esc, 2 Esc alone.
+    #[test]
+    fn a_panel_can_be_dismissed_by_esc_alone() {
+        let (mut gui, mut tree) = (Gui::new(256), UiTree::new());
+        let (panel, _) = tree
+            .create(
+                &mut gui,
+                Source::Mod,
+                MapUi::Overlay,
+                node_kind::IMAGE,
+                0,
+                &[init("Width", 20), init("Height", 20), init("Dismissable", 2)],
+            )
+            .unwrap();
+        tree.layout(&mut gui, SCREEN, &Fixed);
+        let dismissable = prop("Dismissable");
+        assert_eq!(
+            tree.panel_rects(&gui).collect::<Vec<_>>(),
+            [Rect::new(0, 0, 20, 20)]
+        );
+        assert_eq!(
+            tree.get(&gui, Source::Mod, panel, dismissable).unwrap(),
+            (2, Status::Ok)
+        );
+        assert!(!tree.pointer_down(&mut gui, 200, 200, 0, Some((4, 5))));
+        assert_eq!(
+            events(&mut tree, Source::Mod),
+            [(client_event::MAP_CLICK, cell_ref((4, 5)), 0)]
+        );
+        assert!(tree.key_escape(&gui));
+        assert_eq!(
+            events(&mut tree, Source::Mod),
+            [(client_event::DISMISS, panel, -1)]
+        );
+        tree.set(&mut gui, Source::Mod, MapUi::Overlay, panel, dismissable, 1)
+            .unwrap();
+        assert!(tree.pointer_down(&mut gui, 200, 200, 0, Some((4, 5))));
+        assert_eq!(
+            events(&mut tree, Source::Mod),
+            [(client_event::DISMISS, panel, -1)]
+        );
+        tree.set(
+            &mut gui,
+            Source::Mod,
+            MapUi::Overlay,
+            panel,
+            prop("Visible"),
+            0,
+        )
+        .unwrap();
+        assert!(tree.panel_rects(&gui).next().is_none());
     }
 
     #[test]
@@ -2565,5 +3604,361 @@ mod tests {
             .unwrap(),
             Status::Refused
         );
+    }
+
+    #[test]
+    fn player_copilot_cannot_capture_map_clicks_or_create_dismissable_nodes() {
+        let (mut gui, mut tree) = (Gui::new(64), UiTree::new());
+        tree.set_player(Some("test.wasm"));
+        let capture = prop("CaptureMapClick");
+        let dismissable = prop("Dismissable");
+
+        // Player cannot set CaptureMapClick (neither on nor off).
+        assert_eq!(
+            tree.set(&mut gui, Source::Player, MapUi::Full, CURSOR, capture, 1)
+                .unwrap(),
+            Status::Refused
+        );
+        assert_eq!(
+            tree.set(&mut gui, Source::Player, MapUi::Full, CURSOR, capture, 0)
+                .unwrap(),
+            Status::Refused
+        );
+        assert_eq!(
+            tree.get(&gui, Source::Player, CURSOR, capture).unwrap(),
+            (0, Status::Ok)
+        );
+
+        // CaptureMapClick getter is scoped per source so modules cannot observe each other.
+        assert_eq!(
+            tree.set(&mut gui, Source::Mod, MapUi::Overlay, CURSOR, capture, 1)
+                .unwrap(),
+            Status::Ok
+        );
+        assert_eq!(
+            tree.get(&gui, Source::Mod, CURSOR, capture).unwrap(),
+            (1, Status::Ok)
+        );
+        assert_eq!(
+            tree.get(&gui, Source::Map, CURSOR, capture).unwrap(),
+            (0, Status::Ok)
+        );
+        assert_eq!(
+            tree.get(&gui, Source::Player, CURSOR, capture).unwrap(),
+            (0, Status::Ok)
+        );
+        assert_eq!(
+            tree.set(&mut gui, Source::Map, MapUi::Overlay, CURSOR, capture, 1)
+                .unwrap(),
+            Status::Ok
+        );
+        assert_eq!(
+            tree.get(&gui, Source::Map, CURSOR, capture).unwrap(),
+            (1, Status::Ok)
+        );
+        assert_eq!(
+            tree.set(&mut gui, Source::Mod, MapUi::Overlay, CURSOR, capture, 0)
+                .unwrap(),
+            Status::Ok
+        );
+        assert_eq!(
+            tree.get(&gui, Source::Mod, CURSOR, capture).unwrap(),
+            (0, Status::Ok)
+        );
+        assert_eq!(
+            tree.get(&gui, Source::Map, CURSOR, capture).unwrap(),
+            (1, Status::Ok)
+        );
+        assert_eq!(
+            tree.get(&gui, Source::Player, CURSOR, capture).unwrap(),
+            (0, Status::Ok)
+        );
+
+        // Player cannot create a Dismissable node (and refused create cleans up its slot).
+        assert_eq!(
+            tree.create(
+                &mut gui,
+                Source::Player,
+                MapUi::Full,
+                node_kind::TEXT,
+                0,
+                &[init("Dismissable", 1)],
+            )
+            .unwrap(),
+            (0, Status::Refused)
+        );
+        assert_eq!(tree.made.get(&super::super::SlotOrigin::Player).copied().unwrap_or(0), 0);
+        assert_eq!(
+            tree.create(
+                &mut gui,
+                Source::Player,
+                MapUi::Full,
+                node_kind::TEXT,
+                0,
+                &[init("Dismissable", 0)],
+            )
+            .unwrap(),
+            (0, Status::Refused)
+        );
+        assert_eq!(tree.made.get(&super::super::SlotOrigin::Player).copied().unwrap_or(0), 0);
+
+        // Invalid init property for Player rolls back the created node and `made` count.
+        assert!(
+            tree.create(
+                &mut gui,
+                Source::Player,
+                MapUi::Full,
+                node_kind::TEXT,
+                0,
+                &[NodeInit { prop: -1, value: 0 }],
+            )
+            .is_err()
+        );
+        assert_eq!(tree.made.get(&super::super::SlotOrigin::Player).copied().unwrap_or(0), 0);
+        assert!(gui.roots(Layer::Overlay).is_empty());
+        assert!(tree.table.records.is_empty());
+
+        // Player cannot set Dismissable on an existing node either.
+        let (own, status) = tree
+            .create(&mut gui, Source::Player, MapUi::Full, node_kind::TEXT, 0, &[])
+            .unwrap();
+        assert_eq!(status, Status::Ok);
+        assert_eq!(
+            tree.set(&mut gui, Source::Player, MapUi::Full, own, dismissable, 1)
+                .unwrap(),
+            Status::Refused
+        );
+        assert_eq!(
+            tree.get(&gui, Source::Player, own, dismissable).unwrap(),
+            (0, Status::Ok)
+        );
+        assert!(!tree.key_escape(&gui));
+    }
+
+    #[test]
+    fn player_copilot_find_read_and_tree_events_are_isolated_from_mod_map_engine() {
+        let (mut gui, mut tree) = (Gui::new(256), UiTree::new());
+        tree.set_player(Some("test.wasm"));
+
+        // Engine chrome node.
+        let chrome = gui.create(NodeKind::Dialog, None).unwrap();
+        let engine_btn = gui.create(NodeKind::Button, Some(chrome)).unwrap();
+        gui.set(engine_btn, Prop::Name, Value::Text("EngineBtn".into()))
+            .unwrap();
+
+        // Mod button (clickable + hoverable + dismissable) at (0,0)-(20,20).
+        let (mod_btn, _) = tree
+            .create(
+                &mut gui,
+                Source::Mod,
+                MapUi::Overlay,
+                node_kind::BUTTON,
+                0,
+                &[
+                    init("X", 0),
+                    init("Y", 0),
+                    init("Width", 20),
+                    init("Height", 20),
+                    init("Hoverable", 1),
+                    init("Dismissable", 1),
+                ],
+            )
+            .unwrap();
+        assert_eq!(
+            tree.set_bytes(&mut gui, Source::Mod, MapUi::Overlay, mod_btn, prop("Name"), b"ModBtn")
+                .unwrap(),
+            Status::Ok
+        );
+
+        // Map button at (30,0)-(50,20).
+        let (map_btn, _) = tree
+            .create(
+                &mut gui,
+                Source::Map,
+                MapUi::Overlay,
+                node_kind::BUTTON,
+                0,
+                &[init("X", 30), init("Y", 0), init("Width", 20), init("Height", 20)],
+            )
+            .unwrap();
+        assert_eq!(
+            tree.set_bytes(&mut gui, Source::Map, MapUi::Overlay, map_btn, prop("Name"), b"MapBtn")
+                .unwrap(),
+            Status::Ok
+        );
+
+        // Player button (clickable + hoverable) at (60,0)-(80,20).
+        let (player_btn, _) = tree
+            .create(
+                &mut gui,
+                Source::Player,
+                MapUi::Overlay,
+                node_kind::BUTTON,
+                0,
+                &[
+                    init("X", 60),
+                    init("Y", 0),
+                    init("Width", 20),
+                    init("Height", 20),
+                    init("Hoverable", 1),
+                ],
+            )
+            .unwrap();
+        assert_eq!(
+            tree.set_bytes(
+                &mut gui,
+                Source::Player,
+                MapUi::Overlay,
+                player_btn,
+                prop("Name"),
+                b"PlayerBtn"
+            )
+            .unwrap(),
+            Status::Ok
+        );
+        tree.layout(&mut gui, SCREEN, &Fixed);
+
+        // find isolation: Player sees only its own node; Mod/Map see Engine/Mod/Map, never Player.
+        assert_eq!(tree.find(&gui, Source::Player, "PlayerBtn"), (player_btn, Status::Ok));
+        assert_eq!(tree.find(&gui, Source::Player, "EngineBtn"), (0, Status::NotFound));
+        assert_eq!(tree.find(&gui, Source::Player, "ModBtn"), (0, Status::NotFound));
+        assert_eq!(tree.find(&gui, Source::Player, "MapBtn"), (0, Status::NotFound));
+        assert_eq!(tree.find(&gui, Source::Mod, "PlayerBtn"), (0, Status::NotFound));
+        assert_eq!(tree.find(&gui, Source::Map, "PlayerBtn"), (0, Status::NotFound));
+        assert_eq!(tree.find(&gui, Source::Mod, "MapBtn"), (map_btn, Status::Ok));
+        assert_eq!(tree.find(&gui, Source::Map, "ModBtn"), (mod_btn, Status::Ok));
+        assert_eq!(tree.find(&gui, Source::Mod, "EngineBtn").1, Status::Ok);
+        assert_eq!(tree.find(&gui, Source::Map, "EngineBtn").1, Status::Ok);
+
+        // get isolation: Player cannot read Mod/Map nodes by guessed handle; Mod/Map cannot read Player.
+        let visible = prop("Visible");
+        assert_eq!(
+            tree.get(&gui, Source::Player, mod_btn, visible).unwrap(),
+            (0, Status::Refused)
+        );
+        assert_eq!(
+            tree.get(&gui, Source::Player, map_btn, visible).unwrap(),
+            (0, Status::Refused)
+        );
+        assert_eq!(
+            tree.get(&gui, Source::Mod, player_btn, visible).unwrap(),
+            (0, Status::Refused)
+        );
+        assert_eq!(
+            tree.get(&gui, Source::Map, player_btn, visible).unwrap(),
+            (0, Status::Refused)
+        );
+        assert_eq!(
+            tree.get(&gui, Source::Player, player_btn, visible).unwrap(),
+            (1, Status::Ok)
+        );
+
+        // Hover across Mod -> Player: each side receives only its own node's Hover events.
+        tree.pointer_move(&gui, 5, 5, None);
+        tree.pointer_move(&gui, 65, 5, None);
+        tree.pointer_move(&gui, 200, 200, None);
+        let hovered = tree.take_events();
+        let kinds_refs = |list: &[ClientEvent]| -> Vec<(i32, i64, i32)> {
+            list.iter().map(|e| (e.kind, e.reference, e.value)).collect()
+        };
+        assert_eq!(
+            kinds_refs(&hovered[Source::Mod as usize]),
+            [
+                (client_event::HOVER, mod_btn, 1),
+                (client_event::HOVER, mod_btn, 0),
+            ]
+        );
+        assert_eq!(
+            kinds_refs(&hovered[Source::Map as usize]),
+            [
+                (client_event::HOVER, mod_btn, 1),
+                (client_event::HOVER, mod_btn, 0),
+            ]
+        );
+        assert_eq!(
+            kinds_refs(&hovered[Source::Player as usize]),
+            [
+                (client_event::HOVER, player_btn, 1),
+                (client_event::HOVER, player_btn, 0),
+            ]
+        );
+
+        // Esc dismisses Mod's Dismissable node -> Mod/Map receive Dismiss, Player does not.
+        assert!(tree.key_escape(&gui));
+        let dismissed = tree.take_events();
+        assert_eq!(
+            kinds_refs(&dismissed[Source::Mod as usize]),
+            [(client_event::DISMISS, mod_btn, -1)]
+        );
+        assert_eq!(
+            kinds_refs(&dismissed[Source::Map as usize]),
+            [(client_event::DISMISS, mod_btn, -1)]
+        );
+        assert!(dismissed[Source::Player as usize].is_empty());
+
+        // Turn off Dismissable on mod_btn so clicks reach buttons/map cleanly.
+        assert_eq!(
+            tree.set(&mut gui, Source::Mod, MapUi::Overlay, mod_btn, prop("Dismissable"), 0)
+                .unwrap(),
+            Status::Ok
+        );
+
+        // Click on Mod button -> Mod/Map see Click, Player does not.
+        assert!(tree.pointer_down(&mut gui, 5, 5, 0, Some((1, 1))));
+        let clicked_mod = tree.take_events();
+        assert_eq!(
+            kinds_refs(&clicked_mod[Source::Mod as usize]),
+            [(client_event::CLICK, mod_btn, -1)]
+        );
+        assert_eq!(
+            kinds_refs(&clicked_mod[Source::Map as usize]),
+            [(client_event::CLICK, mod_btn, -1)]
+        );
+        assert!(clicked_mod[Source::Player as usize].is_empty());
+
+        // Click on Player button -> Player sees Click, Mod/Map do not.
+        assert!(tree.pointer_down(&mut gui, 65, 5, 0, Some((2, 2))));
+        let clicked_player = tree.take_events();
+        assert!(clicked_player[Source::Mod as usize].is_empty());
+        assert!(clicked_player[Source::Map as usize].is_empty());
+        assert_eq!(
+            kinds_refs(&clicked_player[Source::Player as usize]),
+            [(client_event::CLICK, player_btn, -1)]
+        );
+
+        // Uncaptured map click reaches Mod, Map, and Player.
+        assert!(!tree.pointer_down(&mut gui, 200, 200, 0, Some((9, 10))));
+        let uncaptured = tree.take_events();
+        for source in Source::ALL {
+            assert_eq!(
+                kinds_refs(&uncaptured[source as usize]),
+                [(client_event::MAP_CLICK, cell_ref((9, 10)), 0)]
+            );
+        }
+
+        // Mod-captured map click reaches Mod/Map, not Player.
+        assert_eq!(
+            tree.set(&mut gui, Source::Mod, MapUi::Overlay, CURSOR, prop("CaptureMapClick"), 1)
+                .unwrap(),
+            Status::Ok
+        );
+        // A unit control obscures the cell here. Even with capture enabled,
+        // the module must leave that press to the control.
+        tree.pointer_move(&gui, 200, 200, None);
+        assert_eq!(tree.cursor.cell, None);
+        let _ = tree.take_events();
+        assert!(!tree.pointer_down(&mut gui, 200, 200, 0, None));
+        assert!(tree.take_events().iter().all(|events| events.is_empty()));
+        assert!(tree.pointer_down(&mut gui, 200, 200, 0, Some((11, 12))));
+        let captured = tree.take_events();
+        assert_eq!(
+            kinds_refs(&captured[Source::Mod as usize]),
+            [(client_event::MAP_CLICK, cell_ref((11, 12)), 0)]
+        );
+        assert_eq!(
+            kinds_refs(&captured[Source::Map as usize]),
+            [(client_event::MAP_CLICK, cell_ref((11, 12)), 0)]
+        );
+        assert!(captured[Source::Player as usize].is_empty());
     }
 }

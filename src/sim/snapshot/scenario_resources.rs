@@ -16,28 +16,43 @@ use crate::sim::runtime::SimResources;
 // `vera20k-sim-world` so it does not depend on the simulation runtime.
 pub use vera20k_sim_world::sim::snapshot::static_sound::SavedStaticSound;
 
-/// Frozen inputs for rebuilding a saved world's resident resources. Caches,
-/// process identities, RNG streams and GPU objects are deliberately absent,
-/// and so are the map's trigger records: the saved Simulation's trigger
-/// runtime is their only owner.
-#[derive(Serialize, Deserialize)]
-pub struct SavedScenarioResources {
-    processed_rules: ProcessedRulesLayers,
-    fixed_art_hash: u64,
-    scheduler_anim_roots: Vec<String>,
-    terrain: SavedTerrainTemplate,
-    map: SavedMapMetadata,
+/// Declares [`SavedScenarioResources`] and [`SavedScenarioResourcesRef`] from
+/// one ordered field list so owned deserialization and borrowed serialization
+/// cannot drift.
+macro_rules! define_saved_scenario_resources {
+    (
+        $(
+            $field:ident : $owned:ty => $borrowed:ty
+        ),* $(,)?
+    ) => {
+        /// Frozen inputs for rebuilding a saved world's resident resources. Caches,
+        /// process identities, RNG streams and GPU objects are deliberately absent,
+        /// and so are the map's trigger records: the saved Simulation's trigger
+        /// runtime is their only owner.
+        #[derive(Serialize, Deserialize)]
+        pub struct SavedScenarioResources {
+            $(
+                $field: $owned,
+            )*
+        }
+
+        /// Serialization borrows the sole retained Rules authority. In particular it
+        /// cannot clone or replay the move-only constructor chronology.
+        #[derive(Serialize)]
+        pub struct SavedScenarioResourcesRef<'a> {
+            $(
+                $field: $borrowed,
+            )*
+        }
+    };
 }
 
-/// Serialization borrows the sole retained Rules authority. In particular it
-/// cannot clone or replay the move-only constructor chronology.
-#[derive(Serialize)]
-pub struct SavedScenarioResourcesRef<'a> {
-    processed_rules: &'a ProcessedRulesLayers,
-    fixed_art_hash: u64,
-    scheduler_anim_roots: Vec<String>,
-    terrain: SavedTerrainTemplate,
-    map: SavedMapMetadata,
+define_saved_scenario_resources! {
+    processed_rules: ProcessedRulesLayers => &'a ProcessedRulesLayers,
+    fixed_art_hash: u64 => u64,
+    scheduler_anim_roots: Vec<String> => Vec<String>,
+    terrain: SavedTerrainTemplate => SavedTerrainTemplate,
+    map: SavedMapMetadata => SavedMapMetadata,
 }
 
 impl<'a> SavedScenarioResourcesRef<'a> {
@@ -92,6 +107,11 @@ impl<'a> SavedScenarioResourcesRef<'a> {
 impl SavedScenarioResources {
     pub fn processed_rules(&self) -> &ProcessedRulesLayers {
         &self.processed_rules
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_processed_rules_mut(&mut self) -> &mut ProcessedRulesLayers {
+        &mut self.processed_rules
     }
 
     /// Native type Load calls mutate only this incoming, move-owned registry.
@@ -167,6 +187,9 @@ pub struct SavedMapMetadata {
     radar_pause_credit: bool,
     /// VocSave751620's static-sound nodes. The live list remains in audio.
     static_sounds: Vec<SavedStaticSound>,
+    /// How the match began (`ReplayStartup::for_save`), so that the loaded
+    /// match records its replay too. Empty where no replay can go on.
+    replay_start: Vec<u8>,
 }
 
 impl SavedMapMetadata {
@@ -203,6 +226,7 @@ impl SavedMapMetadata {
             theme_slots,
             radar_pause_credit,
             static_sounds: Vec::new(),
+            replay_start: Vec::new(),
         }
     }
 
@@ -210,6 +234,16 @@ impl SavedMapMetadata {
     pub fn with_static_sounds(mut self, static_sounds: Vec<SavedStaticSound>) -> Self {
         self.static_sounds = static_sounds;
         self
+    }
+
+    /// The start of the match's recording at the save boundary.
+    pub fn with_replay_start(mut self, start: Option<Vec<u8>>) -> Self {
+        self.replay_start = start.unwrap_or_default();
+        self
+    }
+
+    pub fn replay_start(&self) -> Option<&[u8]> {
+        (!self.replay_start.is_empty()).then_some(&self.replay_start)
     }
 
     pub fn map_hash(&self) -> u64 {
@@ -367,7 +401,8 @@ mod tests {
                 [-1, -1],
                 false,
             )
-            .with_static_sounds(vec![ambient.clone()]),
+            .with_static_sounds(vec![ambient.clone()])
+            .with_replay_start(Some(b"start".to_vec())),
         );
         // Exercise the production borrowed writer against the owning reader.
         // JSON round trips would miss tagged-enum/bincode incompatibilities.
@@ -381,6 +416,7 @@ mod tests {
         );
         assert_eq!(restored.map().map_hash(), 123);
         assert_eq!(restored.map().static_sounds(), [ambient]);
+        assert_eq!(restored.map().replay_start(), Some(&b"start"[..]));
         assert_eq!(restored.terrain().dimensions(), (3, 3));
         let rules = owner
             .project_saved_scenario_rules(restored.processed_rules())

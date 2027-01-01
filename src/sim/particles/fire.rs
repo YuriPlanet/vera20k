@@ -227,7 +227,7 @@ impl FireWorld for LiveFire<'_> {
                 );
             }
             CellObjectMember::Terrain(id) => {
-                sim.commit_direct_terrain_damage_receiver(
+                sim.commit_direct_damage_receiver(
                     rules,
                     self.0.registry(),
                     TerrainDamageEvent {
@@ -239,8 +239,8 @@ impl FireWorld for LiveFire<'_> {
                         distance_leptons: hit.distance,
                         warhead_ref: hit.warhead,
                         near_center_ic_isolation_eligible: false,
+                        ignore_defenses: false,
                     },
-                    false,
                     self.0.effects(),
                 );
             }
@@ -670,14 +670,15 @@ fn damage_cell(
             );
         }
         // 0x0062CE09: NextObject (+0x30), read after the call. An object the
-        // call took out of the cell ends the walk.
-        current = {
-            let mut members =
-                cell_objects(&sim.substrate.occupancy, &sim.terrain_objects, cell, layer);
-            members
-                .find(|candidate| *candidate == member)
-                .and_then(|_| members.next())
-        };
+        // call unlinked from the cell ends the walk; a casualty its
+        // predecessor links past keeps its own next.
+        current = sim.substrate.occupancy.next_member(
+            cell.0,
+            cell.1,
+            layer,
+            sim.terrain_objects.members_at(cell),
+            member,
+        );
     }
 }
 

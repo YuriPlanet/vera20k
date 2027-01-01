@@ -19,7 +19,7 @@
 )]
 
 use std::collections::VecDeque;
-use std::net::SocketAddrV4;
+use std::net::SocketAddr;
 
 use crate::sim::multiplayer_checksum::RetailChecksumAccumulator;
 
@@ -61,6 +61,14 @@ pub struct RetryTiming {
 }
 
 impl RetryTiming {
+    /// VERA: a relay's channels, until the match takes its times from the
+    /// players' pings.
+    pub const RELAY: Self = Self {
+        retry_delta: 15,
+        max_retries: u32::MAX,
+        timeout: 600,
+    };
+
     /// Guest GO completion5DD9FD overrides only the primary global channel
     /// through IPXManager540D10; the private/default timing stays independent.
     pub const LAN_GUEST_COMPLETED_GLOBAL: Self = Self {
@@ -87,6 +95,18 @@ impl RetryTiming {
             }
         };
         (select(15), select(60))
+    }
+
+    /// VERA: the times for messages whose receipts a game waits for. Those an
+    /// online match takes from its highest ping are shorter the closer its
+    /// players are, and zero where that ping is one step of 16 ms: a message
+    /// is then given up before its receipt is back, which no longer counts.
+    pub fn for_receipts(self) -> Self {
+        Self {
+            retry_delta: self.retry_delta.max(Self::RELAY.retry_delta),
+            timeout: self.timeout.max(Self::RELAY.timeout),
+            ..self
+        }
     }
 
     /// LAN GO timing from original5DD541/5DD819 (host) and5DD8A0/5DD9AC
@@ -149,13 +169,13 @@ pub enum PeerAdmissionError {
     #[error("LAN peer identity {0} is already registered or reserved")]
     DuplicateId(i32),
     #[error("LAN endpoint {0} is already registered")]
-    DuplicateEndpoint(SocketAddrV4),
+    DuplicateEndpoint(SocketAddr),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ReceiveError {
     #[error("LAN datagram source {0} has no admitted connection")]
-    UnknownPeer(SocketAddrV4),
+    UnknownPeer(SocketAddr),
     #[error("connection frame is shorter than its 14-byte header")]
     ShortHeader,
     #[error("connection product {actual:#06x} does not match {expected:#06x}")]
@@ -195,7 +215,7 @@ pub struct LanConnections {
 #[derive(Debug)]
 struct Peer {
     id: i32,
-    endpoint: SocketAddrV4,
+    endpoint: SocketAddr,
     send: SendQueue<()>,
     receive: VecDeque<ReceiveEntry>,
     next_reliable: u32,
@@ -378,10 +398,16 @@ impl<D: Copy> SendQueue<D> {
     }
 
     /// Global `0x005402D0`; private failures deliberately keep their entries.
-    pub(super) fn discard_failed(&mut self) -> usize {
+    pub(super) fn discard_failed(&mut self, mut dropped: impl FnMut(D, u32)) -> usize {
         let before = self.entries.len();
-        self.entries
-            .retain(|entry| !entry.failed || entry.completed);
+        self.entries.retain(|entry| {
+            if entry.failed && !entry.completed {
+                dropped(entry.destination, sequence(&entry.frame));
+                false
+            } else {
+                true
+            }
+        });
         before - self.entries.len()
     }
 
@@ -422,7 +448,7 @@ impl LanConnections {
     pub fn add_peer(
         &mut self,
         peer_id: i32,
-        endpoint: SocketAddrV4,
+        endpoint: SocketAddr,
     ) -> Result<(), PeerAdmissionError> {
         if peer_id == -1 || self.peers.iter().any(|peer| peer.id == peer_id) {
             return Err(PeerAdmissionError::DuplicateId(peer_id));
@@ -469,12 +495,12 @@ impl LanConnections {
         self.next_receive_peer = 0;
     }
 
-    pub fn peers(&self) -> impl ExactSizeIterator<Item = (i32, SocketAddrV4)> + '_ {
+    pub fn peers(&self) -> impl ExactSizeIterator<Item = (i32, SocketAddr)> + '_ {
         self.peers.iter().map(|peer| (peer.id, peer.endpoint))
     }
 
     /// Active protocol-2 `0x0053EE70` compares IPv4 and port, not MAC fields.
-    pub fn peer_id(&self, endpoint: SocketAddrV4) -> Option<i32> {
+    pub fn peer_id(&self, endpoint: SocketAddr) -> Option<i32> {
         self.peers
             .iter()
             .find(|peer| peer.endpoint == endpoint)
@@ -548,9 +574,9 @@ impl LanConnections {
     /// and cannot re-enter this owner. Native `0x0048C2EA` ignores its return.
     pub fn receive(
         &mut self,
-        source: SocketAddrV4,
+        source: SocketAddr,
         frame: &[u8],
-        send: &mut impl FnMut(SocketAddrV4, &[u8]),
+        send: &mut impl FnMut(SocketAddr, &[u8]),
     ) -> Result<ReceiveOutcome, ReceiveError> {
         let peer = self
             .peers
@@ -624,7 +650,7 @@ impl LanConnections {
     pub fn service(
         &mut self,
         now_ticks: u32,
-        send: &mut impl FnMut(SocketAddrV4, &[u8]),
+        send: &mut impl FnMut(SocketAddr, &[u8]),
     ) -> Option<i32> {
         let mut failed_peer = None;
         for peer in &mut self.peers {
@@ -675,7 +701,7 @@ impl Peer {
         &mut self,
         now_ticks: u32,
         timing: RetryTiming,
-        send: &mut impl FnMut(SocketAddrV4, &[u8]),
+        send: &mut impl FnMut(SocketAddr, &[u8]),
     ) -> bool {
         self.send.service(
             now_ticks,

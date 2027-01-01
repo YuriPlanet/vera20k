@@ -18,6 +18,8 @@
 //! restarted by a hit (`10014A90`); no detach calls.
 
 use std::collections::BTreeSet;
+use vera20k_sim_world::sim::ares_firestorm_state::ACTIVE_FRAME_OFFSET;
+use vera20k_sim_world::sim::ares_firestorm_state::is_firewall_type;
 
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::entities::EntityCategory;
@@ -48,7 +50,7 @@ use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::projectile::{ProjectileCoord, ProjectileTarget};
 use crate::sim::rng::SimRng;
@@ -78,14 +80,10 @@ use crate::sim::world::rebuild_dynamic_navigation_full;
 use crate::sim::world::{CallFollowUp, Teardown};
 use crate::sim::world::{FrameEffects, Simulation};
 
-pub(crate) use vera20k_sim_world::sim::ares_firestorm_state::FirestormWallFrame;
-
 /// Building+0x584 (Special) holds the powered anim, Building+0x588
 /// (SpecialTwo) the flicker.
 const ACTIVE_ANIM_SLOT: u8 = 10;
 const IDLE_ANIM_SLOT: u8 = 11;
-/// The powered frames follow the 32 unpowered ones.
-const ACTIVE_FRAME_OFFSET: u32 = 32;
 /// The four straight `0x0089F688` directions GetNeighbourCell visits:
 /// north, east, south and west, bit `direction / 2` of the connections.
 const STRAIGHT_DIRECTIONS: [usize; 4] = [0, 2, 4, 6];
@@ -134,17 +132,12 @@ impl FirestormHouses {
     }
 }
 
-/// The section's type: BuildingTypeExt `Firestorm.Wall`.
-fn is_firewall_type(object: &ObjectType) -> bool {
-    object.building_type_ext().firestorm_wall
-}
-
 /// Ares BuildingClass_GetStaticImageFrame (`100149E0`, hook `0x43EFB3`),
 /// replacing the stock `FirestormWall=` test of
 /// `BuildingClass::GetCurrentFrame @ 0x0043EF90` (after its LaserFence one):
 /// a building not on Construction (Get_Mission, vt+0x184) draws the frame
 /// `BuildingExt::GetImageFrameIndex @ 10011DB0` answers, a `Firestorm.Wall`
-/// section its [`FirestormWallFrame`] and an `IsTrench` trench 0 whatever
+/// section its [`FirestormWallFrame`](vera20k_sim_world::sim::ares_firestorm_state::FirestormWallFrame) and an `IsTrench` trench 0 whatever
 /// its health or occupants; anything else (-1) takes the ordinary frames
 /// (`0x0043EFC6`).
 pub(crate) fn ares_static_image_frame(
@@ -160,16 +153,6 @@ pub(crate) fn ares_static_image_frame(
     } else {
         object.building_type_ext().is_trench.is_some().then_some(0)
     }
-}
-
-/// Every [`FirestormWallFrame`] a section of `object` can show: its four
-/// connections unpowered, then the same powered. `None` for a type that is
-/// not a `Firestorm.Wall`.
-pub(crate) fn firewall_body_frames(object: &ObjectType) -> Option<impl Iterator<Item = u16>> {
-    is_firewall_type(object).then(|| {
-        let powered = ACTIVE_FRAME_OFFSET as u16;
-        (0..=0xF).chain(powered..=powered + 0xF)
-    })
 }
 
 /// `BuildingExt::IsActiveFirestormWall @ 10012770`: while any firestorm is
@@ -369,7 +352,7 @@ pub(crate) fn ares_firestorm_update_pathfinding(
         rules,
     };
     if let Err(error) =
-        crate::sim::pathfinding::zone_incremental::recalculate_zone_batch(&mut batch, &cells)
+        crate::sim::pathfinding::zone::recalculate_zone_batch(&mut batch, &cells)
     {
         log::warn!("firestorm zone batch fell back to a rebuild: {error}");
         if let (Some(zones), Some(terrain)) = (zone_grid_slot.as_mut(), resolved_terrain.as_ref()) {
@@ -436,7 +419,7 @@ pub(crate) fn ares_firestorm_restore_zone_classes(
     }
     let cells: Vec<(u16, u16)> = entities
         .iter_sorted()
-        .filter(|(_, entity)| entity.category() == EntityCategory::Structure)
+        .filter(|(_, entity)| entity.category().is_structure())
         .filter_map(|(id, _)| {
             object_coords_cell(
                 entities,
@@ -717,12 +700,11 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    ) {
         let Some(entity) = self.substrate.entities.get(id) else {
-            return false;
+            return;
         };
         let cell = (entity.position.rx(), entity.position.ry());
-        let mut bridge_changed = false;
         let mut next = cell_objects(
             &self.substrate.occupancy,
             &self.terrain_objects,
@@ -754,9 +736,7 @@ impl Simulation {
                 )
             {
                 if let Some(event) = immolation.event {
-                    bridge_changed |= self
-                        .commit_direct_damage_receiver(rules, registry, event, effects)
-                        .bridge_state_changed;
+                    self.commit_direct_damage_receiver(rules, registry, event, effects);
                 }
                 ares_immolation_anim(
                     &mut self.substrate,
@@ -779,7 +759,6 @@ impl Simulation {
                 );
             }
         }
-        bridge_changed
     }
 }
 
@@ -824,8 +803,7 @@ pub(crate) struct Immolation {
 /// 1, Owner)`). It answers that damage call and the victim's GetCoords and
 /// GetHeight, read before the burn, or `None` (no burn, no anim) for a victim
 /// gone or without Health above 0. Its callers commit the burn
-/// ([`Simulation::commit_direct_damage_receiver`], whose
-/// `bridge_state_changed` says whether a bridge changed), then show the anim
+/// ([`Simulation::commit_direct_damage_receiver`]), then show the anim
 /// ([`ares_immolation_anim`]).
 ///
 /// RESIDUAL: an explicit `FirestormWarhead=none` passes a null warhead
@@ -1016,8 +994,8 @@ fn ares_immolate_bullet(
 /// Foot that burns ([`ares_firestorm_burns`]) standing in the cell of an
 /// active firestorm wall (of any House) is immolated, the arm's last act,
 /// left for the world caller ([`CallFollowUp::ImmolateVictim`]). A
-/// bridge the burn changes reaches the frame's end through the damage
-/// commit's navigation request.
+/// bridge the burn changes publishes synchronously and records the bridge
+/// change for the tick result.
 /// Read-only check whether [`ares_foot_firestorm`] would act on Foot `id`
 /// during its AI visit. Returns `false` in O(1) when no house has an active
 /// Firestorm.
@@ -1797,7 +1775,7 @@ struct FirestormZoneBatch<'a> {
     rules: &'a RuleSet,
 }
 
-impl crate::sim::pathfinding::zone_incremental::ZoneBatchHost for FirestormZoneBatch<'_> {
+impl crate::sim::pathfinding::zone::ZoneBatchHost for FirestormZoneBatch<'_> {
     type Error = String;
 
     fn admitted(&mut self, coord: (i16, i16)) -> Result<bool, String> {
@@ -1859,7 +1837,7 @@ impl crate::sim::pathfinding::zone_incremental::ZoneBatchHost for FirestormZoneB
     fn fine_zone(
         &self,
         coord: (i16, i16),
-    ) -> Result<crate::sim::pathfinding::zone_map::ZoneId, String> {
+    ) -> Result<crate::sim::pathfinding::zone::ZoneId, String> {
         self.zone_grid_slot
             .as_ref()
             .and_then(|zones| zones.hierarchy_zone_at_native(0, (coord.0 as u16, coord.1 as u16)))
@@ -1879,7 +1857,7 @@ impl crate::sim::pathfinding::zone_incremental::ZoneBatchHost for FirestormZoneB
             .zone_grid_slot
             .as_mut()
             .ok_or("firestorm zone batch has no zones")?;
-        crate::sim::pathfinding::zone_incremental::repair_zone_hierarchy_around_cell(
+        crate::sim::pathfinding::zone::repair_zone_hierarchy_around_cell(
             zones, coord, bounds, terrain, records,
         );
         Ok(())

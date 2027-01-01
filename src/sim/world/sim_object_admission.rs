@@ -2,8 +2,6 @@
 //! construction, logic-membership and lifecycle consistency checks, the live
 //! object walk, and debris voxel admission.
 
-#[cfg(debug_assertions)]
-use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
@@ -130,7 +128,70 @@ pub(crate) fn construct_projectile(
     id
 }
 
+/// Leaves a Wasm module's `ProjectileIncoming` (RFC 0001 appendix 4.3)
+/// for the world caller: bullet `id` of `source` was admitted at `target`.
+pub(crate) fn announce_incoming(
+    call_follow_ups: &mut crate::sim::world::CallFollowUps,
+    trigger_runtime: &crate::sim::trigger_runtime::TriggerRuntime,
+    id: u64,
+    target: crate::sim::projectile::ProjectileTarget,
+    source: u64,
+) {
+    if let crate::sim::projectile::ProjectileTarget::Entity(target) = target
+        && trigger_runtime.module_listens(vera20k_wasm_ext_abi::triggers::EVENT_PROJECTILE_INCOMING)
+    {
+        call_follow_ups.push(crate::sim::world::CallFollowUp::ProjectileIncoming {
+            projectile: id,
+            target,
+            source,
+        });
+    }
+}
+
 impl Simulation {
+    /// A Wasm module's `CreateProjectile` ([`module_projectile::launch`]):
+    /// admits the bullet and returns its ID. `None` when nothing launches or
+    /// Ares's firestorm burnt the bullet.
+    ///
+    /// [`module_projectile::launch`]: crate::sim::combat::module_projectile::launch
+    pub fn admit_module_projectile(
+        &mut self,
+        rules: &RuleSet,
+        anchor: crate::sim::combat::module_projectile::ProjectileAnchor,
+        spec: &vera20k_wasm_ext_abi::decide::ProjectileSpec,
+        source: Option<u64>,
+        speed: i32,
+        frame_effects: &mut crate::sim::world::FrameEffects<'_>,
+    ) -> Option<u64> {
+        use crate::sim::ext_modules::projectiles as module_data;
+        let (bullet, range) = crate::sim::combat::module_projectile::launch(
+            &self.substrate.entities,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            self.map.resolved_terrain.as_ref(),
+            &self.map.shared_cell_dummy,
+            &mut self.native_unique_ids,
+            rules,
+            anchor,
+            spec,
+            source,
+            speed,
+        )?;
+        let id = self.substrate.allocate_stable_id();
+        let now = self.session.binary_frame();
+        module_data::module_projectile_data(&mut self.ext_modules, now, id, spec.data);
+        let admitted =
+            crate::sim::combat::admit_fired_bullet(self, rules, range, id, bullet, false);
+        self.apply_call_follow_ups(rules, frame_effects);
+        if admitted && self.projectiles.get(id).is_some() {
+            Some(id)
+        } else {
+            module_data::forget_module_projectile(&mut self.ext_modules, id);
+            None
+        }
+    }
+
     pub fn admit_projectile(
         &mut self,
         stable_id: u64,
@@ -271,6 +332,13 @@ impl Simulation {
                 self.session.binary_frame(),
                 stable_id,
                 projectile,
+            );
+            announce_incoming(
+                &mut self.substrate.call_follow_ups,
+                &self.trigger_runtime,
+                stable_id,
+                projectile.target,
+                projectile.source_id,
             );
             unlimbo_alpha_shape(
                 &self.substrate.entities,
@@ -421,6 +489,11 @@ pub(crate) fn debug_assert_lifecycle_consistent(
         }
         if !status.cell_marked()
             || entity.passenger_role().is_inside_transport()
+            // A death can take an object that is still marked off its list
+            // (`OccupancyGrid::bypass_expired`).
+            || entities
+                .core_of(entity.stable_id())
+                .is_some_and(|core| core.health().current() == 0)
             // A Jumpjet's hold and cruise (states 2 and 3) move it with
             // no Mark pair (0x0054D0FF..0x0054D134), so one flown onto a
             // cliff answers Ground with no list entry, in gamemd too.
@@ -428,13 +501,47 @@ pub(crate) fn debug_assert_lifecycle_consistent(
                 .locomotor
                 .as_ref()
                 .and_then(|locomotor| locomotor.jumpjet_runtime())
-                .is_some_and(|jumpjet| matches!(jumpjet.phase(), 2 | 3))
+                .is_some_and(|jumpjet| {
+                    use crate::sim::movement::jumpjet_movement::jumpjet_flight::{
+                        STATE_DESCEND, STATE_HOLD, STATE_TRANSLATE,
+                    };
+                    if matches!(jumpjet.phase(), STATE_HOLD | STATE_TRANSLATE) {
+                        return true;
+                    }
+                    if jumpjet.phase() != STATE_DESCEND
+                        || !entity.lift().swap_active()
+                        || entity.lift().source().is_some()
+                    {
+                        return false;
+                    }
+                    // A drop crossing a deck changes its bridge flag
+                    // after the cell update. The first descent step
+                    // puts it back on the deck.
+                    if status.on_bridge()
+                        && entity.crash.is_crashing()
+                        && entity.seldom.drop_credit.being_manipulated()
+                        && crate::sim::movement::air_movement::current_fly_height(
+                            entity, true, terrain,
+                        ) < 0
+                    {
+                        return true;
+                    }
+                    // A lift released before takeoff can finish its short
+                    // cruise below two levels. It changes to descent after
+                    // the cruise step. The next flight step lists it again.
+                    if !jumpjet.moving() || !entity.lift().may_end() {
+                        return false;
+                    }
+                    let at = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
+                    let goal = jumpjet.destination();
+                    at.x == goal.x && at.y == goal.y && at.z != goal.z
+                })
         {
             continue;
         }
         // A marked Foot sits where its Mark put it: the Mark owner's own
         // list decision, which the Ground answer makes rules-independent.
-        let listed = if entity.category() == EntityCategory::Structure {
+        let listed = if entity.category().is_structure() {
             if crate::sim::occupancy::cell_list_layer_for_entity(entity, status, terrain).is_some()
             {
                 crate::sim::occupancy::entity_occupancy_cells(entity)

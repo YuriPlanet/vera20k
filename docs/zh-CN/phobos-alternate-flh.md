@@ -70,7 +70,7 @@ Phobos 开启时，普通（非负索引）武器在其类型既不是建筑也�
 原版读取器为每个类型填充 `AlternateFLH0` 到 `AlternateFLH4`；缺失项默认使用
 第一武器的 FLH，而不是零：`TurretCount` 大于零时为 `Weapon1FLH`，否则为
 `PrimaryFireFLH`。Phobos 的 `MultiWeapon=yes` 会让任何类型都使用
-`Weapon1FLH`；VERA 尚未移植 `MultiWeapon`（见[警戒范围](phobos-guard-range.md)）。
+`Weapon1FLH`（见[多武器系统](phobos-multiweapon.md)）。
 Phobos 会把这五个键再读入自己的列表，并使用自己的
 数字解析器，它还接受带 `$` 前缀或 `h` 后缀的数字以及逗号前的空格。随后它继续
 读取 `AlternateFLH5`、`AlternateFLH6` 等，其中第一个没有设置值的键结束列表：

@@ -82,6 +82,10 @@ impl<I> SavedSeedPrompt<I> {
         let shell_box = ShellBox::new(dialog, self.body.clone()).button(YES, &*self.affirmative);
         match &self.negative {
             Some(no) => shell_box.button(NO, no.as_str()),
+            // An error can carry a reason, longer than the retail body holds.
+            None if matches!(self.purpose, SavedSeedPromptPurpose::Error) => {
+                shell_box.template(crate::ui::shell::modal::NOTICE_TEMPLATE)
+            }
             None => shell_box,
         }
     }
@@ -92,6 +96,8 @@ impl<I> SavedSeedPrompt<I> {
 pub struct SavedSeedBrowserRow<I = SavedSeedFile> {
     pub file_name: Option<I>,
     pub description: SeedDescription,
+    /// Display-only release label from the saved layout; never edited or saved.
+    pub version_label: Option<String>,
     pub last_write_time: u64,
     /// Metadata admission belongs to the file format. SED uses nonempty
     /// descriptions; a valid game header can admit an empty description.
@@ -105,6 +111,15 @@ pub struct SavedSeedBrowserRow<I = SavedSeedFile> {
 }
 
 impl<I> SavedSeedBrowserRow<I> {
+    /// List text: the description with its display-only version label.
+    pub fn list_description(&self) -> String {
+        let description = self.description.display_text();
+        match &self.version_label {
+            Some(version) => format!("{description} ({version})"),
+            None => description,
+        }
+    }
+
     fn visible(&self) -> bool {
         self.file_name.is_none() || self.visible
     }
@@ -144,6 +159,7 @@ impl SavedSeedBrowserState<SavedSeedFile> {
             loadable: true,
             migratable: false,
             description: entry.description,
+            version_label: None,
             last_write_time: entry.last_write_time,
         });
         let rows = rows.collect();
@@ -265,7 +281,7 @@ impl<I> SavedSeedBrowserState<I> {
         self.mode == SavedSeedMode::Load
             && self
                 .selected_entry()
-                .is_some_and(|row| row.file_name.is_some() && row.migratable && !row.loadable)
+                .is_some_and(|row| row.file_name.is_some() && row.migratable)
     }
 
     pub fn top(&self) -> usize {
@@ -292,7 +308,7 @@ impl<I> SavedSeedBrowserState<I> {
 
     /// Android: the browser's own widget tree, whose focused `Edit` takes the
     /// platform's text (`app::input::ime`).
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "horizon"))]
     pub fn ime_ui(&self) -> &DialogController {
         &self.ui
     }
@@ -403,6 +419,7 @@ impl<I: Clone + PartialEq> SavedSeedBrowserState<I> {
             rows.push(SavedSeedBrowserRow {
                 file_name: None,
                 description: empty_slot_label,
+                version_label: None,
                 last_write_time: new_slot_time,
                 visible: true,
                 loadable: true,
@@ -677,6 +694,7 @@ mod tests {
         let row = SavedSeedBrowserRow {
             file_name: Some(path.clone()),
             description: "Saved description".into(),
+            version_label: None,
             last_write_time: 110,
             visible: true,
             loadable: true,

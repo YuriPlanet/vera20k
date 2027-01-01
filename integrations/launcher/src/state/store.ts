@@ -30,6 +30,7 @@ import {
   type MapCardPreview,
   type OnlineMapCatalogResponse,
   type ProbeResult,
+  type RejoinOffer,
   type RememberedInfo,
   type RetailArchiveStatus,
   type RoomMapProbeResult,
@@ -66,9 +67,10 @@ import {
 } from './catalog';
 
 export interface LauncherEngineState {
-  matchDefaults: (MatchDefaults & { target: string; revision: string }) | null;
-  savingSkirmishRules: boolean;
+  matchDefaults: (MatchDefaults & { target: string }) | null;
   veraBin: string | null;
+  rejectedVeraBin: string | null;
+  restoringVeraBin: string | null;
   ra2Dir: string | null;
   ra2Valid: boolean;
   isAppBundle: boolean;
@@ -79,6 +81,9 @@ export interface LauncherEngineState {
   versionStr: string | null;
   liveProbeJson: ProbeResult | null;
   probing: boolean;
+  checkingMod?: string | null;
+  modError?: string;
+  importingMod?: boolean;
   showRawProbe: boolean;
   hideOnLaunch: boolean;
   autoCheckUpdates: boolean;
@@ -108,6 +113,7 @@ export interface LauncherEngineState {
 }
 
 export interface LauncherDiscordState {
+  preferencesLoaded: boolean;
   status: DiscordRpcStatus | null;
   lastKey: string;
   qmStartedEpochSec: number | null;
@@ -154,6 +160,8 @@ export interface LauncherOnlineRoomState {
   rankedByLobby: boolean | null;
   mapStatusMap: Record<string, number>;
   hostOptions: Record<string, unknown> | null;
+  /** Stands for the host's latest settings until the lobby has accepted them. */
+  unpublished: { sent: boolean } | null;
   pendingReadyPayload: PendingGuestReadyPayload | null;
   readyTogglePending: boolean;
   localMapPath: string | null;
@@ -166,7 +174,11 @@ export interface LauncherOnlineRoomState {
   localSync: 'syncing' | 'downloading' | 'mapNeeded' | 'checkFailed' | 'syncFailed' | 'mapMismatch' | null;
   compatibility: Map<string, 'versionMismatch' | 'rulesMismatch'>;
   mapUploading: boolean;
+  /** The host's map file whose upload failed and can be retried. */
+  mapUploadFailed: string | null;
   activeMatchId: string | null;
+  /** A Quick Match start the lobby took back while its game may still be open. */
+  rejectedMatchId: string | null;
   startPending: boolean;
   isQuickMatch: boolean;
   tournament: number | null;
@@ -184,6 +196,16 @@ export interface LauncherOnlineQmState {
   inQueue: boolean;
   statusLines: string[];
   paired: QuickMatchPairing | null;
+  /** The lobby has been asked to put the player in the queue for this search. */
+  asked: boolean;
+  /** The player has cancelled the last search, but may be put in the queue only now. */
+  cancelled: boolean;
+  /** The match the player has cancelled last. Its room, too, may open only now. */
+  dropped: QuickMatchPairing | null;
+  /** The last Cancel, until the lobby has carried it out. */
+  cancelling: Promise<void> | null;
+  /** The lobby has put the player in that queue or room since the Cancel. */
+  stray: boolean;
 }
 
 export interface LauncherOnlineState {
@@ -227,6 +249,10 @@ export interface LauncherOnlineState {
   maintenanceMessage: string | null;
   upgradeRequiredMessage: string | null;
   resumableMatch: ResumableMatchInfo | null;
+  rejoinOffer: RejoinOffer | null;
+  /** The match whose room reopened last. Its game may still be closing, but nobody gets back in. */
+  endedMatchId: string | null;
+  rejoining: boolean;
   room: LauncherOnlineRoomState;
   qm: LauncherOnlineQmState;
 }
@@ -284,6 +310,7 @@ export interface LauncherUserState {
   losses: number;
   badge: string;
   activeMod: string | null;
+  originalGame: boolean;
 }
 
 export interface LauncherLobbyFilterState {
@@ -330,6 +357,7 @@ export interface ActiveRoomOptions {
   bridgesDestroyable: boolean;
   allyChangeAllowed: boolean;
   noHarvesterAutoAttack: boolean;
+  computerTakeover: boolean;
   terrainDeformation: boolean;
   buildingQueue: boolean;
   bans: ActiveRoomBans;
@@ -356,6 +384,7 @@ export function freshRoomOptions(): ActiveRoomOptions {
     bridgesDestroyable: true,
     allyChangeAllowed: true,
     noHarvesterAutoAttack: true,
+    computerTakeover: false,
     terrainDeformation: true,
     buildingQueue: false,
     bans: {
@@ -511,8 +540,9 @@ export function createInitialLauncherState(): LauncherState {
     lastMapId: 'heck',
     engine: {
       matchDefaults: null,
-      savingSkirmishRules: false,
       veraBin: null,
+      rejectedVeraBin: null,
+      restoringVeraBin: null,
       ra2Dir: null,
       ra2Valid: false,
       isAppBundle: false,
@@ -534,7 +564,7 @@ export function createInitialLauncherState(): LauncherState {
       shareLauncherCounts: false,
       skippedEngineVersion: null,
       skippedLauncherVersion: null,
-      discordRpcEnabled: false,
+      discordRpcEnabled: true,
       discordAppId: null,
       audioCuesEnabled: true,
       audioCuesVolume: 70,
@@ -568,6 +598,7 @@ export function createInitialLauncherState(): LauncherState {
       launcherDownloadError: null,
     },
     discord: {
+      preferencesLoaded: false,
       status: null,
       lastKey: '',
       qmStartedEpochSec: null,
@@ -656,6 +687,9 @@ export function createInitialLauncherState(): LauncherState {
       maintenanceMessage: null,
       upgradeRequiredMessage: null,
       resumableMatch: null,
+      rejoinOffer: null,
+      endedMatchId: null,
+      rejoining: false,
       room: {
         inRoom: false,
         channelName: '',
@@ -671,6 +705,7 @@ export function createInitialLauncherState(): LauncherState {
         rankedByLobby: null,
         mapStatusMap: {},
         hostOptions: null,
+        unpublished: null,
         pendingReadyPayload: null,
         readyTogglePending: false,
         localMapPath: null,
@@ -683,7 +718,9 @@ export function createInitialLauncherState(): LauncherState {
         localSync: null,
         compatibility: new Map(),
         mapUploading: false,
+        mapUploadFailed: null,
         activeMatchId: null,
+        rejectedMatchId: null,
         startPending: false,
         isQuickMatch: false,
         tournament: null,
@@ -700,6 +737,11 @@ export function createInitialLauncherState(): LauncherState {
         inQueue: false,
         statusLines: [],
         paired: null,
+        asked: false,
+        cancelled: false,
+        dropped: null,
+        cancelling: null,
+        stray: false,
       },
     },
     campaign: {
@@ -739,6 +781,7 @@ export function createInitialLauncherState(): LauncherState {
       losses: 19,
       badge: 'Colonel',
       activeMod: null,
+      originalGame: false,
     },
     lobbyFilter: { search: '', category: 'all', hideFull: false, hideLocked: false },
     selectedRoomId: 'room-friday-4v4',

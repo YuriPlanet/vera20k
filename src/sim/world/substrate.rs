@@ -14,6 +14,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::hash::Hash;
+pub use vera20k_sim_world::sim::world::substrate_state::StableIdCursor;
 
 use super::LogicVector;
 use crate::sim::anim_class::AnimStore;
@@ -58,52 +59,6 @@ impl EnterOrderCounter {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) const fn current(self) -> u64 {
         self.0
-    }
-}
-
-/// Monotonic per-instance id source (never reused). Each spawned object draws
-/// the next value, so a stale reference degrades to `None` rather than
-/// aliasing a reused slot. The sole mutator is `allocate`. Serialized + hashed
-/// at its `ObjectSubstrate` field like `EnterOrderCounter`: the transparent
-/// newtype is byte- and hash-identical to the bare `u64` it replaces.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct StableIdCursor(u64);
-
-impl StableIdCursor {
-    /// Fresh cursor. Starts at 1; 0 is the reserved sentinel.
-    pub(crate) const fn new() -> Self {
-        Self(1)
-    }
-
-    /// Next value `allocate` hands out.
-    pub(crate) const fn peek(self) -> u64 {
-        self.0
-    }
-
-    /// Sole stable-ID allocator, also used while a constructor borrows the
-    /// map and other disjoint substrate fields. Native numeric IDs have their
-    /// separate Scenario cursor; every Rust object shares this namespace.
-    pub(crate) fn allocate(&mut self, entities: &EntityStore) -> u64 {
-        let id = self.0;
-        // Fixtures may insert entities directly without advancing the cursor.
-        #[cfg(any(test, feature = "test-support"))]
-        let id = {
-            let mut id = id;
-            while entities.contains(id) {
-                id += 1;
-            }
-            id
-        };
-        #[cfg(not(any(test, feature = "test-support")))]
-        debug_assert!(!entities.contains(id), "stable id {id} is already live");
-        self.0 = id.saturating_add(1);
-        id
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_for_test(&mut self, next: u64) {
-        self.0 = next;
     }
 }
 
@@ -179,6 +134,11 @@ pub struct ObjectSubstrate {
     /// caller that called into the chain applies them before it goes on.
     #[serde(skip)]
     pub(crate) call_follow_ups: crate::sim::world::CallFollowUps,
+    /// Repair switches waiting to be raised as `RepairToggled` module events.
+    /// Never saved: the world caller drains them right after the call that
+    /// made them.
+    #[serde(skip)]
+    pub(crate) repair_toggles: crate::sim::production::RepairToggles,
     /// `VoxelAnimClass` registry — the flying VXL debris a death throws. Shares
     /// the global object-ID namespace and the LogicVector with entities and
     /// anims, exactly as native's `VoxelAnimClass::Constructor` does through
@@ -207,6 +167,21 @@ pub struct ObjectSubstrate {
 }
 
 impl ObjectSubstrate {
+    /// Remove_Tracking's GameState-low-byte gate for the concrete Techno
+    /// destructors (`0x0041410B`, `0x0043BF34`, `0x00517E2E`, `0x00735816`).
+    /// The admitted entity store contains constructor-complete concrete types;
+    /// the native null-Type branch is outside that representation.
+    pub(crate) fn destructor_unregister_house_tracking(
+        &mut self,
+        houses: &mut crate::sim::houses::Houses,
+        stable_id: u64,
+        game_state: i32,
+    ) {
+        if (game_state as u8) != 0 {
+            crate::sim::house_tracking::HouseTracking::unregister_object(self, houses, stable_id);
+        }
+    }
+
     /// The buildings waiting for the Ares factory queue refresh, in order.
     pub(crate) fn ares_temporal_factory_refresh(&self) -> &[u64] {
         &self.ares_temporal_factory_refresh
@@ -243,6 +218,12 @@ impl ObjectSubstrate {
             hidden: take(&mut self.hidden_occupation),
             air: take(&mut self.air_slots),
         }
+    }
+
+    pub(super) fn discard_picture_gameplay(&mut self) {
+        self.entities = EntityStore::detached();
+        self.logic = Default::default();
+        self.base_reservations = Default::default();
     }
 
     pub(super) fn presentation_copy(&mut self, mut cells: PictureCells) -> Self {
@@ -286,6 +267,7 @@ impl ObjectSubstrate {
             anims,
             discovery_follow_ups: self.discovery_follow_ups.clone(),
             call_follow_ups: self.call_follow_ups.clone(),
+            repair_toggles: Default::default(),
             voxel_anims,
             spotlights,
             particle_systems,
@@ -317,6 +299,7 @@ impl ObjectSubstrate {
             anims: AnimStore::default(),
             discovery_follow_ups: Default::default(),
             call_follow_ups: Default::default(),
+            repair_toggles: Default::default(),
             voxel_anims: VoxelAnimStore::default(),
             spotlights: Default::default(),
             particle_systems: ParticleSystemStore::default(),

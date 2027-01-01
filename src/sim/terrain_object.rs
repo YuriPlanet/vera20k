@@ -18,6 +18,7 @@ use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::occupancy::{RawCellKey, RawCellOccupationGrid};
 use crate::sim::terrain_spawn::TerrainAnimationState;
 use crate::sim::timer::CdTimer;
+use vera20k_sim_world::sim::terrain_object_state::TerrainObjectIds;
 
 #[cfg(all(test, tests_sim_t_z))]
 #[path = "terrain_coordinate_tests.rs"]
@@ -674,6 +675,23 @@ pub struct TerrainObjectStore {
     /// when a surviving cell head has the same occupation mask.
     #[serde(skip)]
     membership_epoch: u64,
+}
+
+impl TerrainObjectIds for TerrainObjectStore {
+    fn contains_terrain_object(&self, stable_id: u64) -> bool {
+        self.objects.contains_key(&stable_id)
+    }
+
+    fn terrain_object_cell(&self, stable_id: u64) -> Option<(u16, u16)> {
+        self.get(stable_id).map(TerrainObjectState::cell)
+    }
+
+    fn terrain_object_world_coord(&self, stable_id: u64) -> Option<(i32, i32, i32)> {
+        self.get(stable_id).map(|terrain| {
+            let coord = terrain.world_coord();
+            (coord.x, coord.y, coord.z)
+        })
+    }
 }
 
 impl Default for TerrainObjectStore {
@@ -1985,8 +2003,8 @@ mod tests {
                 warhead_ref,
                 near_center_ic_isolation_eligible: true,
                 damage_writeback: None,
+                ignore_defenses: false,
             },
-            false,
             &rules,
             None,
             &mut pings,
@@ -2445,12 +2463,14 @@ mod tests {
             "Phobos IsAnimated=yes non-spawner terrain must join LogicVector on unlimbo"
         );
         assert!(sim_on.substrate.logic.contains(id));
-        assert!(sim_on.terrain_objects.objects()[&id].joins_logic_on_unlimbo(
-            terrain_type,
-            sim_on.session.rule_policy(),
-            false,
-            true,
-        ));
+        assert!(
+            sim_on.terrain_objects.objects()[&id].joins_logic_on_unlimbo(
+                terrain_type,
+                sim_on.session.rule_policy(),
+                false,
+                true,
+            )
+        );
         let before_frame = sim_on
             .terrain_objects
             .animations()

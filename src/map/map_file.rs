@@ -62,6 +62,8 @@ const DEFAULT_SIZE_RECT: [i32; 4] = [1, 1, 50, 50];
 // INI parsing work through many entries or repeated/overlapping ranges.
 const MIX_MAP_MAX_CANDIDATES: usize = 64;
 const MIX_MAP_MAX_PARSED_BYTES: usize = 32 * 1024 * 1024;
+/// Upper bound on a decrypted map file's plaintext bytes.
+pub const MAX_MAP_FILE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Errors during map file parsing.
 #[derive(Debug)]
@@ -527,7 +529,7 @@ pub(crate) fn decrypted(bytes: Cow<'_, [u8]>) -> Result<Cow<'_, [u8]>, MapError>
     if !content_crypt::is_encrypted(&bytes) {
         return Ok(bytes);
     }
-    content_crypt::decode(bytes.into_owned(), None)
+    content_crypt::decode(bytes.into_owned(), Some(MAX_MAP_FILE_BYTES))
         .map(Cow::Owned)
         .map_err(MapError::Io)
 }

@@ -23,20 +23,8 @@ use crate::sim::combat::TargetKind;
 use crate::sim::command::Command;
 #[cfg(test)]
 use crate::sim::command::CommandEnvelope;
-use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
 use crate::sim::world::ControlProjection;
-
-/// Preserve the native owner test for stock self-clicks. A custom seat
-/// projects the same actor permission as its eventual command.
-fn context_owns_actor(
-    sim: &crate::sim::world::Simulation,
-    actor: &GameEntity,
-    local_owner: InternedId,
-) -> bool {
-    sim.control_projection()
-        .can_order_from(actor.owner(), local_owner)
-}
 
 fn context_order_receiver(
     sim: &crate::sim::world::Simulation,
@@ -165,6 +153,7 @@ use entry::garrison_entry_orders;
 pub(super) use entry::hovered_entry_action;
 pub(super) use entry::infantry_garrisons;
 use entry::infantry_garrisons_with;
+pub(super) use entry::stock_vehicle_thief_selects;
 pub(super) use entry::vehicle_capture_action;
 pub use formation::formation_unit_count;
 use formation::locked_move_cells;

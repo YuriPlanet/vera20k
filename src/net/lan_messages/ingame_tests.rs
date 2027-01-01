@@ -119,6 +119,41 @@ fn chat_preserves_utf16_and_uses_field_capacity_before_color() {
 }
 
 #[test]
+fn a_scope_tag_rides_behind_the_text_and_native_readers_skip_it() {
+    let plain = LanMessage::in_game_chat("Host", 3, "Game", "gg").unwrap();
+    assert_eq!(
+        plain.in_game_chat_fields().unwrap().scope(),
+        ChatScope::Unknown
+    );
+    for scope in [ChatScope::All, ChatScope::Allied, ChatScope::Private] {
+        let mut tagged = plain.clone();
+        assert!(tagged.tag_chat_scope(scope));
+        let read = LanMessage::decode(tagged.as_bytes()).unwrap();
+        let fields = read.in_game_chat_fields().unwrap();
+        assert_eq!(fields.scope(), scope);
+        assert_eq!(fields.text(), "gg");
+        assert_eq!(fields.color, 3);
+    }
+    // A line that reaches the tag's units keeps its text and carries no tag.
+    let long = "x".repeat(CHAT_SCOPE_SLOT);
+    let mut full = LanMessage::in_game_chat("Host", 3, "Game", &long).unwrap();
+    assert!(!full.tag_chat_scope(ChatScope::Allied));
+    let fields = full.in_game_chat_fields().unwrap();
+    assert_eq!((fields.text(), fields.scope()), (long, ChatScope::Unknown));
+    let short = "x".repeat(CHAT_SCOPE_SLOT - 1);
+    let mut fits = LanMessage::in_game_chat("Host", 3, "Game", &short).unwrap();
+    assert!(fits.tag_chat_scope(ChatScope::Private));
+    assert_eq!(
+        fits.in_game_chat_fields().unwrap().scope(),
+        ChatScope::Private
+    );
+    assert_eq!(fits.in_game_chat_fields().unwrap().text(), short);
+    // Other records take no tag.
+    let mut taunt = LanMessage::in_game_taunt("Host", 1, "Game", 4).unwrap();
+    assert!(!taunt.tag_chat_scope(ChatScope::All));
+}
+
+#[test]
 fn taunt_preserves_raw_byte_and_does_not_repack_it() {
     let made = LanMessage::in_game_taunt("Host", u32::MAX, "Game", 0xff).unwrap();
     let mut raw = made.into_bytes();
@@ -225,4 +260,50 @@ fn beacon_text_carries_slot_house_and_text_at_native_offsets() {
     let fields = made.beacon_text_fields().unwrap();
     assert_eq!((fields.house, fields.slot), (-1, -1));
     assert_eq!(fields.text_units().len(), 128);
+}
+
+#[test]
+fn teammate_cursor_round_trips_and_refuses_malformed_bytes() {
+    use TeammateCursorMessage as Cursor;
+    for point in [None, Some([-120, 4_096]), Some([Cursor::MAX_COORD, 0])] {
+        let bytes = Cursor { point }.encode();
+        assert_eq!(Cursor::decode(&bytes), Some(Cursor { point }));
+        assert_eq!(Cursor::decode(&bytes[..12]), None);
+    }
+    let far = Cursor {
+        point: Some([0, Cursor::MAX_COORD + 1]),
+    };
+    assert_eq!(Cursor::decode(&far.encode()), None);
+    let mut other = Cursor { point: None }.encode();
+    other[4] = 2;
+    assert_eq!(Cursor::decode(&other), None);
+    other[4] = 0;
+    other[0] = b'X';
+    assert_eq!(Cursor::decode(&other), None);
+}
+
+#[test]
+fn teammate_selection_splits_round_trips_and_refuses_malformed_bytes() {
+    use TeammateSelectionMessage as Selection;
+    let ids: Vec<u64> = (0..1_000).map(|id| id << 33).collect();
+    for (count, parts) in [(0, 1), (1, 1), (55, 1), (56, 2), (1_000, 8)] {
+        let messages = Selection::split(9, &ids[..count]);
+        assert_eq!(messages.len(), parts);
+        let mut joined = Vec::new();
+        for message in messages {
+            let bytes = message.encode();
+            assert!(bytes.len() <= 455);
+            assert_eq!(Selection::decode(&bytes), Some(message.clone()));
+            joined.extend(message.ids);
+        }
+        assert_eq!(joined, ids[..count.min(440)]);
+    }
+    let good = Selection::split(9, &ids[..2]).remove(0).encode();
+    assert_eq!(Selection::decode(&good[..good.len() - 1]), None);
+    assert_eq!(Selection::decode(&good[..7]), None);
+    for (at, value) in [(0, b'X'), (6, 1), (7, 0), (7, 9)] {
+        let mut bad = good.clone();
+        bad[at] = value;
+        assert_eq!(Selection::decode(&bad), None, "byte {at}");
+    }
 }

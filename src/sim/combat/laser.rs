@@ -2,7 +2,6 @@
 //! coordinates to presentation; lasers have no simulation object or pointer
 //! registration. Original: SpawnLaser6FD210, support44ABD0, ctor54FE60.
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::flh::Flh;
@@ -124,7 +123,7 @@ pub(crate) fn fired(
     // FireAt6FF4CC gates on the fired weapon above, but its building arm
     // 6FF4EA re-reads GetCurrentWeapon after occupant/burst advancement.
     // Only the payload switches: GetFLH still receives the selected index.
-    let weapon = if source.category() == EntityCategory::Structure {
+    let weapon = if source.category().is_structure() {
         let Some(current) =
             super::combat_weapon::current_weapon(source, obj, entities, rules, interner)
         else {
@@ -142,7 +141,7 @@ pub(crate) fn fired(
     // (a positive one) and is always supported. Any other firer's beam is it
     // (supported above 3) or 2.
     let (width, supported) = if rules.ares() {
-        if source.category() == EntityCategory::Structure {
+        if source.category().is_structure() {
             let forwarding = obj.building_type_ext().prism_forwarding();
             let base = if thickness < 0 { 3 } else { thickness };
             if forwarding.can_attack() && prism_support_count > 0 {
@@ -161,14 +160,14 @@ pub(crate) fn fired(
             (thickness, thickness > 3)
         }
     } else {
-        let prism = source.category() == EntityCategory::Structure && rules.is_prism_type(obj);
+        let prism = source.category().is_structure() && rules.is_prism_type(obj);
         let supported = prism && prism_support_count > 0;
         // FireAt6FF549..6FF571: every non-building firer's house-colour laser is
         // 2 wide (a LUNR on MoonPatr, which makes it buildable); a non-Prism
         // building keeps the constructor's 1.
         let width = if prism {
             if supported { 5 } else { 3 }
-        } else if source.category() != EntityCategory::Structure && weapon.is_house_color {
+        } else if !source.category().is_structure() && weapon.is_house_color {
             2
         } else {
             1
@@ -231,19 +230,25 @@ fn laser_follow(
     let mut original_type = None;
     if !ignore_shooter && mode.includes_firer() {
         let object = interner.object_type(source.type_ref(), rules)?;
-        if !(source.category() == EntityCategory::Structure && object.max_number_occupants > 0) {
+        if !(source.category().is_structure() && object.max_number_occupants > 0) {
             // The frozen weapon offset is an additional local offset.
             // A world-space correction alone stops matching once the hull
             // or turret changes direction.
-            local_flh = super::combat_weapon::get_weapon_record(
-                source,
-                object,
-                weapon_index,
-                entities,
-                rules,
-                interner,
-            )
-            .map_or_else(Flh::default, |record| record.flh);
+            let use_elite = source.veterancy.rank() >= super::veterancy::RANK_ELITE_U16;
+            local_flh = (rules.phobos() && weapon_index >= 0)
+                .then(|| object.burst_flh(weapon_index, use_elite, frozen_burst_index))
+                .flatten()
+                .unwrap_or_else(|| {
+                    super::combat_weapon::get_weapon_record(
+                        source,
+                        object,
+                        weapon_index,
+                        entities,
+                        rules,
+                        interner,
+                    )
+                    .map_or_else(Flh::default, |record| record.flh)
+                });
             let source_hot = entities.core_of(source.stable_id());
             let world = super::fire_coord::fire_coordinate(
                 entities,
@@ -542,72 +547,78 @@ pub(crate) fn create_effect(
     }
 }
 
-impl crate::sim::world::Simulation {
-    /// Resolve one tracked laser for the presentation owner. This reads the
-    /// simulation only; the caller owns the clearance of a converted shooter,
-    /// as Phobos does once `ShooterType` differs from the creation type.
-    pub fn laser_tracking_update(
-        &self,
-        rules: &RuleSet,
-        follow: &LaserFollow,
-    ) -> LaserTrackingUpdate {
-        // Presentation-only laser tracking reads the live simulation; keep any
-        // off-map lookups off the simulation's canonical fallback cell.
-        let dummy = self.effective_shared_cell_dummy();
-        let _detached = dummy.detach();
-        let mut clear_shooter = false;
-        let from = follow.shooter.and_then(|id| {
-            let (slot, source) = self.substrate.entities.get_in_hot_slot(id)?;
-            if follow.stop_on_firer_convert
-                && follow
-                    .original_type
-                    .is_some_and(|original| original != source.type_ref())
-            {
-                clear_shooter = true;
-                return None;
-            }
-            let object = self.interner.object_type(source.type_ref(), rules)?;
-            let hot = self.substrate.entities.hot_at(slot);
-            let world = super::fire_coord::fire_coordinate(
-                &self.substrate.entities,
-                &self.interner,
-                &self.terrain_objects,
-                self.map.resolved_terrain.as_ref(),
-                self.session.binary_frame(),
-                rules,
-                &super::fire_coord::FireSource::of_entity(
-                    source,
-                    hot.body_facing(),
-                    hot.attack_target().target(),
-                ),
-                object,
-                follow.weapon_index,
-                follow.frozen_burst_index,
-                follow.local_flh,
-            )
-            .coord;
-            Some(ProjectileCoord::new(
-                world.x.wrapping_add(follow.saved_offset.x),
-                world.y.wrapping_add(follow.saved_offset.y),
-                world.z.wrapping_add(follow.saved_offset.z),
-            ))
-        });
-        let to = follow.target.and_then(|target| {
-            super::fire_coord::effect_target_coordinate(
-                &self.substrate.entities,
-                &self.interner,
-                &self.terrain_objects,
-                self.map.resolved_terrain.as_ref(),
-                &dummy,
-                rules,
-                target,
-            )
-        });
-        LaserTrackingUpdate {
-            from,
-            to,
-            clear_shooter,
+/// Resolve one tracked laser for the presentation owner. This reads the
+/// simulation's owners only; the caller owns the clearance of a converted
+/// shooter, as Phobos does once `ShooterType` differs from the creation type.
+/// `shared_cell_dummy` is the map's fallback cell
+/// (`Simulation::effective_shared_cell_dummy`) and `binary_frame` the
+/// session's frame.
+#[allow(clippy::too_many_arguments)]
+pub fn laser_tracking_update(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    binary_frame: u32,
+    rules: &RuleSet,
+    follow: &LaserFollow,
+) -> LaserTrackingUpdate {
+    // Presentation-only laser tracking reads the live simulation; keep any
+    // off-map lookups off the simulation's canonical fallback cell.
+    let _detached = shared_cell_dummy.detach();
+    let mut clear_shooter = false;
+    let from = follow.shooter.and_then(|id| {
+        let (slot, source) = entities.get_in_hot_slot(id)?;
+        if follow.stop_on_firer_convert
+            && follow
+                .original_type
+                .is_some_and(|original| original != source.type_ref())
+        {
+            clear_shooter = true;
+            return None;
         }
+        let object = interner.object_type(source.type_ref(), rules)?;
+        let hot = entities.hot_at(slot);
+        let world = super::fire_coord::fire_coordinate(
+            entities,
+            interner,
+            terrain_objects,
+            terrain,
+            binary_frame,
+            rules,
+            &super::fire_coord::FireSource::of_entity(
+                source,
+                hot.body_facing(),
+                hot.attack_target().target(),
+            ),
+            object,
+            follow.weapon_index,
+            follow.frozen_burst_index,
+            follow.local_flh,
+        )
+        .coord;
+        Some(ProjectileCoord::new(
+            world.x.wrapping_add(follow.saved_offset.x),
+            world.y.wrapping_add(follow.saved_offset.y),
+            world.z.wrapping_add(follow.saved_offset.z),
+        ))
+    });
+    let to = follow.target.and_then(|target| {
+        super::fire_coord::effect_target_coordinate(
+            entities,
+            interner,
+            terrain_objects,
+            terrain,
+            shared_cell_dummy,
+            rules,
+            target,
+        )
+    });
+    LaserTrackingUpdate {
+        from,
+        to,
+        clear_shooter,
     }
 }
 

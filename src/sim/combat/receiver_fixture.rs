@@ -289,7 +289,9 @@ fn with_world<R>(
         .collect();
     for &id in &unmarked {
         if let Some(status) = world.substrate.entities.status_mut_for_test(id) {
-            status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
+            status
+                .lifecycle_mut_for_test()
+                .set_cell_marked_for_test(true);
         }
     }
     world.substrate.occupancy = std::mem::take(occupancy);
@@ -719,6 +721,7 @@ pub fn handle_entity_deaths(
                 rules,
                 overlay_registry,
                 None,
+                false,
             )
         },
     )
@@ -767,15 +770,15 @@ pub fn emit_projectile_detonations(
             }
             *world.house_alliances_mut_for_test() = house_alliances.clone();
             world.map.bridge_state = bridge_state.cloned();
-            world_receiver::commit_projectile_detonations_inline(
+            let commit = world_receiver::commit_projectiles(
                 world,
                 run,
+                detonations,
                 rules,
                 overlay_registry,
-                detonations,
-                out,
-                &mut Vec::new(),
-            )
+            );
+            out.effects.append(commit.effects);
+            out.damage_events.extend(commit.damage_events);
         },
     )
 }
@@ -829,17 +832,29 @@ pub fn resolve_attacker_fire(
             if let Some(fog) = fog {
                 world.fog = fog.clone();
             }
-            world_fire::resolve_attacker_fire(
+            let mut effects = crate::sim::world::FrameEffects::default();
+            if let Some(shot) = world_fire::admit_attacker_fire(
                 world,
                 rules,
-                overlay_registry,
                 snap,
                 fog.is_some(),
                 binary_frame,
                 has_active_wave,
+                &mut world_fire::FireReach::default(),
                 out,
-                &mut crate::sim::world::FrameEffects::default(),
-            );
+                &mut effects,
+            ) {
+                world_fire::emit_admitted_fire(
+                    world,
+                    rules,
+                    shot,
+                    binary_frame,
+                    out,
+                    overlay_registry,
+                    &mut effects,
+                    true,
+                );
+            }
         },
     )
 }
@@ -924,7 +939,7 @@ pub(crate) fn tick_combat_with_fog_and_main_rng_with_terrain_area(
                         .entities
                         .get_with_core(id)
                         .is_some_and(|(entity, core)| {
-                            entity.category() == EntityCategory::Structure
+                            entity.category().is_structure()
                                 && core.is_alive()
                                 && !core.status().in_limbo()
                         })

@@ -556,7 +556,7 @@ fn apply_damage(
             }
             CellObjectMember::Terrain(id) => {
                 // Terrain damage still carries no attacker for Ares Culling.
-                sim.commit_direct_terrain_damage_receiver(
+                sim.commit_direct_damage_receiver(
                     rules,
                     context.registry(),
                     TerrainDamageEvent {
@@ -568,8 +568,8 @@ fn apply_damage(
                         distance_leptons: distance,
                         warhead_ref: warhead,
                         near_center_ic_isolation_eligible: false,
+                        ignore_defenses: false,
                     },
-                    false,
                     context.effects(),
                 );
             }
@@ -602,16 +602,13 @@ fn apply_damage(
     .next();
     while let Some(member) = current {
         // Capture the next member before damage can change the cell.
-        let next = {
-            let mut members = cell_objects(
-                &sim.substrate.occupancy,
-                &sim.terrain_objects,
-                cell,
-                MovementLayer::Ground,
-            );
-            members.find(|candidate| *candidate == member);
-            members.next()
-        };
+        let next = sim.substrate.occupancy.next_member(
+            cell.0,
+            cell.1,
+            MovementLayer::Ground,
+            sim.terrain_objects.members_at(cell),
+            member,
+        );
         hit(sim, member, cell, owner);
         current = next;
     }

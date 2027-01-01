@@ -16,6 +16,7 @@ export interface GameRow {
   value: GameValue;
   kind: 'toggle' | 'range' | 'select' | 'live';
   choices?: OptionChoice[];
+  missingSelection?: boolean;
   min?: number;
   max?: number;
   step?: number;
@@ -36,7 +37,6 @@ export interface GameBinding {
 }
 
 export interface MatchDefaults {
-  originalAi?: boolean;
   offlineCheats?: boolean;
   /** Stored launch code, not the position on the offline slider. */
   gameSpeed: number;

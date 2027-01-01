@@ -9,8 +9,9 @@
 //! (Unlimbo), `discovery` (discovery and the watcher seat), `placement`
 //! (Mark/UnMark and base reservations), `fly_phase`, `logic_objects` (Logic
 //! membership and non-entity objects), `limbo` (Conceal/Limbo), `detach`
-//! (Detach_All and Stun), `pointer_expiry` and `uninit` (UnInit and pending
-//! delete).
+//! (Detach_All and Stun), `pointer_expiry` and `uninit` (logical UnInit,
+//! physical destructor and pending-delete drain in `uninit/destructor.rs` and
+//! `uninit/pending_delete.rs`).
 
 #[cfg(test)]
 use crate::map::entities::EntityCategory;
@@ -113,19 +114,12 @@ pub(crate) enum PointerExpiryControl {
     Uninit,
 }
 
-/// Borrowed map authority carried through one synchronous receiver lifecycle
-/// tree, including nested survivor Reveal as well as UnInit. Ordinary entry
-/// points use the Simulation-owned terrain; combat uses this context while
-/// that same terrain is staged outside `Simulation`.
-/// Native clear/repair routines always query the global MapClass: Unit clear
-/// `0x00744210` (RemoveContent `0x0047EA90`, vt+0xF4), Aircraft clear
-/// `0x005F6120` (vtable `0x007E22A4`), Building reservation clear `0x004561F0`,
-/// and Bullet expiry `0x004684E0`. Source: active gamemd.exe bodies and vtables.
-/// An absent resident field during receiver execution is not an empty map.
-/// It holds the frame's effects handle by value, lent for this tree with
+/// What one synchronous receiver lifecycle tree carries, including nested
+/// survivor Reveal as well as UnInit: the match's rules, a reveal's requested
+/// facing, the game-active flag UnInit gives a building's Limbo, and the
+/// frame's effects handle, held by value and lent for this tree with
 /// [`FrameEffects::reborrow`]; a nested call takes [`Self::reborrow`].
 pub struct UninitContext<'a> {
-    terrain: Option<&'a crate::map::resolved_terrain::ResolvedTerrainGrid>,
     rules: &'a RuleSet,
     requested_facing: Option<u8>,
     limbo_game_active: bool,
@@ -133,11 +127,10 @@ pub struct UninitContext<'a> {
 }
 
 impl<'a> UninitContext<'a> {
-    /// A caller's rules, with no terrain override. Receivers read the
-    /// match's OverlayTypeClass table from these rules ([`Self::registry`]).
+    /// A caller's rules. Receivers read the match's OverlayTypeClass table
+    /// from them ([`Self::registry`]).
     pub const fn new(rules: &'a RuleSet) -> Self {
         Self {
-            terrain: None,
             rules,
             requested_facing: None,
             limbo_game_active: true,
@@ -153,7 +146,6 @@ impl<'a> UninitContext<'a> {
         'a: 'b,
     {
         UninitContext {
-            terrain: self.terrain,
             rules: self.rules,
             requested_facing: self.requested_facing,
             limbo_game_active: self.limbo_game_active,
@@ -168,7 +160,6 @@ impl<'a> UninitContext<'a> {
     /// The same context for one nested call.
     pub fn reborrow(&mut self) -> UninitContext<'_> {
         UninitContext {
-            terrain: self.terrain,
             rules: self.rules,
             requested_facing: self.requested_facing,
             limbo_game_active: self.limbo_game_active,
@@ -197,12 +188,6 @@ impl<'a> UninitContext<'a> {
     /// Scatter entry test). gamemd reads the one global OverlayTypes vector.
     pub(crate) fn registry(&self) -> Option<&'a crate::rules::overlay_types::OverlayTypeRegistry> {
         Some(self.rules.overlay_registry())
-    }
-
-    pub(crate) const fn terrain(
-        &self,
-    ) -> Option<&'a crate::map::resolved_terrain::ResolvedTerrainGrid> {
-        self.terrain
     }
 
     pub const fn rules(&self) -> &'a RuleSet {
@@ -327,10 +312,7 @@ impl ObjectPlacementScope {
 impl Simulation {
     /// `operation` inside an [`ObjectPlacementScope::open`] bracket.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn with_object_placement_scope<R>(
-        &mut self,
-        operation: impl FnOnce(&mut Self) -> R,
-    ) -> R {
+    pub fn with_object_placement_scope<R>(&mut self, operation: impl FnOnce(&mut Self) -> R) -> R {
         let bracket = self.object_placement_scope.open();
         let result = operation(self);
         self.object_placement_scope.close(bracket);
@@ -493,6 +475,24 @@ pub enum ConcealOutcome {
     MissingOrDead,
 }
 
+/// One projectile's state immediately before its live-object bullet AI runs
+/// (batched Phase 4a or the serial live-object turn).
+///
+/// Phobos `Ext/Bullet/Hooks.cpp` updates a LaserTrail at the start of
+/// `BulletClass::AI` with the pre-move `location` and `location + Velocity`.
+/// VERA consumes presentation outputs after the frame, so the pre-move
+/// sample travels in the frame output instead of reading a post-move
+/// projectile (or missing one destroyed in the same frame). Copy-only and
+/// read-only: emitting it does not change simulation state, order or RNG.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProjectileLaserTrailSample {
+    pub id: u64,
+    pub projectile_type: Option<InternedId>,
+    pub owner: Option<InternedId>,
+    pub position: crate::sim::projectile::ProjectileCoord,
+    pub velocity: crate::sim::projectile::ProjectileVelocity,
+}
+
 /// Release-visible lifecycle handoffs.  Consumers may be temporarily no-op,
 /// but the stream preserves the verified native relative ordering.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -545,6 +545,12 @@ pub enum LifecycleOutput {
     MultiplayerHouseDefeated {
         owner: InternedId,
         match_decided: bool,
+    },
+    /// VERA: `owner`'s House changes hands, and `now` plays it
+    /// ([`crate::sim::stand_in`]). The app tells everyone.
+    HouseHandedOver {
+        owner: InternedId,
+        now: crate::sim::stand_in::PlayedBy,
     },
     /// HouseBegin4FA41C clears the category prediction gate before builder
     /// admission, including a refused Begin. The strip's request survives.
@@ -629,6 +635,9 @@ pub enum LifecycleOutput {
     LaserUpdate {
         frame: i32,
     },
+    /// Pre-move projectile state for Phobos LaserTrail sampling at the start
+    /// of `BulletClass::AI`, emitted before flight advances.
+    ProjectileLaserTrailSample(ProjectileLaserTrailSample),
     /// Copied LaserDraw54FE60 birth; no source/target pointer to detach.
     LaserCreated(crate::sim::combat::laser::LaserBirth),
     ElectricBoltCreated(crate::sim::combat::electric_bolt::ElectricBoltBirth),
@@ -663,6 +672,11 @@ pub enum LifecycleOutput {
     ObjectSelected {
         stable_id: u64,
     },
+    /// A live input contact succeeded. Use it for order reconciliation
+    /// without replaying local selection voices or flashes.
+    GestureSelected {
+        stable_id: u64,
+    },
     /// DispatchPointerExpired7258D0 reaches navigation733160 at7259B1
     /// for a Techno abstract pointer, regardless of announce-control or Alive.
     ObjectPointerExpired {
@@ -680,6 +694,18 @@ pub enum LifecycleOutput {
     ClearRedraw {
         stable_id: u64,
     },
+}
+
+impl LifecycleOutput {
+    /// The successful contacts that determine the current selection order.
+    pub fn selection_contact(&self) -> Option<u64> {
+        match self {
+            Self::ObjectSelected { stable_id } | Self::GestureSelected { stable_id } => {
+                Some(*stable_id)
+            }
+            _ => None,
+        }
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]

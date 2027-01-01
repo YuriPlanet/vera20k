@@ -54,7 +54,7 @@ use crate::ui::game_screen::GameScreen;
 use crate::ui::main_menu_dialogs::options::Category;
 use crate::ui::main_menu_shell::MainMenuMovieBase;
 use crate::ui::shell::controller::DialogController;
-use crate::ui::skirmish_shell::SkirmishShellState;
+use crate::ui::skirmish_shell::{RandomMapSetupLayout, SkirmishShellState};
 use crate::util::config::GameConfig;
 
 pub mod host;
@@ -88,12 +88,28 @@ const CHECKPOINT_PROFILE_PICKER: &str = "play-profiles-picker";
 /// VERA's Mods page (`ui::mods_shell`), settled, with what the run plays
 /// selected. `--mod <folder>` before `--shell-capture` gives the run a mod.
 const CHECKPOINT_MODS_STEADY: &str = "mods-steady";
-/// The same after a press on a row the run does not play and on Use This
-/// Mod: the restart question over the page.
+/// The same after a press on a row the run does not play and on Play:
+/// the restart question over the page.
 const CHECKPOINT_MODS_RESTART_QUESTION: &str = "mods-restart-question";
-/// The same after a press on a mod's row and on Check Files, once the files
-/// are read: what the check found, over the page.
-const CHECKPOINT_MODS_CHECK_FILES: &str = "mods-check-files";
+/// Mix Mods, opened from there, with two mods added.
+const CHECKPOINT_MIX_MODS: &str = "mix-mods";
+/// Then Create Mix: the box that asks for its name.
+const CHECKPOINT_MIX_MODS_NAME: &str = "mix-mods-name";
+/// Then OK there: the Mods page with the new mix picked. It saves the mix, so
+/// run it from a settings folder of its own.
+const CHECKPOINT_MIX_MODS_MADE: &str = "mix-mods-made";
+/// The same after a press on that row and on Delete: the question.
+const CHECKPOINT_MODS_DELETE_QUESTION: &str = "mods-delete-question";
+/// Then a press on the button that agrees, which deletes the mod: run it from
+/// a settings folder of its own.
+const CHECKPOINT_MODS_DELETED: &str = "mods-deleted";
+/// Delete for a mod the run plays: what the desktop says instead. Needs a
+/// run with a mod.
+const CHECKPOINT_MODS_DELETE_IN_USE: &str = "mods-delete-in-use";
+/// The same after a press on No mod's row and on Add Mod: its box, with
+/// nothing chosen to add.
+const CHECKPOINT_MODS_ADD_MOD: &str = "mods-add-mod";
+/// Then a press on Make Your Own: what the box says of the new mod.
 const CHECKPOINT_MODS_NEW_MOD: &str = "mods-new-mod";
 const CHECKPOINT_CAMPAIGN_0X94_STEADY: &str = "campaign-0x94-steady";
 const CHECKPOINT_CAMPAIGN_0X94_SLIDER_LEFT: &str = "campaign-0x94-slider-left";
@@ -168,7 +184,7 @@ const OPTIONS_0XD5_HOVER_CHECKPOINTS: [(&str, Category, (i32, i32)); 3] = [
     (
         "options-0xd5-hover-tooltips",
         Category::Interface,
-        (160, 250),
+        (160, 226),
     ),
     ("options-0xd5-hover-music", Category::Audio, (200, 141)),
 ];
@@ -204,6 +220,15 @@ const CHECKPOINT_SKIRMISH_0X105_SEED_BROWSER_RETURN: &str = "skirmish-0x105-seed
 /// Terrain Type's list open with the pointer below it on Map Size's face; the
 /// status line keeps Terrain Type's help (`ej-list-off.png`).
 const CHECKPOINT_SKIRMISH_0X105_LIST_OPEN: &str = "skirmish-0x105-list-open";
+/// The selected tab stays identifiable in the capture manifest.
+const SKIRMISH_0X105_TAB_CHECKPOINTS: [&str; RandomMapSetupLayout::TABS.len()] = [
+    "skirmish-0x105-tab-0",
+    "skirmish-0x105-tab-1",
+    "skirmish-0x105-tab-2",
+    "skirmish-0x105-tab-3",
+    "skirmish-0x105-tab-4",
+    "skirmish-0x105-tab-5",
+];
 /// Use Map with an AI row the random map cannot hold, then the eject box's
 /// Cancel (`0x6B` settled again) or OK (`0x102` settled with the map).
 const CHECKPOINT_SKIRMISH_0X105_EJECT_CANCEL: &str = "skirmish-0x105-eject-cancel";
@@ -226,9 +251,12 @@ const CHECKPOINT_SKIRMISH_DEFEAT_SCORE: &str = "skirmish-defeat-score";
 const CHECKPOINT_SKIRMISH_DEFEAT_CONTINUE: &str = "skirmish-defeat-continue";
 const CHECKPOINT_SKIRMISH_DEFEAT_REPLAY: &str = "skirmish-defeat-replay";
 const CHECKPOINT_SKIRMISH_DIPLOMACY: &str = "skirmish-diplomacy";
+const CHECKPOINT_SKIRMISH_DIPLOMACY_LIST: &str = "skirmish-diplomacy-list";
 /// Skirmish dialogs reached through the running game's keys and buttons.
-const SKIRMISH_IN_GAME_MENU_CHECKPOINTS: [(&str, skirmish::InGameMenuTarget); 10] = [
+const SKIRMISH_IN_GAME_MENU_CHECKPOINTS: [(&str, skirmish::InGameMenuTarget); 12] = [
     ("skirmish-pause-menu", skirmish::InGameMenuTarget::Menu),
+    ("skirmish-pause-cheats-on", skirmish::InGameMenuTarget::CheatMenu(true)),
+    ("skirmish-pause-cheats-off", skirmish::InGameMenuTarget::CheatMenu(false)),
     (
         "skirmish-pause-controls",
         skirmish::InGameMenuTarget::Controls,
@@ -330,11 +358,22 @@ pub enum ShellCaptureCheckpoint {
     },
     /// Main Menu -> Options -> Mods: VERA's Mods page settled.
     ModsSteady,
-    /// The Mods page's restart question, after a row and Use This Mod.
+    /// The Mods page's restart question, after a row and Play.
     ModsRestartQuestion,
-    /// The Mods page's Check Files answer, after a mod's row and Check Files.
-    ModsCheckFiles,
+    /// Mix Mods with two mods added, the name asked for, and the mix made.
+    MixMods,
+    MixModsName,
+    MixModsMade,
+    /// Delete's question, its refusal for a mod in use, and its notice.
+    ModsDeleteQuestion,
+    ModsDeleteInUse,
+    ModsDeleted,
+    /// Add Mod's box over the Mods page.
+    ModsAddMod,
+    /// The new mod's box, after Add Mod and Make Your Own.
     ModsNewMod,
+    /// Main Menu -> Options -> Mods -> Get Mods.
+    GetMods(movies::GetModsTarget),
     /// Single Player -> New Campaign: campaign selection `0x94` settled.
     Campaign0x94Steady,
     /// The same after a press on the difficulty slider's left or right end.
@@ -440,6 +479,8 @@ pub enum ShellCaptureCheckpoint {
     Skirmish0x105SeedBrowserBox,
     /// Terrain Type's list open on `0x105`, the pointer resting on a row.
     Skirmish0x105ListOpen,
+    /// VERA's tab (from 0) pressed, `0x105` settled.
+    Skirmish0x105Tab(usize),
     /// Use Map on `0x105` asks to eject AI players; the answer's dialog
     /// settles (`CHECKPOINT_SKIRMISH_0X105_EJECT_*`).
     Skirmish0x105Eject(crate::ui::skirmish_shell::ChooseMapPromptButton),
@@ -470,6 +511,8 @@ pub enum ShellCaptureCheckpoint {
     SkirmishDefeatContinue,
     SkirmishDefeatReplay,
     SkirmishDiplomacy,
+    /// The same, with its list of who plays the player's own base open.
+    SkirmishDiplomacyList,
     /// An in-game menu dialog over a running skirmish
     /// ([`SKIRMISH_IN_GAME_MENU_CHECKPOINTS`]).
     SkirmishInGameMenu(skirmish::InGameMenuTarget),
@@ -503,6 +546,12 @@ impl ShellCaptureCheckpoint {
                 row.parse()
                     .context("campaign client row is a zero-based index")?,
             ));
+        }
+        if let Some((_, target)) = movies::GET_MODS_CHECKPOINTS
+            .iter()
+            .find(|(name, _)| *name == value)
+        {
+            return Ok(Self::GetMods(*target));
         }
         if let Some((_, target)) = movies::LAN_CHECKPOINTS
             .iter()
@@ -739,6 +788,7 @@ impl ShellCaptureCheckpoint {
             CHECKPOINT_SKIRMISH_DEFEAT_CONTINUE => Ok(Self::SkirmishDefeatContinue),
             CHECKPOINT_SKIRMISH_DEFEAT_REPLAY => Ok(Self::SkirmishDefeatReplay),
             CHECKPOINT_SKIRMISH_DIPLOMACY => Ok(Self::SkirmishDiplomacy),
+            CHECKPOINT_SKIRMISH_DIPLOMACY_LIST => Ok(Self::SkirmishDiplomacyList),
             CHECKPOINT_SCORE_0X108_STEADY => Ok(Self::Score0x108Steady),
             CHECKPOINT_CAMPAIGN_SCORE_0X103_STEADY => Ok(Self::CampaignScore0x103Steady),
             CHECKPOINT_CAMPAIGN_END_0XBC7_STEADY => Ok(Self::CampaignEnd0xBC7Steady),
@@ -760,7 +810,13 @@ impl ShellCaptureCheckpoint {
             CHECKPOINT_PROFILE_PICKER => Ok(Self::PlayProfiles { picker: true }),
             CHECKPOINT_MODS_STEADY => Ok(Self::ModsSteady),
             CHECKPOINT_MODS_RESTART_QUESTION => Ok(Self::ModsRestartQuestion),
-            CHECKPOINT_MODS_CHECK_FILES => Ok(Self::ModsCheckFiles),
+            CHECKPOINT_MIX_MODS => Ok(Self::MixMods),
+            CHECKPOINT_MIX_MODS_NAME => Ok(Self::MixModsName),
+            CHECKPOINT_MIX_MODS_MADE => Ok(Self::MixModsMade),
+            CHECKPOINT_MODS_DELETE_QUESTION => Ok(Self::ModsDeleteQuestion),
+            CHECKPOINT_MODS_DELETE_IN_USE => Ok(Self::ModsDeleteInUse),
+            CHECKPOINT_MODS_DELETED => Ok(Self::ModsDeleted),
+            CHECKPOINT_MODS_ADD_MOD => Ok(Self::ModsAddMod),
             CHECKPOINT_MODS_NEW_MOD => Ok(Self::ModsNewMod),
             CHECKPOINT_CAMPAIGN_0X94_STEADY => Ok(Self::Campaign0x94Steady),
             CHECKPOINT_CAMPAIGN_0X94_SLIDER_LEFT => Ok(Self::Campaign0x94SliderLeft),
@@ -930,6 +986,12 @@ impl ShellCaptureCheckpoint {
                 {
                     return Ok(Self::Skirmish0x105Hover(index));
                 }
+                if let Some(tab) = SKIRMISH_0X105_TAB_CHECKPOINTS
+                    .iter()
+                    .position(|&name| name == value)
+                {
+                    return Ok(Self::Skirmish0x105Tab(tab));
+                }
                 if let Some((_, target)) = SKIRMISH_IN_GAME_MENU_CHECKPOINTS
                     .iter()
                     .find(|(name, _)| *name == value)
@@ -963,7 +1025,13 @@ impl ShellCaptureCheckpoint {
             Self::PlayProfiles { picker: true } => CHECKPOINT_PROFILE_PICKER,
             Self::ModsSteady => CHECKPOINT_MODS_STEADY,
             Self::ModsRestartQuestion => CHECKPOINT_MODS_RESTART_QUESTION,
-            Self::ModsCheckFiles => CHECKPOINT_MODS_CHECK_FILES,
+            Self::MixMods => CHECKPOINT_MIX_MODS,
+            Self::MixModsName => CHECKPOINT_MIX_MODS_NAME,
+            Self::MixModsMade => CHECKPOINT_MIX_MODS_MADE,
+            Self::ModsDeleteQuestion => CHECKPOINT_MODS_DELETE_QUESTION,
+            Self::ModsDeleteInUse => CHECKPOINT_MODS_DELETE_IN_USE,
+            Self::ModsDeleted => CHECKPOINT_MODS_DELETED,
+            Self::ModsAddMod => CHECKPOINT_MODS_ADD_MOD,
             Self::ModsNewMod => CHECKPOINT_MODS_NEW_MOD,
             Self::Campaign0x94Steady => CHECKPOINT_CAMPAIGN_0X94_STEADY,
             Self::CampaignCatalogFirstLive(_) => "campaign-client-row",
@@ -1135,6 +1203,13 @@ impl ShellCaptureCheckpoint {
                     .expect("every Category has an options checkpoint")
                     .0
             }
+            Self::GetMods(target) => {
+                movies::GET_MODS_CHECKPOINTS
+                    .iter()
+                    .find(|(_, candidate)| *candidate == target)
+                    .expect("Get Mods checkpoint")
+                    .0
+            }
             Self::Lan(target) => {
                 movies::LAN_CHECKPOINTS
                     .iter()
@@ -1174,6 +1249,7 @@ impl ShellCaptureCheckpoint {
             Self::Skirmish0x105SeedBrowserBox => CHECKPOINT_SKIRMISH_0X105_SEED_BROWSER_BOX,
             Self::Skirmish0x105SeedBrowserReturn => CHECKPOINT_SKIRMISH_0X105_SEED_BROWSER_RETURN,
             Self::Skirmish0x105ListOpen => CHECKPOINT_SKIRMISH_0X105_LIST_OPEN,
+            Self::Skirmish0x105Tab(tab) => SKIRMISH_0X105_TAB_CHECKPOINTS[tab],
             Self::Skirmish0x105EjectBox => CHECKPOINT_SKIRMISH_0X105_EJECT_BOX,
             Self::Skirmish0x105Eject(crate::ui::skirmish_shell::ChooseMapPromptButton::Cancel) => {
                 CHECKPOINT_SKIRMISH_0X105_EJECT_CANCEL
@@ -1192,6 +1268,7 @@ impl ShellCaptureCheckpoint {
             Self::SkirmishDefeatContinue => CHECKPOINT_SKIRMISH_DEFEAT_CONTINUE,
             Self::SkirmishDefeatReplay => CHECKPOINT_SKIRMISH_DEFEAT_REPLAY,
             Self::SkirmishDiplomacy => CHECKPOINT_SKIRMISH_DIPLOMACY,
+            Self::SkirmishDiplomacyList => CHECKPOINT_SKIRMISH_DIPLOMACY_LIST,
             Self::SkirmishInGameMenu(target) => SKIRMISH_IN_GAME_MENU_CHECKPOINTS
                 .into_iter()
                 .find(|(_, listed)| *listed == target)
@@ -1228,11 +1305,29 @@ impl ShellCaptureCheckpoint {
             Self::ModsRestartQuestion => movies::MoviesTarget::Mods {
                 press: movies::ModsPress::Use,
             },
-            Self::ModsCheckFiles => movies::MoviesTarget::Mods {
-                press: movies::ModsPress::Check,
+            Self::MixMods => movies::MoviesTarget::Mods {
+                press: movies::ModsPress::Mix,
+            },
+            Self::MixModsName => movies::MoviesTarget::Mods {
+                press: movies::ModsPress::MixName,
+            },
+            Self::MixModsMade => movies::MoviesTarget::Mods {
+                press: movies::ModsPress::MixMade,
+            },
+            Self::ModsDeleteQuestion => movies::MoviesTarget::Mods {
+                press: movies::ModsPress::Delete,
+            },
+            Self::ModsDeleteInUse => movies::MoviesTarget::Mods {
+                press: movies::ModsPress::DeleteInUse,
+            },
+            Self::ModsDeleted => movies::MoviesTarget::Mods {
+                press: movies::ModsPress::DeleteAgreed,
+            },
+            Self::ModsAddMod => movies::MoviesTarget::Mods {
+                press: movies::ModsPress::Add,
             },
             Self::ModsNewMod => movies::MoviesTarget::Mods {
-                press: movies::ModsPress::New,
+                press: movies::ModsPress::MakeOwn,
             },
             Self::Campaign0x94Steady => movies::MoviesTarget::Campaign0x94 {
                 press: None,
@@ -1352,6 +1447,7 @@ impl ShellCaptureCheckpoint {
                 hover: None,
                 press: movies::WolPress::MainMenu,
             },
+            Self::GetMods(target) => movies::MoviesTarget::GetMods(target),
             Self::Lan(target) => movies::MoviesTarget::Lan(target),
             Self::Wol(target) => movies::MoviesTarget::Wol(target),
             Self::Options0xD5Steady => movies::MoviesTarget::Options0xD5 {
@@ -1454,15 +1550,15 @@ pub(crate) struct LiveOnlineConfig {
 pub(crate) enum LiveLanTransport {
     ProductionBroadcast,
     Explicit {
-        bind: std::net::SocketAddrV4,
-        peer: std::net::SocketAddrV4,
+        bind: std::net::SocketAddr,
+        peer: std::net::SocketAddr,
     },
 }
 
 impl LiveLanTransport {
     pub(crate) fn explicit_endpoints(
         self,
-    ) -> Option<(std::net::SocketAddrV4, std::net::SocketAddrV4)> {
+    ) -> Option<(std::net::SocketAddr, std::net::SocketAddr)> {
         match self {
             Self::ProductionBroadcast => None,
             Self::Explicit { bind, peer } => Some((bind, peer)),
@@ -1503,6 +1599,7 @@ impl ShellCaptureRequest {
                             | movies::WolTarget::ModernChangeCountry
                             | movies::WolTarget::ModernRoomOptions
                             | movies::WolTarget::LobbyVisit
+                            | movies::WolTarget::ModernCampaigns(_)
                             | movies::WolTarget::ModernTeams
                             | movies::WolTarget::ModernSpectators
                             | movies::WolTarget::ModernOptions
@@ -1685,15 +1782,15 @@ where
             "--lan-bind" => set_once(
                 &mut lan_bind,
                 next_utf8(&mut args, "value after --lan-bind")?
-                    .parse::<std::net::SocketAddrV4>()
-                    .context("--lan-bind requires an IPv4 address and port")?,
+                    .parse::<std::net::SocketAddr>()
+                    .context("--lan-bind requires an IP address and port")?,
                 "--lan-bind",
             )?,
             "--lan-peer" => set_once(
                 &mut lan_peer,
                 next_utf8(&mut args, "value after --lan-peer")?
-                    .parse::<std::net::SocketAddrV4>()
-                    .context("--lan-peer requires an IPv4 address and port")?,
+                    .parse::<std::net::SocketAddr>()
+                    .context("--lan-peer requires an IP address and port")?,
                 "--lan-peer",
             )?,
             "--lan-map" => set_once(
@@ -1868,6 +1965,7 @@ where
             | ShellCaptureCheckpoint::Skirmish0x6BEjectBox
             | ShellCaptureCheckpoint::Skirmish0x105Steady
             | ShellCaptureCheckpoint::Skirmish0x105Entry(_)
+            | ShellCaptureCheckpoint::Skirmish0x105Tab(_)
             | ShellCaptureCheckpoint::Skirmish0x105SeedBrowser
             | ShellCaptureCheckpoint::Skirmish0x105SeedBrowserBox
             | ShellCaptureCheckpoint::Skirmish0x105SeedBrowserReturn
@@ -1878,6 +1976,7 @@ where
             | ShellCaptureCheckpoint::CampaignScore0x103Steady
             | ShellCaptureCheckpoint::CampaignEnd0xBC7Steady
             | ShellCaptureCheckpoint::SkirmishDiplomacy
+            | ShellCaptureCheckpoint::SkirmishDiplomacyList
             | ShellCaptureCheckpoint::SkirmishInGameMenu(_)
             | ShellCaptureCheckpoint::SkirmishLoadingFirstFrame
     )
@@ -1897,6 +1996,7 @@ where
                     | movies::MoviesTarget::Keyboard0xA3 { .. }
                     | movies::MoviesTarget::PlayProfiles { .. }
                     | movies::MoviesTarget::Mods { .. }
+                    | movies::MoviesTarget::GetMods(_)
                     | movies::MoviesTarget::Lan(
                         movies::LanTarget::Lobby
                             | movies::LanTarget::Chat
@@ -1928,6 +2028,7 @@ where
                     | movies::WolTarget::ModernPlayerCard
                     | movies::WolTarget::ModernChangeCountry
                     | movies::WolTarget::ModernQuickMatch
+                    | movies::WolTarget::ModernCampaigns(_)
                     | movies::WolTarget::ModernTeams
                     | movies::WolTarget::ModernLobbySummary { .. }
                     | movies::WolTarget::ModernOptions
@@ -2221,15 +2322,20 @@ where
                 "--lan-bind needs a nonzero port with room for alternate port+2"
             );
             ensure!(
-                !bind.ip().is_broadcast() && !bind.ip().is_multicast(),
+                !matches!(bind.ip(), std::net::IpAddr::V4(ip) if ip.is_broadcast())
+                    && !bind.ip().is_multicast(),
                 "--lan-bind is not a unicast bind address"
             );
             ensure!(
                 peer.port() != 0
                     && !peer.ip().is_unspecified()
-                    && !peer.ip().is_broadcast()
+                    && !matches!(peer.ip(), std::net::IpAddr::V4(ip) if ip.is_broadcast())
                     && !peer.ip().is_multicast(),
-                "--lan-peer needs a unicast IPv4 endpoint"
+                "--lan-peer needs a unicast endpoint"
+            );
+            ensure!(
+                bind.ip().is_unspecified() || bind.is_ipv4() == peer.is_ipv4(),
+                "--lan-peer must use the address family of the explicit bind"
             );
             ensure!(
                 peer != bind && !(peer.ip() == bind.ip() && peer.port() == bind.port() + 2),
@@ -2384,7 +2490,6 @@ struct MainMenuCaptureSnapshot {
     shell_failed: bool,
     single_player_active: bool,
     skirmish_active: bool,
-    legacy_skirmish_setup_active: bool,
     modal_open: bool,
     quit_active: bool,
     first_paint_slide_active: bool,
@@ -2434,9 +2539,6 @@ impl MainMenuCaptureSnapshot {
             shell_failed: frontend.main_menu.shell_error().is_some(),
             single_player_active: frontend.chrome.shell_route() == ShellRoute::SinglePlayer,
             skirmish_active: frontend.chrome.shell_route() == ShellRoute::Skirmish,
-            // The legacy skirmish-setup flag was write-dead (never set after
-            // startup); the capture snapshot keeps the field as literal false.
-            legacy_skirmish_setup_active: false,
             modal_open: frontend.main_menu_dialog_open(),
             quit_active: frontend.quit_cascade.is_some(),
             first_paint_slide_active: frontend.chrome.first_paint_slide().is_some(),
@@ -2505,9 +2607,7 @@ fn main_menu_capture_ready(
     );
     ensure!(!snapshot.shell_failed, "native main-menu shell fell back");
     ensure!(
-        !snapshot.single_player_active
-            && !snapshot.skirmish_active
-            && !snapshot.legacy_skirmish_setup_active,
+        !snapshot.single_player_active && !snapshot.skirmish_active,
         "capture is not on bare dialog 0xE2"
     );
     ensure!(
@@ -2678,6 +2778,9 @@ impl ShellCaptureSession {
             ShellCaptureCheckpoint::SkirmishDiplomacy => Some(skirmish::SkirmishCapture::loading(
                 skirmish::LoadingTarget::Diplomacy,
             )),
+            ShellCaptureCheckpoint::SkirmishDiplomacyList => Some(
+                skirmish::SkirmishCapture::loading(skirmish::LoadingTarget::DiplomacyList),
+            ),
             ShellCaptureCheckpoint::SkirmishInGameMenu(target) => Some(
                 skirmish::SkirmishCapture::loading(skirmish::LoadingTarget::InGameMenu(target)),
             ),
@@ -2719,6 +2822,9 @@ impl ShellCaptureSession {
             ),
             ShellCaptureCheckpoint::Skirmish0x105ListOpen => Some(
                 skirmish::SkirmishCapture::random_map(skirmish::RandomMapTarget::ListOpen),
+            ),
+            ShellCaptureCheckpoint::Skirmish0x105Tab(tab) => Some(
+                skirmish::SkirmishCapture::random_map(skirmish::RandomMapTarget::Tab(tab)),
             ),
             ShellCaptureCheckpoint::Skirmish0x105EjectBox => Some(
                 skirmish::SkirmishCapture::random_map(skirmish::RandomMapTarget::EjectBox),
@@ -2816,10 +2922,24 @@ impl ShellCaptureSession {
     pub fn prepare_state(&mut self, host: &mut dyn ShellCaptureHost) {
         {
             let owners = host.owners_mut();
+            if self.request.advanced_profile
+                || matches!(
+                    self.request.checkpoint,
+                    ShellCaptureCheckpoint::PlayProfiles { .. }
+                )
+            {
+                owners.settings.enable_play_profiles();
+            }
             if self.request.advanced_profile {
                 owners
                     .settings
                     .set_active_profile_id(crate::util::play_profiles::ADVANCED_PROFILE_ID);
+            }
+            if matches!(
+                self.request.checkpoint,
+                ShellCaptureCheckpoint::SkirmishInGameMenu(skirmish::InGameMenuTarget::CheatMenu(_))
+            ) {
+                owners.settings.use_launch_cheats(Some(true));
             }
             owners.settings.apply_capture_layout(
                 self.request.wide_main_menu,
@@ -3174,9 +3294,7 @@ impl ShellCaptureSession {
         );
         ensure!(!snapshot.shell_failed, "native main-menu shell fell back");
         ensure!(
-            !snapshot.single_player_active
-                && !snapshot.skirmish_active
-                && !snapshot.legacy_skirmish_setup_active,
+            !snapshot.single_player_active && !snapshot.skirmish_active,
             "entry sequence is not on bare dialog 0xE2"
         );
         ensure!(

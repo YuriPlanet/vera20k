@@ -29,6 +29,7 @@ pub enum OverlayLoadSource {
 pub enum TerrainBuildProjection {
     EagerCompatibility,
     PendingAuthored,
+    PendingPicture,
 }
 
 impl TerrainBuildProjection {
@@ -186,6 +187,36 @@ impl ResolvedTerrainGrid {
         variant_selector: &mut TileVariantSelectionContext<'_, '_>,
         shared_cell_dummy: SharedCellDummy,
     ) -> AuthoredTerrainFill {
+        Self::build_pending_authored(
+            false,
+            map,
+            theater_data,
+            asset_manager,
+            terrain_rules,
+            overlay_registry,
+            lat_enabled,
+            cliff_back_impassability,
+            scenario_fill_ranged,
+            variant_selector,
+            shared_cell_dummy,
+        )
+    }
+
+    /// Pictures share the authored read and random stream but store the
+    /// first resolved slot directly in the drawing representation.
+    pub fn build_pending_authored(
+        picture: bool,
+        map: &MapFile,
+        theater_data: Option<&TheaterData>,
+        asset_manager: Option<&crate::assets::asset_manager::AssetManager>,
+        terrain_rules: Option<&TerrainRules>,
+        overlay_registry: Option<&OverlayTypeRegistry>,
+        lat_enabled: bool,
+        cliff_back_impassability: u8,
+        scenario_fill_ranged: &mut dyn FnMut(u32, u32) -> u32,
+        variant_selector: &mut TileVariantSelectionContext<'_, '_>,
+        shared_cell_dummy: SharedCellDummy,
+    ) -> AuthoredTerrainFill {
         AuthoredTerrainFill(Self::build_inner(
             map,
             theater_data,
@@ -196,7 +227,11 @@ impl ResolvedTerrainGrid {
             lat_enabled,
             cliff_back_impassability,
             OverlayLoadSource::Authored,
-            TerrainBuildProjection::PendingAuthored,
+            if picture {
+                TerrainBuildProjection::PendingPicture
+            } else {
+                TerrainBuildProjection::PendingAuthored
+            },
             Some(scenario_fill_ranged),
             Some(variant_selector),
             Some(shared_cell_dummy),
@@ -252,6 +287,7 @@ impl ResolvedTerrainGrid {
                 level_span: LevelSpan::of([]),
                 land_speed_costs: land_speed_cost_profiles(None),
                 overlay_passability: Default::default(),
+                refuses_deck_edges: false,
                 native_tmp_draw_heights: Default::default(),
                 shared_cell_dummy,
                 mutation_epoch: 0,
@@ -294,7 +330,8 @@ impl ResolvedTerrainGrid {
             return grid;
         }
 
-        let mut final_cells: Vec<MapCell> = raw_cells.clone();
+        // Only the eager slope pass changes the materialized source here.
+        let mut final_cells = std::borrow::Cow::Borrowed(raw_cells.as_slice());
         let mut metadata_cache: HashMap<TileKey, TileMetadata> = HashMap::new();
         let native_allocated = materialized_size_diamond.then(|| {
             let mut mask = vec![false; width as usize * height as usize];
@@ -332,7 +369,7 @@ impl ResolvedTerrainGrid {
                     .slope_type
                 };
                 lat::apply_load_recalc_sweeps(
-                    &mut final_cells,
+                    final_cells.to_mut(),
                     &lat_config,
                     slope_config,
                     &mut pristine_slope,
@@ -349,10 +386,15 @@ impl ResolvedTerrainGrid {
                 .collect::<HashMap<_, _>>()
         });
 
-        let raw_lookup: HashMap<(u16, u16), &MapCell> =
-            raw_cells.iter().map(|c| ((c.rx, c.ry), c)).collect();
-        let final_lookup: HashMap<(u16, u16), &MapCell> =
-            final_cells.iter().map(|c| ((c.rx, c.ry), c)).collect();
+        // Slope fixes never reorder cells. Keep one slot-to-row index for
+        // both views, retaining the last row for duplicate coordinates.
+        let count = usize::from(width) * usize::from(height);
+        let mut rows = vec![u32::MAX; count];
+        for (row, cell) in raw_cells.iter().enumerate() {
+            if cell.rx < width && cell.ry < height {
+                rows[usize::from(cell.ry) * usize::from(width) + usize::from(cell.rx)] = row as u32;
+            }
+        }
 
         let snow_theater = crate::rules::object_image::ImageTheater::from_name(&map.header.theater)
             == crate::rules::object_image::ImageTheater::Snow;
@@ -431,12 +473,15 @@ impl ResolvedTerrainGrid {
                 .push(overlay);
         }
 
-        let mut cells: Vec<ResolvedTerrainCell> =
-            Vec::with_capacity(width as usize * height as usize);
-        let mut radar_color_valid = Vec::with_capacity(cells.capacity());
-        let mut damaged_radar_metadata = Vec::with_capacity(cells.capacity());
-        let mut cliff_back_eligibility: Vec<CliffBackEligibility> =
-            Vec::with_capacity(width as usize * height as usize);
+        // Fill the final chunks directly. Converting a temporary flat array
+        // would keep two complete cell arrays alive at the load peak.
+        let mut cells = crate::util::synced::SharedChunks::new();
+        let mut picture = (projection == TerrainBuildProjection::PendingPicture)
+            .then(|| super::terrain_cells::TerrainCells::start_picture(width, count));
+        let mut picture_span = LevelSpan::default();
+        let mut radar_color_valid = Vec::with_capacity(count);
+        let mut damaged_radar_metadata = Vec::with_capacity(count);
+        let mut cliff_back_eligibility = Vec::new();
         let mut tile_animations: Vec<TerrainTileAnimation> = Vec::new();
         let mut selector_calls = 0usize;
         let mut replacement_cells = 0usize;
@@ -445,8 +490,9 @@ impl ResolvedTerrainGrid {
 
         for ry in 0..height {
             for rx in 0..width {
-                let raw = raw_lookup.get(&(rx, ry)).copied();
-                let final_cell = final_lookup.get(&(rx, ry)).copied();
+                let row = rows[usize::from(ry) * usize::from(width) + usize::from(rx)] as usize;
+                let raw = raw_cells.get(row);
+                let final_cell = final_cells.get(row);
                 let (final_tile_index, final_sub_tile, level) = final_cell
                     .map(|cell| (cell.tile_index, cell.sub_tile, cell.z))
                     .unwrap_or((0, 0, 0));
@@ -624,10 +670,12 @@ impl ResolvedTerrainGrid {
                 } else {
                     cliff_back_normal_reclass_applies(metadata.land_type)
                 };
-                cliff_back_eligibility.push(CliffBackEligibility {
-                    current: current_cliff_back_eligible,
-                    base: base_cliff_back_eligible,
-                });
+                if projection.is_eager() && cliff_back_impassability == 2 {
+                    cliff_back_eligibility.push(CliffBackEligibility {
+                        current: current_cliff_back_eligible,
+                        base: base_cliff_back_eligible,
+                    });
+                }
                 let outside = playfield.is_some_and(|playfield| {
                     !playfield.contains_height_aware_packed(
                         i32::from(rx),
@@ -694,8 +742,8 @@ impl ResolvedTerrainGrid {
                 let is_wood_bridge_repair_tile =
                     is_wood_bridge_repair_tile(theater_data, stored_final_tile_index);
                 radar_color_valid.push(metadata.subtile_entry_valid == Some(true));
-                damaged_radar_metadata.push(damaged_radar.map(Ok));
-                cells.push(ResolvedTerrainCell {
+                damaged_radar_metadata.push(damaged_radar.map(|m| Box::new(Ok(m))));
+                let cell = ResolvedTerrainCell {
                     rx,
                     ry,
                     source_tile_index: raw.map(|c| c.tile_index).unwrap_or(theater::NO_TILE),
@@ -745,7 +793,14 @@ impl ResolvedTerrainGrid {
                     radar_left: metadata.radar_left,
                     radar_right: metadata.radar_right,
                     has_damaged_data: metadata.has_damaged_data,
-                });
+                };
+                if let Some(picture) = &mut picture {
+                    // Pending cells have no bridge deck until overlay placement.
+                    picture_span.widen(level);
+                    picture.push_picture(cell);
+                } else {
+                    cells.push(cell);
+                }
             }
         }
         // The engine reaches cells through an anti-diagonal iterator, so the
@@ -970,23 +1025,35 @@ impl ResolvedTerrainGrid {
             build_auto_low_bridge_tubes(&mut cells, width, height, theater_data, &mut tube_facts);
         }
         let tube_native_ids = vec![None; tube_facts.len()];
-        let native_tube_indices = cells
-            .iter()
-            .map(|cell| {
-                cell.tube_index
-                    .map_or(NativeTubeCellIndex::NONE, |tube_id| {
-                        NativeTubeCellIndex::from_registry_ordinal(tube_id.as_usize())
-                    })
-            })
-            .collect();
+        let native_tube_indices = if picture.is_some() {
+            vec![NativeTubeCellIndex::NONE; count]
+        } else {
+            cells
+                .iter()
+                .map(|cell| {
+                    cell.tube_index
+                        .map_or(NativeTubeCellIndex::NONE, |tube_id| {
+                            NativeTubeCellIndex::from_registry_ordinal(tube_id.as_usize())
+                        })
+                })
+                .collect()
+        };
+        let (level_span, cells) = match picture {
+            Some(picture) => (picture_span, picture),
+            None => (
+                LevelSpan::of_terrain(cells.iter()),
+                super::terrain_cells::TerrainCells::from_chunks(cells),
+            ),
+        };
 
         let mut grid = Self {
             width,
             height,
-            level_span: LevelSpan::of_terrain(cells.iter()),
-            cells: super::terrain_cells::TerrainCells::new(cells),
+            level_span,
+            cells,
             land_speed_costs: land_speed_cost_profiles(None),
             overlay_passability: Default::default(),
+            refuses_deck_edges: false,
             native_tmp_draw_heights: Default::default(),
             shared_cell_dummy,
             mutation_epoch: 0,
@@ -1307,16 +1374,24 @@ pub(super) fn load_native_tmp_draw_heights(
         return LookupMap::default();
     };
     let mut heights = LookupMap::default();
+    let mut missing_names = 0usize;
+    let mut missing_assets = 0usize;
+    let mut invalid_headers = 0usize;
+    let mut first_missing: Option<String> = None;
+    let mut first_invalid: Option<String> = None;
     for id in 0..theater.lookup.len() {
         let Ok(id) = u16::try_from(id) else {
             break;
         };
         let Some(name) = theater.lookup.filename(i32::from(id)) else {
-            log::warn!("TMP draw dimensions unavailable: tile {id} has no registered filename");
+            missing_names += 1;
             continue;
         };
         let Some(bytes) = assets.get(name) else {
-            log::warn!("TMP draw dimensions unavailable: tile {id} asset {name} is missing");
+            missing_assets += 1;
+            if first_missing.is_none() {
+                first_missing = Some(format!("{id}:{name}"));
+            }
             continue;
         };
         match TmpFile::pristine_header_fields_from_bytes(&bytes) {
@@ -1329,7 +1404,36 @@ pub(super) fn load_native_tmp_draw_heights(
                     },
                 );
             }
-            Err(error) => log::warn!("TMP draw dimensions unavailable for {name}: {error}"),
+            Err(error) => {
+                invalid_headers += 1;
+                if first_invalid.is_none() {
+                    first_invalid = Some(format!("{name}: {error}"));
+                }
+            }
+        }
+    }
+    if missing_names + missing_assets + invalid_headers > 0 {
+        // Repeated map loads must not repeat one warning per tile.
+        static WARN_LIMIT: crate::util::logging::RateLimited =
+            crate::util::logging::RateLimited::new(60_000);
+        if let Some(suppressed) = WARN_LIMIT.check(crate::util::observability::monotonic_millis()) {
+            let mut detail = Vec::new();
+            if missing_names > 0 {
+                detail.push(format!("{missing_names} without filename"));
+            }
+            if missing_assets > 0 {
+                detail.push(format!("{missing_assets} missing assets"));
+            }
+            if invalid_headers > 0 {
+                detail.push(format!("{invalid_headers} invalid headers"));
+            }
+            let example = first_invalid
+                .or(first_missing)
+                .map_or_else(String::new, |example| format!(" (first: {example})"));
+            log::warn!(
+                "TMP draw dimensions unavailable: {}{example}; {suppressed} similar report(s) suppressed",
+                detail.join(", "),
+            );
         }
     }
     heights
@@ -1447,7 +1551,7 @@ pub(super) fn load_tile_metadata(
         mark_invalid_subtile_metadata(&mut metadata, terrain_rules);
         return metadata;
     };
-    let Ok(tmp) = TmpFile::from_bytes(&bytes) else {
+    let Ok(tmp) = crate::map::retail_asset_fixes::parse_terrain_tmp(filename, &bytes) else {
         mark_invalid_subtile_metadata(&mut metadata, terrain_rules);
         return metadata;
     };
@@ -1492,11 +1596,19 @@ pub(super) fn merge_tmp_file_metadata(
     let relative_extra_y = tile.map_or(0, |tile| tile.relative_extra_y);
     match height_in_pixels_from_tmp(tmp.tile_height, relative_extra_y) {
         Some(height_in_pixels) => metadata.height_in_pixels = height_in_pixels,
-        None => log::warn!(
-            "ResolvedTerrain: TMP effective height overflow (header {}, relative extra-Y {})",
-            tmp.tile_height,
-            relative_extra_y,
-        ),
+        None => {
+            static WARN_LIMIT: crate::util::logging::RateLimited =
+                crate::util::logging::RateLimited::new(60_000);
+            if let Some(suppressed) =
+                WARN_LIMIT.check(crate::util::observability::monotonic_millis())
+            {
+                log::warn!(
+                    "ResolvedTerrain: TMP effective height overflow (header {}, relative extra-Y {}; {suppressed} similar report(s) suppressed)",
+                    tmp.tile_height,
+                    relative_extra_y,
+                );
+            }
+        }
     }
     let Some(tile) = tile else {
         mark_invalid_subtile_metadata(metadata, terrain_rules);

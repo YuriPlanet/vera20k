@@ -63,6 +63,7 @@ use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::locomotor_type::MovementZone;
 use crate::rules::mission_data::MissionType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
+use crate::rules::rule_policy::RulePolicy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::cell_kernel::native_xyz_distance;
@@ -90,7 +91,7 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig;
+use crate::sim::pathfinding::TerrainSpeedConfig;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
@@ -216,7 +217,7 @@ pub(super) fn clearing_lane(
             return false;
         };
         if driver.owner() != other.owner()
-            || other.category() != EntityCategory::Unit
+            || !other.category().is_unit()
             || other_core.status().on_bridge() != deck
         {
             return false;
@@ -342,7 +343,12 @@ impl Simulation {
         //parasite arms), return with the out byte clear. Ship's vt+380 gate
         //is6A1DA9. The consumed track_fresh_response controls cover both
         //families with active and expired timers through this shared owner.
-        if actor.parasite().is_paralyzed(self.session.binary_frame()) {
+        if self
+            .substrate
+            .entities
+            .parasite(id)
+            .is_paralyzed(self.session.binary_frame())
+        {
             return Ok(false);
         }
         let head = if head.is_some() {
@@ -480,7 +486,30 @@ impl Simulation {
         //4B32A1..4B32D5: the candidate is Foot XY plus the direction delta,
         //Z unchanged.
         let location = ground_pose::position_world_coord(&actor.position);
-        let candidate = super::track_head::offset_head(location, direction);
+        // UpdateBunker can leave a departing tank at the foundation's
+        // centre (a cell corner). Only rebase its first ordinary drive
+        // step. Forced installation and the occupied pose stay untouched.
+        let origin = if rules.general.fix_original_bugs
+            && call.family == TrackFamily::Drive
+            && !status.on_bridge()
+            && location.x & 255 == 0
+            && location.y & 255 == 0
+            && self
+                .substrate
+                .occupancy
+                .first_building_on_layer(
+                    actor.position.rx(),
+                    actor.position.ry(),
+                    MovementLayer::Ground,
+                )
+                .and_then(|id| self.substrate.entities.get(id))
+                .is_some_and(|b| b.building.bunker_runtime.is_some())
+        {
+            DriveCoord::cell(actor.position.rx(), actor.position.ry(), location.z)
+        } else {
+            location
+        };
+        let candidate = super::track_head::offset_head(origin, direction);
         let cell = coord_cell(candidate);
         //4B32F0..4B3332: the current Cell's level, +4 on a bridge.
         let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
@@ -499,7 +528,7 @@ impl Simulation {
             && !status.in_limbo()
             && !status.on_bridge()
             && actor.seldom.tether.partner().is_none()
-            && actor.category() == EntityCategory::Unit
+            && actor.category().is_unit()
             && crate::sim::occupancy::cell_list_layer_for_entity(actor, status, Some(terrain))
                 == Some(MovementLayer::Ground)
             && loc_cell.0 >= 0
@@ -1039,6 +1068,7 @@ impl Simulation {
             &mut self.substrate.call_follow_ups,
             &self.interner,
             &self.houses,
+            self.session.rule_policy(),
             self.map.resolved_terrain.as_ref(),
             call,
             cell,
@@ -1930,7 +1960,7 @@ pub(super) fn scatter_blocked_track_list(
         houses,
         list_cell,
         deck,
-        true,
+        super::CellScatter::Insist,
         rules,
     );
 }
@@ -1947,13 +1977,13 @@ pub(crate) fn scatter_cell_contacts(
     houses: &Houses,
     cell: (i16, i16),
     deck: bool,
-    no_kidding: bool,
+    call: super::CellScatter,
     rules: &RuleSet,
 ) {
     #[cfg(test)]
     if super::fresh_oracle_seam::substitute(super::fresh_oracle_seam::FreshCallRecord::Scatter {
         cell,
-        no_kidding,
+        no_kidding: matches!(call, super::CellScatter::Insist),
         deck,
     }) {
         return;
@@ -1974,7 +2004,7 @@ pub(crate) fn scatter_cell_contacts(
             MovementLayer::Ground
         },
         None,
-        super::ScatterFlags::new(true, no_kidding),
+        call,
         rules,
     );
 }
@@ -1990,6 +2020,7 @@ fn track_crusher_pre_scatter(
     call_follow_ups: &mut CallFollowUps,
     interner: &StringInterner,
     houses: &Houses,
+    policy: RulePolicy,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     call: &mut FreshCall<'_>,
     cell: (i16, i16),
@@ -2038,7 +2069,7 @@ fn track_crusher_pre_scatter(
             houses,
             cell,
             deck,
-            false,
+            super::CellScatter::Ask(policy),
             call.rules,
         );
     }
@@ -2203,7 +2234,7 @@ pub fn find_blocking_object(
         .find(|entry| {
             entities
                 .get(entry.entity_id)
-                .is_some_and(|entity| entity.category() == EntityCategory::Aircraft)
+                .is_some_and(|entity| entity.category().is_aircraft())
         })
     {
         return Some(BlockingObject::Entity(aircraft.entity_id));
@@ -2820,6 +2851,8 @@ mod tests {
             turret_spins: false,
             hull_destination: Some(0x4000),
             turret_destination_is_idle_return: false,
+            held: None,
+            halted: false,
         };
         crate::sim::world::unit_post::apply_unit_facing(
             &mut sim.substrate.entities,
@@ -2853,6 +2886,8 @@ mod tests {
             turret_spins: false,
             hull_destination: Some(0x4000),
             turret_destination_is_idle_return: false,
+            held: None,
+            halted: false,
         };
         crate::sim::world::unit_post::apply_unit_facing(
             &mut sim.substrate.entities,

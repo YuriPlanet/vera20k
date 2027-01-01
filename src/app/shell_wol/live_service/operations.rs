@@ -7,7 +7,7 @@ use super::DEFAULT_LOBBY_URL;
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 use super::lobby_base_url;
 use super::{
-    ENDED_AGO_LIMIT, LiveService, MatchReport, PendingStart, RELAY_GRANT_LIFETIME,
+    CHAT_LIMIT_BYTES, ENDED_AGO_LIMIT, LiveService, MatchReport, PendingStart, RELAY_GRANT_LIFETIME,
     RELAY_RENEWAL_MARGIN, RELAY_RENEWAL_RETRY_MS, RELAY_TIMEOUT, RetryingCommand, RoomAgreement,
     StartPreparation, Translations, WATCH_ADMISSION_TIMEOUT, WatchStart, Watching, decode, http,
     maps, relay_failure_line, relay_uuid, update_required_text, wire,
@@ -15,13 +15,72 @@ use super::{
 use crate::app::match_runtime::session::MatchSession;
 use crate::app::services_protocol::TranslatedLine;
 use crate::ui::chat_translation::{ChatLanguage, ChatReply};
+use crate::util::match_exit;
 use crate::util::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, ensure};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, Receiver, Sender};
+
+/// Maximum UTF-16 unit length for a live watcher chat message, matching the
+/// local in-game chat line limit (`MessageList::MESSAGE_LINE_FIT_CHARS`).
+pub const WATCH_CHAT_MAX_CHARS: usize = crate::ui::messages::MESSAGE_LINE_FIT_CHARS;
+/// Maximum UTF-16 unit length for a sanitized watcher sender handle, matching
+/// the lobby protocol's 24-byte name rule.
+pub const WATCH_CHAT_MAX_NAME_CHARS: usize = 24;
+/// Maximum outgoing watcher chat messages allowed within [`WATCH_CHAT_BURST_WINDOW`].
+pub const WATCH_CHAT_BURST_MAX: usize = 3;
+/// Sliding window over which [`WATCH_CHAT_BURST_MAX`] watcher chat messages are permitted.
+pub const WATCH_CHAT_BURST_WINDOW: Duration = Duration::from_secs(4);
+
+/// Outcome of a local [`LiveService::send_watch_chat`] attempt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WatchChatSend {
+    Sent,
+    NotWatching,
+    Empty,
+    RateLimited,
+}
+
+fn is_bidi_or_separator_char(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{061C}'
+            | '\u{200E}'
+            | '\u{200F}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2066}'..='\u{2069}'
+    )
+}
+
+/// Strip control characters and bidirectional override/separator characters,
+/// trim surrounding whitespace, and cap length to `max_utf16_units` UTF-16
+/// units (and within [`CHAT_LIMIT_BYTES`] UTF-8 bytes).
+pub fn sanitize_watch_chat_text(text: &str, max_utf16_units: usize) -> String {
+    let cleaned: String = text
+        .chars()
+        .filter(|ch| !ch.is_control() && !is_bidi_or_separator_char(*ch))
+        .collect();
+    let trimmed = cleaned.trim();
+    let mut out = String::new();
+    let mut utf16_units = 0usize;
+    for ch in trimmed.chars() {
+        let next_units = utf16_units + ch.len_utf16();
+        let next_bytes = out.len() + ch.len_utf8();
+        if next_units > max_utf16_units || next_bytes > CHAT_LIMIT_BYTES {
+            break;
+        }
+        out.push(ch);
+        utf16_units = next_units;
+    }
+    let end = out.trim_end().len();
+    out.truncate(end);
+    out
+}
 
 impl LiveService {
     pub fn new(build_version: String) -> Result<Self> {
@@ -109,8 +168,9 @@ impl LiveService {
             revision: 0,
             room: RoomAgreement::default(),
             start_preparation: None,
-            locally_refused_start: false,
+            given_up_start: None,
             player_id: String::new(),
+            session_id: String::new(),
             member_ids: BTreeMap::new(),
             pending: None,
             match_id: None,
@@ -129,8 +189,12 @@ impl LiveService {
             finish_winners: None,
             finish_decided: None,
             finish_opponents_left: false,
+            finish_can_return: false,
             network_quality: None,
-            relay_timeout: RELAY_TIMEOUT,
+            vera_lobby: true,
+            untold_exits: Default::default(),
+            telling_exit: None,
+            relay_timeout: super::RELAY_ADMISSION_TIMEOUT,
             outdated_notice: None,
             left_for_match: false,
             ladder_lookup: None,
@@ -141,7 +205,27 @@ impl LiveService {
             spawned_watch: None,
             was_spawned_watch: false,
             watch_kicked_notice: None,
+            watch_chat_times: VecDeque::new(),
         }
+    }
+
+    /// Detached test service backed by in-memory channels without spawning a
+    /// background HTTP thread.
+    #[cfg(all(
+        any(test, feature = "test-support"),
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
+    pub fn test_detached() -> (Self, Receiver<http::Request>, Sender<http::Response>) {
+        let (requests, input) = mpsc::channel();
+        let (output, responses) = mpsc::channel();
+        let service = Self::with_worker(
+            "https://lobby.test".into(),
+            "test-build".into(),
+            Arc::new(AtomicBool::new(false)),
+            requests,
+            responses,
+        );
+        (service, input, output)
     }
 
     pub fn build_version(&self) -> &str {
@@ -183,6 +267,10 @@ impl LiveService {
 
     pub fn set_player_id(&mut self, player_id: String) {
         self.player_id = player_id;
+    }
+
+    pub fn set_session_id(&mut self, session_id: String) {
+        self.session_id = session_id;
     }
 
     pub fn member_id(&self, lowercase_name: &str) -> Option<&String> {
@@ -239,12 +327,40 @@ impl LiveService {
         self.start_preparation = preparation;
     }
 
-    pub fn locally_refused_start(&self) -> bool {
-        self.locally_refused_start
+    /// The start this game gave up ([`Self::give_up_start`]), until the lobby
+    /// says it ended.
+    pub fn given_up_start(&self) -> Option<&str> {
+        self.given_up_start.as_deref()
     }
 
-    pub fn take_locally_refused_start(&mut self) -> bool {
-        std::mem::take(&mut self.locally_refused_start)
+    /// Whether the lobby may still be preparing the start this game gave up:
+    /// neither its answer to the `finish` nor its echo is here yet.
+    pub fn giving_up_start(&self) -> bool {
+        self.given_up_start.is_some() && self.finishing.is_some()
+    }
+
+    /// Give up a start: the existing authenticated `finish` cancels it for
+    /// everyone while the lobby still prepares it. Once its match has begun,
+    /// only this game is out of it.
+    pub fn give_up_start(&mut self, match_id: String, now: Instant) {
+        if !self.spawned {
+            self.given_up_start = Some(match_id.clone());
+        }
+        self.hold_match(Some(match_id));
+        self.begin_finish(now);
+    }
+
+    /// The lobby ended a start. True when it is the one this game gave up:
+    /// the `finish` for it is then done, though its reply is still being read
+    /// or was lost, and the room's map check and next start need not wait.
+    pub fn given_up_start_ended(&mut self) -> bool {
+        let Some(match_id) = self.given_up_start.take() else {
+            return false;
+        };
+        if self.match_id.as_ref() == Some(&match_id) {
+            self.room_came_back();
+        }
+        true
     }
 
     pub fn pending(&self) -> Option<&PendingStart> {
@@ -273,6 +389,7 @@ impl LiveService {
             relay_reported: false,
             probes_started: false,
             latencies_reported: false,
+            began: false,
             resume_pings,
             report: None,
         });
@@ -295,30 +412,41 @@ impl LiveService {
     /// Record that online latency probes have started for the pending match
     /// and advance its admission deadline.
     pub fn mark_pending_probes_started(&mut self, now: Instant) {
-        let timeout = self.relay_timeout;
         if let Some(pending) = self.pending.as_mut() {
             pending.probes_started = true;
-            pending.deadline = now + timeout;
+            // Once all players connect, the lobby allows three ten-second
+            // probe attempts, independent of the initial admission window.
+            pending.deadline = now + RELAY_TIMEOUT;
         }
     }
 
-    /// Validate `timing_confirmed` against the pending admission.
-    pub fn validate_timing_confirmed(&self, match_id: &str) -> anyhow::Result<()> {
+    /// Validate `timing_confirmed` against the pending admission, whose match
+    /// the lobby has then begun.
+    pub fn validate_timing_confirmed(&mut self, match_id: &str) -> anyhow::Result<()> {
         let pending = self
             .pending
-            .as_ref()
+            .as_mut()
             .ok_or_else(|| anyhow::anyhow!("no pending match"))?;
         anyhow::ensure!(
             pending.match_id == match_id && pending.latencies_reported,
             "timing was not measured for this start"
         );
+        pending.began = true;
         Ok(())
     }
 
+    /// Whether the lobby has begun the pending start's match.
+    pub fn pending_began(&self) -> bool {
+        self.pending.as_ref().is_some_and(|pending| pending.began)
+    }
+
     /// Service the pending relay handshake transport and take it once ready.
+    /// While this game is still `departing` from its previous match, that
+    /// one's transport has the place this one is to take.
     pub fn take_ready_pending_relay(
         &mut self,
         now_bucket: u32,
+        departing: bool,
     ) -> Option<(crate::net::udp::LanUdpTransport, String)> {
         let pending = self.pending.as_mut()?;
         let transport = pending.transport.as_mut()?;
@@ -326,7 +454,7 @@ impl LiveService {
         // 10054 (ICMP port unreachable while the relay restarts) or a passing
         // ENOBUFS/ENETUNREACH clears while the handshake keeps retrying.
         transport.service(now_bucket);
-        if !transport.relay_ready() {
+        if departing || !transport.relay_ready() {
             return None;
         }
         let transport = pending.transport.take().expect("ready pending relay");
@@ -359,16 +487,21 @@ impl LiveService {
         Some(pending.match_id.clone())
     }
 
-    /// A fresh custom-room start (`back_to_room` without `resume_pings`) that
-    /// fails admission locally cancels the lobby's pending match via `finish`
-    /// (`abortPending`) without leaving the room. Resumed matches are already
-    /// playing on the lobby and must not be forfeited by a failed reconnect.
-    pub fn pending_abort_match_id(&self) -> Option<String> {
+    /// A fresh custom-room start (without `resume_pings`) that fails
+    /// admission locally cancels the lobby's pending match via `finish`
+    /// (`abortPending`) without leaving the room: a launcher's `back_to_room`
+    /// match, or one from this game's own room (`keeps_room`). Resumed matches
+    /// are already playing on the lobby and must not be forfeited by a failed
+    /// reconnect.
+    pub fn pending_abort_match_id(&self, keeps_room: bool) -> Option<String> {
+        let keeps_room = if self.spawned {
+            self.back_to_room
+        } else {
+            keeps_room
+        };
         self.pending
             .as_ref()
-            .filter(|pending| {
-                self.spawned && self.back_to_room && pending.resume_pings.is_none()
-            })
+            .filter(|pending| keeps_room && pending.resume_pings.is_none())
             .map(|pending| pending.match_id.clone())
     }
 
@@ -474,20 +607,27 @@ impl LiveService {
         self.spawned_watch.as_deref()
     }
 
+    pub fn was_spawned_watch(&self) -> bool {
+        self.was_spawned_watch
+    }
+
     pub fn set_relay_renewal_due(&mut self, due: Option<u32>) {
         self.relay_renewal_due = due;
     }
 
     /// Configure an external launch's worker state before adopting its bearer.
+    /// `room` tells a match in a room of VERA's lobby (`[Relay] Room`).
     pub fn configure_spawned(
         &mut self,
         back_to_room: bool,
         admission_timeout: Duration,
         player_id: String,
         watch: bool,
+        room: bool,
         match_id: &str,
     ) {
         self.spawned = true;
+        self.vera_lobby = room;
         self.back_to_room = back_to_room;
         self.relay_timeout = admission_timeout;
         self.player_id = player_id;
@@ -639,8 +779,9 @@ impl LiveService {
     pub fn send_command(&self, id: u64, operation: &'static str, payload: Value) {
         // A launcher's watcher's bearer acts as no player (docs/en/spawn.md
         // "Watching"); only live spectator chat is sent, and the worker refuses
-        // other commands too.
-        if self.spawned_watch.is_some() && operation != "watch_chat" {
+        // other commands too. Keep guarding even after `clear_watching()` clears
+        // `spawned_watch`.
+        if (self.spawned_watch.is_some() || self.was_spawned_watch) && operation != "watch_chat" {
             return;
         }
         let _ = self.requests.send(http::Request::Command {
@@ -723,6 +864,62 @@ impl LiveService {
         !self.spawned && self.match_id.is_some() && self.finishing.is_none()
     }
 
+    /// This player's seat in an online match, for the note on how that ends
+    /// ([`match_exit`]). A match this game watches is no match of its player's.
+    pub fn seat(&self) -> Option<match_exit::Seat<'_>> {
+        use match_exit::Stage;
+        let watches = self.watching.is_some() || self.was_spawned_watch;
+        let (match_id, stage) = match (&self.match_id, &self.pending) {
+            (Some(match_id), _) if self.finishing.is_some() => (match_id, Stage::Over),
+            (Some(match_id), _) => (match_id, Stage::Load),
+            (None, Some(pending)) if !watches => (&pending.match_id, Stage::Start),
+            _ => return None,
+        };
+        self.vera_lobby.then_some(match_exit::Seat {
+            lobby: &self.lobby,
+            match_id,
+            session_id: &self.session_id,
+            stage,
+        })
+    }
+
+    /// Tell the lobby how matches ended that games here went away from, one
+    /// after the other: a lobby that does not take the first hears no more.
+    /// What is not told now is told by a later session.
+    pub fn tell_exits(&mut self, exits: Vec<match_exit::Exit>) {
+        if self.vera_lobby {
+            self.untold_exits = exits.into();
+            self.tell_next_exit();
+        }
+    }
+
+    fn tell_next_exit(&mut self) {
+        self.telling_exit = self.untold_exits.pop_front().map(|exit| {
+            let payload = json!({
+                "match_id": exit.match_id,
+                "session_id": exit.session_id,
+                "ended": exit.ended.word(),
+                "during": exit.during.word(),
+            });
+            (self.command_with_id("match_exit", payload), exit.match_id)
+        });
+    }
+
+    /// The match of this `match_exit`, which the lobby took. The next goes out.
+    pub fn exit_told(&mut self, id: u64) -> Option<String> {
+        let (_, match_id) = self.telling_exit.take_if(|(telling, _)| *telling == id)?;
+        self.tell_next_exit();
+        Some(match_id)
+    }
+
+    /// The lobby did not take this `match_exit`.
+    pub fn exit_refused(&mut self, id: u64) {
+        let refused = self.telling_exit.take_if(|(telling, _)| *telling == id);
+        if refused.is_some() {
+            self.untold_exits.clear();
+        }
+    }
+
     /// A lobby `game_started` is already committed for every member. If this
     /// game cannot adopt it, the existing authenticated `finish` cancels that
     /// exact pending match for everyone. Leave targets a room, not a match.
@@ -739,7 +936,7 @@ impl LiveService {
         {
             return Ok(());
         }
-        self.locally_refused_start = false;
+        self.given_up_start = None;
         let match_id = payload["match_id"]
             .as_str()
             .context("missing start match")?;
@@ -751,27 +948,34 @@ impl LiveService {
         });
         self.start_preparation = None;
         if result.is_err() {
-            self.locally_refused_start = true;
-            self.hold_match(Some(match_id));
-            self.begin_finish(Instant::now());
+            self.give_up_start(match_id, Instant::now());
         }
         result
     }
 
-    /// Keep the network report of the lobby match whose transport just
-    /// returned, for its `finish`; a finish already sent stays as it was.
+    /// The player leaves a launcher's match for now: its `finish` says that
+    /// they can return.
+    pub fn leave_for_now(&mut self) {
+        self.finish_can_return = true;
+    }
+
+    /// Keep the network report of the match whose transport just returned, for
+    /// its `finish`; a finish already sent stays as it was. Neither a watched
+    /// match nor a start cancelled before the map loads holds a match here.
     pub fn keep_network_report(&mut self, report: Value) {
-        if self.match_unfinished() {
+        if self.vera_lobby && self.match_id.is_some() && self.finishing.is_none() {
             self.network_quality = Some(report);
         }
     }
 
     /// The lobby's `finish` is `{match_id}`, with `back_to_room` when the
     /// player returns to the room it kept and `network_quality` when the match
-    /// played; a spawned match adds its local result for the launcher
-    /// (docs/en/spawn.md), and a lobby match that ended its local result,
-    /// `winners` and `ended_ago`, the whole seconds since its result was
-    /// decided at `now`, for the ranked ladder (docs/en/lobby-protocol.md).
+    /// played; a spawned match adds its local result, `can_return` when its
+    /// player left for now and, for a launcher's own game service,
+    /// `opponents_left` (docs/en/spawn.md), and a lobby match that ended its
+    /// local result, `winners` and `ended_ago`, the whole
+    /// seconds since its result was decided at `now`, for the ranked ladder
+    /// (docs/en/lobby-protocol.md).
     pub(super) fn finish_payload(&self, match_id: &str, now: Instant) -> Value {
         let mut payload = json!({"match_id":match_id});
         if self.back_to_room {
@@ -782,7 +986,11 @@ impl LiveService {
         }
         if self.spawned {
             payload["result"] = json!(self.finish_result.unwrap_or("quit"));
-            payload["opponents_left"] = json!(self.finish_opponents_left);
+            if !self.vera_lobby {
+                payload["opponents_left"] = json!(self.finish_opponents_left);
+            } else if self.finish_can_return {
+                payload["can_return"] = json!(true);
+            }
         } else if let Some(result) = self.finish_result {
             payload["result"] = json!(result);
             if let Some(winners) = &self.finish_winners {
@@ -805,6 +1013,18 @@ impl LiveService {
             self.finishing = None;
             self.hold_match(None);
             self.left_for_match = false;
+        }
+    }
+
+    /// The room came back, which the lobby allows only once it has every
+    /// player's `finish`. So this game's is done, though its reply is still
+    /// being read or was lost, and the room's map check and next start need
+    /// not wait for it.
+    pub fn room_came_back(&mut self) {
+        if !self.spawned
+            && let Some(id) = self.finishing.as_ref().map(|finish| finish.request_id)
+        {
+            self.finish_completed(id);
         }
     }
 
@@ -831,18 +1051,24 @@ impl LiveService {
         if !matches!(failure, http::CommandFailure::Rejected(_)) {
             return false;
         }
-        // VERA20k Online's lobby refuses a launched game's `opponents_left`,
-        // which a launcher's own game service may take. A lobby from before
-        // leaving was timed by the game refuses `ended_ago`, one from before
-        // team ladders `winners`, one from before match reports
-        // `network_quality` and one from before rooms came back
-        // `back_to_room`: the finish goes again without the first of these,
-        // and then as before. A refused finish committed nothing, so its
-        // request ID can carry the smaller payload.
+        // A service that a launcher names without a room may not take
+        // `opponents_left`, and VERA's lobby does not. A lobby from before
+        // Computer Takeover refuses `can_return`, one from before leaving was
+        // timed by the game `ended_ago`, one from before team ladders
+        // `winners`, one from before match reports `network_quality` and one
+        // from before rooms came back `back_to_room`: the finish goes again
+        // without the first of these, and then as before. A refused finish
+        // committed nothing, so its request ID can carry the smaller payload.
         let Some(payload) = finish.payload.as_object_mut() else {
             return false;
         };
-        for field in ["opponents_left", "ended_ago", "winners", "network_quality"] {
+        for field in [
+            "opponents_left",
+            "can_return",
+            "ended_ago",
+            "winners",
+            "network_quality",
+        ] {
             if payload.remove(field).is_some() {
                 // Schema adaptation against a lobby that rejects an optional field
                 // should retry immediately rather than backing off 2s/4s (especially
@@ -869,6 +1095,11 @@ impl LiveService {
     /// answering its own leave for its started match.
     pub fn room_closed(&mut self) -> bool {
         !std::mem::take(&mut self.left_for_match)
+    }
+
+    /// Whether this game's leave of its room waits for the lobby's answer.
+    pub fn leaving(&self) -> bool {
+        self.leaving.is_some()
     }
 
     pub fn begin_leave(&mut self, now: Instant) {
@@ -920,8 +1151,12 @@ impl LiveService {
     }
 
     pub fn clear_cleanup(&mut self) {
+        if self.match_id.is_some() {
+            match_exit::signed_out();
+        }
         self.room.published_options = None;
-        self.locally_refused_start = false;
+        self.given_up_start = None;
+        self.network_quality = None;
         self.finishing = None;
         self.leaving = None;
         self.left_for_match = false;
@@ -930,6 +1165,7 @@ impl LiveService {
         self.watching = None;
         self.next_renewal_attempt = None;
         self.relay_renewal_due = None;
+        self.watch_chat_times.clear();
     }
 
     /// The one writer of the match this player is in. The worker holds the
@@ -1019,39 +1255,64 @@ impl LiveService {
         self.next_renewal_attempt = None;
         self.relay_renewal_due = None;
         self.relay_lapses_at = None;
+        self.watch_chat_times.clear();
         self.command("unwatch", json!({"match_id":watching.match_id}));
         true
     }
 
     /// Clear local watch state after the host removed this watcher (the lobby
-    /// has already released the watch slot, so no `unwatch` is sent).
+    /// has already released the watch slot, so no `unwatch` is sent). For a
+    /// launcher-spawned watcher, also instructs the HTTP worker to stop further
+    /// `/v1/events` watch polling.
     pub fn clear_watching(&mut self) {
+        let was_spawned = self.spawned_watch.take().is_some() || self.was_spawned_watch;
         self.watching = None;
-        self.spawned_watch = None;
         self.next_renewal_attempt = None;
         self.relay_renewal_due = None;
         self.relay_lapses_at = None;
+        self.watch_chat_times.clear();
+        if was_spawned {
+            let _ = self.requests.send(http::Request::StopWatch);
+        }
     }
 
     /// Send an open chat line while watching a live online match.
-    pub fn send_watch_chat(&mut self, text: &str) -> bool {
+    pub fn send_watch_chat(&mut self, text: &str) -> WatchChatSend {
+        self.send_watch_chat_at(text, Instant::now())
+    }
+
+    /// Send an open chat line at an explicit timestamp, enforcing client-side
+    /// sanitization, max message length, and a sliding burst rate limit
+    /// ([`WATCH_CHAT_BURST_MAX`] messages per [`WATCH_CHAT_BURST_WINDOW`]).
+    pub fn send_watch_chat_at(&mut self, text: &str, now: Instant) -> WatchChatSend {
         let Some(match_id) = self
             .watching
             .as_ref()
             .map(|watching| watching.match_id.clone())
             .or_else(|| self.spawned_watch.clone())
         else {
-            return false;
+            return WatchChatSend::NotWatching;
         };
-        let text = text.trim();
-        if text.is_empty() {
-            return false;
+        let sanitized = sanitize_watch_chat_text(text, WATCH_CHAT_MAX_CHARS);
+        if sanitized.is_empty() {
+            return WatchChatSend::Empty;
         }
+        while self
+            .watch_chat_times
+            .front()
+            .is_some_and(|&ts| now.saturating_duration_since(ts) >= WATCH_CHAT_BURST_WINDOW)
+        {
+            self.watch_chat_times.pop_front();
+        }
+        if self.watch_chat_times.len() >= WATCH_CHAT_BURST_MAX {
+            return WatchChatSend::RateLimited;
+        }
+        self.watch_chat_times.push_back(now);
         self.command(
             "watch_chat",
-            json!({ "match_id": match_id, "text": text }),
+            json!({ "match_id": match_id, "text": sanitized }),
         );
-        true
+        WatchChatSend::Sent
     }
 
     pub fn set_watch_kicked_notice(&mut self, key: &'static str, line: String) {
@@ -1215,7 +1476,8 @@ fn deadline_reached(now_ms: u32, deadline: u32) -> bool {
 
 #[cfg(all(test, tests_app_services))]
 mod tests {
-    use super::deadline_reached;
+    use super::*;
+    use crate::app::shell_wol::live_service::completion_tests::control_service;
 
     #[test]
     fn deadline_reached_matches_wrapping_signed_delta_at_boundaries() {
@@ -1224,5 +1486,125 @@ mod tests {
         assert!(!deadline_reached(100u32.wrapping_add(0x8000_0000), 100));
         assert!(!deadline_reached(99, 100));
         assert!(deadline_reached(5, u32::MAX - 5));
+    }
+
+    #[test]
+    fn sanitize_watch_chat_strips_controls_bidi_and_caps_length() {
+        assert_eq!(
+            sanitize_watch_chat_text("  hi\x07\n\r\t\u{202E}evil\u{2066}ok\u{2028}  ", 64),
+            "hievilok"
+        );
+        assert_eq!(
+            sanitize_watch_chat_text("\x00\u{202E}\u{200F}   ", 64),
+            ""
+        );
+        let long = "a".repeat(WATCH_CHAT_MAX_CHARS + 50);
+        let capped = sanitize_watch_chat_text(&long, WATCH_CHAT_MAX_CHARS);
+        assert_eq!(capped.len(), WATCH_CHAT_MAX_CHARS);
+        // UTF-16 surrogate pairs (2 units each) stay within the UTF-16 unit cap.
+        let emoji = "😀".repeat(60);
+        let capped_emoji = sanitize_watch_chat_text(&emoji, WATCH_CHAT_MAX_CHARS);
+        assert!(capped_emoji.encode_utf16().count() <= WATCH_CHAT_MAX_CHARS);
+        assert_eq!(capped_emoji.chars().count(), WATCH_CHAT_MAX_CHARS / 2);
+    }
+
+    #[test]
+    fn send_watch_chat_enforces_length_sanitization_and_sliding_burst_limit() {
+        let (mut service, input, _output) = control_service(None);
+        let now = Instant::now();
+        // Not watching -> rejected.
+        assert_eq!(
+            service.send_watch_chat_at("hello", now),
+            WatchChatSend::NotWatching
+        );
+        assert!(input.try_recv().is_err());
+
+        service.spawned_watch = Some("match-1".into());
+        service.was_spawned_watch = true;
+
+        // Control/bidi-only input is treated as empty and does not consume burst quota.
+        assert_eq!(
+            service.send_watch_chat_at(" \u{202E}\x1B\n ", now),
+            WatchChatSend::Empty
+        );
+        assert!(input.try_recv().is_err());
+
+        // 1st message: overlong line is sanitized and truncated to WATCH_CHAT_MAX_CHARS.
+        let overlong = format!("  \u{202E}{}\x07  ", "x".repeat(WATCH_CHAT_MAX_CHARS + 30));
+        assert_eq!(service.send_watch_chat_at(&overlong, now), WatchChatSend::Sent);
+        match input.try_recv() {
+            Ok(http::Request::Command {
+                operation: "watch_chat",
+                payload,
+                ..
+            }) => {
+                assert_eq!(payload["match_id"], "match-1");
+                assert_eq!(
+                    payload["text"].as_str().unwrap(),
+                    "x".repeat(WATCH_CHAT_MAX_CHARS)
+                );
+            }
+            _ => panic!("expected watch_chat command"),
+        }
+
+        // 2nd and 3rd quick messages in the burst succeed smoothly (e.g., "gg" + "wp").
+        let t2 = now + Duration::from_millis(200);
+        let t3 = now + Duration::from_millis(500);
+        assert_eq!(service.send_watch_chat_at("gg", t2), WatchChatSend::Sent);
+        assert!(matches!(
+            input.try_recv(),
+            Ok(http::Request::Command {
+                operation: "watch_chat",
+                ..
+            })
+        ));
+        assert_eq!(service.send_watch_chat_at("wp", t3), WatchChatSend::Sent);
+        assert!(matches!(
+            input.try_recv(),
+            Ok(http::Request::Command {
+                operation: "watch_chat",
+                ..
+            })
+        ));
+
+        // 4th message within the 4s window is locally rate-limited.
+        assert_eq!(
+            service.send_watch_chat_at("fourth", now + Duration::from_millis(3_999)),
+            WatchChatSend::RateLimited
+        );
+        assert!(input.try_recv().is_err());
+
+        // Once the oldest timestamp expires at 4s, the next message succeeds.
+        assert_eq!(
+            service.send_watch_chat_at("fourth", now + WATCH_CHAT_BURST_WINDOW),
+            WatchChatSend::Sent
+        );
+        assert!(matches!(
+            input.try_recv(),
+            Ok(http::Request::Command {
+                operation: "watch_chat",
+                ..
+            })
+        ));
+
+        // Immediately sending a 5th message before t2 expires is still rate-limited.
+        assert_eq!(
+            service.send_watch_chat_at("fifth", now + Duration::from_millis(4_100)),
+            WatchChatSend::RateLimited
+        );
+        assert!(input.try_recv().is_err());
+
+        // Once t2 expires, sending succeeds again.
+        assert_eq!(
+            service.send_watch_chat_at("fifth", t2 + WATCH_CHAT_BURST_WINDOW),
+            WatchChatSend::Sent
+        );
+        assert!(matches!(
+            input.try_recv(),
+            Ok(http::Request::Command {
+                operation: "watch_chat",
+                ..
+            })
+        ));
     }
 }

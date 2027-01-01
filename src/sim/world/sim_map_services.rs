@@ -2,7 +2,6 @@
 //! anchors, outcome checks, lighting and ore growth, map bounds and the visible
 //! map area, trigger polling and fog-view preparation.
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::dirty_cells::DirtyCells;
@@ -42,7 +41,7 @@ use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::ore_growth::tick_native_growth_driver;
 use crate::sim::ore_growth::tick_native_spread_driver;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::superweapon::lightning_storm::LightningStorm;
@@ -781,8 +780,8 @@ pub(crate) fn map_rect(
     playfield_size_height: Option<i32>,
 ) -> Option<[i32; 4]> {
     let (width, height) = map_size_diamond(playfield_bounds, playfield_size_height)?;
-    let extent = width.wrapping_add(height).wrapping_sub(1);
-    Some([1, 1, extent, extent])
+    crate::sim::cell_rect::NativeStartBounds::from_diamond_size(width, height)
+        .map(crate::sim::cell_rect::NativeStartBounds::as_map_rect)
 }
 
 impl Simulation {
@@ -941,7 +940,7 @@ pub fn change_visible_map_area(
             // clients are those on which 0x0050B6F0 passes.
             let see = !status.in_playfield()
                 && member
-                && entity.category() != EntityCategory::Structure
+                && !entity.category().is_structure()
                 && status.is_active()
                 && !status.in_limbo();
             let clients = if see {
@@ -1103,19 +1102,50 @@ impl Simulation {
 }
 
 impl Simulation {
-    /// Tell the fog that presentation prepared a view for the named owner
-    /// (F10 boundary method: the app requests, sim owns the write). Bumps the
-    /// view generation render dirty-gates on. Returns false, and bumps
-    /// nothing, when the owner name is not interned yet.
+    /// Fixtures that only need a fresh generation without match sight.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn prepare_fog_view_for(&mut self, owner: &str) -> bool {
         prepare_fog_view_for(&self.interner, &mut self.fog, owner)
     }
+
+    /// Refresh drawing, picking and minimap sight for the same viewer.
+    /// Only match rules can grant longer sight, independent of local graphics.
+    pub fn prepare_match_fog_view(&mut self, owner: &str, rules: &RuleSet) {
+        let Some(viewer) = self.interner.get(owner) else {
+            return;
+        };
+        self.fog.bump_view_generation();
+        if self.session.uses_match_fog() && self.effective_fog_of_war(Some(viewer)) {
+            let satellite = self.spy_sat_pass(viewer, rules);
+            // Resolve ownership once per view. A captured civilian building
+            // follows its new owner on the very next refresh.
+            let civilian = rules.side_index("Civilian");
+            let map_owners = self.houses.iter().filter_map(|(&id, house)| {
+                let allied = self.house_alliances.is_allied(&self.interner, viewer, id);
+                let neutral = house.multiplay_passive()
+                    && !house.is_human()
+                    && !house.player_control()
+                    && civilian.is_some_and(|side| {
+                        rules.country_side_index(self.interner.resolve(house.house_type_id()))
+                            == Some(side)
+                    });
+                (allied || neutral).then_some(id)
+            });
+            self.fog.prepare_unit_fog(
+                viewer,
+                map_owners,
+                self.houses.requires_local_sight(viewer, true),
+                &self.substrate.entities,
+                &self.interner,
+                self.map.resolved_terrain.as_ref(),
+                rules,
+                satellite,
+            );
+        }
+    }
 }
 
-/// Tell the fog that presentation prepared a view for the named owner
-/// (F10 boundary method: the app requests, sim owns the write). Bumps the
-/// view generation render dirty-gates on. Returns false, and bumps
-/// nothing, when the owner name is not interned yet.
+#[cfg(any(test, feature = "test-support"))]
 pub fn prepare_fog_view_for(interner: &StringInterner, fog: &mut FogState, owner: &str) -> bool {
     if interner.get(owner).is_none() {
         return false;

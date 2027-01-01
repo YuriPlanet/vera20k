@@ -28,7 +28,7 @@ use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::teams::TeamRoster;
@@ -46,8 +46,6 @@ use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::lifecycle::shorten_passive_scan_timer;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
-pub(crate) use vera20k_sim_world::sim::deploy_state::CrushImmunity;
-
 /// Event9 DEPLOY4C76BC..4C7812. MCV conversion, simple deployment, the
 /// deploy-fire arm, Unit transports, garrison Buildings and a tank bunker's
 /// occupant share this event. Each class uses its existing Unload branch.
@@ -58,6 +56,10 @@ pub(crate) use vera20k_sim_world::sim::deploy_state::CrushImmunity;
 /// The object must be alive (`+0x90`), out of limbo (`+0x81`), untethered
 /// (`+0x418`) and not under EMP (`+0x504`, which nothing writes yet). Then it
 /// sends OVER_OUT to its radio contact 0 (vt+0x274(3), `0x004C77E4`).
+///
+/// The Deploy command itself leaves team membership and the slave manager
+/// intact. When a `DeploysInto` unit converts, it leaves its team and passes
+/// its slave manager to the building.
 ///
 /// RESIDUAL: native refuses only an aircraft (`0x004C777E`) and the
 /// Construction/Selling missions below; VERA admits Buildings, Infantry and
@@ -80,21 +82,21 @@ pub(crate) fn issue_order(
             status.is_object_alive()
                 && !status.in_limbo()
             && e.seldom.tether.partner().is_none()
+            && e.emp_remaining() <= 0
             // Event9 has no occupant/cargo gate. Selection730B28 owns the
             // garrison D admission; an accepted Building event may be empty.
             && (matches!(e.category(), EntityCategory::Structure | EntityCategory::Infantry)
                 || crate::sim::mcv_deploy::is_mcv(&sim.interner, e, rules)
                 || crate::sim::unit_simple_deploy::is_simple_deployer(&sim.interner, e, rules)
                 || unit_fires_on_deploy(&sim.interner, e, rules)
-                || (e.category() == EntityCategory::Unit
+                || (e.category().is_unit()
                     && (e.bunker.link().installed_in().is_some()
                         || crate::sim::transport_unload::is_vehicle_transport_type(&sim.interner, e, rules))))
     }) {
         return false;
     }
-    // Event9 checks the current cell's slope before the Techno70C620 terrain
-    // projection query. It does not test health/dying. EMP504 has no active
-    // state producer in this engine yet.
+    // Deploy checks the current cell's slope before the terrain projection
+    // query. It does not test health/dying, and active EMP is gated above.
     if crate::sim::movement::ground_pose::event_hidden_flat_cell(
         &sim.substrate.entities,
         sim.map.resolved_terrain.as_ref(),
@@ -161,7 +163,7 @@ pub fn unit_fires_on_deploy(
     entity: &crate::sim::game_entity::GameEntity,
     rules: &RuleSet,
 ) -> bool {
-    entity.category() == EntityCategory::Unit
+    entity.category().is_unit()
         && entity.bunker.link().installed_in().is_none()
         && interner
             .object_type(entity.type_ref(), rules)
@@ -181,6 +183,18 @@ pub(crate) fn own_map_cell(
 ) -> Option<(u16, u16)> {
     let coord = foot_navigation_coordinate(entities, terrain, id).ok()?;
     packed_map_cell(terrain, coord.x, coord.y)
+}
+
+/// A Building's own cell: BuildingClass::GetCell reads its Location directly
+/// (a building has no Foot locomotor), then MapClass::Get_CellClass
+/// (`0x005657A0`) resolves the cell through [`packed_map_cell`]. None without
+/// terrain.
+pub(crate) fn building_own_map_cell(
+    entity: &crate::sim::game_entity::GameEntity,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+) -> Option<(u16, u16)> {
+    let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
+    packed_map_cell(terrain, x, y)
 }
 
 /// `MapClass::Get_CellClass @ 0x005657A0` for world XY divided by 256
@@ -203,16 +217,14 @@ impl Simulation {
     /// unit targets its own cell (vt+0x3C8), fires weapon 0 at the Target it
     /// then holds when GetFireError (vt+0x3C0, range checked) answers OK
     /// (FireAt vt+0x3CC), keeps that Target and returns one Scenario draw
-    /// `RandomRanged(0, 2)` plus 14. Returns the delay and whether the shot
-    /// changed bridge state.
+    /// `RandomRanged(0, 2)` plus 14. Returns the delay.
     pub(crate) fn unit_deploy_fire_unload(
         &mut self,
         id: u64,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
-    ) -> (i32, bool) {
-        let mut bridge_changed = false;
+    ) -> i32 {
         // Native always has a cell; without one VERA fires at nothing rather
         // than at a Target the unit held before.
         let targeted = own_map_cell(
@@ -256,23 +268,18 @@ impl Simulation {
                     .then_some(target)
             });
         if let Some(target) = shot {
-            bridge_changed = self
-                .commit_fire_visit(
-                    crate::sim::combat::world_fire::FireVisit::Direct {
-                        id,
-                        target,
-                        weapon_index: 0,
-                    },
-                    rules,
-                    overlay_registry,
-                    effects,
-                )
-                .bridge_state_changed;
+            self.commit_fire_visit(
+                crate::sim::combat::world_fire::FireVisit::Direct {
+                    id,
+                    target,
+                    weapon_index: 0,
+                },
+                rules,
+                overlay_registry,
+                effects,
+            );
         }
-        (
-            self.scenario_rng.next_range_u32_inclusive(0, 2) as i32 + 14,
-            bridge_changed,
-        )
+        self.scenario_rng.next_range_u32_inclusive(0, 2) as i32 + 14
     }
 }
 
@@ -369,6 +376,7 @@ pub fn can_deploy_slash_unload(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
+    let in_tube = entities.active_tube(id).is_some();
     let Some((entity, status)) = entities.get_with_status(id) else {
         return false;
     };
@@ -405,7 +413,7 @@ pub fn can_deploy_slash_unload(
             {
                 return false;
             }
-            if entity.active_tube().is_some() {
+            if in_tube {
                 return false;
             }
             let bunkered = entity.bunker.link().installed_in().is_some();
@@ -418,7 +426,7 @@ pub fn can_deploy_slash_unload(
                 return false;
             }
             if object.deploys_into.is_some()
-                && (entity.parasite().eater().is_some()
+                && (entities.parasite(id).eater().is_some()
                     || (crate::sim::mcv_deploy::deploys_into(interner, entity, rules)
                         .is_some_and(|yard| yard.construction_yard)
                         && entity.seldom.mind_control.controller().is_some()
@@ -967,7 +975,7 @@ impl Simulation {
             //70E120 uses the SprayAttack selector70DD70, not GetCurrentWeapon
             //70E1A0. The shared owner forwards it through GetWeapon70E140.
             let actor = self.substrate.entities.get(id).expect("same Unload actor");
-            let (_, deployed_weapon) = combat_weapon::deploy_weapon(object, actor.veterancy.rank());
+            let (_, deployed_weapon) = combat_weapon::deploy_weapon(actor, object, rules);
             let area_fire = deployed_weapon
                 .and_then(|(weapon, _)| rules.weapon(weapon))
                 .is_some_and(|weapon| weapon.area_fire);

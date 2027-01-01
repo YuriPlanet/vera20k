@@ -5,8 +5,8 @@ In Skirmish, LAN and online rooms the host can choose **Easy**, **Medium**,
 Bulk Seat Actions can fill the open seats with VERA AI. Random difficulty
 still draws from the three original choices.
 
-- **Easy and Medium** use the existing team AI and their normal difficulty rules.
-- **Brutal** uses Westwood’s original Hard AI, including the match’s AI teams,
+- **Easy**, **Medium** and **Brutal** use Westwood’s original AI at Easy,
+  Normal and Hard difficulty, respectively. They use the match’s AI teams,
   build rules and difficulty bonuses.
 - **VERA AI** uses the adaptive commander. It can change production and attack
   plans as the battle unfolds, support an ally or make a last stand. Its
@@ -28,17 +28,15 @@ handicap used during development never applies in normal play.
 
 ## Which rules apply
 
-Brutal always uses the original AI. The **Original AI** option applies that
-controller to the other choices in offline skirmish as well. A VERA AI seat
-then plays Original AI at Hard difficulty.
+Each computer follows the choice in its own slot. Select **VERA AI** for the
+adaptive commander, including on maps and mods with their own rules. Pick
+**Easy**, **Medium** or **Brutal** for opponents that follow a mod’s AI scripts.
+A saved lobby setup starts a new game with these choices. Older player settings
+and the historical `[General] VeraAI=` key cannot change them.
 
-Campaign missions, human houses and map-defined houses keep the original
-game's rules. [Fix Original Gameplay Bugs](original-bug-fixes.md#ai-fixes)
-fixes code bugs in the original AI for every computer house, Original AI and
-map-defined houses included: code that does not do what it plainly means,
-not the AI's choices themselves. Mods that provide their own `rulesmd.ini` use the original AI
-unless they opt in with `[General] VeraAI=yes`. A mod that only supplies maps
-or artwork keeps the usual computer opponents.
+Campaign missions and map-defined houses keep their authored behavior.
+[Fix Original Gameplay Bugs](original-bug-fixes.md#ai-fixes) applies its
+corrections independently of the opponent selected.
 
 ## In RA2 Mode
 
@@ -50,26 +48,6 @@ Red Alert 2’s rules. Two differences affect VERA AI’s settings.
   never `ThirdBaseDefenseCounts=`.
 - Red Alert 2 reads no `AISuperDefenseProbability=`, so VERA AI keeps the
   match's.
-
-Set `[General] VeraAI=no` in the match rules to use Red Alert 2's original AI.
-For an offline match, you can also select the Original AI box.
-
-## Turning it off
-
-- **Options, Game Options, Original AI** (`[VERA] OriginalAI=yes` in VERA.INI):
-  the computers of the next offline match, a launcher's one-human match among
-  them, play the original game's AI. Online rooms and a launcher's network matches
-  ignore the local box and use the room’s choices. The launcher probe's rules digest leaves the box out, as it
-  leaves out the Building Production Queue, so a one-human launch that checks
-  it (`ExpectedRulesDigest`) is refused while either is on, with the reason.
-- **`[General] VeraAI=no`** in a mod's `rulesmd.ini` or a map turns VERA AI off
-  for every computer in that game, online too. The Original AI box writes this
-  key into the rules each offline scenario starts from.
-
-```ini
-[General]
-VeraAI=no   ; default yes
-```
 
 ## What it changes
 
@@ -92,7 +70,7 @@ Retail column lists what each difficulty plays, hardest first.
 | `ThirdBaseDefenseCounts=` | 30,24,6 | 25,22,6 | The same for Yuri. |
 | `RepairDelay=` | .01,.015,.05 | .02,.02,.05 | Minutes a damaged building waits before the house decides on its repair again. Retail has one value in each difficulty section. |
 | `AISuperDefenseProbability=` | 100,80,25 | 90,50,10 | Percent chance to raise a Force Shield when a superweapon is aimed at its base. |
-| `DisabledDisguiseDetectionPercent=` | 40,15,5 | 15,5,2 | Team AI's chance of spotting a Mirage Tank that has just fired. The VERA AI commander uses player detection rules. |
+| `DisabledDisguiseDetectionPercent=` | 40,15,5 | 15,5,2 | When a Mirage Tank fires, a unit without disguise detection can spot it during the blink if its house uses computer targeting rules and a roll from 0 to 99 is at most the listed value. The Brutal VERA AI commander uses player targeting rules and skips this roll. |
 | `AIAutoDeployFrameDelay=` | 5,15,60 | 15,25,100 | Frames its guarding infantry wait before they deploy. |
 
 VERA AI also reads `MinimumAIDefensiveTeams=` and `MaximumAIDefensiveTeams=`
@@ -167,15 +145,13 @@ in RA2 Mode `TiberiumFarScan=`, or the harvester's Ares `Harvester.LongScan=`)
 of each of its refineries and harvesters, for ore a harvester could drive to
 and enter. This also works when it has no harvesters left. Once it finds
 some, for example after the ore grows back or a new refinery stands by a
-fresh field, it builds harvesters again, and its idle harvesters that have
-ore within their own long scan go back to it. A harvester still looks for ore
-only around itself, so one parked far from that ore stops again and the
-computer stops building harvesters until its next look. It does not destroy
-walls or expand to other islands to reach ore: ore behind a wall or across
-water counts once a way leads to it. Original AI keeps the original game's
+fresh field, it builds harvesters again. Its parked harvesters look for
+local ore first. If that fails, they can travel to a field near a refinery
+where they can unload. They still need a route to the field. They do not
+destroy walls or cross water to reach it. Original AI keeps the original game's
 behavior, unless [Fix Original Gameplay Bugs](original-bug-fixes.md#ai-fixes)
-is on: then every computer, Brutal and the Original AI box's included, ignores
-the factory miss and looks for ore again in the same way.
+is on. With that option every computer ignores the factory miss and looks
+for ore again in the same way.
 
 ## How VERA AI plays
 
@@ -192,6 +168,10 @@ weapon firing interval. Sales pay the player's refund, and each production
 category can work on one item at a time. If a factory is lost, its order keeps
 its progress while another eligible factory remains. The commander can retry a
 shipyard when a suitable shoreline comes within its construction radius.
+VERA AI (`KeepMannedBunkers=yes` in `vera_ai_adaptive.ini`; the historical
+commanders keep it off) leaves its Battle Bunker standing while infantry is
+inside when the house sells buildings on its own (the economy rebuild's sale,
+the fire sale, the all-to-hunt): such a sale would pull the crew out.
 
 The commander reevaluates its next actions every `ThinkFrames=` frames.
 Commanders first think in house order, starting at frame zero and wrapping
@@ -263,44 +243,67 @@ In a LAN game, turns between command frames run at the next one.
   Yuri Slave Miners without double-queuing, skips wall spam, and sends up to
   two engineers in parallel for nearby tech buildings); where no land path leads
   to the enemy, a naval yard, then a radar and a battle lab without waiting for
-  money to spare. With `ExpandBases=yes`, it expands and relocates with MCVs:
-  on water/island starts where no standing Construction Yard can reach water
-  for a Naval Yard, it steers an MCV (or packs up a safely established single
-  Construction Yard) to the nearest deployable shoreline and re-opens naval
-  production; on land maps when home ore runs low and its army and credits are
-  healthy, it builds a second MCV, deploys beside a safe remote ore field, and
-  places subsequent Refineries near the ore-rich yard. With
-  `ShorePackCheck=yes` (on only in `vera_ai_adaptive.ini`), it packs up its
-  Construction Yard for the shore only when no way by land to the enemy can
-  be opened. It stays if the army can break through a wall or an engineer
-  can reach a hut that repairs a broken bridge. After a pack-up order
-  that did not take effect it waits 3000 frames before ordering that yard
-  again, and it goes only to water that comes within 14 cells of the
-  enemy's base. VERA AI first builds
+  money to spare. With `ExpandBases=yes`, a base cut off by water can build
+  a second MCV if its Construction Yard cannot reach a site for a Naval Yard.
+  It drives the MCV to a suitable shore and reopens naval production. A
+  computer house cannot order its own Construction Yard to pack up.
+  With `ShoreCheck=yes`, VERA AI first checks whether it can reach the enemy
+  by breaking through a wall or repairing a bridge. It orders the coastal MCV
+  only if land access remains blocked and the water reaches within 14 cells
+  of the enemy base. Older benchmark files can still use `ShorePackCheck=`
+  when `ShoreCheck=` is absent. On land, a base with low ore, enough money
+  and a strong army sends a second MCV to a safe, rich ore field and places
+  its next refineries near the new yard. VERA AI first builds
   the building its MCV's `Prerequisite=` lacks, such as the service depot the
   retail MCVs need and the original AI's base plan leaves out
-  (`McvPrerequisites=`). Where the original AI's search
+  (`McvPrerequisites=`). VERA AI (`RebuildBarracks=yes` in
+  `vera_ai_adaptive.ini`; the historical commanders keep it off) wants a
+  lost barracks back as soon as it has its first refineries: only low power
+  and its first war factory go before it. The base plan alone rebuilds it in
+  its turn, behind every radar, battle lab, power plant or refinery the
+  commander brings forward, so a base under a raid may never get it back,
+  and with it its infantry and the prerequisite of a new war factory.
+  Where the original AI's search
   finds no place for a building it has built, it puts the building where its
   player could by hand, nearest its base's middle, with room round it for
   units to pass, so a cramped or hilly base still gets its war factory and
-  battle lab. VERA AI (`RefineryAtOre=yes` in `vera_ai_adaptive.ini`; the
-  historical commanders keep it off) puts a new refinery by the ore: at the
-  site off the ore, its middle within 20 cells across and down of the middle
-  of one of its construction yards and within 10 of one of its buildings,
-  where it may build, with the most ore within 7 cells of its middle that no
-  refinery of it already serves (ore within 6 cells of a refinery's middle);
-  the ore's worth as it lies now and each ore mine or gem drill there counted
-  as 2000. With no site worth 1500, the original search places it. Yuri's
-  slave miners deploy where they dig, as before. With `RefineriesPerField=yes`
-  as well (also on only in `vera_ai_adaptive.ini`), the commander still builds
-  one more refinery every 6000 frames past its first two (up to 4), and past
-  its first two, while such a site holds 4000 of ore that no refinery of it
-  serves, it builds one more ahead of its radar, battle lab and economy
-  multipliers, up to 6 standing. With `RefineryNeedsOre=yes` as well (also
-  on only in `vera_ai_adaptive.ini`), a refinery the clock adds past its
-  first two waits until such a site holds 1500 of ore that no refinery of it
-  serves, and ore counts for a site only where a harvester gets to it from
-  one of its construction yards, not behind a wall or a broken bridge. VERA AI (`TechSiting=yes`
+  battle lab. With `ExpandBases=yes` and `ExpandEarly=yes`, the adaptive
+  commander can expand to safe remote ore fields from frame 7,200, up to
+  three Construction Yards in total. It needs its first two refineries,
+  a war factory, an army worth at least 3,000 credits and 1,200 frames
+  without a raid. The wait starts over when it leaves defense. It skips
+  early expansion in a last stand. The usual late expansion rule for low
+  home ore remains separate and can still request a second yard.
+  For early expansion the commander pauses ordinary combat purchases until
+  the MCV enters production, unless income has stopped and the MCV is
+  unaffordable. Extra harvesters can go ahead of combat vehicles when the
+  house can pay for them. Historical profiles keep early expansion disabled.
+  VERA AI
+  (`RefineryAtOre=yes` in `vera_ai_adaptive.ini`; the
+  historical commanders keep it off) looks for clear ground near ore. The
+  site must be within 20 cells on each axis of a construction yard or a
+  captured tech building that extends the base, and within 10 cells of one of
+  its buildings. A captured building on a cliff can support a refinery on
+  legal ground below it. The AI prefers the site with the most unserved ore
+  within 7 cells of its middle (ore within 6 cells of an existing refinery's
+  middle already counts as served). It uses the ore's current value and
+  counts each ore mine or gem drill as 2000. With no site worth 1500, the
+  original search places it. Yuri's slave miners deploy where they dig, as
+  before.
+
+  The normal schedule adds a refinery every 6000 frames after the first
+  two, up to four or up to five with base expansion and multiple yards.
+  With `RefineriesPerField=yes`, a new field worth at least 4000 can move
+  the next refinery ahead of radar, the battle lab and economy multipliers,
+  up to six standing refineries. With `RefineryNeedsOre=yes`, only ore in
+  harvester zones around a yard or an eligible outpost counts. A scheduled
+  refinery after the first two needs at least 1500 in unserved ore. When both
+  `NextGen=yes` and `RefineryNeedsOre=yes` are active, the commander raises
+  the minimum after the first two refineries to 4000 plus 1500 for each
+  harvester beyond one per refinery. The same minimum applies to refineries
+  requested on the regular schedule.
+
+  VERA AI (`TechSiting=yes`
   in `vera_ai_adaptive.ini`; the historical commanders keep it off) puts a
   tech building, one that neither makes units nor defends, nor gathers, nor
   serves units (radar, battle lab, ore purifier, industrial plant, spy
@@ -351,7 +354,9 @@ In a LAN game, turns between command frames run at the next one.
   building near its base, and mends
   a broken bridge near it, since a bridge can be the way to ore or to the
   enemy (`MendBridges=`), or on the way to the enemy, where the mended
-  bridge may be a shorter way in (`MendWays=`). An engineer that comes no
+  bridge may be a shorter way in (`MendWays=`). Its armies plan their ways
+  over a high bridge as soon as anyone's engineer has repaired it. An
+  engineer that comes no
   nearer to a bridge's repair hut for 1800 frames gives that hut up, and its
   engineers leave it for 9000 frames. VERA AI (`MendRoutes=yes` in
   `vera_ai_adaptive.ini`; the historical commanders keep it off) mends
@@ -368,11 +373,19 @@ In a LAN game, turns between command frames run at the next one.
   `vera_ai_adaptive.ini`; the historical commanders keep these off) also
   saves for its best choice once money runs short: a factory leaves out
   every choice worth less than half the best per credit and waits for the
-  money for the best, and where its war factory and naval yard share one
-  choice, the one whose best is worth less than half the other's waits
-  (`SaveForBest=50`; not while it defends its base or makes its last
-  stand). Its barracks then do not wait for `InfantryCredits=` while their
-  best is worth as much as the best of those factories. Where its
+  money for the best. The war factory and naval yard have separate player
+  queues. With enough credits to cover both orders and the building reserve,
+  VERA AI can start the idle queue while the other builds. When credits run
+  short and both factories share a suggestion, the less valuable choice
+  waits if it falls below the configured share of the better one
+  (`SaveForBest=50`). Base defense and a last stand suspend that saving rule.
+  While enemy land units fight within 16 cells of its base's
+  middle, a land unit goes before a ship in that shared choice and the
+  land units are not left out for the ships (`RaidLandFirst=yes`): a ship
+  choice would leave its war factories idle while raiders its ships
+  cannot reach stand in its base. Its barracks then do not wait for
+  `InfantryCredits=` while their best is worth as much as the best of those
+  factories. Where its
   transports carry the land army, it counts only the units at home that
   need them, not Robot Tanks or Navy SEALs that cross by themselves
   (`FerryWalkers=yes`).
@@ -427,10 +440,13 @@ In a LAN game, turns between command frames run at the next one.
   an engineer that would not get through alive waits, and the army counts
   the defenses on its way in its odds (`Routes=`). VERA AI (`AirRoutes=yes`
   in `vera_ai_adaptive.ini`; the historical commanders keep it off) also
-  leads its Harriers and Black Eagles this way. They strike the target whose
-  bombs are counted to break more than the anti-aircraft fire it knows of is
-  counted to take from them on the way out, over the target and home, and
-  fly out and home by turns around that fire. The commander keeps no record
+  leads its Harriers and Black Eagles this way. On direct and routed
+  strikes they prefer targets they expect to destroy in one sortie.
+  Miners and refineries compete on value if no other target qualifies
+  for that preference. With routing, they fly around known anti-aircraft
+  fire and strike only if the expected damage outweighs the aircraft
+  they expect to lose on the way out, over the target and home.
+  The commander keeps no record
   of a flight: each think it works out where each aircraft in the air goes
   from the strike's target, the aircraft's ammunition, mission and last
   order, and its airfield, so a loaded game flies on as the saved one would.
@@ -466,11 +482,24 @@ In a LAN game, turns between command frames run at the next one.
   (`ReadGroups=`). Up to a third of its infantry at home defends nearby
   garrisons. It fills its own bunkers first, then sends one infantryman to
   take over nearby empty civilian buildings that change hands when occupied
-  (`RateGarrisons=`). A mod controlling the house’s Abilities chooses its garrisons.
+  (`RateGarrisons=`). VERA AI (`ClaimEachGarrison=yes` in
+  `vera_ai_adaptive.ini`) fills its Battle Bunkers first. It then sends one
+  soldier to each empty civilian building, skipping those with enemy land
+  or naval combat units within 10 cells. It favors approaches to its base,
+  then refineries and tech buildings, then bridges. Finally it reinforces
+  the civilian buildings it holds. It fills those with enemies in the
+  garrison's search radius. For quiet buildings it stops assigning soldiers
+  once two are inside or on their way. Soldiers already sent can still arrive
+  after the danger passes. A mod controlling the house’s Abilities chooses
+  its garrisons.
   VERA AI (`vera_ai_adaptive.ini`; the historical commanders keep it off)
   leaves tank bunkers out of its base defenses: it does not drive its
   vehicles into them, so they would stand empty (`SkipTankBunkers=`).
   Its attack-moving infantry passes empty civilian buildings along the route.
+  A unit it mind-controls gets the fate the game rolls for a computer house
+  (`[General] AICapture*=`). VERA AI (`vera_ai_adaptive.ini`; the historical
+  commanders keep it off) lets one sent into its own Grinder or Bio Reactor
+  go there instead of ordering it into its army (`KeepCaptureFate=`).
 - **Watches for spies (`SpyWatch=`, the VERA AI seat only).** A disguised
   spy is hidden from the commander and from every unit and defense of its
   house that does not see through disguises, as from a player's, so neither
@@ -514,6 +543,38 @@ In a LAN game, turns between command frames run at the next one.
   the commander leaves a watcher chasing one within 18 cells of its post to
   the chase, as Area Guard's own leash brings it back. In a last stand the
   watchers fight with the rest.
+- **Holds its base defenses to the threat it has seen (`TowerCaps=`).**
+  VERA AI (`vera_ai_adaptive.ini`; the historical commanders keep it off)
+  holds each kind of base defense to a small count the threat it has seen
+  sets. Those that hit aircraft (Patriot missiles, flak and gattling
+  cannons): one per 1500 of the enemy aircraft that threaten its buildings,
+  normally one to four. Two guns in reach of every threatened building
+  are usually enough. When a naval missile launcher approaches, the AI
+  counts its full salvo even if the ship is damaged. It can request one
+  more gun than the number of incoming missiles, up to six in total.
+  A building exposed to three or more missiles at once needs three guns.
+  Only working guns that can acquire and damage the approaching missiles
+  count as cover. The commander checks for a legal site on the incoming
+  side and the available power. Only its chosen interceptor can use the
+  extra slots. Ordinary defenses keep their usual limits.
+
+  Those that cost 1500 or more and draw
+  power (prism towers, tesla coils, psychic towers, grand cannons): one per
+  5000 of the raid its home guard is sized by (`Guard=`, the biggest
+  lately), for 5400 frames after it saw that raid, one to three. The rest
+  (pillboxes, sentry guns, battle bunkers): one per 3000 of that raid, two
+  to four. None goes up while the rated power of its plants, less what its
+  buildings draw, has no room for it. Walls, gates and tank bunkers are not
+  capped. An aircraft threatens a building within its weapon's reach and 3
+  cells; one that reloads at an airfield, within 20 cells; rocketeers
+  waiting out of reach do not count. A spawned aircraft weighs what its
+  launcher costs per spawn if that exceeds its own price. A Hornet counts
+  for a third of its Carrier's 2000, a missile half of its Dreadnought's 2000. A
+  missile threatens within 3 cells of where it is seen. A defense node past
+  the caps waits in the plan. A gattling cannon counts toward both the
+  air and ground totals. The base plan can build one if either has room.
+  `AirDefense=` picks the cheapest eligible defense that fits both the
+  available power and the caps.
 - **Uses each unit for what it does.** Its GIs and Guardian GIs deploy
   where an enemy their deployed weapon hurts more is in reach (a Guardian
   GI's missiles: vehicles and aircraft), hold there while one is, and
@@ -527,8 +588,12 @@ In a LAN game, turns between command frames run at the next one.
   seat in an IFV against walking beside it as though the IFV fired nothing,
   and walking infantry by its speed's share of the carrier's: what an IFV's
   missiles give up to its gunner is for its anti-aircraft and unit mix to
-  answer, so a Sniper or a GI boards its IFV against tanks and aircraft too,
-  and the factories pair a carrier only with infantry that would board it.
+  answer, so a Sniper boards its IFV against tanks too. GIs, Guardian GIs,
+  Chrono Legionnaires, Snipers and Shock Troopers can man an IFV. Navy
+  SEALs and Tanya can too when they have no charge to plant. Engineers
+  ride as repairers.
+  With more than ten IFVs more than half stay empty for their missiles, and
+  the factories pair a carrier only with infantry that would board it.
   Its Terror Drones wait behind the army, out
   of reach of the defenses it knows, and go for the vehicles that come near
   (`HoldDrones=`). Two to six of its fast vehicles hunt enemy miners,
@@ -572,8 +637,9 @@ In a LAN game, turns between command frames run at the next one.
 
 Its values are in `[VeraAIBrain]` of `src/rules/vera_ai.ini`, with a comment on
 each key. It writes its reasoning to the `vera_ai` log target
-(`RUST_LOG=vera_ai=info`): what it builds and why, each attack with its odds,
-each retreat, and a report every 900 frames.
+(`RUST_LOG=vera_ai=debug`): what it builds and why, each attack with its odds,
+each retreat, and a report every 900 frames. Team posture changes stay at
+`info` as low-frequency milestones.
 
 ### How VERA AI chooses a strategy
 
@@ -650,8 +716,17 @@ needed, and swinging into a counter-push window once cleared). The alliance's
 canonical leader owns the shared `TeamPlan` inside `CommanderState`, leaving
 empty team state unhashed so 1v1 and historical replay hashes remain unchanged.
 
-The rally point stays near home even after a distant capture. On long
-approaches, reinforcements follow the group at the next waypoint
+The rally point stays near home even after a distant capture. With
+`HomeRally=yes` in `vera_ai_adaptive.ini`, VERA AI gathers near its defenses
+between attacks. It aims three cells beyond the front building, normally
+between `RallyDistance` and `BaseRadius` plus three cells from the base
+center. It caps the forward distance at 33% of the way to the enemy,
+rounded down with a minimum of one cell. The army can gather to either
+side, shift to reachable terrain or keep a nearby rally point. A shorter
+rally distance also narrows the area the commander counts as home when
+assessing its defenders. Historical commanders keep `HomeRally` off.
+
+On long approaches, reinforcements follow the group at the next waypoint
 even if a detour leaves others behind. Distant units count less when the
 commander decides whether the front can fight safely.
 
@@ -672,17 +747,32 @@ objective nearby.
 
 ### VERA AI drops its paratroopers
 
-VERA AI (`ParaDrops=yes` in `vera_ai_adaptive.ini`; the historical
-commanders keep it off) drops a free paradrop the moment it is ready: a drop
-held back wastes its recharge. With `MultiTactics=` or `AirDrops=` it drops
-on a clear chance in the enemy's base: the target of an attack under way
-whose army is within 20 cells of it, or an enemy refinery with no base
-defense it knows of in reach and enemy units worth less than 1,000 near it;
-either with no anti-aircraft it knows of within 10 cells. The paratroopers
-that land there go for that building and the ones near it, then rejoin the
-army. Otherwise it drops them at home, by the building nearest an enemy
-raiding its base, else where its army gathers. A paid or draining paradrop,
-or one Ares aims with its own AI targeting, stays with the House AI.
+With `ParaDrops=yes`, VERA AI uses a free paradrop as soon as it is ready
+so the next one can start charging. The historical commanders leave this
+option off. Paid drops, draining drops and those with Ares AI targeting
+stay with the House AI.
+
+With `MultiTactics=yes` or `AirDrops=yes`, an attacking commander first
+tries to support an attack when part of its force is within 20 cells of the
+target. It avoids known anti-aircraft units and buildings within 10 cells.
+
+With `NextGen=no`, the fallback is the nearest exposed enemy refinery.
+An exposed site is clear of known anti-aircraft fire within 10 cells and
+has less than 1,000 credits of enemy infantry and vehicles within 8 cells.
+The commander also leaves a one-cell margin beyond the ground range of
+known base defenses.
+
+With `NextGen=yes`, the commander checks every target for these threats,
+including the target of an attack. It also checks longer anti-aircraft
+ranges up to 64 cells, the ground range of any armed building and known
+occupied firing positions within 10 cells. It only chooses land buildings.
+If it cannot support an attack, it compares exposed refineries, construction
+yards, factories, power plants and tech buildings. It favors valuable targets,
+especially construction yards, with few guards.
+
+Paratroopers raid nearby enemy buildings after landing, then rejoin the army.
+If there is no suitable target, or the commander uses `Turtle=yes`, it drops
+at home near a raid or at the army's rally point.
 
 ### VERA AI keeps spare power
 
@@ -701,6 +791,16 @@ plant also goes ahead of the refinery for an open ore field
 Floating Disc drains one of its plants.
 It only holds back power-hungry defenses still waiting in its plan; a
 defense already in its factory is not paused.
+With `FillBioReactors=yes` (`vera_ai_adaptive.ini`; the historical
+commanders keep it off) idle infantry at home goes into the free seats of
+its Bio Reactors before such a plant, the cheapest first: each adds the
+reactor's `ExtraPower=` at its health. Only infantry that costs no more than
+that power would cost as a new reactor goes in (an Initiate or a GI, not a
+Brute or a Yuri), and never spies, engineers or C4 carriers. Infantry on its
+way counts toward the spare power and leaves the army for up to 900 frames.
+With a free barracks and no urgent infantry task, it can train an Initiate
+for a cost-effective seat. A working Cloning Vat can supply a second seat.
+It still wants a plant when a single batch cannot cover the shortfall.
 
 ### VERA AI’s last stand
 
@@ -732,16 +832,19 @@ could eliminate the entire force before it moved.
 ## Saves, replays and online play
 
 A saved game keeps the controller each computer was using. Replays record
-which seats use Original AI and which use a commander. Older recordings of
-Hard seats retain the VERA commander or earlier team AI that played them.
-Loading a saved lobby setup starts a new match, so its Brutal seats now use
-Westwood’s AI.
+which seats use Original AI and which use a commander. Older recordings
+retain their earlier team AI, commander or recorded override, including
+the VERA team settings once used for Easy and Medium.
 
 Online rooms and the launcher keep the existing codes. The room sends
 `Hard` for Brutal and `Vera` for VERA AI. The launcher and LAN use 0 and 3,
 respectively. Both choices use native Hard difficulty. The synchronized
 world hash distinguishes the profiles at launch. All players need a compatible
 build.
+
+Older diagnostic recordings of island games can report a full-state hash
+mismatch where the commander recorded a rejected order to pack up its yard.
+Use the recording's original build to verify those hashes.
 
 ## Head-to-head matches
 
@@ -909,9 +1012,8 @@ All eight undecided games against the previous VERA AI were played as Yuri.
   `miner/miner_system.rs`) and the no-ore rescan (`miner/no_ore_rescan.rs`, run
   from the house update in `world/house_defeat.rs`); `takes_no_ore_fixes` there
   also gives both to Original AI under Fix Original Gameplay Bugs.
-- `PersonalRules::original_ai` and `vera_ai::mod_scenario_root`: the Original AI
-  box and the default for a mod's own rules (`AssetManager::mod_supplies`), both
-  composed into the scenario's rules root.
+- `SkirmishLaunchSession::computer_profile` selects the controller for each
+  seat. The replay loader restores older selections from the recording.
 - `src/sim/vera_commander/`: The VERA AI commander. `view.rs` shares a survey
   across the commanders due this frame, `model.rs` weighs forces (`Profile`, `Force`, `ratio`),
   `production.rs` chooses what to build, `army.rs` (with `army/strikes.rs`,
@@ -932,5 +1034,7 @@ All eight undecided games against the previous VERA AI were played as Yuri.
   House AI from dropping them too.
 - `src/sim/vera_commander/power_margin.rs`: the spare power VERA AI keeps
   (`PowerMargin=`); `need` says when a power plant goes first.
+  `army/bio_reactors.rs` covers that need with idle infantry in its Bio
+  Reactors first (`FillBioReactors=`).
 - `src/sim/vera_commander/team.rs`: alliance-level team coordinator above 2+
   mutually allied VERA AI commanders (`TeamCommand=`).

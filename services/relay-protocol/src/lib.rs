@@ -37,6 +37,8 @@ pub use link::{
     HopFeedback, LEAVE_ATTEMPTS, LEAVE_INTERVAL_MS, LinkState, OrderingGap, PACE_INTERVAL_MS,
     READY_REQUEST_INTERVAL_MS, REORDER_WINDOW, RESTORE_PULL_INTERVAL_MS, RecvWindow,
 };
+#[cfg(any(test, feature = "test-support"))]
+pub use sequenced::federation::sign_federation_roster;
 pub use sequenced::federation::{FEDERATION_LOST, FederationOutcome, MAX_FEDERATED_RELAYS};
 pub use sequenced::watch::{
     MAX_ROOM_WATCHERS, MAX_WATCH_DELAY_SECONDS, WATCH_MARK_MS, WATCH_TICKET_VERSION, WatchTicket,
@@ -292,6 +294,8 @@ pub struct ClientSession {
     // Relay datagrams of this session with a wrong tag (spec §6.4 item 6).
     mac_failures: u64,
     ordering: Option<sequenced::ClientOrdering>,
+    // This hop's Leave, as its sequence and exact bytes, once it was sent.
+    leave: Option<(u64, Vec<u8>)>,
     // The lobby's relay roster of a federated match, sent with each CONFIRM.
     federation: Option<Vec<u8>>,
     hop: link::HopLink,
@@ -353,6 +357,7 @@ impl ClientSession {
             session: None,
             mac_failures: 0,
             ordering: None,
+            leave: None,
             federation: None,
             hop: link::HopLink::default(),
             clock_ms: 0,
@@ -384,6 +389,10 @@ impl ClientSession {
         }
         self.federation = Some(roster.to_vec());
         Ok(())
+    }
+
+    pub fn is_federated(&self) -> bool {
+        self.federation.is_some()
     }
 
     pub fn source(&self) -> u8 {
@@ -880,6 +889,19 @@ struct Admission {
     order_packets: RateBudget,
 }
 
+/// Local, credential-free view of one ordered room. This is not a game result
+/// or a snapshot of simulation state. No network message is added.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LocalMatchStatus {
+    pub phase: &'static str,
+    pub head_frame: u32,
+    pub next_sequence: u64,
+    pub active_sources: u32,
+    pub ready_sources: u32,
+    /// Retained sources that the relay currently reports as silent.
+    pub silent_sources: u32,
+}
+
 pub struct ForwardDatagram {
     pub endpoint: SocketAddrV4,
     pub bytes: Vec<u8>,
@@ -908,6 +930,10 @@ pub struct OrderingCounts {
     /// Startups this relay cancelled because a Ready, on it or on another
     /// relay of the match, proved a different initial world.
     pub start_mismatches: u64,
+    /// Single-relay starts cancelled because one of the last two seats went silent.
+    pub start_silence: u64,
+    /// Single-relay starts cancelled because the last peer never finished loading.
+    pub start_loading_limit: u64,
     /// Reader downlink (spec §10.2). Pushed datagrams and their bytes by
     /// send-log kind: 0 status, 1 new pack, 2 repeat, 3 retransmission,
     /// 4 tail probe.
@@ -1028,6 +1054,13 @@ impl RelayServer {
             std::time::SystemTime::now(),
         )?);
         Ok(server)
+    }
+
+    /// Inspect the canonical timeline from a trusted local supervisor only.
+    pub fn local_match_status(&self, room: [u8; 16], now_ms: u64) -> Option<LocalMatchStatus> {
+        let room = self.rooms.get(&room)?;
+        let ordering = room.ordering.as_ref()?;
+        Some(ordering.local_status(room.federation.as_ref(), now_ms))
     }
 
     pub fn room_count(&self) -> usize {

@@ -1,6 +1,7 @@
 use super::*;
 
 use crate::rules::ini_parser::IniFile;
+use crate::sim::combat::combat_weapon::attacker_facts;
 
 use crate::sim::combat::threat_posed::live_threat_posed;
 use crate::sim::intern::test_interner;
@@ -236,10 +237,8 @@ fn scan_bound_matches_original_weapon_selection_slice() {
             entity
                 .veterancy
                 .set_rank_for_test((spec["veterancy"].as_f64().unwrap() * 100.0) as u16);
-            entity.set_gunner_selection_for_test(
-                spec["current_weapon"].as_i64().unwrap() as i32,
-                -1,
-            );
+            entity
+                .set_gunner_selection_for_test(spec["current_weapon"].as_i64().unwrap() as i32, -1);
         };
         let mut entities = EntityStore::new();
         let mut cargo = PassengerCargo::new(5, 100.0);
@@ -270,11 +269,7 @@ fn scan_bound_matches_original_weapon_selection_slice() {
         // The oracle row's walk bound must come from the owner that answers
         // GetGuardRange's weapon fallback, not a copy of its wider-of-two.
         let stock_range = crate::sim::combat::threat_range::stock_guard_weapon_range(
-            &scanner,
-            object,
-            &entities,
-            &rules,
-            &interner,
+            &scanner, object, &entities, &rules, &interner,
         );
         let range = match input["threat_range"].as_i64().unwrap() {
             0 => ScanRange::CanFireAt,
@@ -377,6 +372,128 @@ fn guarding_ifv_scans_to_its_selected_gunners_range() {
     }
 }
 
+/// Phobos `0x6F90DE` replaces the zero-radius walk fallback with
+/// `GetMultiWeaponRange` whenever `MultiWeapon` is on, without the
+/// `!IsGattling` guard its `GetGuardRange` hook has. A gattling MultiWeapon
+/// scanner must therefore bound its walk by the widest selectable slot
+/// (`SelectCount=3`, range 10) rather than stock slots 0/1 (range 6).
+#[test]
+fn gattling_multi_weapon_scan_bound_uses_multi_weapon_range() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n\
+         [VehicleTypes]\n0=GATT\n\
+         [GATT]\nStrength=100\nIsGattling=yes\nMultiWeapon=yes\nWeaponCount=4\n\
+         MultiWeapon.SelectCount=3\nWeapon1=SHORT\nWeapon2=MEDIUM\nWeapon3=LONG\nWeapon4=TINY\n\
+         [WeaponTypes]\n0=SHORT\n1=MEDIUM\n2=LONG\n3=TINY\n\
+         [SHORT]\nRange=4\nDamage=10\nROF=20\nProjectile=SHOT\nWarhead=AP\n\
+         [MEDIUM]\nRange=6\nDamage=10\nROF=20\nProjectile=SHOT\nWarhead=AP\n\
+         [LONG]\nRange=10\nDamage=10\nROF=20\nProjectile=SHOT\nWarhead=AP\n\
+         [TINY]\nRange=2\nDamage=10\nROF=20\nProjectile=SHOT\nWarhead=AP\n\
+         [SHOT]\nInviso=yes\nAG=yes\nAA=no\n\
+         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .unwrap();
+    let object = rules.object("GATT").unwrap();
+    assert!(object.is_gattling && object.multi_weapon);
+    let scanner = GameEntity::test_default(1, "GATT", "Test", 0, 0);
+    let entities = EntityStore::new();
+    let interner = test_interner();
+    assert_eq!(
+        crate::sim::combat::threat_range::multi_weapon_range(
+            &scanner, object, &entities, &rules, &interner,
+        ),
+        10 * 256,
+        "GetMultiWeaponRange covers selectable slots 0..3"
+    );
+    assert_eq!(
+        crate::sim::combat::threat_range::guard_weapon_range(
+            &scanner, object, &entities, &rules, &interner,
+        ),
+        6 * 256,
+        "GetGuardRange's Phobos hook keeps its !IsGattling guard"
+    );
+    assert_eq!(
+        scan_radius_cells(
+            &scanner,
+            object,
+            &rules,
+            ScanRange::CanFireAt,
+            6 * 256,
+            &entities,
+            &interner,
+        ),
+        11,
+        "the 0x6F90DE walk bound takes range 10 plus the one-cell ring"
+    );
+}
+
+/// Phobos `0x6F8C9D` captures EvaluateCell's `SelectWeapon(cell)` index and
+/// makes `0x6F8CE3`/`0x6F8DD2` read that slot's warhead and range. A computer
+/// scanner whose primary cannot damage walls must see an enemy wall through
+/// its wall-capable secondary.
+#[test]
+fn phobos_wall_threat_uses_the_selected_secondary_weapon() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n\
+         [CombatDamage]\nAllowWeaponSelectAgainstWalls=yes\n\
+         [VehicleTypes]\n0=SCAN\n\
+         [SCAN]\nStrength=100\nSpeedType=Track\nSpeed=5\nPrimary=W0\nSecondary=W1\n\
+         [WeaponTypes]\n0=W0\n1=W1\n\
+         [W0]\nRange=10\nDamage=10\nROF=20\nProjectile=P\nWarhead=WH0\n\
+         [W1]\nRange=10\nDamage=10\nROF=20\nProjectile=P\nWarhead=WH1\n\
+         [Warheads]\n0=WH0\n1=WH1\n\
+         [WH0]\nWall=no\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [WH1]\nWall=yes\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Projectiles]\n0=P\n[P]\nAG=yes\nAA=no\n\
+         [OverlayTypes]\n0=WALL\n[WALL]\nWall=yes\nLand=Clear\nNoUseTileLandType=no\n",
+    ))
+    .unwrap();
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 23);
+    crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
+    sim.resolve_type_handles(&rules);
+    sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+    let scanner = sim
+        .spawn_object("SCAN", "Russians", 10, 16, 0, &rules)
+        .expect("scanner spawns");
+    let americans = sim.intern("Americans");
+    {
+        let grid = sim.map.overlay_grid.as_mut().unwrap();
+        grid.place_overlay(14, 16, 0, 0);
+        grid.cell_mut_for_test(14, 16).wall_owner = Some(americans);
+    }
+    let pick = crate::sim::world::greatest_threat_represented(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.bombs,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.terrain_objects,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &*sim.team_script_vm,
+        &sim.houses,
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &sim.power_states,
+        &rules,
+        Some(rules.overlay_registry()),
+        scanner,
+        super::super::ScanMission::Guard,
+        None,
+    );
+    assert_eq!(
+        pick,
+        Some(crate::sim::combat::TargetKind::Cell(14, 16)),
+        "Phobos 0x6F8C9D threat evaluation uses WH1 from the secondary slot"
+    );
+}
+
 #[test]
 fn air_prepass_mask_uses_resolved_ifv_slot_elite_fallback_and_gattling_pair() {
     let rules = RuleSet::from_ini(&IniFile::from_str(
@@ -405,9 +522,7 @@ fn air_prepass_mask_uses_resolved_ifv_slot_elite_fallback_and_gattling_pair() {
                 &rules,
                 obj,
                 attacker_facts(&entity, crate::sim::mission::MissionCom::default(), obj),
-                |index| {
-                    get_weapon(&entity, obj, index, &entities, &rules, &interner)
-                }
+                |index| { get_weapon(&entity, obj, index, &entities, &rules, &interner) }
             ) & 4
                 != 0,
             expected,
@@ -427,14 +542,8 @@ fn native_base_response_threat_uses_the_empty_bunkers_installed_tank() {
          [TANK]\nStrength=100\nThreatPosed=7\n",
     ))
     .unwrap();
-    let mut building = GameEntity::test_default_of_category(
-        1,
-        "BUNKER",
-        "Owner",
-        5,
-        5,
-        EntityCategory::Structure,
-    );
+    let mut building =
+        GameEntity::test_default_of_category(1, "BUNKER", "Owner", 5, 5, EntityCategory::Structure);
     building.bunker.set_bunker_occupant_for_test(Some(2));
     let tank = GameEntity::test_default(2, "TANK", "Owner", 5, 5);
     let mut entities = EntityStore::new();
@@ -625,4 +734,107 @@ fn a_guard_scan_also_stops_at_the_half_ring() {
         Some(far),
         "the whole walk runs, so the greater threat wins"
     );
+}
+
+/// The scan reuses one scanner-as-target fact set across its candidates.
+/// Phobos' `CanTarget.MinHealth` reads that scanner's live health, so the
+/// reused facts must match the per-candidate fallback's health answer: a
+/// wounded scanner makes a candidate with three weapons skip its 100%-health
+/// first slot for the lower-damage slot.
+#[test]
+fn scanner_health_gates_candidate_multi_weapon_in_reused_threat_facts() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n\
+         [VehicleTypes]\n0=SCANNER\n1=GUNNER\n\
+         [SCANNER]\nStrength=100\nArmor=none\n\
+         [GUNNER]\nStrength=100\nMultiWeapon=yes\nWeaponCount=3\nMultiWeapon.SelectCount=3\n\
+         Weapon1=HIGH\nWeapon2=LOW\nWeapon3=LOW\n\
+         [WeaponTypes]\n0=HIGH\n1=LOW\n\
+         [Warheads]\n0=WH100\n1=WH50\n\
+         [Projectiles]\n0=P\n\
+         [HIGH]\nDamage=10\nRange=10\nWarhead=WH100\nProjectile=P\nCanTarget.MinHealth=1.0\n\
+         [LOW]\nDamage=10\nRange=10\nWarhead=WH50\nProjectile=P\n\
+         [WH100]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [WH50]\nVerses=50%,50%,50%,50%,50%,50%,50%,50%,50%,50%,50%\n\
+         [P]\nAG=yes\nAA=yes\n",
+    ))
+    .unwrap();
+    let mut interner = test_interner();
+    let mut entities = EntityStore::new();
+    let mut scanner = GameEntity::test_default(1, "SCANNER", "Americans", 2, 2);
+    scanner.set_type_ref_for_test(interner.intern("SCANNER"));
+    entities.insert(scanner);
+    entities.health_mut_for_test(1).unwrap().set_for_test(25);
+    let mut gunner = GameEntity::test_default(2, "GUNNER", "Soviet", 2, 2);
+    gunner.set_type_ref_for_test(interner.intern("GUNNER"));
+    entities.insert(gunner);
+    let houses = crate::sim::houses::Houses::default();
+    let bombs = crate::sim::bomb::BombList::default();
+    let world = WeaponSelectionWorld {
+        houses: &houses,
+        bombs: &bombs,
+        occupancy: None,
+    };
+    let scanner = entities.get(1).unwrap();
+    let candidate = entities.get(2).unwrap();
+    let scanner_weapon = scanner_threat_target_facts(
+        &entities,
+        scanner,
+        entities.status(1).unwrap_or_default(),
+        rules.object("SCANNER").unwrap(),
+        None,
+        0,
+        &rules,
+        &interner,
+    );
+    let pair = ThreatPair {
+        frame: 0,
+        scorer: scanner,
+        scorer_status: entities.status(1).unwrap_or_default(),
+        scorer_type: rules.object("SCANNER").unwrap(),
+        scorer_coords: DriveCoord { x: 0, y: 0, z: 0 },
+        candidate,
+        candidate_health: crate::sim::combat::Health::new(100),
+        candidate_mission: crate::sim::mission::MissionCom::default(),
+        candidate_slot: None,
+        candidate_type: rules.object("GUNNER").unwrap(),
+        candidate_coords: DriveCoord { x: 0, y: 0, z: 0 },
+        candidate_allies_scorer: false,
+    };
+    let coefficients = ThreatCoefficients {
+        my_effectiveness: 0.0,
+        target_effectiveness: 1.0,
+        target_special_threat: 0.0,
+        target_strength: 0.0,
+        target_distance: 0.0,
+    };
+    let reused = threat_score(
+        &pair,
+        None,
+        Some(scanner_weapon),
+        &entities,
+        &rules,
+        &interner,
+        None,
+        None,
+        Some(&world),
+        coefficients,
+        ThreatReference::NullCoord,
+        None,
+    );
+    let fallback = threat_score(
+        &pair,
+        None,
+        None,
+        &entities,
+        &rules,
+        &interner,
+        None,
+        None,
+        Some(&world),
+        coefficients,
+        ThreatReference::NullCoord,
+        None,
+    );
+    assert_eq!(reused, fallback);
 }

@@ -38,8 +38,19 @@ pub(crate) struct FireDamageStages {
     pub occupied: Option<NativeF32Bits>,
     /// `Rules+0xF4C` `BunkerDamageMultiplier=` for a bunkered non-building.
     pub bunkered: Option<NativeF32Bits>,
-    /// `Rules+0xF58` `OpenToppedDamageMultiplier=` for an open-topped passenger.
+    /// `Rules+0xF58` `OpenToppedDamageMultiplier=` for an open-topped passenger
+    /// (Phobos `0x6FE43B`: the combined transport * passenger f32 product).
     pub open_topped: Option<NativeF32Bits>,
+    /// Phobos `0x6FE43B` open-topped factors `(transport, passenger)` in
+    /// f32 bits. `open_topped` carries their product for FireAt's single
+    /// multiply; `phobos_firepower_multiplier` applies the pair separately in
+    /// `GetCurrentFirepowerMultiplier` order, only while the passenger still
+    /// has a live `Transporter` (`Techno+0x11C != null`).
+    pub open_topped_phobos: Option<(NativeF32Bits, NativeF32Bits)>,
+    /// Whether `open_topped_phobos` had a live transporter when captured;
+    /// `GetCurrentFirepowerMultiplier` gates the pair on `Transporter` even
+    /// though FireAt's damage build only checks `InOpenToppedTransport`.
+    pub open_topped_phobos_has_transporter: bool,
     /// Phobos `TechnoClass_FirepowerMultiplier` (`0x006FE352`, 8 bytes
     /// replaced): the firer's active AttachEffect `FirepowerMultiplier`
     /// product, applied after the native firepower fold and before the
@@ -66,11 +77,20 @@ pub(crate) fn fire_damage(damage: i32, zeroed: bool, stages: &FireDamageStages) 
             damage = X::ftol_i32_low_masked(X::mul(X::load_i32(damage), X::load_f64(multiplier)));
         }
     }
-    for multiplier in [stages.occupied, stages.bunkered, stages.open_topped]
-        .into_iter()
-        .flatten()
-    {
+    for multiplier in [stages.occupied, stages.bunkered].into_iter().flatten() {
         damage = X::ftol_i32_low_masked(X::mul(X::load_i32(damage), X::load_f32(multiplier)));
+    }
+    if let Some(multiplier) = stages.open_topped {
+        if stages.open_topped_phobos.is_some() {
+            // Phobos 0x6FE43B (`Hooks.Firing.cpp:775-802`) replaces the
+            // stock x87 `fild` block with C++ float arithmetic and an int
+            // cast: `static_cast<int>(nDamage * nDamageMult)`, where
+            // `nDamageMult` is the f32 transport * passenger product.
+            let scaled = damage as f32 * f32::from_bits(multiplier.bits());
+            damage = scaled as i32;
+        } else {
+            damage = X::ftol_i32_low_masked(X::mul(X::load_i32(damage), X::load_f32(multiplier)));
+        }
     }
     damage
 }
@@ -162,6 +182,8 @@ mod tests {
                 occupied: (input.occupied != 0).then(|| f32_bits(input.occupy_mult)),
                 bunkered: bunkered.then(|| f32_bits(input.bunker_mult)),
                 open_topped: (input.open_topped != 0).then(|| f32_bits(input.open_topped_mult)),
+                open_topped_phobos: None,
+                open_topped_phobos_has_transporter: false,
                 ae_firepower: 1.0,
             };
             assert_eq!(
@@ -184,6 +206,8 @@ mod tests {
             occupied: None,
             bunkered: None,
             open_topped: None,
+            open_topped_phobos: None,
+            open_topped_phobos_has_transporter: false,
             ae_firepower,
         };
         assert_eq!(fire_damage(100, false, &stages(2.0)), 300, "fold, AE, rank");

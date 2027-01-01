@@ -6,7 +6,6 @@
 
 use std::collections::BTreeMap;
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::{EntityStore, HotStatus};
@@ -136,7 +135,7 @@ impl MovementPassCache {
                     if retained_foot
                         && entities
                             .category_of(id)
-                            .is_some_and(|category| category != EntityCategory::Structure)
+                            .is_some_and(|category| !category.is_structure())
                     {
                         debug_assert!(
                             !entry.sources.contains_key(&id),
@@ -319,7 +318,7 @@ fn blocker_plane_source(
     rules: &RuleSet,
     retained_foot: bool,
 ) -> Option<BlockerSource> {
-    if retained_foot && entity.category() != EntityCategory::Structure {
+    if retained_foot && !entity.category().is_structure() {
         return None;
     }
     // An object on the SHP death sequence adds nothing. An infantry corpse
@@ -334,7 +333,7 @@ fn blocker_plane_source(
         return None;
     }
     let pos = (entity.position.rx(), entity.position.ry());
-    if entity.category() == EntityCategory::Structure {
+    if entity.category().is_structure() {
         let size = interner
             .object_type(entity.type_ref(), rules)
             .map(|obj| obj.foundation.dimensions())

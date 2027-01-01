@@ -9,6 +9,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
 use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::OccupancyGridFixtures;
 use crate::sim::projectile::{
     ProjectileCoord, ProjectileDetonation, ProjectileDetonationReason, ProjectilePayload,
     ProjectileTarget,

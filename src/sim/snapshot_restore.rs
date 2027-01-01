@@ -6,6 +6,9 @@
 
 use serde::{Deserialize, Serialize};
 
+#[path = "snapshot/checkpoint.rs"]
+mod checkpoint;
+pub use checkpoint::{ReplayBoundary, ReplayPoint};
 #[path = "snapshot/manager_stores.rs"]
 pub mod manager_stores;
 #[path = "snapshot/object_references.rs"]
@@ -23,7 +26,7 @@ use crate::sim::light_sources::{
     rebuild_lighting_sources_after_load, reinitialize_lighting_after_user_load,
 };
 use crate::sim::occupancy::RawCellOccupation;
-use crate::sim::pathfinding::zone_hierarchy::{ZONE_PRECHECK_LEVELS, ZoneLevelGraph};
+use crate::sim::pathfinding::zone::{ZONE_PRECHECK_LEVELS, ZoneLevelGraph};
 use crate::sim::world::{
     Simulation, bind_shared_cell_dummy, effective_shared_cell_dummy, intern_rule_type_ids,
     reconstruct_cellclass_dummy_for_map_resize, retain_process_state_for_load,
@@ -60,6 +63,8 @@ pub enum AdmittedSnapshotCheckError {
 /// Structural failures found before a deserialized simulation is admitted.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SnapshotRestoreError {
+    #[error("invalid match cheat in saved world: {0}")]
+    InvalidMatchCheat(String),
     #[error("a Wasm extension module in the save cannot run: {0}")]
     ExtModule(String),
     #[error(transparent)]
@@ -337,7 +342,13 @@ impl Simulation {
     pub fn capture_snapshot_continuation(
         &self,
     ) -> Option<SnapshotContinuation<&[ZoneLevelGraph; ZONE_PRECHECK_LEVELS]>> {
-        retains_snapshot_continuation(&self.session).then(|| SnapshotContinuation {
+        retains_snapshot_continuation(&self.session).then(|| self.checkpoint_continuation())
+    }
+
+    fn checkpoint_continuation(
+        &self,
+    ) -> SnapshotContinuation<&[ZoneLevelGraph; ZONE_PRECHECK_LEVELS]> {
+        SnapshotContinuation {
             zone_levels: self
                 .map
                 .zone_grid
@@ -351,7 +362,7 @@ impl Simulation {
             raw_occupation: self.substrate.raw_cell_occupation.saved_fallback_cell(),
             reservation_mask: self.substrate.base_reservations.dummy_mask(),
             kamikaze_timer: self.kamikaze.saved_continuation_timer(),
-        })
+        }
     }
 
     /// Apply stock post-deserialize RNG resets when this session does not retain
@@ -417,7 +428,7 @@ impl Simulation {
             .entities
             .iter_sorted()
             .find(|(_, entity)| {
-                entity.category() == crate::map::entities::EntityCategory::Structure
+                entity.category().is_structure()
             })
             .map(|(id, _)| id)
             .expect("simulation has a structure");
@@ -429,14 +440,36 @@ impl Simulation {
     /// Complete the player-load restoration sequence on a decoded simulation,
     /// its manager tables, and optional continuation state.
     pub fn restore_player_world_state(
-        mut self,
+        self,
         manager_stores: ManagerStores,
         continuation: Option<SnapshotContinuation<[ZoneLevelGraph; ZONE_PRECHECK_LEVELS]>>,
         process: crate::sim::world::SnapshotProcessState<'_>,
         rules: &crate::rules::ruleset::RuleSet,
         terrain_template: crate::map::resolved_terrain::ResolvedTerrainGrid,
-        terrain_speed_config: crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig,
+        terrain_speed_config: crate::sim::pathfinding::TerrainSpeedConfig,
         cells: PlayerSaveCells<'_, '_>,
+    ) -> Result<(Simulation, SnapshotMapRestoreOutput), SnapshotRestoreError> {
+        self.restore_world(
+            manager_stores,
+            continuation,
+            Some((process, cells)),
+            rules,
+            terrain_template,
+            terrain_speed_config,
+        )
+    }
+
+    fn restore_world(
+        mut self,
+        manager_stores: ManagerStores,
+        continuation: Option<SnapshotContinuation<[ZoneLevelGraph; ZONE_PRECHECK_LEVELS]>>,
+        player: Option<(
+            crate::sim::world::SnapshotProcessState<'_>,
+            PlayerSaveCells<'_, '_>,
+        )>,
+        rules: &crate::rules::ruleset::RuleSet,
+        terrain_template: crate::map::resolved_terrain::ResolvedTerrainGrid,
+        terrain_speed_config: crate::sim::pathfinding::TerrainSpeedConfig,
     ) -> Result<(Simulation, SnapshotMapRestoreOutput), SnapshotRestoreError> {
         let overlay_registry = rules.overlay_registry();
         self.validate_saved_interned_ids()?;
@@ -444,16 +477,19 @@ impl Simulation {
         saved_ids::check_saved_interned_ids(&continuation, interned)?;
         saved_ids::check_saved_interned_ids(&manager_stores, interned)?;
         manager_stores.install(&mut self);
-        retain_process_state_for_load(
-            &mut self.substrate.raw_cell_occupation,
-            &mut self.session,
-            &mut self.main_rng,
-            &mut self.mapgen_rng,
-            &mut self.map.resolved_terrain,
-            &mut self.map.shared_cell_dummy,
-            process,
-        );
-        let retain_continuation = retains_snapshot_continuation(&self.session);
+        let cells = player.map(|(process, cells)| {
+            retain_process_state_for_load(
+                &mut self.substrate.raw_cell_occupation,
+                &mut self.session,
+                &mut self.main_rng,
+                &mut self.mapgen_rng,
+                &mut self.map.resolved_terrain,
+                &mut self.map.shared_cell_dummy,
+                process,
+            );
+            cells
+        });
+        let retain_continuation = cells.is_none() || retains_snapshot_continuation(&self.session);
         if retain_continuation != continuation.is_some() {
             return Err(SnapshotRestoreError::InvalidCustomMapContinuation(
                 "presence differs from the saved scenario rules and authority",
@@ -484,22 +520,25 @@ impl Simulation {
             rules.ares(),
         )?;
         self.validate_side_registry_for_load(rules)?;
-        self.restore_after_snapshot_load()?;
+        self.restore_snapshot_references(retain_continuation)?;
         self.validate_restored_factory_state(rules)?;
         self.rebuild_caches_after_load(terrain_template, terrain_speed_config, rules);
 
         let map_restore = match cells {
-            PlayerSaveCells::Saved {
+            None => {
+                self.restore_map_authority_after_load(rules, overlay_registry, None, None, true)?
+            }
+            Some(PlayerSaveCells::Saved {
                 land,
                 prepare_assets,
-            } => self.restore_map_authority_after_user_load(
+            }) => self.restore_map_authority_after_user_load(
                 rules,
                 overlay_registry,
                 Some(prepare_assets),
                 land,
             )?,
             #[cfg(any(test, feature = "test-support"))]
-            PlayerSaveCells::FixtureBaseline => {
+            Some(PlayerSaveCells::FixtureBaseline) => {
                 self.restore_map_authority_after_snapshot_load(rules, overlay_registry, None)?
             }
         };
@@ -536,6 +575,7 @@ impl Simulation {
             continuation.restore(&mut self)?;
         }
         self.rebuild_raw_infantry_counts();
+        self.restore_presented_damage_smoke_after_load(rules);
 
         Ok((self, map_restore))
     }
@@ -626,9 +666,11 @@ impl Simulation {
         restore_object_timers_after_player_load(&mut self.substrate, frame);
         for id in self.substrate.entities.keys_sorted() {
             self.substrate.restore_move_sound_state_after_load(id);
-            if let Some(entity) = self.substrate.entities.get_mut(id) {
-                entity.clear_distributed_fire_after_load();
-                if let Some(parasite) = entity.parasite_if_stored_mut() {
+            if let Some((entity, parasite)) =
+                self.substrate.entities.with_entity_and_parasite(id)
+            {
+                simulation_restore::clear_transient_orders_after_load(entity);
+                if !parasite.is_unlinked() {
                     parasite.restart_timers_after_load(frame);
                 }
             }
@@ -766,7 +808,7 @@ mod tests {
     use crate::rules::locomotor_type::MovementZone;
     use crate::sim::movement::locomotor::MovementLayer;
     use crate::sim::pathfinding::PathGrid;
-    use crate::sim::pathfinding::zone_map::ZoneGrid;
+    use crate::sim::pathfinding::zone::ZoneGrid;
     use crate::sim::snapshot::{
         GameSnapshot, PlayerSaveCells, SnapshotRestoreError, snapshot_layout,
     };
@@ -844,7 +886,7 @@ mod tests {
                 let graph_b = hierarchy_b.level(level).unwrap();
                 assert_eq!(graph_a.record_slot_count(), graph_b.record_slot_count());
                 for slot in 0..graph_a.record_slot_count() {
-                    let zone = crate::sim::pathfinding::zone_map::ZoneId::try_from(slot).unwrap();
+                    let zone = crate::sim::pathfinding::zone::ZoneId::try_from(slot).unwrap();
                     assert_eq!(graph_a.record(zone), graph_b.record(zone));
                     assert_eq!(graph_a.edges(zone), graph_b.edges(zone));
                 }
@@ -902,7 +944,9 @@ impl SnapshotContinuation<[ZoneLevelGraph; ZONE_PRECHECK_LEVELS]> {
         .map_err(InvalidCustomMapContinuation)?;
         sim.substrate
             .raw_cell_occupation
-            .restore_saved_fallback_cell(self.raw_occupation, &sim.houses)
+            .restore_saved_fallback_cell(self.raw_occupation, |house| {
+                sim.houses.contains_key(house)
+            })
             .map_err(InvalidCustomMapContinuation)?;
         sim.substrate
             .base_reservations

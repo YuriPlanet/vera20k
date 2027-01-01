@@ -55,7 +55,6 @@
 #[path = "genetic_converter_tests.rs"]
 mod tests;
 
-use crate::map::entities::EntityCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::SuperWeaponType;
@@ -144,11 +143,11 @@ pub(crate) fn launch(
     // coordinate `0x006CD7F2..0x006CD84C` built.
     let deck = super::deck_coords(sim.map.resolved_terrain.as_ref(), (target_rx, target_ry));
     let [x, y, z] = deck;
-    sim.sound_events.emit(SimSoundEvent::SuperWeaponLaunched {
+    sim.sound_events.emit(sim.super_weapons.launched_event(
         owner,
         sw_type,
-        world: crate::sim::anim_class::AnimWorldCoord { x, y, z },
-    });
+        crate::sim::anim_class::AnimWorldCoord { x, y, z },
+    ));
     sim.sound_events.emit(SimSoundEvent::RadarEvent {
         radar: RadarEventRequest::new(RadarEventType::ImpactSilent, target_rx, target_ry),
     });
@@ -211,7 +210,7 @@ pub(crate) fn launch(
                 .substrate
                 .entities
                 .get(id)
-                .is_some_and(|entity| entity.category() == EntityCategory::Infantry);
+                .is_some_and(|entity| entity.category().is_infantry());
             if !infantry {
                 continue;
             }
@@ -332,7 +331,7 @@ pub(super) fn ares_launch(
         let Some((entity, status)) = sim.substrate.entities.get_with_status(id) else {
             continue;
         };
-        if entity.category() != EntityCategory::Infantry
+        if !entity.category().is_infantry()
             || !targeting.affects_house().intersects(ares_house_relation(
                 &sim.interner,
                 &sim.house_alliances,

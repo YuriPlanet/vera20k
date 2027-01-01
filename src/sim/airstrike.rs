@@ -6,7 +6,6 @@
 //! These control-flow bodies draw no RNG. Aircraft construction/placement and
 //! tint stepping use their shared owners. The manager has no per-frame AI.
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
@@ -31,24 +30,8 @@ use crate::sim::world::effective_shared_cell_dummy;
 use crate::sim::world::{FrameEffects, SimSoundEvent, Simulation};
 
 use vera20k_sim_world::sim::airstrike_state::AirstrikeManager;
-pub use vera20k_sim_world::sim::airstrike_state::AirstrikeState;
-
-impl GameEntity {
-    pub(crate) fn airstrike_link(&self) -> Option<u64> {
-        self.seldom.airstrike.link()
-    }
-    /// Phobos `TechnoExt::AirstrikeTargetingMe`: the single manager that owns
-    /// this target's marker, independent of the Techno+294 link.
-    pub fn airstrike_marker(&self) -> Option<u64> {
-        self.seldom.airstrike.marker_owner()
-    }
-    /// The Structure Techno+294 designation link. Phobos' separate
-    /// `AirstrikeTargetingMe` marker lives in [`Self::airstrike_marker`] for
-    /// every Techno kind.
-    pub fn airstrike_owner(&self) -> Option<u64> {
-        self.seldom.airstrike.link()
-    }
-}
+#[cfg(test)]
+use vera20k_sim_world::sim::airstrike_state::AirstrikeState;
 
 impl Simulation {
     /// InitManagers6F41C0: only positive normal team count creates a manager.
@@ -216,10 +199,10 @@ impl Simulation {
         // every Techno and starts its timer. VERA keeps the Techno+294 link as
         // the Structure designation and stores the Phobos marker separately,
         // so a non-building target never looks like an aircraft link.
-        if !rules.phobos() && e.category() != EntityCategory::Structure {
+        if !rules.phobos() && !e.category().is_structure() {
             return;
         }
-        if e.category() == EntityCategory::Structure {
+        if e.category().is_structure() {
             e.seldom.airstrike.attach_link(owner);
         }
         if rules.phobos() {
@@ -277,7 +260,7 @@ fn airstrike_reset_target(
     if let Some(old_id) = old_target
         && let Some(old) = substrate.entities.get_mut(old_id)
     {
-        if old.category() == EntityCategory::Structure {
+        if old.category().is_structure() {
             old.seldom.airstrike.detach_link();
         }
         old.seldom.airstrike.clear_marker();
@@ -422,7 +405,14 @@ pub(crate) fn airstrike_clear_target(
         );
     }
     substrate.airstrike_manager_mut(owner).unwrap().deactivate();
-    if let Some(target) = target {
+    // Several strikes can share a building. Only the one holding its
+    // marker can pass it on. Phobos has its own reset for any target.
+    if let Some(target) = target.filter(|&id| {
+        rules.phobos()
+            || substrate.entities.get(id).is_some_and(|e| {
+                e.category().is_structure() && e.airstrike_owner() == Some(owner)
+            })
+    }) {
         // Native registry order equals manager construction order. Each
         // owner creates its manager in its constructor, before Unlimbo.
         let replacement = substrate
@@ -442,7 +432,7 @@ pub(crate) fn airstrike_clear_target(
             // A Structure's Techno+294 marker moves to the last manager that
             // still targets it. Phobos' single `AirstrikeTargetingMe` pointer
             // moves the same way on `Stop_ResetForTarget`.
-            if e.category() == EntityCategory::Structure {
+            if e.category().is_structure() {
                 e.seldom.airstrike.move_link(replacement);
             }
             e.seldom
@@ -590,7 +580,7 @@ pub(crate) fn airstrike_pointer_expired(
     // strike aircraft.
     let target_expired = (m.target() == Some(expired)
         || substrate.entities.get(expired).is_some_and(|e| {
-            e.category() == EntityCategory::Structure && e.seldom.airstrike.link() == Some(owner)
+            e.category().is_structure() && e.seldom.airstrike.link() == Some(owner)
         }))
         && substrate
             .entities
@@ -598,12 +588,9 @@ pub(crate) fn airstrike_pointer_expired(
             .map_or(true, |core| {
                 !core.status().is_object_alive() || core.health().current() < 1
             });
-    // A target pointer becoming invalid calls the strike off and plays the
-    // abort voice (`AirstrikeClass_PointerGotInvalid_AirstrikeAbortSound`,
-    // hook `0x41D5AE`) just as the owner's own expiry does. Copy the few
-    // manager fields the sound needs so the immutable manager borrow ends
-    // before `airstrike_sound` reads the entity store.
-    let abort_sound = m.active() && (owner == expired || target_expired);
+    // Only the designator expiring while an airstrike is active plays the abort
+    // voice; target expiry cancels the sortie silently.
+    let abort_sound = m.active() && owner == expired;
     let abort_first = m.aircraft().first().copied();
     let abort_house = substrate.entities.get(owner).map(|entity| entity.owner());
     if abort_sound
@@ -679,7 +666,7 @@ pub(crate) fn airstrike_pointer_expired(
         && substrate
             .entities
             .get(expired)
-            .is_some_and(|e| e.category() != EntityCategory::Structure)
+            .is_some_and(|e| !e.category().is_structure())
     {
         Simulation::airstrike_remove_aircraft(session, &mut *substrate, owner, expired);
     }
@@ -763,7 +750,7 @@ pub fn airstrike_designation_coordinates(
     }
     let (target, target_status) =
         entities.get_with_status(source.seldom.airstrike.manager().as_ref()?.target()?)?;
-    if !rules.phobos() && target.category() != EntityCategory::Structure {
+    if !rules.phobos() && !target.category().is_structure() {
         return None;
     }
     let obj = interner.object_type(source.type_ref(), rules)?;
@@ -839,7 +826,7 @@ impl Simulation {
 pub(crate) fn airstrike_target_owner(entities: &EntityStore, target: u64) -> Option<u64> {
     entities.get(target).and_then(|e| {
         e.airstrike_marker().or_else(|| {
-            (e.category() == EntityCategory::Structure)
+            (e.category().is_structure())
                 .then_some(e.airstrike_owner())
                 .flatten()
         })
@@ -915,7 +902,7 @@ impl crate::sim::world::ObjectSubstrate {
     pub(crate) fn airstrike_tint_active(&self, target: u64) -> bool {
         self.entities
             .get(target)
-            .filter(|e| e.category() == EntityCategory::Structure)
+            .filter(|e| e.category().is_structure())
             .is_some_and(|e| {
                 e.airstrike_marker()
                     .or_else(|| e.airstrike_owner())

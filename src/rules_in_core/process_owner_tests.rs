@@ -475,6 +475,7 @@ fn ra2_building_drop_survives_type_reset_and_saved_rules() {
         always_absent_fields: &[],
         absent_fills: &[],
         removed_fields: &[],
+        widened_fields: &[],
         absent_variants: &[],
     };
     let old =

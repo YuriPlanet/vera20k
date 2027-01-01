@@ -354,6 +354,41 @@ fn retail_chrono_warped_harrier_takes_off_at_its_next_order() {
     assert!(flew, "the warped Harrier takes off");
 }
 
+/// A tank warped while on a move stays where it lands: the warp ends the
+/// move, and the group's memory of its slot with it.
+#[cfg(tests_sim_superweapon)]
+#[test]
+fn a_chrono_warp_ends_the_move_a_tank_was_on() {
+    let Some((rules, mut sim, americans)) = retail_world() else {
+        return;
+    };
+    assert!(rules.general.astar_corridor);
+    sim.batch_path_searches();
+    let tank = spawn(&mut sim, &rules, "MTNK", "Americans", SOURCE);
+    assert!(sim.apply_command(
+        "Americans",
+        &Command::Move {
+            entity_id: tank,
+            target_rx: 21,
+            target_ry: 60,
+        },
+        Some(&rules),
+    ));
+    charge_chronosphere(&mut sim, americans);
+    click(&mut sim, &rules, americans, "ChronoSphereSpecial", SOURCE);
+    step(&mut sim, &rules);
+    click(&mut sim, &rules, americans, "ChronoWarpSpecial", TARGET);
+    for _ in 0..70 {
+        step(&mut sim, &rules);
+    }
+    let landed = cell(&sim, tank);
+    assert!(landed.0.abs_diff(TARGET.0).max(landed.1.abs_diff(TARGET.1)) <= 1);
+    for _ in 0..300 {
+        step(&mut sim, &rules);
+    }
+    assert_eq!(cell(&sim, tank), landed);
+}
+
 /// The locomotor chain from the active object down.
 fn chain(sim: &Simulation, id: u64) -> Vec<LocomotorKind> {
     let mut kinds = Vec::new();
@@ -432,6 +467,85 @@ fn retail_chrono_warp_telefrags_the_unit_at_the_destination() {
     assert_eq!(cell(&sim, tank), TARGET);
 }
 
+#[cfg(tests_sim_superweapon)]
+#[test]
+fn chronosphere_provider_loss_preserves_one_destination_for_a_map_grant() {
+    let (mut rules, mut sim, owner) = world_with(chrono_edge_rules(false), 64, &[]);
+    rules.general.fix_original_bugs = true;
+    let tank = spawn(&mut sim, &rules, "MTNK", "Americans", SOURCE);
+    let sphere = sim.interner.get("ChronoSphereSpecial").unwrap();
+    assert!(sim.trigger_grant_super_for_test(&rules, owner, sphere, true));
+    click(&mut sim, &rules, owner, "ChronoSphereSpecial", SOURCE);
+    assert!(!sim.super_weapons[&owner][&sphere].is_active());
+    click(&mut sim, &rules, owner, "ChronoWarpSpecial", TARGET);
+    assert!(sim.entities().get(tank).unwrap().chrono_warp_latch());
+    assert!(!sim.super_weapons[&owner][&sphere].is_one_time());
+    assert!(!sim.super_weapons[&owner][&sphere].is_active());
+    let second = spawn(&mut sim, &rules, "MTNK", "Americans", (20, 21));
+    click(&mut sim, &rules, owner, "ChronoWarpSpecial", (35, 35));
+    assert!(!sim.entities().get(second).unwrap().chrono_warp_latch());
+}
+
+#[cfg(tests_sim_superweapon)]
+#[test]
+fn chronosphere_provider_loss_only_blocks_a_pending_warp_with_the_fix() {
+    for fix in [false, true] {
+        let Some((mut rules, mut sim, owner)) = retail_world() else {
+            return;
+        };
+        rules.general.fix_original_bugs = fix;
+        let tank = spawn(&mut sim, &rules, "MTNK", "Americans", SOURCE);
+        let sphere = charge_chronosphere(&mut sim, owner);
+        click(&mut sim, &rules, owner, "ChronoSphereSpecial", SOURCE);
+        assert_eq!(sim.super_weapons[&owner][&sphere].chrono_cell(), SOURCE);
+        super::update_owned_supers(&mut sim, &rules, owner, &mut Default::default());
+        let source = &sim.super_weapons[&owner][&sphere];
+        assert!(!source.is_active() && !source.is_suspended());
+        let warp = sim.interner.get("ChronoWarpSpecial").unwrap();
+        let cancelled = sim.sound_events.iter().any(|event| {
+            matches!(event, crate::sim::world::SimSoundEvent::SuperWeaponStatusChanged {
+                owner: house, sw_type
+            } if *house == owner && *sw_type == warp)
+        });
+        assert_eq!(cancelled, fix);
+        if fix {
+            assert!(source.placement_anim().is_none());
+        }
+        click(&mut sim, &rules, owner, "ChronoWarpSpecial", TARGET);
+        assert_eq!(sim.entities().get(tank).unwrap().chrono_warp_latch(), !fix);
+        assert_eq!(
+            sim.super_weapons[&owner][&warp].chrono_cell(),
+            if fix { (0, 0) } else { SOURCE }
+        );
+    }
+}
+
+#[cfg(tests_sim_superweapon)]
+#[test]
+fn chronosphere_provider_loss_with_a_second_provider() {
+    let Some((mut rules, mut sim, owner)) = retail_world() else {
+        return;
+    };
+    rules.general.fix_original_bugs = true;
+    sim.power_states.map_mut_for_test().entry(owner).or_default();
+    let first = sim
+        .spawn_object("GACSPH", "Americans", 10, 10, 0, &rules)
+        .unwrap();
+    let other = sim
+        .spawn_object("GACSPH", "Americans", 30, 30, 0, &rules)
+        .unwrap();
+    let tank = spawn(&mut sim, &rules, "MTNK", "Americans", SOURCE);
+    let sphere = charge_chronosphere(&mut sim, owner);
+    click(&mut sim, &rules, owner, "ChronoSphereSpecial", SOURCE);
+    sim.uninit_with_rules(first, &rules);
+    sim.process_pending_delete_with(&rules, &mut Default::default(), 1, false);
+    assert!(!sim.entities().contains(first));
+    assert!(sim.entities().contains(other));
+    assert!(sim.super_weapons[&owner][&sphere].is_active());
+    click(&mut sim, &rules, owner, "ChronoWarpSpecial", TARGET);
+    assert!(sim.entities().get(tank).unwrap().chrono_warp_latch());
+}
+
 /// A unit warped onto an Iron-Curtained one is killed by it (Update_Position
 /// `0x0071840F`), and Update_Position's tail still puts its raw occupation
 /// down (`0x0071872C..0x00718789`) after the kill's UnInit took it off the
@@ -452,8 +566,8 @@ fn fix_original_bugs_a_chrono_warp_killed_by_the_iron_curtain_leaves_no_mark() {
         let tank = spawn(&mut sim, &rules, "MTNK", "Americans", SOURCE);
         let victim = spawn(&mut sim, &rules, "HTNK", "Russians", TARGET);
         let frame = sim.session.binary_frame();
-        crate::sim::superweapon::invulnerability::apply_invulnerability(
-            sim.substrate.entities.get_mut(victim).unwrap(),
+        sim.substrate.entities.apply_invulnerability(
+            victim,
             frame,
             10_000,
             crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain,
@@ -717,8 +831,8 @@ fn retail_chrono_update_position_matches_native_rows() {
             }
             if object[5].as_bool().unwrap() {
                 let frame = sim.session.binary_frame();
-                crate::sim::superweapon::invulnerability::apply_invulnerability(
-                    sim.substrate.entities.get_mut(id).unwrap(),
+                sim.substrate.entities.apply_invulnerability(
+                    id,
                     frame,
                     10_000,
                     crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain,
@@ -954,7 +1068,7 @@ fn edge_playfield_world(
     let terrain = sim.map.resolved_terrain.as_ref().unwrap();
     let grid = crate::sim::pathfinding::PathGrid::from_resolved_terrain(terrain);
     sim.map.zone_grid = Some(
-        crate::sim::pathfinding::zone_map::ZoneGrid::build_with_native_map_context(
+        crate::sim::pathfinding::test_support::ZoneGrid::build_with_native_map_context(
             &grid,
             terrain,
             &[],

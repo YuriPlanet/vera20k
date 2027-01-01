@@ -15,6 +15,7 @@ use crate::app::input::cursor::{
 };
 use crate::app::types::{CursorFeedbackKind, CursorId};
 use crate::rules::ruleset::RuleSet;
+use crate::sim::game_entity::EntityStoreFixtures;
 use crate::sim::world::{EngineerBuildingAction, SimSoundEvent, Simulation, TickLane};
 use serde_json::{Value, json};
 

@@ -3,9 +3,9 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue, AUTHORIZATION, USER_AG
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Runtime};
 use uuid::Uuid;
 
 use super::{
@@ -314,7 +314,7 @@ impl LobbyManager {
             })
         };
         if should_sign_out {
-            self.sign_out(app).await;
+            self.explicit_sign_out(app).await?;
         }
 
         Ok(resp)
@@ -368,7 +368,7 @@ impl LobbyManager {
             })
         };
         if should_sign_out {
-            self.sign_out(app).await;
+            self.explicit_sign_out(app).await?;
         }
 
         Ok(resp)
@@ -424,7 +424,7 @@ impl LobbyManager {
             })
         };
         if should_sign_out {
-            self.sign_out(app).await;
+            self.explicit_sign_out(app).await?;
         }
 
         Ok(resp)
@@ -600,19 +600,15 @@ impl LobbyManager {
             room_tournament: 0,
             room_quick_coop: false,
             watch_started: HashMap::new(),
+            requests: Default::default(),
         };
 
         {
-            let mut probes = self.probes();
-            if active.features.iter().any(|f| f == "relay_probes") {
-                probes.enable(active.token.clone(), Instant::now());
-            } else {
-                probes.reset();
-            }
-        }
-
-        {
             let mut guard = self.session.lock().await;
+            // A successful fresh sign-in replaces any prior recovery, even
+            // if the old process is still playing after a launcher restart.
+            vera20k_util::util::match_rejoin::sign_out(&super::rejoin::directory())
+                .map_err(|_| "Could not clear the previous match recovery.")?;
             *guard = Some(active.clone());
         }
 
@@ -634,23 +630,71 @@ impl LobbyManager {
             let _ = app.emit("lobby-snapshot", &snap);
         }
 
-        // Launch background WebSocket + polling worker bound to this session.
-        let stop_rx = self.spawn_stream_worker(app.clone(), base.clone()).await;
-
-        // Time the gameplay relays in the background now, or once a running
-        // game ends.
-        self.maybe_probe(app, &base, &stop_rx);
-
+        self.start_session_stream(app, &base).await;
         Ok(self.status(Some(&base)).await)
     }
 
-    pub async fn sign_out(&self, app: &AppHandle) {
+    pub(super) async fn start_session_stream(&self, app: &AppHandle, base: &str) {
+        let Some(active) = self.session.lock().await.clone() else {
+            return;
+        };
+        {
+            let mut probes = self.probes();
+            if active.features.iter().any(|f| f == "relay_probes") {
+                probes.enable(active.token.clone(), Instant::now());
+            } else {
+                probes.reset();
+            }
+        }
+
+        // Launch background WebSocket + polling worker bound to this session.
+        let stop_rx = self.spawn_stream_worker(app.clone(), base.to_owned()).await;
+
+        // Time the gameplay relays in the background now, or once a running
+        // game ends.
+        self.maybe_probe(app, base, &stop_rx);
+    }
+
+    /// Closing the launcher and choosing Sign Out have different effects
+    /// on a live game's ability to recover after a restart.
+    pub async fn explicit_sign_out(&self, app: &AppHandle) -> Result<(), String> {
+        self.end_session(app, true).await
+    }
+
+    pub async fn sign_out(&self, app: &AppHandle<impl Runtime>) {
+        let _ = self.end_session(app, false).await;
+    }
+
+    /// The launcher closes, with a game still on or not (`playing`). A player who can go back to
+    /// a match needs this session for it, so the lobby keeps it and drops it once it has been
+    /// silent for long enough. A game that is only just closing may be leaving its match for now.
+    pub async fn close(&self, app: &AppHandle<impl Runtime>, dir: &Path, playing: bool) {
+        let keep = self.session.lock().await.as_ref().is_some_and(|session| {
+            (playing && session.active_match_id.is_some()) || super::rejoin::offered(dir, session)
+        });
+        if !keep {
+            self.sign_out(app).await;
+        }
+    }
+
+    async fn end_session(
+        &self,
+        app: &AppHandle<impl Runtime>,
+        explicit: bool,
+    ) -> Result<(), String> {
+        let prev = {
+            let mut guard = self.session.lock().await;
+            if explicit {
+                vera20k_util::util::match_rejoin::sign_out(&super::rejoin::directory())
+                    .map_err(|_| "Could not clear match recovery. Sign out again.")?;
+            }
+            guard.take()
+        };
         if let Some(tx) = self.stop_tx.lock().await.take() {
             let _ = tx.send(true);
         }
         self.probes().reset();
 
-        let prev = self.session.lock().await.take();
         if let Some(sess) = prev {
             let base = sess.lobby_url.clone();
             let _ = self
@@ -668,5 +712,6 @@ impl LobbyManager {
             let st = status_from_session(&None, &base, None);
             let _ = app.emit("lobby-status", &st);
         }
+        Ok(())
     }
 }

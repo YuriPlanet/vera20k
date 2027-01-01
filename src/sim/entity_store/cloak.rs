@@ -5,7 +5,7 @@
 //! stay on the same path as the other row components.
 
 use super::EntityStore;
-use crate::sim::cloak_disguise::CloakRuntime;
+use crate::sim::cloak_disguise_state::CloakRuntime;
 
 impl EntityStore {
     pub fn cloak(&self, stable_id: u64) -> Option<&CloakRuntime> {

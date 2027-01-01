@@ -23,8 +23,6 @@ pub(crate) use driver_kill::ares_can_kill_driver;
 pub(crate) use driver_kill::ares_driver_kill_aftermath;
 pub(crate) use driver_kill::update_ares_driver_killed_mission;
 
-pub(crate) use vera20k_sim_world::sim::vehicle_theft_state::VehicleDriverState;
-
 mod driver_kill;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,7 +31,40 @@ pub(crate) enum VehicleCaptureMode {
     Drive,
 }
 
+/// Stock infantry vehicle-theft cursor/click result for a `VehicleThief=yes`
+/// actor over a vehicle-like target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StockVehicleThiefAction {
+    /// Capture the non-own target vehicle.
+    Capture,
+    /// Select-only refusal for trains or truce-protected harvesters.
+    Select,
+}
+
 impl Simulation {
+    /// Stock `VehicleThief=yes` cursor/click check for a player-controlled
+    /// infantryman over a vehicle-like object. Trains and harvesters protected
+    /// by harvester truce answer `Select`; other non-own vehicles answer
+    /// `Capture`; own non-train vehicles fall through as `None`.
+    pub fn stock_vehicle_thief_action(
+        &self,
+        control: &crate::sim::world::ControlProjection<'_>,
+        actor_id: u64,
+        target_id: u64,
+        rules: &RuleSet,
+    ) -> Option<StockVehicleThiefAction> {
+        stock_vehicle_thief_action(
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            self.map.resolved_terrain.as_ref(),
+            control,
+            actor_id,
+            target_id,
+            rules,
+        )
+    }
+
     /// Infantry WhatAction51E7A6's human-house prefix, then the installed
     /// Ares hook10049690: successful admission returns Capture9 at51E84B.
     /// Command producers and cursor feedback share this read-only action.
@@ -57,6 +88,68 @@ impl Simulation {
             rules,
         )
     }
+}
+
+/// Stock `VehicleThief=yes` cursor/click check for a player-controlled
+/// infantryman over a vehicle-like object.
+#[allow(clippy::too_many_arguments)]
+pub fn stock_vehicle_thief_action(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    terrain: Option<&ResolvedTerrainGrid>,
+    control: &crate::sim::world::ControlProjection<'_>,
+    actor_id: u64,
+    target_id: u64,
+    rules: &RuleSet,
+) -> Option<StockVehicleThiefAction> {
+    let actor = entities.get(actor_id)?;
+    if !actor.category().is_infantry() || !control.can_order(actor.owner()) {
+        return None;
+    }
+    let actor_type = entity_object_type(interner, actor, rules)?;
+    if !actor_type.vehicle_thief {
+        return None;
+    }
+    let (target, target_status) = entities.get_with_status(target_id)?;
+    let target_type = entity_object_type(interner, target, rules)?;
+    let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::isolated);
+    let low_flying = || match cells.as_ref() {
+        Some(cells) => crate::sim::movement::air_movement::is_low_flying_in_query(
+            target,
+            target_status,
+            cells,
+            Some((rules, interner)),
+        ),
+        None => crate::sim::movement::air_movement::is_low_flying(
+            target,
+            target_status,
+            None,
+            Some((rules, interner)),
+        ),
+    };
+    if !crate::sim::combat::vehicle_like(
+        target.category(),
+        target_type.non_vehicle,
+        target_type.is_1x1_with_undeploy(),
+        low_flying,
+    ) {
+        return None;
+    }
+    if target_type.is_train {
+        return Some(StockVehicleThiefAction::Select);
+    }
+    if target.owner() == actor.owner() {
+        return None;
+    }
+    if target.category().is_unit()
+        && session
+            .truce_harvester_types(rules, interner)
+            .contains(&target.type_ref())
+    {
+        return Some(StockVehicleThiefAction::Select);
+    }
+    Some(StockVehicleThiefAction::Capture)
 }
 
 /// Infantry WhatAction51E7A6's human-house prefix, then the installed
@@ -106,7 +199,7 @@ pub(crate) fn ares_enter_nearest_vehicle(
     let Some(actor) = entities.get(actor_id) else {
         return false;
     };
-    if actor.category() != EntityCategory::Infantry
+    if !actor.category().is_infantry()
         || !entity_object_type(interner, actor, rules)
             .is_some_and(|ty| ty.vehicle_thief || ty.driver_rules().can_drive())
     {
@@ -213,7 +306,7 @@ impl Simulation {
             .substrate
             .entities
             .get(actor_id)
-            .filter(|actor| actor.category() == EntityCategory::Infantry)
+            .filter(|actor| actor.category().is_infantry())
         else {
             return Ok(VehicleCaptureOutcome::default());
         };
@@ -243,18 +336,16 @@ impl Simulation {
         ) else {
             self.assign_destination_represented(actor_id, None, rules, effects)
                 .map_err(|e| format!("refused vehicle capture destination: {e}"))?;
-            let from = self
-                .substrate
-                .entities
-                .get_with_status(target_id)
-                .map(|(target, target_status)| {
+            let from = self.substrate.entities.get_with_status(target_id).map(
+                |(target, target_status)| {
                     crate::sim::movement::ground_pose::object_get_coords(
                         target,
                         target_status.on_bridge(),
                         self.map.resolved_terrain.as_ref(),
                     )
-                });
-            let changed = self.scatter(
+                },
+            );
+            self.scatter(
                 actor_id,
                 from,
                 crate::sim::movement::ScatterFlags::new(true, false),
@@ -262,10 +353,7 @@ impl Simulation {
                 registry,
                 effects,
             )?;
-            return Ok(VehicleCaptureOutcome {
-                bridge_state_changed: changed,
-                ..Default::default()
-            });
+            return Ok(VehicleCaptureOutcome::default());
         };
         if let Some(controller) = self
             .substrate
@@ -352,17 +440,15 @@ impl Simulation {
         self.change_owner_with_rules(target_id, owner, rules, registry, context.effects());
         // Unit/Aircraft+2E0=70D980 is a no-op; Building+2E0=4576F0
         // scatters infantry synchronously through its existing owner.
-        let changed = if self
+        if self
             .substrate
             .entities
             .get(target_id)
-            .is_some_and(|target| target.category() == EntityCategory::Structure)
+            .is_some_and(|target| target.category().is_structure())
         {
             self.scatter_building_infantry(target_id, rules, registry, context.effects())
-                .map_err(|e| format!("captured building evacuation: {e}"))?
-        } else {
-            false
-        };
+                .map_err(|e| format!("captured building evacuation: {e}"))?;
+        }
         if let Some(sound_id) = enter_sound
             && let Some(target) = self.substrate.entities.get(target_id)
         {
@@ -380,7 +466,13 @@ impl Simulation {
             .substrate
             .entities
             .get_with_core(actor_id)
-            .map(|(actor, core)| (actor.owner(), core.health().current(), actor.veterancy.raw()))
+            .map(|(actor, core)| {
+                (
+                    actor.owner(),
+                    core.health().current(),
+                    actor.veterancy.raw(),
+                )
+            })
             .ok_or("vehicle captor retired before metadata commit")?;
         if let Some(target) = self.substrate.entities.get_mut(target_id) {
             target.seldom.ares.vehicle_driver.restore_driver();
@@ -486,7 +578,6 @@ impl Simulation {
         }
         Ok(VehicleCaptureOutcome {
             consumed: !board_driver,
-            bridge_state_changed: changed,
         })
     }
 
@@ -550,7 +641,7 @@ pub(crate) fn ares_vehicle_capture_mode(
     let (actor, actor_status) = entities.get_with_status(actor_id)?;
     let (target, target_hot) = entities.get_with_hot(target_id)?;
     let target_status = target_hot.status();
-    if actor.category() != EntityCategory::Infantry
+    if !actor.category().is_infantry()
         || !actor_status.is_object_alive()
         || !target_status.is_object_alive()
     {
@@ -572,7 +663,7 @@ pub(crate) fn ares_vehicle_capture_mode(
         EntityCategory::Infantry | EntityCategory::Structure => return None,
     }
     if target_hot.mission().current().known() == Some(MissionType::Selling)
-        || target.parasite().eater().is_some()
+        || entities.parasite(target_id).eater().is_some()
         || target_status.is_warped_out()
         || target_type.is_train
         || target_type.balloon_hover
@@ -597,7 +688,7 @@ pub(crate) fn ares_vehicle_capture_mode(
         ),
     };
     //100451A8 skips vt+80 for a Unit, including a NonVehicle Unit.
-    if target.category() != EntityCategory::Unit
+    if !target.category().is_unit()
         && !crate::sim::combat::vehicle_like(
             target.category(),
             target_type.non_vehicle,
@@ -606,7 +697,7 @@ pub(crate) fn ares_vehicle_capture_mode(
         )
         || !low_flying()
         || crate::sim::superweapon::invulnerability::is_invulnerable(
-            target.invulnerability(),
+            entities.invulnerability(target.stable_id()).as_ref(),
             session.binary_frame(),
         )
         || actor_type.vehicle_thief
@@ -615,7 +706,7 @@ pub(crate) fn ares_vehicle_capture_mode(
     {
         return None;
     }
-    if target.category() == EntityCategory::Unit
+    if target.category().is_unit()
         && session
             .truce_harvester_types(rules, interner)
             .contains(&target.type_ref())

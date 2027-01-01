@@ -4,6 +4,7 @@
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::mission::MissionType;
+use crate::sim::vision_fixtures::FogStateFixtures;
 use crate::sim::world::Simulation;
 
 fn frames(sim: &Simulation, rules: &RuleSet, id: u64, hover: Option<u64>) -> Vec<usize> {

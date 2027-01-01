@@ -15,6 +15,8 @@ mod focus;
 pub mod hardware_cursor;
 pub mod ime;
 mod pointer;
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+mod streamer_window;
 
 pub use focus::WindowFocus;
 pub use hardware_cursor::HardwareCursor;
@@ -27,6 +29,9 @@ pub use pointer::OsPointer;
 /// deterministic simulation.
 pub struct PlatformState {
     pub window: PlatformWindow,
+    /// A separate desktop surface, allocated only when Viewer Gifts opens.
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    streamer_window: Option<Box<streamer_window::Dashboard>>,
     /// The OS pointer over the window: the player's cursor lock, whether the
     /// pointer is over the client area, and the system arrow.
     pub pointer: OsPointer,
@@ -111,6 +116,11 @@ pub struct CaptureRun {
     /// A capture's battle zoom and sidebar size in place of the Options
     /// choices; read only while `client_size` is set.
     presentation: CapturePresentation,
+    /// A frozen map helper. Other captures can draw as a map picture
+    /// while still needing an interactive world and the full art library.
+    world_only_preview: bool,
+    /// Only the dedicated picture helper ever installs a non-ticking world.
+    scenario_purpose: crate::sim::runtime::ScenarioPurpose,
 }
 
 impl CaptureRun {
@@ -138,12 +148,29 @@ impl CaptureRun {
     }
 
     /// A map picture (`app::map_picture`) is about to load its battle.
-    pub fn start_map_picture(&mut self) {
+    pub fn start_map_picture(
+        &mut self,
+        world_only_preview: bool,
+        purpose: crate::sim::runtime::ScenarioPurpose,
+    ) {
+        self.scenario_purpose = purpose;
         self.presentation.map_picture = true;
+        self.world_only_preview = world_only_preview;
+    }
+
+    /// Only a still picture whose world will never advance can omit match UI
+    /// and effects that would be created during play.
+    pub fn world_only_preview(&self) -> bool {
+        self.world_only_preview
+    }
+
+    pub fn scenario_purpose(&self) -> crate::sim::runtime::ScenarioPurpose {
+        self.scenario_purpose
     }
 }
 
 /// The modifier keys held, and the modifier set shell controls read.
+#[derive(Default)]
 pub struct KeyboardModifiers {
     /// Live message-pump modifiers for focused shell controls. Gameplay keeps
     /// its separate paused-input admission snapshot.
@@ -249,6 +276,8 @@ impl PlatformState {
     ) -> Self {
         Self {
             window,
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            streamer_window: None,
             pointer: OsPointer::default(),
             hardware_cursor: Default::default(),
             modifiers: KeyboardModifiers {
@@ -264,6 +293,8 @@ impl PlatformState {
             capture: CaptureRun {
                 client_size: capture_client_size,
                 presentation: CapturePresentation::default(),
+                world_only_preview: false,
+                scenario_purpose: crate::sim::runtime::ScenarioPurpose::Play,
             },
             launch_window: LaunchWindow {
                 recenter_windowed: false,

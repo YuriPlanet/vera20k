@@ -63,7 +63,6 @@
 //! interrupted rotation stays silent until its idle visit re-arms the latch.
 
 use super::{FrameEffects, SimSoundEvent, Simulation};
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
@@ -76,8 +75,6 @@ use crate::sim::vision::FogState;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::client_world;
-
-pub(crate) use vera20k_sim_world::sim::world::turret_rotate_state::TurretRotateLatch;
 
 /// The loop-handle owner of a techno's turret rotation sound
 /// (`TechnoClass+0x488`). A tag bit keeps it apart from the object's own sound
@@ -116,7 +113,7 @@ pub(crate) fn sample_building_turret_rotation(
     let Some(entity) = entities.get(id) else {
         return false;
     };
-    if entity.category() != EntityCategory::Structure {
+    if !entity.category().is_structure() {
         return false;
     }
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {

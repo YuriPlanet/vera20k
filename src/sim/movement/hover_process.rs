@@ -14,9 +14,6 @@
 //! Residuals:
 //! - Move_To's early return for a null coordinate (0x00514D90 entry) is not
 //!   ported: every VERA caller passes a resolved coordinate, so it is dormant.
-//! - The Foot's AbstractClass ID (Fetch_ID) phases the altitude bob
-//!   (0x00513DF6); VERA keeps none, so the stable handle stands in. Effect:
-//!   the ±2-lepton bob phase and period scale. Frequency: every Hover frame.
 //! - The water wake (Rules+0x94 anim every 10 frames, 0x00514A21..0x00514AC3)
 //!   comes from the shared wake pass (`Simulation::spawn_wakes_for_frame`,
 //!   gated on the Hover's Is_Moving_Now), not from this Process tail. WAKE1
@@ -42,6 +39,7 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::ares_tunnel::AresTunnels;
+use crate::sim::bomb::BombList;
 use crate::sim::cell_kernel::nearest_cell_object;
 use crate::sim::cell_kernel::{native_xy_distance, native_xyz_distance};
 use crate::sim::cell_rect::PlayfieldBounds;
@@ -72,7 +70,7 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
@@ -102,7 +100,6 @@ use std::sync::Arc;
 pub(crate) struct HoverProcessOutcome {
     /// Per_Cell_Process(2) ran (0x005146CA or 0x00515A1C).
     pub(crate) per_cell_ran: bool,
-    pub(crate) bridge_state_changed: bool,
 }
 
 /// The `HoverLocomotionClass` object behind the Foot's Locomotor (`+0x674`).
@@ -149,9 +146,10 @@ pub(crate) fn hover_move_to(
     on_bridge: bool,
     coord: DriveCoord,
     terrain: Option<&ResolvedTerrainGrid>,
-    frame: u32,
+    _frame: u32,
+    facts: crate::sim::entity_store::ParasiteFacts,
 ) -> HoverMoveTo {
-    let paralyzed = entity.parasite().is_paralyzed(frame);
+    let paralyzed = facts.is_paralyzed();
     let airborne = hover_is_powered(
         entity,
         on_bridge,
@@ -501,7 +499,8 @@ impl Simulation {
                 rules,
             ))
         });
-        let head = null_coord(self::hover(&self.substrate.entities, id).and_then(HoverRuntime::head));
+        let head =
+            null_coord(self::hover(&self.substrate.entities, id).and_then(HoverRuntime::head));
         let desired =
             facing16_from_delta(head.x.wrapping_sub(start.x), head.y.wrapping_sub(start.y));
         //5143DE..5144B9: a stopped Foot facing its head exactly restarts.
@@ -533,7 +532,8 @@ impl Simulation {
         let Some(location) = hover_location(&self.substrate.entities, id) else {
             return Ok(false);
         };
-        let head = null_coord(self::hover(&self.substrate.entities, id).and_then(HoverRuntime::head));
+        let head =
+            null_coord(self::hover(&self.substrate.entities, id).and_then(HoverRuntime::head));
         let reach = native_xy_distance(
             location.x.wrapping_sub(head.x),
             location.y.wrapping_sub(head.y),
@@ -844,8 +844,7 @@ impl Simulation {
         };
         let at_contact =
             coord_cell(ground_pose::position_world_coord(&entity.position)) == contact_cell;
-        let has_destination =
-            runtime(entity).is_some_and(|hover| hover.destination().is_some());
+        let has_destination = runtime(entity).is_some_and(|hover| hover.destination().is_some());
         if !has_destination && !at_contact {
             return Ok(Arrival::Step);
         }
@@ -868,7 +867,7 @@ impl Simulation {
                     rules.ares_form(),
                 );
             }
-            out.bridge_state_changed |= self.per_cell_process(
+            self.per_cell_process(
                 id,
                 super::super::PerCellReason::Arrival,
                 rules,
@@ -883,12 +882,7 @@ impl Simulation {
         if code == 7 {
             //514705..514740: inside a tube the Foot returns; otherwise the
             //order ends and the Foot still takes this frame's step.
-            if self
-                .substrate
-                .entities
-                .get(id)
-                .is_some_and(|e| e.active_tube().is_some())
-            {
+            if self.substrate.entities.active_tube(id).is_some() {
                 return Ok(Arrival::Return);
             }
             self.assign_null_destination(id, rules);
@@ -1235,10 +1229,12 @@ impl Simulation {
             .locomotor
             .as_ref()
             .is_some_and(|loco| loco.is_powered());
+        // The scenario ID sets the bob phase, and its parity selects the period.
+        let scenario_id = entity.native_unique_id();
         let Some(hover) = runtime_mut(entity) else {
             return;
         };
-        let visible = hover.altitude_step(height, climbing, id as i32, frame, powered, rules);
+        let visible = hover.altitude_step(height, climbing, scenario_id, frame, powered, rules);
         //513E74..513E8C: SetHeight with +0x74 cleared, so unmarked.
         Self::set_object_height_unmarked(substrate, resolved_terrain, id, visible);
     }
@@ -1266,6 +1262,17 @@ impl Simulation {
                 self.substrate.hover_set_speed(id, true);
                 self.hover_path_and_arrival(id, 0, rules, registry, effects)?;
                 self.hover_process_movement(id, true, rules, registry, out, effects)?;
+                //Ares (hook 516305, over this ProcessMovement call): a Foot
+                //whose order these two calls ended (close enough, no path, a
+                //friend in the way, arrived) drops the full speed 5162F6 just asked for.
+                //Its own ramp stays, so Hover_Move still restarts it (5143DE)
+                //once it faces a head it kept.
+                if rules.ares()
+                    && let Some(entity) = self.substrate.entities.get(id)
+                    && entity.navigation.nav_com().is_none()
+                {
+                    self.substrate.hover_set_speed(id, false);
+                }
             }
             return Ok(());
         };
@@ -1317,6 +1324,8 @@ fn hover_trim_path(
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     alliances: &HouseAlliances,
+    houses: &Houses,
+    bombs: &BombList,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     binary_frame: u32,
@@ -1340,6 +1349,8 @@ fn hover_trim_path(
         interner,
         terrain_objects,
         alliances,
+        houses,
+        bombs,
         terrain,
         overlays,
         binary_frame,
@@ -1370,6 +1381,8 @@ impl Simulation {
             &self.interner,
             &self.terrain_objects,
             &self.house_alliances,
+            &self.houses,
+            &self.bombs,
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
             self.session.binary_frame(),
@@ -1494,6 +1507,7 @@ impl Simulation {
             &mut self.sound_events,
             &mut *self.team_script_vm,
             &self.houses,
+            &self.bombs,
             &self.map,
             &self.ares_firestorm,
             &self.ares_tunnels,
@@ -1749,6 +1763,7 @@ fn hover_failed_path(
     sounds: &mut FrameChannel<SimSoundEvent>,
     teams: &mut dyn TeamRoster,
     houses: &Houses,
+    bombs: &BombList,
     map: &WorldMap,
     ares_firestorm: &FirestormHouses,
     ares_tunnels: &AresTunnels,
@@ -1916,6 +1931,7 @@ fn hover_failed_path(
             alliances,
             teams,
             houses,
+            bombs,
             map,
             id,
             rules,
@@ -2038,7 +2054,7 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get(id) else {
             return Ok(7);
         };
-        if entity.parasite().is_paralyzed(frame) {
+        if self.substrate.entities.parasite(id).is_paralyzed(frame) {
             return Ok(7);
         }
         let Some(hover) = runtime(entity) else {
@@ -2217,7 +2233,7 @@ impl Simulation {
         match code {
             0 => {
                 //515A1C: Per_Cell_Process(2), then the claim and the shift.
-                out.bridge_state_changed |= self.per_cell_process(
+                self.per_cell_process(
                     id,
                     super::super::PerCellReason::Arrival,
                     rules,
@@ -2473,6 +2489,10 @@ enum Arrival {
 mod wall_slide_tests;
 
 #[cfg(all(test, tests_sim_movement))]
+#[path = "hover_ares_stop_tests.rs"]
+mod ares_stop_tests;
+
+#[cfg(all(test, tests_sim_movement))]
 mod tests {
     use super::*;
 
@@ -2564,6 +2584,91 @@ mod tests {
         assert_eq!((entity.position.rx(), entity.position.ry()), (10, 9));
         assert!(status.on_bridge());
         assert_eq!(entity.position.z(), 9);
+    }
+
+    /// Recorded flat-ground heights for a stock Hover Transport. Cut power at
+    /// frame 32. Only the scenario ID should affect phase and time to ground.
+    #[test]
+    fn hover_transport_uses_scenario_id_through_power_loss() {
+        use crate::sim::native_identity::NativeUniqueIdCursor;
+
+        let Some(rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art()
+        else {
+            return;
+        };
+        let traces: [(u32, [i32; 60]); 4] = [
+            (
+                1,
+                [
+                    0, 4, 9, 14, 19, 24, 29, 35, 40, 44, 47, 50, 53, 56, 58, 60, 62, 63, 63, 62,
+                    61, 60, 59, 58, 58, 58, 58, 58, 58, 58, 58, 58, 59, 57, 53, 49, 46, 43, 40, 37,
+                    34, 31, 29, 26, 23, 21, 19, 17, 15, 12, 9, 6, 2, 0, 0, 0, 0, 0, 0, 0,
+                ],
+            ),
+            (
+                2,
+                [
+                    1, 5, 10, 15, 20, 25, 30, 35, 39, 43, 46, 49, 52, 54, 56, 58, 59, 60, 61, 62,
+                    61, 60, 59, 58, 58, 58, 58, 58, 58, 58, 58, 58, 58, 55, 50, 46, 42, 38, 34, 31,
+                    28, 25, 22, 20, 18, 16, 14, 12, 10, 8, 6, 4, 1, 0, 0, 0, 0, 0, 0, 0,
+                ],
+            ),
+            (
+                7,
+                [
+                    1, 5, 9, 13, 17, 20, 23, 25, 27, 29, 31, 33, 34, 35, 35, 35, 35, 35, 35, 35,
+                    36, 38, 40, 42, 45, 48, 51, 54, 57, 60, 64, 67, 69, 68, 65, 62, 59, 55, 51, 47,
+                    42, 37, 31, 25, 19, 13, 8, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                ],
+            ),
+            (
+                100_000,
+                [
+                    1, 5, 10, 15, 20, 25, 30, 35, 39, 42, 44, 46, 47, 48, 49, 50, 50, 50, 50, 50,
+                    50, 50, 50, 50, 50, 50, 50, 50, 50, 51, 52, 54, 56, 54, 51, 48, 45, 42, 39, 36,
+                    33, 30, 27, 24, 21, 19, 17, 15, 12, 9, 6, 2, 0, 0, 0, 0, 0, 0, 0, 0,
+                ],
+            ),
+        ];
+        for (scenario_id, heights) in traces {
+            for handle in [1, 8] {
+                let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 71);
+                sim.intern_rule_type_ids(&rules);
+                sim.resolve_type_handles(&rules);
+                sim.native_unique_ids =
+                    Some(NativeUniqueIdCursor::test_at_current_value(scenario_id - 1));
+                sim.set_next_stable_object_id_for_test(handle);
+                let id = sim
+                    .spawn_object("LCRF", "Americans", 14, 16, 0, &rules)
+                    .unwrap();
+                assert_eq!(id, handle);
+                assert_eq!(
+                    sim.entities().get(id).unwrap().native_unique_id(),
+                    scenario_id as i32
+                );
+                let grid = sim.path_grid_snapshot().unwrap();
+                for (frame, expected) in heights.into_iter().enumerate() {
+                    assert_eq!(sim.session.binary_frame(), frame as u32);
+                    if frame == 32 {
+                        sim.substrate
+                            .entities
+                            .get_mut(id)
+                            .unwrap()
+                            .locomotor
+                            .as_mut()
+                            .unwrap()
+                            .power_off();
+                    }
+                    sim.advance_tick(&[], Some(&rules), Some(&grid), None, 33);
+                    let unit = sim.entities().get(id).unwrap();
+                    let height = ground_pose::position_world_coord(&unit.position).z;
+                    assert_eq!(
+                        height, expected,
+                        "scenario {scenario_id}, handle {handle}, frame {frame}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

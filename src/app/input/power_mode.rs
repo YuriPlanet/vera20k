@@ -11,7 +11,6 @@ use crate::app::input::state::MatchInputState;
 use crate::app::match_runtime::session::SessionMode;
 use crate::app::types::PaintedAnchors;
 use crate::app::ui_sound::UiSounds;
-use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::Command;
 use crate::sim::world::Simulation;
@@ -77,7 +76,7 @@ pub fn disable(input: &MatchInputState, gadgets: &mut SidebarGadgetState) {
 /// Repair and Sell arms.
 pub fn admits(sim: &Simulation, rules: &RuleSet, stable_id: u64) -> bool {
     let control = sim.control_projection();
-    let (Some(player), Some((building, status))) = (
+    let (Some(_player), Some((building, status))) = (
         control.local_command_house(),
         sim.entities().get_with_status(stable_id),
     ) else {
@@ -86,8 +85,8 @@ pub fn admits(sim: &Simulation, rules: &RuleSet, stable_id: u64) -> bool {
     let Some(object) = sim.interner().object_type(building.type_ref(), rules) else {
         return false;
     };
-    building.category() == EntityCategory::Structure
-        && control.can_manage_from(building.owner(), player)
+    building.category().is_structure()
+        && control.can_manage(building.owner())
         && sim.object_is_selectable(stable_id, rules)
         && !object.is_1x1_with_undeploy()
         && !(rules.ares() && (status.is_warped_out() || sim.entities().is_under_emp(stable_id)))

@@ -509,4 +509,69 @@ mod tests {
         assert_eq!(reload_rules.simulation_config_hash(), bound_rules_hash);
         assert_eq!(reload.state_hash(), sim.state_hash());
     }
+
+    /// A rock the map places on a cliff's steep ramp stays there and units
+    /// walk around it.
+    #[test]
+    fn a_map_rock_on_a_steep_cell_blocks_the_path() {
+        use crate::map::authored_overlay::{AuthoredOverlayFinalizer, NativeOverlayMapShape};
+        use crate::map::cell_index::CellGrid;
+        use crate::map::map_file::AuthoredOverlayPackReceipt;
+        use crate::map::overlay::{OverlayDataPack, OverlayIdentityPack};
+        use crate::sim::pathfinding::{PathGrid, find_path};
+
+        const ROCK: (u16, u16) = (6, 6);
+        let root = TestDirectory::new("authored-steep-rock");
+        let assets = AssetManager::from_loose_root_for_test(root.path());
+        let mut rules = load_rules();
+        let overlays = crate::rules::overlay_types::OverlayTypeRegistry::from_ini(
+            &IniFile::from_str(
+                "[OverlayTypes]\n0=ROCK\n\
+                 [ROCK]\nIsARock=yes\nLand=Rock\nNoUseTileLandType=yes\n",
+            ),
+            None,
+        );
+        let load = |identity: Vec<u8>, sim: &mut Simulation, rules: &mut RuleSet| {
+            let mut terrain = crate::map::resolved_terrain::test_grid(
+                13,
+                13,
+                crate::map::resolved_terrain::test_loader_clear_cell,
+            );
+            terrain
+                .cell_mut_for_test(ROCK.0, ROCK.1)
+                .expect("steep cell")
+                .slope_type = 8;
+            let mut host = SimulationAuthoredLoadHost::new(sim, rules, &assets, "TEM", "TEMPERATE");
+            let payload = AuthoredOverlayFinalizer::new(
+                &mut terrain,
+                NativeOverlayMapShape::new(6, 6),
+                &overlays,
+                &Default::default(),
+                &std::collections::BTreeSet::from([0]),
+                4,
+                crate::rules::rule_policy::AuthoredCratePolicy::Keep,
+                &mut host,
+            )
+            .run(AuthoredOverlayPackReceipt::from_parts_for_test(
+                OverlayIdentityPack::from_decoded(identity, CellGrid::Retail),
+                OverlayDataPack::from_decoded(Vec::new(), CellGrid::Retail),
+            ))
+            .expect("load the overlay packs");
+            let overlay =
+                crate::sim::overlay_grid::OverlayGrid::from_finalized_map_payload(payload)
+                    .cell(ROCK.0, ROCK.1)
+                    .overlay_id;
+            let path = find_path(&PathGrid::from_resolved_terrain(&terrain), (6, 4), (6, 8))
+                .expect("open ground around the steep cell");
+            (overlay, path.contains(&ROCK))
+        };
+        let mut sim = Simulation::with_seed(0);
+        sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(700));
+
+        let empty = vec![u8::MAX; 512 * 7];
+        assert_eq!(load(empty.clone(), &mut sim, &mut rules), (None, true));
+        let mut rock = empty;
+        rock[usize::from(ROCK.1) * 512 + usize::from(ROCK.0)] = 0;
+        assert_eq!(load(rock, &mut sim, &mut rules), (Some(0), false));
+    }
 }

@@ -145,9 +145,14 @@ fn a_previous_layout_moves_every_cache_into_the_store_block_body() {
 
     let mut old = save_codec::serialize_previous(&snapshot, &previous).expect("old layout");
     let mut spans = Vec::new();
-    let _: (GameSnapshot, &[u8]) =
-        save_codec::deserialize_previous_with_removals(&old, previous, &mut Vec::new(), &mut spans)
-            .expect("old manager caches decode");
+    let _: (GameSnapshot, &[u8]) = save_codec::deserialize_previous_with_removals(
+        &old,
+        previous,
+        &mut Vec::new(),
+        &mut spans,
+        &mut Vec::new(),
+    )
+    .expect("old manager caches decode");
     assert!(
         spans.len() >= 6,
         "the old layout must carry the six entity caches"
@@ -160,7 +165,9 @@ fn a_previous_layout_moves_every_cache_into_the_store_block_body() {
     );
     migration::migrate(&mut old).expect("convert the manager caches");
 
-    let restored = GameSnapshot::load(&old).expect("converted snapshot").sim;
+    let restored_snapshot = GameSnapshot::load(&old).expect("converted snapshot");
+    assert!(restored_snapshot.saved_laser_trails.is_none());
+    let restored = restored_snapshot.sim;
     let carried = restored.entities().get(split).unwrap();
     assert!(carried.seldom.slave.cargo().is_empty());
     assert_eq!(restored.miner_of(carried).unwrap().cargo(), [ore]);

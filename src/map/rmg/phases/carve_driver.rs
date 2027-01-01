@@ -26,7 +26,7 @@ use super::adjacency;
 use super::bridge_deck;
 use super::carve::{CarveCtx, CarveRegions, try_carve_connector_at_cell};
 use super::connector::leniency;
-use super::regions::Regions;
+use super::regions::{Regions, boundary_in_map_order};
 use crate::map::rmg::RmgConstructionTrace;
 
 /// `101 * (1 + 2^-32) * 2^-32` — the accessibility roll, pre-divided.
@@ -146,7 +146,7 @@ pub(crate) fn carve_connectors_for_region(
         } else {
             (region, neighbour)
         };
-        let border = adjacency::border_cells_of(ctx.scratch, uphill.id);
+        let border = boundary_in_map_order(ctx.grid, ctx.scratch, uphill.id);
         if border.is_empty() {
             continue;
         }

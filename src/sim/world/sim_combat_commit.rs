@@ -8,15 +8,19 @@ use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
+use crate::sim::combat::combat_aoe::AreaDamageReceiver;
+use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::occupancy::CellObjectMember;
 use crate::sim::passenger;
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::radar::RadarEventRequest;
 use crate::sim::radar::RadarEventType;
+use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::util::fixed_math::SimFixed;
 
@@ -40,7 +44,6 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::light_sources::publish_cell_lighting_levels;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::next_native_runtime_id;
-use crate::sim::particles::spawn::maintain_damage_smoke_after_receive;
 use crate::sim::power_system::PowerStates;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::vision::FogState;
@@ -53,13 +56,55 @@ use crate::sim::world::building_after_destruction::BuildingRubble;
 use crate::sim::world::building_after_destruction::RubbleCell;
 use crate::sim::world::building_after_destruction::building_after_destruction;
 use crate::sim::world::client_world;
-use crate::sim::world::damage_consequences::commit_work_pending;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::sim_house_ownership::owner_is_human;
 use crate::sim::world::sim_navigation_rebuild::rebuild_dynamic_navigation_full;
 use crate::sim::world::sim_object_admission::admit_wave;
 use crate::sim::world::sim_state_access::effective_shared_cell_dummy;
 use crate::sim::world::techno_ai::wave_update_context;
+
+/// Grinding and warp weapons detonate at their owner. The caller commits
+/// the resulting hit through the normal projectile damage path.
+pub(crate) fn self_detonation(
+    entities: &EntityStore,
+    interner: &mut StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
+    object_id: u64,
+    weapon_name: &str,
+    damage_override: Option<i32>,
+    rules: &RuleSet,
+) -> Option<crate::sim::projectile::ProjectileDetonation> {
+    let weapon = rules.weapon(weapon_name)?;
+    let warhead_name = weapon.warhead.as_deref()?;
+    let (object, object_status) = entities.get_with_status(object_id)?;
+    let impact = crate::sim::movement::ground_pose::object_get_coords(
+        object,
+        object_status.on_bridge(),
+        terrain,
+    );
+    let owner = object.owner();
+    let warhead_ref = interner.intern(warhead_name);
+    let weapon_ref = interner.intern(&weapon.id);
+    let projectile = weapon
+        .projectile
+        .as_deref()
+        .map(|name| interner.intern(name));
+    Some(crate::sim::projectile::ProjectileDetonation {
+        projectile_id: object_id,
+        source_id: object_id,
+        target: crate::sim::projectile::ProjectileTarget::Entity(object_id),
+        impact: ProjectileCoord::new(impact.x, impact.y, impact.z),
+        payload: crate::sim::projectile::ProjectilePayload::new(
+            damage_override.unwrap_or(weapon.damage),
+            warhead_ref,
+            projectile,
+            weapon.bright,
+        )
+        .with_installed_weapon(Some(weapon_ref))
+        .with_source_house(Some(owner)),
+        reason: crate::sim::projectile::ProjectileDetonationReason::GrindingWeapon,
+    })
+}
 
 impl Simulation {
     /// The live CellClass level of a cell in the terrain the simulation owns,
@@ -69,6 +114,28 @@ impl Simulation {
     pub fn terrain_cell_level(&self, rx: u16, ry: u16) -> Option<u8> {
         terrain_cell_level(self.map.resolved_terrain.as_ref(), rx, ry)
     }
+}
+
+/// Unit's receiver retains a `Crashable=` type its Crash(0)
+/// latched (`0x00738475`) and any other type's sinking hull
+/// (`0x00738493`); their own AI terminal calls UnInit. A
+/// Magnetron's drop raises the crash latch too, and keeps nothing.
+fn retains_dying_hull(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    id: u64,
+) -> bool {
+    entities.get(id).is_some_and(|entity| {
+        if interner
+            .object_type(entity.type_ref(), rules)
+            .is_some_and(|object| object.crashable)
+        {
+            entity.crash.is_crashing()
+        } else {
+            entity.sinking().is_active()
+        }
+    })
 }
 
 /// The live CellClass level of a cell in the terrain the simulation owns,
@@ -130,24 +197,6 @@ impl Simulation {
         mut uninit_context: UninitContext<'_>,
     ) {
         match stage {
-            crate::sim::combat::FatalLifecycleStage::MaintainDamageSmoke { state } => {
-                maintain_damage_smoke_after_receive(
-                    &mut self.substrate,
-                    &self.interner,
-                    &mut self.terrain_objects,
-                    &mut self.scenario_rng,
-                    &mut self.native_unique_ids,
-                    &mut self.lifecycle_test_events,
-                    &mut self.projectiles,
-                    &self.effect_anims,
-                    &self.map.resolved_terrain,
-                    &self.map.shared_cell_dummy,
-                    &mut self.alpha_shapes,
-                    stable_id,
-                    state,
-                    rules,
-                );
-            }
             crate::sim::combat::FatalLifecycleStage::BeforeBuildingDestruction => {
                 // Building442625..44264C, after Techno701900 has completed
                 // its debris and synchronous death weapon. Garrison Scatter
@@ -155,7 +204,7 @@ impl Simulation {
                 // foundation marks and survivors. True Cargo is independent:
                 // DestructionEffects441F27 kills it after SpawnSurvivors.
                 // Native execution: tools/spatial_oracle/building_garrison_fatal.json.
-                if category != EntityCategory::Structure {
+                if !category.is_structure() {
                     return;
                 }
                 // 442625 gates SellBuilding(0,0) at 44263B on CanBeOccupied.
@@ -169,7 +218,7 @@ impl Simulation {
                         self,
                         rules,
                         stable_id,
-                        passenger::garrison_eject::GarrisonEjectMode::Release,
+                        passenger::garrison_eject::GarrisonEjectMode::Destroyed,
                         uninit_context.effects(),
                     );
                 }
@@ -181,30 +230,12 @@ impl Simulation {
                 if !matches!(category, EntityCategory::Unit | EntityCategory::Structure) {
                     return;
                 }
-                // Unit's receiver retains a `Crashable=` type its Crash(0)
-                // latched (`0x00738475`) and any other type's sinking hull
-                // (`0x00738493`); their own AI terminal calls UnInit. A
-                // Magnetron's drop raises the crash latch too, and keeps nothing.
-                if self
-                    .substrate
-                    .entities
-                    .get(stable_id)
-                    .is_some_and(|entity| {
-                        if self
-                            .object_type(entity.type_ref(), rules)
-                            .is_some_and(|object| object.crashable)
-                        {
-                            entity.crash.is_crashing()
-                        } else {
-                            entity.sinking().is_active()
-                        }
-                    })
-                {
+                if retains_dying_hull(&self.substrate.entities, &self.interner, rules, stable_id) {
                     return;
                 }
                 // `BuildingClass::AfterDestruction @ 0x00441F60` follows the
                 // dying building's UnInit and reads its type and Location.
-                let destroyed_building = (category == EntityCategory::Structure)
+                let destroyed_building = (category.is_structure())
                     .then(|| self.substrate.entities.get(stable_id))
                     .flatten()
                     .map(|building| {
@@ -344,11 +375,7 @@ impl Simulation {
                 rules,
             )
         {
-            return damage_consequences::DamageCommitReceipt {
-                area_result: None,
-                structure_destroyed: false,
-                bridge_state_changed: false,
-            };
+            return damage_consequences::DamageCommitReceipt {};
         }
         #[cfg(any(test, feature = "test-support"))]
         let observed_direct = match &visit {
@@ -378,7 +405,9 @@ impl Simulation {
             rules,
             frame_effects,
         ) {
-            return self.commit_no_fire(rules, frame_effects);
+            return damage_consequences::DamageConsequences::no_fire(&self.map)
+                .map(|pending| pending.commit(self, rules, frame_effects))
+                .unwrap_or_default();
         }
         let mut run =
             crate::sim::combat::world_receiver::ReceiverRun::default().with_effects(frame_effects);
@@ -393,6 +422,9 @@ impl Simulation {
             &mut emit,
             &mut pings,
         );
+        // A plain bullet's shot commits nothing of its own, so what it left
+        // for the world (a Wasm module's `ProjectileIncoming`) applies here.
+        self.apply_call_follow_ups(rules, run.effects());
         let crate::sim::combat::CombatEmit {
             effects,
             fire_events,
@@ -413,45 +445,26 @@ impl Simulation {
         receipt
     }
 
-    /// The commit of a visit that fires nothing: no consequences, but it
-    /// still delivers the overlay grid's pending navigation receipts and the
-    /// smudge grid's dirty cells, as [`Self::commit_fire_visit`] does.
-    pub(crate) fn commit_no_fire(
-        &mut self,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> damage_consequences::DamageCommitReceipt {
-        // With neither pending, the commit writes nothing.
-        if !commit_work_pending(
-            self.map.overlay_grid.as_ref(),
-            self.map.smudge_grid.as_ref(),
-        ) {
-            return damage_consequences::DamageCommitReceipt::default();
-        }
-        damage_consequences::DamageConsequences::live_fire(
-            Default::default(),
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-        )
-        .commit(self, rules, frame_effects)
-    }
-
-    /// Commit a completed Bullet's detonation while its current Logic slot and
-    /// physical object are still present. The caller retires the Bullet only
-    /// after this transaction returns.
-    pub(crate) fn commit_logic_projectile_detonations(
+    /// Commit completed detonations through the Bullet receiver chain: a
+    /// Bullet's own, while its current Logic slot and physical object are still
+    /// present (the caller retires it only after this transaction returns), or
+    /// the shots an attached effect, a shield or a crit fires. Returns whether
+    /// a bridge changed.
+    pub fn commit_projectile_detonations(
         &mut self,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         detonations: &[crate::sim::projectile::ProjectileDetonation],
         frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    ) {
         if detonations.is_empty() {
-            return false;
+            return;
         }
         let mut run =
             crate::sim::combat::world_receiver::ReceiverRun::default().with_effects(frame_effects);
+        // One visit's detonations are one bullet's.
+        self.projectiles
+            .begin_detonation(detonations[0].projectile_id);
         let commit = crate::sim::combat::world_receiver::commit_projectiles(
             self,
             &mut run,
@@ -459,24 +472,22 @@ impl Simulation {
             rules,
             overlay_registry,
         );
+        self.projectiles.end_detonation();
         let terrain_navigation_changed_cells = run.finish();
 
         #[cfg(any(test, feature = "test-support"))]
         if let Some(fixture) = self.receiver_fixture.as_mut() {
-            let changed = commit.effects.bridge_state_changed;
             fixture
                 .tail_effects
                 .push((commit.effects, commit.under_attack_events));
-            return changed;
+            return;
         }
-        self.absorb_noncombat_damage_effects(
-            rules,
+        let _ = damage_consequences::DamageConsequences::immediate(
             commit.effects,
             commit.under_attack_events,
             terrain_navigation_changed_cells,
-            frame_effects,
         )
-        .bridge_state_changed
+        .commit(self, rules, frame_effects);
     }
 }
 
@@ -775,31 +786,29 @@ impl Simulation {
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let mut bridge_state_changed = false;
+        let bridges_before = self.navigation_requests.bridge_generation();
         let mut index = 0;
         let prev_deferred = self.substrate.logic.is_deferred_removals();
         self.substrate.logic.flush_deferred_removals();
         while index < self.substrate.logic.len() {
             let stable_id = self.substrate.logic.as_slice()[index];
             if stable_id >= first_tail_id && !self.substrate.entities.contains(stable_id) {
-                bridge_state_changed |= self
-                    .object_ai_visit_one_with_effects(
-                        stable_id,
-                        rules,
-                        &mut techno_ai::ObjectAiCtx {
-                            effects: frame_effects.reborrow(),
-                            overlay_registry,
-                            ..techno_ai::ObjectAiCtx::default()
-                        },
-                    )
-                    .bridge_state_changed;
+                self.object_ai_visit_one_with_effects(
+                    stable_id,
+                    rules,
+                    &mut techno_ai::ObjectAiCtx {
+                        effects: frame_effects.reborrow(),
+                        overlay_registry,
+                        ..techno_ai::ObjectAiCtx::default()
+                    },
+                );
             }
             index += 1;
         }
         if prev_deferred {
             self.substrate.logic.begin_deferred_removals();
         }
-        bridge_state_changed
+        self.navigation_requests.bridge_generation() != bridges_before
     }
 
     /// Walk one Wave damage request in recorded-cell and current Cell-list
@@ -826,22 +835,6 @@ impl Simulation {
             return;
         }
 
-        use crate::sim::occupancy::CellObjectMember as CellObject;
-
-        /// The cell's object list `WaveClass::DamageArea @ 0x0075F330` walks (the
-        /// bridge layer's when its height test picks it), in its current order.
-        fn current_order(
-            occupancy: &crate::sim::occupancy::OccupancyGrid,
-            terrain_objects: &crate::sim::terrain_object::TerrainObjectStore,
-            rx: u16,
-            ry: u16,
-            layer: MovementLayer,
-        ) -> Vec<CellObject> {
-            occupancy
-                .cell_objects(rx, ry, layer, terrain_objects.members_at((rx, ry)))
-                .collect()
-        }
-
         let mut run =
             crate::sim::combat::world_receiver::ReceiverRun::default().with_effects(frame_effects);
         // Wave's synchronous receiver (0x0075F42C) can detonate a DeathWeapon
@@ -852,290 +845,129 @@ impl Simulation {
         let mut effects = crate::sim::combat::DeathEffects::default();
         let mut under_attack_events = Vec::new();
 
-        {
-            for recorded in &request.recorded_cells {
-                let cell = recorded.current_cell(self.map.resolved_terrain.as_ref());
-                // GetWeapon(0) is re-entered exactly once per cell, with the
-                // owner's current rank. A null owner aborts DamageArea before
-                // any receiver, wall, cliff, or RNG work.
-                let Some(firer) = self
-                    .waves
-                    .get(request.wave_id)
-                    .and_then(|wave| wave.owner_id())
-                    .and_then(|id| self.substrate.entities.get(id))
-                else {
-                    break;
-                };
-                let Some(object_type) = self.interner.object_type(firer.type_ref(), rules) else {
-                    break;
-                };
-                // Ares WaveClass_DamageCell (Ares.dll 10056FA0, hook
-                // 0x75F38F) skips GetWeapon(0) for the wave's own weapon.
-                // NPatch item 14 (#2944) re-selects the emitting FireAt slot;
-                // a slot with no weapon aborts the area like a null
-                // GetWeapon result, without falling back to the primary.
-                let weapon_name = match request.ares_weapon {
-                    Some(weapon) => Some(self.interner.resolve(weapon)),
-                    None => {
-                        let emitting = rules.waves_follow_emitting_weapon().then(|| {
-                            self.waves
-                                .get(request.wave_id)
-                                .and_then(|wave| wave.emitting_weapon_index())
-                        });
-                        match emitting {
-                            Some(Some(index)) => {
-                                crate::sim::combat::combat_weapon::weapon_for_index(
-                                    object_type,
-                                    firer.veterancy.rank(),
-                                    index,
-                                )
-                                .and_then(|record| record.weapon_id)
-                            }
-                            _ => crate::sim::combat::combat_weapon::primary_for_tier(
-                                object_type,
-                                firer.veterancy.rank(),
-                            ),
-                        }
-                    }
-                };
-                let Some(weapon) = weapon_name.and_then(|name| rules.weapon(name)) else {
-                    break;
-                };
-                let raw_ambient_damage = weapon.ambient_damage;
-                // Phobos `WaveClass_DamageAI_AmbientDamageWarhead` (0x75F39D):
-                // `AmbientDamage.Warhead` takes the place of `Warhead=` for
-                // every receiver and the wall check of this cell.
-                let Some(warhead_name) = weapon.ambient_damage_warhead(rules) else {
-                    break;
-                };
-                let warhead_ref = self.interner.intern(warhead_name);
-                // Phobos `WaveClass_DamageAI_AmbientDamageIgnoreTarget`
-                // (0x75F415): the per-weapon answer 0x75F39D stored for the
-                // owner's weapon skips the wave's own target.
-                let ignore_target = weapon.ambient_damage_ignore_target(
-                    rules.phobos(),
-                    rules.phobos_globals.ambient_damage_ignore_target,
-                );
-                let mut shared_damage = raw_ambient_damage;
-
-                // The shared dummy is still a native CellClass entry, so the
-                // GetWeapon(0) call above belongs to it too. Its final stamped
-                // coordinate cannot own a real cell list, wall, or cliff.
-                if !cell.real {
-                    continue;
-                }
-                let (Ok(rx), Ok(ry)) = (u16::try_from(cell.rx), u16::try_from(cell.ry)) else {
-                    continue;
-                };
-                let layer = if crate::sim::cell_kernel::selects_infantry_bridge_layer(
-                    cell.structural_bridge,
-                    cell.level as u8,
-                    request.wave_z,
-                ) {
-                    MovementLayer::Bridge
-                } else {
-                    MovementLayer::Ground
-                };
-
-                let mut current = current_order(
-                    &self.substrate.occupancy,
+        for recorded in &request.recorded_cells {
+            let cell = recorded.current_cell(self.map.resolved_terrain.as_ref());
+            let Some(hit) = wave_cell_hit(
+                &self.waves,
+                &self.substrate.entities,
+                &mut self.interner,
+                rules,
+                request,
+            ) else {
+                break;
+            };
+            // The shared dummy is still a native CellClass entry, so the
+            // GetWeapon(0) call above belongs to it too. Its final stamped
+            // coordinate cannot own a real cell list, wall, or cliff.
+            if !cell.real {
+                continue;
+            }
+            let (Ok(rx), Ok(ry)) = (u16::try_from(cell.rx), u16::try_from(cell.ry)) else {
+                continue;
+            };
+            let layer = if crate::sim::cell_kernel::selects_infantry_bridge_layer(
+                cell.structural_bridge,
+                cell.level as u8,
+                request.wave_z,
+            ) {
+                MovementLayer::Bridge
+            } else {
+                MovementLayer::Ground
+            };
+            let mut shared_damage = hit.ambient_damage;
+            let mut current = wave_cell_objects(
+                &self.substrate.occupancy,
+                &self.terrain_objects,
+                (rx, ry),
+                layer,
+            )
+            .first()
+            .copied();
+            while let Some(object) = current {
+                if let Some(receiver) = wave_cell_receiver(
+                    &self.waves,
+                    &self.substrate.entities,
                     &self.terrain_objects,
+                    request.wave_id,
+                    &hit,
+                    object,
+                    (rx, ry),
+                    shared_damage,
+                ) {
+                    #[cfg(any(test, feature = "test-support"))]
+                    self.trace_lifecycle_for_test(LifecycleTestEvent::WaveDamageReceiverSelected {
+                        wave_id: request.wave_id,
+                        target_id: match object {
+                            CellObjectMember::Entity(id) | CellObjectMember::Terrain(id) => id,
+                        },
+                        scenario_rng_state: self.scenario_rng.state(),
+                    });
+                    let (nested, damage) = crate::sim::combat::world_receiver::commit_receiver(
+                        self,
+                        &mut run,
+                        receiver,
+                        rules,
+                        overlay_registry,
+                        &mut under_attack_events,
+                    );
+                    shared_damage = damage;
+                    effects.append(nested);
+                }
+
+                // Native loads current->NextObject only after its callback.
+                // If UnInit unlinked the current object, its represented
+                // list link is gone and this walk terminates; a casualty its
+                // predecessor links past keeps it.
+                current = self.substrate.occupancy.next_member(
                     rx,
                     ry,
                     layer,
-                )
-                .first()
-                .copied();
-                while let Some(receiver_object) = current {
-                    // Wave75F3E9 reads its current owner again for the comparison
-                    // and arg4. A prior callback can have cleared it; arg7 is always null.
-                    let firer = self
-                        .waves
-                        .get(request.wave_id)
-                        .and_then(|wave| wave.owner_id());
-                    let receiver = match receiver_object {
-                        CellObject::Entity(id)
-                            if Some(id) != firer && self.substrate.entities.is_live_on_map(id) =>
-                        {
-                            let ignored = ignore_target
-                                && self
-                                    .waves
-                                    .get(request.wave_id)
-                                    .and_then(|wave| wave.target_ref())
-                                    == Some(TargetKind::Entity(id));
-                            if ignored {
-                                None
-                            } else {
-                                let event = crate::sim::combat::EntityDamageEvent::direct_receiver(
-                                    id,
-                                    shared_damage,
-                                    0,
-                                    firer.unwrap_or(crate::sim::combat::RAD_NO_ATTACKER),
-                                    None,
-                                    warhead_ref,
-                                    crate::sim::combat::ReceiverCallFlags {
-                                        ignore_defenses: false,
-                                        arg6: false,
-                                    },
-                                );
-                                Some(crate::sim::combat::combat_aoe::AreaDamageReceiver::Entity(
-                                    event,
-                                ))
-                            }
-                        }
-                        CellObject::Terrain(id)
-                            if self
-                                .terrain_objects
-                                .get(id)
-                                .is_some_and(|tree| tree.is_live() && tree.health() > 0) =>
-                        {
-                            // Wave75F415 compares WaveClass+0xBC Target with the
-                            // receiver's ObjectClass* for every object, terrain
-                            // included.
-                            let ignored = ignore_target
-                                && self
-                                    .waves
-                                    .get(request.wave_id)
-                                    .and_then(|wave| wave.target_ref())
-                                    == Some(TargetKind::Entity(id));
-                            if ignored {
-                                None
-                            } else {
-                                Some(crate::sim::combat::combat_aoe::AreaDamageReceiver::Terrain(
-                                    crate::sim::combat::TerrainDamageEvent {
-                                        stable_id: id,
-                                        rx,
-                                        ry,
-                                        damage: shared_damage,
-                                        distance_leptons: 0,
-                                        warhead_ref,
-                                        near_center_ic_isolation_eligible: false,
-                                        damage_writeback: None,
-                                    },
-                                ))
-                            }
-                        }
-                        _ => None,
-                    };
-                    if let Some(receiver) = receiver {
-                        #[cfg(any(test, feature = "test-support"))]
-                        self.trace_lifecycle_for_test(
-                            LifecycleTestEvent::WaveDamageReceiverSelected {
-                                wave_id: request.wave_id,
-                                target_id: match receiver_object {
-                                    CellObject::Entity(id) | CellObject::Terrain(id) => id,
-                                },
-                                scenario_rng_state: self.scenario_rng.state(),
-                            },
-                        );
-                        let (nested, damage) = crate::sim::combat::world_receiver::commit_receiver(
-                            self,
-                            &mut run,
-                            receiver,
-                            rules,
-                            overlay_registry,
-                            &mut under_attack_events,
-                        );
-                        shared_damage = damage;
-                        effects.append(nested);
-                    }
-
-                    // Native loads current->NextObject only after its callback.
-                    // If UnInit removed the current object, its represented
-                    // list link is gone and this walk terminates.
-                    let order = current_order(
-                        &self.substrate.occupancy,
-                        &self.terrain_objects,
-                        rx,
-                        ry,
-                        layer,
-                    );
-                    current = order
-                        .iter()
-                        .position(|&item| item == receiver_object)
-                        .and_then(|index| order.get(index + 1).copied());
-                }
-
-                // ChainReaction's Wave-tail callee (75F44A..75F45F) is a bare
-                // RET; Ares 3.0 fills it with CellChainReact (10050DD0). Wall
-                // damage follows receivers and reloads raw AmbientDamage,
-                // ignoring the shared mutable occupant value.
-                if rules.ares()
-                    && overlay_chain_reacts(
-                        self.map.overlay_grid.as_ref(),
-                        (rx, ry),
-                        overlay_registry,
-                    )
-                {
-                    self.ares_cell_chain_react((rx, ry), rules, overlay_registry, run.effects());
-                }
-                let mut destroyed_walls = Vec::new();
-                if let (Some(grid), Some(registry)) =
-                    (self.map.overlay_grid.as_mut(), overlay_registry)
-                    && let Some(overlay_id) = grid.cell(rx, ry).overlay_id
-                    && let Some(flags) = registry.flags(overlay_id)
-                {
-                    let _chain_reaction_no_op = flags.chain_reaction;
-                    // Ares 3.0 WaveClass_DamageCell_Wall (1005D7A0, hook
-                    // 0x75F46E): only a weapon whose Warhead is `Wall=yes`
-                    // damages the wall.
-                    if flags.wall
-                        && (!rules.wave_wall_needs_wall_warhead()
-                            || rules
-                                .warhead(warhead_name)
-                                .is_some_and(|warhead| warhead.wall))
-                    {
-                        let wall = {
-                            let mut host = SimulationWallRuntimeHost {
-                                buildings: self.substrate.wall_buildings(&self.interner, rules),
-                                dirty_cells: &mut self.dirty_cells,
-                                zone_grid: &mut self.map.zone_grid,
-                                path_grid: &mut self.map.path_grid,
-                                bridge_state: self.map.bridge_state.as_ref(),
-                                playfield_bounds: self.playfield_bounds,
-                            };
-                            crate::sim::overlay_grid::damage_wall_overlay_with_runtime_host(
-                                grid,
-                                registry,
-                                self.map.resolved_terrain.as_mut(),
-                                crate::sim::overlay_grid::WallPointerTarget::Real(rx, ry),
-                                raw_ambient_damage,
-                                rules.adjacent_wall_damage(),
-                                &mut self.scenario_rng,
-                                Some(&mut host),
-                                rules.general.collapse_isolated_fences,
-                            )
-                        };
-                        #[cfg(any(test, feature = "test-support"))]
-                        effects.wall_mutations.extend(wall.mutations);
-                        destroyed_walls = wall.destroyed_cells;
-                    }
-                }
-                // Fix Original Gameplay Bugs: the wave's wall damage
-                // (480CB0 at 75F46E) has no detach sweep, so whoever
-                // force-fires the wall keeps firing at the ground (Phobos
-                // 0x480EF6, 0x4808A9).
-                if rules.detaches_destroyed_wall_targets() {
-                    for (wall_x, wall_y) in destroyed_walls {
-                        self.stop_all_targeting_target(
-                            TargetKind::Cell(wall_x, wall_y),
-                            rules,
-                            run.effects(),
-                        );
-                    }
-                }
-
-                // The cliff tail is independent of damage magnitude and
-                // Warhead.
-                self.roll_cliff_collapse(
-                    rx,
-                    ry,
-                    rules,
-                    overlay_registry,
-                    run.effects(),
-                    &mut effects,
+                    self.terrain_objects.members_at((rx, ry)),
+                    object,
                 );
             }
+
+            // ChainReaction's Wave-tail callee (75F44A..75F45F) is a bare
+            // RET; Ares 3.0 fills it with CellChainReact (10050DD0). Wall
+            // damage follows receivers and reloads raw AmbientDamage,
+            // ignoring the shared mutable occupant value.
+            if rules.ares()
+                && overlay_chain_reacts(self.map.overlay_grid.as_ref(), (rx, ry), overlay_registry)
+            {
+                self.ares_cell_chain_react((rx, ry), rules, overlay_registry, run.effects());
+            }
+            let wall = damage_wave_cell_wall(
+                self.playfield_bounds,
+                &self.substrate,
+                &self.interner,
+                &mut self.scenario_rng,
+                &mut self.map,
+                &mut self.dirty_cells,
+                rules,
+                overlay_registry,
+                &hit,
+                (rx, ry),
+            )
+            .unwrap_or_default();
+            #[cfg(any(test, feature = "test-support"))]
+            effects.wall_mutations.extend(wall.mutations);
+            // Fix Original Gameplay Bugs: the wave's wall damage
+            // (480CB0 at 75F46E) has no detach sweep, so whoever
+            // force-fires the wall keeps firing at the ground (Phobos
+            // 0x480EF6, 0x4808A9).
+            if rules.detaches_destroyed_wall_targets() {
+                for (wall_x, wall_y) in wall.destroyed_cells {
+                    self.stop_all_targeting_target(
+                        TargetKind::Cell(wall_x, wall_y),
+                        rules,
+                        run.effects(),
+                    );
+                }
+            }
+
+            // The cliff tail is independent of damage magnitude and
+            // Warhead.
+            self.roll_cliff_collapse(rx, ry, rules, overlay_registry, run.effects(), &mut effects);
         }
 
         let terrain_navigation_changed_cells = run.finish();
@@ -1143,13 +975,12 @@ impl Simulation {
             self.map.real_cell_bridge_flags_0x1180 =
                 terrain.capture_real_cell_bridge_flags_0x1180();
         }
-        self.absorb_noncombat_damage_effects(
-            rules,
+        damage_consequences::DamageConsequences::immediate(
             effects,
             under_attack_events,
             terrain_navigation_changed_cells,
-            frame_effects,
-        );
+        )
+        .commit(self, rules, frame_effects);
     }
 
     /// The destroyable-cliff roll Wave `DamageArea` and the railgun line
@@ -1175,183 +1006,101 @@ impl Simulation {
         )]
         effects: &mut crate::sim::combat::DeathEffects,
     ) {
-        let destroyable_cliff = self
+        let playfield_bounds = self.playfield_bounds();
+        let Some(collapse) = collapse_rolled_cliff(
+            playfield_bounds,
+            &self.substrate.entities,
+            &self.interner,
+            &mut self.scenario_rng,
+            &mut self.lighting_sources,
+            &mut self.map,
+            rules,
+            overlay_registry,
+            (rx, ry),
+        ) else {
+            return;
+        };
+        // Pass three's externally represented effects remain
+        // strictly interleaved: detach this CellClass target,
+        // then dirty this radar cell, in old-TMP row order.
+        for &coord in &collapse.original_footprint {
+            // Map5814D4/581BE6:70D4A0 then radar, per old footprint cell.
+            let _receipt = self.stop_all_targeting_target(
+                TargetKind::Cell(coord.0, coord.1),
+                rules,
+                frame_effects,
+            );
+            #[cfg(any(test, feature = "test-support"))]
+            effects.cell_target_detaches.extend(_receipt.cell_detaches);
+            self.dirty_cells.mark_radar([coord]);
+        }
+        for &coord in &collapse.original_footprint {
+            self.dirty_cells.mark_tactical_once(coord);
+        }
+
+        // Resolve the three types in native order, then make
+        // two row-major attempts at each of the 15 grid cells.
+        // Every representable allocation is successful, so
+        // each attempt consumes type, X, Y, and delay draws.
+        let anim_types = crate::rules::effect_asset_catalog::CLIFF_COLLAPSE_ANIMS
+            .map(|name| self.interner.intern(name));
+        for &cell in &collapse.animation_cells {
+            for _ in 0..2 {
+                let (descriptor, world_coord) = cliff_collapse_anim(
+                    &mut self.scenario_rng,
+                    self.map.resolved_terrain.as_ref(),
+                    anim_types,
+                    cell,
+                );
+                // AnimClass construction completes before the
+                // next attempt selects its type. This matters
+                // when the selected AnimType consumes Scenario
+                // RNG for RandomRate during construction.
+                let _ = self.spawn_anim_at_world(rules, descriptor, world_coord);
+            }
+        }
+        let terrain = self
             .map
             .resolved_terrain
             .as_ref()
-            .is_some_and(|terrain| terrain.is_destroyable_cliff(rx, ry));
-        if destroyable_cliff {
-            let chance_draw = self.scenario_rng.next_range_u32_inclusive(0, 99) as i32;
-            if chance_draw < rules.combat_damage.collapse_chance
-                && let Some(mutation) = self.map.resolved_terrain.as_mut().and_then(|terrain| {
-                    terrain.collapse_destroyable_cliff_terrain(
-                        rx,
-                        ry,
-                        overlay_registry.and_then(|registry| registry.cliff_back_rock()),
-                        |cell_x, cell_y| {
-                            if let Some(grid) = self.map.overlay_grid.as_mut() {
-                                let _ = grid.clear_overlay(cell_x, cell_y);
-                            }
-                            if let Some(grid) = self.map.smudge_grid.as_mut() {
-                                let _ = grid.clear_cell_slot(cell_x, cell_y);
-                            }
-                        },
-                    )
-                })
-            {
-                // Cliff stamps change Cell+11B without refreshing
-                // retained lighting; publish geometry before any later
-                // ordered source/owner callback samples these cells.
-                publish_cell_lighting_levels(
-                    &mut self.lighting_sources,
-                    self.map.resolved_terrain.as_ref(),
-                    mutation
-                        .original_footprint
-                        .iter()
-                        .chain(&mutation.changed_cells)
-                        .copied(),
-                );
-                // Native performs one complete zone rebuild after the
-                // two sparse stamps and before its three footprint
-                // passes. The Rust navigation owner rebuilds all
-                // movement zones as the corresponding single unit.
-                if let (Some(zones), Some(terrain)) = (
-                    self.map.zone_grid.as_mut(),
-                    self.map.resolved_terrain.as_ref(),
-                ) {
-                    for &(rx, ry) in &mutation.recalculated_cells {
-                        let _ = zones.refresh_base_cell_attributes_at(terrain, rx, ry);
-                    }
-                }
-                rebuild_dynamic_navigation_full(
-                    self.playfield_bounds(),
-                    &self.substrate.entities,
-                    &self.interner,
-                    &mut self.map.zone_grid,
-                    &mut self.map.path_grid,
-                    &mut self.map.structure_navigation_cells,
-                    self.map.resolved_terrain.as_ref(),
-                    self.map.bridge_state.as_ref(),
-                    self.map.overlay_grid.as_ref(),
-                    rules,
-                );
-
-                // Pass three's externally represented effects remain
-                // strictly interleaved: detach this CellClass target,
-                // then dirty this radar cell, in old-TMP row order.
-                for &coord in &mutation.original_footprint {
-                    // Map5814D4/581BE6:70D4A0 then radar, per old footprint cell.
-                    let _receipt = self.stop_all_targeting_target(
-                        TargetKind::Cell(coord.0, coord.1),
-                        rules,
-                        frame_effects,
-                    );
-                    #[cfg(any(test, feature = "test-support"))]
-                    effects.cell_target_detaches.extend(_receipt.cell_detaches);
-                    self.dirty_cells.mark_radar([coord]);
-                }
-                for &coord in &mutation.original_footprint {
-                    self.dirty_cells.mark_tactical_once(coord);
-                }
-
-                // Resolve the three types in native order, then make
-                // two row-major attempts at each of the 15 grid cells.
-                // Every representable allocation is successful, so
-                // each attempt consumes type, X, Y, and delay draws.
-                let anim_types = crate::rules::effect_asset_catalog::CLIFF_COLLAPSE_ANIMS
-                    .map(|name| self.interner.intern(name));
-                for &(cell_x, cell_y) in &mutation.animation_cells {
-                    for _ in 0..2 {
-                        let type_index = self.scenario_rng.next_range_u32_inclusive(0, 2) as usize;
-                        // 0x0058173A..0x005817C1, 0x00581E40..0x00581EC7: the
-                        // first draw offsets Y, the second X.
-                        let jitter_y = self.scenario_rng.next_range_u32_inclusive(0, 16) as i32 - 8;
-                        let jitter_x =
-                            self.scenario_rng.next_range_u32_inclusive(0, 24) as i32 - 12;
-                        let level = self
-                            .map
-                            .resolved_terrain
-                            .as_ref()
-                            .expect("collapse terrain retained")
-                            .collapse_animation_level(cell_x, cell_y);
-                        let delay = self.scenario_rng.next_range_u32_inclusive(0, 2) as u16;
-                        let world_coord = crate::sim::anim_class::AnimWorldCoord {
-                            x: i32::from(cell_x)
-                                .wrapping_mul(256)
-                                .wrapping_add(128)
-                                .wrapping_add(jitter_x),
-                            y: i32::from(cell_y)
-                                .wrapping_mul(256)
-                                .wrapping_add(128)
-                                .wrapping_add(jitter_y),
-                            z: i32::from(level).wrapping_mul(104),
-                        };
-                        let mut descriptor = crate::sim::components::AnimClassSpawnDescriptor::new(
-                            anim_types[type_index],
-                            cell_x as u16,
-                            cell_y as u16,
-                            SimFixed::from_num(128 + jitter_x),
-                            SimFixed::from_num(128 + jitter_y),
-                            level as u8,
-                        );
-                        descriptor.delay = delay;
-                        descriptor.loop_count = 1;
-                        descriptor.draw_flags = 0x600;
-                        descriptor.z_adjust = 0;
-                        descriptor.reverse = false;
-                        // AnimClass construction completes before the
-                        // next attempt selects its type. This matters
-                        // when the selected AnimType consumes Scenario
-                        // RNG for RandomRate during construction.
-                        let _ = self.spawn_anim_at_world(rules, descriptor, world_coord);
-                    }
-                }
-
-                let terrain = self
-                    .map
-                    .resolved_terrain
-                    .as_ref()
-                    .expect("collapse terrain retained");
-                for &(cell_x, cell_y) in &mutation.changed_cells {
-                    if let Some(cell) = terrain.cell(cell_x, cell_y) {
-                        self.map.dynamic_terrain_cells.record(cell);
-                    }
-                }
+            .expect("collapse terrain retained");
+        for &(cell_x, cell_y) in &collapse.changed_cells {
+            if let Some(cell) = terrain.cell(cell_x, cell_y) {
+                self.map.dynamic_terrain_cells.record(cell);
             }
         }
     }
 
-    /// Complete one direct object ReceiveDamage call before its caller resumes.
-    /// Unlike Apply_area_damage, a direct call has no collected area or area-wide
-    /// Iron Curtain isolation decision. Nested deaths, world mutations and their
-    /// publication finish before a live cell-list caller reads its successor.
+    /// Complete one direct object ReceiveDamage call before its caller resumes:
+    /// a Techno's or a Terrain object's, whose `ignore_defenses` argument its
+    /// event carries. Unlike Apply_area_damage, a direct call has no collected
+    /// area or area-wide Iron Curtain isolation decision. Nested deaths, world
+    /// mutations and their publication finish before a live cell-list caller
+    /// reads its successor.
     pub fn commit_direct_damage_receiver(
         &mut self,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        event: crate::sim::combat::EntityDamageEvent,
+        receiver: impl Into<crate::sim::combat::combat_aoe::AreaDamageReceiver>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> damage_consequences::DamageCommitReceipt {
         let mut run =
             crate::sim::combat::world_receiver::ReceiverRun::default().with_effects(frame_effects);
         let mut under_attack_events = Vec::new();
-        let effects = crate::sim::combat::world_receiver::commit_entities(
+        let (effects, _) = crate::sim::combat::world_receiver::commit_receiver(
             self,
             &mut run,
-            std::slice::from_ref(&event),
-            Some(false),
+            receiver.into(),
             rules,
             overlay_registry,
             &mut under_attack_events,
         );
-        let terrain_navigation_changed_cells = run.finish();
-        self.absorb_noncombat_damage_effects(
-            rules,
+        damage_consequences::DamageConsequences::immediate(
             effects,
             under_attack_events,
-            terrain_navigation_changed_cells,
-            frame_effects,
+            run.finish(),
         )
+        .commit(self, rules, frame_effects)
     }
 
     /// `ReceiveDamage(&Health, 0, C4Warhead=, NULL, 1, 1, NULL)` (vt+0x16C):
@@ -1374,6 +1123,319 @@ impl Simulation {
             rules,
         )
     }
+}
+
+/// What a collapsed cliff leaves for its detach, dirty and animation passes.
+struct CliffCollapse {
+    original_footprint: Vec<(u16, u16)>,
+    animation_cells: Vec<(i16, i16)>,
+    changed_cells: Vec<(u16, u16)>,
+}
+
+/// The terrain half of [`Simulation::roll_cliff_collapse`]: the draw, then the
+/// collapse's two sparse stamps and everything they publish before any detach.
+/// `None` when the cell is no destroyable cliff or the draw spares it.
+fn collapse_rolled_cliff(
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rng: &mut SimRng,
+    lighting_sources: &mut crate::sim::light_sources::LightingSources,
+    map: &mut WorldMap,
+    rules: &RuleSet,
+    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    (rx, ry): (u16, u16),
+) -> Option<CliffCollapse> {
+    let terrain = map
+        .resolved_terrain
+        .as_mut()
+        .filter(|terrain| terrain.is_destroyable_cliff(rx, ry))?;
+    let chance_draw = rng.next_range_u32_inclusive(0, 99) as i32;
+    if chance_draw >= rules.combat_damage.collapse_chance {
+        return None;
+    }
+    let mutation = terrain.collapse_destroyable_cliff_terrain(
+        rx,
+        ry,
+        overlay_registry.and_then(|registry| registry.cliff_back_rock()),
+        |cell_x, cell_y| {
+            if let Some(grid) = map.overlay_grid.as_mut() {
+                let _ = grid.clear_overlay(cell_x, cell_y);
+            }
+            if let Some(grid) = map.smudge_grid.as_mut() {
+                let _ = grid.clear_cell_slot(cell_x, cell_y);
+            }
+        },
+    )?;
+    // Cliff stamps change Cell+11B without refreshing
+    // retained lighting; publish geometry before any later
+    // ordered source/owner callback samples these cells.
+    publish_cell_lighting_levels(
+        lighting_sources,
+        map.resolved_terrain.as_ref(),
+        mutation
+            .original_footprint
+            .iter()
+            .chain(&mutation.changed_cells)
+            .copied(),
+    );
+    // Native performs one complete zone rebuild after the
+    // two sparse stamps and before its three footprint
+    // passes. The Rust navigation owner rebuilds all
+    // movement zones as the corresponding single unit.
+    if let (Some(zones), Some(terrain)) = (map.zone_grid.as_mut(), map.resolved_terrain.as_ref()) {
+        for &(rx, ry) in &mutation.recalculated_cells {
+            let _ = zones.refresh_base_cell_attributes_at(terrain, rx, ry);
+        }
+    }
+    rebuild_dynamic_navigation_full(
+        playfield_bounds,
+        entities,
+        interner,
+        &mut map.zone_grid,
+        &mut map.path_grid,
+        &mut map.structure_navigation_cells,
+        map.resolved_terrain.as_ref(),
+        map.bridge_state.as_ref(),
+        map.overlay_grid.as_ref(),
+        rules,
+    );
+    Some(CliffCollapse {
+        original_footprint: mutation.original_footprint,
+        animation_cells: mutation.animation_cells,
+        changed_cells: mutation.changed_cells,
+    })
+}
+
+/// One attempt of a cliff collapse's debris: its type, Y, X and delay draws,
+/// and the anim they make at `cell`.
+fn cliff_collapse_anim(
+    rng: &mut SimRng,
+    terrain: Option<&ResolvedTerrainGrid>,
+    anim_types: [InternedId; 3],
+    (cell_x, cell_y): (i16, i16),
+) -> (
+    crate::sim::components::AnimClassSpawnDescriptor,
+    crate::sim::anim_class::AnimWorldCoord,
+) {
+    let type_index = rng.next_range_u32_inclusive(0, 2) as usize;
+    // 0x0058173A..0x005817C1, 0x00581E40..0x00581EC7: the
+    // first draw offsets Y, the second X.
+    let jitter_y = rng.next_range_u32_inclusive(0, 16) as i32 - 8;
+    let jitter_x = rng.next_range_u32_inclusive(0, 24) as i32 - 12;
+    let level = terrain
+        .expect("collapse terrain retained")
+        .collapse_animation_level(cell_x, cell_y);
+    let delay = rng.next_range_u32_inclusive(0, 2) as u16;
+    let world_coord = crate::sim::anim_class::AnimWorldCoord {
+        x: i32::from(cell_x)
+            .wrapping_mul(256)
+            .wrapping_add(128)
+            .wrapping_add(jitter_x),
+        y: i32::from(cell_y)
+            .wrapping_mul(256)
+            .wrapping_add(128)
+            .wrapping_add(jitter_y),
+        z: i32::from(level).wrapping_mul(104),
+    };
+    let mut descriptor = crate::sim::components::AnimClassSpawnDescriptor::new(
+        anim_types[type_index],
+        cell_x as u16,
+        cell_y as u16,
+        SimFixed::from_num(128 + jitter_x),
+        SimFixed::from_num(128 + jitter_y),
+        level as u8,
+    );
+    descriptor.delay = delay;
+    descriptor.loop_count = 1;
+    descriptor.draw_flags = 0x600;
+    descriptor.z_adjust = 0;
+    descriptor.reverse = false;
+    (descriptor, world_coord)
+}
+
+/// What the wave's weapon does to one recorded cell.
+struct WaveCellHit<'r> {
+    ambient_damage: i32,
+    /// `AmbientDamage.Warhead`, else `Warhead=`: every receiver and the wall
+    /// check of the cell take it.
+    warhead_name: &'r str,
+    warhead_ref: InternedId,
+    /// The wave's own target is not hurt.
+    ignore_target: bool,
+}
+
+/// GetWeapon(0) is re-entered exactly once per cell, with the owner's current
+/// rank. `None` for a null owner, weapon or warhead, which aborts DamageArea
+/// before any receiver, wall, cliff, or RNG work.
+fn wave_cell_hit<'r>(
+    waves: &WaveStore,
+    entities: &EntityStore,
+    interner: &mut StringInterner,
+    rules: &'r RuleSet,
+    request: &crate::sim::wave::WaveDamageRequest,
+) -> Option<WaveCellHit<'r>> {
+    let wave = waves.get(request.wave_id)?;
+    let firer = entities.get(wave.owner_id()?)?;
+    let object_type = interner.object_type(firer.type_ref(), rules)?;
+    // Ares WaveClass_DamageCell (Ares.dll 10056FA0, hook
+    // 0x75F38F) skips GetWeapon(0) for the wave's own weapon.
+    // NPatch item 14 (#2944) re-selects the emitting FireAt slot;
+    // a slot with no weapon aborts the area like a null
+    // GetWeapon result, without falling back to the primary.
+    let emitting = || {
+        rules
+            .waves_follow_emitting_weapon()
+            .then(|| wave.emitting_weapon_index())
+            .flatten()
+    };
+    let weapon_name = if let Some(weapon) = request.ares_weapon {
+        Some(interner.resolve(weapon))
+    } else if let Some(index) = emitting() {
+        crate::sim::combat::combat_weapon::own_weapon(firer, object_type, index, rules)
+            .and_then(|record| record.weapon_id)
+    } else {
+        crate::sim::combat::combat_weapon::own_weapon(firer, object_type, 0, rules)
+            .and_then(|record| record.weapon_id)
+    };
+    let weapon = rules.weapon(weapon_name?)?;
+    // Phobos `WaveClass_DamageAI_AmbientDamageWarhead` (0x75F39D):
+    // `AmbientDamage.Warhead` takes the place of `Warhead=` for
+    // every receiver and the wall check of this cell.
+    let warhead_name = weapon.ambient_damage_warhead(rules)?;
+    Some(WaveCellHit {
+        ambient_damage: weapon.ambient_damage,
+        warhead_name,
+        warhead_ref: interner.intern(warhead_name),
+        // Phobos `WaveClass_DamageAI_AmbientDamageIgnoreTarget`
+        // (0x75F415): the per-weapon answer 0x75F39D stored for the
+        // owner's weapon skips the wave's own target.
+        ignore_target: weapon.ambient_damage_ignore_target(
+            rules.phobos(),
+            rules.phobos_globals.ambient_damage_ignore_target,
+        ),
+    })
+}
+
+/// The cell's object list `WaveClass::DamageArea @ 0x0075F330` walks (the
+/// bridge layer's when its height test picks it), in its current order.
+fn wave_cell_objects(
+    occupancy: &crate::sim::occupancy::OccupancyGrid,
+    terrain_objects: &crate::sim::terrain_object::TerrainObjectStore,
+    cell: (u16, u16),
+    layer: MovementLayer,
+) -> Vec<CellObjectMember> {
+    occupancy
+        .cell_objects(cell.0, cell.1, layer, terrain_objects.members_at(cell))
+        .collect()
+}
+
+/// The hit on one object of the cell's list, or `None` for one the wave
+/// passes: its firer, an object no longer live there, or its ignored target.
+/// Wave75F3E9 reads its current owner again for the comparison and arg4. A
+/// prior callback can have cleared it; arg7 is always null.
+fn wave_cell_receiver(
+    waves: &WaveStore,
+    entities: &EntityStore,
+    terrain_objects: &crate::sim::terrain_object::TerrainObjectStore,
+    wave_id: u64,
+    hit: &WaveCellHit<'_>,
+    object: CellObjectMember,
+    (rx, ry): (u16, u16),
+    damage: i32,
+) -> Option<AreaDamageReceiver> {
+    let wave = waves.get(wave_id);
+    let firer = wave.and_then(|wave| wave.owner_id());
+    let (CellObjectMember::Entity(id) | CellObjectMember::Terrain(id)) = object;
+    let reached = match object {
+        CellObjectMember::Entity(_) => Some(id) != firer && entities.is_live_on_map(id),
+        CellObjectMember::Terrain(_) => terrain_objects
+            .get(id)
+            .is_some_and(|tree| tree.is_live() && tree.health() > 0),
+    };
+    // Wave75F415 compares WaveClass+0xBC Target with the
+    // receiver's ObjectClass* for every object, terrain
+    // included.
+    let ignored = hit.ignore_target
+        && wave.and_then(|wave| wave.target_ref()) == Some(TargetKind::Entity(id));
+    (reached && !ignored).then(|| match object {
+        CellObjectMember::Entity(_) => crate::sim::combat::EntityDamageEvent::direct_receiver(
+            id,
+            damage,
+            0,
+            firer.unwrap_or(crate::sim::combat::RAD_NO_ATTACKER),
+            None,
+            hit.warhead_ref,
+            crate::sim::combat::ReceiverCallFlags {
+                ignore_defenses: false,
+                arg6: false,
+            },
+        )
+        .into(),
+        CellObjectMember::Terrain(_) => crate::sim::combat::TerrainDamageEvent {
+            stable_id: id,
+            rx,
+            ry,
+            damage,
+            distance_leptons: 0,
+            warhead_ref: hit.warhead_ref,
+            near_center_ic_isolation_eligible: false,
+            ignore_defenses: false,
+            damage_writeback: None,
+        }
+        .into(),
+    })
+}
+
+/// The cell's wall, hurt after the receivers with the raw AmbientDamage: the
+/// shared mutable occupant value is ignored.
+fn damage_wave_cell_wall(
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    rng: &mut SimRng,
+    map: &mut WorldMap,
+    dirty_cells: &mut DirtyCells,
+    rules: &RuleSet,
+    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    hit: &WaveCellHit<'_>,
+    (rx, ry): (u16, u16),
+) -> Option<crate::sim::overlay_grid::WallDamageResult> {
+    let grid = map.overlay_grid.as_mut()?;
+    let registry = overlay_registry?;
+    let flags = registry.flags(grid.cell(rx, ry).overlay_id?)?;
+    // Ares 3.0 WaveClass_DamageCell_Wall (1005D7A0, hook
+    // 0x75F46E): only a weapon whose Warhead is `Wall=yes`
+    // damages the wall.
+    if !flags.wall
+        || rules.wave_wall_needs_wall_warhead()
+            && !rules
+                .warhead(hit.warhead_name)
+                .is_some_and(|warhead| warhead.wall)
+    {
+        return None;
+    }
+    let mut host = SimulationWallRuntimeHost {
+        buildings: substrate.wall_buildings(interner, rules),
+        dirty_cells,
+        zone_grid: &mut map.zone_grid,
+        path_grid: &mut map.path_grid,
+        bridge_state: map.bridge_state.as_ref(),
+        playfield_bounds,
+    };
+    Some(
+        crate::sim::overlay_grid::damage_wall_overlay_with_runtime_host(
+            grid,
+            registry,
+            map.resolved_terrain.as_mut(),
+            crate::sim::overlay_grid::WallPointerTarget::Real(rx, ry),
+            hit.ambient_damage,
+            rules.adjacent_wall_damage(),
+            rng,
+            Some(&mut host),
+            rules.general.collapse_isolated_fences,
+        ),
+    )
 }
 
 /// `ReceiveDamage(&Health, 0, C4Warhead=, NULL, 1, 1, NULL)` (vt+0x16C):
@@ -1415,38 +1477,6 @@ pub fn receive_own_health_c4(
 }
 
 impl Simulation {
-    /// Terrain counterpart of a direct object receiver. Native bridge fallout
-    /// forces Object damage, while Terrain's Wood/Immune gate still applies.
-    pub fn commit_direct_terrain_damage_receiver(
-        &mut self,
-        rules: &RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        event: crate::sim::combat::TerrainDamageEvent,
-        ignore_defenses: bool,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> damage_consequences::DamageCommitReceipt {
-        let mut run =
-            crate::sim::combat::world_receiver::ReceiverRun::default().with_effects(frame_effects);
-        let mut under_attack_events = Vec::new();
-        let (effects, _) = crate::sim::combat::world_receiver::commit_terrain(
-            self,
-            &mut run,
-            event,
-            ignore_defenses,
-            rules,
-            overlay_registry,
-            &mut under_attack_events,
-        );
-        let terrain_navigation_changed_cells = run.finish();
-        self.absorb_noncombat_damage_effects(
-            rules,
-            effects,
-            under_attack_events,
-            terrain_navigation_changed_cells,
-            frame_effects,
-        )
-    }
-
     /// For tests: commit one non-combat Apply_area_damage hit list through the
     /// ordinary ReceiveDamage -> death transaction
     /// ([`Self::commit_noncombat_aoe_receivers`]). `hits` remains in
@@ -1480,42 +1510,21 @@ impl Simulation {
         let mut run =
             crate::sim::combat::world_receiver::ReceiverRun::default().with_effects(frame_effects);
         let mut under_attack_events = Vec::new();
-        let (effects, area_result) = crate::sim::combat::world_receiver::commit_area_with_dispatch(
+        let mut effects = crate::sim::combat::DeathEffects::default();
+        crate::sim::combat::world_receiver::commit_area_with_dispatch_into(
             self,
             &mut run,
             receivers,
+            None,
             rules,
             overlay_registry,
+            &mut effects,
             &mut under_attack_events,
         );
-        let terrain_navigation_changed_cells = run.finish();
-        let mut receipt = self.absorb_noncombat_damage_effects(
-            rules,
-            effects,
-            under_attack_events,
-            terrain_navigation_changed_cells,
-            frame_effects,
-        );
-        receipt.area_result = Some(area_result);
-        receipt
-    }
-
-    /// World-owned half of a non-combat damage transaction. Physical death
-    /// consequences already happened recursively in combat; this consumes the
-    /// same lifecycle/presentation/terrain outputs without leaving an alternate
-    /// zero-HP object registered for the next LogicClass visit.
-    pub(crate) fn absorb_noncombat_damage_effects(
-        &mut self,
-        rules: &RuleSet,
-        effects: crate::sim::combat::DeathEffects,
-        under_attack_events: Vec<crate::sim::combat::UnderAttackEvent>,
-        terrain_navigation_changed_cells: Vec<(u16, u16)>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> damage_consequences::DamageCommitReceipt {
         damage_consequences::DamageConsequences::immediate(
             effects,
             under_attack_events,
-            terrain_navigation_changed_cells,
+            run.finish(),
         )
         .commit(self, rules, frame_effects)
     }
@@ -1732,17 +1741,26 @@ pub(crate) fn dispatch_unit_lost_events(
     }
 }
 
+/// Only targets acquired through a scan use the owner's sensors when
+/// checking whether a cloaked object can be hit.
+pub enum DirectFireTarget {
+    Commanded(TargetKind),
+    Acquired(TargetKind),
+}
+
+impl From<TargetKind> for DirectFireTarget {
+    fn from(target: TargetKind) -> Self {
+        Self::Commanded(target)
+    }
+}
+
 impl Simulation {
-    /// A Wasm module's `FireWeapon`: object `id` fires weapon slot
-    /// `weapon_index` at `target` at once (the direct FireAt visit), when it
-    /// is alive, out of limbo and GetFireError (`0x006FC0B0`) answers
-    /// FIRE_OK for that slot and target. A bridge the shot breaks publishes
-    /// `BridgeStateChanged`, as a trigger action's damage does. `false`,
-    /// and no shot, when it may not fire.
+    /// Fire immediately if the shooter and target are eligible. A module's
+    /// `FireWeapon` supplies a plain target and retains its usual sight rules.
     pub fn fire_weapon_now(
         &mut self,
         id: u64,
-        target: TargetKind,
+        target: impl Into<DirectFireTarget>,
         weapon_index: i32,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
@@ -1751,6 +1769,12 @@ impl Simulation {
         use crate::sim::combat::fire_error::FireError;
         use crate::sim::combat::fire_error_world::FireSubject;
         let sim = &*self;
+        let (target, fog) = match target.into() {
+            DirectFireTarget::Commanded(target) => (target, None),
+            DirectFireTarget::Acquired(target) => {
+                (target, Some(sim.fog.fire_view(&sim.house_alliances)))
+            }
+        };
         let ready = sim
             .substrate
             .entities
@@ -1775,7 +1799,7 @@ impl Simulation {
                             overlays: sim.map.overlay_grid.as_ref(),
                             power_states: &sim.power_states,
                             rules,
-                            fog: None,
+                            fog,
                             firer,
                             obj,
                             target: Some(target),
@@ -1788,7 +1812,7 @@ impl Simulation {
         if !ready {
             return false;
         }
-        let receipt = self.commit_fire_visit(
+        let _ = self.commit_fire_visit(
             crate::sim::combat::world_fire::FireVisit::Direct {
                 id,
                 target,
@@ -1798,11 +1822,279 @@ impl Simulation {
             overlay_registry,
             frame_effects,
         );
-        if receipt.bridge_state_changed() {
-            self.publish_trigger_effects([
-                crate::sim::trigger_runtime::TriggerEffect::BridgeStateChanged,
-            ]);
+        true
+    }
+
+    /// Kratos `AttachFire::FireCustomWeapon(weaponId)` (`AttachFire.cpp:122`):
+    /// fire an arbitrary weapon section without FireError/ROF/ammo changes.
+    /// Range and target validity fail this call rather than consuming the
+    /// caller's one-shot trigger.
+    pub fn fire_custom_weapon_now(
+        &mut self,
+        id: u64,
+        target: TargetKind,
+        weapon_name: &str,
+        weapon_index: i32,
+        rules: &RuleSet,
+        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        self.fire_custom_weapon_now_with_range(
+            id,
+            target,
+            weapon_name,
+            weapon_index,
+            true,
+            None,
+            None,
+            None,
+            None,
+            rules,
+            overlay_registry,
+            frame_effects,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn fire_custom_weapon_now_with_range(
+        &mut self,
+        id: u64,
+        target: TargetKind,
+        weapon_name: &str,
+        weapon_index: i32,
+        check_range: bool,
+        attacker_override: Option<u64>,
+        owner_override: Option<crate::sim::intern::InternedId>,
+        launch: Option<crate::sim::combat::fire_coord::CustomFireLaunch>,
+        target_point: Option<[i32; 3]>,
+        rules: &RuleSet,
+        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        let ready = self
+            .substrate
+            .entities
+            .get_with_status(id)
+            .is_some_and(|(_, status)| status.is_object_alive() && !status.in_limbo());
+        let target_present = match target {
+            TargetKind::Entity(target_id) => {
+                self.substrate.entities.get(target_id).is_some()
+                    || self.terrain_objects.objects().contains_key(&target_id)
+            }
+            TargetKind::Cell(..) => true,
+        };
+        let Some(weapon) = rules.weapon(weapon_name) else {
+            return false;
+        };
+        if !ready || !target_present || rules.weapon_warhead(weapon).is_none() {
+            return false;
         }
+        let target_in_air = rules.kratos()
+            && crate::sim::kratos_attach_effect::kratos_attach_fire_target_in_air(
+                &self.substrate.entities,
+                self.map.resolved_terrain.as_ref(),
+                &target,
+            );
+        if rules.kratos()
+            && !crate::sim::kratos_attach_effect::kratos_attach_fire_allows_target(
+                &self.substrate.entities,
+                &self.interner,
+                &self.houses,
+                &self.house_alliances,
+                &self.terrain_objects,
+                rules,
+                id,
+                attacker_override,
+                owner_override,
+                &target,
+                target_in_air,
+                weapon,
+                &weapon.kratos_attach_effect.attach_fire,
+            )
+        {
+            return false;
+        }
+        if check_range {
+            let air_range_bonus = if target_in_air {
+                self.substrate
+                    .entities
+                    .get(id)
+                    .and_then(|entity| self.interner.object_type(entity.type_ref(), rules))
+                    .and_then(|object| object.air_range_bonus)
+                    .map_or(0, |cells| (i64::from(cells.to_bits()) * 256) >> 16)
+            } else {
+                0
+            };
+            let max_range = i64::from(weapon.range_leptons) + air_range_bonus;
+            let distance = match target_point {
+                Some(point) => crate::sim::combat::object_distance_to_point(
+                    id,
+                    point,
+                    &self.substrate.entities,
+                    &self.terrain_objects,
+                    &self.projectiles,
+                    self.map.resolved_terrain.as_ref(),
+                ),
+                None => crate::sim::combat::object_distance_to(
+                    id,
+                    &target,
+                    &self.substrate.entities,
+                    &self.terrain_objects,
+                    &self.projectiles,
+                    self.map.resolved_terrain.as_ref(),
+                ),
+            };
+            let in_range = distance.is_some_and(|distance| {
+                i64::from(distance) <= max_range
+                    && i64::from(distance) >= i64::from(weapon.minimum_range_leptons)
+            });
+            if !in_range {
+                return false;
+            }
+        }
+        let attach_fire = &weapon.kratos_attach_effect.attach_fire;
+        let burst = weapon.burst.max(1);
+        if rules.kratos() && burst > 1 && attach_fire.simulate_burst {
+            let mode = attach_fire.simulate_burst_mode;
+            let delay = attach_fire.simulate_burst_delay.max(0);
+            if mode == 3 {
+                self.commit_custom_weapon_shot(
+                    id,
+                    target,
+                    weapon_name,
+                    weapon_index,
+                    check_range,
+                    attacker_override,
+                    owner_override,
+                    launch,
+                    target_point,
+                    Some(crate::sim::combat::world_fire::KratosCustomBurstShot {
+                        index: 0,
+                        flip_y: -1,
+                    }),
+                    rules,
+                    overlay_registry,
+                    frame_effects,
+                );
+                self.commit_custom_weapon_shot(
+                    id,
+                    target,
+                    weapon_name,
+                    weapon_index,
+                    check_range,
+                    attacker_override,
+                    owner_override,
+                    launch,
+                    target_point,
+                    Some(crate::sim::combat::world_fire::KratosCustomBurstShot {
+                        index: 0,
+                        flip_y: 1,
+                    }),
+                    rules,
+                    overlay_registry,
+                    frame_effects,
+                );
+            } else {
+                self.commit_custom_weapon_shot(
+                    id,
+                    target,
+                    weapon_name,
+                    weapon_index,
+                    check_range,
+                    attacker_override,
+                    owner_override,
+                    launch,
+                    target_point,
+                    Some(crate::sim::combat::world_fire::KratosCustomBurstShot {
+                        index: 0,
+                        flip_y: 1,
+                    }),
+                    rules,
+                    overlay_registry,
+                    frame_effects,
+                );
+            }
+            let mut entry = crate::sim::kratos_attach_effect::KratosAeSimulateBurst {
+                target,
+                target_point,
+                attacker_override,
+                owner_override,
+                weapon: weapon_name.to_owned(),
+                weapon_index,
+                check_range,
+                launch,
+                burst,
+                index: 0,
+                flip_y: 1,
+                delay,
+                remaining: delay,
+                mode,
+            };
+            entry.advance();
+            if entry.index < burst
+                && let Some(entity) = self.substrate.entities.get_mut(id)
+            {
+                let mut state = entity.take_kratos_attach_effects();
+                state.simulate_bursts.push(entry);
+                entity.set_kratos_attach_effects(state);
+            }
+            return true;
+        }
+        self.commit_custom_weapon_shot(
+            id,
+            target,
+            weapon_name,
+            weapon_index,
+            check_range,
+            attacker_override,
+            owner_override,
+            launch,
+            target_point,
+            None,
+            rules,
+            overlay_registry,
+            frame_effects,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn commit_custom_weapon_shot(
+        &mut self,
+        id: u64,
+        target: TargetKind,
+        weapon_name: &str,
+        weapon_index: i32,
+        check_range: bool,
+        attacker_override: Option<u64>,
+        owner_override: Option<crate::sim::intern::InternedId>,
+        launch: Option<crate::sim::combat::fire_coord::CustomFireLaunch>,
+        target_point: Option<[i32; 3]>,
+        kratos_shot: Option<crate::sim::combat::world_fire::KratosCustomBurstShot>,
+        rules: &RuleSet,
+        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        let weapon_id = self
+            .interner
+            .get(weapon_name)
+            .unwrap_or_else(|| self.intern(weapon_name));
+        self.commit_fire_visit(
+            crate::sim::combat::world_fire::FireVisit::CustomWeapon {
+                id,
+                target,
+                target_point,
+                weapon: weapon_id,
+                weapon_index,
+                check_range,
+                attacker_override,
+                owner_override,
+                launch,
+                kratos_shot,
+            },
+            rules,
+            overlay_registry,
+            frame_effects,
+        );
         true
     }
 }

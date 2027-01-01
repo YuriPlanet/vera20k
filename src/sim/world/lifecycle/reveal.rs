@@ -116,7 +116,9 @@ impl Simulation {
 ///   Techno+3D4 (`0x00414342`) inside the playfield (`0x005785F0`) takes
 ///   the floor (`0x00414361`); any other the floor plus its FlightLevel
 ///   (type virtual +0xBC, `0x00414383`). Native comparison:
-///   tools/spatial_oracle/aircraft_unlimbo_height.json.
+///   tools/spatial_oracle/aircraft_unlimbo_height.json. With Ares
+///   (`AircraftClass_Put_SpawnHigh`, hook `0x414338`) an aircraft of a spawn
+///   manager keeps its input too, the height of its launcher's muzzle.
 ///
 /// A falling paradrop keeps its drop's Z, and a `MissileSpawn=` aircraft
 /// the Z its caller staged on its limbo Location (the spawn launch's
@@ -135,11 +137,12 @@ fn unlimbo_z(
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     stable_id: u64,
     position: RevealPosition,
-    mut context: UninitContext<'_>,
+    context: UninitContext<'_>,
 ) -> Option<i32> {
     use crate::sim::movement::ground_pose::ground_surface_z_at;
 
     let xy = crate::sim::movement::ground_pose::position_world_xy(&position);
+    let in_tube = entities.active_tube(stable_id).is_some();
     let (entity, status) = entities.get_with_status(stable_id)?;
     if entity.is_falling_down() {
         // Paradrop's Unlimbo coordinate is the drop coordinate, which
@@ -149,10 +152,10 @@ fn unlimbo_z(
             .exact_z_leptons()
             .or(entity.position.exact_z_leptons());
     }
-    if entity.active_tube().is_some() {
+    if in_tube {
         return None;
     }
-    let aircraft_type = (entity.category() == EntityCategory::Aircraft)
+    let aircraft_type = (entity.category().is_aircraft())
         .then(|| {
             interner.object_type_in_category(
                 entity.type_ref(),
@@ -161,12 +164,14 @@ fn unlimbo_z(
             )
         })
         .flatten();
-    if aircraft_type.is_some_and(|object| object.missile_spawn) {
+    let spawned_with_ares =
+        context.rules().ares() && entity.seldom.spawn_owner_id.owner().is_some();
+    if aircraft_type.is_some_and(|object| object.missile_spawn || spawned_with_ares) {
         return position
             .exact_z_leptons()
             .or(entity.position.exact_z_leptons());
     }
-    let terrain = context.terrain().or(resolved_terrain)?;
+    let terrain = resolved_terrain?;
     let ground_z = ground_surface_z_at(xy, false, Some(terrain), None)?;
     match entity.category() {
         EntityCategory::Structure => return Some(ground_z),
@@ -174,12 +179,7 @@ fn unlimbo_z(
             let object = aircraft_type?;
             return Some(
                 if !entity.is_mission_only()
-                    && reveal_position_is_in_playfield(
-                        playfield_bounds,
-                        resolved_terrain,
-                        position,
-                        context.reborrow(),
-                    )
+                    && reveal_position_is_in_playfield(playfield_bounds, resolved_terrain, position)
                 {
                     ground_z
                 } else {
@@ -193,7 +193,7 @@ fn unlimbo_z(
         .native_fixed_cell_index((xy[0] / 256) as i16, (xy[1] / 256) as i16)
         .map_or_else(
             || terrain.shared_cell_dummy().snapshot().level,
-            |index| terrain.cells()[index].level as i8,
+            |index| terrain.hot_cell(index).level as i8,
         );
     let input_z = if let Some(input_z) = position.exact_z_leptons() {
         input_z
@@ -403,15 +403,7 @@ impl Simulation {
             position,
             context.reborrow(),
         );
-        // RESIDUAL: `ObjectClass::Unlimbo` sets this Location through
-        // SetLocation (vt+0x1B4 at 0x005F4FA8, before its Mark(1) at
-        // 0x005F4FB4), which for a Foot also runs the OpenTopped rider tail.
-        // VERA copies the parts, keeping no exact Z for a tube owner
-        // (`unlimbo_z`), so it cannot go through `foot_set_location`
-        // yet. Trigger: a loaded OpenTopped transport revealed away from its
-        // riders. Frequency: none known in retail. Effect: the riders keep
-        // their old Location.
-        if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
+        let is_foot = if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
             entity
                 .position
                 .copy_from(crate::sim::components::Position::new(
@@ -422,6 +414,20 @@ impl Simulation {
                     position.sub_x(),
                     position.sub_y(),
                 ));
+            matches!(
+                entity.category(),
+                EntityCategory::Infantry | EntityCategory::Unit | EntityCategory::Aircraft
+            )
+        } else {
+            false
+        };
+        if is_foot {
+            crate::sim::passenger::open_topped_riders_follow(
+                &mut self.substrate.entities,
+                stable_id,
+                context.rules(),
+                &self.interner,
+            );
         }
         #[cfg(any(test, feature = "test-support"))]
         trace_lifecycle_for_test(
@@ -494,7 +500,6 @@ impl Simulation {
             &mut self.substrate.entities,
             self.map.resolved_terrain.as_ref(),
             stable_id,
-            context.reborrow(),
         );
         // `ObjectClass::Unlimbo` walks the techno's occupy list after Mark
         // and layer/Logic submission, then calls `CellClass::Trigger_Veins`
@@ -611,6 +616,21 @@ impl Simulation {
                 LifecycleTestEvent::UnlimboBodyFacingSnapped,
             );
         }
+        // Phobos `JumpjetLocomotionClass_Unlimbo`: Foot::Unlimbo calls the
+        // locomotor's Unlimbo (`0x004D71A9`) once Techno's has succeeded.
+        // Natively that slot is empty and the locomotor keeps its link-time
+        // east. Nothing between the body snap and that call turns the body.
+        if context.rules().phobos()
+            && let Some(body) = self.substrate.entities.body_facing(stable_id)
+            && let Some(jumpjet) = self
+                .substrate
+                .entities
+                .get_mut(stable_id)
+                .and_then(|entity| entity.locomotor.as_mut())
+                .and_then(|locomotor| locomotor.jumpjet_runtime_mut())
+        {
+            jumpjet.take_body_facing(body, self.session.binary_frame());
+        }
         // The barrel elevation writes follow the body snap (`0x006F6DC3`).
         if techno_alive_on_entry {
             Self::unlimbo_barrel_elevation(
@@ -654,7 +674,7 @@ impl Simulation {
                 self.playfield_bounds(),
                 &self.substrate.entities,
                 stable_id,
-                context.terrain().or(self.map.resolved_terrain.as_ref()),
+                self.map.resolved_terrain.as_ref(),
             ) == Some(false)
             && let Some(entity) = self.substrate.entities.get_mut(stable_id)
         {
@@ -671,7 +691,6 @@ impl Simulation {
                 self.map.resolved_terrain.as_ref(),
                 stable_id,
                 context.rules(),
-                context.terrain(),
             );
         }
         // Ares 3.0 TechnoClass_Put_1/_2 (1004EDE0, hooks 0x6F6D0E and
@@ -715,9 +734,9 @@ impl Simulation {
         // This precedes display/Logic exposure and must not run on either
         // failed placement path above.
         let reveal_slope = self.substrate.entities.get(stable_id).and_then(|entity| {
-            context
-                .terrain()
-                .or(self.map.resolved_terrain.as_ref())?
+            self.map
+                .resolved_terrain
+                .as_ref()?
                 .cell(entity.position.rx(), entity.position.ry())
                 .map(|cell| cell.slope_type)
         });
@@ -731,13 +750,26 @@ impl Simulation {
                 self.session.binary_frame(),
             );
         }
+        // Entering the map restores locomotor power and clears any stale cached
+        // movement path on foot objects.
+        if let Some(entity) = self.substrate.entities.get_mut(stable_id)
+            && matches!(
+                entity.category(),
+                EntityCategory::Infantry | EntityCategory::Unit | EntityCategory::Aircraft
+            )
+        {
+            if let Some(locomotor) = entity.locomotor.as_mut() {
+                locomotor.power_on();
+            }
+            entity.clear_live_path_head();
+        }
         // Ares3.0 FootPut hook4D7221 ->1004E780 follows successful
         // locomotor Put and precedes owner discovery4D722F. Declaration
         // membership alone requests the owner's existing House+1FC pass.
         let rules = context.rules();
         if context.rules.ares()
             && let Some(owner) = self.substrate.entities.get(stable_id).and_then(|entity| {
-                (entity.category() != EntityCategory::Structure
+                (!entity.category().is_structure()
                     && rules.is_ares_prerequisite_alternate(
                         entity.category().into(),
                         self.interner.resolve(entity.type_ref()),
@@ -754,7 +786,7 @@ impl Simulation {
             .substrate
             .entities
             .get(stable_id)
-            .filter(|entity| entity.category() != EntityCategory::Structure)
+            .filter(|entity| !entity.category().is_structure())
             .map(|entity| entity.owner())
         {
             discover_techno(
@@ -788,7 +820,7 @@ impl Simulation {
             && self.substrate.entities.get(stable_id).is_some_and(|e| {
                 self.interner
                     .object_type_in_category(e.type_ref(), e.category().into(), context.rules())
-                    .map_or(e.category() == EntityCategory::Aircraft, |o| {
+                    .map_or(e.category().is_aircraft(), |o| {
                         o.considered_aircraft
                     })
             })
@@ -855,6 +887,15 @@ impl Simulation {
         {
             barrel.snap(u16::from(facing) << 8, self.session.binary_frame());
         }
+        // Establish cloak state on every successful reveal, including immediate
+        // cloaking for cloakable vehicles revealed outside the playfield.
+        Self::initialize_cloak_after_unlimbo(
+            &self.interner,
+            &self.session,
+            &mut self.substrate,
+            stable_id,
+            context.rules(),
+        );
         // Unit737BF5..737C75 resets the SAME +F8 StageClass after Foot
         // success. E18/E19 are Unit-section booleans, not General references.
         // The existing owner preserves FC/110; +104 is native stack padding.
@@ -863,7 +904,7 @@ impl Simulation {
             .substrate
             .entities
             .get(stable_id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Unit)
+            .is_some_and(|entity| entity.category().is_unit())
         {
             let object = self.substrate.entities.get(stable_id).and_then(|entity| {
                 self.interner.object_type_in_category(
@@ -905,8 +946,12 @@ impl Simulation {
         //   `0x0065DCE9`).
         if let Some((entity, mut hot)) = self.substrate.entities.hot_slot_mut(stable_id) {
             let type_id = self.interner.resolve(entity.type_ref());
-            entity.retain_aircraft_unlimbo_control(context.rules(), type_id);
-            if entity.category() == EntityCategory::Aircraft
+            crate::sim::game_entity::retain_aircraft_unlimbo_control(
+                entity,
+                context.rules(),
+                type_id,
+            );
+            if entity.category().is_aircraft()
                 && let Some(object) = context.rules().object_in_category(
                     crate::rules::object_type::ObjectCategory::Aircraft,
                     type_id,
@@ -915,7 +960,7 @@ impl Simulation {
                 let height = crate::sim::movement::air_movement::current_fly_height(
                     entity,
                     hot.status().on_bridge(),
-                    context.terrain().or(self.map.resolved_terrain.as_ref()),
+                    self.map.resolved_terrain.as_ref(),
                 );
                 entity.finish_aircraft_unlimbo(
                     hot.stage_mut(),
@@ -926,7 +971,7 @@ impl Simulation {
             }
         }
         if let Some(entity) = self.substrate.entities.get_mut(stable_id)
-            && entity.category() == EntityCategory::Infantry
+            && entity.category().is_infantry()
             && entity.seldom.sight.is_zero()
         {
             entity.seldom.discovery.clear_current_discovery();
@@ -938,7 +983,7 @@ impl Simulation {
             .substrate
             .entities
             .get(stable_id)
-            .filter(|entity| entity.category() == EntityCategory::Infantry)
+            .filter(|entity| entity.category().is_infantry())
             .map(|entity| {
                 (
                     entity.owner(),
@@ -946,7 +991,7 @@ impl Simulation {
                 )
             })
         {
-            let terrain = context.terrain().or(self.map.resolved_terrain.as_ref());
+            let terrain = self.map.resolved_terrain.as_ref();
             let deck = crate::sim::movement::ground_pose::ground_surface_z_at(
                 [coord.x, coord.y],
                 true,
@@ -988,7 +1033,7 @@ impl Simulation {
             .substrate
             .entities
             .get(stable_id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Structure)
+            .is_some_and(|entity| entity.category().is_structure())
         {
             // BuildingClass::Unlimbo440B81..440C03 freezes an already-fogged
             // foundation before exposing the new building. Its false visibility
@@ -998,14 +1043,14 @@ impl Simulation {
                     .substrate
                     .entities
                     .get(stable_id)
-                    .is_some_and(|entity| entity.category() == EntityCategory::Structure)
+                    .is_some_and(|entity| entity.category().is_structure())
             {
                 for &viewer in fog_viewers(&self.session, &self.houses, &self.reveal_viewers).iter()
                 {
                     let _seat = crate::sim::world::seat_map_walk(
                         &self.session,
                         &self.houses,
-                        context.terrain().or(self.map.resolved_terrain.as_ref()),
+                        self.map.resolved_terrain.as_ref(),
                         viewer,
                     );
                     freeze_building_in_fog(
@@ -1032,7 +1077,7 @@ impl Simulation {
                     .substrate
                     .entities
                     .get(stable_id)
-                    .is_some_and(|entity| entity.category() == EntityCategory::Structure)
+                    .is_some_and(|entity| entity.category().is_structure())
             {
                 self.ares_update_firewall_links(
                     stable_id,
@@ -1047,7 +1092,7 @@ impl Simulation {
                 .substrate
                 .entities
                 .get(stable_id)
-                .filter(|entity| entity.category() == EntityCategory::Structure)
+                .filter(|entity| entity.category().is_structure())
                 .map(|entity| entity.owner())
             {
                 recalculate_house_base_geometry(
@@ -1075,7 +1120,7 @@ impl Simulation {
                 .substrate
                 .entities
                 .get(stable_id)
-                .filter(|entity| entity.category() == EntityCategory::Structure)
+                .filter(|entity| entity.category().is_structure())
                 .map(|entity| entity.owner())
             {
                 self.houses.request_house_tech_tree_recheck(owner);
@@ -1100,7 +1145,6 @@ impl Simulation {
                 &self.map.resolved_terrain,
                 stable_id,
                 false,
-                context.reborrow(),
             );
             light_building_at_unlimbo(
                 &mut self.substrate.entities,
@@ -1145,7 +1189,7 @@ impl Simulation {
                 .entities
                 .get(stable_id)
                 .is_some_and(|entity| {
-                    entity.category() == EntityCategory::Structure
+                    entity.category().is_structure()
                         && entity.building.natural_particle_system.system().is_none()
                 })
             {
@@ -1226,7 +1270,6 @@ impl Simulation {
                 &self.map.resolved_terrain,
                 stable_id,
                 context.rules,
-                context.terrain(),
             );
             #[cfg(any(test, feature = "test-support"))]
             trace_lifecycle_for_test(
@@ -1265,7 +1308,7 @@ impl Simulation {
             .substrate
             .entities
             .get(stable_id)
-            .filter(|entity| entity.category() == EntityCategory::Structure)
+            .filter(|entity| entity.category().is_structure())
             .and_then(|entity| {
                 let object = entity_object_type(&self.interner, entity, rules)?;
                 Some((
@@ -1309,7 +1352,7 @@ impl Simulation {
             return;
         };
         let policy = session.rule_policy();
-        if entity.category() == EntityCategory::Structure
+        if entity.category().is_structure()
             && policy.uses_managed_ai_base()
             && houses.get(&entity.owner()).is_some_and(|house| {
                 !house.is_controlled_by_human(policy) && !house.multiplay_passive()
@@ -1346,7 +1389,7 @@ fn light_building_at_unlimbo(
 ) {
     let Some(entity) = entities
         .get(id)
-        .filter(|entity| entity.category() == EntityCategory::Structure)
+        .filter(|entity| entity.category().is_structure())
     else {
         return;
     };

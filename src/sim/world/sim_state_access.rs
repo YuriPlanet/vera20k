@@ -19,8 +19,8 @@ use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::overlay_grid::OverlayGrid;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::overlay_grid::recalc_overlay_passability;
-use crate::sim::pathfinding::terrain_speed;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::TerrainSpeedConfig;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::production::ProductionState;
 use crate::sim::rng::MainRng;
 use crate::sim::rng::SimRng;
@@ -221,6 +221,12 @@ pub fn restore_replay_startup(
 }
 
 impl Simulation {
+    /// Take the seed a loaded match went on with, before its saved world
+    /// replaces this one, which was rebuilt from the match's first seed.
+    pub fn resume_loaded_seed(&mut self, seed: u64) {
+        self.session.record_random_seed(seed);
+    }
+
     /// Init_Random_Number_System52FC20. The caller supplies the resolved
     /// clock/override seed. Both Scenario and this simulation's Main are
     /// reseeded; MapGen is untouched.
@@ -441,6 +447,15 @@ impl Simulation {
         &self.projectiles
     }
 
+    /// Object `id`'s experience, for a module's `Rank` and `AddExperience`.
+    pub fn veterancy_mut(
+        &mut self,
+        id: u64,
+    ) -> Option<&mut crate::sim::combat::veterancy::Veterancy> {
+        let entity = self.substrate.entities.get_mut(id)?;
+        Some(&mut entity.veterancy)
+    }
+
     pub fn waves(&self) -> &crate::sim::wave::WaveStore {
         &self.waves
     }
@@ -599,7 +614,7 @@ impl Simulation {
         crate::sim::superweapon::psychic_dominator::active(&self.psychic_dominator)
     }
 
-    pub fn terrain_speed_config(&self) -> &terrain_speed::TerrainSpeedConfig {
+    pub fn terrain_speed_config(&self) -> &TerrainSpeedConfig {
         &self.terrain_speed_config
     }
 
@@ -616,10 +631,10 @@ impl Simulation {
 /// Wire the cliff/slope coefficients from `[General]` into the live
 /// config; it otherwise holds the compiled vanilla defaults.
 pub(crate) fn install_terrain_speed_rules(
-    terrain_speed_config: &mut crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig,
+    terrain_speed_config: &mut crate::sim::pathfinding::TerrainSpeedConfig,
     general: &crate::rules::ruleset::GeneralRules,
 ) {
-    *terrain_speed_config = terrain_speed::TerrainSpeedConfig::from_general(
+    *terrain_speed_config = TerrainSpeedConfig::from_general(
         general.tracked_uphill,
         general.tracked_downhill,
         general.wheeled_uphill,
@@ -950,7 +965,11 @@ impl Simulation {
     /// Harness exemption of `house` from the defeat scan
     /// ([`HouseState::make_multiplay_passive`]); false when it is unknown.
     pub fn make_house_multiplay_passive(&mut self, house: InternedId) -> bool {
-        make_house_multiplay_passive(&mut self.houses, house)
+        let changed = make_house_multiplay_passive(&mut self.houses, house);
+        if changed {
+            self.interner.bind_house_passivity(house, true);
+        }
+        changed
     }
 }
 
@@ -1094,11 +1113,7 @@ impl Simulation {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn bomb_defuse_for_test(&mut self, carrier: u64) {
-        bomb_defuse_for_test(
-            &mut self.sound_events,
-            &mut self.bombs,
-            carrier,
-        )
+        bomb_defuse_for_test(&mut self.sound_events, &mut self.bombs, carrier)
     }
 }
 
@@ -1108,7 +1123,7 @@ pub fn bomb_defuse_for_test(
     bombs: &mut crate::sim::bomb::BombList,
     carrier: u64,
 ) {
-    crate::sim::world::Simulation::bomb_defuse(&mut *bombs, &mut *sounds, carrier);
+    bombs.defuse(sounds, carrier);
 }
 
 impl Simulation {
@@ -1245,6 +1260,7 @@ impl Simulation {
         bomb_attach_for_test(
             &mut self.substrate,
             &self.interner,
+            &self.houses,
             &self.house_alliances,
             &mut self.sound_events,
             self.map.resolved_terrain.as_ref(),
@@ -1261,6 +1277,7 @@ impl Simulation {
 pub fn bomb_attach_for_test(
     substrate: &mut crate::sim::world::ObjectSubstrate,
     interner: &crate::sim::intern::StringInterner,
+    houses: &crate::sim::houses::Houses,
     alliances: &HouseAlliances,
     sounds: &mut crate::sim::world::FrameChannel<crate::sim::world::SimSoundEvent>,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -1273,6 +1290,7 @@ pub fn bomb_attach_for_test(
     crate::sim::bomb::bomb_attach(
         substrate,
         interner,
+        houses,
         alliances,
         sounds,
         terrain,
@@ -1427,6 +1445,13 @@ impl Simulation {
         substrate_mut_for_test(&mut self.substrate)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn particle_systems_mut_for_test(
+        &mut self,
+    ) -> &mut crate::sim::particles::ParticleSystemStore {
+        &mut self.substrate.particle_systems
+    }
+
     /// The world-owned harvester record of `id`.
     pub fn miner(&self, id: u64) -> Option<&crate::sim::miner::Miner> {
         self.substrate.miners.get(id)
@@ -1576,6 +1601,15 @@ impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn resolved_terrain_mut_for_test(&mut self) -> &mut Option<ResolvedTerrainGrid> {
         &mut self.map.resolved_terrain
+    }
+
+    /// Install/remove a canonical path-grid fixture, including intentional
+    /// absence for Unknown-vs-Unreachable contract tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn path_grid_mut_for_test(
+        &mut self,
+    ) -> &mut Option<std::sync::Arc<crate::sim::pathfinding::PathGrid>> {
+        &mut self.map.path_grid
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -1755,10 +1789,27 @@ impl Simulation {
     }
 
     #[cfg(any(test, feature = "test-support"))]
+    pub fn navigation_requests_bridges_for_test(&self) -> bool {
+        self.navigation_requests.bridges
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn navigation_requests_structures_for_test(&self) -> bool {
+        self.navigation_requests.structures
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn mark_navigation_requests_for_test(&mut self) {
+        self.navigation_requests.land_changed();
+        self.navigation_requests.bridge_changed();
+        self.navigation_requests.structure_left();
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub fn solidify_ice_for_test(&mut self, rules: &RuleSet) {
         super::ice::solidify_ice(
             self.playfield_bounds,
-            &self.substrate.entities,
+            &self.substrate,
             &self.interner,
             &self.session,
             &mut self.scenario_rng,
@@ -1813,6 +1864,7 @@ impl Simulation {
             &self.session,
             &self.house_alliances,
             &self.houses,
+            &self.bombs,
             &self.map,
             &mut self.planning,
             id,
@@ -1855,15 +1907,15 @@ pub fn set_connection_lost_for_test(connection_lost: &mut bool, lost: bool) {
 
 impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
-    pub fn set_terrain_speed_config_for_test(&mut self, config: terrain_speed::TerrainSpeedConfig) {
+    pub fn set_terrain_speed_config_for_test(&mut self, config: TerrainSpeedConfig) {
         set_terrain_speed_config_for_test(&mut self.terrain_speed_config, config)
     }
 }
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn set_terrain_speed_config_for_test(
-    terrain_speed_config: &mut crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig,
-    config: terrain_speed::TerrainSpeedConfig,
+    terrain_speed_config: &mut crate::sim::pathfinding::TerrainSpeedConfig,
+    config: TerrainSpeedConfig,
 ) {
     *terrain_speed_config = config;
 }
@@ -2004,6 +2056,7 @@ impl Simulation {
     /// `0x1180` value authority after row-major OverlayPack marking.
     pub fn install_resolved_terrain_for_new_map(&mut self, resolved_terrain: ResolvedTerrainGrid) {
         self.approach_threat_memos.clear();
+        self.map.ice_charges.clear();
         install_resolved_terrain_for_new_map(
             &mut self.terrain_objects,
             &mut self.houses,
@@ -2292,7 +2345,7 @@ impl Simulation {
     ) {
         let terrain = self.map.resolved_terrain.as_ref().unwrap();
         let zones = self.map.zone_grid.as_mut().unwrap();
-        crate::sim::pathfinding::zone_incremental::repair_zone_hierarchy_around_cell(
+        crate::sim::pathfinding::zone::repair_zone_hierarchy_around_cell(
             zones,
             cell,
             bounds,

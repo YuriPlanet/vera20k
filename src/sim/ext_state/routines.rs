@@ -17,7 +17,6 @@
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::locomotor_type::MovementZone;
 use crate::rules::overlay_types::OverlayTypeRegistry;
@@ -28,11 +27,12 @@ use crate::sim::combat::{TargetKind, combat_weapon};
 use crate::sim::command::Command;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_state::ModuleSource;
+use crate::sim::game_entity::GameEntityRuntime;
 use crate::sim::houses::Houses;
 use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::mission::MissionType;
 use crate::sim::movement::ground_pose::position_world_coord;
-use crate::sim::pathfinding::passability::is_passable_for_zone;
+use crate::sim::pathfinding::is_passable_for_zone;
 use crate::sim::world::display_layers::DisplayLayer;
 use crate::sim::world::{FrameEffects, Simulation, entity_layer};
 use crate::util::lepton::LEPTONS_PER_CELL_I32;
@@ -837,6 +837,7 @@ fn weapon_reach_against(
     binary_frame: u32,
     attacker_id: u64,
     target_id: u64,
+    world: Option<&crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld<'_>>,
 ) -> Option<WeaponReach> {
     let attacker = entities.get(attacker_id)?;
     let attacker_obj = interner.object_type(attacker.type_ref(), rules)?;
@@ -844,20 +845,27 @@ fn weapon_reach_against(
     let target_obj = interner.object_type(target.type_ref(), rules)?;
     let cells = terrain.map(NativeCellQuery::isolated);
     let mission = entities.mission(attacker_id).unwrap_or_default();
-    let (_, selected) = combat_weapon::select_weapon_against_in_query(
-        rules,
-        attacker,
-        attacker_obj,
-        &combat_weapon::attacker_facts(attacker, mission, attacker_obj),
-        Some(&TargetKind::Entity(target_id)),
-        entities,
-        terrain_objects,
-        overlays,
-        binary_frame,
-        interner,
-        cells.as_ref(),
-        Some(alliances),
-    )?;
+    let (_, selected) =
+        crate::sim::combat::phobos_multiweapon::select_weapon_against_in_query_with_world(
+            rules,
+            attacker,
+            attacker_obj,
+            &combat_weapon::attacker_facts_with_gattling_stage(
+                attacker,
+                mission,
+                attacker_obj,
+                entities.gattling(attacker_id).stage(),
+            ),
+            Some(&TargetKind::Entity(target_id)),
+            entities,
+            terrain_objects,
+            overlays,
+            binary_frame,
+            interner,
+            cells.as_ref(),
+            Some(alliances),
+            world,
+        )?;
     let weapon = selected?.weapon;
     let target_layer = if target.category().is_foot() {
         entity_layer(target, target_status, terrain, Some((rules, interner)))
@@ -1279,14 +1287,13 @@ impl SimRoutineOracle<'_> {
                         &self.sim.interner,
                         &self.sim.session,
                         &self.sim.houses,
-                        &self.sim.fog,
+                        self.sim.fog.simulation_sight(self.actor_owner),
                         &self.sim.house_alliances,
                         self.sim.map.resolved_terrain.as_ref(),
                         self.rules,
                         entity,
                         self.sim.substrate.entities.cloak(candidate_id),
                         status,
-                        self.actor_owner,
                     )
                 } else {
                     crate::sim::world::object_visible_on_known_cell(
@@ -1327,6 +1334,11 @@ impl RoutineOracle for SimRoutineOracle<'_> {
         if !self.is_seen(threat_id) {
             return false;
         }
+        let world = crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+            houses: &self.sim.houses,
+            bombs: &self.sim.bombs,
+            occupancy: Some(&self.sim.substrate.occupancy),
+        };
         weapon_reach_against(
             self.rules,
             &self.sim.substrate.entities,
@@ -1338,6 +1350,7 @@ impl RoutineOracle for SimRoutineOracle<'_> {
             self.binary_frame,
             threat_id,
             self.actor_id,
+            Some(&world),
         )
         .is_some()
     }
@@ -1346,6 +1359,11 @@ impl RoutineOracle for SimRoutineOracle<'_> {
         if !self.is_seen(threat_id) {
             return None;
         }
+        let world = crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+            houses: &self.sim.houses,
+            bombs: &self.sim.bombs,
+            occupancy: Some(&self.sim.substrate.occupancy),
+        };
         weapon_reach_against(
             self.rules,
             &self.sim.substrate.entities,
@@ -1357,6 +1375,7 @@ impl RoutineOracle for SimRoutineOracle<'_> {
             self.binary_frame,
             self.actor_id,
             threat_id,
+            Some(&world),
         )
     }
 
@@ -1516,8 +1535,8 @@ impl Simulation {
                     ammo_max,
                     mission,
                     attack_target,
-                    is_aircraft: entity.category() == EntityCategory::Aircraft,
-                    is_structure: entity.category() == EntityCategory::Structure,
+                    is_aircraft: entity.category().is_aircraft(),
+                    is_structure: entity.category().is_structure(),
                     close_enough_leptons,
                     bounds,
                     target_status,

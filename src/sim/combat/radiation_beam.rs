@@ -14,35 +14,9 @@ use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::FrameChannel;
 use crate::util::native_x87::{MaskedX87Chop53 as M, NativeF64Bits};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RadiationBeamBirth {
-    pub frame: i32,
-    pub from: ProjectileCoord,
-    pub to: ProjectileCoord,
-    pub z_adjust: i32,
-    pub color: [u8; 3],
-    /// The House whose colour presentation substitutes for `color`, and
-    /// which of its colours, before the beam is stored.
-    pub house: Option<crate::sim::intern::InternedId>,
-    pub house_color: BeamHouseColor,
-    pub duration: i32,
-    pub amplitude: NativeF64Bits,
-    /// Registry kind2 (SpawnRadEruption), drawn by RadBeam659CA0; otherwise
-    /// the straight kind1 copied modes.
-    pub eruption: bool,
-}
-
-/// Which colour of [`RadiationBeamBirth::house`] replaces the copied one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BeamHouseColor {
-    /// The copied colour stands.
-    None,
-    /// Phobos `Beam.IsHouseColor`: the House's laser colour (+0x56FC).
-    Laser,
-    /// Ares `Beam.IsHouseColor`: the House colour (+0x56F9) that
-    /// TechnoClass_FireRadBeam1 (Ares.dll 10056010, hook 0x6FD64A) stores.
-    House,
-}
+pub use vera20k_sim_world::sim::combat::radiation_beam_state::{
+    BeamHouseColor, RadiationBeamBirth,
+};
 
 /// SpawnRadBeam's copied-endpoint modes0/1. Attached Magna mode2 has a
 /// different lifecycle and does not belong to this birth transport.
@@ -218,6 +192,51 @@ pub(crate) fn create(
         z_adjust,
         mode,
         None,
+    );
+}
+
+/// Ares `BuildingClass_FireLaser` (`Ares.dll 10016490`, hook `0x44ABD0`):
+/// an `IsRadBeam=` support weapon directly allocates a `RadBeam` and sets its
+/// endpoints, colour and timing. It does not enter `SpawnRadBeam` (`0x6FD620`),
+/// so `z_adjust` stays 0. `Beam.IsHouseColor` uses the owner's `LaserColor`
+/// (`House+0x56FC`); otherwise `GetBeamColor` supplies the colour, with the
+/// warhead check that lets a support weapon omit `Warhead=`.
+pub(crate) fn support_beam(
+    lifecycle_outputs: &mut FrameChannel<crate::sim::world::LifecycleOutput>,
+    binary_frame: u32,
+    rules: &crate::rules::ruleset::RuleSet,
+    owner: crate::sim::intern::InternedId,
+    from: ProjectileCoord,
+    to: ProjectileCoord,
+    weapon: &crate::rules::weapon_type::WeaponType,
+) {
+    let visuals = &weapon.ares_visuals;
+    let temporal = rules
+        .weapon_warhead(weapon)
+        .is_some_and(|warhead| warhead.temporal);
+    let color = visuals.beam_color(
+        temporal,
+        mode_color(rules, CopiedBeamMode::Chrono),
+        mode_color(rules, CopiedBeamMode::Radiation),
+    );
+    emit(
+        lifecycle_outputs,
+        RadiationBeamBirth {
+            frame: binary_frame as i32,
+            from,
+            to,
+            z_adjust: 0,
+            color,
+            house: Some(owner),
+            house_color: if visuals.beam_is_house_color {
+                BeamHouseColor::Laser
+            } else {
+                BeamHouseColor::None
+            },
+            duration: visuals.beam_duration,
+            amplitude: visuals.beam_amplitude,
+            eruption: false,
+        },
     );
 }
 

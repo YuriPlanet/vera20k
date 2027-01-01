@@ -18,7 +18,9 @@ use crate::sim::rng::MainRng;
 use crate::ui::coop_score_shell::CoopScorePage;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::skirmish_shell::page::Pointer;
-use crate::ui::skirmish_shell::{ChooseMapSelection, SavedSeedMode, SkirmishShellState};
+use crate::ui::skirmish_shell::{
+    ChooseMapModalLayout, ChooseMapSelection, SavedSeedMode, SkirmishShellState,
+};
 use crate::util::config::GameConfig;
 
 /// Teardown slide requested by the random-map setup dialog.
@@ -162,6 +164,7 @@ fn random_map_preview_cells(
                 theater_ext,
                 &map_file.header.theater,
                 rules.rules.art(),
+                rules.rules.ares(),
             )
         }
         _ => Default::default(),
@@ -171,7 +174,7 @@ fn random_map_preview_cells(
         |id: crate::rules::overlay_types::OverlayId, stage: u8, ground: ([u8; 3], [u8; 3])| {
             let flags = preview_rules?.rules.overlay_registry().flags(id)?;
             let declared = format.pack_rgb8(flags.radar_color.unwrap_or([0; 3]));
-            let header = format.pack_rgb8(headers.get(&(id, stage)).copied().unwrap_or([0; 3]));
+            let header = format.pack_rgb8(headers.color_or_black(id, stage));
             let (source, amount) = if flags.tiberium {
                 let source = if declared > 5 { declared } else { header };
                 (
@@ -1286,15 +1289,31 @@ pub fn poll_random_map_generation(
     (true, accept)
 }
 
-/// Cancel the setup dialog, abandoning any generation and every retained
-/// result associated with this random-map selection.
+/// The room must be able to send its current seed, preview and starts
+/// throughout a replacement, including while the confirmation is open.
+fn replacing_room_seed(session: &MatchSession) -> bool {
+    session.host()
+        && session
+            .network_setup()
+            .and_then(|setup| setup.selected_map_file.as_deref())
+            .is_some_and(|file| file.eq_ignore_ascii_case(RANDMAP_SED))
+}
+
 pub fn cancel_random_map_setup(
     game_config: Option<&GameConfig>,
+    session: &MatchSession,
     skirmish_shell: &mut SkirmishShellState,
     skirmish_aux: &mut SkirmishAuxOwner,
     runtime: &mut MultiplayerShellRuntime,
 ) {
-    let dir = random_map_dir(game_config);
+    let dir = if replacing_room_seed(session) {
+        // The editor can discard its large candidate. The original start
+        // table remains available for the room's load and marker display.
+        skirmish_aux.random_map_retention_mut().generated_header = runtime.start_staging();
+        None
+    } else {
+        random_map_dir(game_config)
+    };
     skirmish_aux.set_random_map_generation(None);
     let _ = cancel_random_map_setup_owners(
         runtime,
@@ -1306,7 +1325,7 @@ pub fn cancel_random_map_setup(
 }
 
 /// The random-map run has returned to the hidden chooser: unless its
-/// Use Map closed it or asks to eject AI players, it shows again and its
+/// Use Map closed it or asks about lost seats, it shows again and its
 /// first paint slides it in.
 pub fn show_choose_map_after_random_map(skirmish_shell: &mut SkirmishShellState) {
     if skirmish_shell.random_map_setup_modal().is_some() {
@@ -1320,13 +1339,12 @@ pub fn show_choose_map_after_random_map(skirmish_shell: &mut SkirmishShellState)
 }
 
 /// Commit the dialog's options and close it. Returns a `ChooseMapSelection`
-/// when the caller should run `commit_choose_map_use` (not ejected and valid);
+/// when the caller should run `ChooseMapInput::Use` (not ejected and valid);
 /// always call [`show_choose_map_after_random_map`] afterwards.
 #[must_use]
 pub fn accept_random_map_setup(
-    platform: &PlatformState,
-    config: &crate::app::config::Config,
-    renderer: &RendererState,
+    game_config: Option<&GameConfig>,
+    layout: &ChooseMapModalLayout,
     chrome: &ShellChromeOwner,
     skirmish_shell: &mut SkirmishShellState,
     skirmish_aux: &mut SkirmishAuxOwner,
@@ -1335,7 +1353,32 @@ pub fn accept_random_map_setup(
     session: &MatchSession,
     process_assets: &ProcessAssets,
 ) -> Option<ChooseMapSelection> {
-    let dir = random_map_dir(config.game_config());
+    let replacing = replacing_room_seed(session);
+    if replacing {
+        let chooser = skirmish_shell.choose_map_modal()?;
+        if !chooser.random_map_button_enabled() {
+            return None;
+        }
+        let mode = chooser.random_maps_game_mode(maps.modes())?;
+        let crate::ui::skirmish_shell::AcceptOutcome::Commit(options) =
+            skirmish_shell.random_map_setup_modal()?.accept()
+        else {
+            return None;
+        };
+        let setup =
+            crate::skirmish_launch::SkirmishLaunchMode::from_game_mode(mode.resolve(maps.modes())?);
+        let after = session
+            .preview_network_map(setup, RANDMAP_SED.into(), options.num_players)
+            .ok()?;
+        let selection = ChooseMapSelection {
+            mode,
+            record_index: None,
+        };
+        if !skirmish_shell.approve_or_defer_generator(selection, session.network_setup()?, &after) {
+            return None;
+        }
+    }
+    let dir = random_map_dir(game_config);
     let options = accept_random_map_setup_owners(
         runtime,
         skirmish_shell.random_map_setup_modal_slot_mut(),
@@ -1344,16 +1387,25 @@ pub fn accept_random_map_setup(
     )?;
     skirmish_aux.set_random_map_generation(None);
     match commit_random_map_setup(
-        platform,
-        config,
-        renderer,
-        chrome,
+        dir.as_deref(),
+        layout,
         skirmish_shell,
         maps,
-        session,
-        process_assets,
+        process_assets.reads_ares_way(),
         &options,
     ) {
+        Ok(Some(selection))
+            if !replacing
+                && super::shell_skirmish::ask_about_map_seats(
+                    chrome,
+                    skirmish_shell,
+                    maps,
+                    session,
+                    selection,
+                ) =>
+        {
+            None
+        }
         Ok(selection) => selection,
         Err(err) => {
             // The dialog has already torn down at this point. Do not leave an
@@ -1393,23 +1445,17 @@ fn rasterise_map(
     )
 }
 
-/// Persist accepted random-map setup, refresh the sentinel record, and return
-/// the selection to commit unless the AI eject confirmation is showing.
+/// Persist the accepted seed and refresh the chooser's generated map.
 fn commit_random_map_setup(
-    platform: &PlatformState,
-    config: &crate::app::config::Config,
-    renderer: &RendererState,
-    chrome: &ShellChromeOwner,
+    dir: Option<&std::path::Path>,
+    layout: &ChooseMapModalLayout,
     skirmish_shell: &mut SkirmishShellState,
     maps: &mut Maps,
-    session: &MatchSession,
-    process_assets: &ProcessAssets,
+    ares: bool,
     options: &crate::map::rmg::RmgOptions,
 ) -> anyhow::Result<Option<ChooseMapSelection>> {
-    let dir = random_map_dir(config.game_config())
-        .ok_or_else(|| anyhow::anyhow!("no game config; cannot locate VERA's Maps folder"))?;
-    let ares = process_assets.reads_ares_way();
-    crate::util::file_system::create_dir_all(&dir)?;
+    let dir = dir.ok_or_else(|| anyhow::anyhow!("no game config for the maps folder"))?;
+    crate::util::file_system::create_dir_all(dir)?;
     crate::util::file_system::write(dir.join(RANDMAP_SED), options.to_sed_bytes(ares))?;
 
     let description_text = options.description.display_text();
@@ -1418,36 +1464,15 @@ fn commit_random_map_setup(
     } else {
         &description_text
     };
-    let chooser_layout = crate::app::frontend::shell_layout::choose_map_layout(
-        renderer,
-        chrome.screen(),
-        chrome.shell_route(),
-        skirmish_shell,
-    );
     let Some(modal) = skirmish_shell.choose_map_modal_mut() else {
         return Ok(None);
     };
-    let index = maps.create_random_map(modal, display, options.num_players, &chooser_layout);
-    let mode = modal.selected_mode;
-    let _ = modal;
-    if let Some(index) = index {
-        let selection = ChooseMapSelection {
-            mode,
+    Ok(maps
+        .create_random_map(modal, display, options.num_players, layout)
+        .map(|index| ChooseMapSelection {
+            mode: modal.selected_mode,
             record_index: Some(index),
-        };
-        if super::shell_skirmish::prompt_choose_map_eject(
-            &platform.window,
-            chrome,
-            skirmish_shell,
-            maps,
-            session,
-            selection,
-        ) {
-            return Ok(None);
-        }
-        return Ok(Some(selection));
-    }
-    Ok(None)
+        }))
 }
 
 /// The pointer on the random-map setup widgets: their cues' sounds go in
@@ -1629,10 +1654,10 @@ pub fn handle_random_map_setup_mouse_up(
         Control::Randomize0x621 => {
             modal.randomize_options(&settings, &mut main, &description);
         }
-        Control::AdvancedToggle => {
-            modal.toggle_advanced();
+        Control::Tab(tab) => {
+            modal.select_tab(tab);
         }
-        Control::Advanced(_) | Control::AdvancedScrollbar => {}
+        Control::Advanced(_) => {}
         Control::ExportMap => export_requested = modal.is_enabled(Control::ExportMap),
         Control::FairStartsToggle => modal.toggle_fair_starts(),
         Control::PresetCycle => modal.cycle_preset(),
@@ -2703,5 +2728,150 @@ mod tests {
             crate::sim::rng::SimRng::from_mapgen_continuation(transported).logical_state(),
             cold
         );
+    }
+
+    /// `Preview641140` (`0x006413E2`) calls `OverlayTypeClass::GetRadarColor`
+    /// (`0x005FED00`). Under Ares (`1006ACC0`), non-Tiberium overlays use
+    /// `RadarColor=` instead of their SHP frame header, and an absent
+    /// `RadarColor=` produces black (falling through to TMP ground).
+    #[test]
+    fn ares_random_map_preview_uses_overlay_radar_color_instead_of_shp_header() {
+        use crate::assets::asset_manager::AssetManager;
+        use crate::map::map_file::{AuthoredOverlayPackSlot, MapCell, MapFile, MapHeader};
+        use crate::map::overlay::OverlayEntry;
+        use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid};
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::ruleset::RuleSet;
+
+        let make_shp = |[r, g, b]: [u8; 3]| {
+            let mut bytes = vec![0u8; 32];
+            bytes[2..4].copy_from_slice(&1u16.to_le_bytes());
+            bytes[4..6].copy_from_slice(&1u16.to_le_bytes());
+            bytes[6..8].copy_from_slice(&1u16.to_le_bytes());
+            bytes[8 + 4..8 + 6].copy_from_slice(&1u16.to_le_bytes());
+            bytes[8 + 6..8 + 8].copy_from_slice(&1u16.to_le_bytes());
+            bytes[8 + 8] = 1;
+            bytes[8 + 12] = r;
+            bytes[8 + 13] = g;
+            bytes[8 + 14] = b;
+            bytes[8 + 20..8 + 24].copy_from_slice(&32u32.to_le_bytes());
+            bytes.push(1);
+            bytes
+        };
+
+        let dir = crate::map::source::test_support::TestDirectory::new("ares-rmg-overlay-radar");
+        std::fs::write(dir.path().join("PALET01.SHP"), make_shp([252, 0, 252])).unwrap();
+        std::fs::write(dir.path().join("WALL01.SHP"), make_shp([0, 252, 0])).unwrap();
+        let assets = AssetManager::from_loose_root_for_test(dir.path());
+
+        let ground = [100u8, 120, 80];
+        let mut cell = crate::map::resolved_terrain::test_flat_cell(16, 16);
+        cell.radar_left = ground;
+        cell.radar_right = ground;
+        let resolved =
+            ResolvedTerrainGrid::from_cells(32, 32, vec![ResolvedTerrainCell { ..cell }]);
+
+        let make_map = |overlay_id: u16| MapFile {
+            header: MapHeader {
+                theater: "TEMPERATE".to_string(),
+                fill: "Clear".to_string(),
+                level: 0,
+                width: 16,
+                height: 16,
+                local_left: 2,
+                local_top: 2,
+                local_width: 12,
+                local_height: 12,
+            },
+            basic: Default::default(),
+            ranking: Default::default(),
+            preview: Default::default(),
+            cells: vec![MapCell {
+                rx: 16,
+                ry: 16,
+                tile_index: 0,
+                sub_tile: 0,
+                z: 0,
+                legacy_ice_byte: 0,
+            }],
+            iso_map_pack_lookups: Vec::new(),
+            entities: Vec::new(),
+            overlays: vec![OverlayEntry {
+                rx: 16,
+                ry: 16,
+                overlay_id,
+                frame: 0,
+            }],
+            authored_overlay_packs: AuthoredOverlayPackSlot::empty(),
+            smudges: Vec::new(),
+            terrain_objects: Vec::new(),
+            waypoints: Default::default(),
+            tags: Default::default(),
+            triggers: Default::default(),
+            events: Default::default(),
+            actions: Default::default(),
+            local_variables: Default::default(),
+            special_flags: Default::default(),
+            ini: IniFile::empty(),
+        };
+
+        let rules_ini = |ares_value: &str| {
+            format!(
+                "[General]\nAres={ares_value}\n\
+                 [OverlayTypes]\n0=PALET01\n1=WALL01\n\
+                 [PALET01]\nRadarColor=16,44,0\n\
+                 [WALL01]\nWall=yes\n"
+            )
+        };
+        let stock_rules = RandomMapPreviewRules {
+            rules: RuleSet::from_ini(&IniFile::from_str(&rules_ini("no"))).unwrap(),
+        };
+        let ares_rules = RandomMapPreviewRules {
+            rules: RuleSet::from_ini(&IniFile::from_str(&rules_ini("yes"))).unwrap(),
+        };
+        assert!(!stock_rules.rules.ares());
+        assert!(ares_rules.rules.ares());
+
+        let format = crate::render::native_surface_format::RGB565;
+        let quantize = |rgb: [u8; 3]| format.unpack_rgb8(format.pack_rgb8(rgb));
+
+        // PALET01: SHP header magenta vs INI RadarColor=16,44,0.
+        let palet_map = make_map(0);
+        let stock_palet = random_map_preview_cells(
+            &palet_map,
+            &resolved,
+            Some(&stock_rules),
+            Some(&assets),
+            "tem",
+        );
+        let ares_palet = random_map_preview_cells(
+            &palet_map,
+            &resolved,
+            Some(&ares_rules),
+            Some(&assets),
+            "tem",
+        );
+        assert_eq!(stock_palet[0].left, quantize([252, 0, 252]));
+        assert_eq!(ares_palet[0].left, quantize([16, 44, 0]));
+
+        // WALL01: SHP header bright green, no INI RadarColor -> falls through to ground under Ares.
+        let wall_map = make_map(1);
+        let stock_wall = random_map_preview_cells(
+            &wall_map,
+            &resolved,
+            Some(&stock_rules),
+            Some(&assets),
+            "tem",
+        );
+        let ares_wall = random_map_preview_cells(
+            &wall_map,
+            &resolved,
+            Some(&ares_rules),
+            Some(&assets),
+            "tem",
+        );
+        let ground_only = random_map_preview_cells(&wall_map, &resolved, None, None, "tem");
+        assert_eq!(stock_wall[0].left, quantize([0, 252, 0]));
+        assert_eq!(ares_wall[0].left, ground_only[0].left);
     }
 }

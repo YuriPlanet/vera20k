@@ -329,6 +329,37 @@ fn dock_lines(count: usize) -> Vec<TimerLine> {
 }
 
 #[test]
+fn floating_panels_only_move_overlapping_countdowns_and_their_hit_boxes() {
+    let mut dock = TimerDock::default();
+    let (_, time) = place_line(0, [800, 600], 12, 90, 40);
+    let mut texts = vec![(String::from("00:15"), time, [255; 3])];
+    let toggle = RectPx::new(781, 571, 16, 14);
+    let row = RectPx::new(756, 585, 42, 14);
+    dock.toggle_rect = Some(toggle);
+    dock.scroll_rows.push(row);
+    for panel in [RectPx::new(10, 0, 352, 156), RectPx::new(447, 0, 352, 156)] {
+        dock.avoid_panel(&mut texts, panel, 12);
+        assert_eq!(texts[0].1, time);
+        assert_eq!(dock.toggle_rect, Some(toggle));
+    }
+    dock.avoid_panel(&mut texts, RectPx::new(466, 522, 334, 110), 12);
+    let up = 522 - 3 - (row.y + row.h);
+    assert_eq!(texts[0].1.y, time.y + up);
+    assert_eq!(texts[0].1.fill[1], time.fill[1] + up);
+    assert_eq!(dock.scroll_rows, [row.translate(0, up)]);
+    assert_eq!(dock.toggle_rect, Some(toggle.translate(0, up)));
+
+    // A narrow custom timer box can leave room only to the left.
+    let mut small = TimerDock::default();
+    let (_, time) = place_line(0, [500, 140], 12, 90, 40);
+    texts[0].1 = time;
+    small.avoid_panel(&mut texts, RectPx::new(150, 10, 350, 150), 12);
+    let [x, y, w, _] = texts[0].1.fill;
+    assert!(x >= 0 && x + w <= 147 && y >= 12);
+    assert_eq!(texts[0].1.y, time.y);
+}
+
+#[test]
 fn small_timer_lists_keep_native_rows_and_no_control() {
     let mut lines = dock_lines(6);
     lines.insert(

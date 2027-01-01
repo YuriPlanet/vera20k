@@ -1,6 +1,7 @@
 //! Projectile shrapnel: admission, counts, aim and the shared dummy lookups.
 
 use super::*;
+use crate::sim::occupancy::OccupancyGridFixtures;
 use crate::sim::world::intern_rule_type_ids;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::set_next_stable_object_id_for_test;
@@ -177,7 +178,9 @@ fn shrapnel_at_cell_5_5(
     for &id in &ids {
         let status = entities.status_mut_for_test(id).unwrap();
         status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
-        status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
+        status
+            .lifecycle_mut_for_test()
+            .set_cell_marked_for_test(true);
     }
     let mut occupancy = OccupancyGrid::rebuild(&entities);
     let mut interner = test_interner();

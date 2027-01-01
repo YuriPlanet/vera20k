@@ -18,12 +18,15 @@ use crate::sim::world::Simulation;
 /// Borrowed form written by a normal save.
 #[derive(Serialize)]
 pub struct ManagerStoresRef<'a> {
-    miners: &'a BTreeMap<u64, Miner>,
+    #[serde(serialize_with = "serialize_rows")]
+    miners: Vec<(u64, &'a Miner)>,
     bombs: &'a BTreeMap<u64, Bomb>,
     #[serde(serialize_with = "serialize_rows")]
     capture_managers: Vec<(u64, &'a CaptureManagerState)>,
-    spawn_managers: &'a BTreeMap<u64, SpawnManagerState>,
-    slave_managers: &'a BTreeMap<u64, SlaveManager>,
+    #[serde(serialize_with = "serialize_rows")]
+    spawn_managers: Vec<(u64, &'a SpawnManagerState)>,
+    #[serde(serialize_with = "serialize_rows")]
+    slave_managers: Vec<(u64, &'a SlaveManager)>,
     #[serde(serialize_with = "serialize_rows")]
     cloaks: Vec<(u64, &'a CloakRuntime)>,
 }
@@ -48,11 +51,11 @@ impl<'a> ManagerStoresRef<'a> {
             }
         }
         Self {
-            miners: sim.substrate.miners.records(),
+            miners: sim.substrate.miners.records().collect(),
             bombs: sim.bombs.records(),
             capture_managers,
-            spawn_managers: sim.substrate.spawn_managers.records(),
-            slave_managers: sim.substrate.slave_managers.records(),
+            spawn_managers: sim.substrate.spawn_managers.records().collect(),
+            slave_managers: sim.substrate.slave_managers.records().collect(),
             cloaks,
         }
     }
@@ -81,15 +84,27 @@ impl ManagerStores {
     pub fn capture(sim: &Simulation) -> Self {
         let rows = ManagerStoresRef::capture(sim);
         Self {
-            miners: rows.miners.clone(),
+            miners: rows
+                .miners
+                .into_iter()
+                .map(|(id, miner)| (id, miner.clone()))
+                .collect(),
             bombs: rows.bombs.clone(),
             capture_managers: rows
                 .capture_managers
                 .into_iter()
                 .map(|(id, manager)| (id, manager.clone()))
                 .collect(),
-            spawn_managers: rows.spawn_managers.clone(),
-            slave_managers: rows.slave_managers.clone(),
+            spawn_managers: rows
+                .spawn_managers
+                .into_iter()
+                .map(|(id, manager)| (id, manager.clone()))
+                .collect(),
+            slave_managers: rows
+                .slave_managers
+                .into_iter()
+                .map(|(id, manager)| (id, manager.clone()))
+                .collect(),
             cloaks: rows
                 .cloaks
                 .into_iter()

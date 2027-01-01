@@ -6,7 +6,7 @@ use serde::de::{self, Visitor};
 use serde::ser::Serializer;
 use serde::{Deserialize, Serialize};
 
-use crate::sim::slave_manager::SlaveManager;
+use crate::sim::slave_manager_state::SlaveManager;
 use crate::util::save_codec;
 
 /// Zero-sized old-layout field; it stores nothing on the entity.
@@ -82,7 +82,7 @@ pub(super) fn clear_seeded() {
     WRITE.with(|write| write.borrow_mut().clear());
 }
 
-#[cfg(all(test, tests_sim_c_g))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use serde::{Deserialize, Serialize};
 
@@ -127,6 +127,7 @@ mod tests {
             always_absent_fields: &[],
             absent_fills: &[],
             removed_fields: &[("GameEntity", &["bomb", "miner", "slave_manager"])],
+            widened_fields: &[],
             absent_variants: &[],
         };
         let slave_type = crate::sim::intern::test_intern("SLAV");

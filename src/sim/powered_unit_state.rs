@@ -32,3 +32,32 @@ impl PoweredCenter {
         self.counted = counted;
     }
 }
+
+/// `TechnoClass+0x1C8`: offline for want of a powering building (a Robot
+/// Tank). `TechnoClass::Deactivate @ 0x0070FC90` raises it and `Reactivate @
+/// 0x0070FBE0` clears it; selection, orders, fire, the select voice and the
+/// voxel draw read it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+pub struct Deactivation {
+    offline: bool,
+}
+
+impl Deactivation {
+    /// The object is offline.
+    pub const fn is_offline(self) -> bool {
+        self.offline
+    }
+
+    /// `Deactivate`'s raise or `Reactivate`'s clear (`0x0070FD0E..0x0070FD62`,
+    /// `0x0070FC18..0x0070FC7A`).
+    pub fn latch(&mut self, deactivated: bool) {
+        self.offline = deactivated;
+    }
+
+    /// Install a fixture's state.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_for_test(&mut self, offline: bool) {
+        self.offline = offline;
+    }
+}

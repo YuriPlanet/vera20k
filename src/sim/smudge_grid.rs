@@ -22,7 +22,7 @@ use std::hash::Hash;
 /// Full native6B4A50/6B4BE0/6B4FA0 comparison:
 /// tools/spatial_oracle/building_death_anims_joined_stock_smudges.json.
 #[derive(Debug, Clone, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct SmudgeObject {
+pub struct SmudgeObject {
     stable_id: u64,
     native_unique_id: i32,
     type_id: u16,
@@ -32,28 +32,28 @@ pub(crate) struct SmudgeObject {
 }
 
 impl SmudgeObject {
-    pub(crate) fn stable_id(&self) -> u64 {
+    pub fn stable_id(&self) -> u64 {
         self.stable_id
     }
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn native_unique_id(&self) -> i32 {
+    pub fn native_unique_id(&self) -> i32 {
         self.native_unique_id
     }
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn type_id(&self) -> u16 {
+    pub fn type_id(&self) -> u16 {
         self.type_id
     }
-    pub(crate) fn location(&self) -> SimCoord {
+    pub fn location(&self) -> SimCoord {
         self.location
     }
-    pub(crate) fn object_alive(&self) -> bool {
+    pub fn object_alive(&self) -> bool {
         self.object_alive
     }
-    pub(crate) fn in_limbo(&self) -> bool {
+    pub fn in_limbo(&self) -> bool {
         self.in_limbo
     }
     // ObjectCtor5F3900's Health255 is unchanged by Smudge Mark/UnInit/dtor.
-    pub(crate) fn health(&self) -> i32 {
+    pub fn health(&self) -> i32 {
         255
     }
 }
@@ -63,19 +63,19 @@ impl SmudgeObject {
 /// one Smudge. Simulation then runs the common UnInit callbacks at once
 /// (`commit_smudge_request_inline`), or, for an anim's Middle, after the
 /// anim's turn ([`crate::sim::anim_class::AnimFollowUp::RetireSmudge`]).
-pub(crate) struct SmudgeConstruction<'a> {
-    stable_ids: &'a mut crate::sim::world::StableIdCursor,
+pub struct SmudgeConstruction<'a> {
+    stable_ids: &'a mut crate::sim::world::substrate_state::StableIdCursor,
     entities: &'a crate::sim::entity_store::EntityStore,
-    native_ids: &'a mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
+    native_ids: &'a mut Option<crate::sim::native_identity_state::NativeUniqueIdCursor>,
     scenario_init_priority: bool,
     constructed_id: Option<u64>,
 }
 
 impl<'a> SmudgeConstruction<'a> {
-    pub(crate) fn new(
-        stable_ids: &'a mut crate::sim::world::StableIdCursor,
+    pub fn new(
+        stable_ids: &'a mut crate::sim::world::substrate_state::StableIdCursor,
         entities: &'a crate::sim::entity_store::EntityStore,
-        native_ids: &'a mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
+        native_ids: &'a mut Option<crate::sim::native_identity_state::NativeUniqueIdCursor>,
         scenario_init_priority: bool,
     ) -> Self {
         Self {
@@ -87,7 +87,7 @@ impl<'a> SmudgeConstruction<'a> {
         }
     }
 
-    pub(crate) fn constructed_id(&self) -> Option<u64> {
+    pub fn constructed_id(&self) -> Option<u64> {
         self.constructed_id
     }
 
@@ -98,7 +98,9 @@ impl<'a> SmudgeConstruction<'a> {
         );
         let stable_id = self.stable_ids.allocate(self.entities);
         let native_unique_id =
-            crate::sim::native_identity::NativeUniqueIdCursor::assign_runtime(self.native_ids);
+            crate::sim::native_identity_state::NativeUniqueIdCursor::assign_runtime(
+                self.native_ids,
+            );
         let previous = grid.objects.insert(
             stable_id,
             SmudgeObject {
@@ -171,32 +173,53 @@ impl SmudgeGrid {
         self.height
     }
 
-    pub(crate) fn objects(&self) -> impl Iterator<Item = (u64, &SmudgeObject)> {
+    pub fn objects(&self) -> impl Iterator<Item = (u64, &SmudgeObject)> {
         self.objects.iter().map(|(&id, object)| (id, object))
     }
 
-    pub(crate) fn object(&self, id: u64) -> Option<&SmudgeObject> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn insert_object_for_test(
+        &mut self,
+        stable_id: u64,
+        type_id: u16,
+        location: SimCoord,
+    ) -> u64 {
+        self.objects.insert(
+            stable_id,
+            SmudgeObject {
+                stable_id,
+                native_unique_id: 0,
+                type_id,
+                location,
+                object_alive: true,
+                in_limbo: false,
+            },
+        );
+        stable_id
+    }
+
+    pub fn object(&self, id: u64) -> Option<&SmudgeObject> {
         self.objects.get(&id)
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn object_count(&self) -> usize {
+    pub fn object_count(&self) -> usize {
         self.objects.len()
     }
 
     /// ObjectUnInit5F65F0/Conceal5F4D20 writes these only after both expiry
     /// broadcasts. The already-written cell footprint remains unchanged.
-    pub(crate) fn finish_uninit(&mut self, id: u64) {
+    pub fn finish_uninit(&mut self, id: u64) {
         let object = self.objects.get_mut(&id).expect("Smudge UnInit identity");
         object.in_limbo = true;
         object.object_alive = false;
     }
 
-    pub(crate) fn finalize_remove(&mut self, id: u64) -> Option<SmudgeObject> {
+    pub fn finalize_remove(&mut self, id: u64) -> Option<SmudgeObject> {
         self.objects.remove(&id)
     }
 
-    pub(crate) fn fold_objects(&self, hasher: &mut impl std::hash::Hasher) {
+    pub fn fold_objects(&self, hasher: &mut impl std::hash::Hasher) {
         if !self.objects.is_empty() {
             b"runtime-smudge-objects-v1".hash(hasher);
             self.objects.hash(hasher);
@@ -219,7 +242,7 @@ impl SmudgeGrid {
     }
 
     /// Whether [`Self::drain_dirty`] would return any cell.
-    pub(crate) fn has_dirty(&self) -> bool {
+    pub fn has_dirty(&self) -> bool {
         !self.dirty_cells.is_empty()
     }
 
@@ -229,7 +252,7 @@ impl SmudgeGrid {
 
     /// Raw CellClass Mark(1) writer: clear only this cell's native smudge slot
     /// and data byte, without decoding a surrounding footprint.
-    pub(crate) fn clear_cell_slot(&mut self, rx: u16, ry: u16) -> bool {
+    pub fn clear_cell_slot(&mut self, rx: u16, ry: u16) -> bool {
         let Some(index) = self.index_of(rx, ry) else {
             return false;
         };
@@ -245,7 +268,7 @@ impl SmudgeGrid {
     /// native Cell+11F / Type.Width, not from Rust's cached footprint origin.
     /// Each target clears only Cell+48; data and SmudgeClass lifetime survive.
     /// Original Execute1186E2C20 calls this in allocated578350/578290 order.
-    pub(crate) fn clear_footprint_identity_at(
+    pub fn clear_footprint_identity_at(
         &mut self,
         source: (i16, i16),
         registry: &SmudgeTypeRegistry,
@@ -347,6 +370,15 @@ const DEFAULT_CELL: SmudgeCell = SmudgeCell {
     frame_offset: 0,
 };
 
+/// Older diagnostic recordings built their starting marks with the same
+/// placement checks as combat impacts. Those marks affect the state hash.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MapSmudgePlacement {
+    #[default]
+    Authored,
+    LegacyReplay,
+}
+
 impl SmudgeGrid {
     pub fn from_map_entries(
         entries: &[MapSmudgeEntry],
@@ -355,6 +387,26 @@ impl SmudgeGrid {
         overlay: &OverlayGrid,
         width: u16,
         height: u16,
+    ) -> Self {
+        Self::from_map_entries_with_mode(
+            entries,
+            registry,
+            terrain,
+            overlay,
+            width,
+            height,
+            MapSmudgePlacement::Authored,
+        )
+    }
+
+    pub fn from_map_entries_with_mode(
+        entries: &[MapSmudgeEntry],
+        registry: &SmudgeTypeRegistry,
+        terrain: &ResolvedTerrainGrid,
+        overlay: &OverlayGrid,
+        width: u16,
+        height: u16,
+        mode: MapSmudgePlacement,
     ) -> Self {
         let mut grid = Self::new(width, height);
         for entry in entries {
@@ -369,8 +421,22 @@ impl SmudgeGrid {
                 continue;
             };
             let origin = (entry.rx as i16, entry.ry as i16);
-            // Map load has no occupancy grid yet, so `allow_building` is moot.
-            if !grid.passes_placement_gates(
+            // The stock footprints are 1x1, 1x2, 2x1 and 2x2. Stamp these
+            // directly in file order, retaining the guard against aliased
+            // origins. Larger custom marks keep the old overlap check so
+            // repeated rows cannot queue a whole map of dirty cells each.
+            let side = i32::from(terrain.cell_grid().side());
+            if def.width > side || def.height > side {
+                continue;
+            }
+            if mode == MapSmudgePlacement::Authored && def.width <= 2 && def.height <= 2 {
+                // A mark can start just outside the allocated diamond yet
+                // cover real cells. Reject off-grid coordinates before the
+                // packed cell lookup can wrap them onto another row.
+                if entry.rx >= terrain.width() || entry.ry >= terrain.height() {
+                    continue;
+                }
+            } else if !grid.passes_placement_gates(
                 origin, def.width, def.height, terrain, overlay, None, false,
             ) {
                 continue;
@@ -556,7 +622,7 @@ impl SmudgeGrid {
     /// reduces tiberium before its crater attempt, even on placement failure;
     /// direct `BuildingClass::DestructionEffects @ 0x004415F0` and
     /// `BuildingClass::SpawnSurvivors @ 0x00442D90` callers do not.
-    pub(crate) fn try_place(
+    pub fn try_place(
         &mut self,
         kind: SmudgeKind,
         coord: SimCoord,
@@ -646,7 +712,7 @@ impl SmudgeGrid {
 ///
 /// Native execution: `tools/spatial_oracle/anim_middle.py` and
 /// `smudge_can_place.py` (`placer`, `centre_mark`).
-pub(crate) fn pick_smudge_candidate(
+pub fn pick_smudge_candidate(
     placeable: &[(u16, i32, i32)],
     width: i32,
     height: i32,
@@ -935,7 +1001,7 @@ pub mod oracle_fixture {
 impl SmudgeGrid {
     /// Bring `mirror`, the presentation copy of the world's grid, up to
     /// this one (docs/en/sim-thread.md).
-    pub(crate) fn sync_into(&mut self, mirror: &mut Self) {
+    pub fn sync_into(&mut self, mirror: &mut Self) {
         let Self {
             width,
             height,
@@ -951,7 +1017,7 @@ impl SmudgeGrid {
     }
 }
 
-#[cfg(all(test, tests_sim_p_s))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::*;
     use crate::map::resolved_terrain::ResolvedTerrainCell;
@@ -972,6 +1038,192 @@ mod tests {
         )
         .unwrap();
         SmudgeTypeRegistry::from_rules_ini(&ini)
+    }
+
+    #[test]
+    fn authored_marks_replace_cells_in_order_and_block_later_impact_draws() {
+        let registry =
+            SmudgeTypeRegistry::from_rules_ini(&crate::rules::ini_parser::IniFile::from_str(
+                "[SmudgeTypes]\n1=CRATER01\n2=CRATER11\n3=BURNT01\n\
+             [CRATER01]\nCrater=yes\n[CRATER11]\nCrater=yes\nWidth=2\nHeight=2\n\
+             [BURNT01]\nBurn=yes\n",
+            ));
+        let small = ["CRATER01"];
+        let big = ["CRATER11"];
+        let single = [Some(0), None, None, None];
+        let burn = [Some(2), None, None, None];
+        let square = [Some(1); 4];
+        let replaced = [Some(2), Some(1), Some(1), Some(1)];
+        let cells = [(3, 3), (4, 3), (3, 4), (4, 4)];
+        // Each case first loads a map, then simulates an explosion at the
+        // origin after any obstruction has been removed.
+        for (names, wall, slope, morphable, expected) in [
+            (small.as_slice(), None, 0, true, single),
+            (&small, Some(0), 0, true, single),
+            (&["CRATER01", "BURNT01"], None, 0, true, burn),
+            (&big, None, 0, true, square),
+            (&big, Some(3), 0, true, square),
+            (&["CRATER11", "BURNT01"], None, 0, true, replaced),
+            (&small, None, 1, true, single),
+            (&small, None, 0, false, single),
+            (&[], None, 0, true, [None; 4]),
+        ] {
+            let terrain = crate::map::resolved_terrain::test_grid(8, 8, |x, y| {
+                let mut cell = crate::map::resolved_terrain::test_smudge_cell(x, y);
+                if (x, y) == cells[0] {
+                    cell.slope_type = slope;
+                    cell.accepts_smudge = morphable;
+                }
+                cell
+            });
+            let mut overlay = OverlayGrid::new(8, 8);
+            if let Some(index) = wall {
+                let (x, y) = cells[index];
+                overlay.place_overlay(x, y, 2, 0);
+            }
+            let rows: Vec<_> = names
+                .iter()
+                .map(|name| MapSmudgeEntry {
+                    type_name: (*name).into(),
+                    rx: 3,
+                    ry: 3,
+                })
+                .collect();
+            let mut grid = SmudgeGrid::from_map_entries(&rows, &registry, &terrain, &overlay, 8, 8);
+            for (i, (x, y)) in cells.into_iter().enumerate() {
+                let mark = grid.cell(x, y);
+                assert_eq!(
+                    mark.type_id, expected[i],
+                    "{names:?} cell {i}, wall {wall:?}"
+                );
+                assert_eq!(
+                    mark.frame_offset,
+                    if expected[i].is_some() { i as u8 } else { 0 }
+                );
+            }
+            let mut dirty = Vec::new();
+            for &name in names {
+                dirty.extend_from_slice(if name == "CRATER11" {
+                    &cells[..]
+                } else {
+                    &cells[..1]
+                });
+            }
+            assert_eq!(grid.drain_dirty(), dirty);
+            if let Some(index) = wall {
+                let (x, y) = cells[index];
+                assert_eq!(overlay.clear_overlay(x, y), Some(2));
+            }
+            let mut rng = SimRng::new(9);
+            let mut control = rng.clone();
+            let placed = grid.try_place(
+                SmudgeKind::Crater,
+                SimCoord {
+                    x: 3 * 256 + 128,
+                    y: 3 * 256 + 128,
+                    z: 0,
+                },
+                100,
+                100,
+                false,
+                &registry,
+                &terrain,
+                &overlay,
+                &OccupancyGrid::new(),
+                &mut rng,
+                None,
+            );
+            assert_eq!(placed, names.is_empty());
+            if names.is_empty() {
+                // Both crater sizes are candidates for a large impact.
+                control.next_range_u32(2);
+            }
+            assert_eq!(rng.next_u32(), control.next_u32());
+        }
+    }
+
+    #[test]
+    fn authored_mark_across_the_map_edge_keeps_each_surviving_offset() {
+        let registry = registry_1x1_and_2x2_craters();
+        let mut terrain = make_terrain(8, 8, true);
+        let cells = [(4, 3), (3, 4), (4, 4)];
+        terrain.test_set_native_allocated_cells(&cells);
+        let mut grid = SmudgeGrid::from_map_entries(
+            &[MapSmudgeEntry {
+                type_name: "CR2".into(),
+                rx: 3,
+                ry: 3,
+            }],
+            &registry,
+            &terrain,
+            &OverlayGrid::new(8, 8),
+            8,
+            8,
+        );
+        assert_eq!(grid.drain_dirty(), cells);
+        assert_eq!(grid.cell(3, 3).type_id, None);
+        assert_eq!(terrain.shared_cell_dummy().smudge_identity_data(), (1, 0));
+        for (offset, (x, y)) in cells.into_iter().enumerate() {
+            assert_eq!(
+                *grid.cell(x, y),
+                SmudgeCell {
+                    type_id: Some(1),
+                    frame_offset: offset as u8 + 1
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn repeated_large_custom_marks_keep_the_existing_overlap_check() {
+        let registry =
+            SmudgeTypeRegistry::from_rules_ini(&crate::rules::ini_parser::IniFile::from_str(
+                "[SmudgeTypes]\n1=LARGE\n[LARGE]\nWidth=32\nHeight=32\n",
+            ));
+        let terrain = make_terrain(40, 40, true);
+        let rows = vec![
+            MapSmudgeEntry {
+                type_name: "LARGE".into(),
+                rx: 3,
+                ry: 3
+            };
+            128
+        ];
+        let mut grid = SmudgeGrid::from_map_entries(
+            &rows,
+            &registry,
+            &terrain,
+            &OverlayGrid::new(40, 40),
+            40,
+            40,
+        );
+        assert_eq!(grid.iter_occupied().count(), 32 * 32);
+        assert_eq!(grid.drain_dirty().len(), 32 * 32);
+    }
+
+    #[test]
+    fn invalid_map_smudges_cannot_alias_a_row_or_expand_into_an_unbounded_walk() {
+        let registry =
+            SmudgeTypeRegistry::from_rules_ini(&crate::rules::ini_parser::IniFile::from_str(
+                "[SmudgeTypes]\n1=CRATER01\n2=INVALID\n[INVALID]\nWidth=2147483647\n",
+            ));
+        let terrain = make_terrain(8, 8, true);
+        let side = terrain.cell_grid().side();
+        let rows = [
+            ("MISSING", 3, 3),
+            ("CRATER01", side + 3, 2),
+            ("CRATER01", 3u16.wrapping_sub(side), 4),
+            ("INVALID", 3, 3),
+        ]
+        .map(|(name, rx, ry)| MapSmudgeEntry {
+            type_name: name.into(),
+            rx,
+            ry,
+        });
+        let grid =
+            SmudgeGrid::from_map_entries(&rows, &registry, &terrain, &OverlayGrid::new(8, 8), 8, 8);
+        assert_eq!(grid.iter_occupied().count(), 0);
+        assert!(!grid.has_dirty());
     }
 
     #[test]

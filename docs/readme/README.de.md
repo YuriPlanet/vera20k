@@ -51,6 +51,10 @@ Spielst du auf einem HarmonyOS-PC? Probier die inoffizielle [HRA20K-Portierung](
 
 ## Mitmachen
 
+VERA20K braucht alle möglichen Leute, die mithelfen — egal, ob du programmierst, testest,
+übersetzt, Dokumentation schreibst, Karten erstellst oder auf andere Weise hilfst. Komm einfach
+auf den [VERA20K-Discord](https://discord.gg/kmjRUn5m5F), und wir helfen uns gegenseitig.
+
 **Geschätzte Pull Requests** — Refactoring, Performance, Wegfindung, UI/UX, Zufallskartengenerator.
 
 Mitwirkende können Verantwortung für Bereiche der Engine übernehmen und haben dabei viel
@@ -126,10 +130,10 @@ VERA20K verwendet standardmäßig die Spielregeln von Yuri's Revenge. Unter **Op
 Ton, Grafik und Steuerung anpassen oder VERA-Funktionen einschalten. Das Spiel speichert deine
 Einstellungen in `VERA.INI`. Die VERA-spezifischen Optionen stehen im Abschnitt `[VERA]`.
 
-- **Mods:** Unter **Options → Mods** installiert **Add Mod** eine heruntergeladene Mod, und **New Mod** beginnt eine eigene. Jede Mod bekommt einen eigenen Ordner in `Mods`.
+- **Mods:** Unter **Options → Mods** installiert **Add Mod** eine heruntergeladene Mod oder beginnt mit **Make Your Own** eine eigene. Jede Mod bekommt einen eigenen Ordner in `Mods`.
 - **Karten:** Lege `.map`-, `.mpr`- oder `.yrm`-Dateien in `Maps`, um sie im Gefecht zu spielen. Online heruntergeladene Karten landen ebenfalls dort.
 - **Musik:** Lege WAV- oder AUD-Dateien in `musics` und füge dort eine `music.ini` mit `enable=yes` unter `[Music]` hinzu. Dann laufen deine Lieder in Partien neben der Musik des Spiels; mit `ExclusiveMode=yes` nur deine.
-- **HD-Grafik:** Ein [HD-Grafikpaket](../en/hd-art.md) wird wie eine Mod installiert und ausgewählt. Schalte danach **HD art** unter **Options** ein.
+- **HD-Grafik:** Ein [HD-Grafikpaket](../en/hd-art.md) wird wie eine Mod installiert und ausgewählt. Seine Grafik ist sofort zu sehen; ausschalten kannst du **HD art** unter **Options**.
 - **Sprachen:** Eine Datei `vera20k.<language>.ini` fügt eine Sprache hinzu oder ändert die Texte des Spiels. Siehe [Übersetzen](../../src/i18n/README.md).
 
 Lobby-Einstellungen, Mods und Karten können die Regeln einer Partie ändern. Mods und Karten können

@@ -17,13 +17,7 @@
 //! and its vt+0x37C answers yes (`GameEntity::is_under_emp`).
 //!
 //! No retail ARTMD type sets `DeathFrames=`.
-//!
-//! RESIDUAL: gamemd steps the count before its tube test (`0x007363A4`);
-//! VERA's object turn leaves a tube Unit before this step. A tube Unit is
-//! below ground, so its Crash is refused and the receiver UnInits it: none
-//! counts.
 
-use crate::map::entities::EntityCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::shp_vehicle_sequence::UnitShpReadState;
@@ -39,7 +33,7 @@ fn unit_death_art(
     rules: &RuleSet,
 ) -> Option<UnitShpReadState> {
     let entity = entities.get(id)?;
-    if entity.category() != EntityCategory::Unit {
+    if !entity.category().is_unit() {
         return None;
     }
     let object = interner.object_type(entity.type_ref(), rules)?;

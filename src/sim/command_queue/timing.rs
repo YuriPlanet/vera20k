@@ -113,7 +113,7 @@ impl NetworkCommandTiming {
     }
 }
 
-#[cfg(all(test, tests_sim_world))]
+#[cfg(all(test, tests_sim_command))]
 mod tests {
     use super::*;
 

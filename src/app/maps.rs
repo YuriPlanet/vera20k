@@ -106,6 +106,12 @@ impl Maps {
         &self.catalog
     }
 
+    /// Install the catalog and game types loaded after the first frame.
+    pub fn install_startup(&mut self, catalog: ScenarioCatalog, modes: Vec<SkirmishGameMode>) {
+        self.catalog = catalog;
+        self.modes = SkirmishModes { rows: modes };
+    }
+
     /// The game types in `MPModes` order.
     pub fn modes(&self) -> &[SkirmishGameMode] {
         self.modes.rows()

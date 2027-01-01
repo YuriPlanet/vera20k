@@ -103,10 +103,12 @@ import {
 import type { OnlineAuthTab } from "./authAndPlayerModals";
 import { closeModal, createModalSession, openModal, refreshActiveModal, setActiveModalCleanup } from "./modalHost";
 
+// What the game's own password box accepts, so players can also join from there.
+const ROOM_PASSWORD_PATTERN = '[\\x21-\\x2B\\x2D-\\x3A\\x3C-\\x7E]{1,8}';
+
 export interface MapModalsDeps extends Omit<OnlineMapDownloadHooks, "closeModal" | "refreshActiveModal"> {
-  applyLobbyEvents: (payload: LobbyEventsPayload) => void;
+  moveTo: (name: string, ask: () => Promise<LobbyEventsPayload>) => Promise<void>;
   enterRoom: (r: RoomSummary, asSpec: boolean) => void;
-  leaveQuickMatchQueueIfActive: (notifyServer: boolean) => void;
   openAccountModal: (initialTab?: SettingsTab) => void;
   openOnlineAuthModal: (
     initialTab?: OnlineAuthTab,
@@ -132,9 +134,8 @@ export function createMapModals(rawDeps: MapModalsDeps) {
     setTopSection,
     hostRoomWithMap,
     syncAchievementsNow,
-    applyLobbyEvents,
+    moveTo,
     enterRoom,
-    leaveQuickMatchQueueIfActive,
     openAccountModal,
     openOnlineAuthModal,
     pickMyStart,
@@ -1009,6 +1010,11 @@ export function createMapModals(rawDeps: MapModalsDeps) {
     let selectedMap: HostMapDraft | null = opts?.preselectedMap ? { ...opts.preselectedMap } : null;
     const m = tr().modals;
     const nick = state.online.nickname || state.user.name;
+    // The lobby takes each name once, and the player's own room can have the usual one.
+    const rooms = [...(state.online.room.inRoom ? [state.online.room.channelName] : []), ...state.online.liveChannels.map((c) => c.name)]
+      .map((name) => name.toLowerCase());
+    let suggestedName = `${nick}'s_game`;
+    for (let n = 2; rooms.includes(suggestedName.toLowerCase()); n += 1) suggestedName = `${nick}'s_game_${n}`;
     const availableModes = getAvailableOnlineModes(state.engine.liveProbeJson);
     const preselectedThumb = selectedMap
       ? state.hdPreviews[selectedMap.path]?.dataUrl ||
@@ -1039,7 +1045,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
           <button id="cr-close" aria-label="${esc(m.close)}" class="text-[#82a8d4] hover:text-white cursor-pointer">✕</button>
         </div>
         <form id="cr-form">
-          <label class="block space-y-1"><span class="text-[#94bce6]">${esc(m.lobbyName)}</span><input id="cr-name" required value="${esc(nick)}'s_game" class="sc-input w-full h-9 px-3 rounded-[2px] text-sm" /></label>
+          <label class="block space-y-1"><span class="text-[#94bce6]">${esc(m.lobbyName)}</span><input id="cr-name" required value="${esc(suggestedName)}" class="sc-input w-full h-9 px-3 rounded-[2px] text-sm" /></label>
           ${selectedMapBannerHtml}
           <div class="grid grid-cols-2 gap-3">
             <label class="block space-y-1"><span class="text-[#94bce6]">${esc(m.mode)}</span><select id="cr-mode" class="sc-input w-full h-8 px-2.5 rounded-[2px]">${availableModes.map((sm) => `<option value="${sm.id}" ${sm.id === 1 ? 'selected' : ''}>${esc(tr().gameModes[sm.id] || sm.label)}</option>`).join('')}</select></label>
@@ -1048,7 +1054,8 @@ export function createMapModals(rawDeps: MapModalsDeps) {
           <div class="room-access">
             <label for="cr-ranked"><input type="checkbox" id="cr-ranked" checked />${esc(m.rankedCheck)}</label>
             <label for="cr-private"><input id="cr-private" type="checkbox" />${esc(playText('privateRoom'))}</label>
-            <input id="cr-pass" type="password" class="sc-input" autocomplete="new-password" placeholder="${esc(tr().onlineUi.passwordLabel)}" aria-label="${esc(tr().onlineUi.passwordLabel)}" disabled hidden />
+            <input id="cr-pass" type="password" class="sc-input" autocomplete="new-password" placeholder="${esc(tr().onlineUi.passwordLabel)}" aria-label="${esc(tr().onlineUi.passwordLabel)}" pattern="${ROOM_PASSWORD_PATTERN}" title="${esc(playText('roomPasswordHint'))}" aria-describedby="cr-pass-hint" disabled hidden />
+            <small id="cr-pass-hint" hidden>${esc(playText('roomPasswordHint'))}</small>
           </div>
         </form>
         <div class="dialog-actions">
@@ -1059,8 +1066,9 @@ export function createMapModals(rawDeps: MapModalsDeps) {
     `);
     const privateRoom = root.querySelector<HTMLInputElement>('#cr-private')!;
     const passwordEntry = root.querySelector<HTMLInputElement>('#cr-pass')!;
+    const passwordHint = root.querySelector<HTMLElement>('#cr-pass-hint')!;
     privateRoom.onchange = () => {
-      passwordEntry.hidden = passwordEntry.disabled = !privateRoom.checked;
+      passwordEntry.hidden = passwordEntry.disabled = passwordHint.hidden = !privateRoom.checked;
       passwordEntry.required = privateRoom.checked;
       if (privateRoom.checked) passwordEntry.focus();
       else passwordEntry.value = '';
@@ -1152,9 +1160,7 @@ export function createMapModals(rawDeps: MapModalsDeps) {
         }
         closeModal();
         try {
-          const ev = await createLobbyRoom(name, maxUsers, password, ranked, 0);
-          leaveQuickMatchQueueIfActive(false);
-          applyLobbyEvents(ev);
+          await moveTo(name, () => createLobbyRoom(name, maxUsers, password, ranked, 0));
         } catch (err) {
           if (state.online.room.channelId === prevChannelId) {
             state.online.room.isQuickMatch = prevOnlineRoom.isQuickMatch;

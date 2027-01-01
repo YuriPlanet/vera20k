@@ -181,7 +181,7 @@ impl DisguiseRuntime {
     /// arm drop only the flag. An undisguised object is left as it is.
     pub fn clear(&mut self, category: crate::map::entities::EntityCategory) {
         if self.disguised {
-            if category == crate::map::entities::EntityCategory::Unit {
+            if category.is_unit() {
                 self.clear_unit();
             } else {
                 self.disguised = false;
@@ -541,6 +541,13 @@ impl CloakRuntime {
         self.state
     }
 
+    /// Kratos `AnimationEffect::OnUpdate` (`AnimationEffect.cpp:194..228`)
+    /// treats any non-`Uncloaked` state, including cloaking and uncloaking
+    /// transitions, as cloaked.
+    pub fn is_cloaked_or_changing(&self) -> bool {
+        self.state != 0
+    }
+
     /// `CloakProgress +0x224`.
     pub fn depth(&self) -> u32 {
         self.depth
@@ -767,5 +774,23 @@ impl CloakRuntime {
     /// legality gates reject; 1 (cloaking) and 3 (uncloaking) stay legal.
     pub fn is_fully_cloaked(&self) -> bool {
         self.state == 2
+    }
+}
+
+/// `BuildingClass::GetVisualState @ 0x004544A0` for a nonzero fade stage
+/// (`BuildingClass+0x6ED`): stages 1-5 are 1 and 6-10 are 2, then the fully
+/// cloaked answer. A stage of 0 is the Techno base, [`visual_character`].
+/// The stage is read before the type's `Invisible=`.
+pub fn building_stage_visual_character(
+    stage: u8,
+    owned_by_current_house: bool,
+    owner_present: bool,
+    query: VisualCharacterQuery,
+) -> u8 {
+    debug_assert!(stage != 0);
+    match stage {
+        ..=5 => 1,
+        6..=10 => 2,
+        _ => hidden_unless_sensed(owned_by_current_house, owner_present, query),
     }
 }

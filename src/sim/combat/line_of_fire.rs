@@ -44,7 +44,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::rules::weapon_type::WeaponType;
 use crate::sim::cell_rect::{CellRef, get_cellclass_in_query};
 use crate::sim::components::DriveCoord;
-use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::house_diplomacy_state::HouseAlliances;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::overlay_grid::OverlayGrid;
@@ -116,7 +116,10 @@ impl<'a> CellBuildings<'a> {
     }
 
     /// Look up the cell's first ground building.
-    fn building(&self, cell: &CellRef<'_>) -> Option<&'a crate::sim::game_entity::GameEntity> {
+    fn building(
+        &self,
+        cell: &CellRef<'_>,
+    ) -> Option<&'a crate::sim::game_entity_state::GameEntity> {
         let CellRef::Real(cell) = cell else {
             return None;
         };
@@ -134,7 +137,7 @@ impl<'a> CellBuildings<'a> {
         &self,
         cell: &CellRef<'_>,
     ) -> Option<(
-        &'a crate::sim::game_entity::GameEntity,
+        &'a crate::sim::game_entity_state::GameEntity,
         crate::sim::mission::MissionCom,
     )> {
         let CellRef::Real(cell) = cell else {
@@ -155,7 +158,7 @@ impl<'a> CellBuildings<'a> {
 /// and its target, whose own buildings never block (`AresTrajectoryHelper`
 /// `pSource`/`pTarget`, `1006E702..1006E710`).
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct LineOfFireParties {
+pub struct LineOfFireParties {
     pub firing_house: Option<InternedId>,
     pub source_object: Option<u64>,
     pub target_object: Option<u64>,
@@ -163,7 +166,7 @@ pub(crate) struct LineOfFireParties {
 
 /// One shot's walk inputs: its projectile's obstacle flags and its parties.
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct LineOfFireShot {
+pub struct LineOfFireShot {
     pub subject_to_cliffs: bool,
     pub subject_to_walls: bool,
     /// Ares BulletTypeExt `SubjectToBuildings` (`+0x8`); false unless Ares
@@ -175,11 +178,7 @@ pub(crate) struct LineOfFireShot {
 impl LineOfFireShot {
     /// `projectile`'s flags (`BulletType+0x296`, `+0x298`; Ares ext `+0x8`,
     /// read only when Ares plays).
-    pub(crate) fn of(
-        projectile: Option<&ProjectileType>,
-        parties: LineOfFireParties,
-        ares: bool,
-    ) -> Self {
+    pub fn of(projectile: Option<&ProjectileType>, parties: LineOfFireParties, ares: bool) -> Self {
         Self {
             subject_to_cliffs: projectile.is_some_and(|p| p.subject_to_cliffs),
             subject_to_walls: projectile.is_some_and(|p| p.subject_to_walls),
@@ -223,7 +222,7 @@ pub(crate) fn trace_line_samples<T>(run: impl FnOnce() -> T) -> (T, Vec<DriveCoo
 /// Retained inputs to native4CC360. Cell identities remain live through
 /// nested lookups, which can restamp an aliased shared Dummy. The probe
 /// borrows the walk's cells, so a step copies none of them.
-pub(crate) struct CellObstructionProbe<'p, 'a> {
+pub struct CellObstructionProbe<'p, 'a> {
     pub source: &'p CellRef<'a>,
     pub target: &'p CellRef<'a>,
     pub previous: &'p CellRef<'a>,
@@ -293,7 +292,7 @@ const fn line_samples_tracing() -> bool {
 /// change the same Dummy identity even when a real-cell verdict is unchanged.
 /// While Ares plays, `GetObstacle 1006E540` answers instead
 /// (`ares_obstacle`).
-pub(crate) fn cell_blocks_line_of_fire<'a>(
+pub fn cell_blocks_line_of_fire<'a>(
     probe: CellObstructionProbe<'_, 'a>,
     interner: &StringInterner,
     rules: &RuleSet,
@@ -532,7 +531,7 @@ fn ares_obstacle_step<'a>(
 /// Ares `FindFirstObstacle @ 1006E2B0` walks the same samples, with the same
 /// integer division (1006E411..1006E42B), but gates on `SubjectToBuildings`
 /// too and looks the target cell up before the source (1006E2DB..1006E3BB).
-pub(crate) fn walk_line_for_blocking_cell<'a>(
+pub fn walk_line_for_blocking_cell<'a>(
     src: (i64, i64, i64),
     tgt: (i64, i64, i64),
     shot: LineOfFireShot,
@@ -732,7 +731,7 @@ pub(crate) fn walk_line_for_blocking_cell<'a>(
 /// `SolidLevel=` is at most the projectile's (`1006E848..1006E895`).
 ///
 /// Returns the blocking cell, or `None` when the shot is legal.
-pub(crate) fn line_of_fire_blocking_cell<'a>(
+pub fn line_of_fire_blocking_cell<'a>(
     src: (i64, i64, i64),
     tgt: (i64, i64, i64),
     weapon: &WeaponType,
@@ -756,14 +755,14 @@ pub(crate) fn line_of_fire_blocking_cell<'a>(
     )?;
 
     if matches!(
-        crate::sim::cell_kernel::wall_connection_step(
+        crate::sim::sim_geo::wall_connection_step(
             overlay(&hit, los).0.map_or(-1, i32::from),
             -1,
             los.overlay_registry,
             rules.ares_form(),
             rules.npatch().then_some(&rules.general.building_types),
         ),
-        crate::sim::cell_kernel::WallConnectionStep::Return(true)
+        crate::sim::sim_geo::WallConnectionStep::Return(true)
     ) {
         // `WeaponType+0xAC`, the warhead, written at 0x00772992; `Wall=` is
         // `WarheadType+0x144`, key string 0x0081AC58, read at 0x0075D508.
@@ -786,7 +785,7 @@ pub(crate) fn line_of_fire_blocking_cell<'a>(
 
     Some(hit)
 }
-#[cfg(all(test, tests_sim_combat_d_z))]
+#[cfg(all(test, tests_sim_combat_core))]
 mod tests {
     use super::*;
 

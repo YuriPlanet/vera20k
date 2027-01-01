@@ -5,7 +5,7 @@
 //! map and readiness; `lan_service_driver::options` applies them through the
 //! setup dialog.
 
-use std::net::SocketAddrV4;
+use std::net::SocketAddr;
 
 use anyhow::{Result, anyhow, ensure};
 
@@ -46,6 +46,10 @@ pub struct ExtendedOptions {
     /// themselves; sent only while off, and missing is on, as before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_ready: Option<bool>,
+    /// VERA: the mod folders the host plays, in load order, so guests can
+    /// diagnose load-order mismatches in chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_mod_order: Option<Vec<String>>,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -149,6 +153,8 @@ struct StockRoomSettings {
     upgrade_crate_limit: u16,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     extra_upgrade_crates: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    computer_takeover: bool,
     ally_change_allowed: bool,
     #[serde(
         default,
@@ -166,6 +172,12 @@ struct StockRoomSettings {
         skip_serializing_if = "crate::skirmish_launch::HostRules::is_empty"
     )]
     host_rules: crate::skirmish_launch::HostRules,
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "crate::skirmish_launch::seat_credits_input"
+    )]
+    seat_credits: Vec<crate::skirmish_launch::SeatCredits>,
 }
 
 /// One player's row by name: side (-3 watching, -2 Random), colour (-2
@@ -185,7 +197,7 @@ pub struct HumanChoices {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct ExtendedAdmission {
     pub name: String,
-    pub endpoint: SocketAddrV4,
+    pub endpoint: SocketAddr,
     pub identity: PeerAdmission,
 }
 
@@ -307,8 +319,8 @@ pub fn admit_host_room(
     modes: &[crate::skirmish_modes::SkirmishGameMode],
     scope: SessionScope,
     options: &ExtendedOptions,
-    host: &(String, SocketAddrV4),
-) -> Result<(Option<HostOptions>, Vec<SocketAddrV4>)> {
+    host: &(String, SocketAddr),
+) -> Result<(Option<HostOptions>, Vec<SocketAddr>)> {
     // The join admits only this build (reason 8, and the guest's own check
     // of the host's proof), so options naming another are not this room's.
     ensure!(
@@ -334,12 +346,36 @@ pub fn admit_host_room(
         options.admissions.len() <= NETWORK_PLAYER_SLOT_COUNT,
         "too many LAN admission proofs"
     );
-    let mut endpoints = std::collections::BTreeSet::new();
+    if let Some(mod_order) = options.host_mod_order.as_ref() {
+        ensure!(
+            mod_order.len() <= crate::util::multi_mod_manifest::MAX_MOD_LAYERS
+                && mod_order.iter().all(|name| {
+                    !name.is_empty()
+                        && name.len() <= 64
+                        && !name.chars().any(char::is_control)
+                }),
+            "invalid LAN host mod order"
+        );
+    }
+    let mut endpoints = std::collections::BTreeMap::new();
     let mut names = std::collections::BTreeSet::new();
     for admission in &options.admissions {
+        let mut endpoint = admission.endpoint;
+        // Scope numbers are local to each machine. Reach a link-local peer
+        // through the interface on which this guest heard the host.
+        if let SocketAddr::V6(peer) = &mut endpoint
+            && peer.ip().is_unicast_link_local()
+        {
+            let SocketAddr::V6(host_addr) = host.1 else {
+                anyhow::bail!("link-local peer without an IPv6 host");
+            };
+            peer.set_scope_id(host_addr.scope_id());
+        }
         ensure!(
-            admission.endpoint != host.1
-                && endpoints.insert(admission.endpoint)
+            super::lobby::direct_target(endpoint) == Some(endpoint)
+                && service.same_lan_route(host.1, endpoint)
+                && endpoint != host.1
+                && endpoints.insert(endpoint, admission).is_none()
                 && names.insert(admission.name.to_ascii_lowercase())
                 && !admission.name.eq_ignore_ascii_case(&host.0)
                 && admission.identity.join_nonce != [0; 16]
@@ -358,10 +394,9 @@ pub fn admit_host_room(
             }
             let endpoint = session.network_endpoint(source)?;
             let retained = (endpoint == host.1 && host.0.eq_ignore_ascii_case(&human.name))
-                || options.admissions.iter().any(|admission| {
-                    admission.endpoint == endpoint
-                        && admission.name.eq_ignore_ascii_case(&human.name)
-                });
+                || endpoints
+                    .get(&endpoint)
+                    .is_some_and(|admission| admission.name.eq_ignore_ascii_case(&human.name));
             (!retained).then_some(endpoint)
         })
         .collect::<Vec<_>>();
@@ -408,16 +443,9 @@ pub fn admit_host_room(
     });
     service.setup_agreement = Some(options.agreement.clone());
     service.replace_peer_admissions(
-        options
-            .admissions
-            .iter()
-            .map(|admission| {
-                (
-                    admission.endpoint,
-                    admission.name.clone(),
-                    admission.identity,
-                )
-            })
+        endpoints
+            .into_iter()
+            .map(|(endpoint, admission)| (endpoint, admission.name.clone(), admission.identity))
             .chain(std::iter::once((
                 host.1,
                 host.0.clone(),
@@ -432,8 +460,8 @@ pub fn admit_host_room(
 
 pub fn validate_host_endpoint(
     session: &MatchSession,
-    host: &(String, SocketAddrV4),
-    source: SocketAddrV4,
+    host: &(String, SocketAddr),
+    source: SocketAddr,
     name: &str,
 ) -> Result<()> {
     ensure!(
@@ -738,6 +766,7 @@ mod tests {
                 room,
             },
             auto_ready: None,
+            host_mod_order: None,
         }
     }
 
@@ -781,6 +810,43 @@ mod tests {
         envelope.auto_ready = Some(false);
         let bytes = serde_json::to_vec(&envelope).unwrap();
         assert_eq!(ExtendedOptions::decode(&bytes).unwrap().auto_ready, Some(false));
+    }
+
+    #[test]
+    fn link_local_admissions_use_the_guests_interface_and_reject_collisions() {
+        let host = ("Host".to_owned(), "[fe80::1%8]:1234".parse().unwrap());
+        let mut guest = fixture(false);
+        guest.bind_network_endpoint(&host.0, host.1).unwrap();
+        let mut service = super::super::tests::service();
+        let scope = service.setup_scope().unwrap();
+        let mut envelope = projected_envelope(&fixture(true));
+        let TaggedOptionsBody::Stock { room, .. } = &mut envelope.body else {
+            panic!("stock fixture")
+        };
+        room.map_metadata.source_sha256 = "1".repeat(64);
+        room.map_metadata.effective_digest = "2".repeat(64);
+        let identity = PeerAdmission {
+            join_nonce: [3; 16],
+            admission_nonce: [4; 16],
+        };
+        envelope.admissions.push(ExtendedAdmission {
+            name: "Guest".into(),
+            endpoint: "[fe80::2%3]:1234".parse().unwrap(),
+            identity,
+        });
+        let modes = crate::skirmish_modes::stock_skirmish_modes();
+        let apply = |service: &mut LanService, options: &ExtendedOptions| {
+            admit_host_room(service, &guest, &modes, scope, options, &host)
+        };
+        let wire = serde_json::to_vec(&envelope).unwrap();
+        apply(&mut service, &ExtendedOptions::decode(&wire).unwrap()).unwrap();
+        let mut proof = service.control_proof().unwrap();
+        proof.join_nonce = identity.join_nonce;
+        proof.admission_nonce = identity.admission_nonce;
+        assert!(service.peer_admission_matches("[fe80::2%8]:1234".parse().unwrap(), &proof));
+        assert!(!service.peer_admission_matches("[fe80::2%3]:1234".parse().unwrap(), &proof));
+        envelope.admissions[0].endpoint = "[fe80::1%3]:1234".parse().unwrap();
+        assert!(apply(&mut service, &envelope).is_err());
     }
 
     #[test]
@@ -912,6 +978,36 @@ mod tests {
     }
 
     #[test]
+    fn switching_modes_clears_the_guests_computer_in_both_options_and_roster() {
+        let mut host = fixture(true);
+        let mut guest = fixture(false);
+        host.set_network_row_kind(2, NetworkRowKind::Ai(AiDifficulty::Normal))
+            .unwrap();
+        for expected in [Some(AiDifficulty::Normal), None] {
+            if expected.is_none() {
+                host.select_network_map(
+                    SkirmishLaunchMode::stock(4).unwrap(),
+                    "test.map".into(),
+                    8,
+                )
+                .unwrap();
+            }
+            apply(&mut guest, &sent(&host));
+            let roster = projected_roster(&host).unwrap();
+            guest
+                .accept_network_roster(parsed_roster(&guest, &roster).unwrap())
+                .unwrap();
+            assert_eq!(guest.network_display_ai(2), expected);
+            assert_eq!(guest.network_ai_options(2), host.network_ai_options(2));
+            let setup = guest.network_setup().unwrap();
+            assert_eq!(setup.ai_player_count, i32::from(expected.is_some()));
+            assert_eq!(setup.opponents.len(), usize::from(expected.is_some()));
+        }
+        assert_eq!(guest.network_setup().unwrap().mode.id, 4);
+        assert_eq!(guest.network_vacancy(2), Some(NetworkVacancy::Open));
+    }
+
+    #[test]
     fn host_options_reach_a_guest_whole() {
         let mut host = fixture(true);
         let mut launch = host.network_setup().unwrap().clone();
@@ -920,6 +1016,8 @@ mod tests {
             .unwrap();
         let mut options = host.network_setup().unwrap().options.clone();
         options.tech_level += 1;
+        options.fog_of_war = true;
+        options.shroud = true;
         options.bridges_destroyable = !options.bridges_destroyable;
         options.bans.yuri = true;
         options.teams = Some(3);
@@ -927,6 +1025,14 @@ mod tests {
         options.host_rules.superweapon_limit = 5;
         options.host_rules.retail_pathfinding = true;
         options.host_rules.unit_rebalance = true;
+        options.host_rules.dropship_loadout = true;
+        options
+            .set_seat_credits(vec![crate::skirmish_launch::SeatCredits {
+                row: 0,
+                player: Some("Host".into()),
+                credits: 9050,
+            }])
+            .unwrap();
         host.set_network_options(options).unwrap();
         host.set_network_row_kind(9, NetworkRowKind::Ai(AiDifficulty::Easy))
             .unwrap();
@@ -951,7 +1057,7 @@ mod tests {
     #[test]
     fn roster_rebinds_rows_without_creating_nodes_and_late_type3_fills_waiting() {
         let mut guest = fixture(false);
-        let host_address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 1234);
+        let host_address = SocketAddr::from((Ipv4Addr::LOCALHOST, 1234));
         guest.bind_network_endpoint("Host", host_address).unwrap();
         guest.set_network_player_ready(0, true).unwrap();
         let names = [

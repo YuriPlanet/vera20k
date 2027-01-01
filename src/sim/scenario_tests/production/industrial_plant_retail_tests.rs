@@ -6,7 +6,6 @@
 
 use super::*;
 use crate::headless_scenario::{HeadlessScenario, battle_session, load_session};
-use crate::map::entities::EntityCategory;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::intern::InternedId;
 use crate::sim::mission::MissionType;
@@ -50,14 +49,32 @@ fn stock_scene(root: &std::path::Path) -> HeadlessScenario {
         no_harvester_auto_attack: false,
         upgrade_crate_limit: 0,
         extra_upgrade_crates: false,
+        computer_takeover: false,
         ally_change_allowed: true,
         bans: Default::default(),
         teams: None,
         auto_balance: false,
         queue: Vec::new(),
         host_rules: Default::default(),
+        seat_credits: Vec::new(),
     };
     load_session(root, "XMP03T4.MAP", 0x1234_5678, launch).expect("stock Battle loads")
+}
+
+#[test]
+fn driverless_stock_scene_runs_teams_dormant_on_purpose() {
+    let Some((root, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
+        return;
+    };
+    let scene = stock_scene(&root);
+    let teams = scene
+        .sim()
+        .test_parts()
+        .team_script_vm
+        .as_any()
+        .downcast_ref::<crate::sim::teams::DormantTeams>()
+        .expect("driverless scenes keep the dormant team stand-in");
+    assert!(teams.runs_without_scripts_for_test());
 }
 
 fn tank_factory(sim: &Simulation, owner: InternedId) -> &Factory {
@@ -399,7 +416,7 @@ fn stock_plant_gain_and_sale_preserve_tank_debt_and_settle_current_price() {
                     sale_finished = true;
                 }
                 for (id, entity) in sim.entities().iter_sorted().filter(|(_, entity)| {
-                    entity.owner() == owner && entity.category() == EntityCategory::Infantry
+                    entity.owner() == owner && entity.category().is_infantry()
                 }) {
                     if crew.insert(id) {
                         assert!(sell);

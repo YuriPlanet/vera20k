@@ -46,32 +46,8 @@ pub fn srgb_wgsl() -> &'static str {
         .expect("sRGB helpers precede palette_light")]
 }
 
-/// WebGL2 uniform bindings must be a multiple of 16 bytes; the camera
-/// uniforms are 40 (`CameraUniform`) or 24 (combat light) bytes. On the
-/// fallback each `struct Camera` gains a trailing `vec2f`, reaching 48 or 32.
-pub fn camera_source(device: &wgpu::Device, source: String) -> String {
-    if webgl_fallback(device) {
-        pad_camera_structs(&source)
-    } else {
-        source
-    }
-}
-
-pub fn pad_camera_structs(source: &str) -> String {
-    let mut output = String::with_capacity(source.len());
-    let mut rest = source;
-    while let Some(start) = rest.find("struct Camera {") {
-        let end = start + rest[start..].find("};").expect("closed Camera struct");
-        output.push_str(&rest[..end]);
-        output.push_str("    fallback_pad: vec2f,\n");
-        rest = &rest[end..];
-    }
-    output.push_str(rest);
-    output
-}
-
-/// Initial uniform contents, zero-extended to the size `camera_source`
-/// declares on the fallback.
+/// Initial uniform contents, zero-extended to a 16-byte WebGL2 block multiple
+/// when the host struct is not already aligned to 16 bytes.
 pub fn uniform_bytes<'a>(device: &wgpu::Device, bytes: &'a [u8]) -> std::borrow::Cow<'a, [u8]> {
     if webgl_fallback(device) && !bytes.len().is_multiple_of(16) {
         let mut padded = bytes.to_vec();

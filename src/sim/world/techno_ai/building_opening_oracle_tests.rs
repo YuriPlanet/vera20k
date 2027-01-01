@@ -7,6 +7,8 @@ use crate::map::resolved_terrain::test_flat_ground_grid;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::anim_class::anim_absolute_coord;
 use crate::sim::components::BuildingUp;
+use crate::sim::game_entity::EntityStoreFixtures;
+use crate::sim::game_entity::GameEntityFixtures;
 use crate::sim::house_state::HouseState;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::radio::{RadioMessage, RadioPayload, transmit, transmit_to_contact};
@@ -532,13 +534,7 @@ fn stock_opening_matches_original_building_and_same_pass_anim_visits() {
                             rules,
                         );
                         ready_commence(&sim.session, &mut sim.substrate, stable_id, true);
-                        dispatch(
-                            sim,
-                            stable_id,
-                            rules,
-                            &mut ObjectAiCtx::default(),
-                            &mut false,
-                        );
+                        dispatch(sim, stable_id, rules, &mut ObjectAiCtx::default());
                         ready_commence(&sim.session, &mut sim.substrate, stable_id, false);
                         apply_queued_body(&sim.session, &mut sim.substrate, stable_id);
                     }

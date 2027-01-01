@@ -4,7 +4,7 @@
 use super::GameEntity;
 use crate::rules::object_type::{ObjectType, WEAPON_SLOT_COUNT};
 
-pub(crate) use vera20k_sim_world::sim::game_entity::gunner_state::TurretSelection;
+pub use crate::sim::game_entity::gunner_state::TurretSelection;
 
 impl GameEntity {
     #[cfg(any(test, feature = "test-support"))]
@@ -38,7 +38,7 @@ impl GameEntity {
     /// Ares TechnoClass_Update (Ares.dll 1004B320, hook 0x6F9E50, `#1208`):
     /// a `PassengerTurret=` type's current turret (`+0x124`) is its passenger
     /// count, at most 17 and `TurretCount - 1`.
-    pub(crate) fn update_passenger_turret(&mut self, object: &ObjectType) {
+    pub fn update_passenger_turret(&mut self, object: &ObjectType) {
         if object.techno_combat().movement().passenger_turret() {
             let passengers =
                 i32::try_from(self.passenger_role().passenger_count()).unwrap_or(i32::MAX);
@@ -81,14 +81,20 @@ impl GameEntity {
     /// negative/wrapped as Phobos' `size_t` sees it) replaces +2F8 and starts
     /// `ChargeTurretTimer` when positive. A zero or negative entry leaves +2F8
     /// at the rearm duration and leaves the timer as it was.
-    pub(crate) fn rearm_after_fire(
+    ///
+    /// Phobos `TechnoExt::CanCloakDuringRearm` (`Ext/Techno/Body.h:49`,
+    /// `0x6FCFE0`): `can_cloak_during_rearm` is `!weapon.decloak_to_fire` for
+    /// the weapon whose shot starts this rearm timer.
+    pub fn rearm_after_fire(
         &mut self,
         rearm_timer: &mut crate::sim::combat::rof::RearmTimer,
         frame: i32,
         duration: i32,
         charge_turret_delays: &[i32],
         burst_slot: i32,
+        can_cloak_during_rearm: bool,
     ) {
+        self.seldom.can_cloak_during_rearm = can_cloak_during_rearm;
         let selection = &mut self.seldom.turret_selection;
         selection.rearm_charge(duration);
         if !charge_turret_delays.is_empty() {
@@ -106,7 +112,7 @@ impl GameEntity {
 
     /// Whether [`Self::update_charge_turret`] runs for `object`'s type: a
     /// charge turret with turrets, not a Gattling. Others keep their index.
-    pub(crate) fn charges_turret(object: &ObjectType) -> bool {
+    pub fn charges_turret(object: &ObjectType) -> bool {
         object.gunner_turrets.is_charge_turret() && object.turret_count > 0 && !object.is_gattling
     }
 
@@ -117,7 +123,7 @@ impl GameEntity {
     /// `Expired()` clears it with `Stop()`. The signed wrapping product
     /// precedes IDIV, then the result is clamped. Only drawing reads this
     /// index; no weapon, timer or RNG is changed.
-    pub(crate) fn update_charge_turret(
+    pub fn update_charge_turret(
         &mut self,
         frame: i32,
         object: &ObjectType,
@@ -171,7 +177,7 @@ impl GameEntity {
     /// index as it falls). A started `ChargeTurretTimer` replaces the rearm
     /// countdown, so a running one keeps the object awake and an unstarted one
     /// that `Stop()` would change also blocks rest.
-    pub(crate) fn charge_turret_rests(
+    pub fn charge_turret_rests(
         &self,
         frame: i32,
         object: &ObjectType,
@@ -218,6 +224,6 @@ impl GameEntity {
     }
 }
 
-#[cfg(all(test, tests_sim_c_g))]
+#[cfg(all(test, tests_sim_world))]
 #[path = "gunner_tests.rs"]
 mod tests;

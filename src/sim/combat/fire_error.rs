@@ -34,7 +34,7 @@
 //! - B7: Building HasTurret (`0x004527D0`), read through the installed-type owner.
 //! - A1: a paradrop plane's payload (`+0x6C9`, `paradrop_payload`).
 //!
-//! U6 asks the target's vt+0x80 through [`super::vehicle_like`]. A Building's
+//! U6 asks the target's vt+0x80 through [`super::combat_state::vehicle_like`]. A Building's
 //! answer is a fact the production query supplies: it undeploys into a unit
 //! and stands on one cell (`0x00457620` -> `0x00465D40`).
 //! No retail building qualifies (the Construction Yards are 4x4).
@@ -66,7 +66,7 @@ pub enum FireError {
 
 /// The firer's class: which override runs (vt+0x3C0 per vtable).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum FirerClass {
+pub enum FirerClass {
     #[default]
     Unit,
     Infantry,
@@ -83,7 +83,7 @@ impl FirerClass {
 
 /// The target's class as the tests see it: its WhatAmI and flags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum FireTargetKind {
+pub enum FireTargetKind {
     /// A NULL target.
     #[default]
     None,
@@ -130,7 +130,7 @@ impl FireTargetKind {
 
 /// A pointer field compared with the target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum Link {
+pub enum Link {
     #[default]
     None,
     Target,
@@ -139,7 +139,7 @@ pub(crate) enum Link {
 
 /// `Transporter` (`+0x11C`), the transport this object rides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum Transporter {
+pub enum Transporter {
     #[default]
     None,
     /// The target itself (T9).
@@ -153,7 +153,7 @@ pub(crate) enum Transporter {
 
 /// `RadioLinks[0]` of a tethered Unit (U5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum RadioLink {
+pub enum RadioLink {
     #[default]
     None,
     Building,
@@ -162,7 +162,7 @@ pub(crate) enum RadioLink {
 
 /// A CellClass the tests read: LandType (`+0xEC`) and flags (`+0x140`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) struct CellFacts {
+pub struct CellFacts {
     pub land_type: i32,
     pub flags: u32,
 }
@@ -176,7 +176,7 @@ const LAND_BEACH: i32 = 6;
 /// The firer's own cell (vt+0x1BC): NULL, or the target itself (I8), or a
 /// cell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FirerCell {
+pub enum FirerCell {
     None,
     Target,
     Cell(CellFacts),
@@ -184,7 +184,7 @@ pub(crate) enum FirerCell {
 
 /// One WeaponTypeClass with its warhead and projectile.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct WeaponFacts {
+pub struct WeaponFacts {
     /// `+0xA4` Damage and `+0x98` AmbientDamage (`0x006F3970` sums them).
     pub damage: i32,
     pub ambient_damage: i32,
@@ -217,7 +217,7 @@ pub(crate) struct WeaponFacts {
 
 /// A WarheadTypeClass, as the tests read it against this target.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct WarheadFacts {
+pub struct WarheadFacts {
     pub mind_control: bool, // +0x155
     pub ivan_bomb: bool,    // +0x157
     pub parasite: bool,     // +0x159
@@ -236,7 +236,7 @@ pub(crate) struct WarheadFacts {
 
 /// A BulletTypeClass.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct ProjectileFacts {
+pub struct ProjectileFacts {
     pub aa: bool, // +0x2A4
     pub ag: bool, // +0x2A5
     pub rot: i32, // +0x2DC
@@ -247,7 +247,7 @@ pub(crate) struct ProjectileFacts {
 
 /// The firer's own fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct FirerFacts {
+pub struct FirerFacts {
     /// `+0x2DC` SlaveOwner: an enslaved slave (T2).
     pub enslaved: bool,
     /// vt+0x1D4 (`+0x270`) and vt+0x1D8 (`+0x271`).
@@ -266,6 +266,9 @@ pub(crate) struct FirerFacts {
     pub crashing: bool,
     /// `+0x82`, `+0x11C`.
     pub in_open_transport: bool,
+    /// `BuildingClass+0x702 UpgradeLevel > 0` (the installed upgrade count);
+    /// Phobos `0x6F398E` resumes the native damage path for upgraded buildings.
+    pub building_upgraded: bool,
     pub transporter: Transporter,
     /// Ares: the transport's type is `Gunner=` and `OpenTopped=`
     /// (TechnoClass_CanFire_OpenToppedGunnerTemporal 1005D200).
@@ -288,11 +291,24 @@ pub(crate) struct FirerFacts {
     /// `DisableWeapons`, a Wasm module or the Ares timer). The hook answers
     /// OutOfRange after T32/T33 and before T34.
     pub transporter_weapons_disabled: bool,
+    /// Phobos `OpenTopped.AllowFiringIfDeactivated`: the transport is
+    /// deactivated (`+0x1C8`) and its resolved option disallows firing.
+    pub transporter_deactivated: bool,
+    /// Phobos `OpenTopped.AllowFiringIfAttackedByLocomotor`: whether the
+    /// transport currently holds an `IsAttackedByLocomotor` state (VERA's
+    /// Magnetron lift latch).
+    pub transporter_attacked_by_locomotor: bool,
+    /// Resolved `OpenTopped.AllowFiringIfDeactivated` (default true).
+    pub transporter_allow_firing_if_deactivated: bool,
+    /// Resolved `OpenTopped.AllowFiringIfAttackedByLocomotor` (default true).
+    pub transporter_allow_firing_if_attacked_by_locomotor: bool,
+    /// Resolved `OpenTopped.DecloakToFire` (constructor default false).
+    pub transporter_decloak_to_fire: bool,
     /// `+0x504` and, for a Unit, `+0x6D8` DeathFrameCounter (vt+0x37C).
     pub emp_remaining: i32,
     pub death_frame_counter: i32,
     /// Firestorm 2.0 Infantry `+0x370`: the web timer runs
-    /// ([`GameEntity::is_webbed`](crate::sim::game_entity::GameEntity::is_webbed)).
+    /// ([`GameEntity::is_webbed`](crate::sim::game_entity_state::GameEntity::is_webbed)).
     pub webbed: bool,
     /// Live continuous effects: `+0x304` fire, `+0x308` spark and `+0x314`
     /// railgun particle systems, `+0x324` the Wave.
@@ -372,6 +388,7 @@ impl Default for FirerFacts {
             falling: false,
             crashing: false,
             in_open_transport: false,
+            building_upgraded: false,
             transporter: Transporter::None,
             transporter_gunner_open_topped: false,
             transporter_cloaked: false,
@@ -380,6 +397,11 @@ impl Default for FirerFacts {
             weapons_disabled: false,
             module_weapons_disabled: false,
             transporter_weapons_disabled: false,
+            transporter_deactivated: false,
+            transporter_attacked_by_locomotor: false,
+            transporter_allow_firing_if_deactivated: true,
+            transporter_allow_firing_if_attacked_by_locomotor: true,
+            transporter_decloak_to_fire: false,
             emp_remaining: 0,
             death_frame_counter: -1,
             webbed: false,
@@ -425,14 +447,14 @@ impl Default for FirerFacts {
 
 /// SpawnManager counts (`0x006B7D30`, `0x006B7D80`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) struct SpawnCounts {
+pub struct SpawnCounts {
     pub not_regenerating: i32,
     pub launched_missiles: i32,
 }
 
 /// The firer's TechnoTypeClass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct FirerTypeFacts {
+pub struct FirerTypeFacts {
     pub natural: bool,        // +0x693
     pub pushy: bool,          // +0x692
     pub naval_targeting: i32, // +0x600
@@ -464,6 +486,10 @@ pub(crate) struct FirerTypeFacts {
     pub can_occupy_fire: bool,      // +0x157C
     pub emp_pulse_cannon: bool,     // +0x16C3
     pub turret_anim_is_voxel: bool, // +0x16C5
+    /// Phobos MultiWeapon type state (`MultiWeapon`, `Gunner`, `WeaponCount`).
+    pub multi_weapon: bool,
+    pub gunner: bool,
+    pub weapon_count: i32,
 }
 
 impl Default for FirerTypeFacts {
@@ -494,6 +520,9 @@ impl Default for FirerTypeFacts {
             can_occupy_fire: false,
             emp_pulse_cannon: false,
             turret_anim_is_voxel: false,
+            multi_weapon: false,
+            gunner: false,
+            weapon_count: 0,
         }
     }
 }
@@ -512,12 +541,12 @@ fn ares_bomb_fixed(
 
 /// The target's fields (techno fields are read only for a techno target).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) struct TargetFacts {
+pub struct TargetFacts {
     pub kind: FireTargetKind,
     /// `+0x38` an attached bomb (any ObjectClass).
     pub bomb: bool,
     /// Ares: that bomb's weapon says `IvanBomb.Detachable=no`
-    /// ([`crate::sim::world::Simulation::bomb_detachable`]).
+    /// (the runtime's `Simulation::bomb_detachable`).
     pub bomb_fixed: bool,
     pub in_limbo: bool,          // +0x81
     pub on_bridge: bool,         // +0x8C
@@ -532,6 +561,8 @@ pub(crate) struct TargetFacts {
     /// NPATCH (#2963): the crash latch is still held; a falling wreck is no
     /// target for a new shot.
     pub crashing: bool,
+    /// VERA: a Wasm module's `Targetable` 0 (`ext_state::modifiers`).
+    pub untargetable: bool,
     pub tethered: bool, // +0x418
     pub health: Health, // +0x6C
     /// Foot: `+0x698` the frame a Parasite launch lock ends.
@@ -546,7 +577,7 @@ pub(crate) struct TargetFacts {
 
 /// The target's TechnoTypeClass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct TargetTypeFacts {
+pub struct TargetTypeFacts {
     pub strength: i32,            // +0xA0
     pub drainable: bool,          // +0x5EF
     pub berserk_friendly: bool,   // +0x690
@@ -560,6 +591,8 @@ pub(crate) struct TargetTypeFacts {
     pub is_simple_deployer: bool,
     pub non_vehicle: bool,
     /// [`ObjectType::is_1x1_with_undeploy`], a Building's vt+0x80 answer.
+    ///
+    /// [`ObjectType::is_1x1_with_undeploy`]: crate::rules::object_type::ObjectType::is_1x1_with_undeploy
     pub is_1x1_with_undeploy: bool,
     /// Phobos `AllowAirstrike=`, `None` when the key is absent.
     pub allow_airstrike: Option<bool>,
@@ -600,7 +633,7 @@ impl Default for TargetTypeFacts {
 
 /// Everything plain one GetFireError call reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) struct FireFacts {
+pub struct FireFacts {
     /// [`RuleSet::ares`](crate::rules::ruleset::RuleSet::ares).
     pub ares: bool,
     /// [`RuleSet::refuses_shore_trees_to_submerged`](crate::rules::ruleset::RuleSet::refuses_shore_trees_to_submerged).
@@ -625,7 +658,7 @@ pub(crate) struct FireFacts {
 
 /// The questions GetFireError asks other owners. Each is asked only where,
 /// and as often as, the original asks it.
-pub(crate) trait FireQuery {
+pub trait FireQuery {
     /// Target virtual+48 -> Map565730 at 0x006FC18E..0x006FC19C, after T10 and
     /// before T11. Retain the returned Cell identity for T17's sensor query.
     fn retain_target_center_cell(&mut self);
@@ -687,6 +720,14 @@ pub(crate) trait FireQuery {
     /// query owners that keep no AttachEffect state.
     fn attach_effect_gate(&mut self, _weapon_index: i32) -> bool {
         true
+    }
+    /// Kratos `TechnoClass_CanFire` (`0x6FC339`): the target's folded
+    /// `Immune` block refuses the weapon (`TechnoStatus::OnCanFire` for
+    /// `AntiWarheads`/`AcceptWarheads`, `AttachEffect::OnCanFire` for
+    /// Temporal/IsLocomotor). Defaults to allowing for query owners without
+    /// Kratos AttachEffect state.
+    fn kratos_target_refuses_fire(&mut self, _weapon_index: i32) -> bool {
+        false
     }
     /// Building vt+0x408, the occupant count (B1).
     fn occupants(&mut self) -> i32;
@@ -763,7 +804,7 @@ pub(crate) trait FireQuery {
 }
 
 /// GetFireError through the firer's class override.
-pub(crate) fn get_fire_error(
+pub fn get_fire_error(
     facts: &FireFacts,
     query: &mut impl FireQuery,
     check_range: bool,
@@ -848,7 +889,7 @@ fn unit(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> Fir
         // the vt+0x80 call: any Techno below the threshold may be healed.
         let vehicle = target.kind.techno_class().is_some_and(|class| {
             facts.ares
-                || super::vehicle_like(
+                || super::combat_state::vehicle_like(
                     class,
                     facts.target_type.non_vehicle,
                     facts.target_type.is_1x1_with_undeploy,
@@ -1135,6 +1176,7 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
     // T12..T18 `0x006FC1B6`: a techno target only.
     if kind.is_techno() {
         if target.in_limbo
+            || target.untargetable
             // NPATCH (#2963): a crash-latched wreck stays IsAlive until its
             // impact, but it is no target for a new shot.
             || (facts.refuses_crashing && target.crashing)
@@ -1171,7 +1213,7 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
     // run), except a visceroid. Firestorm 2.0's `TechnoClass::Can_Fire`
     // asks Is_Immobilized there (`0x0062F88B`), whose Infantry override
     // (`0x004D5B10`) adds the web.
-    let emp = crate::sim::game_entity::GameEntity::under_emp(
+    let emp = crate::sim::game_entity_state::GameEntity::under_emp(
         firer.emp_remaining,
         (class == FirerClass::Unit).then_some(firer.death_frame_counter),
     ) || firer.webbed;
@@ -1207,8 +1249,8 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
     // Kratos `TechnoClass_CanFire` (`0x6FC339`) `CanFire_CheckWeapon`: the
     // shot waits until the firer's house can pay `NoMoneyNoTalk`; a negative
     // value refuses while the house holds more than its magnitude, and
-    // `DontNeedMoney` skips the test. The AE that can supply the value is not
-    // ported, so only the weapon's own key counts.
+    // `DontNeedMoney` skips the test. The world builder fills in a zero weapon
+    // value from the firer's Kratos `NoMoneyNoTalk` AttachEffect.
     if facts.kratos && !weapon.dont_need_money && weapon.no_money_no_talk != 0 {
         let need = i64::from(weapon.no_money_no_talk);
         let money = i64::from(query.available_money());
@@ -1219,6 +1261,14 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
         } {
             return Illegal;
         }
+    }
+    // Kratos `TechnoClass_CanFire` (`0x6FC339`, its refusal returns
+    // `0x6FCB7E` = ILLEGAL): the target's `Immune` block refuses a warhead
+    // listed in `AntiWarheads` / absent from `AcceptWarheads`
+    // (`TechnoStatus::OnCanFire`) and a Temporal / IsLocomotor warhead when
+    // the matching immunity is folded (`AttachEffect::OnCanFire`).
+    if facts.kratos && query.kratos_target_refuses_fire(facts.weapon_index) {
+        return Illegal;
     }
     // T22 (IonSensitive) asks `0x0053A130`, which is `XOR AL,AL; RET`.
     let warhead = weapon.warhead.unwrap_or_default();
@@ -1280,21 +1330,41 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
     {
         return Illegal;
     }
-    // Phobos `TechnoClass_CanFire_OpenTopped` (`Hooks.Firing.cpp:502`, hook
-    // `0x6FC5C7`): an open-topped passenger cannot fire while the transport's
-    // weapons are disabled. The hook runs after T32/T33 and before T34, so it
-    // answers OutOfRange rather than the earlier Illegal.
-    if firer.in_open_transport && firer.transporter_weapons_disabled && weapon.warhead.is_some() {
-        return Range;
+    // Phobos `TechnoClass_CanFire_OpenTopped` (`Hooks.Firing.cpp:484-532`,
+    // hook `0x6FC5C7`): the checks that replace the tail after T32/T33 and
+    // before T34. The hook runs only for an open-topped passenger whose
+    // transporter pointer is set.
+    if facts.phobos && firer.in_open_transport && firer.transporter != Transporter::None {
+        if firer.transporter_deactivated && !firer.transporter_allow_firing_if_deactivated {
+            return Illegal;
+        }
+        if firer.transporter_weapons_disabled {
+            return Range;
+        }
+        if firer.transporter_attacked_by_locomotor
+            && !firer.transporter_allow_firing_if_attacked_by_locomotor
+        {
+            return Illegal;
+        }
     }
     // T34 `0x006FC5D5`: only Chrono shots join an erase.
     if kind.is_techno() && weapon.warhead.is_some() && target.warped_out && !warhead.temporal {
         return Illegal;
     }
     // T35 `0x006FC606`: a spawner launches from a stable cell, unparalysed,
-    // with a spawn ready. A missing SpawnManager faults natively.
+    // with a spawn ready. A missing SpawnManager faults natively. Beside a
+    // bridge Phobos answers RANGE (hook at `0x006FC617`), so the spawner keeps
+    // its target and drives to another cell, and lets one in the air launch.
     if weapon.spawner {
-        if query.bridge_for_firing() || (class.is_foot() && firer.paralyzed) {
+        if query.bridge_for_firing() {
+            if !facts.phobos {
+                return Cant;
+            }
+            if !query.firer_high_flying() {
+                return Range;
+            }
+        }
+        if class.is_foot() && firer.paralyzed {
             return Cant;
         }
         if firer
@@ -1319,7 +1389,7 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
     // A bunker can retain an air shot during its firing animation. Check
     // the live target again if it lands or the order changes before release.
     if (high_flying && !weapon.projectile.aa)
-        || (!high_flying && facts.weapon_index == super::combat_weapon::BUNKER_AIR_WEAPON)
+        || (!high_flying && facts.weapon_index == super::BUNKER_AIR_WEAPON)
     {
         return Illegal;
     }
@@ -1437,14 +1507,25 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
     // T48 `0x006FCA26`: an aircraft surfaces only from a full cloak.
     // Ares 3.0 TechnoClass_GetWeaponState (1005D2B0, hook 0x6FCA30): a
     // transport that is not uncloaked answers CLOAKED first.
+    // Phobos `0x6FCA26` replaces Ares' `0x6FCA30` transport-cloak hook. With
+    // Phobos on, an open-topped passenger whose transport resolves
+    // `OpenTopped.DecloakToFire=true` skips the whole cloak test (both its
+    // own and Ares' transport check); otherwise it checks only its own cloak
+    // state. With Phobos off, Ares' transport check remains.
+    let transport_decloaks_to_fire = facts.phobos
+        && firer.in_open_transport
+        && firer.transporter != Transporter::None
+        && firer.transporter_decloak_to_fire;
     if facts.ares
+        && !facts.phobos
         && weapon.decloak_to_fire
         && firer.transporter != Transporter::None
         && firer.transporter_cloaked
     {
         return Cloaked;
     }
-    if weapon.decloak_to_fire
+    if !transport_decloaks_to_fire
+        && weapon.decloak_to_fire
         && firer.cloak_state != 0
         && (class != FirerClass::Aircraft || firer.cloak_state == 2)
     {
@@ -1494,8 +1575,9 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
                 return Illegal;
             }
         }
-        // T58/T59 `0x006FCBE6..0x006FCCAE`: a bridge deck between them.
-        if firer.on_bridge != target.on_bridge {
+        // T58/T59 `0x006FCBE6..0x006FCCAE`: a bridge deck between them. Phobos
+        // skips both for a target in the air (hook at `0x006FCBE6`).
+        if firer.on_bridge != target.on_bridge && !(facts.phobos && high_flying) {
             if bridge_cells_between(query) {
                 return Illegal;
             }
@@ -1550,25 +1632,66 @@ fn effect_live(
 
 /// `0x006F3970` with -1, through GetFireError's weapon query (a garrison
 /// answers its occupant's weapon).
-pub(crate) fn weapon_value(facts: &FireFacts, query: &mut impl FireQuery) -> i32 {
+pub fn weapon_value(facts: &FireFacts, query: &mut impl FireQuery) -> i32 {
     weapon_damage_value(
+        facts.phobos,
+        facts.class == FirerClass::Unit,
+        facts.firer.building_upgraded,
+        facts.class == FirerClass::Building && facts.firer_type.can_occupy_fire,
         facts.firer_type.turret_count,
         facts.firer_type.is_gattling,
+        facts.firer_type.multi_weapon,
+        facts.firer_type.gunner,
+        facts.firer_type.weapon_count,
         facts.firer.current_weapon,
         |slot| query.weapon_damage(slot),
     )
 }
 
-/// `TechnoClass::GetWeaponDamageValue(-1) @ 0x006F3970`: Damage + AmbientDamage
-/// of the current weapon for a `TurretCount` type that is not Gattling, else
-/// the truncated average over the non-empty slots 0 and 1. `value` answers
-/// GetWeapon (vt+0x3F8) of a slot as that weapon's Damage + AmbientDamage.
-pub(crate) fn weapon_damage_value(
+/// Default weapon damage. Retail adds Damage and AmbientDamage of the
+/// current weapon for a non-gattling `TurretCount` type, else the truncated
+/// average over the non-empty slots 0 and 1. With Phobos on, the hook returns
+/// its type-level `CombatDamages` average unless the building can occupy fire
+/// or the firer is a gunner/ordinary turreted Unit (those resume native); the
+/// average spans `0..WeaponCount` for a non-gattling MultiWeapon type without
+/// a gunner multi-turret, and 2 slots otherwise. `value` answers GetWeapon
+/// (vt+0x3F8) of a slot as that weapon's Damage + AmbientDamage. Upgraded
+/// buildings (`UpgradeLevel > 0`) and occupied-fire buildings stay on the
+/// native path in Phobos through `is_building_upgraded` and
+/// `is_building_occupied_fire`.
+pub fn weapon_damage_value(
+    phobos: bool,
+    is_unit: bool,
+    is_building_upgraded: bool,
+    is_building_occupied_fire: bool,
     turret_count: i32,
     is_gattling: bool,
+    multi_weapon: bool,
+    gunner: bool,
+    weapon_count: i32,
     current_weapon: i32,
     mut value: impl FnMut(i32) -> Option<i32>,
 ) -> i32 {
+    let phobos_multi = phobos
+        && !is_building_occupied_fire
+        && !is_building_upgraded
+        && !(is_unit && !is_gattling && turret_count > 0 && (gunner || !multi_weapon));
+    if phobos_multi {
+        let count = if multi_weapon && !is_gattling && (turret_count <= 0 || !gunner) {
+            weapon_count.max(0)
+        } else {
+            2
+        };
+        let mut total = 0i32;
+        let mut non_null = 0i32;
+        for slot in 0..count {
+            if let Some(slot_value) = value(slot) {
+                total = total.wrapping_add(slot_value);
+                non_null += 1;
+            }
+        }
+        return if non_null == 0 { 0 } else { total / non_null };
+    }
     if turret_count > 0 && !is_gattling {
         return value(current_weapon).unwrap_or(0);
     }
@@ -1589,6 +1712,6 @@ fn facing_off(current: u16, desired: u16, tolerance: i32) -> bool {
     i32::from(current.wrapping_sub(desired) as i16).abs() > tolerance
 }
 
-#[cfg(all(test, tests_sim_combat_d_z))]
+#[cfg(all(test, tests_sim_combat_core))]
 #[path = "fire_error_tests.rs"]
 mod tests;

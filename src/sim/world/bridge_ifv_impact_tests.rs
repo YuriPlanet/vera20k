@@ -174,11 +174,12 @@ fn native_ifv_bridge_impact_orders_live_selection_debris_ids_and_rng() {
         if name == "collapsed" {
             // Same original HighBridgeBody576BA0 priming boundary as native:
             // 9 -> 15, without a preceding AreaDamage admission or effect.
-            let result = crate::sim::world::bridge_orchestrator::BridgeDamageDrivers::new(
-                &mut world,
-                &rules,
-                crate::sim::world::FrameEffects::default(),
-            )
+            let result = crate::sim::world::bridge_orchestrator::BridgeDamageDrivers {
+                sim: &mut world,
+                rules: &rules,
+                collapsed: false,
+                frame_effects: crate::sim::world::FrameEffects::default(),
+            }
             .publication()
             .run_state_machine((10, 20), Family::High);
             let body: Value = serde_json::from_str(crate::test_fixture::text(
@@ -282,8 +283,8 @@ fn native_ifv_bridge_impact_orders_live_selection_debris_ids_and_rng() {
             &rules,
             Some(&overlays),
         );
-        // The area damage's bridge hit asks the frame's end to rebuild the
-        // bridge projection when it collapses a span.
+        // The area damage's bridge hit collapses the span synchronously and
+        // records the bridge change for the tick result.
         assert_eq!(
             world.navigation_requests.bridges,
             name == "collapsed",

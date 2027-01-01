@@ -6,6 +6,7 @@
 
 use super::victim_tests::{emp, rules, scene, spawn};
 use crate::rules::ruleset::RuleSet;
+use crate::sim::game_entity::EntityStoreFixtures;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// A finished building of the player's, owned and discovered.

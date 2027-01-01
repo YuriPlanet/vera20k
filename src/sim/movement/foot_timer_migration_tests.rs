@@ -13,6 +13,7 @@ use crate::sim::components::{DriveCoord, FootPathQueue};
 use crate::sim::game_entity::GameEntity;
 use crate::sim::movement::{DriveLocomotionRuntime, ShipLocomotionRuntime};
 use crate::sim::occupancy::OccupancyGrid;
+use crate::sim::occupancy::OccupancyGridFixtures;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::timer::CdTimer;

@@ -107,9 +107,6 @@ pub enum TriggerEffect {
         duration: i32,
         frame: i32,
     },
-    /// A synchronous trigger receiver already published changed bridge state.
-    /// The frame owner includes this receipt in its existing terrain refresh.
-    BridgeStateChanged,
     /// Ordered native100/117 request. The app owns media, audio and clocks;
     /// 117 acquires a scenario hold only when its queued clip is drawn.
     RadarMovie {
@@ -563,6 +560,16 @@ struct TriggerIndexes {
     ),
 }
 
+impl TriggerRuntime {
+    /// Every live trigger's timer counts `frames` later (the dropship loadout
+    /// phase), so an elapsed-time event measures the battle only.
+    pub(crate) fn delay_timers(&mut self, frames: i32) {
+        for trigger in self.triggers.iter_mut().flatten() {
+            trigger.timer.delay(frames);
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct TriggerRuntime {
     globals_set: BTreeSet<u32>,
@@ -624,6 +631,9 @@ pub struct TriggerRuntime {
     dispatch_trace: Vec<(usize, i32)>,
     #[cfg(any(test, feature = "test-support"))]
     #[serde(skip)]
+    poll_dispatch_calls: usize,
+    #[cfg(any(test, feature = "test-support"))]
+    #[serde(skip)]
     freed_trace: Vec<&'static str>,
     /// Native stock comparison abandons its real first-poll stack at the same
     /// first gameplay action boundary; no action receives a success substitute.
@@ -639,9 +649,32 @@ pub struct TriggerRuntime {
 /// Draw-free transfer of the outgoing Scenario's local values into a fresh
 /// Scenario. TriggerRuntime remains authoritative; saved restoration does not
 /// use this transfer. ClearScene6851F0 clears globals, but retains these slots.
-#[derive(Debug)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "Vec<u32>", into = "Vec<u32>")]
 pub struct RetainedLocalVariables {
     set: BTreeSet<u32>,
+}
+
+impl TryFrom<Vec<u32>> for RetainedLocalVariables {
+    type Error = &'static str;
+
+    fn try_from(indices: Vec<u32>) -> Result<Self, Self::Error> {
+        if indices.len() > 100
+            || indices.iter().any(|&index| index >= 100)
+            || indices.windows(2).any(|pair| pair[0] >= pair[1])
+        {
+            return Err("invalid co-op local variable indices");
+        }
+        Ok(Self {
+            set: indices.into_iter().collect(),
+        })
+    }
+}
+
+impl From<RetainedLocalVariables> for Vec<u32> {
+    fn from(locals: RetainedLocalVariables) -> Self {
+        locals.set.into_iter().collect()
+    }
 }
 
 impl PartialEq for TriggerRuntime {
@@ -707,7 +740,9 @@ impl TriggerRuntime {
         self.indexes.object_attachments.clear();
         self.indexes.team_attachments.clear();
         self.indexes.tag_attachments.clear();
-        self.indexes.tag_attachments.resize_with(self.tags.len(), Vec::new);
+        self.indexes
+            .tag_attachments
+            .resize_with(self.tags.len(), Vec::new);
         for (&attachment, &tag) in &self.attachments {
             match attachment {
                 TagAttachment::Object(id) => {
@@ -727,7 +762,9 @@ impl TriggerRuntime {
             self.indexes.tag_cells.entry(tag).or_default().push(cell);
         }
         self.indexes.trigger_parent_tag.clear();
-        self.indexes.trigger_parent_tag.resize(self.triggers.len(), None);
+        self.indexes
+            .trigger_parent_tag
+            .resize(self.triggers.len(), None);
         for (tag_index, tag) in self.tags.iter().enumerate() {
             if let Some(tag) = tag {
                 for &trigger in &tag.triggers {
@@ -741,6 +778,16 @@ impl TriggerRuntime {
         self.indexes.ready = true;
     }
 
+    /// A selection raises an event on the entire attached tag. Besides
+    /// Selected, other conditions such as Any can respond to that event.
+    pub fn observes_selection(&self, additions: &[u64]) -> bool {
+        self.check_attached();
+        !additions.is_empty()
+            && (self.module_listens(33)
+                || (!self.attachments.is_empty()
+                    && additions.iter().any(|&id| self.object_tag(id).is_some())))
+    }
+
     #[inline]
     pub fn object_tag(&self, subject: u64) -> Option<usize> {
         if self.attachments.is_empty() {
@@ -750,12 +797,16 @@ impl TriggerRuntime {
             let tag = self.indexes.object_attachments.get(&subject).copied();
             debug_assert_eq!(
                 tag,
-                self.attachments.get(&TagAttachment::Object(subject)).copied(),
+                self.attachments
+                    .get(&TagAttachment::Object(subject))
+                    .copied(),
                 "object_attachments index diverged for object {subject}"
             );
             tag
         } else {
-            self.attachments.get(&TagAttachment::Object(subject)).copied()
+            self.attachments
+                .get(&TagAttachment::Object(subject))
+                .copied()
         }
     }
 
@@ -918,6 +969,17 @@ impl TriggerRuntime {
 
     /// The live Tags and triggers, their orders, attachments and cursors.
     pub(crate) fn hash_live(&self, hasher: &mut impl Hasher) {
+        self.hash_live_world(hasher);
+        // Stock play has no module triggers and folds nothing new.
+        if !self.module.is_empty() {
+            b"module-triggers-v1".hash(hasher);
+            self.module.hash(hasher);
+        }
+    }
+
+    /// Bot-only subscriptions cannot decide or write directly. Their
+    /// resulting host operations, if any, are recorded on the bot input lane.
+    pub(crate) fn hash_live_world(&self, hasher: &mut impl Hasher) {
         self.tags.hash(hasher);
         self.triggers.hash(hasher);
         hash_indices(&self.tag_order, hasher);
@@ -936,11 +998,6 @@ impl TriggerRuntime {
         self.map_cursor.hash(hasher);
         self.definitions_prepared.hash(hasher);
         self.classified.hash(hasher);
-        // Stock play has no module triggers and folds nothing new.
-        if !self.module.is_empty() {
-            b"module-triggers-v1".hash(hasher);
-            self.module.hash(hasher);
-        }
     }
 
     /// The module trigger registry (`module_triggers`).
@@ -1068,6 +1125,14 @@ impl TriggerRuntime {
     #[cfg(any(test, feature = "test-support"))]
     pub fn dispatch_trace_mut_for_test(&mut self) -> &mut Vec<(usize, i32)> {
         &mut self.dispatch_trace
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn poll_dispatch_calls_for_test(&self) -> usize {
+        self.poll_dispatch_calls
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn clear_poll_dispatch_calls_for_test(&mut self) {
+        self.poll_dispatch_calls = 0;
     }
 
     /// The TeamType ids the trigger definitions name, in registry order.
@@ -1572,6 +1637,21 @@ impl TriggerRuntime {
         if self.object_tag_is_transferable(source) {
             let tag = self.object_tag(source);
             self.replace_trigger_tag_attachment(TagAttachment::Object(target), tag);
+        }
+    }
+
+    /// Unconditionally moves an attached trigger tag from one object to
+    /// another (for example when a vehicle deploys into a building or a
+    /// building undeploys back into a vehicle). Attaches to `target` before
+    /// detaching `source` so the tag's live reference count never drops to
+    /// zero transiently.
+    pub(crate) fn move_object_tag(&mut self, source: u64, target: u64) {
+        if source == target {
+            return;
+        }
+        if let Some(tag) = self.object_tag(source) {
+            self.replace_trigger_tag_attachment(TagAttachment::Object(target), Some(tag));
+            self.replace_trigger_tag_attachment(TagAttachment::Object(source), None);
         }
     }
 }

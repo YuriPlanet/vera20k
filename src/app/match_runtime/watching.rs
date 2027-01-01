@@ -185,6 +185,16 @@ pub fn switch_view_parts(
     if !show(&mut runtime.simulation, next) {
         return None;
     }
+    // A spectator can change players while no simulation tick is running.
+    // Prepare the new player's sight before the immediate redraw.
+    if let WatchView::Player(owner) = next
+        && runtime.simulation.session().uses_match_fog()
+    {
+        let name = runtime.simulation.interner().resolve(owner).to_owned();
+        runtime
+            .simulation
+            .prepare_match_fog_view(&name, &runtime.resources.rules);
+    }
     let whole_map = whole_map_parts(sim_runtime, session, live_network_present);
     let rules = crate::app::shell_rules::active_rules(rules_source, shell_rules, sim_runtime.rules());
     let radar_available = whole_map
@@ -196,7 +206,8 @@ pub fn switch_view_parts(
 }
 
 /// The view after the one shown: the next player still in the match
-/// (undefeated humans in House order, observers left out), after the last the
+/// (undefeated players in House order, also one the computer plays for, but
+/// no observer), after the last the
 /// observer's sidebar, and after it the first player again. `None` on the
 /// observer's sidebar when no player is left.
 fn next_view(sim: &Simulation) -> Option<WatchView> {
@@ -204,7 +215,7 @@ fn next_view(sim: &Simulation) -> Option<WatchView> {
         .houses()
         .in_order()
         .filter(|house| {
-            house.is_human()
+            house.is_player_seat()
                 && !house.is_defeated()
                 && !sim.session().is_observer_house(house.name())
         })
@@ -359,6 +370,12 @@ mod tests {
         let session = sim.session_mut_for_test();
         session.set_game_mode(ScenarioGameMode::Wol);
         session.set_current_house_for_test(Some(ann));
+        session.game_options_mut_for_test().fog_of_war = true;
+        let mut fog = crate::sim::vision::FogState::new(8, 8);
+        for player in [ann, bob] {
+            fog.set_ground_bits_for_test(player, 3, 4, 0x08);
+        }
+        *sim.fog_mut_for_test() = fog;
         sim.install_watcher();
 
         let mut sim_host = SimHost::without_drivers_for_test();
@@ -375,10 +392,10 @@ mod tests {
             .accept_network_setup(launch, false, Some(7), false)
             .unwrap();
         match_session
-            .admit_local_network_watcher(std::net::SocketAddrV4::new(
+            .admit_local_network_watcher(std::net::SocketAddr::from((
                 std::net::Ipv4Addr::LOCALHOST,
                 30_010,
-            ))
+            )))
             .unwrap();
         let shell_rules = ShellRules::new(None);
 
@@ -408,6 +425,16 @@ mod tests {
             WatchView::Player(ann),
         )
         .expect("tab to player 1");
+        let prepared = |host: &SimHost, player| {
+            host.runtime()
+                .unwrap()
+                .simulation
+                .fog()
+                .client_sight(player)
+                .is_match_view()
+        };
+        assert!(prepared(&sim_host, ann));
+        assert!(!prepared(&sim_host, bob));
         assert_eq!(
             ann_view,
             WatchViewSwitched {
@@ -425,6 +452,8 @@ mod tests {
             WatchView::Player(bob),
         )
         .expect("tab to player 2");
+        assert!(!prepared(&sim_host, ann));
+        assert!(prepared(&sim_host, bob));
         assert_eq!(
             bob_view,
             WatchViewSwitched {

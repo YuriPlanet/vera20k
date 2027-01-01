@@ -102,6 +102,130 @@ fn team_member_considered_as_is_a_phobos_key() {
     );
 }
 
+/// Phobos `TintTypeClass` holds a TechnoType's own tint. Each key selects
+/// Phobos by itself; absent or rejected values keep the `Valueable` defaults
+/// (black, 0.0, `AffectedHouse::All`) and a black colour with zero intensity
+/// leaves the tint disabled.
+#[test]
+fn techno_tint_keys_select_phobos_and_keep_valuable_defaults() {
+    use crate::rules::object_type::PhobosTechnoTint;
+    use crate::rules::phobos_shields::AffectedHouse;
+
+    for key in [
+        "Tint.Color=255,128,64",
+        "Tint.Intensity=0.5",
+        "Tint.VisibleToHouses=owner",
+    ] {
+        let ini = format!("[InfantryTypes]\n0=E1\n[E1]\nStrength=100\n{key}\n");
+        let rules = rules_with(&ini);
+        assert!(rules.phobos(), "{key} turns Phobos on by itself");
+    }
+
+    let retail = rules_with("[InfantryTypes]\n0=E1\n[E1]\nStrength=100\n");
+    assert!(!retail.phobos(), "absent Tint keys leave Phobos off");
+    assert!(!retail.object("E1").unwrap().phobos_tint.enabled());
+
+    let rules = rules_with(
+        "[InfantryTypes]\n0=E1\n1=E3\n\
+         [E1]\nStrength=100\nTint.Color=255,128,64\nTint.Intensity=0.5\n\
+         Tint.VisibleToHouses=owner,team\n\
+         [E3]\nStrength=100\nTint.Color=300,0,0\nTint.Intensity=abc\n\
+         Tint.VisibleToHouses=bogus\n",
+    );
+    assert!(rules.phobos());
+    let tint = rules.object("E1").unwrap().phobos_tint;
+    assert_eq!(tint.color, [255, 128, 64]);
+    assert_eq!(tint.intensity, 0.5);
+    assert!(tint.enabled());
+    assert!(tint.visible_to_houses.contains(AffectedHouse::OWNER));
+    assert!(tint.visible_to_houses.contains(AffectedHouse::ALLIES));
+    assert!(!tint.visible_to_houses.contains(AffectedHouse::ENEMIES));
+    assert!(!tint.visible_to_houses.contains(AffectedHouse::NEUTRAL));
+
+    let rejected = rules.object("E3").unwrap().phobos_tint;
+    assert_eq!(rejected, PhobosTechnoTint::default());
+    assert!(!rejected.enabled());
+    assert_eq!(rejected.visible_to_houses, AffectedHouse::ALL);
+}
+
+/// Phobos keeps `TintTypeClass` on the live TechnoType and reads it on every
+/// reached Rules pass; valid values replace their field while absent, empty or
+/// invalid later text keeps the earlier layer's value.
+#[test]
+fn techno_tint_accumulates_each_reached_layer_and_keeps_earlier_values_after_invalid_ones() {
+    use crate::rules::native_processing::RulesLayerKind;
+    use crate::rules::phobos_shields::AffectedHouse;
+
+    let mut layers = RulesLayerStack::new(IniFile::from_str(
+        "[InfantryTypes]\n0=E1\n[E1]\nStrength=100\n\
+         Tint.Color=255,0,0\nTint.Intensity=0.5\nTint.VisibleToHouses=owner\n",
+    ));
+    layers.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str(
+            "[E1]\nTint.Color=bad\nTint.Intensity=0.75\nTint.VisibleToHouses=bogus\n",
+        ),
+    );
+    let processed = layers.process().unwrap();
+    let rules = RuleSet::from_processed_rules(&processed).unwrap();
+    assert!(rules.phobos());
+    let tint = rules.object("E1").unwrap().phobos_tint;
+    assert_eq!(
+        tint.color,
+        [255, 0, 0],
+        "an invalid later colour keeps the earlier layer's colour"
+    );
+    assert_eq!(
+        tint.intensity, 0.75,
+        "a valid later intensity replaces only that field"
+    );
+    assert!(
+        tint.visible_to_houses.contains(AffectedHouse::OWNER),
+        "an invalid later visibility keeps the earlier mask"
+    );
+    assert!(!tint.visible_to_houses.contains(AffectedHouse::ALLIES));
+    assert!(!tint.visible_to_houses.contains(AffectedHouse::ENEMIES));
+    assert!(!tint.visible_to_houses.contains(AffectedHouse::NEUTRAL));
+
+    let mut layers = RulesLayerStack::new(IniFile::from_str(
+        "[VehicleTypes]\n0=TANK\n[TANK]\nStrength=100\n\
+         Tint.Color=1,2,3\nTint.Intensity=0.25\nTint.VisibleToHouses=allies\n",
+    ));
+    layers.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str("[TANK]\nTint.Color=0,255,255\nTint.Intensity=\n"),
+    );
+    let processed = layers.process().unwrap();
+    let rules = RuleSet::from_processed_rules(&processed).unwrap();
+    let tint = rules.object("TANK").unwrap().phobos_tint;
+    assert_eq!(tint.color, [0, 255, 255]);
+    assert_eq!(tint.intensity, 0.25);
+    assert_eq!(tint.visible_to_houses, AffectedHouse::ALLIES);
+}
+
+/// Phobos `Parser<BYTE,3>` splits comma tokens and parses each channel as
+/// `Parser<BYTE>`: `FFh` is hex, `$255` is decimal, and spaces around commas
+/// are trimmed. A bare `FF` is not a decimal channel.
+#[test]
+fn techno_tint_color_uses_the_phobos_byte_parser() {
+    let rules = rules_with(
+        "[InfantryTypes]\n0=E1\n1=E2\n2=E3\n3=E4\n\
+         [E1]\nStrength=100\nTint.Color=FFh,80h,40h\n\
+         [E2]\nStrength=100\nTint.Color=$255,$128,$64\n\
+         [E3]\nStrength=100\nTint.Color=255 , 128 , 64\n\
+         [E4]\nStrength=100\nTint.Color=FF,80,40\n",
+    );
+    assert!(rules.phobos());
+    for id in ["E1", "E2", "E3"] {
+        assert_eq!(
+            rules.object(id).unwrap().phobos_tint.color,
+            [255, 128, 64],
+            "{id} uses the Phobos BYTE parser"
+        );
+    }
+    assert_eq!(rules.object("E4").unwrap().phobos_tint.color, [0, 0, 0]);
+}
+
 /// The three global-default keys are Phobos' own: a mod that sets only one of
 /// them plays Phobos and its defaults. The per-type keys they back up belong
 /// to gamemd/Ares and turn neither extension on.
@@ -980,4 +1104,188 @@ fn phobos_weapon_combat_keys_are_runtime_phobos_features() {
     assert_eq!(gun.disk_laser_radius(off.phobos()), 240.0);
     assert_eq!(gun.ambient_damage_warhead(&off), Some("WH"));
     assert!(!gun.ambient_damage_ignore_target(off.phobos(), true));
+}
+
+/// Vanilla mods sometimes write `ForbidParallelAIQueues.*=no` defensively to
+/// suppress Phobos queue changes without opting into Phobos. Only enabling a
+/// forbid switch (`=yes`) should activate Phobos auto-detection.
+#[test]
+fn forbid_parallel_ai_queues_only_selects_phobos_when_enabled() {
+    use crate::rules::object_type::ObjectCategory;
+
+    let vanilla_defensive = rules_with(
+        "[GlobalControls]\n\
+         AllowParallelAIQueues=yes\n\
+         ForbidParallelAIQueues.Infantry=no\n\
+         ForbidParallelAIQueues.Vehicle=no\n\
+         ForbidParallelAIQueues.Navy=no\n\
+         ForbidParallelAIQueues.Aircraft=no\n\
+         ForbidParallelAIQueues.Building=no\n\
+         [VehicleTypes]\n0=TANK\n\
+         [TANK]\nStrength=300\nForbidParallelAIQueues=no\n",
+    );
+    assert!(
+        !vanilla_defensive.phobos(),
+        "default-off ForbidParallelAIQueues keys must not turn Phobos on"
+    );
+    assert!(!vanilla_defensive.parallel_ai_queues_act());
+    assert!(!vanilla_defensive.object("TANK").unwrap().forbid_parallel_ai_queues);
+
+    for (key, category, naval) in [
+        ("ForbidParallelAIQueues.Infantry", ObjectCategory::Infantry, false),
+        ("ForbidParallelAIQueues.Vehicle", ObjectCategory::Vehicle, false),
+        ("ForbidParallelAIQueues.Navy", ObjectCategory::Vehicle, true),
+        ("ForbidParallelAIQueues.Aircraft", ObjectCategory::Aircraft, false),
+        ("ForbidParallelAIQueues.Building", ObjectCategory::Building, false),
+    ] {
+        let enabled = rules_with(&format!("[GlobalControls]\n{key}=yes\n"));
+        assert!(enabled.phobos(), "{key}=yes must turn Phobos on");
+        assert!(enabled.parallel_ai_queues_act());
+        assert!(enabled.parallel_ai_queues().forbids_category(category, naval));
+    }
+
+    let per_type = rules_with(
+        "[VehicleTypes]\n0=TANK\n\
+         [TANK]\nStrength=300\nForbidParallelAIQueues=yes\n",
+    );
+    assert!(
+        per_type.phobos(),
+        "per-type ForbidParallelAIQueues=yes must turn Phobos on"
+    );
+    assert!(per_type.object("TANK").unwrap().forbid_parallel_ai_queues);
+
+    // A later scenario layer clearing a base layer's =yes back to =no keeps
+    // Phobos off under Auto.
+    let mut layers = RulesLayerStack::new(IniFile::from_str(
+        "[GlobalControls]\nForbidParallelAIQueues.Infantry=yes\n",
+    ));
+    layers.push(
+        crate::rules::native_processing::RulesLayerKind::Scenario,
+        IniFile::from_str("[GlobalControls]\nForbidParallelAIQueues.Infantry=no\n"),
+    );
+    let overridden = RuleSet::from_processed_rules(&layers.process().unwrap()).unwrap();
+    assert!(
+        !overridden.phobos(),
+        "a scenario clearing ForbidParallelAIQueues back to no must not turn Phobos on"
+    );
+
+    let master_off = rules_with(
+        "[General]\nPhobos=no\n\
+         [GlobalControls]\nForbidParallelAIQueues.Infantry=yes\n",
+    );
+    assert!(!master_off.phobos());
+    assert!(!master_off.parallel_ai_queues_act());
+
+    // Non-vehicle categories and per-type layer override (`=yes` -> `=no`).
+    for (list, id) in [
+        ("InfantryTypes", "INF1"),
+        ("AircraftTypes", "AIR1"),
+        ("BuildingTypes", "BLD1"),
+    ] {
+        let off_type = rules_with(&format!(
+            "[{list}]\n0={id}\n[{id}]\nStrength=100\nForbidParallelAIQueues=no\n"
+        ));
+        assert!(!off_type.phobos(), "{list} ForbidParallelAIQueues=no stays off");
+        assert!(!off_type.object(id).unwrap().forbid_parallel_ai_queues);
+
+        let on_type = rules_with(&format!(
+            "[{list}]\n0={id}\n[{id}]\nStrength=100\nForbidParallelAIQueues=yes\n"
+        ));
+        assert!(on_type.phobos(), "{list} ForbidParallelAIQueues=yes turns Phobos on");
+        assert!(on_type.object(id).unwrap().forbid_parallel_ai_queues);
+    }
+
+    let mut per_type_layers = RulesLayerStack::new(IniFile::from_str(
+        "[VehicleTypes]\n0=TANK\n[TANK]\nStrength=300\nForbidParallelAIQueues=yes\n",
+    ));
+    per_type_layers.push(
+        crate::rules::native_processing::RulesLayerKind::Scenario,
+        IniFile::from_str("[TANK]\nForbidParallelAIQueues=no\n"),
+    );
+    let per_type_cleared =
+        RuleSet::from_processed_rules(&per_type_layers.process().unwrap()).unwrap();
+    assert!(!per_type_cleared.phobos());
+    assert!(!per_type_cleared.object("TANK").unwrap().forbid_parallel_ai_queues);
+
+    // AllowParallelAIQueues=no combined with ForbidParallelAIQueues.*=no/yes,
+    // and PhobosSetting::On paired with =no.
+    let gate_off_no = rules_with(
+        "[GlobalControls]\nAllowParallelAIQueues=no\nForbidParallelAIQueues.Infantry=no\n",
+    );
+    assert!(!gate_off_no.phobos());
+    assert!(!gate_off_no.parallel_ai_queues().allows_parallel());
+
+    let gate_off_yes = rules_with(
+        "[GlobalControls]\nAllowParallelAIQueues=no\nForbidParallelAIQueues.Infantry=yes\n",
+    );
+    assert!(gate_off_yes.phobos());
+    assert!(!gate_off_yes.parallel_ai_queues_act());
+
+    let forced_on = rules_with_phobos(
+        "[GlobalControls]\nForbidParallelAIQueues.Infantry=no\n",
+        PhobosSetting::On,
+    );
+    assert!(forced_on.phobos());
+    assert!(
+        !forced_on
+            .parallel_ai_queues()
+            .forbids_category(ObjectCategory::Infantry, false)
+    );
+
+    // An unrecognized boolean token on its own falls back to false (does not
+    // trigger Phobos). In a two-layer override (`=yes` then `=invalid`),
+    // `read_bool` retains the prior `true` value and keeps Phobos active.
+    let invalid_token = rules_with("[GlobalControls]\nForbidParallelAIQueues.Infantry=invalid\n");
+    assert!(!invalid_token.phobos());
+    assert!(
+        !invalid_token
+            .parallel_ai_queues()
+            .forbids_category(ObjectCategory::Infantry, false)
+    );
+    let mut invalid_over_yes = RulesLayerStack::new(IniFile::from_str(
+        "[GlobalControls]\nForbidParallelAIQueues.Infantry=yes\n",
+    ));
+    invalid_over_yes.push(
+        crate::rules::native_processing::RulesLayerKind::Scenario,
+        IniFile::from_str("[GlobalControls]\nForbidParallelAIQueues.Infantry=invalid\n"),
+    );
+    let retained_yes =
+        RuleSet::from_processed_rules(&invalid_over_yes.process().unwrap()).unwrap();
+    assert!(retained_yes.phobos());
+    assert!(
+        retained_yes
+            .parallel_ai_queues()
+            .forbids_category(ObjectCategory::Infantry, false)
+    );
+
+    // Cross-extension check: default-off `ForbidParallelAIQueues.*=no` does not
+    // turn Ares on either, and leaves an explicit Ares key's detection intact.
+    assert!(!vanilla_defensive.ares());
+    let ares_with_defensive_no = rules_with(
+        "[General]\nAres=yes\n\
+         [GlobalControls]\nForbidParallelAIQueues.Infantry=no\n",
+    );
+    assert!(ares_with_defensive_no.ares());
+    assert!(!ares_with_defensive_no.phobos());
+
+    // Save/reload roundtrip preserves the auto-detection decision for both =no and =yes.
+    for (val, expected) in [("no", false), ("yes", true)] {
+        let processed = RulesLayerStack::new(IniFile::from_str(&format!(
+            "[GlobalControls]\nForbidParallelAIQueues.Building={val}\n"
+        )))
+        .process()
+        .unwrap();
+        let bytes = crate::util::save_codec::serialize(&processed).unwrap();
+        let reloaded =
+            RuleSet::from_processed_rules(&crate::util::save_codec::deserialize(&bytes).unwrap())
+                .unwrap();
+        assert_eq!(reloaded.phobos(), expected, "roundtrip ={val}");
+        assert_eq!(
+            reloaded
+                .parallel_ai_queues()
+                .forbids_category(ObjectCategory::Building, false),
+            expected,
+            "roundtrip category ={val}"
+        );
+    }
 }

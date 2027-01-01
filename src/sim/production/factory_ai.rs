@@ -69,9 +69,10 @@ use super::factory::FactoryHolder;
 use super::factory_lifecycle::{
     BuiltObject, abandon_production, record_last_built, start_active_production,
 };
-use super::production_queue::exit_produced_object;
+use super::production_queue::{exit_paid_product, finish_match_clone};
 use super::production_tech::{factory_category_for_building, production_category_for_object};
 use super::{ProductionCancellation, ProductionCategory, ProductionSelection};
+use crate::sim::ai_observation;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::ext_modules::module_claims;
@@ -199,6 +200,50 @@ pub(crate) fn factory_ai(
     );
 }
 
+/// Integration fixture: set one stock AI's retained vehicle choice and
+/// invoke the real BuildingClass::Factory_AI entry. Disable further AI
+/// starts after this visit so the fixture observes exactly one paid order.
+/// The fixture must supply IQ Production above CurrentIQ, and advance the
+/// actual world; normal paid stepping, completion and exit remain untouched.
+#[cfg(any(test, feature = "test-support"))]
+pub fn start_one_stock_ai_vehicle_for_test(
+    sim:&mut Simulation,rules:&RuleSet,building:u64,choice:i32,
+    effects:&mut FrameEffects<'_>,
+)->Option<u64> {
+    start_one_stock_ai_mobile_for_test(sim,rules,building,ProductionCategory::Vehicle,choice,effects)
+}
+
+/// Test-only retained choice input. All costs, holder construction,
+/// stepping and completion remain the production Factory_AI's work.
+#[cfg(any(test, feature = "test-support"))]
+pub fn start_one_stock_ai_mobile_for_test(
+    sim:&mut Simulation,rules:&RuleSet,building:u64,category:ProductionCategory,choice:i32,
+    effects:&mut FrameEffects<'_>,
+)->Option<u64> {
+    assert!(!rules.ares_form() && !rules.npatch());
+    let factory=sim.substrate.entities.get(building)?;
+    let ty=entity_object_type(&sim.interner,factory,rules)?;
+    assert_eq!(factory_category_for_building(ty),Some(category));
+    let owner=factory.owner();
+    let kind=match category {
+        ProductionCategory::Vehicle | ProductionCategory::Ship=>UnitChoiceKind::Unit,
+        ProductionCategory::Infantry=>UnitChoiceKind::Infantry,
+        ProductionCategory::Aircraft=>UnitChoiceKind::Aircraft,
+        _=>return None,
+    };
+    let house=sim.houses.get_mut(&owner)?;
+    assert!(!house.is_human());
+    house.set_current_iq_for_test(0);
+    house.set_ai_activation_for_test(crate::sim::house_state::HouseAiActivationLatches{
+        production:true,..Default::default()
+    });
+    house.ai_unit_choices_mut().set(kind,choice);
+    factory_ai(sim,rules,building,Some(rules.overlay_registry()),effects);
+    sim.houses.get_mut(&owner)?.set_ai_activation_for_test(Default::default());
+    sim.production.factories().building_factory(building)
+        .and_then(|f|f.object()).and_then(|o|o.entity_id)
+}
+
 /// `0x004500FA..0x00450242`: the finished object's exit once the wait is
 /// over, whatever the house.
 fn exit_finished_object(
@@ -256,9 +301,10 @@ fn exit_finished_object(
             return;
         }
     }
-    let exit = exit_produced_object(
+    let (exit, clone_ticket, receiver) = exit_paid_product(
         sim,
         rules,
+        holder,
         building,
         product,
         (0, 0),
@@ -277,8 +323,10 @@ fn exit_finished_object(
                     owner,
                     category,
                     ProductionCancellation::Category(category),
+                    receiver,
                     effects,
                 );
+                finish_match_clone(sim,rules,clone_ticket,overlay_registry,effects);
                 return;
             }
             // Ares' and Phobos' `BuildingClass_KickOutUnit_BuildingType`
@@ -300,12 +348,13 @@ fn exit_finished_object(
             );
             // Wasm module `Birth` (RFC 0001 appendix 4.3), the factory as
             // producer.
-            sim.raise_module_event(rules, effects, ModuleEvent::birth(product, Some(building)));
+            sim.raise_module_event(rules, effects, ModuleEvent::birth(product, receiver));
             // CompletedProduction lets the placed object go; the delete
             // finds none to abandon.
             sim.production
                 .edit_factories()
                 .remove_building_factory(building);
+            finish_match_clone(sim,rules,clone_ticket,overlay_registry,effects);
         }
         BuildingExit::TryLater => {
             let frame = sim.session.binary_frame() as i32;
@@ -416,10 +465,33 @@ fn start_factory(
             factory_naval,
         )
     {
+        ai_observation::record_transition_scoped(
+            owner,
+            "production",
+            building as i64,
+            "parallel_queue_refused",
+            None,
+            building as i64,
+            i64::from(factory_rtti),
+            0,
+        );
         return;
     }
-    if !player_rules && crate::sim::credit_income::available_money(&sim.houses, owner) <= 10 {
-        return;
+    if !player_rules {
+        let money = crate::sim::credit_income::available_money(&sim.houses, owner);
+        if money <= 10 {
+            ai_observation::record_transition_scoped(
+                owner,
+                "production",
+                building as i64,
+                "low_credits",
+                None,
+                i64::from(money),
+                building as i64,
+                i64::from(factory_rtti),
+            );
+            return;
+        }
     }
     let Some(object) = ai_base_building::suggest_new_object(
         &sim.houses,
@@ -428,18 +500,43 @@ fn start_factory(
         factory_rtti,
         factory_naval,
     ) else {
+        ai_observation::record_transition_scoped(
+            owner,
+            "production",
+            building as i64,
+            "no_production_choice",
+            None,
+            building as i64,
+            i64::from(factory_rtti),
+            i64::from(factory_naval),
+        );
         return;
     };
     let category = production_category_for_object(object);
-    if player_rules {
-        if sim
+    if player_rules
+        && sim
             .production
             .factories()
             .view(owner, category)
             .is_some_and(|f| f.object.is_some())
-        {
-            return;
-        }
+    {
+        return;
+    }
+    // A capture can satisfy a queued choice before the yard starts work.
+    if object.category == ObjectCategory::Building
+        && ai_base_building::redundant_tech(
+            &sim.substrate,
+            &sim.interner,
+            &sim.houses[&owner],
+            rules,
+            owner,
+            object,
+        )
+    {
+        clear_rejected_choice(&mut sim.houses, owner, object, rules.npatch());
+        return;
+    }
+    if player_rules {
         let producer = super::can_build::player_factory_for_new_order(
             &sim.substrate.entities,
             &sim.interner,
@@ -466,21 +563,23 @@ fn start_factory(
             } else if let Some(kind) =
                 UnitChoiceKind::of(object.category, object.naval, rules.npatch())
             {
-                crate::sim::ai_unit_choice::advance_refused_choice(
-                    &sim.substrate.entities,
-                    &sim.interner,
-                    &sim.type_tech_levels,
-                    &sim.production,
-                    &sim.session,
-                    &sim.debug_tools,
-                    &mut sim.scenario_rng,
-                    &mut sim.houses,
-                    &sim.trigger_runtime,
-                    &sim.ext_modules,
-                    rules,
-                    owner,
-                    kind,
-                );
+                sim.computer_production(rules, owner, Some(kind), |sim| {
+                    crate::sim::ai_unit_choice::advance_refused_choice(
+                        &sim.substrate.entities,
+                        &sim.interner,
+                        &sim.type_tech_levels,
+                        &sim.production,
+                        &sim.session,
+                        &sim.debug_tools,
+                        &mut sim.scenario_rng,
+                        &mut sim.houses,
+                        &sim.trigger_runtime,
+                        &sim.ext_modules,
+                        rules,
+                        owner,
+                        kind,
+                    );
+                });
             } else {
                 let node = ai_base_building::find_node(
                     &sim.substrate,
@@ -514,6 +613,16 @@ fn start_factory(
         || npatch_ai_limit_reached(&sim.interner, &sim.houses, rules, owner, object)
     {
         clear_rejected_choice(&mut sim.houses, owner, object, rules.npatch());
+        ai_observation::record_transition_scoped(
+            owner,
+            "production",
+            building as i64,
+            "rejected_by_rule",
+            sim.interner.get(&object.id),
+            building as i64,
+            i64::from(factory_rtti),
+            0,
+        );
         return;
     }
     // NPSE 2.0 Factory_AI C2F07C..C2F11F reserves the fetched type's
@@ -526,9 +635,29 @@ fn start_factory(
                 .reserve_parallel(object.category, object.naval)
         })
     {
+        ai_observation::record_transition_scoped(
+            owner,
+            "production",
+            building as i64,
+            "parallel_reservation_failed",
+            sim.interner.get(&object.id),
+            building as i64,
+            i64::from(factory_rtti),
+            0,
+        );
         return;
     }
     if object.category == ObjectCategory::Vehicle && object.naval != factory_naval {
+        ai_observation::record_transition_scoped(
+            owner,
+            "production",
+            building as i64,
+            "naval_category_mismatch",
+            sim.interner.get(&object.id),
+            building as i64,
+            i64::from(factory_rtti),
+            0,
+        );
         return;
     }
     // VERA: a Wasm module `ProductionQueued` decision may refuse the start
@@ -543,6 +672,16 @@ fn start_factory(
     )
     .is_some_and(|ask| sim.decide(rules, ask).refuses())
     {
+        ai_observation::record_transition_scoped(
+            owner,
+            "production",
+            building as i64,
+            "module_refused",
+            sim.interner.get(&object.id),
+            building as i64,
+            i64::from(factory_rtti),
+            0,
+        );
         return;
     }
     let type_id = sim.interner.intern(&object.id);
@@ -565,6 +704,26 @@ fn start_factory(
         sim.production
             .edit_factories()
             .remove_building_factory(building);
+        ai_observation::record_transition_scoped(
+            owner,
+            "production",
+            building as i64,
+            "start_failed",
+            Some(type_id),
+            building as i64,
+            i64::from(factory_rtti),
+            0,
+        );
+    } else {
+        ai_observation::record(
+            owner,
+            "production",
+            "production_started",
+            Some(type_id),
+            i64::from(cost),
+            building as i64,
+            i64::from(factory_rtti),
+        );
     }
 }
 
@@ -747,13 +906,6 @@ fn clear_rejected_choice(
         None => house.ai_production_mut().clear_building_choice(),
     }
 }
-
-/// `BuildingClass+0x550..+0x558`, the wait before the building's computer
-/// factory tries its finished object again. The constructor starts it with no
-/// duration (`0x0043B7A7`, `0x0043B7AD`); a placement that must wait restarts
-/// it for `[General] PlacementDelay=` (`0x004501CB..0x004501F7`). Only this
-/// module writes or reads it.
-pub(crate) use vera20k_sim_world::sim::production::AiPlacementTimer;
 
 /// `BuildingClass::Detach_All(1) @ 0x0044EBF0`'s factory arm
 /// (`0x0044EC01..0x0044EC21`) and `BuildingClass::ChangeOwner`'s

@@ -4,6 +4,7 @@ use super::triggers::SimExtTriggersExtra;
 use super::{ModuleEvent, ModuleSource, house_ref};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::world::Simulation;
+use vera20k_wasm_ext::triggers::EVENT_ORDER_REFUSED;
 
 pub(crate) trait SimExtClientOutbox {
     fn forward_client_event(&mut self, rules: &RuleSet, event: &ModuleEvent);
@@ -18,7 +19,17 @@ impl SimExtClientOutbox for Simulation {
         if !self.trigger_runtime().forwards_to_clients(event.kind) {
             return;
         }
+        // A StandardPlayer's refusal can name an actor it lost meanwhile; that
+        // stays with the seat that ordered, not with the actor's new house.
+        let standard_refusal = event.kind == EVENT_ORDER_REFUSED
+            && event.house.is_some_and(|house| {
+                self.ext_modules()
+                    .claims()
+                    .bot_policy(house as usize)
+                    .is_some_and(crate::skirmish_launch::BotSeatPolicy::is_standard_player)
+            });
         let owner = match event.subject {
+            _ if standard_refusal => event.house,
             0 => event.house,
             subject => self
                 .entities()

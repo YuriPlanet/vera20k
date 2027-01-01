@@ -8,12 +8,11 @@ The battlefield is drawn the way a 3D game's camera draws it: one camera,
 one copy of each asset, one draw, at the window's resolution, at any zoom.
 Zooming only changes the camera's scale (`zoom` = wheel zoom times the
 Options scale); it is continuous, not a set of tiers. Nothing is drawn at
-native pixels and then magnified, and nothing is drawn twice. The UI
-(sidebar, text, health strips, dialogs) is a layer of its own drawn over
-the battlefield at its own scale; zoomed in, health strips grow with the
-battlefield, a unit's by whole steps (`ui_overlays::unit_strip_pixel_zoom`)
-so its one-pixel border and pips stay even. At zoom 1 with retail data the
-frame is the original's, pixel for pixel.
+native pixels and then magnified, and nothing is drawn twice. The sidebar,
+dialogs and controls keep their own scale. Health and shield strips, map
+labels and markers scale continuously with the battlefield in both
+directions. At zoom 1 with retail data the frame is the original's, pixel
+for pixel.
 
 Phases:
 
@@ -55,14 +54,22 @@ straight into the frame-sized composition target:
    frame health bars, band box, timers, ...) draws into the composition
    instead, as at zoom 1, with cameras that map world pixels by `z`.
 2. **Snap in world pixels, then scale.** Every world blitter's vertex
-   position is `floor(pos - camera_pos + 0.5) * zoom`, so a world pixel is
-   exactly a `zoom`-sized block whatever the zoom; at zoom 1 this is the
-   current rounding. (Today the shaders skip the snap when zoom != 1.)
-3. **World pixel of a fragment** is `floor(frag.xy / zoom)` from the
-   target's top-left; per-row native Z already comes from the interpolated
-   `world_pos`, and the A plane from `tactical_a_at` (already `/ zoom`).
-   Anything that uses `position.xy` as a world pixel (texel fetches,
-   parity, offsets, masks) divides first.
+   position is `floor(pos - camera_pos + 0.5) * zoom + ZOOM_BLOCK_SHIFT + subpixel_offset`,
+   so a world pixel is always an exact `zoom`-sized block whatever the zoom; at
+   zoom 1 (`subpixel_offset = 0`) this is the current rounding. While zoomed in
+   (`zoom > 1`), `camera_pos` stays rounded to whole world pixels for seams,
+   native Z rows and the A plane, while `subpixel_offset` carries the
+   sub-world-pixel residual as an exact integer number of target pixels clamped
+   to a `floor(zoom)` span (`[lo, hi]` with `hi - lo == floor(zoom)`), so
+   zooming in and panning glide monotonically one target pixel at a time
+   instead of stepping by `zoom`-pixel jumps.
+3. **World pixel of a fragment** is
+   `floor((frag.xy - subpixel_offset - ZOOM_BLOCK_SHIFT) / zoom)` from the
+   target's top-left (plain `floor(frag.xy)` at zoom 1); per-row native Z
+   already comes from the interpolated `world_pos`, and the A plane from
+   `tactical_a_at` (`block_world`). Anything that uses `position.xy` as a world
+   pixel (texel fetches, parity, offsets, masks) subtracts `subpixel_offset`
+   and divides first.
 4. **Pixel art stays blocky.** Palette-index pages are sampled nearest, so
    each world pixel's block shows one texel, as the magnified 1x image did.
 5. **Pictures are sharp.** An entry on a picture page with an HD twin
@@ -170,16 +177,17 @@ world camera's zoom is not 1 (which today's magnified world pass never is).
   `floor(pos - camera_pos + 0.5) * zoom`. Their fragments read
   `position.xy` only through `tactical_a_at` (already `/ zoom`); Z rows,
   z-shapes and sinking rows come from the interpolated `world_pos`.
-- Frame health strips stay deferred (`defer_health_to_frame`, by `z != 1`):
-  their producer puts them on the frame's lattice, so they draw through
-  `batch_shader`'s `vs_frame` (`frame_passthrough_pipeline`), unsnapped, as
-  today after the composite.
-- Without a world pass the frame-pixel UI draws in its native place:
-  building status text after Ground2, now with the UI camera (its producer
-  projects by the zoom; at zoom 1 the UI camera is the world camera's
-  projection), the band box between the rally passes, bounty text and beacon
-  labels through the UI camera as before. Timers, outcome and layout art and
-  the chrono capture go to the composition as at zoom 1.
+- At wheel zoom other than 1, `defer_health_to_frame` draws the original
+  strips after the battlefield. It aligns one origin per strip and keeps
+  the native segment count, offsets and sizes. At fractional scales the
+  frame shader filters the area of each pip that falls inside a target pixel.
+  This keeps thin outlines and partially covered pips in the result without
+  sampling adjacent frames on the sheet.
+- Building status text still draws after Ground2. It shares the projection
+  of beacon labels, factory tags, floating credits and damage numbers.
+  The world camera scales each label together with its anchor, line spacing
+  and backing. The controls of the factory bar use the UI camera.
+  The selection box stays between the rally passes.
 - Terrain picture reuse is off at zoom != 1 (`shift_for`); the shroud A plane
   is composed at `frame / zoom` and read through `tactical_a_at`, so it needs
   nothing.
@@ -200,31 +208,37 @@ Left:
 - **One zoom model.** `ViewDistanceTier`, `cycle_view_distance` and replay's
   `apply_zoom` are gone; `camera::wheel_zoom` serves the live
   wheel (with `MouseWheelZoom=` on, cursor over the battlefield) and replay
-  alike. Each notch multiplies `zoom_target` by 2^(1/4) (four notches double
-  it); trackpad pixel deltas already arrive as fractional lines (`/ 30`,
-  clamped to ±3), so they zoom by the same factor per line.
-- **Motion** A critically damped spring moves in log scale. From rest it
-  covers 90% of the distance in about 140 ms. Further clicks carry the
-  current velocity. Each event advances the previous target to its own
+  alike. Each notch multiplies `zoom_target` by `1 + WheelZoomStep / 100`
+  (default 4% per notch, configurable `1..=20%` via `[VERA] WheelZoomStep=`),
+  capped at ±3 notches per OS event; trackpad and browser pixel deltas are
+  normalized by the window scale factor and converted to fractional notches
+  (`/ 100` logical px, clamped to ±3), so they zoom by the same factor per
+  notch.
+- **Motion** A critically damped spring moves in log scale, tuned via
+  `[VERA] WheelZoomSmoothness=` (`0` = instant, `1..=10` smooth glide, default
+  `6` covering 90% of the distance from rest in about 229 ms). Further clicks
+  carry the current velocity. Each event advances the previous target to its own
   timestamp, even when several arrive between draws. A reverse click that
   would still leave the camera moving
   the wrong way starts from the displayed scale. Live play, replay and
   spectator catch-up use elapsed time. Exact capture polls use 16 ms steps.
   Loading a view or pinching sets the distance directly and clears momentum.
-- **Anchor** The world point under the cursor stays there as the camera moves
-  unless it reaches a map limit. The cursor and the stored camera share the
-  frame's corner, so `cursor / zoom + camera` is that point in any layout.
+- **Anchor** Zooming in keeps the world point under the cursor fixed as the
+  camera moves unless it reaches a map limit; zooming out anchors on the
+  tactical viewport centre so the view opens symmetrically. The anchor and
+  the stored camera share the frame's corner, so `anchor / zoom + camera` is
+  that point in any layout.
   The resets (middle button, wheel zoom turned off, a capture's `wheel_zoom`,
   HD art's start) ease around the battlefield's centre
   (`ease_zoom_around`), the middle button and turning it off back to 1.
-- **Range** The wheel and touch pinch stop one notch past the point where
-  the playable map fits the tactical viewport. On the limiting axis the map
-  fills about 84% of the view. A small map never forces a zoom above 1.
-  The absolute range is 1/128 to 4. The camera checks the current playable
-  rectangle, including after loading a save, resizing the viewport or a
-  mission expanding the map. A fully visible axis stays centred. At other
-  distances below 1 a pan can expose a narrow border. The game masks the
-  space beyond the map in black after the world layers and before the HUD.
+- **Range** The wheel and touch pinch stop as soon as either axis reaches the
+  full playable map extent (`max(view_w / map_w, view_h / map_h)`), so zooming
+  out and panning never expose space outside the map edges. A small map that
+  already fits inside the viewport at stock distance never forces a zoom above
+  1, and any oversized axis stays centred with the area outside the map masked
+  in black. The absolute range is 1/128 to 4. The camera checks the current
+  playable rectangle, including after loading a save, resizing the viewport or a
+  mission expanding the map.
 - **Input stays in frame pixels / wheel zoom.** Every CPU screen-world
   conversion (`screen_point_to_world`, band box, spawn pointer, planning
   points, touch pan) is `frame_px / zoom_level + camera`, correct at any
@@ -248,9 +262,11 @@ Left:
 
 The `hd_art` / `hd_terrain` / `hd_voxel` redraws over the magnified frame are
 gone (pipelines, piece types, colour-match gates, inferred light); the world
-blitters sample the HD art themselves. The pack, its loading, `HdArt=` and
-`hd_switch` stay. Light, Z, palette rows, house ramps and silhouettes are
-the 1x pixel's in every case; only the colour (or voxel index) is HD.
+blitters sample the HD art themselves. The pack, its loading, `HdArtWithPack=`
+and `hd_switch` stay. Light, Z, palette rows and house ramps are the 1x pixel's
+in every case; the colour (or voxel index) is HD, and so are the outlines of
+SHP frames, of pack pictures that bring their own and of voxel units, and
+their shadows (docs/en/hd-art.md "Outlines and shadows", "HD voxels").
 
 - **One hook.** `hd_art::bind_hd_twins(device, queue, batch, sprites, tiles,
   overlays, camera_zoom, hd_art_on)`, once a frame before the world's
@@ -258,7 +274,7 @@ the 1x pixel's in every case; only the colour (or voxel index) is HD.
   is on and the device is not the WebGL2 fallback (`hd_art::twins_on`); off,
   every page has its 1x binding back. Picture twins keep
   `SpriteAtlas::bind_one_pass_hd`.
-- **Twins.** Every twin has two levels, 2x and 1x (box-filtered,
+- **Twins.** An RGBA twin has two levels, 2x and 1x (box-filtered,
   premultiplied by the 1x coverage), sampled linearly at
   lod = log2(twin texels per target pixel) from the UV derivatives, so a zoom
   between 1 and 2 blends them and 2 or more magnifies level 0 bilinearly.
@@ -269,17 +285,21 @@ the 1x pixel's in every case; only the colour (or voxel index) is HD.
   demand list from `SpriteAtlas::get`), read from `<pack>/<hash>.png` by the
   pack reader threads (`render::hd_loader`, 256 in flight; at once in a
   capture), and once back (32 MiB of pictures a frame) put on an HD page of
-  the sprite atlas
-  (at most 4 of 2048 px, each with a 4096 twin): the 1x indices at its place,
-  bound like an indexed page (palette rows at 0, indices at 3) with the twin
-  at 4 and a linear sampler (`BatchRenderer::create_shp_hd_binding`).
+  the sprite atlas (at most 5 of 2048 px): two planes of 4096, a palette
+  index and a colour for each 2x texel, which the readers make from the frame
+  and its picture (`hd_outline::compose`). It is bound like an indexed page
+  (palette rows at 0, indices at 3) with the colours at 4
+  (`BatchRenderer::create_shp_hd_binding`).
   `SpriteAtlas::get` then hands out the 1x entry moved to that page, so every
-  draw that binds a page reads it. The twin stores the art against the
-  pack's `reference.pal` at each texel's 1x index (`compose_shp_twin`):
-  difference halved around 128, or for 16..31 the peak ratio over 2.5;
-  `sprite_source.wgsl` `shp_hd_color` adds it to (or scales) the row's own
-  colour, the old redraw's theater/house correction. Frames never move once
-  placed; past 4 pages they stay 1x.
+  draw that binds a page reads it. The colours are the art against the
+  pack's `reference.pal` at each texel's own index: difference halved around
+  128, or for 16..31 the peak ratio over 2.5, with the frame's smooth cover
+  for alpha; `sprite_source.wgsl` `shp_hd_texel` adds it to (or scales) the
+  row's own colour, the old redraw's theater/house correction, and
+  `shp_hd_color` averages the texels under a target pixel. Shadow frames have
+  pages of their own, with their cover alone (at most 5, 16 MiB each). When
+  all are full, frames not drawn for ten seconds give up their room
+  (`hd_shelves::Shelves`).
 - **Tiles and overlays** (`hd_terrain::RgbaTwin`): with a pack, each atlas
   keeps its 1x RGBA and makes a same-layout twin the first frame it is on
   (each picture doubled, nearest), then every picture takes its
@@ -291,24 +311,21 @@ the 1x pixel's in every case; only the colour (or voxel index) is HD.
   atlas binds the twin as an RGBA HD binding (`create_picture_hd_binding`
   with its own index plane and the page as the 1x page). A twin past the
   device's texture limit is left out (logged); the page stays 1x.
-- **Voxels**: the unit atlas and the pose cache bind their HD index pages
-  (`VxlHd`) at group 1 binding 1 beside the 1x page once they exist
-  (`BatchRenderer::bind_unit_atlas_hd`); `sprite_voxel_shader.wgsl`
-  `voxel_byte_at` (also the packed voxel raster) reads the HD index while
-  `camera.zoom > 1`, the 1x one where the HD index is 0 or the 1x one is.
-  Not tied to the HD switch, and no hook.
+- **Voxels** use group 1 binding 1 for double-resolution indices.
+  Above 100% zoom the ordinary and packed paths use the same coverage.
+  A zero index in an HD image is transparent. A native-only draw binds
+  a one-pixel placeholder, so the shader reads its native image at every
+  zoom. See [HD voxels](hd-art.md#hd-voxels).
 - **Packed SHP sources** sample the twin texel under their UV
-  (`source_color_at`); other texel-load callers (`terrain_edit`) read the
-  twin texel at the index texel's top-left.
+  (`source_color_at`); an SHP HD page's texels are averaged there too
+  (`shp_hd_color`, or four of them in a windowed replay).
 
 Visible differences from the redraw: HD art shows wherever the 1x frame
 draws, also under units, effects and fog edges that the colour gate used to
 skip; light comes from the blit's own palette light, not a ratio inferred
 from the composed pixel (so cell light and shadows step per world pixel, not
-between HD pixels); silhouettes are the 1x ones at HD resolution; no debug
-tint on voxels. Residuals: bilinear filtering mixes neighbouring 1x indices'
-differences at index edges; overlay alpha is taken as coverage (opaque
-above half).
+between HD pixels); no debug tint on voxels. Residual: overlay alpha is taken
+as coverage (opaque above half).
 
 ## Status: phase 1 composition
 
@@ -328,8 +345,8 @@ switch, the world pass and the window copies are gone.
   `UpscalePass::depth_view`, sized to the composition, swapped in for the
   frame as before.
 - **Frame UI scales by the Options zoom.** The UI camera is the world camera
-  at zoom = the Options scale (`ui_camera(world, zoom)`), so every UI draw
-  (band box, status and bounty text, beacon labels, timers, outcome art,
+  at zoom = the Options scale (`ui_camera(world, zoom)`), so each UI draw
+  (band box, timers, outcome art,
   layout art, Phobos SW sidebar, module panels, messages, the in-match page)
   lands frame pixel `f` at `f * scale`, each a whole block snapped like a
   world pixel, straight over the world, blending with it where it blends.
@@ -409,7 +426,7 @@ Left:
   `picture_hd_pages`, so `bind_one_pass_hd` leaves its binding alone.
   `PictureHdPage::from_views` and `SpriteAtlas::set_picture_hd_page` have no
   caller left (owned by the picture pages' change).
-- **Posed voxels** (`unit_pose_cache`, its `HdSwitches::poses`) keep their
+- **Posed voxels** (`unit_pose_cache`) keep their
   2x CPU raster. The same approach would fit them: the GPU voxel raster
   (`voxel_gpu`) already draws posed images every frame onto frame pages;
   drawing them at `ceil(zoom)` into an index page bound at group 1
@@ -544,13 +561,22 @@ pictures stream like a 3D game's textures (`render::picture_stream`):
   `PictureHdPage::empty` (colour with `page_levels(scale)` mips, R8 index
   plane, RG8 house layer, `COPY_DST`) and bound through
   `create_picture_hd_binding` as new pages among the atlas's pages (and in
-  `picture_pages`). Budget 1 GiB (`VERA_PICTURE_HD_BUDGET_MB`), about 36
-  MiB a page. Full: the page whose last use is oldest, and not this or the
-  last frame, is emptied (its frames idle again, their keys back on their
-  game-pixel entries) and reused, made again for another scale if need be;
-  a tile with no evictable page waits until the next eviction or summary.
-  A frame wider or taller than a page (512 game pixels at 4x, 256 at 8x)
-  stays at game pixels (logged once per file).
+  `picture_pages`). Every HD picture stream (this one and the HD voxel
+  pictures) shares a combined budget: 512 MiB on desktop (256 MiB on a
+  shared-memory desktop GPU), 512 MiB Android, 384 MiB Horizon. Each stream
+  is capped at 512 MiB on desktop, 256 MiB on shared-memory desktop or
+  Android, 192 MiB Horizon; `VERA_PICTURE_HD_BUDGET_MB` overrides both caps
+  with that many MiB per stream and in total, about 36 MiB a page. Full: the
+  page whose last use is
+  oldest, and not this or the last frame, is emptied (its frames idle again,
+  their keys back on their game-pixel entries) and reused, made again for
+  another scale if need be; a tile with no evictable page waits until the
+  next eviction or summary. Page creation runs in a wgpu `OutOfMemory` error
+  scope; an OOM releases the stream's HD pages, keeps the game-pixel entries
+  and never reaches the fatal uncaptured-error handler, and a one-time silent
+  in-match message tells the player. A frame wider or
+  taller than a page (512 game pixels at 4x, 256 at 8x) stays at game pixels
+  (logged once per file).
 - **Summary**: every 600 frames while anything is held or waiting, one
   line: pages, MiB of the budget, frames HD, decoding, wanted.
 - **Capture** (`VERA20K_HD_CAPTURE_ZOOM`): the hook waits for the frame's
@@ -559,13 +585,16 @@ pictures stream like a 3D game's textures (`render::picture_stream`):
   at every zoom.
 - **Tests**: `a_4x_picture_keeps_game_pixels_and_streams_its_own_resolution`
   (picture_atlas), `a_4x_picture_is_paged_at_game_pixels_and_streams_its_resolution`
-  (sprite atlas prepare), `a_full_pool_evicts_its_least_recently_drawn_page`
-  and `a_drawn_frame_is_wanted_then_redirected_with_its_own_offsets`
+  (sprite atlas prepare), `a_full_pool_evicts_its_least_recently_drawn_page`,
+  `a_drawn_frame_is_wanted_then_redirected_with_its_own_offsets`, and the
+  ignored GPU test `hd_page_oom_through_upload_retires_pages_and_stops_stream`
   (picture_stream).
 
 Expected for the 4x pack: the resident pages are the HD pages' texels over
 16 (about 0.1 G texels, under 1 GB of GPU memory with mips and house
-layer) plus at most the 1 GiB HD budget; load decodes and shrinks each file
+layer) plus at most the 512 MiB desktop combined HD picture budget (256 MiB
+when desktop graphics shares system memory; 512 MiB Android, 384 MiB
+Horizon; shared with HD voxel pictures), which load decodes and shrinks each file
 once, a frame at a time, with no HD packing. Zoomed in, a frame shows its
 game-pixel page magnified until its tile arrives (a few frames for a
 building, longer for a late frame of a long animation, which is decoded

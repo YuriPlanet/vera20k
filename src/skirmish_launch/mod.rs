@@ -22,7 +22,7 @@ pub const SKIRMISH_AI_SLOT_COUNT: usize = SKIRMISH_PLAYER_SLOT_COUNT - 1;
 /// VERA seats up to thirty players in a network room: its rooms page their
 /// roster, and its lobbies list a colour for each
 /// ([`crate::rules::skirmish_colors`]).
-pub const NETWORK_PLAYER_SLOT_COUNT: usize = 30;
+pub use vera20k_values::values::NETWORK_PLAYER_SLOT_COUNT;
 // The most player rows a Skirmish map may seat. The rules own it: their House
 // selectors (`<Player @ A>` and on) count one per row.
 pub use crate::rules::native_processing::SKIRMISH_MAX_SLOT_COUNT;
@@ -585,6 +585,10 @@ pub struct SkirmishLaunchOptions {
     /// Left out while off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub extra_upgrade_crates: bool,
+    /// VERA's Computer Takeover ([`GameOptions::computer_takeover`]). Left
+    /// out while off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub computer_takeover: bool,
     pub ally_change_allowed: bool,
     /// VERA's room bans. Left out when empty, so a room without bans sends
     /// the same options as before them.
@@ -611,6 +615,70 @@ pub struct SkirmishLaunchOptions {
     /// out while all are off.
     #[serde(default, skip_serializing_if = "HostRules::is_empty")]
     pub host_rules: HostRules,
+    /// VERA's per-seat starting credits: the seats the host gave their own
+    /// amount in place of [`Self::starting_credits`] ([`SeatCredits`]),
+    /// written only through [`Self::set_seat_credits`]. Left out while
+    /// empty, so a room without them sends the options it sent before them.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "seat_credits_input"
+    )]
+    pub seat_credits: Vec<SeatCredits>,
+}
+
+/// The most a seat may start with ([`SeatCredits`]).
+pub const MAX_SEAT_CREDITS: i32 = 1_000_000;
+
+/// VERA: one seat's starting credits, set by a room's host for a handicap
+/// or a bid. `row` is the seat's `raw_slot_index` and `player` the person
+/// on it, `None` for an AI. The House built for that seat starts with
+/// `credits` in place of the room's Credits while the same player (or an AI)
+/// sits there; anyone else seated there later gets the room's.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SeatCredits {
+    pub row: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub player: Option<String>,
+    pub credits: i32,
+}
+
+/// The longest player name a seat's credits keep, in bytes.
+const MAX_SEAT_PLAYER_NAME: usize = 64;
+
+/// Seat credits a launch admits: rows inside the Skirmish rows, each once,
+/// in row order, with `0..=MAX_SEAT_CREDITS` credits.
+pub fn checked_seat_credits(mut seats: Vec<SeatCredits>) -> Result<Vec<SeatCredits>, String> {
+    seats.sort_by_key(|seat| seat.row);
+    if seats
+        .iter()
+        .any(|seat| usize::from(seat.row) >= SKIRMISH_MAX_SLOT_COUNT)
+        || seats.windows(2).any(|pair| pair[0].row == pair[1].row)
+    {
+        return Err("seat credits need distinct rows inside the Skirmish rows".into());
+    }
+    if seats.iter().any(|seat| {
+        seat.player
+            .as_ref()
+            .is_some_and(|name| name.is_empty() || name.len() > MAX_SEAT_PLAYER_NAME)
+    }) {
+        return Err("seat credits name a player of 1 to 64 bytes".into());
+    }
+    if seats
+        .iter()
+        .any(|seat| !(0..=MAX_SEAT_CREDITS).contains(&seat.credits))
+    {
+        return Err(format!("seat credits must be 0..={MAX_SEAT_CREDITS}"));
+    }
+    Ok(seats)
+}
+
+/// Deserializes [`SkirmishLaunchOptions::seat_credits`] ([`checked_seat_credits`]).
+pub fn seat_credits_input<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<SeatCredits>, D::Error> {
+    checked_seat_credits(Vec::deserialize(deserializer)?).map_err(serde::de::Error::custom)
 }
 
 /// VERA: the rules a network room plays besides its options, which only its
@@ -646,6 +714,12 @@ pub struct HostRules {
     /// without it sends the exact rules it sent before the setting.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unit_rebalance: bool,
+    /// The room's Dropships box (docs/en/dropship-loadout.md): every player
+    /// buys units before the battle. Left out while off, so a room without
+    /// it sends the rules it sent before the setting; a lobby or LAN guest
+    /// from before it cannot read options that carry it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dropship_loadout: bool,
     /// The room host can opt into original movement for this match.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub retail_pathfinding: bool,
@@ -657,11 +731,27 @@ pub struct HostRules {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub automation_allowed: bool,
     /// The host's VERARULES.INI in base64, which games sent until the file
-    /// was retired for New Mod. Never sent now; read only so that a room or a
-    /// replay from such a game is refused by [`Self::personal_rules`] with a
-    /// reason rather than unread.
+    /// was retired for mods of the player's own. Never sent now; read only so
+    /// that a room or a replay from such a game is refused by
+    /// [`Self::personal_rules`] with a reason rather than unread.
     #[serde(rename = "personal_rules", default, skip_serializing)]
     pub retired_personal_rules: Option<String>,
+    /// The host's Crate Maximum (`[CrateRules] CrateMaximum=`), absent while
+    /// the scenario's own rules stand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crate_maximum: Option<i32>,
+    /// The host's Crate Minimum (`[CrateRules] CrateMinimum=`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crate_minimum: Option<i32>,
+    /// The host's Crate Regen in average minutes (`[CrateRules] CrateRegen=`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crate_regen_minutes: Option<i32>,
+    /// The host's Tiberium Value percentage, scaling each `[Tiberiums]` type.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tiberium_value_percent: Option<u16>,
+    /// The host's Tiberium Growth/Spread speed percentage (0 disables both).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tiberium_growth_percent: Option<u16>,
 }
 
 impl HostRules {
@@ -671,9 +761,28 @@ impl HostRules {
             && !self.building_production_queue
             && !self.fix_original_bugs
             && !self.unit_rebalance
+            && !self.dropship_loadout
             && !self.retail_pathfinding
             && self.wasm_budget == 0
             && !self.automation_allowed
+            && !self.has_economy_overrides()
+    }
+
+    pub fn has_economy_overrides(&self) -> bool {
+        self.crate_maximum.is_some()
+            || self.crate_minimum.is_some()
+            || self.crate_regen_minutes.is_some()
+            || self.tiberium_value_percent.is_some()
+            || self.tiberium_growth_percent.is_some()
+    }
+
+    /// Keep all older room rules when the lobby cannot share the economy settings.
+    pub fn clear_economy_overrides(&mut self) {
+        self.crate_maximum = None;
+        self.crate_minimum = None;
+        self.crate_regen_minutes = None;
+        self.tiberium_value_percent = None;
+        self.tiberium_growth_percent = None;
     }
 
     /// The host's own rules as its room shares them: its Terrain Deformation
@@ -688,12 +797,20 @@ impl HostRules {
             building_production_queue: own.building_production_queue(),
             fix_original_bugs: own.fix_original_bugs(),
             unit_rebalance: own.unit_rebalance(),
+            // The host's skirmish choice never carries into a room: it makes
+            // an online game unranked, so the host ticks it there.
+            dropship_loadout: false,
             // Every room starts on VERA20K, independent of the host's
             // last skirmish. Retail makes an online game unranked.
             retail_pathfinding: false,
             wasm_budget: own.wasm_budget(),
             automation_allowed: own.automation_allowed(),
             retired_personal_rules: None,
+            crate_maximum: own.crate_maximum(),
+            crate_minimum: own.crate_minimum(),
+            crate_regen_minutes: own.crate_regen_minutes(),
+            tiberium_value_percent: own.tiberium_value_percent(),
+            tiberium_growth_percent: own.tiberium_growth_percent(),
         }
     }
 
@@ -709,8 +826,24 @@ impl HostRules {
         rules.set_building_production_queue(self.building_production_queue);
         rules.set_fix_original_bugs(self.fix_original_bugs);
         rules.set_unit_rebalance(self.unit_rebalance);
+        rules.set_dropship_loadout(self.dropship_loadout);
         rules.set_wasm_budget(self.wasm_budget);
         rules.set_automation_allowed(self.automation_allowed);
+        if let Some(max) = self.crate_maximum {
+            rules.set_crate_maximum(max);
+        }
+        if let Some(min) = self.crate_minimum {
+            rules.set_crate_minimum(min);
+        }
+        if let Some(regen) = self.crate_regen_minutes {
+            rules.set_crate_regen_minutes(regen);
+        }
+        if let Some(percent) = self.tiberium_value_percent {
+            rules.set_tiberium_value_percent(percent);
+        }
+        if let Some(percent) = self.tiberium_growth_percent {
+            rules.set_tiberium_growth_percent(percent);
+        }
         Ok(rules)
     }
 }
@@ -765,12 +898,14 @@ impl Default for SkirmishLaunchOptions {
             no_harvester_auto_attack: defaults.no_harvester_auto_attack,
             upgrade_crate_limit: defaults.upgrade_crate_limit,
             extra_upgrade_crates: defaults.extra_upgrade_crates,
+            computer_takeover: defaults.computer_takeover,
             ally_change_allowed: defaults.ally_change_allowed,
             bans: RoomBans::default(),
             teams: None,
             auto_balance: false,
             queue: Vec::new(),
             host_rules: Default::default(),
+            seat_credits: Vec::new(),
         }
     }
 }
@@ -805,13 +940,38 @@ impl SkirmishLaunchOptions {
             no_harvester_auto_attack: options.no_harvester_auto_attack,
             upgrade_crate_limit: options.upgrade_crate_limit,
             extra_upgrade_crates: options.extra_upgrade_crates,
+            computer_takeover: options.computer_takeover,
             ally_change_allowed: options.ally_change_allowed,
             bans: options.bans,
             teams: None,
             auto_balance: false,
             queue: Vec::new(),
             host_rules: Default::default(),
+            seat_credits: Vec::new(),
         }
+    }
+
+    /// Gives the seats their own starting credits, replacing any before
+    /// ([`checked_seat_credits`]).
+    pub fn set_seat_credits(&mut self, seats: Vec<SeatCredits>) -> Result<(), String> {
+        self.seat_credits = checked_seat_credits(seats)?;
+        Ok(())
+    }
+
+    /// The credits the host gave the seat in `row` while `player` (`None`
+    /// for an AI) sits there.
+    pub fn own_seat_credits(&self, row: u8, player: Option<&str>) -> Option<i32> {
+        self.seat_credits
+            .iter()
+            .find(|seat| seat.row == row && seat.player.as_deref() == player)
+            .map(|seat| seat.credits)
+    }
+
+    /// What the seat in `row` starts with while `player` sits there: its own
+    /// credits, else the room's.
+    pub fn seat_starting_credits(&self, row: Option<u8>, player: Option<&str>) -> i32 {
+        row.and_then(|row| self.own_seat_credits(row, player))
+            .unwrap_or(self.starting_credits)
     }
 
     pub fn to_game_options(&self, ai_players: i32) -> GameOptions {
@@ -831,6 +991,7 @@ impl SkirmishLaunchOptions {
             no_harvester_auto_attack: self.no_harvester_auto_attack,
             upgrade_crate_limit: self.upgrade_crate_limit,
             extra_upgrade_crates: self.extra_upgrade_crates,
+            computer_takeover: self.computer_takeover,
             ally_change_allowed: self.ally_change_allowed,
             bans: self.bans,
             starting_credits: self.starting_credits,
@@ -844,12 +1005,13 @@ impl SkirmishLaunchOptions {
 }
 
 /// The options VERA's game room adds to gamemd's: Destroyable Bridges,
-/// In-game Allying, the bans and Teams, which the room keeps for its next
-/// game.
+/// In-game Allying, Computer Takeover, the bans and Teams, which the room
+/// keeps for its next game.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RoomOptions {
     pub bridges_destroyable: bool,
     pub ally_change_allowed: bool,
+    pub computer_takeover: bool,
     pub bans: RoomBans,
     pub teams: Option<u8>,
 }
@@ -901,10 +1063,20 @@ impl Default for SessionOptions {
 }
 
 impl SkirmishLaunchOptions {
+    /// A fresh battle with fog starts with known terrain. Apply this only
+    /// when committing a new match so the replay records its initial state
+    /// and resumed games keep their own discovery.
+    pub fn apply_fog_start(&mut self) {
+        if self.fog_of_war {
+            self.shroud = false;
+        }
+    }
+
     pub fn room_options(&self) -> RoomOptions {
         RoomOptions {
             bridges_destroyable: self.bridges_destroyable,
             ally_change_allowed: self.ally_change_allowed,
+            computer_takeover: self.computer_takeover,
             bans: self.bans,
             teams: self.teams,
         }
@@ -913,6 +1085,7 @@ impl SkirmishLaunchOptions {
     pub fn set_room_options(&mut self, room: RoomOptions) {
         self.bridges_destroyable = room.bridges_destroyable;
         self.ally_change_allowed = room.ally_change_allowed;
+        self.computer_takeover = room.computer_takeover;
         self.bans = room.bans;
         self.teams = room.teams;
     }
@@ -994,6 +1167,27 @@ pub struct SkirmishAiSlot {
 }
 
 impl SkirmishAiSlot {
+    /// The seat's picks, as a player's seat holds them.
+    pub fn choices(&self) -> SkirmishLocalSlot {
+        SkirmishLocalSlot {
+            country: self.country,
+            country_random: self.country_random,
+            color_index: self.color_index,
+            color_random: self.color_random,
+            start_position: self.start_position,
+            team: self.team,
+        }
+    }
+
+    pub fn set_choices(&mut self, choices: SkirmishLocalSlot) {
+        self.country = choices.country;
+        self.country_random = choices.country_random;
+        self.color_index = choices.color_index;
+        self.color_random = choices.color_random;
+        self.start_position = choices.start_position;
+        self.team = choices.team;
+    }
+
     /// [`SkirmishLocalSlot::country_shell_value`] for an AI, which never
     /// watches.
     pub const fn country_shell_value(&self) -> i32 {
@@ -1129,6 +1323,41 @@ pub struct BotSeat {
     pub file: String,
     /// 64 lowercase hex digits.
     pub sha256: String,
+    /// Host-selected read/write contract. Absent in older launches, which
+    /// therefore keep the original open module behavior.
+    #[serde(default, skip_serializing_if = "BotSeatPolicy::is_compatibility")]
+    pub policy: BotSeatPolicy,
+}
+
+/// How the host treats a bot seat (host-selected; never guest-selectable).
+/// `Compatibility` is the historical open simulation-module contract.
+/// `StandardPlayer` narrows reads, writes, orders and event subscriptions to
+/// the seat's ordinary-player view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+pub enum BotSeatPolicy {
+    #[default]
+    Compatibility,
+    StandardPlayer,
+}
+
+impl BotSeatPolicy {
+    /// Also the serde predicate that keeps old bot-seat JSON byte-identical.
+    pub const fn is_compatibility(&self) -> bool {
+        matches!(self, Self::Compatibility)
+    }
+
+    pub const fn is_standard_player(self) -> bool {
+        matches!(self, Self::StandardPlayer)
+    }
+
+    /// The extra checksum byte; compatible seats add none, so historical
+    /// checksums stay unchanged.
+    pub const fn checksum_tag(self) -> Option<u8> {
+        match self {
+            Self::Compatibility => None,
+            Self::StandardPlayer => Some(1),
+        }
+    }
 }
 
 /// The longest bot file name a launch admits, in bytes.
@@ -1178,9 +1407,9 @@ pub struct SkirmishLaunchSession {
     /// so a launch without such seats serializes as before.
     pub mod_ai_slots: Vec<u8>,
     /// Explicit Original AI overrides for comparisons and recorded seats.
-    /// New Brutal seats already use Original AI without an override.
+    /// New Easy, Medium and Brutal seats already use Original AI.
     pub original_ai_slots: Vec<u8>,
-    /// Historical Hard seats played by the earlier VERA commander. Only
+    /// Historical seats played by the earlier VERA commander. Only
     /// replays and controlled comparisons request this profile.
     pub legacy_commander_slots: Vec<u8>,
     /// VERA seats that use the pre-commander team AI. Historical replays
@@ -1191,6 +1420,9 @@ pub struct SkirmishLaunchSession {
     /// empty, so a launch without bots serializes, and so hashes, as before;
     /// with them every network peer's launch carries each seat's digest.
     bot_seats: Vec<BotSeat>,
+    /// Local replay reconstruction only. Never deserialized from a room or
+    /// included in an ordinary launch. The blueprint still names each seat.
+    replay_bot_inputs: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -1518,11 +1750,12 @@ impl SkirmishLaunchSession {
             legacy_commander_slots: Vec::new(),
             previous_vera_slots: Vec::new(),
             bot_seats: Vec::new(),
+            replay_bot_inputs: false,
         }
     }
 
-    /// The selected controller, before applying campaign or match-wide
-    /// restrictions. Both Brutal and VERA AI index the Hard difficulty row.
+    /// Fresh matches use the selected opponent. Recorded and benchmark
+    /// seats can explicitly reproduce an older controller.
     pub fn computer_profile(&self, opponent: &SkirmishAiSlot) -> crate::rules::vera_ai::AiProfile {
         use crate::rules::vera_ai::AiProfile;
         let slot = opponent.raw_slot_index;
@@ -1533,9 +1766,8 @@ impl SkirmishLaunchSession {
             return AiProfile::Vera;
         }
         match opponent.difficulty {
-            AiDifficulty::Hard => AiProfile::Original,
+            AiDifficulty::Easy | AiDifficulty::Normal | AiDifficulty::Hard => AiProfile::Original,
             AiDifficulty::Vera => AiProfile::Adaptive,
-            AiDifficulty::Normal | AiDifficulty::Easy => AiProfile::Vera,
         }
     }
 
@@ -1595,7 +1827,9 @@ impl SkirmishLaunchSession {
             legacy_commander_slots,
             previous_vera_slots,
             bot_seats,
+            replay_bot_inputs,
         } = source;
+        self.replay_bot_inputs = *replay_bot_inputs;
         self.mod_ai_slots = mod_ai_slots.clone();
         self.original_ai_slots = original_ai_slots.clone();
         self.legacy_commander_slots = legacy_commander_slots.clone();
@@ -1609,6 +1843,14 @@ impl SkirmishLaunchSession {
     /// The bot seats, as [`Self::set_bot_seats`] admitted them.
     pub fn bot_seats(&self) -> &[BotSeat] {
         &self.bot_seats
+    }
+
+    pub fn retain_replay_bot_inputs(&mut self) {
+        self.replay_bot_inputs = true;
+    }
+
+    pub fn uses_replay_bot_inputs(&self) -> bool {
+        self.replay_bot_inputs
     }
 
     /// The bot seats with the name the launch gives each one's house
@@ -1792,6 +2034,21 @@ impl SkirmishLaunchSession {
 
     /// One playing human per occupied start, except in Cooperative where
     /// the mission still reserves both partners' scripted positions.
+    /// VERA: the seats that build an army's House, in row order: each
+    /// shared House's leader and each AI, with the person on it (`None` for
+    /// an AI). Spectators and players sharing another's start are left out.
+    pub fn army_seats(&self) -> Vec<(u8, Option<&str>)> {
+        let mut seats: Vec<_> = self
+            .humans_with_house_leaders()
+            .filter(|(index, human, leader)| index == leader && !human.is_observer())
+            .filter_map(|(_, human, _)| Some((human.raw_slot_index?, Some(human.name.as_str()))))
+            .chain(self.opponents.iter().map(|ai| (ai.raw_slot_index, None)))
+            .collect();
+        seats.sort_unstable_by_key(|&(row, _)| row);
+        seats.dedup_by_key(|&mut (row, _)| row);
+        seats
+    }
+
     pub fn human_start_owners(&self) -> impl Iterator<Item = &SkirmishHumanSlot> {
         let cooperative = self.mode.class.uses_cooperative_setup();
         self.humans_with_house_leaders()
@@ -2039,6 +2296,61 @@ pub fn battle_session(
 mod tests {
     use super::*;
 
+    /// A room without seat credits sends what it sent before them; with
+    /// them each seat's amount travels, and a launch takes only rows inside
+    /// the Skirmish rows, each once, with an admitted amount.
+    #[test]
+    fn seat_credits_travel_with_the_options_and_are_checked() {
+        let mut options = SkirmishLaunchOptions::default();
+        let plain = serde_json::to_value(&options).unwrap();
+        assert!(plain.get("seat_credits").is_none());
+        options
+            .set_seat_credits(vec![
+                SeatCredits {
+                    row: 3,
+                    player: None,
+                    credits: 10950,
+                },
+                SeatCredits {
+                    row: 0,
+                    player: Some("Host".into()),
+                    credits: 9050,
+                },
+            ])
+            .unwrap();
+        assert_eq!(options.seat_credits[0].row, 0);
+        assert_eq!(options.seat_starting_credits(Some(0), Some("Host")), 9050);
+        assert_eq!(options.seat_starting_credits(Some(3), None), 10950);
+        // Someone else seated there later gets the room's.
+        assert_eq!(options.seat_starting_credits(Some(0), Some("Guest")), 10000);
+        assert_eq!(options.seat_starting_credits(Some(3), Some("Guest")), 10000);
+        assert_eq!(options.seat_starting_credits(Some(1), None), 10000);
+        assert_eq!(options.seat_starting_credits(None, Some("Host")), 10000);
+        let sent = serde_json::to_value(&options).unwrap();
+        assert_eq!(
+            sent["seat_credits"],
+            serde_json::json!([
+                {"row": 0, "player": "Host", "credits": 9050},
+                {"row": 3, "credits": 10950}
+            ])
+        );
+        assert_eq!(
+            serde_json::from_value::<SkirmishLaunchOptions>(sent.clone()).unwrap(),
+            options
+        );
+        for bad in [
+            serde_json::json!([{"row": 0, "credits": 1}, {"row": 0, "credits": 2}]),
+            serde_json::json!([{"row": 120, "credits": 1}]),
+            serde_json::json!([{"row": 1, "credits": -1}]),
+            serde_json::json!([{"row": 1, "credits": MAX_SEAT_CREDITS + 1}]),
+            serde_json::json!([{"row": 1, "player": "", "credits": 1}]),
+        ] {
+            let mut sent = sent.clone();
+            sent["seat_credits"] = bad;
+            assert!(serde_json::from_value::<SkirmishLaunchOptions>(sent).is_err());
+        }
+    }
+
     /// A room does not carry the Superweapons page: the lobby takes only
     /// the room rules it knows, so a host's rows stay out of what the room
     /// sends and plays, and its Superweapon Limit goes as before.
@@ -2158,6 +2470,31 @@ mod tests {
         let older: HostRules =
             serde_json::from_value(serde_json::json!({"terrain_deformation": true})).unwrap();
         assert!(!older.personal_rules().unwrap().unit_rebalance());
+    }
+
+    /// A room opens without its host's skirmish Dropships and plays the box
+    /// the host ticks there.
+    #[test]
+    fn a_room_plays_dropships_only_when_its_host_ticks_them_there() {
+        let mut own = crate::rules::personal_rules::PersonalRules::default();
+        own.set_dropship_loadout(true);
+        let mut shared = HostRules::from_own(&own);
+        assert!(shared.is_empty());
+        assert!(!shared.personal_rules().unwrap().dropship_loadout());
+        shared.dropship_loadout = true;
+        assert!(!shared.is_empty());
+        assert_eq!(
+            serde_json::to_value(&shared).unwrap(),
+            serde_json::json!({"dropship_loadout": true})
+        );
+        let read: HostRules =
+            serde_json::from_value(serde_json::to_value(&shared).unwrap()).unwrap();
+        let played = read.personal_rules().unwrap();
+        assert!(played.dropship_loadout());
+        assert_eq!(played.compatibility_crc(), own.compatibility_crc());
+        let older: HostRules =
+            serde_json::from_value(serde_json::json!({"unit_rebalance": true})).unwrap();
+        assert!(!older.personal_rules().unwrap().dropship_loadout());
     }
 
     /// The per-factory queues are offline only: a room built from its host's
@@ -2560,5 +2897,41 @@ mod tests {
         }
         session.local_slot_mut().start_position = LaunchStartPosition::Auto;
         assert!(!session.shares_start(&session.humans[0]));
+    }
+
+    #[test]
+    fn host_rules_carry_crate_and_tiberium_settings_and_stay_backward_compatible() {
+        let mut own = crate::rules::personal_rules::PersonalRules::default();
+        own.set_crate_maximum(32);
+        own.set_crate_minimum(4);
+        own.set_crate_regen_minutes(5);
+        own.set_tiberium_value_percent(200);
+        own.set_tiberium_growth_percent(0);
+        let host = HostRules::from_own(&own);
+        assert!(!host.is_empty());
+        let wire = serde_json::to_value(&host).unwrap();
+        assert_eq!(wire["crate_maximum"], 32);
+        assert_eq!(wire["crate_minimum"], 4);
+        assert_eq!(wire["crate_regen_minutes"], 5);
+        assert_eq!(wire["tiberium_value_percent"], 200);
+        assert_eq!(wire["tiberium_growth_percent"], 0);
+        let decoded: HostRules = serde_json::from_value(wire).unwrap();
+        let played = decoded.personal_rules().unwrap();
+        assert_eq!(played.crate_maximum(), Some(32));
+        assert_eq!(played.crate_minimum(), Some(4));
+        assert_eq!(played.crate_regen_minutes(), Some(5));
+        assert_eq!(played.tiberium_value_percent(), Some(200));
+        assert_eq!(played.tiberium_growth_percent(), Some(0));
+
+        // An older room's JSON has none of the new keys and reads as defaults.
+        let old: HostRules = serde_json::from_value(serde_json::json!({
+            "terrain_deformation": true
+        }))
+        .unwrap();
+        assert_eq!(old.crate_maximum, None);
+        assert_eq!(old.tiberium_growth_percent, None);
+        let old_rules = old.personal_rules().unwrap();
+        assert_eq!(old_rules.crate_maximum(), None);
+        assert_eq!(old_rules.tiberium_value_percent(), None);
     }
 }

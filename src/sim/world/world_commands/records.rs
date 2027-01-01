@@ -2,7 +2,6 @@
 //! builders, the sender/House lookups they stamp into the header byte, and
 //! `decode_native_command_record`, which turns an admitted record back into a typed command.
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
@@ -28,7 +27,7 @@ use crate::sim::movement::infantry_action::infantry_cheer;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::production::ProductionState;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
@@ -1047,6 +1046,17 @@ impl Simulation {
     /// Existing controllability lifecycle residuals remain documented at
     /// that owner. This is an input producer, never an event-execution gate.
     pub fn area_guard_key_command(&self, id: u64, rules: &RuleSet) -> Option<Command> {
+        // Fuel trucks guard their supply network, without a fixed post.
+        if self.fuel_dispatch_held(id, rules).is_some() {
+            let control = self.control_projection();
+            let order = Command::Guard {
+                entity_id: id,
+                target: None,
+            };
+            return (self.local_techno_controllable_with(&control, id, rules)
+                && self.can_issue_local_command_with(&control, &order, rules))
+            .then_some(order);
+        }
         area_guard_key_command(
             self.playfield_bounds(),
             self.playfield_size_height(),
@@ -1115,7 +1125,7 @@ pub fn area_guard_key_command(
     {
         return None;
     }
-    if actor.category() == EntityCategory::Structure {
+    if actor.category().is_structure() {
         return None;
     }
     let ordinary = local_techno_controllable(
@@ -1127,7 +1137,7 @@ pub fn area_guard_key_command(
         id,
         rules,
     ) && local_techno_is_active(entities, interner, session, houses, id, rules);
-    let mut miner = actor.category() == EntityCategory::Unit
+    let mut miner = actor.category().is_unit()
         && (slave_managers.get(id).is_some() || actor.is_harvester(miners.get(id)));
     // NPATCH (NPExt bug-fix changelog item 10, issue #2955): the native
     // Guard730D60 miner fallback carries no ownership test, and the
@@ -1304,7 +1314,7 @@ pub fn encode_megamission_record(
             MegaMissionOrder::Mission {
                 target: if entities
                     .get(transport_id)
-                    .is_some_and(|actor| actor.category() == EntityCategory::Structure)
+                    .is_some_and(|actor| actor.category().is_structure())
                 {
                     MegaMissionTarget::Object {
                         id: i32::try_from(transport_id).ok()?,
@@ -1597,6 +1607,88 @@ impl Simulation {
     ) -> Option<CommandRecord> {
         encode_module_message_record(&self.session, &self.houses, command_owner, source, data)
     }
+
+    /// Encode one loadout event with this player's authenticated sender.
+    pub fn encode_dropship_loadout_record(
+        &self,
+        command_owner: InternedId,
+        picks: &[u8],
+        base: &[u8],
+    ) -> Option<CommandRecord> {
+        if !self.houses.contains_key(&command_owner) {
+            return None;
+        }
+        crate::sim::command::DropshipLoadoutRecord {
+            house_id: command_sender(&self.session, &self.houses, command_owner)?,
+            frame: self.session.binary_frame() as i32,
+            picks: picks.to_vec(),
+            base: base.to_vec(),
+        }
+        .encode()
+    }
+
+    /// VERA extension: the event that hands the House at registration index
+    /// `house_index` to `controller` ([`crate::sim::stand_in`]), from
+    /// `command_owner`'s sender. `None` for a House this process does not
+    /// send for.
+    pub fn encode_hand_over_record(
+        &self,
+        command_owner: InternedId,
+        house_index: i32,
+        controller: crate::sim::command::HouseController,
+    ) -> Option<CommandRecord> {
+        if !self.houses.contains_key(&command_owner) {
+            return None;
+        }
+        crate::sim::command::HandOverRecord {
+            house_id: command_sender(&self.session, &self.houses, command_owner)?,
+            frame: self.session.binary_frame() as i32,
+            house_index,
+            controller,
+        }
+        .encode()
+    }
+
+    /// VERA extension: the event with which `command_owner`'s player is
+    /// `here`, or leaves for now, from a game that has `reached` this frame
+    /// ([`crate::sim::stand_in`]). `None` for a House this process does not
+    /// send for.
+    pub fn encode_presence_record(
+        &self,
+        command_owner: InternedId,
+        here: bool,
+        reached: u32,
+    ) -> Option<CommandRecord> {
+        if !self.houses.contains_key(&command_owner) {
+            return None;
+        }
+        crate::sim::command::PresenceRecord {
+            house_id: command_sender(&self.session, &self.houses, command_owner)?,
+            frame: self.session.binary_frame() as i32,
+            here,
+            reached,
+        }
+        .encode()
+    }
+
+    /// Encode one draft preview event (0x39) with this player's sender.
+    pub fn encode_dropship_draft_record(
+        &self,
+        command_owner: InternedId,
+        picks: &[u8],
+        base: &[u8],
+    ) -> Option<CommandRecord> {
+        if !self.houses.contains_key(&command_owner) {
+            return None;
+        }
+        crate::sim::command::DropshipLoadoutRecord {
+            house_id: command_sender(&self.session, &self.houses, command_owner)?,
+            frame: self.session.binary_frame() as i32,
+            picks: picks.to_vec(),
+            base: base.to_vec(),
+        }
+        .encode_draft()
+    }
 }
 
 /// VERA extension: a Wasm client module's message (RFC 0001 section
@@ -1749,6 +1841,26 @@ pub(super) fn house_keeps_other_sender(
         .any(|(other, other_house)| {
             other_house == house && other != sender && timing.admits_source(other)
         })
+}
+
+impl Simulation {
+    /// The players who control `house`, by command source: more than one with
+    /// VERA shared control, less those who left; none without network senders.
+    pub(crate) fn house_players(&self, house: InternedId) -> impl Iterator<Item = i8> + '_ {
+        let timing = self.session.network_command_timing();
+        let index = self.houses.index_of(house);
+        self.session
+            .network_sources(self.houses.order().len())
+            .filter(move |&(source, owner)| {
+                Some(owner) == index && timing.is_some_and(|timing| timing.admits_source(source))
+            })
+            .map(|(source, _)| source)
+    }
+
+    /// How many players control `house`; one without network senders.
+    pub fn house_player_count(&self, house: InternedId) -> usize {
+        self.house_players(house).count().max(1)
+    }
 }
 
 /// The sender of the executing command: its record's header byte, or a
@@ -2026,6 +2138,38 @@ pub fn decode_native_command_record(
         return envelope(Command::ModuleMessage {
             source: typed.source,
             data: typed.data,
+        });
+    }
+
+    if record.opcode() == crate::sim::command::VERA_DROPSHIP_LOADOUT_OPCODE {
+        let typed = crate::sim::command::DropshipLoadoutRecord::decode(record)?;
+        return envelope(Command::DropshipLoadout {
+            picks: typed.picks,
+            base: typed.base,
+        });
+    }
+
+    if record.opcode() == crate::sim::command::VERA_DROPSHIP_DRAFT_OPCODE {
+        let typed = crate::sim::command::DropshipLoadoutRecord::decode_draft(record)?;
+        return envelope(Command::DropshipDraft {
+            picks: typed.picks,
+            base: typed.base,
+        });
+    }
+
+    if record.opcode() == crate::sim::command::VERA_HAND_OVER_OPCODE {
+        let typed = crate::sim::command::HandOverRecord::decode(record)?;
+        return envelope(Command::HandOver {
+            house_index: typed.house_index,
+            controller: typed.controller,
+        });
+    }
+
+    if record.opcode() == crate::sim::command::VERA_PRESENCE_OPCODE {
+        let typed = crate::sim::command::PresenceRecord::decode(record)?;
+        return envelope(Command::Presence {
+            here: typed.here,
+            reached: typed.reached,
         });
     }
 

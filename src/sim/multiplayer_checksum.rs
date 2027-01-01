@@ -8,11 +8,14 @@ use crate::map::entities::EntityCategory;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::houses::Houses;
 use crate::sim::world::display_layers::DisplayLayers;
-// The retail fold and the object record it folds, kept in `vera20k-sim-world`
-// so the network transport folds its packets without the simulation runtime.
-use vera20k_sim_world::sim::multiplayer_checksum::RTTI_ANIM;
-pub(crate) use vera20k_sim_world::sim::multiplayer_checksum::SYNC_EXEMPT_ANIM_ID;
-pub use vera20k_sim_world::sim::multiplayer_checksum::{ChecksumObject, RetailChecksumAccumulator};
+// The retail fold and the object record it folds, kept in
+// `vera20k-sim-command` so the network transport folds its packets without
+// depending on this crate.
+use vera20k_sim_command::sim::multiplayer_checksum::RTTI_ANIM;
+pub(crate) use vera20k_sim_command::sim::multiplayer_checksum::SYNC_EXEMPT_ANIM_ID;
+pub use vera20k_sim_command::sim::multiplayer_checksum::{
+    ChecksumObject, RetailChecksumAccumulator,
+};
 
 const RTTI_UNIT: i32 = 1;
 const RTTI_AIRCRAFT: i32 = 2;

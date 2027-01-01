@@ -44,6 +44,7 @@ use crate::sim::timer::CdTimer;
 use crate::util::native_x87::{MaskedX87Chop53, MaskedX87Ordering, NativeF64Bits};
 
 pub mod actions;
+mod dropship_landing;
 mod follow_friendlies;
 #[cfg(all(test, tests_sim_teams))]
 mod follow_friendlies_tests;
@@ -958,16 +959,6 @@ impl TeamScriptVm {
             .map_or(&[], |task_force| &task_force.entries)
     }
 
-    /// Entry `index` of TaskForce `id`, for a walk whose body takes the
-    /// simulation.
-    pub(crate) fn task_force_entry(
-        &self,
-        id: InternedId,
-        index: usize,
-    ) -> Option<TeamTaskForceEntry> {
-        self.task_force_entries_of(id).get(index).copied()
-    }
-
     /// The TaskForce of TeamType `team_type_id`, if it resolved.
     pub fn task_force_of(&self, team_type_id: InternedId) -> Option<&TeamTaskForceDefinition> {
         let team_type = self.definitions.team_type(team_type_id)?;
@@ -1186,6 +1177,13 @@ impl TeamScriptVm {
             .and_then(|team| team.team_type_id)
             .and_then(|id| self.definitions.team_type_ini(id))
             .map(|metadata| metadata.loadable())
+    }
+
+    /// Whether the member's team has `target` as its focus.
+    pub(crate) fn member_team_focuses(&self, entity_id: u64, target: TeamTarget) -> bool {
+        self.teams
+            .of_member(entity_id)
+            .is_some_and(|team| team.focus == Some(target))
     }
 
     /// The TeamType's `TransportsReturnOnUnload=` (`+0xF4`), false for a

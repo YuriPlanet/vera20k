@@ -18,12 +18,13 @@
 //!   sibling `canvas` / `identify` / `names` / `palette` / `report` modules.
 //! - Nothing from `sim/`, `render/`, `ui/`, `audio/`, or `net/`.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::asset_tools::canvas::{self, Rgba, SheetCell};
 use crate::asset_tools::identify;
 use crate::asset_tools::names::NameDict;
 use crate::asset_tools::palette;
+use crate::asset_tools::render_output::{self, numbered_png_name, render_dir, sheet_png_name};
 use crate::asset_tools::report::{ErrorReport, RenderOutputs, RenderReport};
 use crate::asset_tools::sanitise_name;
 use crate::assets::asset_manager::AssetManager;
@@ -41,9 +42,6 @@ const DEFAULT_FRAME_LIMIT: usize = 64;
 /// Output root when the caller does not name one. Relative, so it lands beside
 /// the build products rather than in a user directory.
 const DEFAULT_OUT_ROOT: &str = "target/asset";
-
-/// Subdirectory under the output root that this verb owns.
-const RENDER_SUBDIR: &str = "render";
 
 /// Sidecar filename listing the geometry of every rendered frame.
 const INDEX_TSV_NAME: &str = "index.tsv";
@@ -325,7 +323,7 @@ pub fn run(
     // A re-run must replace the previous render, not blend with it: a 3-frame
     // run after a 200-frame run would otherwise leave 197 stale PNGs that read
     // as current output.
-    clear_stale_outputs(&dir, &sanitised);
+    render_output::clear_stale_outputs(&dir, &sanitised, render_output::is_frame_or_sheet_png);
 
     let mut rows: Vec<FrameRow> = Vec::with_capacity(selection.frames.len());
     let mut cells: Vec<SheetCell> = Vec::with_capacity(selection.frames.len());
@@ -376,7 +374,7 @@ pub fn run(
         let composed = compose_frame_image(draw_w, draw_h, geom, frame_image.as_ref(), opts.crop);
         let upscaled = canvas::upscale_nearest(&composed, scale);
 
-        let png_name = frame_png_name(&sanitised, frame_index);
+        let png_name = numbered_png_name(&sanitised, frame_index);
         let png_path = dir.join(&png_name);
         canvas::save_png(&png_path, &upscaled).map_err(|err| ErrorReport {
             error: format!("could not write {}: {err}", png_path.display()),
@@ -621,55 +619,6 @@ fn cell_label(index: usize, geom: FrameGeometry) -> String {
     format!("f{index} {}x{} at {}:{}", geom.w, geom.h, geom.x, geom.y)
 }
 
-/// `<out>/render/<sanitised>/`, absolutised so the reported paths do not depend
-/// on the reader's working directory.
-fn render_dir(out: &Path, sanitised: &str) -> PathBuf {
-    let root = std::path::absolute(out).unwrap_or_else(|_| out.to_path_buf());
-    root.join(RENDER_SUBDIR).join(sanitised)
-}
-
-/// `<sanitised>.<index:03>.png`. Three digits keeps frames sorted in a file
-/// listing; a >999-frame SHP simply widens.
-fn frame_png_name(sanitised: &str, index: usize) -> String {
-    format!("{sanitised}.{index:03}.png")
-}
-
-fn sheet_png_name(sanitised: &str) -> String {
-    format!("{sanitised}.sheet.png")
-}
-
-/// True for a file this verb itself wrote for `sanitised`, so a regeneration
-/// clears only its own previous output.
-fn is_generated_output(file_name: &str, sanitised: &str) -> bool {
-    let Some(rest) = file_name.strip_prefix(sanitised) else {
-        return false;
-    };
-    let Some(rest) = rest.strip_prefix('.') else {
-        return false;
-    };
-    let Some(stem) = rest.strip_suffix(".png") else {
-        return false;
-    };
-    stem == "sheet" || (!stem.is_empty() && stem.chars().all(|c| c.is_ascii_digit()))
-}
-
-/// Remove the previous run's PNGs. Failures are ignored: a stale file is a
-/// nuisance, a hard error here would block an otherwise good render.
-fn clear_stale_outputs(dir: &Path, sanitised: &str) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let file_name = entry.file_name();
-        let Some(file_name) = file_name.to_str() else {
-            continue;
-        };
-        if is_generated_output(file_name, sanitised) {
-            let _ = std::fs::remove_file(entry.path());
-        }
-    }
-}
-
 fn index_tsv_row(row: &FrameRow) -> String {
     format!(
         "{}\t{}\t{}\t{}\t{}\t0x{:02X}\t{}\t{}",
@@ -784,6 +733,7 @@ fn summarise_indices(indices: &[usize]) -> String {
 #[cfg(all(test, tests_asset_tools))]
 mod tests {
     use super::*;
+    use crate::asset_tools::render_output::is_frame_or_sheet_png as is_generated_output;
 
     #[test]
     fn generated_output_predicate_matches_only_our_own_files() {

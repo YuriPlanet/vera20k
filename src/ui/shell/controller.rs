@@ -327,7 +327,7 @@ impl DialogController {
     /// focus their edits when they open, so only a tap should bring the
     /// keyboard up over them.
     fn note_edit_press(&self) {
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "horizon"))]
         if self.gui.pressed_edit()
             && let Some(dialog) = self.top_id()
         {

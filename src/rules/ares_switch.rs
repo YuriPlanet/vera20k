@@ -274,28 +274,76 @@ pub(crate) fn note_phobos_key(section: &str, key: &str) {
     note_found(section, key);
 }
 
+impl Recorder {
+    /// Who asks for a key now. A not-Ares scope wins over the reader that
+    /// opened it. Kratos readers parse with Ares' and Phobos' readers, so they
+    /// win over both.
+    fn reader(&self) -> Reader {
+        if self.not_ares_depth > 0 {
+            Reader::Stock
+        } else if self.kratos_depth > 0 {
+            Reader::Kratos
+        } else if self.phobos_depth > 0 {
+            Reader::Phobos
+        } else if self.npatch_depth > 0 {
+            Reader::Npatch
+        } else if self.ares_depth > 0 {
+            Reader::Ares
+        } else {
+            Reader::Stock
+        }
+    }
+}
+
 /// A reader found `key` in `section`. Called by the INI store's reader
 /// lookups only.
 pub(crate) fn note_found(section: &str, key: &str) {
     RECORDER.with_borrow_mut(|recorder| {
-        // A not-Ares scope wins over the reader that opened it. Kratos readers
-        // parse with Ares' and Phobos' readers, so they win over both.
-        let reader = if recorder.not_ares_depth > 0 {
-            Reader::Stock
-        } else if recorder.kratos_depth > 0 {
-            Reader::Kratos
-        } else if recorder.phobos_depth > 0 {
-            Reader::Phobos
-        } else if recorder.npatch_depth > 0 {
-            Reader::Npatch
-        } else if recorder.ares_depth > 0 {
-            Reader::Ares
-        } else {
-            Reader::Stock
-        };
+        let reader = recorder.reader();
         if let Some(reads) = recorder.active.as_mut() {
             reads.note(reader, section, key);
         }
+    });
+}
+
+/// Test builds only: the keys an extension reader asked for, found or not,
+/// as `(reader, section, key)`.
+#[cfg(any(test, feature = "test-support"))]
+pub type AskedKeys = BTreeSet<(&'static str, String, String)>;
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// The innermost [`record_asked`] run's keys, if one is open.
+    static ASKED: RefCell<Option<AskedKeys>> = const { RefCell::new(None) };
+}
+
+/// Test builds only: run `run` with every key an Ares, Phobos, Kratos or
+/// NPatch reader asks for on this thread recorded, whether the section holds
+/// it or not, so a test can tell which keys the readers read.
+#[cfg(any(test, feature = "test-support"))]
+pub fn record_asked<T>(run: impl FnOnce() -> T) -> (T, AskedKeys) {
+    let outer = ASKED.with_borrow_mut(|asked| asked.replace(AskedKeys::new()));
+    let result = run();
+    let asked = ASKED.with_borrow_mut(|asked| std::mem::replace(asked, outer));
+    (result, asked.unwrap_or_default())
+}
+
+/// Test builds only: a reader asked for `key` in `section`. Called by the INI
+/// store's reader lookups only; noted only inside a [`record_asked`] run.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn note_asked(section: &str, key: &str) {
+    ASKED.with_borrow_mut(|asked| {
+        let Some(asked) = asked else {
+            return;
+        };
+        let reader = match RECORDER.with_borrow(Recorder::reader) {
+            Reader::Stock => return,
+            Reader::Ares => "ares",
+            Reader::Phobos => "phobos",
+            Reader::Kratos => "kratos",
+            Reader::Npatch => "npatch",
+        };
+        asked.insert((reader, section.to_owned(), key.to_owned()));
     });
 }
 

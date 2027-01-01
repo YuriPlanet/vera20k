@@ -488,6 +488,60 @@ fn map_entity(type_id: &str, category: EntityCategory, cell: (u16, u16)) -> MapE
 }
 
 #[test]
+fn missing_map_infantry_cells_still_consume_constructor_ids_and_draws() {
+    use crate::map::authored_overlay::NativeOverlayMapShape;
+    let rules = constructor_rules();
+    let mut terrain = crate::map::resolved_terrain::test_retail_clear_grid(64, 64);
+    let cells: Vec<_> = NativeOverlayMapShape::new(32, 32)
+        .recalc_cells()
+        .into_iter()
+        .map(|(x, y)| (x as u16, y as u16))
+        .collect();
+    terrain.test_set_native_allocated_cells(&cells);
+    let mut later = None;
+    for (point, admitted) in [
+        ((17, 16), true), // Outside the local area, within the map.
+        ((16, 16), false),
+        ((49, 48), false),
+        ((42, 10), false),
+        ((10, 42), false),
+        ((0, 0), false),
+        ((48, 48), true),
+    ] {
+        let mut sim = Simulation::with_seed(519);
+        install_american_house(&mut sim.interner, &mut sim.houses);
+        sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(618));
+        sim.set_playfield_bounds_for_test(Some(
+            crate::map::playfield::PlayfieldBounds::from_raw_local_size(32, 32, [2, 4, 28, 22]),
+        ));
+        sim.install_resolved_terrain_for_new_map(terrain.clone());
+        let mut first = map_entity("E1", EntityCategory::Infantry, point);
+        first.sub_cell = 1;
+        let second = map_entity("E1", EntityCategory::Infantry, (26, 26));
+        let count = sim.spawn_from_map(&[first, second], Some(&rules));
+        assert_eq!(count, 1 + u32::from(admitted), "{point:?}");
+        assert_eq!(sim.entities().contains(1), admitted);
+        let retained = sim.entities().get(2).unwrap();
+        assert_eq!(retained.native_unique_id(), 620);
+        let identity = (
+            retained.techno_ctor_random_word(),
+            sim.scenario_rng.logical_state(),
+        );
+        assert_eq!(later.get_or_insert_with(|| identity.clone()), &identity);
+        let totals = sim.houses[&retained.owner()].tracking();
+        assert_eq!(
+            totals.active_count(EntityCategory::Infantry, retained.type_ref()),
+            count as i32
+        );
+        assert_eq!(
+            totals.owned_count_for_test(EntityCategory::Infantry, retained.type_ref()),
+            count as i32
+        );
+        assert!(sim.raw_infantry_count_mismatches().is_empty());
+    }
+}
+
+#[test]
 fn generated_bindings_are_complete_and_in_map_order_before_any_actor_is_created() {
     let rules = constructor_rules();
     let mut sim = Simulation::with_seed(519);
@@ -897,6 +951,8 @@ fn signed_rot_reaches_spawn_combat_turn_and_snapshot_restore() {
                 turret_spins: false,
                 hull_destination: Some(0xC000),
                 turret_destination_is_idle_return: false,
+                held: None,
+                halted: false,
             }],
             &rules,
             &sim.interner,
@@ -1016,7 +1072,7 @@ fn discovery_owner_entry_and_lifetime_match_original_history_blocks() {
             &rules,
         )
         .unwrap();
-        let (entity, hot) = entity;
+        let (entity, hot, voxel_recoil, parasite) = entity;
         let row = if sight == 0 { &native[2] } else { &native[1] };
         assert_eq!(
             serde_json::json!(bytes(entity.seldom.discovery)),
@@ -1025,9 +1081,12 @@ fn discovery_owner_entry_and_lifetime_match_original_history_blocks() {
         let (id, outcome) = sim.unlimbo_after_constructor_managers(
             entity,
             hot,
+            voxel_recoil,
+            parasite,
             &rules,
             None,
             &mut crate::sim::world::FrameEffects::default(),
+            None,
         );
         assert!(matches!(outcome, RevealOutcome::Revealed { .. }));
         assert!(sim.substrate.occupancy.contains_entity(6, 5, id));
@@ -1179,7 +1238,7 @@ fn exact_sight_zero_survives_save_and_rules_less_reentry() {
             &rules,
         )
         .unwrap();
-        let (entity, hot) = entity;
+        let (entity, hot, voxel_recoil, parasite) = entity;
         assert_eq!(
             entity.seldom.sight.range(),
             sight,
@@ -1189,9 +1248,12 @@ fn exact_sight_zero_survives_save_and_rules_less_reentry() {
         let (id, outcome) = sim.unlimbo_after_constructor_managers(
             entity,
             hot,
+            voxel_recoil,
+            parasite,
             &rules,
             None,
             &mut crate::sim::world::FrameEffects::default(),
+            None,
         );
         assert!(matches!(outcome, RevealOutcome::Revealed { .. }));
         sim.object_conceal(id);
@@ -1490,7 +1552,7 @@ fn signed_constructor_and_authored_health_consume_original_corpus() {
             &rules,
         )
         .unwrap();
-        let (entity, hot) = entity;
+        let (entity, hot, voxel_recoil, parasite) = entity;
         assert_eq!(entity.category(), category);
         assert_eq!(
             hot.health().current(),
@@ -1499,8 +1561,15 @@ fn signed_constructor_and_authored_health_consume_original_corpus() {
         );
         // The estimate lives in the object's store row, which the spawn
         // boundary seeds from the admitted health as the object joins it.
-        let id =
-            Simulation::create_limbo(&mut sim.substrate, &mut sim.houses, entity, hot, None);
+        let id = Simulation::create_limbo(
+            &mut sim.substrate,
+            &mut sim.houses,
+            entity,
+            hot,
+            voxel_recoil,
+            parasite,
+            None,
+        );
         assert_eq!(
             sim.substrate.entities.estimated_health(id).unwrap().get(),
             row["output"]["estimated"].as_i64().unwrap() as i32,
@@ -1544,7 +1613,7 @@ fn aircraft_spawn_initializes_both_facings_without_a_turret_flag() {
         for direction in [0, 64, 255] {
             let mut sim = Simulation::with_seed(7);
             sim.session.set_binary_frame_for_test(100);
-            let (runtime, runtime_hot) = construct_runtime_techno(
+            let (runtime, runtime_hot, _voxel_recoil, _parasite) = construct_runtime_techno(
                 &mut sim.substrate,
                 &mut sim.interner,
                 &sim.session,
@@ -1603,7 +1672,7 @@ fn aircraft_ammo_initialization_matches_native_for_authored_and_runtime_objects(
         )))
         .unwrap();
         let mut sim = Simulation::with_seed(7);
-        let (runtime, _runtime_hot) = construct_runtime_techno(
+        let (runtime, _runtime_hot, _voxel_recoil, _parasite) = construct_runtime_techno(
             &mut sim.substrate,
             &mut sim.interner,
             &sim.session,
@@ -1677,7 +1746,7 @@ fn map_admission_uses_class_health_and_rejects_unresolved_types() {
         let before = sim.scenario_rng.logical_state();
         let missing = map_entity("MISSING", category, (6, 5));
         let wrong_class = map_entity(
-            if category == EntityCategory::Unit {
+            if category.is_unit() {
                 "BLD"
             } else {
                 "UNIT"

@@ -5,6 +5,7 @@ use crate::rules::retail_ini_fixture::{
 };
 use crate::sim::command::Command;
 use crate::sim::scenario_session::ScenarioGameMode;
+use crate::sim::vision_fixtures::FogStateFixtures;
 use crate::sim::world::{FrameEffects, SimFrameOutput, Simulation, TickLane};
 
 fn skirmish(rules: &RuleSet) -> Simulation {

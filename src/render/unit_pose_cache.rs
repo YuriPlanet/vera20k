@@ -33,6 +33,16 @@ use crate::render::voxel_gpu::{GpuImage, PagePass, VoxelGpu};
 use crate::render::vxl_raster::{VoxelImage, VxlLighting, VxlSprite};
 
 const PAGE_SIZE: u32 = 1024;
+/// Both pose bindings share the native texture and shelf. The high bit
+/// selects the HD binding, leaving native-only slots unchanged.
+const HD_BINDING: usize = 1 << (usize::BITS - 1);
+
+fn physical_page(slot: usize) -> usize {
+    slot & !HD_BINDING
+}
+
+/// Maximum pages retained for stable-part masked unit shadows.
+const MAX_STABLE_SHADOW_PAGES: usize = 2;
 
 /// Where [`VxlPoseFrameCache::render_live`] keeps its image.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,6 +60,14 @@ pub struct VxlPoseFrameCache {
     pages: Vec<PosePage>,
     /// Only frame-local derived sprites. Unit models belong to the atlas.
     unit_poses: HashMap<UnitSpriteKey, HashMap<(PoseTiltKey, bool), UnitSpriteEntry>>,
+    /// Bounded cross-frame cache for masked unit shadows composed strictly from
+    /// immutable `UnitAtlas` body/turret/barrel parts (e.g. Teleport/Hover/Ship
+    /// and sloped Drive shadows).
+    stable_shadow_atlas: Option<std::sync::Weak<()>>,
+    stable_shadows: HashMap<StableShadowKey, UnitSpriteEntry>,
+    stable_shadows_overflowed: bool,
+    /// Reusable staging buffer for CPU texture uploads (avoids per-sprite Vec allocs).
+    cpu_upload_scratch: Vec<u8>,
     /// Use the atlas lighting table when available, including for GPU submission.
     vpl: Option<Option<Arc<VplFile>>>,
     /// Bullets and debris select loose image files, independent of unit types.
@@ -63,26 +81,11 @@ pub struct VxlPoseFrameCache {
     pub buffered_draws: BufferedDraws,
     /// The GPU raster that draws the images it admits.
     gpu: VoxelGpu,
-    /// This frame's HD voxel switches ([`Self::set_hd_switches`]).
-    hd: HdSwitches,
+    /// This frame samples double-resolution voxel pictures.
+    hd: bool,
     /// The voxel image cache's generation the retained pages were last
     /// checked against ([`Self::release_dropped`]).
     records_generation: Option<u64>,
-}
-
-/// VERA's HD voxels, VERA-only, experimental (`docs/en/hd-art.md`): what this
-/// frame's posed bodies make while the camera zooms in. Both off draws them
-/// as the original does.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct HdSwitches {
-    /// Voxel draws also make their [`crate::render::vxl_raster::VxlHd`]
-    /// picture: on once the camera has zoomed in during this run.
-    pub voxels: bool,
-    /// This frame's posed voxels (tilted, crashing, rocking, tumbling) are
-    /// rasterized on the CPU, which makes their HD picture, instead of by
-    /// the GPU raster, which makes none: on while the camera zooms in (a
-    /// zoom above 1).
-    pub poses: bool,
 }
 
 /// The native byte depth stays available for the next object's draw. With
@@ -136,19 +139,26 @@ impl BufferedBodies {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PageKind {
+    /// Emptied every presentation frame (`begin_frame`).
+    Frame,
+    /// Holds voxel image cache stale-depth records and raster-style variants
+    /// until dropped by `release_dropped`.
+    Retained,
+    /// Bounded cross-frame cache for stable-part masked unit shadows.
+    StableShadow,
+}
+
 struct PosePage {
     shelf: ShelfCursor,
-    /// Frame-local: used this frame. Retained: placed on since the last encode.
+    /// Frame-local: used this frame. Retained/StableShadow: placed on since the last encode.
     dirty: bool,
-    /// Holds the voxel image cache's stale-depth record images and the
-    /// raster-style variants, until that cache drops them
-    /// ([`VxlPoseFrameCache::release_dropped`]).
-    retained: bool,
+    kind: PageKind,
     texture: Option<BatchTexture>,
-    /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): the images'
-    /// [`crate::render::vxl_raster::VxlHd`] pictures at twice the resolution,
-    /// 0 where an image has none. Made with the first HD picture placed on
-    /// the page and bound beside it (`BatchRenderer::bind_unit_atlas_hd`).
+    /// The second binding shares the native texture and adds HD indices.
+    hd_binding: Option<BatchTexture>,
+    hd_rows: u32,
     hd_texture: Option<wgpu::TextureView>,
     /// The images on the page: this frame's, or a retained page's.
     images: Vec<PageImage>,
@@ -158,8 +168,8 @@ struct PageImage {
     corner: [u32; 2],
     size: [u32; 2],
     pixels: PagePixels,
-    /// The CPU image's HD picture, written with it.
-    hd: Option<std::sync::Arc<crate::render::vxl_raster::VxlHd>>,
+    /// HD indices only. No auxiliary depth is needed after composition.
+    hd: Option<Vec<u8>>,
 }
 
 enum PagePixels {
@@ -188,6 +198,10 @@ enum PoseTiltKey {
         roll: u32,
         aircraft_pitch: u32,
     },
+    Flight {
+        facing: u16,
+        angles: [u32; 3],
+    },
     Jumpjet([u32; 2]),
     Rocket(u32),
     Ground {
@@ -201,11 +215,66 @@ enum PoseTiltKey {
     /// begin_frame clears this identity before either source can be reused.
     Shadow {
         body_offset: [i32; 2],
-        parts: Vec<ShadowPartKey>,
+        parts: ShadowPartsKey,
     },
 }
 
 type ShadowPartKey = (bool, usize, [u32; 2], [u32; 2], [i32; 2]);
+
+/// Up to 3 unit parts (hull, turret, barrel) stay inline with zero heap allocation.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum ShadowPartsKey {
+    Inline {
+        len: u8,
+        items: [ShadowPartKey; 3],
+    },
+    Spill(Vec<ShadowPartKey>),
+}
+
+impl ShadowPartsKey {
+    fn from_parts(parts: impl IntoIterator<Item = UnitShadowPart>) -> (Self, bool) {
+        let mut inline = [(false, 0, [0; 2], [0; 2], [0; 2]); 3];
+        let mut len = 0usize;
+        let mut spill: Option<Vec<ShadowPartKey>> = None;
+        let mut all_stable = true;
+        for p in parts {
+            all_stable &= !p.posed;
+            let key = (
+                p.posed,
+                p.entry.page,
+                p.entry.uv_origin.map(f32::to_bits),
+                p.entry.pixel_size.map(f32::to_bits),
+                p.point,
+            );
+            if let Some(vec) = &mut spill {
+                vec.push(key);
+            } else if len < 3 {
+                inline[len] = key;
+                len += 1;
+            } else {
+                let mut vec = Vec::with_capacity(4);
+                vec.extend_from_slice(&inline);
+                vec.push(key);
+                spill = Some(vec);
+            }
+        }
+        let key = match spill {
+            Some(vec) => Self::Spill(vec),
+            None => Self::Inline {
+                len: len as u8,
+                items: inline,
+            },
+        };
+        (key, all_stable)
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct StableShadowKey {
+    key: UnitSpriteKey,
+    body_offset: [i32; 2],
+    parts: ShadowPartsKey,
+}
 
 impl From<PoseTilt> for PoseTiltKey {
     fn from(tilt: PoseTilt) -> Self {
@@ -225,6 +294,10 @@ impl From<PoseTilt> for PoseTiltKey {
                 pitch: pitch.to_bits(),
                 roll: roll.to_bits(),
                 aircraft_pitch: aircraft_pitch.to_bits(),
+            },
+            PoseTilt::Flight { facing, angles } => Self::Flight {
+                facing,
+                angles: angles.map(f32::to_bits),
             },
             PoseTilt::Jumpjet(angles) => Self::Jumpjet(angles.map(f32::to_bits)),
             PoseTilt::Rocket(pitch) => Self::Rocket(pitch.to_bits()),
@@ -274,7 +347,7 @@ impl VxlPoseFrameCache {
         &self,
         atlas: &crate::render::unit_atlas::UnitAtlas,
         parts: impl IntoIterator<Item = UnitShadowPart>,
-        body: &mut [u8],
+        body: &mut crate::render::unit_atlas::ShadowBody,
     ) -> bool {
         let mut stamped = false;
         for part in parts {
@@ -289,9 +362,20 @@ impl VxlPoseFrameCache {
             let Some(pixels) = self.entry_pixels(&part.entry) else {
                 return false;
             };
-            crate::render::unit_atlas::composite_mask_part(
-                body, &pixels, width, height, part.point,
-            );
+            if !body.needs_coverage() {
+                body.stamp_pose(&pixels, None, [width, height], part.point);
+                continue;
+            }
+            let corner = part
+                .entry
+                .uv_origin
+                .map(|v| (v * PAGE_SIZE as f32).round() as u32);
+            let hd = self.pages[physical_page(part.entry.page)]
+                .images
+                .iter()
+                .find(|image| image.corner == corner && image.size == [width, height])
+                .and_then(|image| image.hd.as_deref());
+            body.stamp_pose(&pixels, hd, [width, height], part.point);
         }
         stamped
     }
@@ -302,7 +386,7 @@ impl VxlPoseFrameCache {
     /// None off the page, where a raster fails, or over a GPU-drawn bullet
     /// or debris piece.
     fn entry_pixels(&self, entry: &UnitSpriteEntry) -> Option<Vec<u8>> {
-        let page = self.pages.get(entry.page)?;
+        let page = self.pages.get(physical_page(entry.page))?;
         let [x, y] = entry
             .uv_origin
             .map(|v| (v * PAGE_SIZE as f32).round() as u32);
@@ -332,8 +416,7 @@ impl VxlPoseFrameCache {
                 PagePixels::Gpu { pose, .. } => {
                     let (key, tilt, model) = pose.as_ref()?;
                     let vpl = self.vpl.as_ref().and_then(Option::as_deref);
-                    let (sprite, _) =
-                        model.render_pose(key, vpl, *tilt, false, None, self.hd.voxels)?;
+                    let (sprite, _) = model.render_pose(key, vpl, *tilt, false, None, self.hd)?;
                     if [sprite.width, sprite.height] != image.size {
                         return None;
                     }
@@ -352,7 +435,9 @@ impl VxlPoseFrameCache {
     }
 
     /// Unit73C472's uncached low-flight shadow uses this frame's body mask.
-    /// Storage and upload follow the same owner as the visible posed body.
+    /// Shadows composed strictly from immutable `UnitAtlas` parts are cached
+    /// across frames on bounded shadow pages; shadows referencing frame-local
+    /// posed parts stay on frame-local pages.
     pub fn render_unit_shadow(
         &mut self,
         atlas: &crate::render::unit_atlas::UnitAtlas,
@@ -360,23 +445,78 @@ impl VxlPoseFrameCache {
         body_offset: [i32; 2],
         parts: impl IntoIterator<Item = UnitShadowPart> + Clone,
     ) -> Option<UnitSpriteEntry> {
-        let pose_key = PoseTiltKey::Shadow {
-            body_offset,
-            parts: parts
-                .clone()
-                .into_iter()
-                .map(|p| {
-                    (
-                        p.posed,
-                        p.entry.page,
-                        p.entry.uv_origin.map(f32::to_bits),
-                        p.entry.pixel_size.map(f32::to_bits),
-                        p.point,
-                    )
-                })
-                .collect(),
-        };
-        let pose_key = (pose_key, false);
+        let (parts_key, all_stable) = ShadowPartsKey::from_parts(parts.clone());
+        if all_stable {
+            let atlas_epoch = atlas.epoch();
+            let atlas_matches = match &self.stable_shadow_atlas {
+                Some(epoch) => {
+                    epoch.strong_count() > 0 && std::sync::Weak::ptr_eq(epoch, &atlas_epoch)
+                }
+                None => {
+                    self.stable_shadow_atlas = Some(atlas_epoch);
+                    true
+                }
+            };
+            if atlas_matches && !self.stable_shadows_overflowed {
+                let stable_key = StableShadowKey {
+                    key: key.clone(),
+                    body_offset,
+                    parts: parts_key.clone(),
+                };
+                if let Some(&entry) = self.stable_shadows.get(&stable_key) {
+                    return Some(entry);
+                }
+                let sprite = atlas.masked_shadow(key, body_offset, true, |body| {
+                    self.stamp_shadow_parts(atlas, parts, body)
+                })?;
+                let bounds = Some([
+                    sprite.offset_x as i32,
+                    sprite.offset_y as i32,
+                    sprite.width as i32,
+                    sprite.height as i32,
+                ]);
+                if let Some(entry) = place_sprite_bounded(
+                    &mut self.pages,
+                    &sprite,
+                    bounds,
+                    PageKind::StableShadow,
+                    MAX_STABLE_SHADOW_PAGES,
+                ) {
+                    self.stable_shadows.insert(stable_key, entry);
+                    return Some(entry);
+                }
+                if sprite.width > PAGE_SIZE || sprite.height > PAGE_SIZE {
+                    return None;
+                }
+                // Shadow cache pages are full for this frame; keep existing
+                // entries alive for this frame and evict at the next begin_frame.
+                self.stable_shadows_overflowed = true;
+                let entry = place_sprite(&mut self.pages, sprite, bounds, PageKind::Frame)?;
+                let pose_key = (
+                    PoseTiltKey::Shadow {
+                        body_offset,
+                        parts: parts_key,
+                    },
+                    false,
+                );
+                self.unit_poses
+                    .entry(key.clone())
+                    .or_default()
+                    .insert(pose_key, entry);
+                return Some(entry);
+            } else if !atlas_matches {
+                // Another atlas was passed mid-frame: keep already-issued entries
+                // intact for this frame and reset shadow cache on next begin_frame.
+                self.stable_shadows_overflowed = true;
+            }
+        }
+        let pose_key = (
+            PoseTiltKey::Shadow {
+                body_offset,
+                parts: parts_key,
+            },
+            false,
+        );
         if let Some(entry) = self
             .unit_poses
             .get(key)
@@ -384,7 +524,7 @@ impl VxlPoseFrameCache {
         {
             return Some(*entry);
         }
-        let sprite = atlas.masked_shadow(key, body_offset, |body| {
+        let sprite = atlas.masked_shadow(key, body_offset, self.hd, |body| {
             self.stamp_shadow_parts(atlas, parts, body)
         })?;
         let bounds = Some([
@@ -393,7 +533,7 @@ impl VxlPoseFrameCache {
             sprite.width as i32,
             sprite.height as i32,
         ]);
-        let entry = place_sprite(&mut self.pages, sprite, bounds, false)?;
+        let entry = place_sprite(&mut self.pages, sprite, bounds, PageKind::Frame)?;
         self.unit_poses
             .entry(key.clone())
             .or_default()
@@ -401,9 +541,10 @@ impl VxlPoseFrameCache {
         Some(entry)
     }
 
-    /// This frame's HD voxel switches, which every pose rasterized from now
-    /// on follows. `render_game` sets them before each frame's first draws.
-    pub fn set_hd_switches(&mut self, hd: HdSwitches) {
+    /// Transient poses need their CPU raster only above native zoom.
+    /// Retained pictures keep their HD data from first use, including ones
+    /// cached before this view got close enough to sample them.
+    pub fn set_hd_voxels(&mut self, hd: bool) {
         self.hd = hd;
     }
 
@@ -426,8 +567,12 @@ impl VxlPoseFrameCache {
         self.stable_styles.clear();
         let kept = kept();
         for (index, page) in self.pages.iter_mut().enumerate() {
-            if page.retained && !kept.contains(&index) {
+            if page.kind == PageKind::Retained
+                && !kept.contains(&index)
+                && !kept.contains(&(index | HD_BINDING))
+            {
                 page.images.clear();
+                page.hd_rows = 0;
                 page.shelf = ShelfCursor::new(PAGE_SIZE, PAGE_SIZE);
                 page.dirty = false;
             }
@@ -435,18 +580,33 @@ impl VxlPoseFrameCache {
     }
 
     /// Invalidate all frame-local entries while retaining parsed models,
-    /// raster-style variants and page allocations. No live instance survives
-    /// this presentation boundary.
+    /// raster-style variants, bounded stable shadows and page allocations.
+    /// No live instance survives this presentation boundary.
     pub fn begin_frame(&mut self) {
         self.buffered_draws = BufferedDraws::default();
         self.unit_poses.clear();
         for image in self.image_models.values_mut() {
             image.poses.clear();
         }
-        for page in self.pages.iter_mut().filter(|page| !page.retained) {
-            page.images.clear();
-            page.shelf = ShelfCursor::new(PAGE_SIZE, PAGE_SIZE);
-            page.dirty = false;
+        let atlas_dropped = self
+            .stable_shadow_atlas
+            .as_ref()
+            .is_some_and(|epoch| epoch.strong_count() == 0);
+        let reset_shadows = self.stable_shadows_overflowed || atlas_dropped;
+        if reset_shadows {
+            self.stable_shadows.clear();
+            self.stable_shadow_atlas = None;
+            self.stable_shadows_overflowed = false;
+        }
+        for page in self.pages.iter_mut() {
+            if page.kind == PageKind::Frame
+                || (reset_shadows && page.kind == PageKind::StableShadow)
+            {
+                page.images.clear();
+                page.hd_rows = 0;
+                page.shelf = ShelfCursor::new(PAGE_SIZE, PAGE_SIZE);
+                page.dirty = false;
+            }
         }
     }
 
@@ -470,7 +630,7 @@ impl VxlPoseFrameCache {
         }
         let vpl = self.vpl.get_or_insert_with(|| source.palette()).as_deref();
         let model = source.model(key)?;
-        let (image, bounds) = model.pose_image(key, vpl, tilt, depth_tested, self.hd.voxels)?;
+        let (image, bounds) = model.pose_image(key, vpl, tilt, depth_tested, self.hd)?;
         let pose = Some((key, tilt, &model));
         let entry = place_image(
             &mut self.pages,
@@ -502,11 +662,10 @@ impl VxlPoseFrameCache {
             return *image;
         }
         let vpl = self.vpl.get_or_insert_with(|| source.palette()).as_deref();
-        let hd = self.hd.voxels;
         let image = source
             .model(key)
             .and_then(|model| {
-                model.render_styled(key, vpl, None, &mut None, depth_tested, None, hd)
+                model.render_styled(key, vpl, None, &mut None, depth_tested, None, true)
             })
             .and_then(|(sprite, bounds)| {
                 let bytes = crate::render::voxel_image_cache::sprite_pool_bytes(
@@ -515,7 +674,10 @@ impl VxlPoseFrameCache {
                     [sprite.offset_x, sprite.offset_y],
                     bounds,
                 );
-                Some((place_sprite(&mut self.pages, sprite, bounds, true)?, bytes))
+                Some((
+                    place_sprite(&mut self.pages, sprite, bounds, PageKind::Retained)?,
+                    bytes,
+                ))
             });
         self.stable_styles.insert(style_key, image);
         image
@@ -532,7 +694,7 @@ impl VxlPoseFrameCache {
         depth: &mut crate::render::vxl_raster::DepthMap,
         stale: bool,
     ) -> Option<UnitSpriteEntry> {
-        if !self.hd.poses && !self.hd.voxels {
+        if !self.hd {
             let prepared = self.buffered_bodies.get(key, || {
                 let vpl = self.vpl.get_or_insert_with(|| source.palette()).as_deref();
                 let model = source.model(key)?;
@@ -554,7 +716,7 @@ impl VxlPoseFrameCache {
                     [w as u32, h as u32],
                     [ox as f32, oy as f32],
                     *bounds,
-                    false,
+                    PageKind::Frame,
                     None,
                 )?;
                 self.buffered_draws.gpu += 1;
@@ -607,14 +769,15 @@ impl VxlPoseFrameCache {
     ) -> Option<(UnitSpriteEntry, u32)> {
         let vpl = self.vpl.get_or_insert_with(|| source.palette()).as_deref();
         let model = source.model(key)?;
+        let hd = page == LivePage::Retained || (page == LivePage::Frame && self.hd);
         let (sprite, bounds) = match tilt {
-            Some(tilt) => model.render_pose(key, vpl, tilt, true, Some(depth), self.hd.voxels)?,
-            None => model.render_depth_tested(key, vpl, Some(depth), self.hd.voxels)?,
+            Some(tilt) => model.render_pose(key, vpl, tilt, true, Some(depth), hd)?,
+            None => model.render_depth_tested(key, vpl, Some(depth), hd)?,
         };
-        let retained = match page {
+        let kind = match page {
             LivePage::None => return None,
-            LivePage::Retained => true,
-            LivePage::Frame => false,
+            LivePage::Retained => PageKind::Retained,
+            LivePage::Frame => PageKind::Frame,
         };
         let bytes = crate::render::voxel_image_cache::sprite_pool_bytes(
             &sprite.palette_indices,
@@ -623,7 +786,7 @@ impl VxlPoseFrameCache {
             bounds,
         );
         Some((
-            place_sprite(&mut self.pages, sprite, bounds, retained)?,
+            place_sprite(&mut self.pages, sprite, bounds, kind)?,
             bytes,
         ))
     }
@@ -650,21 +813,16 @@ impl VxlPoseFrameCache {
             .as_deref();
         let hd = self.hd;
         if let Some(depth) = depth {
-            let (body, shadow) = UnitModel::render_tumble(
-                model,
-                section,
-                matrix,
-                vpl,
-                use_buffer,
-                Some(depth),
-                hd.voxels,
-            )?;
-            let shadow =
-                shadow.and_then(|sprite| place_sprite(&mut self.pages, sprite, None, false));
-            return Some((place_sprite(&mut self.pages, body, None, false)?, shadow));
+            let (body, shadow) =
+                UnitModel::render_tumble(model, section, matrix, vpl, use_buffer, Some(depth), hd)?;
+            let shadow = shadow
+                .and_then(|sprite| place_sprite(&mut self.pages, sprite, None, PageKind::Frame));
+            return Some((
+                place_sprite(&mut self.pages, body, None, PageKind::Frame)?,
+                shadow,
+            ));
         }
-        let (body, shadow) =
-            UnitModel::tumble_images(model, section, matrix, vpl, use_buffer, hd.voxels)?;
+        let (body, shadow) = UnitModel::tumble_images(model, section, matrix, vpl, use_buffer, hd)?;
         let shadow = shadow.and_then(|shadow| {
             place_image(&mut self.pages, &mut self.gpu, vpl, shadow, None, None, hd)
         });
@@ -723,13 +881,13 @@ impl VxlPoseFrameCache {
                     vpl,
                     use_buffer,
                     Some(depth),
-                    hd.voxels,
+                    hd,
                 )?;
-                place_sprite(&mut self.pages, sprite, bounds, false)?
+                place_sprite(&mut self.pages, sprite, bounds, PageKind::Frame)?
             }
             None => {
-                let (picture, bounds) = model
-                    .matrix_image(matrix, frame, use_hva, lighting, vpl, use_buffer, hd.voxels)?;
+                let (picture, bounds) =
+                    model.matrix_image(matrix, frame, use_hva, lighting, vpl, use_buffer, hd)?;
                 place_image(
                     &mut self.pages,
                     &mut self.gpu,
@@ -758,32 +916,107 @@ impl VxlPoseFrameCache {
         batch: &BatchRenderer,
         encoder: &mut wgpu::CommandEncoder,
     ) {
-        for page in self.pages.iter_mut().filter(|page| page.dirty) {
+        let scratch = &mut self.cpu_upload_scratch;
+        for page in &mut self.pages {
+            let has_hd = page.hd_rows > 0;
+            let first_hd = self.hd && has_hd && page.hd_texture.is_none();
+            if !page.dirty && !first_hd {
+                continue;
+            }
+
             let texture = page.texture.get_or_insert_with(|| {
                 batch.create_unit_page_texture(device, PAGE_SIZE, PAGE_SIZE)
             });
-            for image in &mut page.images {
-                let fresh = match &mut image.pixels {
-                    PagePixels::Cpu { indices, written } if !*written => {
-                        *written = true;
-                        write_padded(
-                            queue,
-                            texture.view.texture(),
-                            image.corner,
-                            image.size,
-                            indices,
-                        );
-                        true
+            if has_hd && (self.hd || page.hd_texture.is_some()) {
+                let binding = page.hd_binding.get_or_insert_with(|| texture.clone());
+                crate::render::unit_atlas::grow_hd_page(
+                    device,
+                    queue,
+                    batch,
+                    binding,
+                    &mut page.hd_texture,
+                    page.hd_rows,
+                    page.kind != PageKind::Frame,
+                );
+            }
+            if page.kind == PageKind::Frame {
+                // Frame-local pages are cleared every frame, so coalesce all
+                // unwritten CPU sprites on the page into one texture write
+                // covering their padded bounding box before GPU poses run.
+                let mut has_unwritten = false;
+                let mut bounds: Option<[u32; 4]> = None;
+                for image in &page.images {
+                    if let PagePixels::Cpu { written, .. } = &image.pixels {
+                        has_unwritten |= !*written;
+                        let [x, y] = image.corner;
+                        let right = (x + image.size[0] + SPRITE_PADDING).min(PAGE_SIZE);
+                        let bottom = (y + image.size[1] + SPRITE_PADDING).min(PAGE_SIZE);
+                        bounds = Some(match bounds {
+                            Some([x0, y0, x1, y1]) => {
+                                [x0.min(x), y0.min(y), x1.max(right), y1.max(bottom)]
+                            }
+                            None => [x, y, right, bottom],
+                        });
                     }
-                    PagePixels::Cpu { .. } => false,
-                    // Drawn afresh this frame, on a frame-local page.
-                    PagePixels::Gpu { .. } => true,
-                };
-                if fresh {
-                    let had_hd = page.hd_texture.is_some();
-                    write_hd(device, queue, &mut page.hd_texture, image);
-                    if !had_hd && let Some(hd) = &page.hd_texture {
-                        batch.bind_unit_atlas_hd(device, texture, hd);
+                }
+                if has_unwritten
+                    && let Some([x0, y0, x1, y1]) = bounds
+                {
+                    let bw = (x1 - x0) as usize;
+                    let bh = (y1 - y0) as usize;
+                    let len = bw * bh;
+                    scratch.clear();
+                    scratch.resize(len, 0);
+                    for image in &mut page.images {
+                        if let PagePixels::Cpu { indices, written } = &mut image.pixels {
+                            *written = true;
+                            let dx = (image.corner[0] - x0) as usize;
+                            let dy = (image.corner[1] - y0) as usize;
+                            let w = image.size[0] as usize;
+                            for (row, pixels) in indices.chunks_exact(w.max(1)).enumerate() {
+                                let at = (dy + row) * bw + dx;
+                                scratch[at..at + w].copy_from_slice(pixels);
+                            }
+                        }
+                    }
+                    crate::render::atlas_growth::write_texels(
+                        queue,
+                        texture.view.texture(),
+                        [x0, y0],
+                        [bw as u32, bh as u32],
+                        1,
+                        &scratch[..len],
+                    );
+                }
+                if self.hd
+                    && let Some(hd) = &page.hd_texture
+                {
+                    for image in &page.images {
+                        write_hd(queue, hd, image, scratch);
+                    }
+                }
+            } else {
+                for image in &mut page.images {
+                    let fresh = match &mut image.pixels {
+                        PagePixels::Cpu { indices, written } if !*written => {
+                            *written = true;
+                            write_padded(
+                                queue,
+                                texture.view.texture(),
+                                image.corner,
+                                image.size,
+                                indices,
+                                scratch,
+                            );
+                            true
+                        }
+                        PagePixels::Cpu { .. } => false,
+                        PagePixels::Gpu { .. } => true,
+                    };
+                    if (first_hd || fresh)
+                        && let Some(hd) = &page.hd_texture
+                    {
+                        write_hd(queue, hd, image, scratch);
                     }
                 }
             }
@@ -791,7 +1024,7 @@ impl VxlPoseFrameCache {
         let passes: Vec<_> = self
             .pages
             .iter()
-            .filter(|page| page.dirty && !page.retained)
+            .filter(|page| page.dirty && page.kind == PageKind::Frame)
             .filter_map(|page| {
                 Some(PagePass {
                     target: &page.texture.as_ref()?.view,
@@ -809,13 +1042,18 @@ impl VxlPoseFrameCache {
         let vpl = self.vpl.as_ref().and_then(Option::as_deref);
         self.gpu
             .encode(device, queue, encoder, [PAGE_SIZE; 2], &passes, vpl);
-        for page in self.pages.iter_mut().filter(|page| page.retained) {
+        for page in self.pages.iter_mut().filter(|page| page.kind != PageKind::Frame) {
             page.dirty = false;
         }
     }
 
     pub fn page_texture(&self, page: usize) -> Option<&BatchTexture> {
-        self.pages.get(page)?.texture.as_ref()
+        let physical = self.pages.get(physical_page(page))?;
+        if page & HD_BINDING != 0 && self.hd {
+            physical.hd_binding.as_ref().or(physical.texture.as_ref())
+        } else {
+            physical.texture.as_ref()
+        }
     }
 
     /// [`Self::encode`] alone in a submission, for a test that reads the
@@ -840,7 +1078,7 @@ impl VxlPoseFrameCache {
                 .into_iter()
                 .map(|texture| PosePage {
                     texture: Some(texture),
-                    ..PosePage::new(false)
+                    ..PosePage::new(PageKind::Frame)
                 })
                 .collect(),
             ..Self::default()
@@ -862,7 +1100,7 @@ impl VxlPoseFrameCache {
                 hd: None,
             },
             None,
-            false,
+            PageKind::Frame,
         )
         .unwrap()
     }
@@ -876,74 +1114,44 @@ fn write_padded(
     [x, y]: [u32; 2],
     [width, height]: [u32; 2],
     indices: &[u8],
+    scratch: &mut Vec<u8>,
 ) {
+    let padding = SPRITE_PADDING * (texture.width() / PAGE_SIZE);
     let padded = [
-        (width + SPRITE_PADDING).min(PAGE_SIZE - x),
-        (height + SPRITE_PADDING).min(PAGE_SIZE - y),
+        (width + padding).min(texture.width() - x),
+        (height + padding).min(texture.height() - y),
     ];
-    let mut texels = vec![0; (padded[0] * padded[1]) as usize];
+    let len = (padded[0] * padded[1]) as usize;
+    scratch.clear();
+    scratch.resize(len, 0);
     for (row, pixels) in indices.chunks_exact(width.max(1) as usize).enumerate() {
         let at = row * padded[0] as usize;
-        texels[at..at + width as usize].copy_from_slice(pixels);
+        scratch[at..at + width as usize].copy_from_slice(pixels);
     }
-    crate::render::atlas_growth::write_texels(queue, texture, [x, y], padded, 1, &texels);
+    crate::render::atlas_growth::write_texels(queue, texture, [x, y], padded, 1, &scratch[..len]);
 }
 
-/// The HD page for `image`: its HD picture, or zeros over its
-/// rectangle where it has none, so an earlier image's picture never shows.
-/// Nothing until a page holds an HD picture.
 fn write_hd(
-    device: &wgpu::Device,
     queue: &wgpu::Queue,
-    hd_texture: &mut Option<wgpu::TextureView>,
+    view: &wgpu::TextureView,
     image: &PageImage,
+    scratch: &mut Vec<u8>,
 ) {
-    let [width, height] = image.size;
-    let picture = image
-        .hd
-        .as_ref()
-        .filter(|hd| hd.palette_indices.len() == (4 * width * height) as usize);
-    if picture.is_none() && hd_texture.is_none() {
-        return;
+    if let Some(pixels) = &image.hd {
+        write_padded(
+            queue,
+            view.texture(),
+            image.corner.map(|v| v * 2),
+            image.size.map(|v| v * 2),
+            pixels,
+            scratch,
+        );
     }
-    let view = hd_texture.get_or_insert_with(|| {
-        device
-            .create_texture(&wgpu::TextureDescriptor {
-                texture_binding_view_dimension: None,
-                label: Some("HD art unit pose page"),
-                size: wgpu::Extent3d {
-                    width: PAGE_SIZE * 2,
-                    height: PAGE_SIZE * 2,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::R8Uint,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            })
-            .create_view(&Default::default())
-    });
-    let [x, y] = image.corner.map(|v| v * 2);
-    let padded = [
-        (2 * (width + SPRITE_PADDING)).min(2 * PAGE_SIZE - x),
-        (2 * (height + SPRITE_PADDING)).min(2 * PAGE_SIZE - y),
-    ];
-    let mut texels = vec![0; (padded[0] * padded[1]) as usize];
-    if let Some(hd) = picture {
-        let row_len = 2 * width as usize;
-        for (row, pixels) in hd.palette_indices.chunks_exact(row_len.max(1)).enumerate() {
-            let at = row * padded[0] as usize;
-            texels[at..at + row_len].copy_from_slice(pixels);
-        }
-    }
-    crate::render::atlas_growth::write_texels(queue, view.texture(), [x, y], padded, 1, &texels);
 }
 
 /// Put one voxel image on this frame's pages: for the GPU raster where it
 /// admits the image, else rasterized here. `pose` is a unit pose's key and
-/// tilt. While `hd`'s poses are on ([`HdSwitches::poses`]), every image is
+/// tilt. While zoomed in, every image is
 /// rasterized here, which also makes its HD picture.
 fn place_image(
     pages: &mut Vec<PosePage>,
@@ -952,27 +1160,90 @@ fn place_image(
     image: VoxelImage<'_>,
     bounds: Option<[i32; 4]>,
     pose: Option<(&UnitSpriteKey, PoseTilt, &Arc<UnitModel>)>,
-    hd: HdSwitches,
+    hd: bool,
 ) -> Option<UnitSpriteEntry> {
-    if !hd.poses
-        && let Some(admitted) = gpu.admit(&image, vpl)
-    {
+    if !hd && let Some(admitted) = gpu.admit(&image, vpl) {
         let (size, offset) = image.frame();
         let pixels = PagePixels::Gpu {
             image: admitted,
             pose: pose.map(|(key, tilt, model)| (key.clone(), tilt, Arc::clone(model))),
         };
-        return place_on(pages, pixels, size, offset, bounds, false, None);
+        return place_on(pages, pixels, size, offset, bounds, PageKind::Frame, None);
     }
-    place_sprite(pages, image.render_cpu(vpl, hd.voxels)?, bounds, false)
+    place_sprite(pages, image.render_cpu(vpl, hd)?, bounds, PageKind::Frame)
 }
 
-/// Put one rasterized sprite on a frame-local or retained page.
+/// Put one rasterized sprite on a page of `kind` up to `max_pages` pages; returns
+/// `None` if all pages of `kind` are full without consuming `sprite`.
+fn place_sprite_bounded(
+    pages: &mut Vec<PosePage>,
+    sprite: &VxlSprite,
+    native_draw_bounds: Option<[i32; 4]>,
+    kind: PageKind,
+    max_pages: usize,
+) -> Option<UnitSpriteEntry> {
+    let [width, height] = [sprite.width, sprite.height];
+    if width > PAGE_SIZE || height > PAGE_SIZE {
+        return None;
+    }
+    let hd = sprite
+        .hd
+        .as_ref()
+        .filter(|v| v.palette_indices.len() == (4 * width * height) as usize);
+    let mut existing = 0usize;
+    let mut placed = None;
+    for (index, page) in pages.iter_mut().enumerate() {
+        if page.kind != kind {
+            continue;
+        }
+        existing += 1;
+        if let Some(position) = page.shelf.place(width, height) {
+            placed = Some((index, position));
+            break;
+        }
+    }
+    let (page_index, [px, py]) = match placed {
+        Some(found) => found,
+        None if existing < max_pages => {
+            pages.push(PosePage::new(kind));
+            let index = pages.len() - 1;
+            let position = pages[index].shelf.place(width, height)?;
+            (index, position)
+        }
+        None => return None,
+    };
+    let page = &mut pages[page_index];
+    let binding = page.binding(page_index, hd.is_some(), py + height);
+    page.images.push(PageImage {
+        corner: [px, py],
+        size: [width, height],
+        pixels: PagePixels::Cpu {
+            indices: sprite.palette_indices.clone(),
+            written: false,
+        },
+        hd: hd.map(|hd| hd.palette_indices.clone()),
+    });
+    page.dirty = true;
+    Some(UnitSpriteEntry {
+        uv_origin: [px as f32 / PAGE_SIZE as f32, py as f32 / PAGE_SIZE as f32],
+        uv_size: [
+            width as f32 / PAGE_SIZE as f32,
+            height as f32 / PAGE_SIZE as f32,
+        ],
+        pixel_size: [width as f32, height as f32],
+        offset_x: sprite.offset_x,
+        offset_y: sprite.offset_y,
+        native_draw_bounds,
+        page: binding,
+    })
+}
+
+/// Put one rasterized sprite on a page of `kind`.
 fn place_sprite(
     pages: &mut Vec<PosePage>,
     sprite: VxlSprite,
     native_draw_bounds: Option<[i32; 4]>,
-    retained: bool,
+    kind: PageKind,
 ) -> Option<UnitSpriteEntry> {
     let size = [sprite.width, sprite.height];
     let offset = [sprite.offset_x, sprite.offset_y];
@@ -986,19 +1257,19 @@ fn place_sprite(
         size,
         offset,
         native_draw_bounds,
-        retained,
+        kind,
         sprite.hd,
     )
 }
 
-/// Put one image on a frame-local or retained page.
+/// Put one image on a page of `kind`.
 fn place_on(
     pages: &mut Vec<PosePage>,
     pixels: PagePixels,
     [width, height]: [u32; 2],
     [offset_x, offset_y]: [f32; 2],
     native_draw_bounds: Option<[i32; 4]>,
-    retained: bool,
+    page_kind: PageKind,
     hd: Option<std::sync::Arc<crate::render::vxl_raster::VxlHd>>,
 ) -> Option<UnitSpriteEntry> {
     if width > PAGE_SIZE || height > PAGE_SIZE {
@@ -1009,10 +1280,11 @@ fn place_on(
     // requests. A retained image goes on the first retained page with room,
     // so pages emptied by [`VxlPoseFrameCache::release_dropped`] fill again
     // before a new one is made; a shelf only adds, so no image moves.
+    let hd = hd.filter(|v| v.palette_indices.len() == (4 * width * height) as usize);
     let kind: Vec<usize> = (0..pages.len())
-        .filter(|&index| pages[index].retained == retained)
+        .filter(|&index| pages[index].kind == page_kind)
         .collect();
-    let mut slot = if retained {
+    let mut slot = if page_kind != PageKind::Frame {
         0
     } else {
         kind.iter()
@@ -1023,7 +1295,7 @@ fn place_on(
         let index = match kind.get(slot) {
             Some(&index) => index,
             None => {
-                pages.push(PosePage::new(retained));
+                pages.push(PosePage::new(page_kind));
                 pages.len() - 1
             }
         };
@@ -1033,11 +1305,15 @@ fn place_on(
         slot += 1;
     };
     let page = &mut pages[page_index];
+    let binding = page.binding(page_index, hd.is_some(), py + height);
     page.images.push(PageImage {
         corner: [px, py],
         size: [width, height],
         pixels,
-        hd,
+        hd: hd.map(|data| match Arc::try_unwrap(data) {
+            Ok(image) => image.palette_indices,
+            Err(image) => image.palette_indices.clone(),
+        }),
     });
     page.dirty = true;
     Some(UnitSpriteEntry {
@@ -1050,19 +1326,30 @@ fn place_on(
         offset_x,
         offset_y,
         native_draw_bounds,
-        page: page_index,
+        page: binding,
     })
 }
 
 impl PosePage {
-    fn new(retained: bool) -> Self {
+    fn new(kind: PageKind) -> Self {
         Self {
             shelf: ShelfCursor::new(PAGE_SIZE, PAGE_SIZE),
             dirty: false,
-            retained,
+            kind,
             texture: None,
+            hd_binding: None,
+            hd_rows: 0,
             hd_texture: None,
             images: Vec::new(),
+        }
+    }
+
+    fn binding(&mut self, index: usize, hd: bool, bottom: u32) -> usize {
+        if hd {
+            self.hd_rows = self.hd_rows.max(2 * bottom);
+            index | HD_BINDING
+        } else {
+            index
         }
     }
 
@@ -1454,8 +1741,9 @@ mod tests {
         };
         let mut cache = VxlPoseFrameCache::default();
         cache.begin_frame();
-        let first = place_sprite(&mut cache.pages, sprite(600, 40), None, false).unwrap();
-        let second = place_sprite(&mut cache.pages, sprite(600, 30), None, false).unwrap();
+        let first = place_sprite(&mut cache.pages, sprite(600, 40), None, PageKind::Frame).unwrap();
+        let second =
+            place_sprite(&mut cache.pages, sprite(600, 30), None, PageKind::Frame).unwrap();
         let row = |entry: UnitSpriteEntry| (entry.uv_origin[1] * PAGE_SIZE as f32) as u32;
         assert_eq!((row(first), row(second)), (0, 40 + SPRITE_PADDING));
         assert_eq!(cache.pages[0].used_rows(), 40 + SPRITE_PADDING + 30);
@@ -1482,19 +1770,19 @@ mod tests {
         let mut cache = VxlPoseFrameCache::default();
         cache.release_dropped(0, Default::default);
         // Two whole-page records fill two retained pages.
-        let first = place_sprite(&mut cache.pages, full(), None, true).unwrap();
-        let second = place_sprite(&mut cache.pages, full(), None, true).unwrap();
+        let first = place_sprite(&mut cache.pages, full(), None, PageKind::Retained).unwrap();
+        let second = place_sprite(&mut cache.pages, full(), None, PageKind::Retained).unwrap();
         assert_eq!((first.page, second.page, cache.pages.len()), (0, 1, 2));
         // The same generation lets go of nothing: a third page is made.
         cache.release_dropped(0, || panic!("no drop to look at"));
-        let third = place_sprite(&mut cache.pages, full(), None, true).unwrap();
+        let third = place_sprite(&mut cache.pages, full(), None, PageKind::Retained).unwrap();
         assert_eq!((third.page, cache.pages.len()), (2, 3));
         // The cache dropped every record but the one on page 1: pages 0 and
         // 2 take the next images, and page 1 keeps its own.
         cache.release_dropped(1, || [1].into());
         let again: Vec<_> = (0..2)
             .map(|_| {
-                place_sprite(&mut cache.pages, full(), None, true)
+                place_sprite(&mut cache.pages, full(), None, PageKind::Retained)
                     .unwrap()
                     .page
             })
@@ -1645,5 +1933,250 @@ mod tests {
 
     fn pose_texels(cache: &VxlPoseFrameCache, entry: UnitSpriteEntry) -> Vec<u8> {
         cache.texels(entry)
+    }
+
+    #[test]
+    #[ignore = "requires GPU texture readback"]
+    fn hd_shadow_retained_pose_survives_first_zoom() {
+        let gpu = crate::render::terrain_draw_gpu_tests::Gpu::new();
+        let batch = BatchRenderer::new_with_device(
+            &gpu.device,
+            &gpu.queue,
+            wgpu::TextureFormat::Bgra8UnormSrgb,
+        );
+        let mut cache = VxlPoseFrameCache::default();
+        let sprite = VxlSprite {
+            palette_indices: vec![1],
+            depth: Vec::new(),
+            width: 1,
+            height: 1,
+            offset_x: 0.,
+            offset_y: 0.,
+            hd: Some(Arc::new(crate::render::vxl_raster::VxlHd {
+                palette_indices: vec![0, 1, 1, 0],
+                depth: Vec::new(),
+            })),
+        };
+        let entry = place_sprite(&mut cache.pages, sprite, None, PageKind::StableShadow).unwrap();
+        cache.submit(&gpu.device, &gpu.queue, &batch);
+        assert!(cache.pages[physical_page(entry.page)].hd_texture.is_none());
+        cache.begin_frame();
+        cache.set_hd_voxels(true);
+        cache.submit(&gpu.device, &gpu.queue, &batch);
+        let view = cache.pages[physical_page(entry.page)]
+            .hd_texture
+            .as_ref()
+            .unwrap();
+        assert_eq!(view.texture().height(), 2);
+        assert_eq!(view.texture().format(), wgpu::TextureFormat::R8Uint);
+        assert_eq!(gpu.read_uint_texels(view, [0, 0], [2, 2]), [0, 1, 1, 0]);
+
+        // A subsequent store grows the texture. Retained rows and the
+        // first sprite's transparent holes must survive the copy.
+        let mut taller = VxlSprite {
+            palette_indices: vec![7; 9],
+            depth: Vec::new(),
+            width: 1,
+            height: 9,
+            offset_x: 0.,
+            offset_y: 0.,
+            hd: Some(Arc::new(crate::render::vxl_raster::VxlHd {
+                palette_indices: vec![7; 36],
+                depth: Vec::new(),
+            })),
+        };
+        let high = place_sprite_bounded(&mut cache.pages, &taller, None, PageKind::StableShadow, 2)
+            .unwrap();
+        assert_eq!(high.page, entry.page);
+        taller.hd = None;
+        let fallback =
+            place_sprite_bounded(&mut cache.pages, &taller, None, PageKind::StableShadow, 2)
+                .unwrap();
+        assert_ne!(fallback.page, high.page);
+        cache.submit(&gpu.device, &gpu.queue, &batch);
+        let view = cache.pages[physical_page(entry.page)]
+            .hd_texture
+            .as_ref()
+            .unwrap();
+        assert_eq!(view.texture().height(), 32);
+        assert_eq!(gpu.read_uint_texels(view, [0, 0], [2, 2]), [0, 1, 1, 0]);
+        assert_eq!(gpu.read_uint_texels(view, [4, 0], [2, 18]), [7; 36]);
+        assert_eq!(physical_page(high.page), physical_page(fallback.page));
+        assert_eq!(fallback.uv_origin, [4.0 / PAGE_SIZE as f32, 0.0]);
+        let native = cache.page_texture(fallback.page).unwrap();
+        let hd = cache.page_texture(high.page).unwrap();
+        assert_eq!(native.view, hd.view);
+        assert_ne!(native.bind_group, hd.bind_group);
+    }
+
+    #[test]
+    fn stable_masked_shadows_cache_across_frames_and_invalidate_on_atlas_change() {
+        use crate::render::unit_atlas::{UnitAtlas, UnitShadowPart, VxlLayer};
+
+        let shadow_key = UnitSpriteKey {
+            type_id: "CMIN".into(),
+            turret_index: 0,
+            facing: 0,
+            layer: VxlLayer::Shadow,
+            frame: 0,
+            slope_type: 0,
+            barrel_pitch: 0,
+        };
+        let body_key = UnitSpriteKey {
+            layer: VxlLayer::Body,
+            ..shadow_key.clone()
+        };
+        let make_atlas = |body_fill: u8| {
+            UnitAtlas::from_test_pixel_sprites(vec![
+                (shadow_key.clone(), vec![1; 16 * 16], 16, 16),
+                (body_key.clone(), vec![body_fill; 8 * 8], 8, 8),
+            ])
+        };
+        let atlas_a = make_atlas(5);
+        let body_a = atlas_a.get(&body_key).unwrap();
+        let stable_part = UnitShadowPart {
+            entry: body_a,
+            point: [128 - 4, 128 - 4],
+            posed: false,
+        };
+
+        let mut cache = VxlPoseFrameCache::default();
+        cache.begin_frame();
+        let first = cache
+            .render_unit_shadow(&atlas_a, &shadow_key, [0, 0], [stable_part])
+            .expect("stable masked shadow places on shadow cache page");
+        assert_eq!(cache.pages[first.page].kind, PageKind::StableShadow);
+        let expected_texels = cache.texels(first);
+        assert!(expected_texels.iter().any(|&p| p == 0), "body masks shadow");
+        assert!(expected_texels.iter().any(|&p| p != 0), "unmasked shadow remains");
+
+        // Across begin_frame(), stable masked shadow survives with zero re-allocation.
+        cache.begin_frame();
+        let count_before = cache.pages[first.page].images.len();
+        let second = cache
+            .render_unit_shadow(&atlas_a, &shadow_key, [0, 0], [stable_part])
+            .expect("cached stable shadow hit");
+        assert_same_entry(second, first);
+        assert_eq!(cache.pages[first.page].images.len(), count_before);
+        assert_eq!(cache.texels(second), expected_texels);
+
+        // Posed parts stay frame-local and clear on begin_frame().
+        let posed_entry = place_sprite(
+            &mut cache.pages,
+            VxlSprite {
+                palette_indices: vec![3; 4 * 4],
+                depth: vec![0.0; 16],
+                width: 4,
+                height: 4,
+                offset_x: -2.0,
+                offset_y: -2.0,
+                hd: None,
+            },
+            None,
+            PageKind::Frame,
+        )
+        .unwrap();
+        let posed_part = UnitShadowPart {
+            entry: posed_entry,
+            point: [128 - 2, 128 - 2],
+            posed: true,
+        };
+        let dynamic = cache
+            .render_unit_shadow(&atlas_a, &shadow_key, [0, 0], [posed_part])
+            .expect("posed masked shadow places on frame page");
+        assert_eq!(cache.pages[dynamic.page].kind, PageKind::Frame);
+        cache.begin_frame();
+        assert!(cache.pages[dynamic.page].images.is_empty());
+
+        // Switching to a new UnitAtlas falls back safely mid-frame without
+        // disturbing already-issued entries, then resets shadow cache on next frame.
+        let atlas_b = make_atlas(0);
+        let body_b = atlas_b.get(&body_key).unwrap();
+        let part_b = UnitShadowPart {
+            entry: body_b,
+            point: [128 - 4, 128 - 4],
+            posed: false,
+        };
+        let mid_frame = cache
+            .render_unit_shadow(&atlas_b, &shadow_key, [0, 0], [part_b])
+            .expect("new atlas falls back to frame page mid-frame");
+        assert_eq!(cache.pages[mid_frame.page].kind, PageKind::Frame);
+        assert_eq!(cache.texels(first), expected_texels);
+
+        cache.begin_frame();
+        let fresh = cache
+            .render_unit_shadow(&atlas_b, &shadow_key, [0, 0], [part_b])
+            .expect("new atlas repopulates shadow cache after reset");
+        assert_eq!(cache.pages[fresh.page].kind, PageKind::StableShadow);
+        assert!(cache.texels(fresh).iter().all(|&p| p == 1));
+
+        // Dropping the atlas releases its weak epoch so begin_frame() resets immediately.
+        drop(atlas_b);
+        cache.begin_frame();
+        assert!(cache.pages[fresh.page].images.is_empty());
+        assert!(cache.stable_shadows.is_empty());
+
+        // Filling all MAX_STABLE_SHADOW_PAGES overflows safely to PageKind::Frame
+        // mid-frame without disturbing existing StableShadow entries, then resets
+        // on the next begin_frame().
+        let body_a = atlas_a.get(&body_key).unwrap();
+        let stable_part = UnitShadowPart {
+            entry: body_a,
+            point: [128 - 4, 128 - 4],
+            posed: false,
+        };
+        let keep = cache
+            .render_unit_shadow(&atlas_a, &shadow_key, [0, 0], [stable_part])
+            .expect("repopulate stable shadow");
+        assert_eq!(cache.pages[keep.page].kind, PageKind::StableShadow);
+        // Fill remaining capacity across MAX_STABLE_SHADOW_PAGES so the next
+        // distinct stable shadow triggers bounded overflow.
+        let mut filler = VxlSprite {
+            palette_indices: vec![1; 512 * 512],
+            depth: Vec::new(),
+            width: 512,
+            height: 512,
+            offset_x: 0.0,
+            offset_y: 0.0,
+            hd: None,
+        };
+        while place_sprite_bounded(
+            &mut cache.pages,
+            &filler,
+            None,
+            PageKind::StableShadow,
+            MAX_STABLE_SHADOW_PAGES,
+        )
+        .is_some()
+        {}
+        // Fill any leftover narrow strips on existing StableShadow pages.
+        filler.width = 16;
+        filler.height = 16;
+        filler.palette_indices.truncate(256);
+        while place_sprite_bounded(
+            &mut cache.pages,
+            &filler,
+            None,
+            PageKind::StableShadow,
+            MAX_STABLE_SHADOW_PAGES,
+        )
+        .is_some()
+        {}
+        let shifted_part = UnitShadowPart {
+            entry: body_a,
+            point: [128 - 3, 128 - 4],
+            posed: false,
+        };
+        let overflowed = cache
+            .render_unit_shadow(&atlas_a, &shadow_key, [0, 0], [shifted_part])
+            .expect("overflow falls back to frame page mid-frame");
+        assert_eq!(cache.pages[overflowed.page].kind, PageKind::Frame);
+        assert!(cache.stable_shadows_overflowed);
+        assert_eq!(cache.texels(keep), expected_texels);
+
+        cache.begin_frame();
+        assert!(!cache.stable_shadows_overflowed);
+        assert!(cache.stable_shadows.is_empty());
+        assert!(cache.pages[keep.page].images.is_empty());
     }
 }

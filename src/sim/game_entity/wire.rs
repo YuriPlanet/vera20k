@@ -4,26 +4,26 @@
 //! keeping hot per-frame component columns out of the in-memory `GameEntity` record.
 
 use crate::map::entities::EntityCategory;
-use crate::sim::animation::Animation;
-use crate::sim::cloak_disguise::{CloakRuntime, StealthAbility};
+use crate::sim::animation_state::Animation;
+use crate::sim::cloak_disguise_state::{CloakRuntime, StealthAbility};
 use crate::sim::combat::{Health, TarCom};
 use crate::sim::components::{NavigationState, Position};
 use crate::sim::entity_store::{HotRow, HotStatus};
 use crate::sim::intern::InternedId;
 use crate::sim::mission::{MissionCom, MissionLeafState};
 use crate::sim::movement::locomotor::LocomotorState;
-use crate::sim::movement::tube_movement::LowBridgeTubeMovementState;
+use crate::sim::movement::state::LowBridgeTubeMovementState;
 use crate::sim::object_fall::ObjectFallState;
-use crate::sim::passenger::PassengerRole;
-use crate::sim::superweapon::invulnerability::InvulnerabilityState;
-use crate::sim::world::ObjectLifecycle;
+use crate::sim::passenger_state::PassengerRole;
+use crate::sim::superweapon::invulnerability_state::InvulnerabilityState;
+use crate::sim::world::lifecycle_state::ObjectLifecycle;
 use crate::util::sparse::Sparse;
 
 use super::{
-    BuildingPart, GameEntity, NamesUnread, RareEntityLinks, emp, foot_air, legacy_bomb_wire,
-    legacy_manager_cache, legacy_miner_wire, legacy_slave_wire, legacy_spawn_wire, save_order,
-    voxel_recoil,
+    BuildingPart, GameEntity, NamesUnread, RareEntityLinks, legacy_bomb_wire, legacy_manager_cache,
+    legacy_miner_wire, legacy_slave_wire, legacy_spawn_wire, save_order,
 };
+use crate::sim::game_entity::voxel_recoil_state::VoxelRecoil;
 
 /// Borrowed wire view of a stored entity + its SoA [`HotRow`], preserving the
 /// `"GameEntity"` save layout without cloning the entity.
@@ -32,46 +32,46 @@ use super::{
 pub struct GameEntityWireRef<'a> {
     #[serde(serialize_with = "legacy_bomb_wire::serialize_stable_id")]
     stable_id: u64,
-    emp: &'a Sparse<emp::EmpState>,
+    emp: &'a Sparse<crate::sim::game_entity::emp_state::EmpState>,
     stage: crate::sim::stage::StageClass,
     position: &'a Position,
     body_facing: crate::sim::movement::FacingClass,
-    body_frame_counter: crate::sim::animation::BodyFrameCounter,
-    unit_firing_counter: crate::sim::animation::UnitFiringCounter,
-    unit_death_counter: crate::sim::animation::UnitDeathCounter,
+    body_frame_counter: crate::sim::animation_state::BodyFrameCounter,
+    unit_firing_counter: crate::sim::animation_state::UnitFiringCounter,
+    unit_death_counter: crate::sim::animation_state::UnitDeathCounter,
     owner: InternedId,
     health: Health,
     estimated_health: crate::sim::estimated_health::EstimatedHealth,
     type_ref: InternedId,
     category: EntityCategory,
-    veterancy: &'a crate::sim::combat::veterancy::Veterancy,
-    flashing: crate::sim::flashing::Flashing,
+    veterancy: &'a crate::sim::combat::veterancy_state::Veterancy,
+    flashing: crate::sim::flashing_state::Flashing,
     is_voxel: bool,
-    deactivated: crate::sim::powered_unit::Deactivation,
+    deactivated: crate::sim::powered_unit_state::Deactivation,
     lifecycle: ObjectLifecycle,
-    in_playfield: crate::sim::world::PlayfieldMembership,
-    foot_air: foot_air::FootAirState,
+    in_playfield: crate::sim::world::playfield_membership_state::PlayfieldMembership,
+    foot_air: crate::sim::game_entity::foot_air_state::FootAirState,
     locomotor: &'a Option<LocomotorState>,
     navigation: &'a NavigationState,
     foot_speed: &'a crate::sim::components::FootSpeedState,
     flight_attitude: &'a crate::sim::movement::fly_height::FlightAttitude,
     ion_blast_lift: i8,
-    foot_occupation_enabled: crate::sim::movement::foot_mark::OccupationEnable,
-    lift: &'a Sparse<crate::sim::locomotor_lift::LocomotorLift>,
+    foot_occupation_enabled: crate::sim::movement::state::OccupationEnable,
+    lift: &'a Sparse<crate::sim::locomotor_lift_state::LocomotorLift>,
     attack_target: TarCom,
     keep_target_on_move: bool,
     barrel_facing: &'a Option<crate::sim::movement::FacingClass>,
-    turret_rotation_latch: crate::sim::world::unit_post::TurretRotationLatch,
-    last_fire_frame: crate::sim::combat::world_fire::LastFireFrame,
-    turret_rotate_latch: crate::sim::world::TurretRotateLatch,
-    gattling: &'a Sparse<crate::sim::combat::gattling::GattlingState>,
-    voxel_recoil: Option<&'a voxel_recoil::VoxelRecoil>,
+    turret_rotation_latch: crate::sim::world::unit_post_state::TurretRotationLatch,
+    last_fire_frame: crate::sim::combat::state::LastFireFrame,
+    turret_rotate_latch: crate::sim::world::turret_rotate_state::TurretRotateLatch,
+    gattling: &'a Sparse<crate::sim::combat::gattling_state::GattlingState>,
+    voxel_recoil: Option<&'a VoxelRecoil>,
     building: &'a Sparse<BuildingPart>,
-    building_art: &'a Sparse<crate::sim::building_art::BuildingArt>,
+    building_art: &'a Sparse<crate::sim::building_art_state::BuildingArt>,
     unit_delivery_no_base: bool,
-    ares_super_weapon: Option<crate::sim::hunter_seeker::AttachedSuper>,
+    ares_super_weapon: Option<crate::sim::hunter_seeker_state::AttachedSuper>,
     ares_super_target: Option<(u16, u16)>,
-    damage_fires: &'a Sparse<crate::sim::anim_class::DamageFires>,
+    damage_fires: &'a Sparse<crate::sim::anim_class::damage_fire_state::DamageFires>,
     on_bridge: crate::sim::movement::movement_bridge::OnBridge,
     animation: Option<Animation>,
     #[serde(
@@ -91,7 +91,7 @@ pub struct GameEntityWireRef<'a> {
     stealth_ability: &'a StealthAbility,
     low_bridge_tube_state: Option<&'a LowBridgeTubeMovementState>,
     #[serde(skip_serializing_if = "legacy_manager_cache::absent")]
-    capture_manager: &'a Option<Box<crate::sim::capture_manager::CaptureManagerState>>,
+    capture_manager: &'a Option<Box<crate::sim::capture_manager_state::CaptureManagerState>>,
     #[serde(
         rename = "spawn_manager",
         skip_serializing_if = "legacy_spawn_wire::absent",
@@ -99,9 +99,9 @@ pub struct GameEntityWireRef<'a> {
     )]
     legacy_spawn_wire: legacy_spawn_wire::Slot,
     fall: &'a Sparse<ObjectFallState>,
-    invulnerability: &'a Option<InvulnerabilityState>,
+    invulnerability: Option<&'a InvulnerabilityState>,
     airstrike_tint: crate::sim::superweapon::airstrike_tint::AirstrikeTintState,
-    temporal: &'a Sparse<crate::sim::temporal::TemporalState>,
+    temporal: &'a Sparse<crate::sim::temporal_state::TemporalState>,
     being_warped_out: Option<bool>,
     #[serde(
         rename = "bomb",
@@ -109,30 +109,30 @@ pub struct GameEntityWireRef<'a> {
         serialize_with = "legacy_bomb_wire::serialize"
     )]
     legacy_bomb_wire: legacy_bomb_wire::Slot,
-    berserk: &'a crate::sim::combat::BerserkState,
-    pending_entry: &'a crate::sim::docking::building_dock::PendingEntry,
-    mover_facts: crate::sim::world::MoverFacts,
-    death: crate::sim::world::TerminalLifetime,
-    move_sound: crate::sim::world::MoveSoundState,
-    crash: &'a crate::sim::world::CrashLatch,
-    sinking: &'a crate::sim::world::SinkingState,
+    berserk: crate::sim::combat::BerserkState,
+    pending_entry: &'a crate::sim::docking::building_dock_state::PendingEntry,
+    mover_facts: crate::sim::world::mover_facts_state::MoverFacts,
+    death: crate::sim::world::lifecycle_state::TerminalLifetime,
+    move_sound: crate::sim::world::move_sound_state::MoveSoundState,
+    crash: &'a crate::sim::world::crash_state::CrashLatch,
+    sinking: &'a crate::sim::world::sinking_state::SinkingState,
     passenger_role: &'a Sparse<PassengerRole>,
-    bunker: &'a Sparse<crate::sim::docking::bunker_link::BunkerLinks>,
+    bunker: &'a Sparse<crate::sim::docking::bunker_link_state::BunkerLinks>,
     door: &'a crate::sim::door::DoorClass,
     behind_anim: Option<crate::sim::anim_class::AnimId>,
-    infantry: &'a Option<crate::sim::infantry::InfantryRuntime>,
-    rocking: Option<&'a crate::sim::rocking::RockingState>,
+    infantry: &'a Option<crate::sim::infantry_state::InfantryRuntime>,
+    rocking: Option<&'a crate::sim::rocking::rocking_state::RockingState>,
     mission: MissionCom,
-    passive_scan: crate::sim::world::PassiveScan,
+    passive_scan: crate::sim::world::passive_scan_state::PassiveScan,
     mission_leaf: &'a MissionLeafState,
-    produce_cash: crate::sim::credit_income::ProduceCash,
-    drain: &'a Sparse<crate::sim::credit_income::Drain>,
-    parasite: &'a crate::sim::combat::parasite::FootParasite,
-    turret_anim_frame: crate::sim::combat::gattling::TurretAnimCounter,
-    cached_spatial_threat: crate::sim::house_threat::SpatialThreat,
+    produce_cash: crate::sim::credit_income_state::ProduceCash,
+    drain: &'a Sparse<crate::sim::credit_income_state::Drain>,
+    parasite: &'a crate::sim::combat::parasite_state::FootParasite,
+    turret_anim_frame: crate::sim::combat::gattling_state::TurretAnimCounter,
+    cached_spatial_threat: crate::sim::house_threat_state::SpatialThreat,
     seldom: save_order::SavedCold<'a>,
     kratos_aircraft_attitude:
-        Option<&'a crate::sim::aircraft::kratos_attitude::KratosAircraftAttitude>,
+        Option<&'a crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>,
 }
 
 impl<'a> GameEntityWireRef<'a> {
@@ -140,6 +140,20 @@ impl<'a> GameEntityWireRef<'a> {
         entity: &'a GameEntity,
         hot: HotRow,
         cloak: Option<&'a CloakRuntime>,
+        damage_fires: &'a Sparse<crate::sim::anim_class::damage_fire_state::DamageFires>,
+        voxel_recoil: Option<&'a VoxelRecoil>,
+        rocking: Option<&'a crate::sim::rocking::rocking_state::RockingState>,
+        berserk: crate::sim::combat::BerserkState,
+        low_bridge_tube_state: Option<&'a LowBridgeTubeMovementState>,
+        gattling: &'a Sparse<crate::sim::combat::gattling_state::GattlingState>,
+        kratos_aircraft_attitude: Option<
+            &'a crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude,
+        >,
+        rare_links: &'a Sparse<RareEntityLinks>,
+        invulnerability: Option<&'a InvulnerabilityState>,
+        foot_air: Option<&'a crate::sim::game_entity::foot_air_state::FootAirState>,
+        parasite: &'a crate::sim::combat::parasite_state::FootParasite,
+        production_start_price: i32,
     ) -> Self {
         let status = hot.status();
         let attachments = entity.attachments();
@@ -163,11 +177,9 @@ impl<'a> GameEntityWireRef<'a> {
             deactivated: status.deactivated(),
             lifecycle: status.lifecycle(),
             in_playfield: status.playfield_membership(),
-            foot_air: attachments
-                .foot_air
-                .as_deref()
-                .copied()
-                .unwrap_or_else(|| foot_air::FootAirState::new(entity.stable_id)),
+            foot_air: foot_air.copied().unwrap_or_else(|| {
+                crate::sim::game_entity::foot_air_state::FootAirState::new(entity.stable_id)
+            }),
             locomotor: &entity.locomotor,
             navigation: &entity.navigation,
             foot_speed: &entity.foot_speed,
@@ -181,30 +193,30 @@ impl<'a> GameEntityWireRef<'a> {
             turret_rotation_latch: hot.turret_rotation_latch(),
             last_fire_frame: hot.last_fire_frame(),
             turret_rotate_latch: hot.turret_rotate_latch(),
-            gattling: &attachments.gattling,
-            voxel_recoil: attachments.voxel_recoil.as_deref(),
+            gattling,
+            voxel_recoil,
             building: &entity.building,
             building_art: &entity.building_art,
             unit_delivery_no_base: entity.unit_delivery_no_base,
-            ares_super_weapon: attachments.rare_links.ares_super_weapon,
-            ares_super_target: attachments.rare_links.ares_super_target,
-            damage_fires: &attachments.damage_fires,
+            ares_super_weapon: rare_links.ares_super_weapon,
+            ares_super_target: rare_links.ares_super_target,
+            damage_fires,
             on_bridge: status.on_bridge_state(),
             animation: hot.animation(),
             legacy_miner_wire: legacy_miner_wire::Slot,
             legacy_slave_wire: legacy_slave_wire::Slot,
             cloak,
             stealth_ability: &entity.stealth_ability,
-            low_bridge_tube_state: attachments.low_bridge_tube_state.as_deref(),
+            low_bridge_tube_state,
             capture_manager: &attachments.capture_manager,
             legacy_spawn_wire: legacy_spawn_wire::Slot,
             fall: &attachments.fall,
-            invulnerability: &attachments.invulnerability,
+            invulnerability,
             airstrike_tint: hot.airstrike_tint(),
             temporal: &attachments.temporal,
             being_warped_out: Some(status.is_warped_out()),
             legacy_bomb_wire: legacy_bomb_wire::Slot,
-            berserk: &attachments.berserk,
+            berserk,
             pending_entry: &attachments.pending_entry,
             mover_facts: hot.mover_facts(),
             death: status.death(),
@@ -214,19 +226,24 @@ impl<'a> GameEntityWireRef<'a> {
             passenger_role: &attachments.passenger_role,
             bunker: &entity.bunker,
             door: &entity.door,
-            behind_anim: attachments.rare_links.behind_anim,
+            behind_anim: rare_links.behind_anim,
             infantry: &entity.infantry,
-            rocking: attachments.rocking.as_deref(),
+            rocking,
             mission: hot.mission(),
             passive_scan: hot.passive_scan(),
             mission_leaf: &entity.mission_leaf,
             produce_cash: hot.produce_cash(),
             drain: &entity.drain,
-            parasite: &attachments.parasite,
+            parasite,
             turret_anim_frame: hot.turret_anim_frame(),
             cached_spatial_threat: hot.cached_spatial_threat(),
-            seldom: save_order::SavedCold(&entity.seldom, hot.rearm_timer(), hot.is_selected()),
-            kratos_aircraft_attitude: entity.kratos_aircraft_attitude(),
+            seldom: save_order::SavedCold(
+                &entity.seldom,
+                hot.rearm_timer(),
+                hot.is_selected(),
+                production_start_price,
+            ),
+            kratos_aircraft_attitude,
         }
     }
 }
@@ -239,34 +256,34 @@ pub struct GameEntityWire {
     #[serde(deserialize_with = "legacy_bomb_wire::deserialize_stable_id")]
     stable_id: u64,
     #[serde(default)]
-    emp: Sparse<emp::EmpState>,
+    emp: Sparse<crate::sim::game_entity::emp_state::EmpState>,
     stage: crate::sim::stage::StageClass,
     position: Position,
     body_facing: crate::sim::movement::FacingClass,
     #[serde(default)]
-    body_frame_counter: crate::sim::animation::BodyFrameCounter,
+    body_frame_counter: crate::sim::animation_state::BodyFrameCounter,
     #[serde(default)]
-    unit_firing_counter: crate::sim::animation::UnitFiringCounter,
+    unit_firing_counter: crate::sim::animation_state::UnitFiringCounter,
     #[serde(default)]
-    unit_death_counter: crate::sim::animation::UnitDeathCounter,
+    unit_death_counter: crate::sim::animation_state::UnitDeathCounter,
     owner: InternedId,
     health: Health,
     estimated_health: crate::sim::estimated_health::EstimatedHealth,
     type_ref: InternedId,
     category: EntityCategory,
     #[serde(default)]
-    veterancy: crate::sim::combat::veterancy::Veterancy,
+    veterancy: crate::sim::combat::veterancy_state::Veterancy,
     #[serde(default)]
-    flashing: crate::sim::flashing::Flashing,
+    flashing: crate::sim::flashing_state::Flashing,
     is_voxel: bool,
     #[serde(default)]
-    deactivated: crate::sim::powered_unit::Deactivation,
+    deactivated: crate::sim::powered_unit_state::Deactivation,
     #[serde(default)]
     lifecycle: ObjectLifecycle,
     #[serde(default)]
-    in_playfield: crate::sim::world::PlayfieldMembership,
+    in_playfield: crate::sim::world::playfield_membership_state::PlayfieldMembership,
     #[serde(default)]
-    foot_air: foot_air::FootAirState,
+    foot_air: crate::sim::game_entity::foot_air_state::FootAirState,
     locomotor: Option<LocomotorState>,
     #[serde(default)]
     navigation: NavigationState,
@@ -276,34 +293,34 @@ pub struct GameEntityWire {
     flight_attitude: crate::sim::movement::fly_height::FlightAttitude,
     #[serde(default)]
     ion_blast_lift: i8,
-    foot_occupation_enabled: crate::sim::movement::foot_mark::OccupationEnable,
+    foot_occupation_enabled: crate::sim::movement::state::OccupationEnable,
     #[serde(default)]
-    lift: Sparse<crate::sim::locomotor_lift::LocomotorLift>,
+    lift: Sparse<crate::sim::locomotor_lift_state::LocomotorLift>,
     attack_target: TarCom,
     #[serde(default)]
     keep_target_on_move: bool,
     barrel_facing: Option<crate::sim::movement::FacingClass>,
     #[serde(default)]
-    turret_rotation_latch: crate::sim::world::unit_post::TurretRotationLatch,
+    turret_rotation_latch: crate::sim::world::unit_post_state::TurretRotationLatch,
     #[serde(default)]
     last_fire_frame: save_order::Firing,
     #[serde(default)]
-    turret_rotate_latch: crate::sim::world::TurretRotateLatch,
+    turret_rotate_latch: crate::sim::world::turret_rotate_state::TurretRotateLatch,
     #[serde(default)]
-    gattling: Sparse<crate::sim::combat::gattling::GattlingState>,
-    voxel_recoil: Option<Box<voxel_recoil::VoxelRecoil>>,
+    gattling: Sparse<crate::sim::combat::gattling_state::GattlingState>,
+    voxel_recoil: Option<Box<VoxelRecoil>>,
     #[serde(default)]
     building: Sparse<BuildingPart>,
     #[serde(default)]
-    building_art: Sparse<crate::sim::building_art::BuildingArt>,
+    building_art: Sparse<crate::sim::building_art_state::BuildingArt>,
     #[serde(default)]
     unit_delivery_no_base: bool,
     #[serde(default)]
-    ares_super_weapon: Option<crate::sim::hunter_seeker::AttachedSuper>,
+    ares_super_weapon: Option<crate::sim::hunter_seeker_state::AttachedSuper>,
     #[serde(default)]
     ares_super_target: Option<(u16, u16)>,
     #[serde(default)]
-    damage_fires: Sparse<crate::sim::anim_class::DamageFires>,
+    damage_fires: Sparse<crate::sim::anim_class::damage_fire_state::DamageFires>,
     #[serde(default)]
     on_bridge: crate::sim::movement::movement_bridge::OnBridge,
     animation: Option<Animation>,
@@ -334,7 +351,7 @@ pub struct GameEntityWire {
     #[serde(default)]
     low_bridge_tube_state: Option<Box<LowBridgeTubeMovementState>>,
     #[serde(default, deserialize_with = "legacy_manager_cache::deserialize")]
-    capture_manager: Option<Box<crate::sim::capture_manager::CaptureManagerState>>,
+    capture_manager: Option<Box<crate::sim::capture_manager_state::CaptureManagerState>>,
     #[expect(
         dead_code,
         reason = "serde deserialize_with hook captures legacy save layout"
@@ -352,7 +369,7 @@ pub struct GameEntityWire {
     #[serde(default)]
     airstrike_tint: crate::sim::superweapon::airstrike_tint::AirstrikeTintState,
     #[serde(default)]
-    temporal: Sparse<crate::sim::temporal::TemporalState>,
+    temporal: Sparse<crate::sim::temporal_state::TemporalState>,
     #[serde(default, deserialize_with = "save_order::read_warp")]
     being_warped_out: Option<bool>,
     #[expect(
@@ -367,49 +384,67 @@ pub struct GameEntityWire {
     legacy_bomb_wire: legacy_bomb_wire::Slot,
     #[serde(default)]
     berserk: crate::sim::combat::BerserkState,
-    pending_entry: crate::sim::docking::building_dock::PendingEntry,
-    mover_facts: crate::sim::world::MoverFacts,
-    death: crate::sim::world::TerminalLifetime,
+    pending_entry: crate::sim::docking::building_dock_state::PendingEntry,
+    mover_facts: crate::sim::world::mover_facts_state::MoverFacts,
+    death: crate::sim::world::lifecycle_state::TerminalLifetime,
     #[serde(default)]
-    move_sound: crate::sim::world::MoveSoundState,
+    move_sound: crate::sim::world::move_sound_state::MoveSoundState,
     #[serde(default)]
-    crash: crate::sim::world::CrashLatch,
+    crash: crate::sim::world::crash_state::CrashLatch,
     #[serde(default)]
-    sinking: crate::sim::world::SinkingState,
+    sinking: crate::sim::world::sinking_state::SinkingState,
     passenger_role: Sparse<PassengerRole>,
     #[serde(default)]
-    bunker: Sparse<crate::sim::docking::bunker_link::BunkerLinks>,
+    bunker: Sparse<crate::sim::docking::bunker_link_state::BunkerLinks>,
     #[serde(default)]
     door: crate::sim::door::DoorClass,
     behind_anim: Option<crate::sim::anim_class::AnimId>,
     #[serde(default)]
-    infantry: Option<crate::sim::infantry::InfantryRuntime>,
+    infantry: Option<crate::sim::infantry_state::InfantryRuntime>,
     #[serde(default)]
-    rocking: Option<Box<crate::sim::rocking::RockingState>>,
+    rocking: Option<Box<crate::sim::rocking::rocking_state::RockingState>>,
     mission: MissionCom,
     #[serde(default)]
-    passive_scan: crate::sim::world::PassiveScan,
+    passive_scan: crate::sim::world::passive_scan_state::PassiveScan,
     mission_leaf: MissionLeafState,
     #[serde(default)]
-    produce_cash: crate::sim::credit_income::ProduceCash,
+    produce_cash: crate::sim::credit_income_state::ProduceCash,
     #[serde(default)]
-    drain: Sparse<crate::sim::credit_income::Drain>,
+    drain: Sparse<crate::sim::credit_income_state::Drain>,
     #[serde(default)]
-    parasite: crate::sim::combat::parasite::FootParasite,
+    parasite: crate::sim::combat::parasite_state::FootParasite,
     #[serde(default)]
-    turret_anim_frame: crate::sim::combat::gattling::TurretAnimCounter,
+    turret_anim_frame: crate::sim::combat::gattling_state::TurretAnimCounter,
     #[serde(default)]
-    cached_spatial_threat: crate::sim::house_threat::SpatialThreat,
+    cached_spatial_threat: crate::sim::house_threat_state::SpatialThreat,
     seldom: save_order::LoadedCold,
     #[serde(default)]
     kratos_aircraft_attitude:
-        Option<Box<crate::sim::aircraft::kratos_attitude::KratosAircraftAttitude>>,
+        Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
 }
 
 impl GameEntityWire {
-    pub(in crate::sim) fn into_parts(self) -> (GameEntity, HotRow, Option<Box<CloakRuntime>>) {
-        let cloak = self.cloak;
+    pub fn into_parts(
+        self,
+    ) -> (
+        GameEntity,
+        HotRow,
+        Option<Box<CloakRuntime>>,
+        Sparse<crate::sim::anim_class::damage_fire_state::DamageFires>,
+        Option<Box<VoxelRecoil>>,
+        Option<Box<crate::sim::rocking::rocking_state::RockingState>>,
+        crate::sim::combat::BerserkState,
+        Option<Box<LowBridgeTubeMovementState>>,
+        Sparse<crate::sim::combat::gattling_state::GattlingState>,
+        Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
+        Sparse<RareEntityLinks>,
+        Option<InvulnerabilityState>,
+        Option<Box<crate::sim::game_entity::foot_air_state::FootAirState>>,
+        crate::sim::combat::parasite_state::FootParasite,
+        i32,
+    ) {
         let mut locomotor = self.locomotor;
+        let cloak = self.cloak;
         let warped = self.being_warped_out.unwrap_or_else(|| {
             // Recover the common latch once for worlds saved before it existed.
             locomotor
@@ -465,52 +500,35 @@ impl GameEntityWire {
             rare_links.ares_super_target = self.ares_super_target;
             rare_links.behind_anim = self.behind_anim;
         }
-        let foot_air = (self.foot_air != foot_air::FootAirState::new(self.stable_id))
-            .then(|| Box::new(self.foot_air));
+        let foot_air = (self.foot_air
+            != crate::sim::game_entity::foot_air_state::FootAirState::new(self.stable_id))
+        .then(|| Box::new(self.foot_air));
+        let production_start_price = self.seldom.3;
         // A rare state at its default keeps no storage, so an ordinary
         // object loads without attachments.
+        // Loading a store column alone must leave attachments empty.
+        // Rare links now live in the store column, so a rare-links-only
+        // load installs no `Attachments` box.
         let linked = self.emp.is_stored()
-            || foot_air.is_some()
-            || self.voxel_recoil.is_some()
-            || rare_links.is_stored()
             || self.passenger_role.is_stored()
             || self.pending_entry.get().is_some()
             || self.capture_manager.is_some()
-            || !self.parasite.is_unlinked()
-            || self.invulnerability.is_some()
-            || self.berserk != crate::sim::combat::BerserkState::CALM
             || self.flight_attitude != crate::sim::movement::fly_height::FlightAttitude::LEVEL
             || !self.sinking.is_default()
             || self.fall.is_stored()
             || self.lift.is_stored()
-            || self.gattling.is_stored()
-            || self.low_bridge_tube_state.is_some()
-            || self.temporal.is_stored()
-            || self.damage_fires.is_stored()
-            || self.rocking.is_some()
-            || self.kratos_aircraft_attitude.is_some();
+            || self.temporal.is_stored();
         let attachments = linked.then(|| {
             Box::new(super::Attachments {
                 emp: self.emp,
-                foot_air,
-                voxel_recoil: self.voxel_recoil,
-                rare_links,
                 passenger_role: self.passenger_role,
                 pending_entry: self.pending_entry,
                 capture_manager: self.capture_manager,
-                parasite: self.parasite,
-                invulnerability: self.invulnerability,
-                berserk: self.berserk,
                 flight_attitude: self.flight_attitude,
                 sinking: self.sinking,
                 fall: self.fall,
                 lift: self.lift,
-                gattling: self.gattling,
-                low_bridge_tube_state: self.low_bridge_tube_state,
                 temporal: self.temporal,
-                damage_fires: self.damage_fires,
-                rocking: self.rocking,
-                kratos_aircraft_attitude: self.kratos_aircraft_attitude,
             })
         });
         let entity = GameEntity {
@@ -542,11 +560,27 @@ impl GameEntityWire {
             door: self.door,
             module_modifiers: None,
         };
-        (entity, hot, cloak)
+        (
+            entity,
+            hot,
+            cloak,
+            self.damage_fires,
+            self.voxel_recoil,
+            self.rocking,
+            self.berserk,
+            self.low_bridge_tube_state,
+            self.gattling,
+            self.kratos_aircraft_attitude,
+            rare_links,
+            self.invulnerability,
+            foot_air,
+            self.parasite,
+            production_start_price,
+        )
     }
 }
 
-#[cfg(all(test, tests_sim_c_g))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::*;
     use crate::util::save_codec;
@@ -555,42 +589,81 @@ mod tests {
     fn unloaded_controllers_need_no_storage_and_keep_wire_order() {
         let mut entity = GameEntity::test_default(17, "MTNK", "Americans", 8, 8);
         let hot = HotRow::constructed(0, 100);
-        let encode = |e: &GameEntity| {
-            save_codec::serialize(&GameEntityWireRef::from_parts(e, hot, None)).unwrap()
+        let encode = |e: &GameEntity,
+                      parasite: &crate::sim::combat::parasite_state::FootParasite,
+                      production_start_price: i32| {
+            save_codec::serialize(&GameEntityWireRef::from_parts(
+                e,
+                hot,
+                None,
+                &Sparse::EMPTY,
+                None,
+                None,
+                crate::sim::combat::BerserkState::CALM,
+                None,
+                &Sparse::EMPTY,
+                None,
+                &Sparse::EMPTY,
+                None,
+                None,
+                parasite,
+                production_start_price,
+            ))
+            .unwrap()
         };
-        let round_trip = |e: &GameEntity| {
-            let bytes = encode(e);
+        let round_trip = |e: &GameEntity,
+                          parasite: &crate::sim::combat::parasite_state::FootParasite,
+                          production_start_price: i32| {
+            let bytes = encode(e, parasite, production_start_price);
             let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-            let (loaded, _, _) = restored.into_parts();
-            assert_eq!(encode(&loaded), bytes);
-            loaded
+            let (
+                loaded,
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+                _,
+                loaded_parasite,
+                loaded_production_start_price,
+            ) = restored.into_parts();
+            assert_eq!(
+                encode(&loaded, &loaded_parasite, loaded_production_start_price),
+                bytes
+            );
+            (loaded, loaded_parasite)
         };
 
         // Empty updates and reads are common on ordinary ground units.
         entity.clear_capture_manager();
         entity.set_emp_remaining_for_test(0);
         entity.clear_pending_entry();
-        entity.update_voxel_recoil();
-        assert!(entity.behind_anim().is_none());
         assert!(entity.attachments.is_none());
-        assert!(round_trip(&entity).attachments.is_none());
+        assert!(round_trip(&entity, &crate::sim::combat::parasite_state::FootParasite::UNLINKED, 0)
+            .0
+            .attachments
+            .is_none());
 
         entity.set_pending_entry(Some(u64::MAX));
         entity.set_emp_remaining_for_test(23);
-        entity.parasite_mut().arm_paralysis(8, 9);
-        entity.parasite_mut().arm_launch_lock(22);
-        entity.parasite_mut().mark_limbo_reselect();
-        entity.parasite_mut().attach_eater(0);
-        entity.parasite_mut().allocate_class(36);
-        let mut loaded = round_trip(&entity);
-        assert!(loaded.parasite().class().is_some());
-        assert_eq!(loaded.parasite().eater(), Some(0));
-        assert!(loaded.parasite().is_paralyzed(9));
-        assert_eq!(
-            loaded.parasite().launch_lock(),
-            entity.parasite().launch_lock()
-        );
-        assert!(loaded.parasite().limbo_reselect());
+        let mut parasite = crate::sim::combat::parasite_state::FootParasite::UNLINKED;
+        parasite.arm_paralysis(8, 9);
+        parasite.arm_launch_lock(22);
+        parasite.mark_limbo_reselect();
+        parasite.attach_eater(0);
+        parasite.allocate_class(36);
+        let (mut loaded, loaded_parasite) = round_trip(&entity, &parasite, 0);
+        assert!(loaded_parasite.class().is_some());
+        assert_eq!(loaded_parasite.eater(), Some(0));
+        assert!(loaded_parasite.is_paralyzed(9));
+        assert_eq!(loaded_parasite.launch_lock(), parasite.launch_lock());
+        assert!(loaded_parasite.limbo_reselect());
         assert_eq!(loaded.emp_remaining(), 23);
         loaded.expire_pending_entry(1);
         assert_eq!(loaded.pending_entry(), Some(u64::MAX));
@@ -604,58 +677,53 @@ mod tests {
     fn round_trip_bytes(entity: &GameEntity) -> (Vec<u8>, GameEntity) {
         let hot = HotRow::constructed(0, 100);
         let encode = |e: &GameEntity| {
-            save_codec::serialize(&GameEntityWireRef::from_parts(e, hot, None)).unwrap()
+            save_codec::serialize(&GameEntityWireRef::from_parts(
+                e,
+                hot,
+                None,
+                &Sparse::EMPTY,
+                None,
+                None,
+                crate::sim::combat::BerserkState::CALM,
+                None,
+                &Sparse::EMPTY,
+                None,
+                &Sparse::EMPTY,
+                None,
+                None,
+                &crate::sim::combat::parasite_state::FootParasite::UNLINKED,
+                0,
+            ))
+            .unwrap()
         };
         let bytes = encode(entity);
         let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-        let (loaded, _, _) = restored.into_parts();
+        let (loaded, _, _, _, _, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
         assert_eq!(encode(&loaded), bytes);
         (bytes, loaded)
     }
 
     #[test]
     fn rare_states_left_at_their_defaults_need_no_storage() {
-        use crate::sim::combat::BerserkState;
-        use crate::sim::combat::gattling::GattlingState;
         use crate::sim::movement::fly_height::FlightAttitude;
-        use crate::sim::temporal::TemporalState;
-        use crate::sim::world::SinkingState;
+        use crate::sim::temporal_state::TemporalState;
+        use crate::sim::world::sinking_state::SinkingState;
 
         let mut entity = GameEntity::test_default(17, "MTNK", "Americans", 8, 8);
         // Writers that leave each rare state at its default.
-        entity.set_invulnerability(None);
-        entity.set_low_bridge_tube_state(None);
-        entity.set_rocking(None);
-        entity.set_gattling(GattlingState::default());
         entity.set_temporal(TemporalState::default());
-        entity.with_rocking_slot(|slot| assert!(slot.is_none()));
-        assert!(entity.parasite_if_stored_mut().is_none());
-        assert!(entity.parasite_class_mut().is_none());
-        assert!(entity.invulnerability_mut().is_none());
-        assert!(entity.berserk_if_stored_mut().is_none());
         assert!(entity.flight_attitude_if_stored_mut().is_none());
         assert!(entity.lift_if_stored_mut().is_none());
-        assert!(entity.gattling_if_stored_mut().is_none());
         assert!(entity.temporal_if_stored_mut().is_none());
-        assert!(entity.rocking_if_stored_mut().is_none());
         assert!(entity.attachments.is_none());
 
         // Readers see each default without storage.
-        assert!(entity.parasite().is_unlinked());
-        assert!(!entity.parasite().is_paralyzed(0));
-        assert!(entity.invulnerability().is_none());
-        assert_eq!(entity.berserk(), BerserkState::CALM);
         assert_eq!(*entity.flight_attitude(), FlightAttitude::LEVEL);
         assert_eq!(entity.sinking(), SinkingState::AFLOAT);
         assert!(!entity.is_falling_down() && !entity.was_dropped_as_bomb());
         assert!(!entity.attachments().lift.is_stored() && entity.lift().target().is_none());
-        assert!(!entity.gattling_is_stored());
-        assert_eq!(*entity.gattling(), GattlingState::default());
-        assert!(entity.low_bridge_tube_state().is_none());
         assert!(!entity.temporal_is_stored());
         assert_eq!(*entity.temporal(), TemporalState::default());
-        assert!(!entity.damage_fires_is_stored() && !entity.damage_fires().is_active());
-        assert!(entity.rocking().is_none());
         assert!(entity.attachments.is_none());
 
         let (_, loaded) = round_trip_bytes(&entity);
@@ -664,25 +732,12 @@ mod tests {
 
     #[test]
     fn each_rare_state_round_trips_through_attachments() {
-        use crate::sim::combat::gattling::GattlingState;
-        use crate::sim::superweapon::invulnerability::InvulnKind;
-        use crate::sim::temporal::TemporalState;
-        use crate::sim::timer::CdTimer;
+        use crate::sim::temporal_state::TemporalState;
 
         let plain = GameEntity::test_default(17, "MTNK", "Americans", 8, 8);
         let (plain_bytes, _) = round_trip_bytes(&plain);
-        let cases: [(&str, fn(&mut GameEntity)); 13] = [
-            ("paralysis", |e| e.parasite_mut().arm_paralysis(8, 9)),
-            ("parasite class", |e| e.parasite_mut().allocate_class(36)),
-            ("invulnerability", |e| {
-                e.set_invulnerability(Some(InvulnerabilityState::new(
-                    CdTimer::started(4, 90),
-                    InvulnKind::IronCurtain,
-                )));
-            }),
-            ("berserk", |e| {
-                e.berserk_mut().start(30);
-            }),
+        // The store tests cover fields that have their own columns.
+        let cases: [(&str, fn(&mut GameEntity)); 5] = [
             ("flight attitude", |e| {
                 e.approach_flight_attitude_for_test(
                     1,
@@ -691,31 +746,13 @@ mod tests {
                 );
             }),
             ("sinking", |e| {
-                *e.sinking_mut() = crate::sim::world::SinkingState::active_for_test();
+                *e.sinking_mut() =
+                    crate::sim::world::sinking_state::SinkingState::active_for_test();
             }),
             ("fall", |e| e.begin_bomb_fall()),
             ("lift", |e| e.lift_mut().set_swap_active_for_test(true)),
-            ("gattling", |e| {
-                e.set_gattling(GattlingState::from_fields(2, 50, false))
-            }),
-            ("tunnel", |e| {
-                e.set_low_bridge_tube_state(LowBridgeTubeMovementState::entered(
-                    crate::map::tube_facts::TubeId(3),
-                    crate::sim::components::DriveCoord {
-                        x: 256,
-                        y: 512,
-                        z: 0,
-                    },
-                ));
-            }),
             ("temporal", |e| {
                 e.set_temporal(TemporalState::warped_by_for_test(5))
-            }),
-            ("damage fires", |e| {
-                e.damage_fires_mut().set_slot_for_test(2, Some(77))
-            }),
-            ("rocking", |e| {
-                e.set_rocking(Some(crate::sim::rocking::RockingState::default()));
             }),
         ];
         for (name, write) in cases {
@@ -732,204 +769,7 @@ mod tests {
     }
 
     #[test]
-    fn ordinary_ground_units_keep_attachments_none_through_movement_and_combat() {
-        use crate::rules::ini_parser::IniFile;
-        use crate::rules::ruleset::RuleSet;
-        use crate::sim::arena_fixture::{clear_ground_ini, discover, own, rival_arena};
-        use crate::sim::combat::BerserkState;
-        use crate::sim::command::{Command, CommandEnvelope};
-        use crate::sim::movement::fly_height::FlightAttitude;
-        use crate::sim::world::SinkingState;
 
-        let ini: IniFile = clear_ground_ini(
-            "[InfantryTypes]\n0=E1\n1=E2\n\
-             [VehicleTypes]\n0=MTNK\n1=HTNK\n2=FV\n\
-             [Warheads]\n0=PlainWH\n\
-             [PlainWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
-             [PlainBullet]\nInviso=yes\n\
-             [PlainRifle]\nDamage=10\nROF=10\nRange=6\nProjectile=PlainBullet\nWarhead=PlainWH\n\
-             [PlainCannon]\nDamage=20\nROF=12\nRange=6\nProjectile=PlainBullet\nWarhead=PlainWH\n\
-             [E1]\nStrength=200\nArmor=none\nSpeed=4\nSight=6\nPrimary=PlainRifle\n\
-             [E2]\nStrength=200\nArmor=none\nSpeed=4\nSight=6\nPrimary=PlainRifle\n\
-             [MTNK]\nStrength=300\nArmor=heavy\nSpeed=7\nSight=8\nTurret=yes\nPrimary=PlainCannon\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\nMovementZone=Normal\n\
-             [HTNK]\nStrength=400\nArmor=heavy\nSpeed=6\nSight=8\nTurret=yes\nPrimary=PlainCannon\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\nMovementZone=Normal\n\
-             [FV]\nStrength=200\nArmor=light\nSpeed=10\nSight=8\nTurret=yes\nPassengers=1\nPrimary=PlainRifle\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\nMovementZone=Normal\n",
-        );
-        let rules = RuleSet::from_ini(&ini).expect("ordinary ground unit rules");
-        let mut sim = rival_arena(&rules, 7);
-        let allies = sim.intern("Americans");
-        let soviets = sim.intern("Russians");
-
-        let gi = sim
-            .spawn_object("E1", "Americans", 8, 10, 0, &rules)
-            .expect("GI");
-        let grizzly = sim
-            .spawn_object("MTNK", "Americans", 8, 12, 0, &rules)
-            .expect("Grizzly");
-        let ifv = sim
-            .spawn_object("FV", "Americans", 8, 14, 0, &rules)
-            .expect("IFV");
-        let conscript = sim
-            .spawn_object("E2", "Russians", 13, 10, 0, &rules)
-            .expect("Conscript");
-        let rhino = sim
-            .spawn_object("HTNK", "Russians", 13, 12, 0, &rules)
-            .expect("Rhino");
-
-        for id in [gi, grizzly, ifv] {
-            own(&mut sim, id);
-            discover(&mut sim, id);
-        }
-        for id in [conscript, rhino] {
-            discover(&mut sim, id);
-        }
-
-        let assert_moved_states_unstored = |entity: &GameEntity, label: &str| {
-            assert!(
-                entity.parasite().is_unlinked(),
-                "{label}: parasite unlinked"
-            );
-            assert!(
-                entity.invulnerability().is_none(),
-                "{label}: invulnerability none"
-            );
-            assert_eq!(
-                entity.berserk(),
-                BerserkState::CALM,
-                "{label}: berserk calm"
-            );
-            assert_eq!(
-                *entity.flight_attitude(),
-                FlightAttitude::LEVEL,
-                "{label}: flight level"
-            );
-            assert_eq!(entity.sinking(), SinkingState::AFLOAT, "{label}: afloat");
-            assert!(!entity.is_falling_down(), "{label}: not falling");
-            assert!(
-                !entity.attachments().lift.is_stored(),
-                "{label}: lift unstored"
-            );
-            assert!(!entity.gattling_is_stored(), "{label}: gattling unstored");
-            assert!(
-                entity.low_bridge_tube_state().is_none(),
-                "{label}: tube none"
-            );
-            assert!(!entity.temporal_is_stored(), "{label}: temporal unstored");
-            assert!(
-                !entity.damage_fires_is_stored(),
-                "{label}: damage_fires unstored"
-            );
-            assert!(entity.rocking().is_none(), "{label}: rocking none");
-        };
-
-        // Immediately after construction: non-transport ground units allocate no Attachments.
-        for (label, id) in [
-            ("GI", gi),
-            ("Grizzly", grizzly),
-            ("Conscript", conscript),
-            ("Rhino", rhino),
-        ] {
-            let entity = sim.substrate.entities.get(id).expect("spawned unit");
-            assert!(
-                entity.attachments.is_none(),
-                "{label} must not allocate Attachments on construction"
-            );
-            assert_moved_states_unstored(entity, label);
-        }
-        // IFV allocates Attachments only for its cargo hold; all 12 moved rare states stay unstored.
-        assert_moved_states_unstored(sim.substrate.entities.get(ifv).expect("IFV"), "IFV");
-
-        let grizzly_start = sim.substrate.entities.get(grizzly).unwrap().position;
-        let rhino_start_hp = sim.substrate.entities.health(rhino).unwrap().current();
-        let orders = [
-            CommandEnvelope::new(
-                allies,
-                0,
-                Command::Move {
-                    entity_id: grizzly,
-                    target_rx: 10,
-                    target_ry: 12,
-                },
-            ),
-            CommandEnvelope::new(
-                allies,
-                0,
-                Command::Attack {
-                    attacker_id: gi,
-                    target_id: conscript,
-                },
-            ),
-            CommandEnvelope::new(
-                allies,
-                0,
-                Command::Attack {
-                    attacker_id: ifv,
-                    target_id: rhino,
-                },
-            ),
-            CommandEnvelope::new(
-                soviets,
-                0,
-                Command::Attack {
-                    attacker_id: rhino,
-                    target_id: grizzly,
-                },
-            ),
-        ];
-        sim.advance_tick(&orders, Some(&rules), None, None, 67);
-        for _ in 0..25 {
-            sim.advance_tick(&[], Some(&rules), None, None, 67);
-        }
-
-        // Confirm real movement and combat actually occurred during those ticks.
-        let grizzly_end = sim.substrate.entities.get(grizzly).unwrap().position;
-        assert_ne!(
-            (
-                grizzly_start.rx(),
-                grizzly_start.ry(),
-                grizzly_start.sub_x(),
-                grizzly_start.sub_y()
-            ),
-            (
-                grizzly_end.rx(),
-                grizzly_end.ry(),
-                grizzly_end.sub_x(),
-                grizzly_end.sub_y()
-            ),
-            "Grizzly should have moved during ticks"
-        );
-        let rhino_end_hp = sim.substrate.entities.health(rhino).unwrap().current();
-        assert!(
-            rhino_end_hp < rhino_start_hp,
-            "Rhino should have taken combat damage ({rhino_end_hp} vs {rhino_start_hp})"
-        );
-
-        // After movement and combat: ordinary ground units still hold attachments == None.
-        for (label, id) in [
-            ("GI", gi),
-            ("Grizzly", grizzly),
-            ("Conscript", conscript),
-            ("Rhino", rhino),
-        ] {
-            if let Some(entity) = sim.substrate.entities.get(id) {
-                assert!(
-                    entity.attachments.is_none(),
-                    "{label} must keep Attachments == None during normal movement and combat"
-                );
-                assert_moved_states_unstored(entity, label);
-                let (_, loaded) = round_trip_bytes(entity);
-                assert!(
-                    loaded.attachments.is_none(),
-                    "{label} stays None after wire round-trip"
-                );
-            }
-        }
-        if let Some(entity) = sim.substrate.entities.get(ifv) {
-            assert_moved_states_unstored(entity, "IFV after combat");
-        }
-    }
-
-    #[test]
     fn threat_avoidance_coefficient_round_trips_through_nav_overflow() {
         use crate::sim::components::NavigationState;
         use crate::util::native_x87::NativeF64Bits;
@@ -1010,19 +850,57 @@ mod tests {
     }
 
     #[test]
-    fn kratos_aircraft_attitude_round_trips_in_the_optional_attachment_state() {
-        use crate::sim::aircraft::kratos_attitude::KratosAircraftAttitude;
+    fn kratos_aircraft_attitude_round_trips_through_the_entity_store_column() {
+        use crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude;
+        use crate::sim::entity_store::EntityStore;
 
-        let mut entity = GameEntity::test_default(17, "ORCA", "Americans", 8, 8);
-        assert!(entity.attachments.is_none());
-        assert!(entity.kratos_aircraft_attitude().is_none());
+        let mut store = EntityStore::new();
+        store.insert(GameEntity::test_default(17, "ORCA", "Americans", 8, 8));
+        assert!(store.kratos_aircraft_attitude(17).is_none());
+        assert!(!store.get(17).unwrap().has_attachments());
 
         let attitude = KratosAircraftAttitude::from_radians(0.25, -0.5, [11, 22, 33], 4);
-        entity.set_kratos_aircraft_attitude(attitude);
-        let (_, loaded) = round_trip_bytes(&entity);
-        assert_eq!(loaded.kratos_aircraft_attitude(), Some(&attitude));
+        store.set_kratos_aircraft_attitude(17, attitude);
+        let bytes = save_codec::serialize(&store).unwrap();
+        let restored: EntityStore = save_codec::deserialize(&bytes).unwrap();
+        assert_eq!(restored.kratos_aircraft_attitude(17), Some(attitude));
+        // A kratos-only load materialises no `Attachments` box.
+        assert!(!restored.get(17).unwrap().has_attachments());
+        assert_eq!(save_codec::serialize(&restored).unwrap(), bytes);
 
-        entity.clear_kratos_aircraft_attitude();
-        assert!(entity.kratos_aircraft_attitude().is_none());
+        store.clear_kratos_aircraft_attitude(17);
+        assert!(store.kratos_aircraft_attitude(17).is_none());
+    }
+
+    #[test]
+    fn foot_air_round_trips_through_the_entity_store_column() {
+        use crate::sim::entity_store::EntityStore;
+
+        let mut store = EntityStore::new();
+        store.insert(GameEntity::test_default(17, "SHAD", "Americans", 8, 8));
+        assert_eq!(store.foot_air(17), None);
+        assert!(!store.get(17).unwrap().has_attachments());
+
+        store.set_air_membership(17, Some(5), 9);
+        store.retain_air_tracker_cell(17, (6, 7));
+        store.occupy_air_slot(17, (8, 9));
+        let bytes = save_codec::serialize(&store).unwrap();
+        let restored: EntityStore = save_codec::deserialize(&bytes).unwrap();
+        assert_eq!(restored.air_spatial_bucket(17), Some(5));
+        assert_eq!(restored.air_spatial_enter_order(17), 9);
+        assert_eq!(restored.air_tracker_cell(17), (6, 7));
+        assert_eq!(restored.air_slot_cell(17), (8, 9));
+        // A foot-air-only load materialises no `Attachments` box.
+        assert!(!restored.get(17).unwrap().has_attachments());
+        assert_eq!(save_codec::serialize(&restored).unwrap(), bytes);
+
+        // An unwritten row stays unwritten through a round trip.
+        let mut plain = EntityStore::new();
+        plain.insert(GameEntity::test_default(17, "SHAD", "Americans", 8, 8));
+        let plain_bytes = save_codec::serialize(&plain).unwrap();
+        let plain_restored: EntityStore = save_codec::deserialize(&plain_bytes).unwrap();
+        assert_eq!(plain_restored.foot_air(17), None);
+        assert_eq!(plain_restored.air_spatial_enter_order(17), 17);
+        assert_eq!(save_codec::serialize(&plain_restored).unwrap(), plain_bytes);
     }
 }

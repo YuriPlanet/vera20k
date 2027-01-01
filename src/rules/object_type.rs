@@ -28,8 +28,8 @@
 use glam::IVec3;
 
 use crate::rules::ini_parser::IniSection;
-use crate::rules::ini_parser::ini_value::PartialIntPair;
 pub use crate::rules::ini_parser::ini_value::TechnoTypeCategory;
+use crate::rules::ini_parser::ini_value::{PartialDoublePair, PartialIntPair};
 use crate::rules::jumpjet_params::JumpjetParams;
 use crate::rules::locomotor_type::{LocomotorKind, MovementZone, SpeedType};
 use crate::rules::terrain_rules::LandType;
@@ -45,6 +45,18 @@ pub use phobos_drop_pod::ResolvedDropPod;
 
 use crate::rules::threat_coefficients;
 
+/// Phobos `Math::clamp(value, 1, maximum)` (`YRMath.h:76..85`): compares in
+/// order, so a maximum below one still follows the native branches.
+pub fn clamp_initial_strength(value: i32, maximum: i32) -> i32 {
+    if value < 1 {
+        1
+    } else if maximum < value {
+        maximum
+    } else {
+        value
+    }
+}
+
 /// ObjectTypeClass::ReadINI5F95DC..5F9616 reads fixed ART under its retained
 /// ImageFile. Missing/invalid values preserve each current constructor/read byte.
 pub(crate) fn read_object_theater_flags(
@@ -57,20 +69,7 @@ pub(crate) fn read_object_theater_flags(
     )
 }
 
-/// Which type registry an object belongs to.
-///
-/// Determines which `[XxxTypes]` section listed this object and affects
-/// which game behaviors apply (e.g., only buildings have power, only
-/// infantry can garrison).
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
-)]
-pub enum ObjectCategory {
-    Infantry,
-    Vehicle,
-    Aircraft,
-    Building,
-}
+pub use vera20k_values::values::production_types::ObjectCategory;
 
 /// Phobos `EdgeType`: which map edge a reinforcement aircraft spawns from or
 /// retreats to.
@@ -539,6 +538,39 @@ pub struct PhobosOreGathering {
     pub frames_per_dir: Vec<i32>,
 }
 
+/// Phobos `TechnoTypeExt::Tint` (`TintTypeClass`, `src/New/Type/Affiliated/
+/// TintTypeClass.{h,cpp}`): the colour, lighting intensity and viewer mask a
+/// TechnoType wears on every draw. `Valueable` fields default to black, 0.0
+/// and `AffectedHouse::All`; [`Self::enabled`] is Phobos
+/// `TintTypeClass::IsEnabled`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PhobosTechnoTint {
+    /// `Tint.Color=` (`Valueable<ColorStruct>`): RGB bytes.
+    pub color: [u8; 3],
+    /// `Tint.Intensity=`: added to the lighting intensity in thousandths.
+    pub intensity: f64,
+    /// `Tint.VisibleToHouses=`: which viewers receive the tint.
+    pub visible_to_houses: crate::rules::phobos_shields::AffectedHouse,
+}
+
+impl Default for PhobosTechnoTint {
+    fn default() -> Self {
+        Self {
+            color: [0, 0, 0],
+            intensity: 0.0,
+            visible_to_houses: crate::rules::phobos_shields::AffectedHouse::ALL,
+        }
+    }
+}
+
+impl PhobosTechnoTint {
+    /// `TintTypeClass::IsEnabled`: either a non-black colour or a nonzero
+    /// intensity makes the tint active.
+    pub fn enabled(&self) -> bool {
+        self.color != [0, 0, 0] || self.intensity != 0.0
+    }
+}
+
 /// `Owner=`, `RequiredHouses=` and `ForbiddenHouses=` as House-type masks
 /// ([`crate::rules::ruleset::RuleSet::house_type_mask`]). The masks depend
 /// on the Country registry, so the Rules build and each registry refresh
@@ -594,6 +626,239 @@ pub struct BarrelVoxelOffsets {
     pub building_pivot: [i32; 3],
 }
 
+/// Phobos weapon-selection keys read by `TechnoTypeExt::LoadFromINIFile`:
+/// `ForceWeapon*`, `ForceAAWeapon*`, `NoSecondaryWeaponFallback*`,
+/// `AllowWeaponSelectAgainstWalls` and `NoAmmoWeapons*`.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct PhobosWeaponSelection {
+    pub force_weapon_naval_decloaked: i32,
+    pub force_weapon_cloaked: i32,
+    pub force_weapon_disguised: i32,
+    pub force_weapon_under_emp: i32,
+    pub force_weapon_buildings: i32,
+    pub force_weapon_defenses: i32,
+    pub force_weapon_infantry: i32,
+    pub force_weapon_naval_units: i32,
+    pub force_weapon_units: i32,
+    pub force_weapon_aircraft: i32,
+    pub force_aa_weapon_infantry: i32,
+    pub force_aa_weapon_units: i32,
+    pub force_aa_weapon_aircraft: i32,
+    pub force_weapon_in_range: Vec<i32>,
+    pub force_weapon_in_range_overrides: Vec<f64>,
+    pub force_weapon_in_range_techno_only: Option<bool>,
+    pub force_weapon_in_range_apply_range_modifiers: Option<bool>,
+    pub force_aa_weapon_in_range: Vec<i32>,
+    pub force_aa_weapon_in_range_overrides: Vec<f64>,
+    pub force_aa_weapon_in_range_apply_range_modifiers: Option<bool>,
+    pub no_secondary_weapon_fallback: bool,
+    pub no_secondary_weapon_fallback_allow_aa: bool,
+    /// `AllowWeaponSelectAgainstWalls=` (`Nullable<bool>`, unset inherits
+    /// `[CombatDamage] AllowWeaponSelectAgainstWalls`). Gates the secondary
+    /// wall weapon choice of `GetWeaponIndexAgainstWall`.
+    pub allow_weapon_select_against_walls: Option<bool>,
+    /// `NoAmmoWeapons=` (`ValueableVector<int>`, empty by default):
+    /// weapon indices tried through `MultiWeaponCanFire` when `Ammo` is at or
+    /// below `NoAmmoAmount` (`Ext/Techno/Hooks.Firing.cpp:95..126`).
+    pub no_ammo_weapons: Vec<i32>,
+    /// `NoAmmoWeapons.IgnoreNeverUse=`, default **yes**
+    /// (`Ext/TechnoType/Body.h:1299`).
+    pub no_ammo_weapons_ignore_never_use: bool,
+    /// Phobos `NoAmmoAmount=` (`Valueable<int>`, default 0;
+    /// `Ext/TechnoType/Body.cpp:1451`). Shared key with Ares, read without
+    /// recording it as a Phobos switch input.
+    pub no_ammo_amount: i32,
+    /// Phobos `NoAmmoWeapon=` (`Valueable<int>`, default -1;
+    /// `Ext/TechnoType/Body.cpp:1450`), the fallback after `NoAmmoWeapons`.
+    pub no_ammo_weapon: i32,
+}
+
+impl Default for PhobosWeaponSelection {
+    fn default() -> Self {
+        Self {
+            force_weapon_naval_decloaked: -1,
+            force_weapon_cloaked: -1,
+            force_weapon_disguised: -1,
+            force_weapon_under_emp: -1,
+            force_weapon_buildings: -1,
+            force_weapon_defenses: -1,
+            force_weapon_infantry: -1,
+            force_weapon_naval_units: -1,
+            force_weapon_units: -1,
+            force_weapon_aircraft: -1,
+            force_aa_weapon_infantry: -1,
+            force_aa_weapon_units: -1,
+            force_aa_weapon_aircraft: -1,
+            force_weapon_in_range: Vec::new(),
+            force_weapon_in_range_overrides: Vec::new(),
+            force_weapon_in_range_techno_only: None,
+            force_weapon_in_range_apply_range_modifiers: None,
+            force_aa_weapon_in_range: Vec::new(),
+            force_aa_weapon_in_range_overrides: Vec::new(),
+            force_aa_weapon_in_range_apply_range_modifiers: None,
+            no_secondary_weapon_fallback: false,
+            no_secondary_weapon_fallback_allow_aa: false,
+            allow_weapon_select_against_walls: None,
+            no_ammo_weapons: Vec::new(),
+            no_ammo_weapons_ignore_never_use: true,
+            no_ammo_amount: 0,
+            no_ammo_weapon: -1,
+        }
+    }
+}
+
+impl PhobosWeaponSelection {
+    /// Phobos `ForceWeapon_Check`: any index key is set or an InRange list is
+    /// non-empty.
+    pub fn has_force_weapon(&self) -> bool {
+        self.force_weapon_naval_decloaked >= 0
+            || self.force_weapon_cloaked >= 0
+            || self.force_weapon_disguised >= 0
+            || self.force_weapon_under_emp >= 0
+            || self.force_weapon_buildings >= 0
+            || self.force_weapon_defenses >= 0
+            || self.force_weapon_infantry >= 0
+            || self.force_weapon_naval_units >= 0
+            || self.force_weapon_units >= 0
+            || self.force_weapon_aircraft >= 0
+            || self.force_aa_weapon_infantry >= 0
+            || self.force_aa_weapon_units >= 0
+            || self.force_aa_weapon_aircraft >= 0
+            || !self.force_weapon_in_range.is_empty()
+            || !self.force_aa_weapon_in_range.is_empty()
+    }
+
+    pub fn is_non_default(&self) -> bool {
+        self.has_force_weapon()
+            || self.no_secondary_weapon_fallback
+            || self.no_secondary_weapon_fallback_allow_aa
+    }
+
+    /// Whether the wall / no-ammo selection keys can change a live weapon
+    /// choice. Kept separate from [`Self::is_non_default`] so the earlier
+    /// digest part folds nothing for a game that leaves these keys unset.
+    pub fn has_wall_or_no_ammo_selection(&self) -> bool {
+        self.allow_weapon_select_against_walls.is_some()
+            || !self.no_ammo_weapons.is_empty()
+            || self.no_ammo_amount != 0
+            || self.no_ammo_weapon >= 0
+    }
+
+    pub(crate) fn read_ini(&mut self, section: &crate::rules::ini_parser::IniSection) {
+        self.force_weapon_naval_decloaked = section.read_phobos_int(
+            "ForceWeapon.Naval.Decloaked",
+            self.force_weapon_naval_decloaked,
+        );
+        self.force_weapon_cloaked =
+            section.read_phobos_int("ForceWeapon.Cloaked", self.force_weapon_cloaked);
+        self.force_weapon_disguised =
+            section.read_phobos_int("ForceWeapon.Disguised", self.force_weapon_disguised);
+        self.force_weapon_under_emp =
+            section.read_phobos_int("ForceWeapon.UnderEMP", self.force_weapon_under_emp);
+        self.force_weapon_buildings =
+            section.read_phobos_int("ForceWeapon.Buildings", self.force_weapon_buildings);
+        self.force_weapon_defenses =
+            section.read_phobos_int("ForceWeapon.Defenses", self.force_weapon_defenses);
+        self.force_weapon_infantry =
+            section.read_phobos_int("ForceWeapon.Infantry", self.force_weapon_infantry);
+        self.force_weapon_naval_units =
+            section.read_phobos_int("ForceWeapon.Naval.Units", self.force_weapon_naval_units);
+        self.force_weapon_units =
+            section.read_phobos_int("ForceWeapon.Units", self.force_weapon_units);
+        self.force_weapon_aircraft =
+            section.read_phobos_int("ForceWeapon.Aircraft", self.force_weapon_aircraft);
+        self.force_aa_weapon_infantry =
+            section.read_phobos_int("ForceAAWeapon.Infantry", self.force_aa_weapon_infantry);
+        self.force_aa_weapon_units =
+            section.read_phobos_int("ForceAAWeapon.Units", self.force_aa_weapon_units);
+        self.force_aa_weapon_aircraft =
+            section.read_phobos_int("ForceAAWeapon.Aircraft", self.force_aa_weapon_aircraft);
+        if let Some(list) = section.read_phobos_int_list("ForceWeapon.InRange") {
+            self.force_weapon_in_range = list;
+        }
+        if let Some(list) = section.read_phobos_double_list("ForceWeapon.InRange.Overrides") {
+            self.force_weapon_in_range_overrides = list;
+        }
+        self.force_weapon_in_range_techno_only = section.read_phobos_nullable_bool(
+            "ForceWeapon.InRange.TechnoOnly",
+            self.force_weapon_in_range_techno_only,
+        );
+        self.force_weapon_in_range_apply_range_modifiers = section.read_phobos_nullable_bool(
+            "ForceWeapon.InRange.ApplyRangeModifiers",
+            self.force_weapon_in_range_apply_range_modifiers,
+        );
+        if let Some(list) = section.read_phobos_int_list("ForceAAWeapon.InRange") {
+            self.force_aa_weapon_in_range = list;
+        }
+        if let Some(list) = section.read_phobos_double_list("ForceAAWeapon.InRange.Overrides") {
+            self.force_aa_weapon_in_range_overrides = list;
+        }
+        self.force_aa_weapon_in_range_apply_range_modifiers = section.read_phobos_nullable_bool(
+            "ForceAAWeapon.InRange.ApplyRangeModifiers",
+            self.force_aa_weapon_in_range_apply_range_modifiers,
+        );
+        self.no_secondary_weapon_fallback = section.read_phobos_bool(
+            "NoSecondaryWeaponFallback",
+            self.no_secondary_weapon_fallback,
+        );
+        self.no_secondary_weapon_fallback_allow_aa = section.read_phobos_bool(
+            "NoSecondaryWeaponFallback.AllowAA",
+            self.no_secondary_weapon_fallback_allow_aa,
+        );
+        self.allow_weapon_select_against_walls = section.read_phobos_nullable_bool(
+            "AllowWeaponSelectAgainstWalls",
+            self.allow_weapon_select_against_walls,
+        );
+        if let Some(list) = section.read_phobos_int_list("NoAmmoWeapons") {
+            self.no_ammo_weapons = list;
+        }
+        self.no_ammo_weapons_ignore_never_use = section.read_phobos_bool(
+            "NoAmmoWeapons.IgnoreNeverUse",
+            self.no_ammo_weapons_ignore_never_use,
+        );
+        let no_ammo_amount = self.no_ammo_amount;
+        self.no_ammo_amount = crate::rules::phobos_switch::phobos_shared_key_read(|| {
+            section.read_ares_int("NoAmmoAmount", no_ammo_amount)
+        });
+        let no_ammo_weapon = self.no_ammo_weapon;
+        self.no_ammo_weapon = crate::rules::phobos_switch::phobos_shared_key_read(|| {
+            section.read_ares_int("NoAmmoWeapon", no_ammo_weapon)
+        });
+    }
+
+    pub fn hash_state(&self, state: &mut impl std::hash::Hasher) {
+        use std::hash::Hash;
+        self.force_weapon_naval_decloaked.hash(state);
+        self.force_weapon_cloaked.hash(state);
+        self.force_weapon_disguised.hash(state);
+        self.force_weapon_under_emp.hash(state);
+        self.force_weapon_buildings.hash(state);
+        self.force_weapon_defenses.hash(state);
+        self.force_weapon_infantry.hash(state);
+        self.force_weapon_naval_units.hash(state);
+        self.force_weapon_units.hash(state);
+        self.force_weapon_aircraft.hash(state);
+        self.force_aa_weapon_infantry.hash(state);
+        self.force_aa_weapon_units.hash(state);
+        self.force_aa_weapon_aircraft.hash(state);
+        self.force_weapon_in_range.hash(state);
+        for value in &self.force_weapon_in_range_overrides {
+            value.to_bits().hash(state);
+        }
+        self.force_weapon_in_range_techno_only.hash(state);
+        self.force_weapon_in_range_apply_range_modifiers.hash(state);
+        self.force_aa_weapon_in_range.hash(state);
+        for value in &self.force_aa_weapon_in_range_overrides {
+            value.to_bits().hash(state);
+        }
+        self.force_aa_weapon_in_range_apply_range_modifiers
+            .hash(state);
+        self.no_secondary_weapon_fallback.hash(state);
+        self.no_secondary_weapon_fallback_allow_aa.hash(state);
+    }
+}
+
 /// A game object definition parsed from a rules.ini section.
 ///
 /// Fields use sensible defaults when the INI key is absent, matching
@@ -630,6 +895,9 @@ pub struct ObjectType {
     /// None if not specified. Tooltip text resolves this through the CSF
     /// table; `name` (English `Name=`) is the fallback.
     pub ui_name: Option<String>,
+    /// Phobos `UIDescription=` (a CSF label): the dropship loadout tooltip's
+    /// description lines (PR 2270 `DrawTooltip`). A Phobos key.
+    pub ui_description: Option<String>,
     /// Credit cost to produce this object.
     pub cost: i32,
     /// `Soylent=` (TechnoType `+0x614`): when nonzero, the refund
@@ -696,6 +964,10 @@ pub struct ObjectType {
     pub not_human: bool,
     /// Hit points (health). 0 = invincible or not applicable.
     pub strength: i32,
+    /// Phobos `TechnoTypeExt::InitialStrength` (`Body.cpp:807..809`): the
+    /// constructor's starting health, clamped to the current `Strength` after
+    /// every reached rules pass. `None` keeps the stock type `Strength`.
+    pub initial_strength: Option<i32>,
     /// `DontScore=` — this object's destruction is invisible to the end-of-match
     /// score. gamemd's kill-record step returns on this byte before ANY
     /// bookkeeping, so the victim contributes no kill, no loss and no points.
@@ -846,6 +1118,47 @@ pub struct ObjectType {
     /// (`OpenTransport.DamageMultiplier=` on the passenger); `None` inherits
     /// `[CombatDamage] OpenTransport.DamageMultiplier=`.
     open_transport_damage_multiplier: Option<f32>,
+    /// Phobos `TechnoTypeExt::ReloadInTransport` (`ReloadInTransport=`),
+    /// `None` inherits `[General] ReloadInTransport`.
+    reload_in_transport: Option<bool>,
+    /// Phobos `TechnoTypeExt::OpenTopped_RangeBonus`
+    /// (`OpenTopped.RangeBonus=`); `None` inherits
+    /// `[CombatDamage] OpenToppedRangeBonus=`.
+    open_topped_range_bonus: Option<i32>,
+    /// Phobos `TechnoTypeExt::OpenTopped_WarpDistance`
+    /// (`OpenTopped.WarpDistance=`); `None` inherits
+    /// `[CombatDamage] OpenToppedWarpDistance=`.
+    open_topped_warp_distance: Option<i32>,
+    /// Phobos `TechnoTypeExt::OpenTopped_IgnoreRangefinding`; `None` inherits
+    /// `[General] OpenTopped.IgnoreRangefinding`.
+    open_topped_ignore_rangefinding: Option<bool>,
+    /// Phobos `TechnoTypeExt::OpenTopped_AllowFiringIfDeactivated`; `None`
+    /// inherits `[General] OpenTopped.AllowFiringIfDeactivated`.
+    open_topped_allow_firing_if_deactivated: Option<bool>,
+    /// Phobos `TechnoTypeExt::OpenTopped_AllowFiringIfAttackedByLocomotor`;
+    /// `None` inherits `[General] OpenTopped.AllowFiringIfAttackedByLocomotor`.
+    open_topped_allow_firing_if_attacked_by_locomotor: Option<bool>,
+    /// Phobos `TechnoTypeExt::OpenTopped_ShareTransportTarget`; `None`
+    /// inherits `[General] OpenTopped.ShareTransportTarget`.
+    open_topped_share_transport_target: Option<bool>,
+    /// Phobos `TechnoTypeExt::OpenTopped_DecloakToFire`; `None` inherits
+    /// `[General] OpenTopped.DecloakToFire`.
+    open_topped_decloak_to_fire: Option<bool>,
+    /// Phobos `TechnoTypeExt::OpenTransport_RangeBonus`
+    /// (`OpenTransport.RangeBonus=` on the passenger); `None` inherits
+    /// `[CombatDamage] OpenTransport.RangeBonus=`.
+    open_transport_range_bonus: Option<i32>,
+    /// Phobos `TechnoTypeExt::Ammo_Shared` (`Ammo.Shared=`), default `no`.
+    ammo_shared: bool,
+    /// Phobos `TechnoTypeExt::Ammo_Shared_Group` (`Ammo.Shared.Group=`),
+    /// default `-1` (wildcard). Stored as `Some` only when the key is present.
+    ammo_shared_group: Option<i32>,
+    /// Phobos `TechnoTypeExt::Passengers_SyncOwner`; `None` inherits
+    /// `[General] Passengers.SyncOwner`.
+    passengers_sync_owner: Option<bool>,
+    /// Phobos `TechnoTypeExt::Passengers_SyncOwner_RevertOnExit`; `None`
+    /// inherits `[General] Passengers.SyncOwner.RevertOnExit`.
+    passengers_sync_owner_revert_on_exit: Option<bool>,
     /// Phobos `BuildingTypeExt::PlacementPreview` (`PlacementPreview=`),
     /// default true. The preview also needs the rules global and the client
     /// switch.
@@ -1082,6 +1395,10 @@ pub struct ObjectType {
     /// caps a positive limit by the house's tracked count of the type and a
     /// non-positive one by the count it has produced.
     pub build_limit: i32,
+    /// Phobos `BuildLimitGroup.*`: multiple TechnoTypes sharing one build
+    /// cap, with per-type factors, any-match/queue options and extra limits.
+    /// Inactive unless both `Types` and `Nums` are nonempty.
+    pub build_limit_group: crate::rules::build_limit_group::BuildLimitGroupRules,
     /// `[TechnoTypes] AIBuildLimit=` — the NPSE per-type cap on a computer
     /// house's production of this type. The techno reader extension chain
     /// reads it with the current field as its default into the per-type
@@ -1159,6 +1476,10 @@ pub struct ObjectType {
     /// `Insignia.ShowEnemy`), accumulated over every reached Rules pass by
     /// the ordered TechnoType reader.
     pub phobos_insignia: crate::rules::insignia_type::PhobosInsignia,
+    /// Phobos `TechnoTypeExt::Tint` (`Tint.Color`, `Tint.Intensity`,
+    /// `Tint.VisibleToHouses`). Read even while Phobos is off; presentation
+    /// applies it only when `RuleSet::phobos()` is on.
+    pub phobos_tint: PhobosTechnoTint,
     /// Ares `TechnoTypeExt` insignia keys (`Insignia*`, `InsigniaFrame*`,
     /// `Insignia.ShowEnemy`), accumulated like the Phobos block above.
     pub ares_insignia: crate::rules::insignia_type::AresInsignia,
@@ -1211,9 +1532,19 @@ pub struct ObjectType {
     pub phobos_skip_crush_slowdown: Option<bool>,
     /// Phobos `Passengers.BySize` (`Valueable<bool>`, default yes): the
     /// passenger-count key `DrawInsignia` indexes `Insignia.PassengersN`
-    /// with. Its other consumer, the NoQueueUpToEnter admission rewrite, is
-    /// not ported.
+    /// with, and the NoQueueUpToEnter admission rewrite's by-size test.
     pub phobos_passengers_by_size: bool,
+    /// Phobos `NoQueueUpToEnter=` (`Nullable<bool>`): this type's
+    /// no-queue boarding override; `None` inherits the class-specific
+    /// `[General]` fallback (`.Buildings` for a BuildingType).
+    pub phobos_no_queue_up_to_enter: Option<bool>,
+    /// Phobos `NoQueueUpToUnload=` (`Nullable<bool>`): this type's no-queue
+    /// unloading override; `None` inherits `[General]` (`.Buildings` for a
+    /// BuildingType).
+    pub phobos_no_queue_up_to_unload: Option<bool>,
+    /// Phobos `NoQueueUpToEnter.BoardDistance=` (`Nullable<int>`): this
+    /// transport type's boarding radius; `None` inherits `[General]`.
+    pub phobos_no_queue_up_to_enter_board_distance: Option<i32>,
 
     // -- Phobos custom Chrono/Teleport settings --
     /// Phobos `TechnoTypeExt::WarpOut` (`ValueableVector<AnimTypeClass*>`):
@@ -1305,6 +1636,15 @@ pub struct ObjectType {
     /// reads each exact key through ReadString128/Voc7514D0, retaining a
     /// valid current ID on missing/empty/unknown text.
     voice_attack_overrides: [Option<String>; 4],
+    /// Phobos `VoiceWeaponNAttack=` / `VoiceEliteWeaponNAttack=`: indexed by
+    /// zero-based weapon slot (Weapon1 is element 0). Bound only when the
+    /// processed read was a Phobos MultiWeapon read; the runtime gates them
+    /// on `rules.phobos()`.
+    voice_weapon_attacks: Vec<Option<String>>,
+    voice_elite_weapon_attacks: Vec<Option<String>>,
+    /// `VoiceEliteWeaponNAttack=none` (`NullableIdx<VocClass>` Value=-1):
+    /// stops the slot from inheriting `VoiceWeaponNAttack`.
+    voice_elite_weapon_attack_suppressed: Vec<bool>,
     /// Registered scalar `VoiceHarvest=` (TechnoType+57C). Constructor710F4F
     /// starts at -1; ReadINI stores at713696 after ReadString128/Voc7514D0.
     /// The fixed SOUNDMD reader retains the prior valid slot across passes.
@@ -1333,6 +1673,10 @@ pub struct ObjectType {
     /// the attack voice of a repairing weapon (TechnoClass_SelectFiringVoice
     /// 1004B1D0, hook 0x7090A8).
     ares_voice_repair: Option<String>,
+    /// Phobos TechnoTypeExt `VoiceIFVRepair` (ValueableIdx<VocClass>, unset
+    /// -1): a repairing weapon's attack voice under Phobos' `GetVoiceAttack`
+    /// (`0x7090A0` hook). `FV` falls back to `[General] VoiceIFVRepair`.
+    phobos_voice_ifv_repair: Option<String>,
     /// `PreventAttackMove=` — the type refuses attack-move orders even when it
     /// carries a real `Primary=`.
     ///
@@ -1641,6 +1985,11 @@ pub struct ObjectType {
     /// operational before `BuildingExt::KickOutClone` produces a copy. False
     /// keeps only the source's alive/limbo/warped-out checks.
     pub cloning_powered: bool,
+    /// Phobos `BuildingTypeExt::InitialStrength_Cloning` (Building only,
+    /// default `{1.0}`): range of percentages applied to an infantry's
+    /// starting health when it exits a `Cloning=yes` building at
+    /// `BuildingClass_ExitObject` (`0x443C81`).
+    pub initial_strength_cloning: PartialDoublePair,
     /// TechnoTypeExt Experience.* and Promote.* (TypeExt+17B..+1B0,
     /// +503..+540), projected from the retained rules reader
     /// (`rules::ares_veterancy`).
@@ -1730,6 +2079,12 @@ pub struct ObjectType {
     /// was explicitly given. Default **yes**; stock `rulesmd.ini` opts 17 types
     /// out ("Won't try to pick up own targets").
     pub can_passive_acquire: bool,
+    /// Infantry `Doggie=` is independent of `Fraidycat=` and `NotHuman=`.
+    pub doggie: bool,
+    /// Infantry `DetectionDistance=`, separate from building sensor ranges.
+    pub detection_distance: i32,
+    /// Vehicle `CanBeach=`, retained independently of the movement zone.
+    pub can_beach: bool,
     /// `SprayAttack=` (TechnoType `+0x691`, read at `0x0071491A`, constructor
     /// 0 at `0x00711104`): the passive-acquire gate's AreaFire test reads
     /// weapon slot 0 instead of 1 (`0x0070DD70`).
@@ -1762,6 +2117,11 @@ pub struct ObjectType {
     /// `[General] VeteranCritChance`. Read only when the firer's
     /// `CRITCHANCE` rank ability holds.
     pub veteran_crit_chance: Option<f64>,
+    /// Phobos `TechnoTypeExt::VeteranRange`; `None` inherits
+    /// `[General] VeteranRange`. Read only when the firer's `RANGE` rank
+    /// ability holds (`Ext/Techno/Body.cpp:178..194`,
+    /// `Ext/WeaponType/Body.cpp:424..468`).
+    pub veteran_range: Option<f64>,
     /// The five Phobos rank abilities read from the same
     /// `VeteranAbilities=`/`EliteAbilities=` lists as the stock array.
     pub phobos_abilities: crate::rules::phobos_crit::PhobosAbilityFlags,
@@ -1827,6 +2187,23 @@ pub struct ObjectType {
     /// Radar=yes in rules.ini. Used by GARADR (Allied), NARADR (Soviet), YARADR (Yuri).
     /// SpySat=yes is a separate full-map reveal authority and does not imply Radar=yes.
     pub radar: bool,
+    /// Two alternate primary weapons carried one at a time by airport aircraft.
+    /// The ordinary primary is the air-to-ground weapon.
+    pub flight_weapons: Option<Box<[String; 2]>>,
+    /// Optional logistics. Range is in cells per tank, cargo in full
+    /// vehicle refills and service radius in cells. Zero disables each role.
+    pub fuel_range: u16,
+    pub fuel_cargo: u16,
+    pub fuel_radius: u8,
+    /// Initial fill percentage. A scenario can start a stranded convoy.
+    pub fuel_initial: u8,
+    /// Frames per full load at a working refinery. A captured well can
+    /// increase production without requiring an oil site at the start.
+    pub fuel_production: u16,
+    pub fuel_well: bool,
+    /// Aperture in degrees for an unarmed, steerable mobile radar in local skirmishes.
+    /// The default of 360 keeps ordinary radar coverage omnidirectional.
+    pub radar_arc: u16,
     /// When true, this unit does NOT appear on enemy radar even when in line of sight.
     /// RadarInvisible= in rules.ini. Used by subs, Night Hawk, dolphins, giant squid.
     pub radar_invisible: bool,
@@ -2410,24 +2787,41 @@ pub struct ObjectType {
     /// Phobos `MindControlRangeLimit=` (`Valueable<Leptons>`): a controlled
     /// unit farther than this planar distance from its controller is freed.
     /// The constructor's `Leptons` value is 0, which disables the check.
-    #[cfg(feature = "phobos")]
     pub mind_control_range_limit: i32,
     /// Phobos `MindControl.IgnoreSize=` (`Nullable<bool>`); `None` inherits
     /// `[General] MindControl.IgnoreSize` (constructor true).
-    #[cfg(feature = "phobos")]
     pub mind_control_ignore_size: Option<bool>,
     /// Phobos `MindControlSize=` (`Valueable<int>`, constructor 1): the
     /// control slots this type consumes while controlled.
-    #[cfg(feature = "phobos")]
     pub mind_control_size: i32,
     /// Phobos `MindControlLink.VisibleToHouse=` (`Nullable<AffectedHouse>`);
     /// `None` inherits `[General] MindControlLink.VisibleToHouse` (All).
-    #[cfg(feature = "phobos")]
     pub mind_control_link_visible_to_house: Option<crate::rules::phobos_shields::AffectedHouse>,
     /// Phobos `MultiMindControl.ReleaseVictim=` (`Nullable<bool>`); `None`
     /// inherits `[General] MultiMindControl.ReleaseVictim` (constructor false).
-    #[cfg(feature = "phobos")]
     pub multi_mind_control_release_victim: Option<bool>,
+    /// Phobos `Overload.Count=` (`NullableVector<int>`); `None` inherits
+    /// `[CombatDamage] OverloadCount`.
+    pub overload_count: Option<Vec<i32>>,
+    /// Phobos `Overload.Damage=` (`NullableVector<int>`); `None` inherits
+    /// `[CombatDamage] OverloadDamage`.
+    pub overload_damage: Option<Vec<i32>>,
+    /// Phobos `Overload.Frames=` (`NullableVector<int>`); `None` inherits
+    /// `[CombatDamage] OverloadFrames`.
+    pub overload_frames: Option<Vec<i32>>,
+    /// Phobos `Overload.DeathSound=` (`NullableIdx<VocClass>`): outer `None`
+    /// inherits `[AudioVisual] MasterMindOverloadDeathSound`; `Some(None)`
+    /// explicitly silences the cue.
+    pub overload_death_sound: Option<Option<String>>,
+    /// Phobos `Overload.ParticleSys=` (`Nullable<ParticleSystemTypeClass*>`):
+    /// `None` inherits `[CombatDamage] DefaultSparkSystem`.
+    pub overload_particle_sys: Option<String>,
+    /// Phobos `Overload.ParticleSysCount=` (`Nullable<int>`); `None` inherits
+    /// `[CombatDamage] Overload.ParticleSysCount` (constructor 5).
+    pub overload_particle_sys_count: Option<i32>,
+    /// Phobos `Convert.ResetMindControl=` (`Nullable<bool>`); `None` inherits
+    /// `[General] Convert.ResetMindControl` (constructor false).
+    pub convert_reset_mind_control: Option<bool>,
     /// PsychicDamage immunity. Buildings default true natively.
     pub immune_to_psionic_weapons: bool,
     /// Poison-warhead immunity.
@@ -2809,6 +3203,13 @@ pub struct ObjectType {
     /// Phobos `Grinding.Weapon=`: a weapon the building detonates on itself
     /// after a grind, subject to its ROF and the accumulated credits.
     pub grinding_weapon: Option<String>,
+    /// Phobos `WarpInWeapon=` / `WarpInMinRangeWeapon=` / `WarpOutWeapon=` and
+    /// `WarpInWeapon.UseDistanceAsDamage=`. Rule processing clears these
+    /// fields when Phobos is off (`pass_techno.rs`, references stage).
+    pub warp_in_weapon: Option<String>,
+    pub warp_in_min_range_weapon: Option<String>,
+    pub warp_out_weapon: Option<String>,
+    pub warp_in_weapon_use_distance_as_damage: bool,
     /// Phobos `Grinding.Weapon.RequiredCredits=` (default 0): refunded
     /// credits that must accumulate before `Grinding.Weapon` fires.
     pub grinding_weapon_required_credits: i32,
@@ -2857,6 +3258,9 @@ pub struct ObjectType {
     weapon_offsets: crate::rules::weapon_offsets::WeaponOffsets,
     /// Kratos' frozen status inputs (`kratos_freeze`): `Wreck` today.
     kratos_freeze: crate::rules::kratos_freeze::FreezeRules,
+    /// Kratos AE assignment keys on this TechnoType: `AttachEffectTypes=`,
+    /// `GetEffectTypes=`, `AEMode=` and `AttachEffectTypesN` groups.
+    kratos_attach_effect: crate::rules::kratos_attach_effect::KratosAeAssign,
 
     /// `WeaponCount=` (`TechnoTypeClass+0x80C`, ReadINI `0x00712873`). Bounds
     /// the `Weapon%d`/`EliteWeapon%d` loop; slots at or past it keep their
@@ -2869,6 +3273,37 @@ pub struct ObjectType {
     /// image, so the field arrives block-cleared (UNCHECKED — the clearing
     /// instruction itself was not located).
     pub weapon_count: i32,
+
+    /// Phobos `MultiWeapon=` (`Valueable<bool>`, default `false`): enables
+    /// multi-weapon slot loading (`Weapon1..WeaponCount`), multi-weapon
+    /// selection (`MultiWeapon.SelectCount`), and numbered `Burst.FLH` keys.
+    pub multi_weapon: bool,
+    /// Phobos `MultiWeapon.SelectCount=` (`Valueable<int>`, default `2`):
+    /// leading weapon slot count evaluated by automatic weapon selection and
+    /// multi-weapon guard range.
+    pub multi_weapon_select_count: i32,
+    /// Phobos `MultiWeapon.IsSecondary=` (`ValueableVector<int>`): zero-based
+    /// weapon slot indices treated as secondary weapons.
+    pub multi_weapon_is_secondary: Vec<i32>,
+    /// Phobos `ForceWeapon*`, `ForceAAWeapon*` and
+    /// `NoSecondaryWeaponFallback*`; the Phobos switch gates their use.
+    pub phobos_weapon_selection: PhobosWeaponSelection,
+
+    /// Phobos `AutoTargetOwnPosition=` (`Valueable<bool>`, default false):
+    /// when Phobos is on and `CanPassiveAquire` allows scanning, the type's
+    /// `Retaliate_And_Scan` targets its own position instead of scanning.
+    pub auto_target_own_position: bool,
+    /// Phobos `AutoTargetOwnPosition.Self=` (`Valueable<bool>`, default
+    /// false): pass the object itself to `Assign_Target` instead of its own
+    /// cell. Native `Assign_Target` folds that self target to the object's
+    /// cell (`0x006FCEB8`).
+    pub auto_target_own_position_self: bool,
+    /// Phobos `RevengeWeapon=` (`Valueable<WeaponTypeClass*>`, default null):
+    /// weapon fired back at the direct killing source.
+    pub revenge_weapon: Option<String>,
+    /// Phobos `RevengeWeapon.AffectsHouse=` (`Valueable<AffectedHouse>`,
+    /// default All): house gate between the victim owner and attacker owner.
+    pub revenge_weapon_affects_house: crate::rules::phobos_shields::AffectedHouse,
 
     /// `NavalTargeting=` (`TechnoTypeClass+0x600`, ReadINI `0x007121CB`,
     /// ctor default 0 @ `0x00711024`). Consumed by
@@ -2963,6 +3398,10 @@ pub struct ObjectType {
     /// `WeaponStages=`, `Stage%d=`, `EliteStage%d=`, `RateUp=`, `RateDown=`
     /// (`TechnoTypeClass+0xCD8..+0xD10`, ReadINI `0x00714030..0x0071410F`).
     pub gattling_stages: crate::rules::gattling_type::GattlingStages,
+    /// Phobos `RateDown.Delay`, `RateDown.Reset`, `RateDown.Cover.Value` and
+    /// `RateDown.Cover.AmmoBelow` (`Ext/TechnoType/Body.cpp`). Read on every
+    /// TechnoType section; runtime application is gated on `RuleSet::phobos`.
+    pub phobos_rate_down: crate::rules::phobos_rate_down::PhobosRateDown,
 
     /// `TurretCount=` (`TechnoTypeClass+0x808`, ReadINI `0x0071285E`, ctor
     /// default 0 @ `0x0071136F`), retained by the ordered Rules processor with
@@ -3188,12 +3627,15 @@ pub struct ObjectType {
     /// ReadBool default across reached rules layers. Executed controls:
     /// tools/input_oracle/selection_navigation.{json,meta.json,md}.
     pub is_selectable_combatant: bool,
+    /// Add at the head of the selection, as decided on the last actor read.
+    pub select_at_front: bool,
 
     /// `CanBeHidden=` (TechnoType `+0x724`): constructor `0x00711229` writes
     /// true; ReadINI (`0x007121EB..0x00712202`) reads it with ReadBool from
     /// the ART INI (`0x00887180`) under the type's own ID, never the rules
     /// section. `RuleSet::project_art_data` sets it from
     /// [`ArtRegistry::can_be_hidden`](crate::rules::art_data::ArtRegistry::can_be_hidden).
+    /// Fix Original Gameplay Bugs enables it for stock defense turrets.
     /// Gates the Behind indicator (`TechnoClass::AI_Update @ 0x006FA2A2`).
     pub can_be_hidden: bool,
 
@@ -3678,5 +4120,63 @@ mod simple_deploy_reader_tests {
             );
             assert!(object.is_simple_deployer && object.deploy_to_land);
         }
+    }
+}
+
+#[cfg(all(test, tests_rules_o_z))]
+mod deezire_compat_tests {
+    use crate::rules::{ini_parser::IniFile, object_type::ObjectCategory, ruleset::RuleSet};
+
+    #[test]
+    fn deezire_compat_reads_independent_infantry_and_vehicle_keys() {
+        let ini = IniFile::from_str(
+            "[InfantryTypes]\n0=TESTDOG\n1=PLAIN\n[VehicleTypes]\n0=TESTCARR\n\
+             [TESTDOG]\nDoggie=yes\nDetectionDistance=8\nCanBeach=yes\nNotHuman=no\nFraidycat=no\n\
+             [PLAIN]\nNotHuman=yes\nFraidycat=yes\n\
+             [TESTCARR]\nCanBeach=yes\nMovementZone=Water\nDoggie=yes\nDetectionDistance=9\n",
+        );
+        let rules = RuleSet::from_ini(&ini).unwrap();
+        let dog = rules
+            .object_in_category(ObjectCategory::Infantry, "TESTDOG")
+            .unwrap();
+        assert!(dog.doggie);
+        assert_eq!(dog.detection_distance, 8);
+        assert!(!dog.not_human && !dog.fraidycat && !dog.can_beach);
+
+        let plain = rules
+            .object_in_category(ObjectCategory::Infantry, "PLAIN")
+            .unwrap();
+        assert!(!plain.doggie);
+        assert!(plain.not_human && plain.fraidycat);
+        assert_eq!(plain.detection_distance, 0);
+
+        let ship = rules
+            .object_in_category(ObjectCategory::Vehicle, "TESTCARR")
+            .unwrap();
+        assert!(ship.can_beach);
+        assert!(!ship.doggie);
+        assert_eq!(ship.detection_distance, 0);
+    }
+
+    #[test]
+    fn deezire_compat_keys_use_exact_case_sensitive_names() {
+        let ini = IniFile::from_str(
+            "[InfantryTypes]\n0=SENTRY\n[VehicleTypes]\n0=SHIP\n\
+             [SENTRY]\nCanPassiveAcquire=no\ndoggie=yes\ndetectiondistance=8\n\
+             [SHIP]\ncanbeach=yes\n",
+        );
+        let rules = RuleSet::from_ini(&ini).unwrap();
+        let guard = rules
+            .object_in_category(ObjectCategory::Infantry, "SENTRY")
+            .unwrap();
+        assert!(guard.can_passive_acquire);
+        assert!(!guard.doggie);
+        assert_eq!(guard.detection_distance, 0);
+        assert!(
+            !rules
+                .object_in_category(ObjectCategory::Vehicle, "SHIP")
+                .unwrap()
+                .can_beach
+        );
     }
 }

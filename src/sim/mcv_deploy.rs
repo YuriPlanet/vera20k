@@ -33,8 +33,6 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 use crate::sim::world::owner_is_human;
 
-pub(crate) use vera20k_sim_world::sim::mcv_deploy_state::DeployContinuation;
-
 /// TryToDeploy's fallback sites (`0x00B1D010..0x00B1D09C`), offsets from the
 /// unit's cell in visit order: north first, then south, then west and east
 /// along the row. A function-local static filled on first use
@@ -381,7 +379,7 @@ pub(crate) fn guard_queues_unload(
 }
 
 pub(crate) fn is_mcv(interner: &StringInterner, entity: &GameEntity, rules: &RuleSet) -> bool {
-    entity.category() == EntityCategory::Unit
+    entity.category().is_unit()
         && interner
             .object_type(entity.type_ref(), rules)
             .is_some_and(|obj| {
@@ -767,7 +765,7 @@ pub(crate) fn transfer_mind_control_on_deploy(
             let building = substrate
                 .entities
                 .get(to)
-                .is_some_and(|target| target.category() == EntityCategory::Structure);
+                .is_some_and(|target| target.category().is_structure());
             substrate.set_anim_z_adjust(
                 anim,
                 if building {

@@ -49,7 +49,11 @@ fn fixture(input: &Value, other_flags: &str) -> (Simulation, RuleSet) {
         entity.set_category_for_test(category);
         sim.substrate.entities.insert(entity);
     }
-    let (infantry, mission) = sim.substrate.entities.get_mut_with_mission(INFANTRY).unwrap();
+    let (infantry, mission) = sim
+        .substrate
+        .entities
+        .get_mut_with_mission(INFANTRY)
+        .unwrap();
     mission.apply_test_fixture(MissionTestFixture {
         current: MissionId::from_raw(input["current"].as_i64().unwrap() as i32),
         suspended: MissionId::NONE,
@@ -190,16 +194,14 @@ fn one_cell_undeploy_navcom_stays_at_the_separate_conversion_boundary() {
         ),
         InfantryPerCellBuildingAdmission::UndeployBuilding
     );
-    assert!(
-        !sim.infantry_per_cell_building_entry(
-            INFANTRY,
-            &rules,
-            None,
-            &mut crate::sim::world::FrameEffects::default()
-        )
-        .unwrap()
-        .bridge_state_changed
-    );
+    sim.infantry_per_cell_building_entry(
+        INFANTRY,
+        &rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    )
+    .unwrap();
+    assert!(!sim.navigation_requests_bridges_for_test());
     assert!(sim.substrate.entities.contains(INFANTRY));
     assert!(sim.sound_events.is_empty());
     assert_eq!(

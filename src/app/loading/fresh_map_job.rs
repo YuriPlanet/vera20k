@@ -3,8 +3,11 @@
 //! their owned scenario construction data, never references into AppState.
 
 use super::*;
+use crate::app::loading::part::{InPart, LoadPart};
 
 pub(crate) struct FreshMapLoadServices<'a> {
+    pub(crate) world_only_preview: bool,
+    pub(crate) purpose: crate::sim::runtime::ScenarioPurpose,
     pub(crate) gpu: &'a GpuContext,
     pub(crate) batch: &'a BatchRenderer,
     pub(crate) asset_manager: &'a mut AssetManager,
@@ -105,7 +108,16 @@ impl FreshMapLoadJob {
             .take()
             .ok_or_else(|| anyhow::anyhow!("fresh-map continuation already consumed"))?;
         log::debug!(target: "vera20k::loading_attempt", "phase_begin {}", continuation.label);
-        match (continuation.run)(services)? {
+        // A continuation slice is a synchronous long operation on the loading
+        // path (rules, theater, scenario objects); keep the watchdog from
+        // treating its runtime as an ordinary slow tick.
+        let _expected_long = crate::util::observability::SimExpectedLongGuard::enter();
+        let part = match continuation.label {
+            "rules" | "art-metadata" => LoadPart::Rules,
+            "terrain-presentation" | "launch-presentation" | "overlays" => LoadPart::Graphics,
+            _ => LoadPart::Map,
+        };
+        match (continuation.run)(services).in_part(part)? {
             FreshMapLoadStep::Continue(next) => {
                 self.next = Some(next);
                 Ok(None)

@@ -67,6 +67,8 @@ mod score_stats_tests;
 #[cfg(all(test, tests_sim_world_c_o))]
 mod teardown_tests;
 #[cfg(all(test, tests_sim_world_c_o))]
+mod uninit_phase_tests;
+#[cfg(all(test, tests_sim_world_c_o))]
 mod wave_tests;
 
 pub(super) fn insert_entity(sim: &mut Simulation, stable_id: u64, category: EntityCategory) {
@@ -84,7 +86,7 @@ pub(super) fn insert_entity(sim: &mut Simulation, stable_id: u64, category: Enti
         category,
         0,
         5,
-        category != EntityCategory::Infantry,
+        !category.is_infantry(),
     );
     sim.substrate
         .entities
@@ -443,7 +445,7 @@ pub fn refinery_dock_world_with_for_test(
     use crate::sim::bridge_state::BridgeRuntimeState;
     use crate::sim::overlay_grid::OverlayGrid;
     use crate::sim::pathfinding::PathGrid;
-    use crate::sim::pathfinding::zone_map::ZoneGrid;
+    use crate::sim::pathfinding::test_support::ZoneGrid;
     use crate::sim::world::Simulation;
     use crate::sim::world::sim_construction::{intern_rule_type_ids, resolve_type_handles};
     use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;

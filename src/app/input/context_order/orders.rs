@@ -18,7 +18,6 @@ use crate::app::match_runtime::tactical_queries::TargetLineState;
 use crate::app::strings::Strings;
 use crate::app::types::{HoverTargetKind, OrderMode};
 use crate::app::ui_sound::UiSounds;
-use crate::map::entities::EntityCategory;
 use crate::sim::combat::TargetKind;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::intern::InternedId;
@@ -31,6 +30,7 @@ use crate::sim::world::ControlProjection;
 /// repair_rows; Unit738890 converts Repair29 to the ordinary Attack mission.
 /// The self gate and DetermineAction read `current_objects`, the whole
 /// selection; only `receivers` (`click_order_receivers`) get orders.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn unit_repair_branch_orders(
     sim: &crate::sim::world::Simulation,
     rules: &crate::rules::ruleset::RuleSet,
@@ -50,6 +50,31 @@ pub(super) fn unit_repair_branch_orders(
         select_fallback: false,
         selects: false,
     };
+    // A player-controlled healer vehicle clicking itself while carrying a
+    // detonable bomb answers Select instead of detonating.
+    if current_objects == [target.stable_id]
+        && sim
+            .entities()
+            .get(target.stable_id)
+            .is_some_and(|entity| entity.category().is_unit())
+        && super::self_detonates(sim, rules, current_objects, target.stable_id)
+    {
+        let control = sim.control_projection();
+        if healer_object_action_with(
+            sim,
+            &control,
+            rules,
+            target.stable_id,
+            target.stable_id,
+            issuing_house,
+            OrderModifier::Normal,
+            force_move_key,
+        ) == Some(HealerAction::Unit(UnitRepairAction::Select))
+        {
+            output.selects = true;
+            return output;
+        }
+    }
     if modifier == OrderModifier::Shift
         || current_objects == [target.stable_id]
         || target.kind == HoverTargetKind::HiddenEnemy
@@ -171,7 +196,7 @@ pub(super) fn attack_branch_orders(
         let is_structure = sim
             .entities()
             .get(id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Structure);
+            .is_some_and(|entity| entity.category().is_structure());
         if !(force_fire || is_structure || terrain) {
             continue;
         }
@@ -207,6 +232,15 @@ pub(super) fn attack_branch_orders(
         if action == AttackAction::Attack
             && let TargetKind::Entity(target_id) = attack_target
             && ivan_cannot_bomb(sim, rules, id, target_id)
+        {
+            attack_receivers.insert(id);
+            consumed_attack_action = true;
+            continue;
+        }
+        if action == AttackAction::Attack
+            && let TargetKind::Cell(x, y) = attack_target
+            && sim.sees_ice_charge((x, y))
+            && sim.ivan_ice_target(id, (x, y), rules)
         {
             attack_receivers.insert(id);
             consumed_attack_action = true;
@@ -525,6 +559,11 @@ fn emit_resolved_order_voice(
             target_ry,
             ..
         } => Some(TargetKind::Cell(*target_rx, *target_ry)),
+        Command::MegaMission {
+            mission: crate::sim::mission::MissionType::Eaten,
+            destination: Some(destination),
+            ..
+        } => Some(*destination),
         _ => None,
     };
     emit_entity_order_voice(
@@ -570,6 +609,7 @@ fn emit_entity_order_voice(
                     &mut runtime.simulation,
                     &runtime.resources.rules,
                     speaker_id,
+                    target,
                     input.selection_voice_enabled(),
                 )
         {
@@ -658,7 +698,7 @@ pub(super) fn finish_order(
     mut queued: Vec<CommandEnvelope>,
     speaker_id: Option<u64>,
     rally_announce: bool,
-    clicked_cell: Option<(u16, u16)>,
+    clicked_cell: Option<crate::app::input::planning_mode::PlanningCell>,
 ) -> bool {
     let planning = input.planning().active();
     if let Some(runtime) = bus.sim_runtime.runtime() {

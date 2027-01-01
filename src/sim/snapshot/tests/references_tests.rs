@@ -10,6 +10,30 @@ use crate::sim::world::retain_process_state_for_load;
 use crate::sim::world::rng_state;
 
 #[test]
+fn reference_errors_keep_object_order_across_different_link_types() {
+    use crate::sim::combat::TargetKind;
+    use crate::sim::game_entity::GameEntity;
+
+    let mut sim = Simulation::new();
+    let mut first = GameEntity::test_default(1, "MTNK", "Americans", 5, 5);
+    first.seldom.spark_particle_system.set_for_test(Some(888));
+    sim.substrate.entities.insert(first);
+    sim.substrate.entities.insert(GameEntity::test_default(2, "MTNK", "Americans", 6, 5));
+    sim.substrate.entities.attack_target_mut_for_test(2).unwrap()
+        .set_for_test(Some(TargetKind::Entity(999)));
+
+    assert!(matches!(
+        super::super::object_references::restore_object_references(&mut sim),
+        Err(SnapshotRestoreError::UnresolvedObjectReference {
+            source_id: 1,
+            field: "spark_particle_system",
+            target_id: 888,
+            ..
+        })
+    ));
+}
+
+#[test]
 fn restore_validates_references_then_rebuilds_logic_particles_and_cells() {
     use crate::rules::particle_system_type::ParticleSystemTypeId;
     use crate::sim::game_entity::GameEntity;
@@ -855,7 +879,7 @@ fn gsi_04_01_snapshot_handoff_retains_live_process_dummy_without_serializing_it(
     let terrain_template = flat_terrain(2, 2);
     restored.rebuild_caches_after_load(
         terrain_template,
-        crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
+        crate::sim::pathfinding::TerrainSpeedConfig::default(),
         &crate::sim::runtime::SimResources::empty().rules,
     );
     let rebuilt_dummy = restored
@@ -1007,7 +1031,7 @@ fn gsi_04_01_successful_load_restores_real_flags_and_zeroes_only_dummy() {
         .expect("snapshot references restore");
     restored.rebuild_caches_after_load(
         pristine_load_template,
-        crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
+        crate::sim::pathfinding::TerrainSpeedConfig::default(),
         &crate::sim::runtime::SimResources::empty().rules,
     );
     let rebuilt_terrain = restored.map.resolved_terrain.as_ref().unwrap();

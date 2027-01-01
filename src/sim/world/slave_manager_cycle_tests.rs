@@ -10,7 +10,8 @@ use super::harvest_field_oracle_tests::registry;
 use super::slave_manager_oracle_tests::{SlaveScene, row_scene, row_scene_edited};
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::command::{Command, CommandEnvelope};
-use crate::sim::components::NavTargetRef;
+use crate::sim::components::{FootPathQueue, NavTargetRef};
+use crate::sim::game_entity::EntityStoreFixtures;
 use crate::sim::mission::MissionType;
 use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::slave_manager::{ManagerState, SlaveState};
@@ -21,6 +22,7 @@ use crate::sim::world::rally_cell_input::factory_rally_cell_input;
 use crate::sim::world::sim_navigation_rebuild::path_grid_snapshot;
 use crate::sim::world::world_commands::can_issue_local_command;
 use crate::sim::world::world_commands::takes_rally_point;
+use crate::util::direction::DIRECTION_DELTAS;
 
 fn frame(s: &mut SlaveScene) {
     let grid = path_grid_snapshot(&s.scene.sim.map.path_grid);
@@ -145,10 +147,56 @@ fn kill(s: &mut SlaveScene, target: u64, attacker: Option<u64>) {
 
 /// The death arm frees the refinery's slaves (`0x006B0AE0`): the two outside
 /// pass to the killer's house, reset to Guard and cheer, and `SlavesFreeSound`
-/// plays at the first; the one reloading inside dies with the refinery. Once
-/// the cheer has played, an order the new owner gave meanwhile commences.
+/// plays at the first; the one reloading inside dies with the refinery. An
+/// order the new owner gives meanwhile walks the slave off at once, and its
+/// mission commences at the first cell the slave reaches or when the cheer
+/// has played, whichever comes first.
 #[test]
 fn a_destroyed_refinery_frees_its_slaves_to_the_killer() {
+    freed_slaves_obey_the_killer(true, (18, 17));
+}
+
+/// A step due south is done before the cheer is, whichever routing plans it:
+/// reaching that cell commences the queued Move while the slave still cheers.
+#[test]
+fn a_freed_slave_reaching_a_cell_commences_its_move_while_cheering() {
+    for corridor in [true, false] {
+        let walk = freed_slaves_obey_the_killer(corridor, (16, 17));
+        assert!(
+            walk.reached_a_cell,
+            "corridor {corridor}: route {:?}",
+            walk.route.directions()
+        );
+    }
+}
+
+/// Original routing (`AStarCorridor=no`) walks the same order as the original
+/// game does, its diagonal steps first: all eight steps cost alike but for a
+/// tie-break of thousandths, so the search goes by the straight-line distance
+/// left, and a diagonal step leaves less of it than a step south. That step
+/// outlasts the cheer, so the Move waits for the cheer's end.
+#[test]
+fn a_freed_slave_on_the_original_route_commences_its_move_after_the_cheer() {
+    let walk = freed_slaves_obey_the_killer(false, (18, 17));
+    assert_eq!(
+        walk.route.directions(),
+        [3, 3, 4],
+        "south-east twice, then south"
+    );
+    assert_eq!(walk.route.cursor(), 0, "the first step outlasts the cheer");
+}
+
+/// What the ordered slave's walk showed while the cheer played.
+struct CheerWalk {
+    /// Its route as the cheer ended, one direction per step.
+    route: FootPathQueue,
+    /// Whether it had reached a cell on a frame it still cheered.
+    reached_a_cell: bool,
+}
+
+/// Frees the scene's slaves, orders the one at (16,14) to `target` and plays
+/// the cheer out, under the default planner (`corridor`) or original routing.
+fn freed_slaves_obey_the_killer(corridor: bool, target: (u16, u16)) -> CheerWalk {
     let mut s = row_scene(&serde_json::json!({
         "name": "free",
         "nodes": [
@@ -158,6 +206,7 @@ fn a_destroyed_refinery_frees_its_slaves_to_the_killer() {
         ],
         "ore": [[17, 12, 0, 0, 5]],
     }));
+    s.scene.rules.general.astar_corridor = corridor;
     s.scene.rules.general.slaves_free_sound = Some("SlavesFreed".to_string());
     // The killer's house has only a tank when it receives the slaves. Keep
     // that house in play through their cheer and the queued Move.
@@ -178,8 +227,8 @@ fn a_destroyed_refinery_frees_its_slaves_to_the_killer() {
     let ordered = s.slaves[&1];
     let move_order = Command::Move {
         entity_id: ordered,
-        target_rx: 18,
-        target_ry: 17,
+        target_rx: target.0,
+        target_ry: target.1,
     };
     assert!(!can_issue_local_command(
         s.scene.sim.playfield_bounds(),
@@ -248,10 +297,12 @@ fn a_destroyed_refinery_frees_its_slaves_to_the_killer() {
     )));
 
     // The Cheer cannot be interrupted: a Move order given during it walks the
-    // slave off at once, but its mission waits in the queue
-    // (Ready_To_Commence). The Cheer's end, `InfantryClass::DoType_Sequencer`'s
-    // default arm, forces Ready on a standing slave or Walk on a moving one;
-    // the queued Move then commences.
+    // slave off at once, but its mission waits in the queue. Two things end
+    // the wait. Reaching a cell commences whatever is queued, cheering or
+    // not. And the Cheer's end forces Ready on a standing slave or Walk on a
+    // moving one, either of which lets the queued Move commence. Which comes
+    // first is the route's doing: a step due south is done before the cheer
+    // is, a diagonal one outlasts it.
     let tick = s.scene.sim.session.tick();
     queue_command(
         &s.scene.sim.session,
@@ -284,17 +335,64 @@ fn a_destroyed_refinery_frees_its_slaves_to_the_killer() {
             .current()
             .known()
     };
+    // A walk uses up one word of its route for each cell it reaches.
+    let route = |s: &SlaveScene| {
+        s.scene
+            .sim
+            .substrate
+            .entities
+            .get(ordered)
+            .unwrap()
+            .navigation
+            .path_replay()
+            .clone()
+    };
+    let cell = |s: &SlaveScene| {
+        let position = &s
+            .scene
+            .sim
+            .substrate
+            .entities
+            .get(ordered)
+            .unwrap()
+            .position;
+        (i32::from(position.rx()), i32::from(position.ry()))
+    };
+    let start = cell(&s);
     let mut cheered = 0;
+    let mut reached_a_cell = false;
     while doing(&s, s.slaves[&0]) == 32 {
         assert!(cheered < 60, "the cheer ends");
         assert_eq!(
+            doing(&s, ordered),
+            32,
+            "the ordered slave cheers on: frame {cheered}"
+        );
+        if !reached_a_cell && route(&s).cursor() > 0 {
+            reached_a_cell = true;
+            let (dx, dy) = DIRECTION_DELTAS[usize::from(route(&s).directions()[0])];
+            assert_eq!(
+                cell(&s),
+                (start.0 + dx, start.1 + dy),
+                "it stands where its first step leads: frame {cheered}"
+            );
+        }
+        assert_eq!(
             mission(&s, ordered),
-            Some(MissionType::Guard),
-            "the Move waits for the cheer"
+            Some(if reached_a_cell {
+                MissionType::Move
+            } else {
+                MissionType::Guard
+            }),
+            "the Move waits for the first cell or the cheer's end: frame {cheered}"
         );
         frame(&mut s);
         cheered += 1;
     }
+    let walk = CheerWalk {
+        route: route(&s),
+        reached_a_cell,
+    };
     assert!(cheered >= 20, "the cheer plays its 8 frames: {cheered}");
     assert_eq!(
         doing(&s, s.slaves[&0]),
@@ -313,6 +411,7 @@ fn a_destroyed_refinery_frees_its_slaves_to_the_killer() {
         Some(MissionType::Move),
         "the queued Move commences"
     );
+    walk
 }
 
 /// Deploying a Slave Miner (`UnitClass::Deploy`, `deploy_mcv`) and undeploying
@@ -714,7 +813,7 @@ fn a_player_cell_order_relocates_a_refinery_with_its_existing_slave_manager() {
                             .slave_managers
                             .get(entity.stable_id())
                             .is_some()
-                        && entity.category() == crate::map::entities::EntityCategory::Unit
+                        && entity.category().is_unit()
                 })
             {
                 converted = Some(unit.stable_id());
@@ -1243,11 +1342,10 @@ fn refinery_perched_on_cliff_relocates_and_travelling_miner_does_not_deploy_on_c
                 .substrate
                 .slave_managers
                 .records()
-                .iter()
-                .any(|(&id, _)| {
+                .any(|(id, _)| {
                     id != s.master
                         && s.scene.sim.substrate.entities.get(id).is_some_and(|e| {
-                            e.category() == crate::map::entities::EntityCategory::Unit
+                            e.category().is_unit()
                         })
                 })
         {
@@ -1315,7 +1413,7 @@ fn refinery_perched_on_cliff_relocates_and_travelling_miner_does_not_deploy_on_c
                 grid_mut.set_blocked(16, y, true);
             }
             let rebuilt =
-                crate::sim::pathfinding::zone_map::ZoneGrid::following_path_grid(grid_mut);
+                crate::sim::pathfinding::test_support::ZoneGrid::following_path_grid(grid_mut);
             assert!(
                 !rebuilt.can_reach(
                     crate::rules::locomotor_type::MovementZone::Normal,
@@ -1432,4 +1530,275 @@ fn slave_scanning_prefers_same_elevation_ore_over_closer_cliff_ore() {
         Some(NavTargetRef::cell(11, 13)),
         "scanning slave on the plateau must target same-elevation ore (11,13) over closer valley ore (16,13)"
     );
+}
+
+/// A refinery, or a Slave Miner for `owner` "unit", with two slaves outside
+/// and one inside, in a match that also has Russians and a Civilian-side
+/// Neutral house, with or without Fix Original Gameplay Bugs.
+fn slaves_to_credit(fixed: bool, owner: &str) -> (SlaveScene, [crate::sim::intern::InternedId; 2]) {
+    let mut s = row_scene_edited(
+        &serde_json::json!({
+            "name": "credit",
+            "owner": owner,
+            "nodes": [
+                {"state": 1, "cell": [17, 12]},
+                {"state": 1, "cell": [16, 14]},
+                {"state": 0, "cell": [13, 13], "limbo": true},
+            ],
+        }),
+        |text, _| {
+            text.push_str(
+                "[Countries]\n0=Americans\n1=Russians\n2=Neutral\n\
+                 [Sides]\nAllied=Americans\nSoviet=Russians\nCivilian=Neutral\n\
+                 [Americans]\nSide=Allied\n[Russians]\nSide=Soviet\n[Neutral]\nSide=Civilian\n",
+            );
+        },
+    );
+    s.scene.rules.general.fix_original_bugs = fixed;
+    s.scene.sim.session.game_options_mut_for_test().short_game = false;
+    let houses = [("Russians", 1), ("Neutral", 2)].map(|(name, side)| {
+        let house = s.scene.sim.interner.intern(name);
+        s.scene
+            .sim
+            .houses
+            .register(crate::sim::house_state::HouseState::new(
+                house, side, None, true, 0, 10,
+            ));
+        house
+    });
+    (s, houses)
+}
+
+/// The frame's deferred destructors, with the scene's own rules.
+fn release_dead(s: &mut SlaveScene) {
+    s.scene.sim.process_pending_delete_with(
+        &s.scene.rules,
+        &mut crate::sim::world::FrameEffects::default(),
+        1,
+        true,
+    );
+}
+
+fn slave_owners(s: &SlaveScene) -> Vec<crate::sim::intern::InternedId> {
+    [0, 1]
+        .map(|index| {
+            let slave = s
+                .scene
+                .sim
+                .substrate
+                .entities
+                .get(s.slaves[&index])
+                .unwrap();
+            assert_eq!(slave.seldom.slave.owner(), None, "slave {index} is free");
+            slave.owner()
+        })
+        .to_vec()
+}
+
+/// A Lightning Storm's bolts name the storm's house and no attacker
+/// (`0x0053A5BD..0x0053A5D0`). Natively the death arm drops that house
+/// (`0x0070205C`) and the slaves of the refinery it destroys turn neutral;
+/// with the fix they join the storm's owner.
+#[test]
+fn a_lightning_storm_frees_a_refinerys_slaves_to_its_owner_with_the_fix() {
+    use crate::sim::superweapon::lightning_storm::{LightningStorm, ground_strike};
+    for fixed in [false, true] {
+        let (mut s, [russians, neutral]) = slaves_to_credit(fixed, "refinery");
+        s.scene.rules.general.lightning_damage = 100_000;
+        s.scene.rules.general.lightning_warhead = "KILLWH".into();
+        s.scene.sim.lightning_storm = LightningStorm::raging_for_test(russians, (12, 12));
+        for _ in 0..10 {
+            if s.scene.sim.substrate.slave_managers.get(s.master).is_none() {
+                break;
+            }
+            let _ = ground_strike(
+                &mut s.scene.sim,
+                &s.scene.rules,
+                0,
+                Some(registry()),
+                [12 * 256 + 128, 12 * 256 + 128, 0],
+                &mut crate::sim::world::FrameEffects::default(),
+            );
+        }
+        let heir = if fixed { russians } else { neutral };
+        assert_eq!(slave_owners(&s), [heir; 2], "fixed {fixed}");
+    }
+}
+
+/// A Psychic Dominator's strike has no attacker either and names the
+/// Lightning Storm's house (`0x0053B150`), so natively the slaves of the
+/// refinery it destroys turn neutral whether or not a storm rages. With the
+/// fix the strike names the Dominator's owner and they join it, not the owner
+/// of a storm raging elsewhere.
+#[test]
+fn a_dominator_frees_a_refinerys_slaves_to_its_owner_with_the_fix() {
+    use crate::sim::superweapon::lightning_storm::LightningStorm;
+    use crate::sim::superweapon::psychic_dominator::PsychicDominatorState;
+    for (fixed, storm) in [(false, false), (false, true), (true, false), (true, true)] {
+        let (mut s, [russians, neutral]) = slaves_to_credit(fixed, "refinery");
+        s.scene.rules.general.dominator_damage = 100_000;
+        s.scene.rules.general.dominator_warhead = "KILLWH".into();
+        s.scene.rules.general.dominator_capture_range = 0;
+        // Off every frame the scene reaches, so the storm drops no bolt.
+        s.scene.rules.general.lightning_hit_delay = 100_000;
+        s.scene.rules.general.lightning_scatter_delay = 100_000;
+        let americans = s.scene.sim.interner.intern("Americans");
+        for _ in 0..10 {
+            if s.scene.sim.substrate.slave_managers.get(s.master).is_none() {
+                break;
+            }
+            if storm {
+                s.scene.sim.lightning_storm = LightningStorm::raging_for_test(americans, (26, 26));
+            }
+            // Status 2 strikes in the next frame: a missing anim has finished.
+            s.scene.sim.psychic_dominator =
+                PsychicDominatorState::for_test(2, (12, 12), Some(russians), None);
+            frame(&mut s);
+        }
+        assert!(s.scene.sim.substrate.slave_managers.get(s.master).is_none());
+        assert_eq!(s.scene.sim.lightning_storm.first_owner().is_some(), storm);
+        let heir = if fixed { russians } else { neutral };
+        assert_eq!(slave_owners(&s), [heir; 2], "fixed {fixed}, storm {storm}");
+    }
+}
+
+/// With an attacker its own house takes the slaves, whatever house the hit
+/// names; with neither they turn neutral in the fixed game too.
+#[test]
+fn the_fix_credits_a_house_only_for_a_hit_without_an_attacker() {
+    for fixed in [false, true] {
+        for attacked in [false, true] {
+            let (mut s, [russians, neutral]) = slaves_to_credit(fixed, "refinery");
+            let killer = attacked.then(|| {
+                s.scene
+                    .sim
+                    .spawn_object("MTNK", "Russians", 10, 20, 0, &s.scene.rules)
+                    .expect("killer")
+            });
+            let master = s.master;
+            kill(&mut s, master, killer);
+            let heir = if attacked { russians } else { neutral };
+            assert_eq!(
+                slave_owners(&s),
+                [heir; 2],
+                "fixed {fixed}, attacked {attacked}"
+            );
+        }
+    }
+}
+
+/// A vehicle a Magnetron drops on a cell headed by infantry removes the whole
+/// cell without damage (`0x0054CD55..0x0054CD6E`), a deployed Slave Miner
+/// included. With the fix the slaves outside go to whom the game credits:
+/// the Magnetron, else the house recorded with the drop, else the vehicle.
+/// The slave inside dies as that object's kill; a house alone gets none for
+/// it, as natively.
+#[test]
+fn a_dropped_vehicle_frees_the_slaves_of_the_refinery_it_crushes_with_the_fix() {
+    for (fixed, credit) in [
+        (false, "magnetron"),
+        (true, "magnetron"),
+        (true, "house"),
+        (true, "vehicle"),
+    ] {
+        let (mut s, [russians, neutral]) = slaves_to_credit(fixed, "refinery");
+        let sim = &mut s.scene.sim;
+        let magnetron = sim
+            .spawn_object("MTNK", "Russians", 10, 20, 0, &s.scene.rules)
+            .expect("magnetron");
+        let vehicle_owner = if credit == "vehicle" {
+            "Russians"
+        } else {
+            "Americans"
+        };
+        let vehicle = sim
+            .spawn_object("MTNK", vehicle_owner, 12, 20, 0, &s.scene.rules)
+            .expect("vehicle");
+        let passer_by = sim
+            .spawn_object("SLAV", "Americans", 14, 20, 0, &s.scene.rules)
+            .expect("infantry");
+        // The infantryman heads the refinery cell's list; the vehicle is in
+        // the air over it.
+        sim.remove_entity_occupancy(vehicle);
+        sim.remove_entity_occupancy(passer_by);
+        for id in [vehicle, passer_by] {
+            sim.substrate
+                .entities
+                .get_mut(id)
+                .unwrap()
+                .position
+                .put_location(crate::sim::components::DriveCoord::cell(12, 12, 0));
+        }
+        sim.add_entity_occupancy(passer_by);
+        let drop = &mut sim
+            .substrate
+            .entities
+            .get_mut(vehicle)
+            .unwrap()
+            .seldom
+            .drop_credit;
+        match credit {
+            "magnetron" => drop.set_manipulated_by_for_test(Some(magnetron)),
+            "house" => drop.set_warped_by_house_for_test(Some(russians)),
+            _ => {}
+        }
+        s.scene.sim.dropped_impact(
+            vehicle,
+            &s.scene.rules,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        release_dead(&mut s);
+        assert!(s.scene.sim.substrate.slave_managers.get(s.master).is_none());
+        let heir = if fixed { russians } else { neutral };
+        assert_eq!(slave_owners(&s), [heir; 2], "fixed {fixed}, {credit}");
+        // The infantryman, the two slaves taken over (`0x0070164D`) and the
+        // one inside.
+        let kills = match (fixed, credit) {
+            (false, _) => 1,
+            (true, "house") => 3,
+            (true, _) => 4,
+        };
+        assert_eq!(
+            s.scene.sim.houses[&russians].stats().units_killed(),
+            kills,
+            "fixed {fixed}, {credit}"
+        );
+    }
+}
+
+/// A Slave Miner a Magnetron drops is removed after its fall's two bullets
+/// without further damage (`0x00746381`; this scene has no `DeathWeapon=`, so
+/// they leave it standing). With the fix its slaves outside go to the
+/// Magnetron's house; a drop nobody is credited with leaves them neutral.
+#[test]
+fn a_dropped_slave_miner_frees_its_slaves_to_the_magnetron_with_the_fix() {
+    for (fixed, credited) in [(false, true), (true, true), (true, false)] {
+        let (mut s, [russians, neutral]) = slaves_to_credit(fixed, "unit");
+        let magnetron = s
+            .scene
+            .sim
+            .spawn_object("MTNK", "Russians", 10, 20, 0, &s.scene.rules)
+            .expect("magnetron");
+        let master = s.master;
+        let miner = s.scene.sim.substrate.entities.get_mut(master).unwrap();
+        miner.lift_mut().set_swap_active_for_test(true);
+        miner
+            .seldom
+            .drop_credit
+            .set_manipulated_by_for_test(credited.then_some(magnetron));
+        s.scene.sim.jumpjet_crash_impact(
+            master,
+            &s.scene.rules,
+            Some(registry()),
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        release_dead(&mut s);
+        assert!(s.scene.sim.substrate.slave_managers.get(master).is_none());
+        let heir = if fixed && credited { russians } else { neutral };
+        assert_eq!(
+            slave_owners(&s),
+            [heir; 2],
+            "fixed {fixed}, credited {credited}"
+        );
+    }
 }

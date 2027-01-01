@@ -143,6 +143,7 @@ impl PrismScene {
         .unwrap();
         let shot = world_fire::AdmittedFire {
             prepared: None,
+            attacker_override: None,
             snap: build_attacker_snapshot(
                 actor,
                 actor_hot.body_facing(),
@@ -164,6 +165,7 @@ impl PrismScene {
             &mut CombatEmit::default(),
             None,
             &mut FrameEffects::default(),
+            true,
         )
         .expect("retail Comet launch")
     }
@@ -352,9 +354,10 @@ fn terrain_bullet_expiry_matches_original_live_observer() {
         super::projectile_delivery::admit_fired_bullet(
             &mut scene.world,
             &scene.rules,
-            weapon,
+            weapon.range_leptons,
             child,
             bullet,
+            false,
         );
         let check = |scene: &PrismScene, expected: &serde_json::Value| {
             let tree = &scene.world.terrain_objects.objects()[&tree_id];
@@ -402,13 +405,13 @@ fn terrain_bullet_expiry_matches_original_live_observer() {
             distance_leptons: 0,
             warhead_ref: scene.world.interner.intern("HE"),
             near_center_ic_isolation_eligible: true,
+            ignore_defenses: false,
         };
         let mut run = world_receiver::ReceiverRun::default();
         world_receiver::commit_terrain(
             &mut scene.world,
             &mut run,
             event,
-            false,
             &scene.rules,
             None,
             &mut Vec::new(),
@@ -1025,7 +1028,12 @@ fn building_bounce_places_child_at_get_coords_and_beam_at_target_offset() {
         .spawn_object("GAYARD", "Russians", 18, 15, 0, &scene.rules)
         .unwrap();
     scene.world.map.resolved_terrain = terrain;
-    let (target, target_status) = scene.world.substrate.entities.get_with_status(yard).unwrap();
+    let (target, target_status) = scene
+        .world
+        .substrate
+        .entities
+        .get_with_status(yard)
+        .unwrap();
     let center = crate::sim::movement::ground_pose::object_get_coords(
         target,
         target_status.on_bridge(),

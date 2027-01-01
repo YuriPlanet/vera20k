@@ -147,7 +147,7 @@ pub fn shell_error_card(
             let advice = match files.copy_game_to() {
                 Some(folder) => tr_fill(
                     "VERA:GameFilesAdviceCopy",
-                    &[("own_folder", &folder.display()), ("config", &config)],
+                    &[("own_folder", &folder.display())],
                 ),
                 None => tr_fill(
                     match windows {
@@ -729,11 +729,24 @@ pub fn open_launcher_options_dialog(
         options_profile,
         &copilots_dirs,
     );
-    let plan = crate::app::persistence::play_profiles::menu_plan(
+    let mut plan = crate::app::persistence::play_profiles::menu_plan(
         config.game_config().map(|cfg| cfg.paths.settings_dir()),
         config.active_mod_profile(),
         options_profile,
     );
+    // A profile that hides Extensions must not hide an installed co-pilot or
+    // a permission to give orders: this page is where both are changed.
+    dialog.set_other_automation(
+        main_menu.options_have_map_module()
+            || crate::app::input::hotkeys::offline_controller_configured()
+            || process_assets.manager().and_then(|assets| assets.mod_dir())
+                .is_some_and(crate::app::mods::has_client_module),
+    );
+    if dialog.shows_automation() {
+        plan.surface_element(crate::util::play_profiles::UiElement::Options(
+            crate::util::play_profiles::OptionsControlKey::ExtensionsPage,
+        ));
+    }
     let has_mods = crate::ui::main_menu_dialogs::options::HAS_MODS
         && (config.active_mod_profile().is_some()
             || config
@@ -758,6 +771,52 @@ pub fn open_launcher_options_dialog(
             .unwrap_or(crate::ui::main_menu_dialogs::options::Category::LauncherMain),
     );
     main_menu.set_options_dialog(Some(dialog));
+}
+
+/// Options slides back in on `category`'s column.
+pub fn select_options_category(
+    chrome: &mut ShellChromeOwner,
+    main_menu: &mut MainMenuOwner,
+    dialogs: &mut DialogController,
+    category: crate::ui::main_menu_dialogs::options::Category,
+) {
+    if let Some(dialog) = main_menu.options_dialog_mut() {
+        dialog.select_category(category);
+        crate::app::frontend::shell_chrome::invalidate_main_menu_dialog_instance(chrome, dialogs);
+    }
+}
+
+/// Android Back on an Options category: Options slides back in on its main
+/// column with no row hovered.
+#[cfg(target_os = "android")]
+#[allow(clippy::too_many_arguments)]
+pub fn return_to_launcher_main(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    chrome: &mut ShellChromeOwner,
+    main_menu: &mut MainMenuOwner,
+    dialogs: &mut DialogController,
+    options_profile: &RetailOptionsProfile,
+    plan: crate::util::play_profiles::MenuPlan,
+    has_mods: bool,
+) {
+    use crate::ui::main_menu_dialogs::options::Category;
+    let layout = shell_layout::launcher_options_layout(
+        platform,
+        renderer,
+        chrome.screen(),
+        options_profile,
+        Category::LauncherMain,
+        plan,
+        has_mods,
+    );
+    let Some(dialog) = main_menu.options_dialog_mut() else {
+        return;
+    };
+    dialog.select_category(Category::LauncherMain);
+    dialog.shell_mouse_move(-1, -1, &layout);
+    crate::app::frontend::shell_chrome::invalidate_main_menu_dialog_instance(chrome, dialogs);
+    chrome.status_line_mut().reset();
 }
 
 /// Build Options dialog state from current values.
@@ -1188,7 +1247,7 @@ pub fn open_shell_notice(
         dialogs,
         process_assets,
         options_profile,
-        crate::ui::shell::modal::ShellBox::notice(text, ok),
+        crate::ui::shell::modal::ShellBox::readable_notice(text, ok),
         Purpose::Notice,
     );
 }
@@ -1322,7 +1381,8 @@ mod status_error_tests {
         assert!(text.contains("VERA20k/logs/ra2.log"), "{text}");
 
         let (_, text) = shell_error_card(true, &files, false, None, Some(log), "missing");
-        assert!(text.contains("Copy vera20k.exe"), "{text}");
+        assert!(text.contains("Change Game Folder"), "{text}");
+        assert!(text.contains("Or copy vera20k.exe"), "{text}");
 
         files.own_game_folder = Some("~/.local/share/VERA20k/ra2".into());
         let (title, text) = shell_error_card(false, &files, false, None, Some(log), "missing");
@@ -1331,7 +1391,7 @@ mod status_error_tests {
             text.contains("press Try Again:\n~/.local/share/VERA20k/ra2"),
             "{text}"
         );
-        assert!(text.contains("VERA20k/VERA.INI"), "{text}");
+        assert!(text.contains("Change Game Folder"), "{text}");
     }
 
     #[test]

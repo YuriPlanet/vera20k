@@ -20,6 +20,8 @@ pub const NATIVE_REPLAY_SCENARIO_NAME_LEN: usize = 0x104;
 /// Raw retail options block stored at the end of the native header.
 pub const NATIVE_REPLAY_OPTIONS_LEN: usize = 0xb8;
 /// Current JSON replay log format version.
+/// Version 7 admits the per-building superweapon command
+/// (`SuperBuildingPlaceRecord`, 0x35), which version 6 cannot run.
 pub const REPLAY_VERSION: u32 = 7;
 
 /// Malformed native recording data.

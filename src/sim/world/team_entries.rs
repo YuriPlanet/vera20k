@@ -166,6 +166,8 @@ impl Simulation {
             &self.interner,
             &self.terrain_objects,
             &self.house_alliances,
+            &self.houses,
+            &self.bombs,
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
             self.session.binary_frame(),
@@ -329,6 +331,53 @@ impl Simulation {
             teams.reinforcements
         };
         bring(self, team_type, waypoint, rules, registry, frame_effects)
+    }
+
+    /// Phobos action 901 ([`crate::sim::drivers::TeamDriver::dropship_transport`]):
+    /// whether the dropship's team arrived. Without the team scripts it fails.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn dropship_transport(
+        &mut self,
+        team_type: InternedId,
+        ship: i32,
+        persistent: bool,
+        owner_override: Option<i32>,
+        rules: &RuleSet,
+        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        frame_effects: &mut crate::sim::world::FrameEffects<'_>,
+    ) -> bool {
+        let Some(teams) = team_scripts(self.team_driver, &*self.team_script_vm) else {
+            DormantTeams::reinforcements_without_scripts(&mut *self.team_script_vm);
+            return false;
+        };
+        (teams.dropship_transport)(
+            self,
+            team_type,
+            ship,
+            persistent,
+            owner_override,
+            rules,
+            registry,
+            frame_effects,
+        )
+    }
+}
+
+impl Simulation {
+    /// VERA `DropshipDelivery=Chrono` ([`crate::sim::drivers::TeamDriver::chrono_arrival`]):
+    /// whether any unit arrived. Without the team scripts none does.
+    pub(crate) fn chrono_loadout_arrival(
+        &mut self,
+        owner: InternedId,
+        units: &[crate::sim::dropship_loadout::LoadoutType],
+        cell: (i16, i16),
+        rules: &RuleSet,
+        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        frame_effects: &mut crate::sim::world::FrameEffects<'_>,
+    ) -> bool {
+        team_scripts(self.team_driver, &*self.team_script_vm).is_some_and(|teams| {
+            (teams.chrono_arrival)(self, owner, units, cell, rules, registry, frame_effects)
+        })
     }
 }
 

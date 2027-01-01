@@ -45,12 +45,7 @@ fn post_foot_dead_aircraft_skips_sink_suffix() {
     ));
     sim.parasite_attach(drone, Some(aircraft), &rules, &mut FrameEffects::default());
     assert_eq!(
-        sim.substrate
-            .entities
-            .get(aircraft)
-            .unwrap()
-            .parasite()
-            .eater(),
+        sim.substrate.entities.parasite(aircraft).eater(),
         Some(drone)
     );
     // Two real damage deliveries establish Health50 with the third due at121.

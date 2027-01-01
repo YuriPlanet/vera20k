@@ -51,7 +51,7 @@ use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
@@ -229,81 +229,6 @@ pub use vera20k_sim_world::sim::movement::teleport_state::{
     ChronoWarp, ChronoWarpDelay, TeleportPhase, TeleportRuntime, TeleportState, WarpInExtraDelay,
 };
 
-impl crate::sim::game_entity::GameEntity {
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn chrono_warp_for_test(&self) -> Option<&ChronoWarp> {
-        self.chrono_warp()
-    }
-
-    /// The Chronosphere warp, on the active Teleport or one a Drive suspended:
-    /// it holds the owner's `+0x271` and `+0x27C` whichever locomotor is active.
-    pub(crate) fn chrono_warp(&self) -> Option<&ChronoWarp> {
-        self.locomotor.as_ref()?.warp_teleport()?.chrono()
-    }
-
-    pub(crate) fn chrono_warp_mut(&mut self) -> Option<&mut ChronoWarp> {
-        self.locomotor.as_mut()?.warp_teleport_mut()?.chrono_mut()
-    }
-
-    /// The warp on the active Teleport, whose Process runs its states: this
-    /// Teleport's own state (`+0x38`, `0x0071935F`) or the owner's latch
-    /// (`0x00719351`), which only the active warp Teleport holds.
-    pub(crate) fn active_chrono_warp(&self) -> Option<&ChronoWarp> {
-        self.locomotor.as_ref()?.teleport_runtime()?.chrono()
-    }
-
-    /// Techno `+0x27C`, the Chronosphere's warp latch.
-    pub fn chrono_warp_latch(&self) -> bool {
-        self.chrono_warp().is_some_and(ChronoWarp::latched)
-    }
-
-    /// View of the owned Teleport effect, including a suspended instance.
-    /// Active locomotor queries and Process use only the active payload.
-    pub fn teleport_state(&self) -> Option<&TeleportState> {
-        self.locomotor.as_ref()?.teleport_effect_state()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn install_teleport_state_for_test(&mut self, state: Option<TeleportState>) {
-        use super::locomotor::LocomotorState;
-        if self
-            .locomotor
-            .as_ref()
-            .is_none_or(|l| !l.has_teleport_instance())
-        {
-            if state.is_none() {
-                return;
-            }
-            let teleport = LocomotorState::for_test_kind(LocomotorKind::Teleport);
-            if let Some(active) = self.locomotor.take() {
-                // Supplied Foot warp flags must not reclassify an already
-                // active Walk/Drive fixture or discard its paid state. Keep
-                // the effect in the same suspended-instance view used above.
-                self.locomotor = Some(super::locomotion::piggyback::suspend_effect_for_test(
-                    active, teleport,
-                ));
-            } else {
-                self.locomotor = Some(teleport);
-            }
-        }
-        let runtime = self
-            .locomotor
-            .as_mut()
-            .unwrap()
-            .teleport_instance_for_test_mut()
-            .unwrap();
-        runtime.install_state_for_test(state);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn teleport_state_for_test_mut(&mut self) -> Option<&mut TeleportState> {
-        self.locomotor
-            .as_mut()?
-            .teleport_instance_for_test_mut()?
-            .warp_mut_for_test()
-    }
-}
-
 /// The four chrono-delay inputs (`ChronoTrigger`, `ChronoDistanceFactor`,
 /// `ChronoMinimumDelay`, `ChronoRangeMinimum`), taken from `[General]` or from
 /// a Phobos type override.
@@ -426,6 +351,84 @@ impl crate::sim::world::Simulation {
     }
 }
 
+/// Move_To's entry refusals (`0x0071810D..0x0071814E`), which end the request
+/// before it moves anyone.
+///
+/// Ares 3.0 TeleportLocomotionClass_ILocomotion_MoveTo_Deactivated
+/// (1005D3E0, hook 0x71810D), first: a deactivated owner, or one whose
+/// locomotor is powered off, refuses too. Then the owner's vt+0x37C
+/// (`0x0071810D`), its vt+0x380 and the warp bytes.
+fn teleport_request_refused(
+    entities: &EntityStore,
+    binary_frame: u32,
+    id: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> bool {
+    let Some((actor, status)) = entities.get_with_status(id) else {
+        return true;
+    };
+    let ares_refuses = rules.ares_form()
+        && (status.is_offline()
+            || !actor
+                .locomotor
+                .as_ref()
+                .is_some_and(|locomotor| locomotor.is_powered()));
+    ares_refuses
+        || actor.is_under_emp(entities.unit_death_counter(id).unwrap_or_default())
+        || entities.parasite(id).is_paralyzed(binary_frame)
+        || status.is_warped_out()
+        || actor.is_warping_in()
+}
+
+impl crate::sim::world::Simulation {
+    /// Move_To's Scatter (`0x0071816F..0x0071819F`), made ahead of
+    /// [`teleport_move_to`]: an infantryman leaving Limbo (Techno `+0x1F8`)
+    /// asks everyone on the ground list of the requested cell, friend or foe,
+    /// to clear it: `Scatter_Objects(null, 1, 1, 0)`. Its last argument picks
+    /// the ground list under a bridge too.
+    ///
+    /// Each walker's first step inside his Scatter (`0x0051D478`) frees his
+    /// place, which ResolveDestination reads next. A batched path search
+    /// would answer a frame too late, so these searches run at once.
+    pub(super) fn teleport_unlimbo_scatter(
+        &mut self,
+        id: u64,
+        requested: DriveCoord,
+        rules: &crate::rules::ruleset::RuleSet,
+        frame_effects: &mut crate::sim::world::FrameEffects<'_>,
+    ) {
+        if !self
+            .substrate
+            .entities
+            .get(id)
+            .is_some_and(|actor| actor.seldom.setter_force_reassign.is_raised())
+            || teleport_request_refused(
+                &self.substrate.entities,
+                self.session.binary_frame(),
+                id,
+                rules,
+            )
+        {
+            return;
+        }
+        super::scatter_cell_objects(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.interner,
+            &self.houses,
+            ((requested.x / 256) as u16, (requested.y / 256) as u16),
+            crate::sim::movement::locomotor::MovementLayer::Ground,
+            None,
+            super::CellScatter::Insist,
+            rules,
+        );
+        let batch = self.path_batch.take();
+        self.apply_call_follow_ups(rules, frame_effects);
+        self.path_batch = batch;
+    }
+}
+
 pub(crate) fn teleport_move_to(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
@@ -462,9 +465,9 @@ pub(crate) fn teleport_move_to(
     use crate::sim::movement::locomotor::MovementLayer;
 
     let target = ((requested.x / 256) as u16, (requested.y / 256) as u16);
-    let (actor, status) = substrate
+    let actor = substrate
         .entities
-        .get_with_status(id)
+        .get(id)
         .ok_or("Teleport MoveTo lost owner")?;
     if actor
         .locomotor
@@ -474,34 +477,14 @@ pub(crate) fn teleport_move_to(
     {
         return Ok(false);
     }
-    // Ares 3.0 TeleportLocomotionClass_ILocomotion_MoveTo_Deactivated
-    // (1005D3E0, hook 0x71810D), first: a deactivated owner, or one whose
-    // locomotor is powered off, refuses too. Then the owner's vt+0x37C
-    // (`0x0071810D`), its vt+0x380 and the warp bytes.
-    let ares_refuses = rules.ares_form()
-        && (status.is_offline()
-            || !actor
-                .locomotor
-                .as_ref()
-                .is_some_and(|locomotor| locomotor.is_powered()));
-    if ares_refuses
-        || actor.is_under_emp(
-            substrate
-                .entities
-                .unit_death_counter(id)
-                .unwrap_or_default(),
-        )
-        || actor.parasite().is_paralyzed(session.binary_frame())
-        || status.is_warped_out()
-        || actor.is_warping_in()
-    {
+    if teleport_request_refused(&substrate.entities, session.binary_frame(), id, rules) {
         // The refusal's NavCom store (`0x00718213`).
         let entity = substrate.entities.get_mut(id).unwrap();
         let note = entity.note_names();
         entity.navigation.store_nav_com(None, note);
         return Ok(false);
     }
-    let infantry = actor.category() == EntityCategory::Infantry;
+    let infantry = actor.category().is_infantry();
     let latched = actor.chrono_warp_latch();
     let physical = super::ground_pose::position_world_coord(&actor.position);
     let marked = actor
@@ -1681,6 +1664,7 @@ mod cell_destination_tests;
 #[cfg(all(test, tests_sim_movement))]
 mod tests {
     use super::*;
+    use crate::sim::game_entity::GameEntityFixtures;
 
     use crate::rules::locomotor_type::LocomotorKind;
     use crate::sim::game_entity::GameEntity;
@@ -1708,10 +1692,9 @@ mod tests {
         actor.seldom.warp_in_extra_delay.keep_until(2);
         sim.substrate.entities.insert(actor);
         let mut ctx = crate::sim::world::ObjectAiCtx::default();
-        let mut changed = false;
         // `LastWarpInDelay` freezes the frame whose AI runs before its tail
         // takes the count, so two frames hold and the third resumes.
-        assert!(sim.temporal_ai_prologue(1, &rules, &mut ctx, &mut changed));
+        assert!(sim.temporal_ai_prologue(1, &rules, &mut ctx));
         assert_eq!(
             sim.substrate
                 .entities
@@ -1731,10 +1714,10 @@ mod tests {
             .seldom
             .warp_in_extra_delay
             .keep_until(3);
-        assert!(sim.temporal_ai_prologue(1, &rules, &mut ctx, &mut changed));
-        assert!(sim.temporal_ai_prologue(1, &rules, &mut ctx, &mut changed));
-        assert!(sim.temporal_ai_prologue(1, &rules, &mut ctx, &mut changed));
-        assert!(!sim.temporal_ai_prologue(1, &rules, &mut ctx, &mut changed));
+        assert!(sim.temporal_ai_prologue(1, &rules, &mut ctx));
+        assert!(sim.temporal_ai_prologue(1, &rules, &mut ctx));
+        assert!(sim.temporal_ai_prologue(1, &rules, &mut ctx));
+        assert!(!sim.temporal_ai_prologue(1, &rules, &mut ctx));
         assert_eq!(
             sim.substrate
                 .entities
@@ -1906,12 +1889,10 @@ mod tests {
                 .attack_target_mut_for_test(1)
                 .unwrap()
                 .set_for_test(Some(crate::sim::combat::TargetKind::Entity(2)));
-            let mut bridge_changed = false;
             assert!(!sim.temporal_ai_prologue(
                 1,
                 &rules,
                 &mut crate::sim::world::ObjectAiCtx::default(),
-                &mut bridge_changed,
             ));
             let (actor, actor_status) = sim.substrate.entities.get_with_status(1).unwrap();
             assert_eq!(
@@ -1928,7 +1909,6 @@ mod tests {
                 actor_status.in_limbo(),
                 input["in_limbo"].as_bool().unwrap()
             );
-            assert!(!bridge_changed);
         }
     }
 

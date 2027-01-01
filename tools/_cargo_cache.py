@@ -170,6 +170,7 @@ def _inspection_revision() -> str:
     # existence/identity is checked afresh each pass, including missing paths.
     files = [Path(__file__), Path(__file__).with_name('_cargo_macho.py'),
              Path(__file__).with_name('_cargo_pe.py'),
+             Path(__file__).with_name('_cargo_elf.py'),
              Path(__file__).with_name('cargo_run.py')]
     digest = hashlib.sha256()
     for path in files:
@@ -706,6 +707,9 @@ def _dependencies(binary: Path) -> set[Path]:
             _embedded_dwarf(binary, 'objdump', '--dwarf=', required=True)
         return set()
     if magic == b'\x7fELF':
+        from tools._cargo_elf import may_hold_debug_information
+        if not may_hold_debug_information(binary):
+            return set()
         # GNU readelf supports this complete DWARF/link inspection. llvm-readelf
         # does not expose --debug-dump=info; do not infer compatible options.
         # https://sourceware.org/binutils/docs/binutils/readelf.html

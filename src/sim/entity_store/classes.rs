@@ -25,8 +25,8 @@ impl Class {
         match self {
             Self::All => true,
             Self::Foot => tag.is_foot(),
-            Self::Infantry => tag == EntityCategory::Infantry,
-            Self::Building => tag == EntityCategory::Structure,
+            Self::Infantry => tag.is_infantry(),
+            Self::Building => tag.is_structure(),
         }
     }
 }
@@ -51,14 +51,14 @@ impl Counts {
 
     fn add(&mut self, tag: EntityCategory) {
         self.all += 1;
-        self.infantry += u32::from(tag == EntityCategory::Infantry);
-        self.buildings += u32::from(tag == EntityCategory::Structure);
+        self.infantry += u32::from(tag.is_infantry());
+        self.buildings += u32::from(tag.is_structure());
     }
 
     fn remove(&mut self, tag: EntityCategory) {
         self.all -= 1;
-        self.infantry -= u32::from(tag == EntityCategory::Infantry);
-        self.buildings -= u32::from(tag == EntityCategory::Structure);
+        self.infantry -= u32::from(tag.is_infantry());
+        self.buildings -= u32::from(tag.is_structure());
     }
 }
 
@@ -171,11 +171,13 @@ impl EntityStore {
         Some(self.cols.slots.ids()[row])
     }
 
-    pub(crate) fn techno_registry_at(&self, index: usize) -> Option<u64> {
+    /// House-wide transfers visit every registered row, including ones
+    /// awaiting physical removal at the end of this frame.
+    pub fn techno_registry_at(&self, index: usize) -> Option<u64> {
         self.registry_at(Class::All, index)
     }
 
-    pub(crate) fn techno_registry_len(&self) -> usize {
+    pub fn techno_registry_len(&self) -> usize {
         self.len()
     }
 
@@ -195,16 +197,16 @@ impl EntityStore {
         self.cols.classes.total().len(Class::Foot)
     }
 
-    pub(crate) fn infantry_registry_at(&self, index: usize) -> Option<u64> {
+    pub fn infantry_registry_at(&self, index: usize) -> Option<u64> {
         self.registry_at(Class::Infantry, index)
     }
 
-    pub(crate) fn infantry_registry_len(&self) -> usize {
+    pub fn infantry_registry_len(&self) -> usize {
         self.cols.classes.total().len(Class::Infantry)
     }
 
     /// Read-only walks can filter the column directly in construction order.
-    pub(crate) fn ids_of_categories(&self, keep: impl Fn(EntityCategory) -> bool) -> Vec<u64> {
+    pub fn ids_of_categories(&self, keep: impl Fn(EntityCategory) -> bool) -> Vec<u64> {
         self.check_attached();
         self.cols
             .slots
@@ -216,7 +218,7 @@ impl EntityStore {
     }
 }
 
-#[cfg(all(test, tests_sim_c_g))]
+#[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::*;
     use std::collections::BTreeMap;

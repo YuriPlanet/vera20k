@@ -65,7 +65,7 @@ HealthText.Yellow.Style=PERCENT
 RESIDUAL: VERA measures the GAME.FNT text with the retail `BitFont` atlas (cell height
 17) and matches the native RGB565 text colour round trip; any 1 px difference from
 `BitFont__MeasureText` is not investigated. During wheel zoom the status pass scales
-health text and SHP digits with the tactical view while the stock pips stay fixed-pixel.
+health text, SHP digits and stock pips with the tactical view at every scale.
 Both `PrintOffset=` (the key the local KratosPP source reads) and the manual's `Offset=`
 are accepted; when both are present `Offset=` wins. `IsHouseColor`, `MaxFrameIndex`,
 `Wrap` and `NoNumbers` are not ported.

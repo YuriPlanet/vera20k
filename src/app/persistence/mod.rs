@@ -20,6 +20,8 @@ pub(crate) use resource_load::{PreparedSavedGame, SavedGamePreparationView};
 pub(crate) use state::{PersistenceState, PreparedLoadError};
 #[cfg(target_os = "android")]
 pub(crate) use vera20k_app_leaf::app::persistence::chat_hint;
+#[cfg(target_os = "horizon")]
+pub(crate) use vera20k_app_leaf::app::persistence::controller;
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) use vera20k_app_leaf::app::persistence::startup_backend;
 pub(crate) use vera20k_app_leaf::app::persistence::{
@@ -159,7 +161,7 @@ impl PreparedLoad {
         process: crate::sim::world::SnapshotProcessState<'_>,
         rules: &RuleSet,
         terrain_template: ResolvedTerrainGrid,
-        terrain_speed_config: crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig,
+        terrain_speed_config: crate::sim::pathfinding::TerrainSpeedConfig,
         cells: crate::sim::snapshot::PlayerSaveCells<'_, '_>,
     ) -> Result<Self, PreparedLoadError> {
         let saved_sidebar_order = snapshot.sidebar_order().cloned();

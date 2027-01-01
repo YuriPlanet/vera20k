@@ -88,6 +88,8 @@ pub struct SkirmishScenarioRecord {
     pub max_players: Option<u8>,
     pub official: bool,
     pub kind: SkirmishScenarioKind,
+    /// The local map header advertises a client module. Options needs no second map scan.
+    pub has_ui_module: bool,
 }
 
 impl SkirmishScenarioRecord {
@@ -129,6 +131,7 @@ impl SkirmishScenarioRecord {
             min_players: valid_player_count(basic.read_int("MinPlayers", -1)),
             max_players: valid_player_count(basic.read_int("MaxPlayers", -1)),
             official: basic.read_bool("Official", false),
+            has_ui_module: ini.section(crate::map::ext_module_pack::UI_PACK).is_some(),
             kind: SkirmishScenarioKind::ConcreteMap,
         }
     }
@@ -180,6 +183,7 @@ impl SkirmishScenarioRecord {
             min_players: Some(RANDOM_MAP_MIN_PLAYERS),
             max_players: Some(RANDOM_MAP_MAX_PLAYERS),
             official: true,
+            has_ui_module: false,
             kind: SkirmishScenarioKind::RandomMapSentinel,
         }
     }
@@ -201,6 +205,7 @@ impl SkirmishScenarioRecord {
             min_players: None,
             max_players: None,
             official: false,
+            has_ui_module: false,
             kind: SkirmishScenarioKind::ConcreteMap,
         }
     }
@@ -219,16 +224,21 @@ impl SkirmishScenarioRecord {
 }
 
 fn source_for_file_name(file_name: &str) -> SkirmishScenarioSource {
-    let ext = std::path::Path::new(file_name)
+    let path = std::path::Path::new(file_name);
+    if crate::map::source::is_yro_map_name(path) {
+        return SkirmishScenarioSource::LooseYro(file_name.to_string());
+    }
+    if crate::map::source::is_custom_map_name(path) {
+        return SkirmishScenarioSource::LooseMap(file_name.to_string());
+    }
+    if path
         .extension()
         .and_then(|ext| ext.to_str())
-        .map(str::to_ascii_lowercase);
-    match ext.as_deref() {
-        Some("yro") => SkirmishScenarioSource::LooseYro(file_name.to_string()),
-        Some("map" | "yrm" | "mpr") => SkirmishScenarioSource::LooseMap(file_name.to_string()),
-        Some("pkt") => SkirmishScenarioSource::LoosePkt(file_name.to_string()),
-        _ => SkirmishScenarioSource::Synthetic,
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("pkt"))
+    {
+        return SkirmishScenarioSource::LoosePkt(file_name.to_string());
     }
+    SkirmishScenarioSource::Synthetic
 }
 
 fn valid_player_count(value: i32) -> Option<u8> {
@@ -364,6 +374,21 @@ mod tests {
             &format!("{name}.yrm"),
             &ini,
         )
+    }
+
+    #[test]
+    fn copilot_permission_recognizes_a_map_client_without_loading_it() {
+        let header = |pack| {
+            SkirmishScenarioRecord::concrete_from_ini(
+                0,
+                SkirmishScenarioSource::LooseMap("Map.yrm".into()),
+                "Map.yrm",
+                &IniFile::from_str(&format!("[Basic]\nName=Map\n[{pack}]\n1=payload\n")),
+            )
+        };
+        assert!(header("VeraWasmUIPack").has_ui_module);
+        assert!(!header("VeraWasmRulesPack").has_ui_module);
+        assert!(!record(0, "Plain", "standard").has_ui_module);
     }
 
     #[test]
@@ -504,5 +529,26 @@ mod tests {
             records[0].multiplayer_start_waypoints.is_empty(),
             "upsert must not preserve fabricated starts on the sentinel"
         );
+    }
+
+    #[test]
+    fn source_for_file_name_routes_declared_extensions() {
+        assert_eq!(
+            source_for_file_name("Arena.YRO"),
+            SkirmishScenarioSource::LooseYro("Arena.YRO".to_string())
+        );
+        for name in ["Arena.MAP", "Arena.yrm", "Arena.MPR"] {
+            assert_eq!(
+                source_for_file_name(name),
+                SkirmishScenarioSource::LooseMap(name.to_string())
+            );
+        }
+        assert_eq!(
+            source_for_file_name("Catalog.PKT"),
+            SkirmishScenarioSource::LoosePkt("Catalog.PKT".to_string())
+        );
+        for name in ["Arena.mmx", "NoExtension"] {
+            assert_eq!(source_for_file_name(name), SkirmishScenarioSource::Synthetic);
+        }
     }
 }

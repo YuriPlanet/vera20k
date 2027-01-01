@@ -13,6 +13,7 @@
 //! - `production_sell`: building sale
 //! - `production_tech`: the player's build options and factory matching
 
+mod build_limit_group;
 mod can_build;
 mod factory_ai;
 mod factory_lifecycle;
@@ -34,7 +35,6 @@ mod production_placement;
 mod production_queue;
 mod production_refinery;
 mod production_repair;
-pub(crate) use production_repair::{AiSellRepair, RepairByte};
 mod production_sell;
 pub(crate) mod production_spawn;
 mod production_tech;
@@ -43,6 +43,7 @@ mod wall_placement;
 // Re-export everything so external code can still use `production::X`.
 pub use self::demand::{Demand, DemandQueue};
 pub use self::factory::ALL_FACTORY_KINDS;
+pub use self::factory_world::extra_factory_duration;
 pub(crate) use self::factory::AbandonedObject;
 pub use self::factory::{
     CancelOutcome, Factory, FactoryHolder, FactoryRegistry, FactoryView,
@@ -76,20 +77,23 @@ pub use self::per_factory::{
 };
 pub(crate) use self::per_factory::{
     cancel_object_demand, deliver_completed_per_factory_mobiles,
-    publish_completed_per_factory_buildings, pull_waiting_demands, queue_object_demand,
-    suspend_at_factory,
+    player_factory_holder_admits, publish_completed_per_factory_buildings, pull_waiting_demands,
+    queue_object_demand, suspend_at_factory,
 };
 pub(crate) use self::production_placement::cycle_active_producer_for_owner_category;
 pub use self::production_placement::place_production_with_overlays;
 pub use self::production_placement::{
     BuildAreaProviders, build_area_foundation_cells, build_area_origin_cells_from_providers,
-    build_area_reach_cells, is_within_build_area, placement_preview_for_owner_with_overlays,
+    build_area_reach_cells, is_within_build_area, placement_preview_for_cheat_with_overlays,
+    placement_preview_for_owner_with_overlays,
 };
-pub(crate) use self::production_placement::entity_provides_build_area_for_owner;
+pub use self::production_placement::{
+    cell_in_build_area_ring, entity_provides_build_area_for_owner,
+};
 #[cfg(any(test, feature = "test-support"))]
 pub(in crate::sim) use self::production_queue::house_for_test;
 pub use self::production_queue::{
-    build_options_for_owner, credits_for_owner, power_balance_for_owner,
+    build_options_for_owner, credits_for_owner, expected_infantry_clone, power_balance_for_owner,
     publish_production_changes, queue_view_for_owner, ready_buildings_for_owner,
 };
 #[cfg(any(test, feature = "test-support"))]
@@ -97,8 +101,10 @@ pub use self::production_queue::{
     dispatch_production_changes_for_tests, publish_production_changes_for_tests,
 };
 pub(crate) use self::production_refinery::{building_free_unit_site, try_spawn_building_free_unit};
-pub(crate) use self::production_repair::toggle_repair;
 pub use self::production_repair::{RepairControl, repair_remaining, repair_step_cost};
+pub(crate) use self::production_repair::{
+    RepairToggle, RepairToggleSource, RepairToggles, toggle_repair,
+};
 pub use self::production_repair::{
     buildings_wanting_repair, can_repair_building, player_repair_type_admits,
 };
@@ -111,7 +117,7 @@ pub use self::production_sell::sell_building_now_for_test;
 pub use self::production_sell::sell_stage_zero;
 pub use self::production_sell::{
     SellOrder, can_sell_building, player_sell_type_admits, player_unit_sale_type_admits,
-    techno_refund,
+    prospective_refund, techno_refund,
 };
 pub(crate) use self::production_sell::{
     archive_less_sale_length, sell_after_owner_change, sell_complete, sell_stage_one,
@@ -133,6 +139,9 @@ pub use self::production_types::*;
 // Re-exports for external consumers (files outside production/ that previously
 // imported private submodules directly).
 pub use self::can_build::ares_build_limit_remaining;
+pub(crate) use self::build_limit_group::{
+    build_limit_group_reached, trim_build_limit_group_queues,
+};
 pub use self::can_build::can_build;
 pub use self::can_build::find_factory;
 pub(crate) use self::can_build::{
@@ -140,13 +149,16 @@ pub(crate) use self::can_build::{
     player_factory_for_new_order_among,
 };
 pub use self::can_build::{AresObjectFactory, ares_object_factory, can_select_factory_primary};
+pub use self::can_build::same_primary_group;
 pub use self::can_build::{CanBuild, primary_factory_category, ready_cameo_factory};
 pub(crate) use self::can_build::{RequirementStatus, requirements_met};
 pub use self::can_build::{buildable_by_player, owns_prerequisites, prerequisite_on_map};
 pub(crate) use self::can_build::{initialize_factory_primary, toggle_factory_primary};
 pub(crate) use self::factory_ai::{
-    AiPlacementTimer, detach_all as detach_building_factory, factory_ai, npatch_ai_limit_reached,
+    detach_all as detach_building_factory, factory_ai, npatch_ai_limit_reached,
 };
+#[cfg(any(test, feature = "test-support"))]
+pub use self::factory_ai::{start_one_stock_ai_vehicle_for_test,start_one_stock_ai_mobile_for_test};
 #[cfg(any(test, feature = "test-support"))]
 pub use self::factory_lifecycle::complete_held_building_for_test;
 #[cfg(any(test, feature = "test-support"))]
@@ -158,10 +170,11 @@ pub(in crate::sim) use self::factory_lifecycle::update_factory_queue;
 pub use self::factory_lifecycle::abandon_uncommanded_house_queues;
 pub use self::factory_lifecycle::step_factories;
 pub(in crate::sim) use self::factory_lifecycle::{
-    abandon_house_factories, cancel_production_notes, delete_building_factory,
-    detach_building_category_cancel, plan_building_production_detach, queue_factory_update,
-    recalculate_strips, recheck_commander_orders, refresh_factory_rates_for_house,
-    step_factories_for_frame, update_single_factory_queue,
+    abandon_factories, abandon_house_factories, cancel_production_notes,
+    delete_building_factory_at_destruction, detach_building_category_cancel,
+    plan_building_production_detach, queue_factory_update, recalculate_strips,
+    recheck_commander_orders, refresh_factory_rates_for_house, step_factories_for_frame,
+    update_single_factory_queue,
 };
 pub use self::production_queue::exit_produced_object;
 pub use crate::sim::ai_base_building::BuildingExit;
@@ -203,7 +216,7 @@ mod lifecycle_tests;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use lifecycle_fixture::prerequisite_loss_cancellation_fixture;
-pub(crate) use production_spawn::unit_in_contact_war_factory;
+pub use production_spawn::unit_in_contact_war_factory;
 pub(crate) use production_spawn::unit_war_factory_contact;
 
 #[cfg(all(test, tests_sim_production))]
@@ -214,3 +227,8 @@ mod native_event_tests;
 
 #[cfg(all(test, tests_sim_production))]
 mod typed_identity_tests;
+
+#[cfg(all(test, tests_sim_production))]
+mod phobos_initial_strength_tests;
+#[cfg(all(test, tests_sim_production))]
+pub(crate) mod lifecycle_events_tests;

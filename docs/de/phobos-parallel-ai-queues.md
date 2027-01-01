@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Mit diesen Schlüsseln kann ein Rechnerhaus parallel geklont werden, mit Ausnahme der Kategorien oder TechnoTypes, die Sie ausschließen. Sie funktionieren in jedem Build: Eine `ForbidParallelAIQueues`-Taste in den Regeln, im Modus oder auf der Karte schaltet Phobos für das Spiel ein ([the Phobos switch](phobos.md#the-phobos-switch)), und ohne Phobos läuft nichts davon. `AllowParallelAIQueues`, das auch Ares liest, schaltet es nicht ein.
+Mit diesen Schlüsseln kann ein Rechnerhaus parallel geklont werden, mit Ausnahme der Kategorien oder TechnoTypes, die Sie ausschließen. Sie funktionieren in jedem Build: Das Aktivieren eines `ForbidParallelAIQueues`-Schlüssels (`=yes`) in den Regeln, im Modus oder auf der Karte schaltet Phobos für das Spiel ein ([the Phobos switch](phobos.md#the-phobos-switch)), während `=no` (der Standardwert) Phobos ausgeschaltet lässt; ohne Phobos läuft nichts davon. `AllowParallelAIQueues`, das auch Ares liest, schaltet es nicht ein.
 
 ```ini
 [GlobalControls]

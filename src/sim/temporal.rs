@@ -194,62 +194,6 @@ const SPARKLE_OFFSET_LEPTONS: i32 = 0x78;
 /// KillOccupants' assault anim (`0x004586C0`).
 pub(crate) const PORT_ANIM_Z_ADJUST: i32 = -200;
 
-impl GameEntity {
-    /// Stamp the coherent normal Temporal fixture through both state owners.
-    /// Native ClearLinkedList's exceptional still-offline state is configured
-    /// independently with the building power owner's fixture hook.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_temporal_for_test(
-        &mut self,
-        status: &mut crate::sim::entity_store::HotStatus,
-        state: TemporalState,
-    ) {
-        let _ = self.note_names();
-        self.set_temporal(state);
-        status.set_warped_out_for_test(self.temporal().is_warped());
-        self.set_building_online_for_test(!self.temporal().is_warped());
-    }
-
-    /// The frozen branch of every class's AI while the object is warped
-    /// out: the leaf returns (Unit `0x0073635A`, Infantry `0x0051BC17`,
-    /// Aircraft `0x00414D2B`, Building `0x0043FD14` -> `0x0044057A`) before
-    /// FootClass::AI (`0x0073647B`, `0x0051BC9F`, `0x00414DA3`) or
-    /// TechnoClass::AI_Update (`0x0043FE56`), so none of its missions,
-    /// managers, repair, stance, deploy or animation work runs. VERA runs
-    /// parts of that AI in their own frame phases; each consults this. The
-    /// Unit (7362FB) and Aircraft (414CCC) also hold while warping in under
-    /// an erase head. Infantry (51BBD1) tests only the shared +270 byte.
-    #[inline]
-    pub fn ai_frozen(&self, status: crate::sim::entity_store::HotStatus) -> bool {
-        status.is_warped_out()
-            || self.seldom.warp_in_extra_delay.get() > 0
-            || (matches!(
-                self.category(),
-                EntityCategory::Unit | EntityCategory::Aircraft
-            ) && self.temporal().chain_head().is_some()
-                && self.is_warping_in())
-    }
-
-    /// The native class visits the erase head even after +270 clears. A quiet
-    /// turn may skip this prologue only when it has no warp work at all.
-    #[inline]
-    pub(crate) fn needs_warp_ai(&self, status: crate::sim::entity_store::HotStatus) -> bool {
-        self.temporal().chain_head().is_some()
-            || status.is_warped_out()
-            || self.seldom.warp_in_extra_delay.get() > 0
-            || self.is_warping_in()
-    }
-
-    /// `TechnoClass+0x271` (vtable `+0x1D8`, `0x0070C5C0`): the teleport's
-    /// warp-in.
-    #[inline]
-    pub fn is_warping_in(&self) -> bool {
-        self.teleport_state()
-            .is_some_and(|teleport| teleport.warp_in_active())
-            || self.chrono_warp().is_some_and(|warp| warp.warping_in())
-    }
-}
-
 /// `TechnoClass::Init_Managers @ 0x006F4154..0x006F41BD`: a link for every
 /// class whose rookie `GetWeapon(0)` warhead is Temporal (the managers are
 /// built before a map reader sets veterancy, as for the CaptureManager).
@@ -336,7 +280,7 @@ impl Simulation {
                     }
                 }
                 match entity.bunker.link().installed_in() {
-                    Some(bunker) if entity.category() == EntityCategory::Unit => {
+                    Some(bunker) if entity.category().is_unit() => {
                         // vtable +0x3C8 Assign_Target(bunker) on the firer.
                         let requested = Some(crate::sim::combat::TargetKind::Entity(bunker));
                         let before = module_target_before(
@@ -351,23 +295,66 @@ impl Simulation {
                             requested,
                             Some((rules, &self.interner)),
                         );
-                        if let Some(firer_mission) = self.substrate.entities.mission(firer)
-                            && let Some((firer_entity, attack_target, passive_scan)) = self
+                        let assigned = if let Some(firer_mission) =
+                            self.substrate.entities.mission(firer)
+                        {
+                            if let Some((firer_entity, attack_target, passive_scan)) = self
                                 .substrate
                                 .entities
                                 .get_mut_with_target_and_passive_scan(firer)
-                            && crate::sim::mission::concrete_effects::represented_assign_target_admitted(
-                                firer_entity,
-                                firer_mission,
-                                attack_target,
-                                passive_scan,
-                                requested,
-                                stored,
-                                rules.ares_form(),
-                                rules.keeps_interrupted_burst(),
-                            )
-                        {
-                            assign_target_fire_teardown(&self.substrate.occupancy, &mut self.substrate.entities, &self.interner, &self.terrain_objects, &self.house_alliances, self.map.resolved_terrain.as_ref(), self.map.overlay_grid.as_ref(), self.session.binary_frame(), firer, rules, registry);
+                            {
+                                crate::sim::mission::concrete_effects::represented_assign_target_admitted(
+                                    firer_entity,
+                                    firer_mission,
+                                    attack_target,
+                                    passive_scan,
+                                    requested,
+                                    stored,
+                                    rules.ares_form(),
+                                    rules.keeps_interrupted_burst(),
+                                )
+                            } else {
+                                false
+                            }
+                        } else {
+                            false
+                        };
+                        if assigned {
+                            crate::sim::combat::gattling::apply_rate_down_target_reset(
+                                &mut self.substrate.entities,
+                                &self.interner,
+                                &self.session,
+                                &self.fog,
+                                &self.house_alliances,
+                                &mut self.sound_events,
+                                &self.houses,
+                                self.map.resolved_terrain.as_ref(),
+                                &self.super_weapons,
+                                &self.terrain_objects,
+                                firer,
+                                rules,
+                                effects,
+                            );
+                            let selection_world =
+                                crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+                                    houses: &self.houses,
+                                    bombs: &self.bombs,
+                                    occupancy: Some(&self.substrate.occupancy),
+                                };
+                            assign_target_fire_teardown(
+                                &self.substrate.occupancy,
+                                &mut self.substrate.entities,
+                                &self.interner,
+                                &self.terrain_objects,
+                                &self.house_alliances,
+                                self.map.resolved_terrain.as_ref(),
+                                self.map.overlay_grid.as_ref(),
+                                self.session.binary_frame(),
+                                firer,
+                                rules,
+                                registry,
+                                Some(&selection_world),
+                            );
                         }
                         // Wasm module `TargetChanged` (`ext_modules::control`).
                         if let Some(event) = ModuleEvent::target_changed(
@@ -574,7 +561,7 @@ impl Simulation {
         // forces its independent online latch off and freezes its slot anims
         // (`0x004521C0`), then marks the House's Super passes.
         if let Some(owner) = self.substrate.entities.get(target).and_then(|entity| {
-            (entity.category() == EntityCategory::Structure).then_some(entity.owner())
+            (entity.category().is_structure()).then_some(entity.owner())
         }) {
             Self::invalidate_house_power(&self.houses, &mut self.power_states, owner, false); //71B126, before release
             self.substrate.set_building_online_for_temporal(
@@ -740,7 +727,7 @@ fn can_warp_target(
         return false;
     }
     if crate::sim::superweapon::invulnerability::is_invulnerable(
-        entity.invulnerability(),
+        entities.invulnerability(target).as_ref(),
         binary_frame,
     ) {
         return false;
@@ -811,16 +798,45 @@ impl Simulation {
                 ),
             )
         {
-            let distance = crate::util::native_x87::distance_3d_leptons(
+            // The original measures in space from the target's centre. Phobos
+            // replaces that (`0x0071A7BC`) with Distance_To, which ignores
+            // height and takes off a building's size as the shot's own range
+            // check does.
+            let open_topped_beam_distance = |victim: [i32; 3], owner: [i32; 3]| {
+                rules
+                    .phobos()
+                    .then(|| {
+                        crate::sim::combat::object_distance_to(
+                            head,
+                            &crate::sim::combat::TargetKind::Entity(target),
+                            &self.substrate.entities,
+                            &self.terrain_objects,
+                            &self.projectiles,
+                            self.map.resolved_terrain.as_ref(),
+                        )
+                    })
+                    .flatten()
+                    .unwrap_or_else(|| crate::util::native_x87::distance_3d_leptons(victim, owner))
+            };
+            let distance = open_topped_beam_distance(
                 [victim.x, victim.y, victim.z],
                 [owner.x, owner.y, owner.z],
             );
-            if distance
-                > rules
-                    .combat_damage
-                    .open_topped_warp_distance
-                    .wrapping_mul(256)
-            {
+            let transport_warp_distance = if rules.phobos() {
+                // Phobos `0x71A82C`: only a non-null `Transporter` overrides
+                // `OpenTopped.WarpDistance`; otherwise the stock global runs.
+                self.substrate
+                    .entities
+                    .get(head)
+                    .and_then(|entity| entity.passenger_role().transporter())
+                    .and_then(|id| self.substrate.entities.get(id))
+                    .and_then(|transport| self.interner.object_type(transport.type_ref(), rules))
+                    .and_then(|obj| obj.open_topped_warp_distance())
+                    .unwrap_or(rules.combat_damage.open_topped_warp_distance)
+            } else {
+                rules.combat_damage.open_topped_warp_distance
+            };
+            if distance > transport_warp_distance.wrapping_mul(256) {
                 Self::temporal_let_go(
                     &mut self.substrate,
                     &mut self.houses,
@@ -1115,7 +1131,7 @@ fn phobos_temporal_chain_damage(
                     multiplier /= armor;
                 }
                 if apply_versus {
-                    if category == EntityCategory::Infantry {
+                    if category.is_infantry() {
                         if deployed {
                             multiplier *= warhead.phobos_damage_deployed();
                         } else if prone {
@@ -1155,7 +1171,10 @@ fn temporal_owner_weapon<'r>(
     }
     let (entity, hot) = entities.get_with_hot(attacker)?;
     let object = interner.object_type(entity.type_ref(), rules)?;
-    let facts = crate::sim::combat::combat_weapon::attacker_facts(entity, hot.mission(), object);
+    let facts = crate::sim::combat::combat_weapon::attacker_facts_with_gattling_stage(
+        entity, hot.mission(), object,
+        entities.gattling(attacker).stage(),
+    );
     let index = crate::sim::combat::combat_weapon::what_weapon_should_i_use(
         rules,
         object,
@@ -1317,7 +1336,7 @@ impl Simulation {
         else {
             return;
         };
-        if category == EntityCategory::Structure {
+        if category.is_structure() {
             // Ares 3.0 100177B0 (hook 0x71A995): an erased last tunnel
             // entrance kills its owner's network, credited to the eraser
             // (`sim::ares_tunnel`).
@@ -1389,7 +1408,7 @@ impl Simulation {
                 .substrate
                 .entities
                 .get(bunker)
-                .is_some_and(|building| building.category() == EntityCategory::Structure)
+                .is_some_and(|building| building.category().is_structure())
         {
             crate::sim::docking::bunker_link::clear_bunker(
                 self.object_placement_scope_depth(),
@@ -1448,7 +1467,7 @@ impl Simulation {
             self.apply_call_follow_ups(rules, effects);
             return;
         }
-        if category == EntityCategory::Structure {
+        if category.is_structure() {
             // 0x0071AA3A vtable +0x3B8: `BuildingClass::Death_Announcement @
             // 0x0044D760`, the warp's owner as its Killer.
             building_death_announcement(
@@ -1503,7 +1522,7 @@ impl Simulation {
         self.uninit_with_context(target, UninitContext::new(rules).with_effects(effects));
         //71AA5A..71AA60 requests the owner's House tail; the actual late
         //Building destructor separately calls hold/revoke43BEF0.
-        if category == EntityCategory::Structure
+        if category.is_structure()
             && let Some(owner) = target_owner
         {
             self.houses.request_house_tech_tree_recheck(owner);
@@ -1557,7 +1576,7 @@ fn ares_warp_weapon<'r>(
 ) -> Option<&'r crate::rules::weapon_type::WeaponType> {
     let entity = entities.get(owner)?;
     let object = interner.object_type(entity.type_ref(), rules)?;
-    let count = if object.turret_count > 0 {
+    let count = if object.turret_count > 0 || object.uses_multi_weapon(rules.phobos()) {
         object.weapon_count.max(0) as usize
     } else {
         2
@@ -1570,7 +1589,16 @@ fn ares_warp_weapon<'r>(
             .is_some_and(|warhead| warhead.temporal)
     };
     let slot = (0..count)
-        .find(|&slot| temporal(object.weapon_at(slot)) || temporal(object.elite_weapon_at(slot)))
+        .find(|&slot| {
+            // A Wasm module's replacement stands for both ranks' weapons.
+            match entity
+                .module_weapon(slot as i32)
+                .and_then(|weapon| rules.weapon_at(weapon))
+            {
+                Some(weapon) => temporal(Some(&weapon.id)),
+                None => temporal(object.weapon_at(slot)) || temporal(object.elite_weapon_at(slot)),
+            }
+        })
         .unwrap_or(0);
     crate::sim::combat::combat_weapon::get_weapon(
         entity,
@@ -1734,7 +1762,7 @@ impl Simulation {
                     substrate.clear_temporal_target(target);
                     substrate.set_building_online_for_temporal(target, true, refresh_factories);
                     if let Some(owner) = substrate.entities.get(target).and_then(|entity| {
-                        (entity.category() == EntityCategory::Structure).then_some(entity.owner())
+                        (entity.category().is_structure()).then_some(entity.owner())
                     }) {
                         Self::invalidate_house_power(&*houses, power_states, owner, false); //71AC36
                         houses.request_house_tech_tree_recheck(owner); //71AC49
@@ -1762,79 +1790,74 @@ impl Simulation {
 pub(crate) fn temporal_clear_linked_list(
     substrate: &mut ObjectSubstrate,
     attacker: u64,
-    rules: &RuleSet,
-    effects: &mut FrameEffects<'_>,
+    _rules: &RuleSet,
+    _effects: &mut FrameEffects<'_>,
 ) {
-    clear_linked_list_walk(substrate, attacker, rules, effects, &mut Vec::new());
+    clear_linked_list_walk(substrate, attacker, true);
 }
 
-/// [`temporal_clear_linked_list`]'s walk. `entered` holds the links this
-/// release has already entered; entering one again returns at once, which
-/// ends any walk of a cycle. For a chain whose links all hold a target this
-/// is exactly gamemd's walk: a link it has entered is one whose target it
-/// has cleared.
-fn clear_linked_list_walk(
-    substrate: &mut ObjectSubstrate,
-    attacker: u64,
-    rules: &RuleSet,
-    effects: &mut FrameEffects<'_>,
-    entered: &mut Vec<u64>,
-) {
-    if entered.contains(&attacker) {
-        return;
+// Keep continuations off the thread stack. A link can lose its target
+// before release, so target presence alone cannot break a cycle.
+fn clear_linked_list_walk(substrate: &mut ObjectSubstrate, head: u64, idle_head: bool) {
+    enum Step {
+        Visit(u64),
+        Previous(u64, bool),
+        Finish(u64, bool),
     }
-    entered.push(attacker);
-    let Some(link) = Simulation::temporal_link(&*substrate, attacker).copied() else {
-        return;
-    };
-    // A link without a target faults natively (`0x0071ADE9` writes
-    // through it). Phobos P124 (`TemporalClass_Release_SlaveTargetFix`,
-    // `0x0071ADE4`) returns from the whole call for it (`0x0071AE47`), which
-    // leaves the links past it pointing at the released target. VERA skips
-    // only what concerns a target (the write and the idle below: its attacker
-    // is not warping anything), keeps walking, and clears the link like any
-    // other.
-    if let Some(target) = link.target() {
-        substrate.clear_temporal_target(target);
-        //71ADE9..71ADF2 clears Warp/Head, without ForceOnline or House
-        //dirty writes. This is not ClearWarp71ACD0 and can leave660 false.
-        if let Some(stored) = substrate.temporal_link_mut(attacker) {
-            stored.drop_target();
+
+    let mut pending = vec![Step::Visit(head)];
+    let mut entered = std::collections::BTreeSet::new();
+    while let Some(step) = pending.pop() {
+        match step {
+            Step::Visit(id) => {
+                if !entered.insert(id) {
+                    continue;
+                }
+                let Some(link) = Simulation::temporal_link(substrate, id).copied() else {
+                    continue;
+                };
+                if let Some(target) = link.target() {
+                    // Releasing this list does not restore factory power.
+                    substrate.clear_temporal_target(target);
+                    if let Some(stored) = substrate.temporal_link_mut(id) {
+                        stored.drop_target();
+                    }
+                }
+                let idle = link.target().is_some() && (id != head || idle_head);
+                pending.push(Step::Previous(id, idle));
+                if let Some(next) = link.next() {
+                    if let Some(peer) = substrate.temporal_link_mut(next)
+                        && peer.prev() == Some(id)
+                    {
+                        peer.relink_prev(None);
+                    }
+                    pending.push(Step::Visit(next));
+                }
+            }
+            Step::Previous(id, idle) => {
+                pending.push(Step::Finish(id, idle));
+                // The forward walk can change this link's predecessor.
+                if let Some(prev) =
+                    Simulation::temporal_link(substrate, id).and_then(TemporalLink::prev)
+                {
+                    if let Some(peer) = substrate.temporal_link_mut(prev)
+                        && peer.next() == Some(id)
+                    {
+                        peer.relink_next(None);
+                    }
+                    pending.push(Step::Visit(prev));
+                }
+            }
+            Step::Finish(id, idle) => {
+                substrate.temporal_clear_fields(id);
+                if idle {
+                    // Sim-scale deviation: queue idles in unwind order. The
+                    // caller applies them once the whole chain is clear.
+                    temporal_owner_idle(&substrate.entities, &mut substrate.call_follow_ups, id);
+                }
+            }
         }
     }
-    if let Some(next) =
-        Simulation::temporal_link(&*substrate, attacker).and_then(|link| link.next())
-    {
-        if let Some(next_link) = substrate.temporal_link_mut(next)
-            && next_link.prev() == Some(attacker)
-        {
-            next_link.relink_prev(None);
-        }
-        clear_linked_list_walk(substrate, next, rules, effects, entered);
-    }
-    // Prev is read again after the Next walk (`0x0071AE12`).
-    if let Some(prev) =
-        Simulation::temporal_link(&*substrate, attacker).and_then(|link| link.prev())
-    {
-        if let Some(prev_link) = substrate.temporal_link_mut(prev)
-            && prev_link.next() == Some(attacker)
-        {
-            prev_link.relink_next(None);
-        }
-        clear_linked_list_walk(substrate, prev, rules, effects, entered);
-    }
-    substrate.temporal_clear_fields(attacker);
-    if link.target().is_none() {
-        return;
-    }
-    // Sim-scale deviation (notes wait for the world caller): each attacker's
-    // idle applies after the whole walk, in the order gamemd makes them as
-    // the walk unwinds (0x0071ADE0).
-    temporal_owner_idle(
-        &substrate.entities,
-        &mut substrate.call_follow_ups,
-        attacker,
-    );
 }
 
 /// `0x0071AD40`, the house blow-up's release of the chain warping one of
@@ -1844,44 +1867,10 @@ fn clear_linked_list_walk(
 pub(crate) fn temporal_release_chain_no_idle(
     substrate: &mut ObjectSubstrate,
     attacker: u64,
-    rules: &RuleSet,
-    effects: &mut FrameEffects<'_>,
+    _rules: &RuleSet,
+    _effects: &mut FrameEffects<'_>,
 ) {
-    let Some(target) = Simulation::temporal_link(&*substrate, attacker).map(|link| link.target())
-    else {
-        return;
-    };
-    // The head counts as entered: a walk that comes back to it stops there.
-    let mut entered = vec![attacker];
-    if let Some(target) = target {
-        //71AD40 clears only +270/+278 here. Unlike ClearWarp71ACD0,
-        //it never calls ForceOnline452210 or dirties the target House.
-        substrate.clear_temporal_target(target);
-        if let Some(stored) = substrate.temporal_link_mut(attacker) {
-            stored.drop_target();
-        }
-    }
-    if let Some(next) =
-        Simulation::temporal_link(&*substrate, attacker).and_then(|link| link.next())
-    {
-        if let Some(next_link) = substrate.temporal_link_mut(next)
-            && next_link.prev() == Some(attacker)
-        {
-            next_link.relink_prev(None);
-        }
-        clear_linked_list_walk(substrate, next, rules, effects, &mut entered);
-    }
-    if let Some(prev) =
-        Simulation::temporal_link(&*substrate, attacker).and_then(|link| link.prev())
-    {
-        if let Some(prev_link) = substrate.temporal_link_mut(prev)
-            && prev_link.next() == Some(attacker)
-        {
-            prev_link.relink_next(None);
-        }
-        clear_linked_list_walk(substrate, prev, rules, effects, &mut entered);
-    }
-    substrate.temporal_clear_fields(attacker);
+    clear_linked_list_walk(substrate, attacker, false);
 }
 
 /// `TechnoClass::PointerExpired`'s forward (`0x00707B34` ->
@@ -2086,7 +2075,6 @@ impl Simulation {
         id: u64,
         rules: &RuleSet,
         ctx: &mut crate::sim::world::ObjectAiCtx<'_>,
-        bridge_state_changed: &mut bool,
     ) -> bool {
         let registry = ctx.overlay_registry;
         let Some((category, untouched)) = self
@@ -2105,7 +2093,7 @@ impl Simulation {
             return false;
         }
         // Infantry sparkles before its head's Update; the others after.
-        if category == EntityCategory::Infantry {
+        if category.is_infantry() {
             warp_foot_sparkle(
                 self.object_placement_scope_depth(),
                 &mut self.substrate,
@@ -2161,7 +2149,7 @@ impl Simulation {
                 rules,
             );
         }
-        if category != EntityCategory::Structure
+        if !category.is_structure()
             && self
                 .substrate
                 .entities
@@ -2176,9 +2164,8 @@ impl Simulation {
                 .get(id)
                 .is_some_and(|entity| entity.active_chrono_warp().is_some())
             {
-                match self.process_chrono_warp(id, rules, ctx) {
-                    Ok(changed) => *bridge_state_changed |= changed,
-                    Err(error) => log::warn!("chrono warp {id} prologue Process: {}", error.cause),
+                if let Err(error) = self.process_chrono_warp(id, rules, ctx) {
+                    log::warn!("chrono warp {id} prologue Process: {}", error.cause);
                 }
             } else {
                 // Infantry51BB81..51BBC0 runs the ordinary Teleport's extra
@@ -2221,7 +2208,7 @@ impl Simulation {
         {
             return false;
         }
-        if category == EntityCategory::Structure {
+        if category.is_structure() {
             temporal_building_sparkle(
                 self.object_placement_scope_depth(),
                 &mut self.substrate,
@@ -2262,7 +2249,7 @@ impl Simulation {
             // Tesla Trooper's automatic charging intent at51B33F.
             let _ = self.assign_target_represented(id, None, rules, &mut ctx.effects);
         }
-        let clears_destination = category != EntityCategory::Structure
+        let clears_destination = !category.is_structure()
             && self
                 .substrate
                 .entities
@@ -2310,7 +2297,7 @@ fn warp_foot_sparkle(
     {
         return;
     }
-    let offset = if entity.category() == EntityCategory::Aircraft {
+    let offset = if entity.category().is_aircraft() {
         0
     } else {
         SPARKLE_OFFSET_LEPTONS

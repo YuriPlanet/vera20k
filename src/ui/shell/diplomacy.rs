@@ -58,6 +58,12 @@ pub const TITLE_LABEL: (&str, &str) = ("GUI:DiplomacyMenu", "Diplomacy");
 pub const RETURN_LABEL: (&str, &str) = ("GUI:Return", "Return");
 /// 0x730's caption, drawn by the checkbox proc beside its box.
 pub const TAUNTS_LABEL: (&str, &str) = ("GUI:TauntsOn", "Taunts On");
+/// VERA: the caption beside the list of who plays the player's own base.
+pub const PLAYED_BY_LABEL: &str = "VERA:BasePlayedBy";
+const PLAYED_BY_HELP: &str = "VERA:BasePlayedByHelp";
+
+/// VERA: a Chat box's help while the chat box is on.
+const CHAT_MUTES_HELP: &str = "VERA:DiplomacyChatHelp";
 
 /// A child the pointer can rest on, for the status-line help.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,6 +82,9 @@ pub enum DiplomacyControl {
     Taunts,
     ModeName,
     MapName,
+    /// VERA: who plays the player's own base, its caption and its list.
+    PlayedByCaption,
+    PlayedBy,
 }
 
 impl DiplomacyControl {
@@ -89,6 +98,7 @@ impl DiplomacyControl {
             Self::Allies(_) => Some("STT:DiplomacyCBoxAllies"),
             Self::Chat(_) => Some("STT:DiplomacyCBoxListeners"),
             Self::Taunts => Some("STT:TauntsOn"),
+            Self::PlayedByCaption | Self::PlayedBy => Some(PLAYED_BY_HELP),
             Self::Header(_)
             | Self::Insignia(_)
             | Self::ModeName
@@ -115,6 +125,7 @@ impl DiplomacyControl {
             }))
             .chain(DiplomacyHeader::ALL.map(Self::Header))
             .chain([Self::ModeName, Self::MapName, Self::Taunts])
+            .chain([Self::PlayedByCaption, Self::PlayedBy])
     }
 
     pub fn from_id(id: u16) -> Option<Self> {
@@ -141,6 +152,8 @@ impl DiplomacyControl {
             Self::Taunts => 0x730,
             Self::ModeName => 0x426,
             Self::MapName => 0x71B,
+            Self::PlayedByCaption => 0xF205,
+            Self::PlayedBy => 0xF206,
         }
     }
 }
@@ -162,6 +175,8 @@ pub struct DiplomacyLayout {
     pub taunts: RectPx,
     pub mode_name: RectPx,
     pub map_name: RectPx,
+    /// VERA: the caption, then the list.
+    pub played_by: [RectPx; 2],
 }
 
 pub fn diplomacy_layout(
@@ -189,6 +204,10 @@ pub fn diplomacy_layout(
         taunts: rect(DiplomacyControl::Taunts),
         mode_name: rect(DiplomacyControl::ModeName),
         map_name: rect(DiplomacyControl::MapName),
+        played_by: [
+            rect(DiplomacyControl::PlayedByCaption),
+            rect(DiplomacyControl::PlayedBy),
+        ],
     }
 }
 
@@ -207,6 +226,8 @@ impl DiplomacyLayout {
             DiplomacyControl::Taunts => self.taunts,
             DiplomacyControl::ModeName => self.mode_name,
             DiplomacyControl::MapName => self.map_name,
+            DiplomacyControl::PlayedByCaption => self.played_by[0],
+            DiplomacyControl::PlayedBy => self.played_by[1],
         }
     }
 }
@@ -251,6 +272,14 @@ pub struct DiplomacyChatBox {
     pub enabled: bool,
 }
 
+/// VERA: who can play the player's own base, and who does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiplomacyPlayedBy {
+    /// The list's rows.
+    pub names: Vec<String>,
+    pub selected: usize,
+}
+
 /// The dialog's resolved contents.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DiplomacyView {
@@ -263,6 +292,8 @@ pub struct DiplomacyView {
     pub allies_header: bool,
     /// 0x425, hidden when no row is human-controlled.
     pub chat_header: bool,
+    /// VERA: the chat box is on, where an unticked Chat box mutes too.
+    pub chat_mutes: bool,
     /// 0x426 MPGameMode title, set only in LAN/WOL; otherwise `GUI:Blank`.
     pub mode_name: Option<String>,
     /// 0x730 TauntsOn: shown, never disabled, with the mode's check in
@@ -270,6 +301,8 @@ pub struct DiplomacyView {
     pub taunts: Option<bool>,
     /// 0x71B: the selected scenario's description (Session+0xEA).
     pub map_name: String,
+    /// VERA: `None` (hidden) where the player's own base can't change hands.
+    pub played_by: Option<DiplomacyPlayedBy>,
 }
 
 /// Every child: Return and the paging buttons, the boxes (taking their
@@ -287,6 +320,7 @@ pub fn spec() -> NodeSpec {
             DiplomacyControl::Allies(_) | DiplomacyControl::Chat(_) | DiplomacyControl::Taunts => {
                 NodeKind::Checkbox
             }
+            DiplomacyControl::PlayedBy => NodeKind::Combo,
             DiplomacyControl::Insignia(_) => NodeKind::Image,
             _ => NodeKind::Text,
         };
@@ -296,6 +330,9 @@ pub fn spec() -> NodeSpec {
         match control {
             DiplomacyControl::PreviousPage => node.label(super::paging::PREVIOUS_LABEL),
             DiplomacyControl::NextPage => node.label(super::paging::NEXT_LABEL),
+            DiplomacyControl::PlayedByCaption => {
+                node.label(PLAYED_BY_LABEL).with(Prop::Align, left.clone())
+            }
             _ if kind == NodeKind::Text => node.with(Prop::Align, left.clone()),
             _ => node,
         }
@@ -323,6 +360,9 @@ impl DiplomacyView {
             DiplomacyControl::Header(DiplomacyHeader::Chat) => self.chat_header,
             DiplomacyControl::Header(_) => true,
             DiplomacyControl::Taunts => self.taunts.is_some(),
+            DiplomacyControl::PlayedByCaption | DiplomacyControl::PlayedBy => {
+                self.played_by.is_some()
+            }
         }
     }
 
@@ -377,11 +417,25 @@ impl DiplomacyView {
                 set(gui, root, control.id(), Prop::Selected, partner);
             }
             if let Some(chat) = row.chat {
-                boxed(gui, DiplomacyControl::Chat(index), chat.checked, chat.enabled);
+                let control = DiplomacyControl::Chat(index);
+                boxed(gui, control, chat.checked, chat.enabled);
+                let help = if self.chat_mutes {
+                    CHAT_MUTES_HELP
+                } else {
+                    control.help_key().unwrap_or_default()
+                };
+                set_text(gui, root, control.id(), Prop::Tooltip, help);
             }
         }
         if let Some(on) = self.taunts {
             boxed(gui, DiplomacyControl::Taunts, on, true);
+        }
+        if let Some(played_by) = &self.played_by {
+            let list = DiplomacyControl::PlayedBy.id();
+            let names = Value::Items(played_by.names.clone());
+            set(gui, root, list, Prop::Items, names);
+            let selected = Value::Int(played_by.selected as i32);
+            set(gui, root, list, Prop::Selected, selected);
         }
         let mode = self.mode_name.as_deref().unwrap_or_default();
         set_text(gui, root, DiplomacyControl::ModeName.id(), Prop::Text, mode);
@@ -557,6 +611,40 @@ mod tests {
         assert_eq!(get(&gui, root, allies, Prop::Enabled), Some(&Value::Bool(false)));
         assert_eq!(text(&gui, DiplomacyControl::ModeName), "");
         assert_eq!(text(&gui, DiplomacyControl::MapName), "Dustbowl");
+    }
+
+    /// VERA: the Chat boxes' help says what a tick does with the chat box on.
+    #[test]
+    fn a_chat_box_says_when_it_mutes_too() {
+        use crate::ui::shell::page::get;
+        let layout = diplomacy_layout(800, 600, shell(800, 600), [125, 25]);
+        let mut view = DiplomacyView::default();
+        view.rows[1] = Some(DiplomacyRow {
+            insignia: None,
+            name: "Peer".into(),
+            rgb: [0; 3],
+            kills: None,
+            allies: None,
+            chat: Some(DiplomacyChatBox {
+                checked: true,
+                enabled: true,
+            }),
+        });
+        let mut gui = Gui::new(256);
+        let root = gui.create(NodeKind::Dialog, None).unwrap();
+        crate::ui::shell::page::ensure_built(&mut gui, root, spec);
+        for (mutes, help) in [
+            (false, "STT:DiplomacyCBoxListeners"),
+            (true, CHAT_MUTES_HELP),
+            (false, "STT:DiplomacyCBoxListeners"),
+        ] {
+            view.chat_mutes = mutes;
+            view.sync(&layout, &mut gui, root);
+            assert_eq!(
+                get(&gui, root, DiplomacyControl::Chat(1).id(), Prop::Tooltip),
+                Some(&Value::Text(help.into()))
+            );
+        }
     }
 
     #[test]

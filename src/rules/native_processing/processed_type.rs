@@ -24,8 +24,6 @@ use crate::rules::superweapon_targeting::AresSuperWeaponTargetingState;
 use crate::rules::superweapon_type::AresSuperWeaponAvailability;
 use crate::rules::superweapon_type::AresSuperWeaponCharge;
 use crate::rules::superweapon_type::AresSuperWeaponPresentation;
-#[cfg(feature = "phobos")]
-use crate::rules::superweapon_type::PhobosSuperWeaponAvailability;
 use crate::rules::superweapon_type::SuperWeaponBuildingRequirements;
 use crate::rules::superweapon_type::UnitDeliveryRules;
 use crate::util::native_x87::NativeF64Bits;
@@ -606,11 +604,10 @@ pub struct ProcessedType {
     /// SWTypeExt launch fields and the Protect/Battery payloads.
     #[serde(default)]
     pub(super) super_weapon_launch: crate::rules::superweapon_type::AresSuperWeaponLaunch,
-    /// Phobos `SW.TechLevel`/`SW.AuxTechnos`/`SW.NegTechnos`, read by the same
-    /// ordered Process owner as the Ares gates and keyed the same way.
-    #[cfg(feature = "phobos")]
+    /// Phobos `SWTypeExt` fields read by the same ordered Process owner as
+    /// the Ares gates and keyed the same way.
     #[serde(default)]
-    pub(super) super_weapon_phobos_availability: PhobosSuperWeaponAvailability,
+    pub(super) super_weapon_phobos: crate::rules::phobos_superweapon::PhobosSuperWeaponMetadata,
     pub(super) additional_super_weapons: Vec<String>,
     /// Phobos `UnitTypeExt`'s three `OreGathering.*` vectors.
     #[serde(default)]
@@ -654,6 +651,11 @@ pub struct ProcessedType {
     /// TechnoType and read after the stock body.
     #[serde(default)]
     pub(super) phobos_drop_pod: crate::rules::object_type::PhobosDropPod,
+    /// Phobos `TechnoTypeExt::InitialStrength` retained per reached Rules pass,
+    /// including its per-pass clamp against that pass's `Strength`.
+    #[serde(default)]
+    pub(super) phobos_initial_strength:
+        crate::rules::phobos_initial_strength::PhobosInitialStrengthState,
 }
 
 /// The ObjectType `Image` and TechnoType pointer fields each reached ReadINI
@@ -706,6 +708,22 @@ pub struct TechnoTypeReferences {
     /// `[General] DestroyAnim.Random`.
     #[serde(default)]
     pub(super) destroy_anim_random: Option<bool>,
+    /// Phobos `AutoTargetOwnPosition=` (`Valueable<bool>`, default false;
+    /// legacy alias `AutoFire=` read first).
+    #[serde(default)]
+    pub(super) auto_target_own_position: bool,
+    /// Phobos `AutoTargetOwnPosition.Self=` (`Valueable<bool>`, default false;
+    /// legacy alias `AutoFire.TargetSelf=` read first).
+    #[serde(default)]
+    pub(super) auto_target_own_position_self: bool,
+    /// Phobos `RevengeWeapon=` (`Valueable<WeaponTypeClass*>`, default null).
+    #[serde(default)]
+    pub(super) revenge_weapon: Option<String>,
+    /// Phobos `RevengeWeapon.AffectsHouse=` (`Valueable<AffectedHouse>`,
+    /// default All; legacy alias `RevengeWeapon.AffectsHouses=` read first).
+    /// `None` keeps the default All.
+    #[serde(default)]
+    pub(super) revenge_weapon_affects_house: Option<crate::rules::phobos_shields::AffectedHouse>,
     /// `NaturalParticleSystem=` (+764, `0x00713B9A..0x00713BD5`) and
     /// `RefinerySmokeParticleSystem=` (+774, `0x00713BCD..0x00713C05`), then the
     /// `DamageParticleSystems=` (`0x00713C2C`) and `DestroyParticleSystems=`
@@ -777,6 +795,18 @@ pub struct TechnoTypeReferences {
     /// Phobos `IsSimpleDeployer.DisallowedLandTypes=`: `LandType` bits.
     #[serde(default)]
     pub(super) is_simple_deployer_disallowed_land_types: Option<u16>,
+    /// Phobos `WarpInWeapon=` / `WarpOutWeapon=` (`Valueable`) and
+    /// `WarpInMinRangeWeapon=` (`Nullable`): an explicit `none` clears the
+    /// retained ID.
+    #[serde(default)]
+    pub(super) warp_in_weapon: Option<String>,
+    #[serde(default)]
+    pub(super) warp_in_min_range_weapon: Option<String>,
+    #[serde(default)]
+    pub(super) warp_out_weapon: Option<String>,
+    /// Phobos `WarpInWeapon.UseDistanceAsDamage=`; default no.
+    #[serde(default)]
+    pub(super) warp_in_weapon_use_distance_as_damage: bool,
 }
 
 impl TechnoTypeReferences {
@@ -793,6 +823,10 @@ impl TechnoTypeReferences {
             explosion: Vec::new(),
             destroy_anim: Vec::new(),
             destroy_anim_random: None,
+            auto_target_own_position: false,
+            auto_target_own_position_self: false,
+            revenge_weapon: None,
+            revenge_weapon_affects_house: None,
             natural_particle_system: None,
             refinery_smoke_particle_system: None,
             damage_particle_systems: Vec::new(),
@@ -818,6 +852,10 @@ impl TechnoTypeReferences {
             convert_script: None,
             convert_water: None,
             convert_land: None,
+            warp_in_weapon: None,
+            warp_in_min_range_weapon: None,
+            warp_out_weapon: None,
+            warp_in_weapon_use_distance_as_damage: false,
         }
     }
 
@@ -835,6 +873,12 @@ impl TechnoTypeReferences {
         object.explosion_anims.clone_from(&self.explosion);
         object.destroy_anims.clone_from(&self.destroy_anim);
         object.phobos_destroy_anim_random = self.destroy_anim_random;
+        object.auto_target_own_position = self.auto_target_own_position;
+        object.auto_target_own_position_self = self.auto_target_own_position_self;
+        object.revenge_weapon.clone_from(&self.revenge_weapon);
+        object.revenge_weapon_affects_house = self
+            .revenge_weapon_affects_house
+            .unwrap_or(crate::rules::phobos_shields::AffectedHouse::ALL);
         object
             .natural_particle_system
             .clone_from(&self.natural_particle_system);
@@ -872,6 +916,12 @@ impl TechnoTypeReferences {
         // Ares' Convert.* targets; only a read the Ares way sets them.
         object.bind_script_conversion(self.convert_script.as_ref());
         object.bind_surface_conversions(self.convert_water.as_ref(), self.convert_land.as_ref());
+        object.warp_in_weapon.clone_from(&self.warp_in_weapon);
+        object
+            .warp_in_min_range_weapon
+            .clone_from(&self.warp_in_min_range_weapon);
+        object.warp_out_weapon.clone_from(&self.warp_out_weapon);
+        object.warp_in_weapon_use_distance_as_damage = self.warp_in_weapon_use_distance_as_damage;
     }
 }
 
@@ -1032,11 +1082,47 @@ impl VoxelAnimTypeReferences {
 /// ClearAllWeapons (`0x0071137B`) and both 18-entry arrays
 /// (`0x007116E6..0x0071173A`); see `ObjectType::weapon_count` for
 /// WeaponCount's.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct WeaponSlots {
     pub(super) turret_count: i32,
     pub(super) weapon_count: i32,
     pub(super) clear_all_weapons: bool,
+    /// Phobos `MultiWeapon=` (`Valueable<bool>`, default `false`): enables
+    /// `Weapon1..WeaponCount` / `EliteWeapon1..WeaponCount` and numbered
+    /// `Weapon%dFLH` / `Weapon%dFLH.BurstN` without requiring `TurretCount > 0`.
+    #[serde(default)]
+    pub(super) multi_weapon: bool,
+    /// Phobos `MultiWeapon.SelectCount=` (`Valueable<int>`, default `2`):
+    /// number of leading weapon slots evaluated by automatic weapon selection
+    /// and multi-weapon guard range. `None` means omitted (resolves to `2`).
+    #[serde(default)]
+    pub(super) multi_weapon_select_count: Option<i32>,
+    /// Phobos `MultiWeapon.IsSecondary=` (`ValueableVector<int>`): zero-based
+    /// weapon slot indices treated as secondary weapons during selection.
+    #[serde(default)]
+    pub(super) multi_weapon_is_secondary: Vec<i32>,
+    /// Phobos `ForceWeapon*`, `ForceAAWeapon*` and
+    /// `NoSecondaryWeaponFallback*` retained across Rules passes.
+    #[serde(default)]
+    pub(super) phobos_weapon_selection: crate::rules::object_type::PhobosWeaponSelection,
+    /// Phobos `ReadMultiWeapon`: the last pass's `HasMultipleTurrets() ||
+    /// MultiWeapon`, whose changes clear Weapon[0/1].
+    #[serde(default)]
+    pub(super) read_multi_weapon: bool,
+    /// Phobos `ParseVoiceWeaponAttacks` retained voice state across passes
+    /// (`VoiceWeaponNAttack` / `VoiceEliteWeaponNAttack`).
+    #[serde(default)]
+    pub(super) phobos_voice_weapon_attacks: Vec<Option<String>>,
+    #[serde(default)]
+    pub(super) phobos_voice_elite_weapon_attacks: Vec<Option<String>>,
+    /// Whether a successful selection puts this actor first. A missing value
+    /// means the type has never been read or the save predates this flag.
+    #[serde(default)]
+    pub(super) select_at_front: Option<bool>,
+    /// Keep the exact binding across live passes. Stored IDs can collide
+    /// after truncation. Saved games already carry the sampled decision.
+    #[serde(skip)]
+    pub(super) primary_index: Option<usize>,
     /// Base (+898) and elite (+A94) arrays, as stored WeaponType IDs.
     pub(super) base: [Option<String>; WEAPON_SLOT_COUNT],
     pub(super) elite: [Option<String>; WEAPON_SLOT_COUNT],
@@ -1051,7 +1137,54 @@ pub struct WeaponSlots {
     pub(super) offsets: crate::rules::weapon_offsets::WeaponOffsets,
 }
 
+impl Default for WeaponSlots {
+    fn default() -> Self {
+        Self {
+            turret_count: 0,
+            weapon_count: 0,
+            clear_all_weapons: false,
+            multi_weapon: false,
+            multi_weapon_select_count: None,
+            multi_weapon_is_secondary: Vec::new(),
+            phobos_weapon_selection: Default::default(),
+            read_multi_weapon: false,
+            phobos_voice_weapon_attacks: Vec::new(),
+            phobos_voice_elite_weapon_attacks: Vec::new(),
+            select_at_front: None,
+            primary_index: None,
+            base: [const { None }; WEAPON_SLOT_COUNT],
+            elite: [const { None }; WEAPON_SLOT_COUNT],
+            extra_base: Vec::new(),
+            extra_elite: Vec::new(),
+            offsets: Default::default(),
+        }
+    }
+}
+
 impl WeaponSlots {
+    pub fn phobos_weapon_selection(&self) -> &crate::rules::object_type::PhobosWeaponSelection {
+        &self.phobos_weapon_selection
+    }
+
+    pub fn phobos_voice_weapon_attacks(&self) -> &[Option<String>] {
+        &self.phobos_voice_weapon_attacks
+    }
+
+    pub fn phobos_voice_elite_weapon_attacks(&self) -> &[Option<String>] {
+        &self.phobos_voice_elite_weapon_attacks
+    }
+
+    pub(crate) fn select_at_front(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        // An old save has only the final damage. Preserve its original order
+        // policy once on load. A type never read has no primary.
+        self.select_at_front.unwrap_or_else(|| {
+            self.base[0]
+                .as_deref()
+                .and_then(|id| rules.weapon(id))
+                .is_some_and(|weapon| weapon.damage > 0)
+        })
+    }
+
     pub fn offsets(&self) -> &crate::rules::weapon_offsets::WeaponOffsets {
         &self.offsets
     }
@@ -1062,6 +1195,22 @@ impl WeaponSlots {
 
     pub fn weapon_count(&self) -> i32 {
         self.weapon_count
+    }
+
+    pub fn multi_weapon(&self) -> bool {
+        self.multi_weapon
+    }
+
+    pub fn multi_weapon_select_count(&self) -> i32 {
+        self.multi_weapon_select_count.unwrap_or(2)
+    }
+
+    pub fn multi_weapon_is_secondary(&self) -> &[i32] {
+        &self.multi_weapon_is_secondary
+    }
+
+    pub(crate) fn uses_numbered_weapons(&self) -> bool {
+        self.turret_count > 0 || (self.multi_weapon && self.weapon_count > 0)
     }
 
     pub fn base(&self) -> Vec<Option<String>> {
@@ -1227,6 +1376,7 @@ impl ProcessedType {
             tiberium_image: Default::default(),
             tiberium_ext: Default::default(),
             phobos_drop_pod: Default::default(),
+            phobos_initial_strength: Default::default(),
             country_side_index: -1,
             country_parent: String::new(),
             country_veterancy: CountryVeterancyState::default(),
@@ -1312,8 +1462,7 @@ impl ProcessedType {
             super_weapon_targeting: AresSuperWeaponTargetingState::default(),
             super_weapon_charge: AresSuperWeaponCharge::default(),
             super_weapon_launch: Default::default(),
-            #[cfg(feature = "phobos")]
-            super_weapon_phobos_availability: PhobosSuperWeaponAvailability::default(),
+            super_weapon_phobos: Default::default(),
             additional_super_weapons: Vec::new(),
             ore_gathering: crate::rules::object_type::PhobosOreGathering::default(),
             phobos_insignia: Default::default(),

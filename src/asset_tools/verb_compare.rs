@@ -29,6 +29,7 @@ use crate::asset_tools::canvas::{self, Rgba, SheetCell};
 use crate::asset_tools::identify;
 use crate::asset_tools::names::NameDict;
 use crate::asset_tools::palette;
+use crate::asset_tools::render_output::{self, stem_png_name};
 use crate::asset_tools::report::{CompareReport, CompareVariant, ErrorReport, RenderOutputs};
 use crate::asset_tools::sanitise_name;
 use crate::assets::asset_manager::AssetManager;
@@ -234,7 +235,7 @@ pub fn run(
     }
 
     let sanitised = sanitise_name(name, FALLBACK_DIR_NAME);
-    let dir = compare_dir(&opts.out, &sanitised);
+    let dir = render_output::output_dir(&opts.out, COMPARE_SUBDIR, &sanitised);
 
     let mut outputs = RenderOutputs {
         // Reported even when nothing is written: it is where output would land,
@@ -613,7 +614,7 @@ fn render_variants(
     // A re-run must replace the previous comparison, not blend with it: a
     // two-variant run after a five-variant one would otherwise leave three
     // stale PNGs that read as current output.
-    clear_stale_outputs(dir, sanitised);
+    render_output::clear_stale_outputs(dir, sanitised, is_generated_output);
 
     let mut cells: Vec<SheetCell> = Vec::with_capacity(sprites.len());
 
@@ -720,7 +721,7 @@ fn render_variants(
         differences,
     );
     let sheet = canvas::build_contact_sheet(&header, &cells);
-    let sheet_path = dir.join(sheet_png_name(sanitised));
+    let sheet_path = dir.join(stem_png_name(sanitised, SHEET_STEM));
     canvas::save_png(&sheet_path, &sheet).map_err(|err| ErrorReport {
         error: format!("could not write {}: {err}", sheet_path.display()),
         hint: Some("pass a writable `--out` root".to_string()),
@@ -825,14 +826,6 @@ fn name_list(names: &[String]) -> String {
     )
 }
 
-/// `<out>/compare/<sanitised>/`, a sibling of `<out>/render/<sanitised>/` and
-/// absolutised the same way, so the reported paths do not depend on the
-/// reader's working directory.
-fn compare_dir(out: &Path, sanitised: &str) -> PathBuf {
-    let root = std::path::absolute(out).unwrap_or_else(|_| out.to_path_buf());
-    root.join(COMPARE_SUBDIR).join(sanitised)
-}
-
 /// `<sanitised>.v<NN>.<archive-leaf>.png`.
 ///
 /// The index keeps the files sorted in sweep order and disambiguates two chains
@@ -845,20 +838,10 @@ fn variant_png_name(sanitised: &str, index: usize, archive: &str) -> String {
     )
 }
 
-fn sheet_png_name(sanitised: &str) -> String {
-    format!("{sanitised}.{SHEET_STEM}.png")
-}
-
 /// True for a file this verb itself wrote for `sanitised`, so a regeneration
 /// clears only its own previous output.
 fn is_generated_output(file_name: &str, sanitised: &str) -> bool {
-    let Some(rest) = file_name.strip_prefix(sanitised) else {
-        return false;
-    };
-    let Some(rest) = rest.strip_prefix('.') else {
-        return false;
-    };
-    let Some(stem) = rest.strip_suffix(".png") else {
+    let Some(stem) = render_output::png_stem(file_name, sanitised) else {
         return false;
     };
     if stem == SHEET_STEM {
@@ -872,23 +855,6 @@ fn is_generated_output(file_name: &str, sanitised: &str) -> bool {
     let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
     // `v00` alone is not one of ours — every variant PNG carries a leaf too.
     digits > 0 && rest.len() > digits + 1 && rest[digits..].starts_with('.')
-}
-
-/// Remove the previous run's PNGs. Failures are ignored: a stale file is a
-/// nuisance, a hard error here would block an otherwise good comparison.
-fn clear_stale_outputs(dir: &Path, sanitised: &str) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let file_name = entry.file_name();
-        let Some(file_name) = file_name.to_str() else {
-            continue;
-        };
-        if is_generated_output(file_name, sanitised) {
-            let _ = std::fs::remove_file(entry.path());
-        }
-    }
 }
 
 fn clamp_scale(scale: u32) -> u32 {

@@ -2,11 +2,13 @@
 //! descriptor, House population for launch and special houses, alliances,
 //! shroud option and the AI opening credit grant.
 
+use super::starting_objects::{
+    StartCellCheck, launch_unit_budget, seed_starting_extra_units_from_budget,
+};
 use super::{
     NativeStartAssignment, PreFillScenarioPrefixPlanError, StockOfflinePrefixProjection,
     ares_place_starting_construction_yard, ares_settle_starting_construction_yards,
     launch_mcv_type_for_country, place_starting_mcv, place_unholy_base_units,
-    seed_starting_extra_units_with_overlay_registry,
 };
 use crate::map::houses::{HouseRoster, normalize_house_name};
 use crate::map::map_file::MapFile;
@@ -80,6 +82,9 @@ pub struct NormalizedSkirmishSlot {
     /// A bot module plays this computer seat (RFC 0001 6j,
     /// `SkirmishLaunchSession::bot_seats`).
     pub bot_seat: bool,
+    /// What the House starts with: its seat's own credits when the host gave
+    /// it some (`SkirmishLaunchOptions::seat_credits`), else the room's.
+    pub starting_credits: i32,
 }
 
 /// One human controlling a launch House.
@@ -132,6 +137,9 @@ pub struct MatchLaunchDescriptor {
     control_grants: Vec<crate::sim::control_authority::ControlGrant>,
     personal_rules: Option<crate::rules::personal_rules::PersonalRules>,
     network_start: Option<MatchNetworkStart>,
+    continuation_locals: Option<crate::sim::trigger_runtime::RetainedLocalVariables>,
+    /// Older recordings assigned every base its ID before creating support units.
+    legacy_base_order: bool,
     /// WOL Quick Co-op (`[0xA8B244] == 2`) at scenario load: the start
     /// callback is AssignStartingPoints `0x005EE9D0`.
     pub(super) quick_coop_starts: bool,
@@ -211,8 +219,24 @@ impl MatchLaunchDescriptor {
             control_grants: Vec::new(),
             personal_rules: None,
             network_start: None,
+            continuation_locals: None,
+            legacy_base_order: false,
             quick_coop_starts: false,
         })
+    }
+
+    /// The previous LAN mission's local flags, before the incoming map applies
+    /// explicit assignments. Live starts and independent playback use one path.
+    pub fn with_continuation_locals(
+        mut self,
+        locals: Option<crate::sim::trigger_runtime::RetainedLocalVariables>,
+    ) -> Self {
+        self.continuation_locals = locals;
+        self
+    }
+
+    pub fn continuation_locals(&self) -> Option<crate::sim::trigger_runtime::RetainedLocalVariables> {
+        self.continuation_locals.clone()
     }
 
     /// Use admitted custom rules while constructing and running the world.
@@ -247,6 +271,49 @@ impl MatchLaunchDescriptor {
         self.personal_rules = Some(rules);
     }
 
+    /// Explicit trusted caller API. No guest/bridge/environment input.
+    pub fn approve_match_cheat(&mut self,profile:crate::rules::personal_rules::MatchCheatProfile)
+        ->Result<(),String> {
+        let selected=self.personal_rules.clone().unwrap_or_default().with_match_cheat(profile);
+        self.validate_match_cheat_rules(&selected,true)?;
+        self.personal_rules=Some(selected);
+        Ok(())
+    }
+
+    pub fn validate_match_cheat(&self,offline_skirmish:bool)->Result<(),String> {
+        if let Some(rules)=self.personal_rules() {self.validate_match_cheat_rules(rules,offline_skirmish)?;}
+        Ok(())
+    }
+
+    fn validate_match_cheat_rules(&self,rules:&crate::rules::personal_rules::PersonalRules,
+        offline_skirmish:bool)->Result<(),&'static str> {
+        let Some(profile)=rules.match_cheat() else{return Ok(());};
+        if !offline_skirmish
+            || self.network_start.is_some() || self.session.humans.len()!=1
+            || self.session.humans.iter().any(|human|human.is_observer())
+            || self.session.mode.class!=crate::skirmish_modes::MpModeClass::Battle {
+            return Err("match cheat requires an offline single-human Battle launch");
+        }
+        let slots=normalized_launch_slots(&self.session);
+        let slot=slots.get(profile.seat()).filter(|s|!s.observer && s.owner_name.as_str()==profile.owner())
+            .ok_or("match cheat seat identity changed")?;
+        // Native computer opening grants depend on their initial cash.
+        // B1 supports the independent bonus only for the human seat until
+        // the computer-specific bootstrap grant is separately qualified.
+        if profile.any_mobile_clones() && (slot.is_human==profile.computer_mobile_clones()
+            || slot.bot_seat) {
+            return Err("mobile clone approval must match the frozen human/computer seat class");
+        }
+        if profile.opening_credits()!=0 && !slot.is_human {
+            return Err("B1 opening credits currently require the human seat");
+        }
+        if slot.starting_credits<0
+            || slot.starting_credits.checked_add(profile.opening_credits()).is_none(){
+            return Err("invalid initial credits with match profile");
+        }
+        Ok(())
+    }
+
     pub fn network_start(&self) -> Option<&MatchNetworkStart> {
         self.network_start.as_ref()
     }
@@ -261,6 +328,12 @@ impl MatchLaunchDescriptor {
         self
     }
 
+    /// Rebuild a recording that predates per-house starting armies.
+    pub fn with_legacy_base_order_for_replay(mut self) -> Self {
+        self.legacy_base_order = true;
+        self
+    }
+
     /// Full_Init6876AC deletes all HouseTypes (6689C3..6689E5), then
     /// rebuilds them before CreateHouses687FBD indexes the final array without
     /// a bounds gate. Reject a disappeared shell allocation rather than
@@ -269,6 +342,15 @@ impl MatchLaunchDescriptor {
         &self,
         rules: &RuleSet,
     ) -> Result<(), PreFillScenarioPrefixPlanError> {
+        // Actual Rules and frozen launch must agree; a process setting
+        // from a different match cannot implicitly grant this one a cheat.
+        if rules.match_cheat()!=self.personal_rules().and_then(|p|p.match_cheat()){
+            return Err(PreFillScenarioPrefixPlanError::InvalidMatchCheat("loaded Rules and launch approval disagree"));
+        }
+        if let Some(personal) = self.personal_rules() {
+            self.validate_match_cheat_rules(personal, true)
+                .map_err(PreFillScenarioPrefixPlanError::InvalidMatchCheat)?;
+        }
         for slot in normalized_launch_slots(&self.session) {
             if rules.country_name(slot.country.index()).is_none() {
                 return Err(PreFillScenarioPrefixPlanError::MissingLaunchCountry {
@@ -308,9 +390,11 @@ pub fn initialize_skirmish_launch_houses(
         "skirmish houses must be initialized before map objects"
     );
     let slots = normalized_launch_slots(session);
+    assert_eq!(rules.match_cheat(),descriptor.personal_rules().and_then(|p|p.match_cheat()));
+    descriptor.validate_match_cheat(sim.session.is_offline_skirmish()).expect("admitted match cheat launch");
     sim.session
         .install_game_options(session.options.to_game_options(session.ai_player_count));
-    populate_launch_houses(sim, &slots, rules);
+    populate_launch_houses_inner(sim, &slots, rules, true);
     // 688109 installs the original participant-array index0. These normalized
     // slots retain that launch identity; later MCV placement/viewer choice
     // cannot clear or replace the current house.
@@ -370,11 +454,18 @@ pub fn initialize_skirmish_launch_houses(
         &session.mod_ai_house_names(),
     );
     // VERA: bot seats (RFC 0001 6j), each played by its own bot module.
-    let bot_houses: Vec<(u8, String)> = session
+    let bot_houses: Vec<(u8, String, crate::skirmish_launch::BotSeatPolicy)> = session
         .bot_houses()
         .into_iter()
-        .map(|(seat, house)| (seat.raw_slot_index, house))
+        .map(|(seat, house)| (seat.raw_slot_index, house, seat.policy))
         .collect();
+    if session.uses_replay_bot_inputs() {
+        let seats: Vec<_> = bot_houses
+            .iter()
+            .map(|(seat, house, _)| (*seat, house.clone()))
+            .collect();
+        sim.ext_modules.recorded_bots_mut().reserve(&seats);
+    }
     let notices = seat_bot_houses(
         &sim.interner,
         &mut sim.houses,
@@ -488,7 +579,7 @@ pub fn apply_explicit_skirmish_launch_session(
         map_data,
         house_roster,
         rules,
-        resolved_terrain,
+        Some(resolved_terrain),
         descriptor,
         None,
         LaunchStartResolution::PostFillTestCompatibility,
@@ -503,7 +594,7 @@ pub fn apply_pre_fill_scenario_prefix_launch_session(
     map_data: &MapFile,
     house_roster: &HouseRoster,
     rules: &RuleSet,
-    resolved_terrain: &ResolvedTerrainGrid,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
     descriptor: &MatchLaunchDescriptor,
     plan: &StockOfflinePrefixProjection,
 ) -> SkirmishLaunchApplyResult {
@@ -530,7 +621,7 @@ fn apply_resolved_skirmish_launch_session(
     map_data: &MapFile,
     house_roster: &HouseRoster,
     rules: &RuleSet,
-    resolved_terrain: &ResolvedTerrainGrid,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
     descriptor: &MatchLaunchDescriptor,
     overlay_registry: Option<&OverlayTypeRegistry>,
     start_resolution: LaunchStartResolution<'_>,
@@ -575,7 +666,9 @@ fn apply_resolved_skirmish_launch_session(
 
     let bounds = crate::sim::scenario_bootstrap::native_start_bounds_from_session(
         sim.session(),
-        resolved_terrain,
+        resolved_terrain
+            .or_else(|| sim.resolved_terrain())
+            .expect("populated map"),
     );
     let (_starts, start_assignment) = match start_resolution {
         LaunchStartResolution::Prefix(plan) => {
@@ -589,6 +682,7 @@ fn apply_resolved_skirmish_launch_session(
         }
         #[cfg(any(test, feature = "test-support"))]
         LaunchStartResolution::PostFillTestCompatibility => {
+            let resolved_terrain = resolved_terrain.expect("fixture terrain");
             let cooperative = session.mode.class == crate::skirmish_modes::MpModeClass::Cooperative;
             // Direct unit fixtures historically enter with a constructed map.
             // Keep their compatibility resolver outside production compilation,
@@ -661,46 +755,85 @@ fn apply_resolved_skirmish_launch_session(
     } else {
         session.options.bases || unholy
     };
+    let budget = launch_unit_budget(sim, rules, session.options.unit_count);
+    // No starting army means no placement queries. In particular a frozen
+    // picture needs no second terrain grid to read alongside placements.
+    // Keep the same final random draw and the launch reveal.
+    if !visit_houses && budget <= 0 {
+        return finish_launch(sim, rules, slots.len(), 0, true);
+    }
+    let snapshot;
+    let resolved_terrain = match resolved_terrain {
+        Some(template) => template,
+        None => {
+            snapshot = sim.resolved_terrain().expect("populated map").clone();
+            &snapshot
+        }
+    };
+    let initial_veteran = map_data
+        .special_flags
+        .initial_veteran
+        .unwrap_or(rules.initial_veteran);
+    let seed_extras = |sim: &mut Simulation, recipients: &[NormalizedSkirmishSlot]| {
+        seed_starting_extra_units_from_budget(
+            sim,
+            recipients,
+            rules,
+            resolved_terrain,
+            bounds,
+            budget,
+            initial_veteran,
+            overlay_registry,
+        );
+    };
+    // Protect a shared start from being filled by support units before
+    // all the houses assigned to it have received their bases.
+    let stock_start = visit_houses
+        && !ares
+        && !descriptor.legacy_base_order
+        && !(session.shares_bases() && start_assignment.has_shared_start_cell(&slots));
+    let mut armies_complete = true;
     if visit_houses {
-        for (slot_idx, waypoint) in assignments {
-            let Some(slot) = slots.get(*slot_idx) else {
-                continue;
-            };
-            let Some(country) = crate::sim::house_state::house_state_for_owner(
-                &sim.houses,
-                &slot.owner_name,
-                &sim.interner,
-            )
-            .and_then(|house| house.country())
-            .and_then(|name| rules.country_index(sim.interner.resolve(name))) else {
-                continue;
+        let base_check = if stock_start {
+            StartCellCheck::Vehicle
+        } else {
+            StartCellCheck::Search
+        };
+        enum BasePlacement {
+            Skipped,
+            Placed,
+            Blocked,
+        }
+        let mut place_base = |sim: &mut Simulation, owner: &str, waypoint: &Waypoint| {
+            let Some(country) =
+                crate::sim::house_state::house_state_for_owner(&sim.houses, owner, &sim.interner)
+                    .and_then(|house| house.country())
+                    .and_then(|name| rules.country_index(sim.interner.resolve(name)))
+            else {
+                return BasePlacement::Skipped;
             };
             // GenerateStartingUnits5D6EF0..5D6EF8 skips passive Countries
             // before either the MCV (+C8) or extra-unit (+CC) callback.
-            if slot.observer
-                || rules
-                    .country_name(country)
-                    .is_some_and(|name| rules.country_multiplay_passive(name))
+            if rules
+                .country_name(country)
+                .is_some_and(|name| rules.country_multiplay_passive(name))
             {
-                continue;
+                return BasePlacement::Skipped;
             }
             // 1001ED60 keeps BaseSpawnCell (+0x5490) from before the callback.
             let saved_spawn_cell = if ares {
-                crate::sim::house_state::house_state_for_owner(
-                    &sim.houses,
-                    &slot.owner_name,
-                    &sim.interner,
-                )
-                .and_then(|house| house.base_center())
+                crate::sim::house_state::house_state_for_owner(&sim.houses, owner, &sim.interner)
+                    .and_then(|house| house.base_center())
             } else {
                 None
             };
             if unholy {
                 let (placed, complete) = place_unholy_base_units(
                     sim,
-                    &slot.owner_name,
+                    owner,
                     waypoint.rx,
                     waypoint.ry,
+                    base_check,
                     bounds,
                     rules,
                     resolved_terrain,
@@ -708,8 +841,7 @@ fn apply_resolved_skirmish_launch_session(
                 );
                 spawned_mcvs += placed;
                 if !complete {
-                    // The callback fails (0x005CB523..0x005CB52B).
-                    continue;
+                    return BasePlacement::Blocked;
                 }
             } else if session.options.bases {
                 // Ares 3.0 1001F0B0 (hook 0x5D7048): a WithConst country's
@@ -717,7 +849,7 @@ fn apply_resolved_skirmish_launch_session(
                 let yard: Option<bool> = if ares {
                     ares_place_starting_construction_yard(
                         sim,
-                        &slot.owner_name,
+                        owner,
                         bounds,
                         rules,
                         resolved_terrain,
@@ -728,8 +860,7 @@ fn apply_resolved_skirmish_launch_session(
                 };
                 if let Some(placed) = yard {
                     if !placed {
-                        // The callback fails (0x5D70DB).
-                        continue;
+                        return BasePlacement::Blocked;
                     }
                     spawned_mcvs += 1;
                 } else {
@@ -741,14 +872,16 @@ fn apply_resolved_skirmish_launch_session(
                         LaunchCountry::from_country_index(u32::from(country.0)),
                         rules,
                     ) else {
-                        continue;
+                        // Keep custom armies without an eligible base type playable.
+                        return BasePlacement::Skipped;
                     };
                     if place_starting_mcv(
                         sim,
                         mcv_type,
-                        &slot.owner_name,
+                        owner,
                         waypoint.rx,
                         waypoint.ry,
+                        base_check,
                         bounds,
                         rules,
                         resolved_terrain,
@@ -761,12 +894,12 @@ fn apply_resolved_skirmish_launch_session(
                         log::warn!(
                             "Failed to seed session MCV '{}' for {} at waypoint {} ({},{})",
                             mcv_type,
-                            slot.owner_name,
+                            owner,
                             waypoint.index,
                             waypoint.rx,
                             waypoint.ry
                         );
-                        continue;
+                        return BasePlacement::Blocked;
                     }
                 }
             }
@@ -781,10 +914,31 @@ fn apply_resolved_skirmish_launch_session(
                     &mut sim.houses,
                     &sim.map,
                     sim.session.binary_frame(),
-                    &slot.owner_name,
+                    owner,
                     saved_spawn_cell,
                     rules,
                 );
+            }
+            BasePlacement::Placed
+        };
+        for (slot_idx, waypoint) in assignments {
+            let Some(slot) = slots.get(*slot_idx) else {
+                continue;
+            };
+            if slot.observer {
+                continue;
+            }
+            let placement = place_base(sim, &slot.owner_name, waypoint);
+            if stock_start {
+                // A failed base ends army creation before this house's support
+                // or refund. Exhausting support placement attempts is a success.
+                if matches!(placement, BasePlacement::Blocked) {
+                    armies_complete = false;
+                    break;
+                }
+                if budget > 0 {
+                    seed_extras(sim, std::slice::from_ref(slot));
+                }
             }
         }
 
@@ -797,29 +951,30 @@ fn apply_resolved_skirmish_launch_session(
         }
     }
 
-    seed_starting_extra_units_with_overlay_registry(
-        sim,
-        &slots,
-        rules,
-        resolved_terrain,
-        bounds,
-        session.options.unit_count,
-        map_data
-            .special_flags
-            .initial_veteran
-            .unwrap_or(rules.initial_veteran),
-        overlay_registry,
-    );
+    if !stock_start {
+        seed_extras(sim, &slots);
+    }
 
-    // The selected-mode starting-force orchestrator advances Scenario RNG once
-    // after the complete house pass, including zero-budget runs.
-    let _ = sim.scenario_rng.next_range_u32_inclusive(0, 0xffff);
+    finish_launch(sim, rules, slots.len(), spawned_mcvs, armies_complete)
+}
+
+fn finish_launch(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    active_slots: usize,
+    spawned_mcvs: u32,
+    armies_complete: bool,
+) -> SkirmishLaunchApplyResult {
+    if armies_complete {
+        // Even a successful zero-budget opening takes the final draw.
+        let _ = sim.scenario_rng.next_range_u32_inclusive(0, 0xffff);
+    }
 
     apply_launch_shroud_option(sim, crate::sim::world::UninitContext::new(rules));
 
     SkirmishLaunchApplyResult {
         spawned_mcvs,
-        active_slots: slots.len(),
+        active_slots,
     }
 }
 
@@ -920,6 +1075,9 @@ pub fn normalized_launch_slots(session: &SkirmishLaunchSession) -> Vec<Normalize
         (1..=session.opponents.len())
             .map(|index| normalize_house_name(&format!("Computer{index}"))),
     );
+    // VERA: the seats' own starting credits; a cooperative mission plays
+    // its campaign's money.
+    let seat_credits = !session.mode.class.uses_cooperative_setup();
     let mut humans: Vec<_> = session.humans_with_house_leaders().collect();
     humans.sort_by_key(|(index, human, _)| {
         (human.slot.color_index, human.house_source_order(*index))
@@ -969,6 +1127,12 @@ pub fn normalized_launch_slots(session: &SkirmishLaunchSession) -> Vec<Normalize
             ai_profile: crate::rules::vera_ai::AiProfile::Original,
             previous_vera: false,
             bot_seat: false,
+            starting_credits: session.options.seat_starting_credits(
+                human
+                    .raw_slot_index
+                    .filter(|_| seat_credits && !human.is_observer()),
+                Some(&human.name),
+            ),
         });
     }
     for (leader, controller) in members {
@@ -1001,6 +1165,10 @@ pub fn normalized_launch_slots(session: &SkirmishLaunchSession) -> Vec<Normalize
                 .bot_seats()
                 .iter()
                 .any(|seat| seat.raw_slot_index == opponent.raw_slot_index),
+            starting_credits: session.options.seat_starting_credits(
+                Some(opponent.raw_slot_index).filter(|_| seat_credits),
+                None,
+            ),
         });
     }
     slots
@@ -1067,6 +1235,7 @@ pub fn populate_special_houses(sim: &mut Simulation, house_roster: &HouseRoster,
         // defeat evaluation and out of the game-over alive scan. A map's own
         // `[Neutral]` rules can turn that off to make Neutral its enemy.
         house.resolve_multiplay_passive(rules, Some(country_name));
+        sim.interner.bind_house_passivity(house.name(), house.multiplay_passive());
         house.project_country_mults(rules, &sim.interner);
         sim.houses.register(house);
     }
@@ -1077,6 +1246,11 @@ pub fn populate_launch_houses(
     slots: &[NormalizedSkirmishSlot],
     rules: &RuleSet,
 ) {
+    populate_launch_houses_inner(sim,slots,rules,false);
+}
+
+fn populate_launch_houses_inner(sim:&mut Simulation,slots:&[NormalizedSkirmishSlot],
+    rules:&RuleSet,fresh_launch:bool) {
     let human_count = slots.iter().filter(|slot| slot.is_human).count();
     // Resolved once: the catalog and these switches are the same for every
     // slot, and the base plan is built before the loop.
@@ -1092,12 +1266,19 @@ pub fn populate_launch_houses(
         let country_id = sim.interner.intern(country_name);
         let side_index =
             crate::sim::house_state::resolve_house_side_index(rules, Some(country_name), None, 0);
+        let opening=if fresh_launch {
+            rules.match_cheat().filter(|p|p.seat()==slot_index && p.owner()==slot.owner_name.as_str())
+                .map_or(0,|p|p.opening_credits())
+        }else{0};
+        let starting_credits=slot.starting_credits.checked_add(opening)
+            .expect("admitted opening credits");
+        if opening!=0 {log::info!(target:"match_cheat","R26-B1 opening seat={slot_index} owner={} bonus={opening}",slot.owner_name);}
         let mut house = HouseState::new(
             name_id,
             side_index,
             Some(country_id),
             slot.is_human,
-            sim.session.game_options().starting_credits,
+            starting_credits,
             sim.session.game_options().tech_level,
         );
         // VERA: the module claims own which houses bots play
@@ -1176,9 +1357,12 @@ pub fn populate_launch_houses(
         // the constructor value zero and stamps generated computer slots with
         // Rules.MaxIQLevels in non-campaign sessions.
         if !slot.is_human {
-            // The chosen seat determines the controller unless the match
-            // requires Original AI for everyone. Humans keep Original AI.
-            let profile = if !rules.general.vera_ai || sim.session.uses_campaign_world() {
+            // Only historical VERA seats depended on the match-wide switch.
+            // An explicit VERA AI opponent always gets the adaptive commander.
+            let profile = if sim.session.uses_campaign_world()
+                || (slot.ai_profile == crate::rules::vera_ai::AiProfile::Vera
+                    && !rules.general.vera_ai)
+            {
                 crate::rules::vera_ai::AiProfile::Original
             } else {
                 slot.ai_profile
@@ -1215,6 +1399,7 @@ pub fn populate_launch_houses(
             }
         }
         house.resolve_multiplay_passive(rules, Some(country_name));
+        sim.interner.bind_house_passivity(house.name(), house.multiplay_passive());
         house.project_country_mults(rules, &sim.interner);
         // Product extension: a computer house may carry a commander
         // personality, but only when something asked for one. The launch slot's

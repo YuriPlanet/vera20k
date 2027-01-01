@@ -68,13 +68,14 @@ pub fn append_repaired_bridge_edges(
     source_size: Option<(i32, i32)>,
 ) -> Result<(), String> {
     let lanes = bridge_lanes(record, Some(direction));
+    let wide_ids = hierarchy.uses_wide_ids();
     for graph in hierarchy.levels_mut() {
         for [a, b] in lane_zones(graph, lanes, source_size) {
             let a = a.ok_or("repair bridge source has no native hierarchy projection")?;
             let b = b.ok_or("repair bridge destination has no native hierarchy projection")?;
             for (from, to) in [(a, b), (b, a)] {
                 // 5851B0 sign-extends the source word into an unchecked node pointer.
-                if (!graph.cell_grid().is_extended() && from > i16::MAX as ZoneId)
+                if (!wide_ids && from > i16::MAX as ZoneId)
                     || from as usize >= graph.record_slot_count()
                 {
                     return Err(format!(
@@ -171,11 +172,7 @@ impl ZoneGrid {
             self.width,
             self.height,
         );
-        for (movement, map) in &mut self.maps {
-            if movement.can_use_bridges() {
-                map.set_bridge_redirect(redirect.clone());
-            }
-        }
+        self.set_bridge_redirect(redirect);
         self.bridge_records = records.to_vec();
     }
 }

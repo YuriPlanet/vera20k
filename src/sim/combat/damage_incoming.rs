@@ -54,10 +54,10 @@ pub(super) fn damage_incoming_ask<'r>(
     if warhead.psychedelic || warhead.temporal {
         return None;
     }
-    let target = entities.get(event.target_id)?;
+    let target = entities.get_if_object_alive(event.target_id)?;
     let target_type = interner.object_type(target.type_ref(), rules);
     let attacker = (event.attacker_id != RAD_NO_ATTACKER)
-        .then(|| entities.get(event.attacker_id))
+        .then(|| entities.get_if_object_alive(event.attacker_id))
         .flatten();
     let allied_attacker = attacker.is_some_and(|attacker| {
         house_alliances.is_allied(interner, attacker.owner(), target.owner())
@@ -74,7 +74,7 @@ pub(super) fn damage_incoming_ask<'r>(
         || (warhead.poison && target.module_immune(Immunity::Poison, type_immunity.poison));
     let curtained = incoming > 0
         && crate::sim::superweapon::invulnerability::is_invulnerable(
-            target.invulnerability(),
+            entities.invulnerability(event.target_id).as_ref(),
             current_tick as u32,
         );
     if immune || curtained || (allied_attacker && !warhead.affects_allies) {

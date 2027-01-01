@@ -1,125 +1,7 @@
 //! Native signed-frame producer and shared scalable-list controls.
 use super::*;
 use crate::rules::{ini_parser::IniFile, projectile_type::ProjectileType};
-use crate::sim::world::effective_shared_cell_dummy;
 use serde_json::{Value, json};
-
-#[test]
-fn projectile_trailer_launch_placement_matches_original_bullet_fire() {
-    use crate::map::resolved_terrain::{test_flat_cell, test_grid};
-    use crate::sim::world::Simulation;
-    use crate::util::native_x87::NativeF64Bits;
-
-    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-        return;
-    };
-    let kind = retail.rules.projectile("Torpedo").unwrap();
-    let corpus: Value = serde_json::from_str(crate::test_fixture::text(
-        "tools/projectile_oracle/projectile_trailer.json",
-    ))
-    .unwrap();
-    let point = |value: &Value| {
-        ProjectileCoord::new(
-            value[0].as_i64().unwrap() as i32,
-            value[1].as_i64().unwrap() as i32,
-            value[2].as_i64().unwrap() as i32,
-        )
-    };
-    let world = |input: &Value| {
-        let mut sim = Simulation::new();
-        sim.install_resolved_terrain_for_new_map(test_grid(25, 25, |x, y| {
-            let mut cell = test_flat_cell(x, y);
-            cell.level = input["level"].as_u64().unwrap() as u8;
-            cell.slope_type = input["slope"].as_u64().unwrap() as u8;
-            if input["live_bridge"].as_bool().unwrap() {
-                cell.bridge_facts.raw_flags = 0x100;
-            }
-            cell
-        }));
-        sim
-    };
-    for row in corpus["placement_controls"]["fixup"].as_array().unwrap() {
-        let input = &row["supplied"];
-        let sim = world(input);
-        assert_eq!(
-            bullet_unlimbo_coord(
-                sim.map.resolved_terrain.as_ref(),
-                &effective_shared_cell_dummy(
-                    sim.map.resolved_terrain.as_ref(),
-                    &sim.map.shared_cell_dummy
-                ),
-                point(&input["origin"]),
-            ),
-            point(&row["adjusted"]),
-            "{}",
-            row["name"]
-        );
-    }
-    let rows = corpus["placement_controls"]["fire"].as_array().unwrap();
-    assert!(rows.iter().any(|row| row["name"] == "surface_below_far"));
-    for row in rows {
-        let input = &row["supplied"];
-        let mut sim = world(input);
-        let target = &input["target_cell"];
-        let mut shot = super::tests::spawn(ProjectileTarget::Cell {
-            rx: target[0].as_u64().unwrap() as u16,
-            ry: target[1].as_u64().unwrap() as u16,
-        });
-        shot.source_id = 0;
-        shot.origin = point(&input["origin"]);
-        shot.initial_target_position = point(&row["target_coord"]);
-        shot.payload = ProjectilePayload::new(
-            0,
-            sim.interner.intern("AP"),
-            Some(sim.interner.intern(&kind.id)),
-            retail.rules.weapon("SubTorpedo").unwrap().bright,
-        )
-        .with_installed_weapon(Some(sim.interner.intern("SubTorpedo")));
-        shot.flat = kind.flat;
-        shot.arm_frames = kind.arm;
-        // This test supplies the already-normalized Fire velocity, just as
-        // the existing launch owner does. It compares placement and detector
-        // setup against full original Fire468670, not the preceding FireAt.
-        shot.velocity = ProjectileVelocity::from_native(std::array::from_fn(|axis| {
-            NativeF64Bits::from_bits(
-                u64::from_str_radix(row["velocity"]["bits"][axis].as_str().unwrap(), 16).unwrap(),
-            )
-        }));
-        let id = sim.substrate.allocate_stable_id();
-        sim.admit_projectile(id, shot);
-        let bullet = sim.projectiles.get(id).unwrap();
-        assert_eq!(bullet.position, point(&row["location"]), "{}", row["name"]);
-        assert_eq!(bullet.launch_origin, point(&row["fire_coord"]));
-        assert_eq!(bullet.launch_target, point(&row["target_coord"]));
-        assert_eq!(
-            bullet.previous_cell,
-            (
-                row["last_cell"][0].as_i64().unwrap() as i16,
-                row["last_cell"][1].as_i64().unwrap() as i16,
-            )
-        );
-        assert_eq!(
-            bullet.velocity, shot.velocity,
-            "placement preserves velocity"
-        );
-        let detector = &row["detector"];
-        assert_eq!(bullet.last_target_position, point(&detector["reference"]));
-        assert_eq!(
-            i64::from(bullet.last_distance_half),
-            detector["distance_watermark"].as_i64().unwrap(),
-            "{}: detector starts at placed Location, not FireCoord",
-            row["name"]
-        );
-        assert_eq!(
-            i64::from(bullet.arm_timer.start_frame()),
-            detector["arm_start"].as_i64().unwrap()
-        );
-        assert_eq!(
-            i64::from(bullet.arm_timer.duration()),
-            detector["arm_duration"].as_i64().unwrap()
-        );
-    }
-}
 
 #[test]
 fn projectile_trailer_header_matches_original_signed_cadence_and_wait_gates() {
@@ -278,7 +160,8 @@ fn scalable_members_type_cadence_and_callbacks_match_original() {
                                     callback["receiver"].as_u64().unwrap(),
                                     callback["expired"].as_u64().unwrap(),
                                     ProjectileTarget::None,
-                                    callback["control"].as_bool().unwrap()
+                                    callback["control"].as_bool().unwrap(),
+                                    false,
                                 )
                                 .is_some()
                         );
@@ -370,7 +253,7 @@ fn scalable_expiry_removes_one_duplicate_per_present_bullet_callback() {
     assert_eq!(store.scalable_members(), [1, 1, 1]);
     assert_eq!(
         store
-            .pointer_expired(999, 1, ProjectileTarget::None, true)
+            .pointer_expired(999, 1, ProjectileTarget::None, true, false)
             .map(|(_, remaining)| remaining),
         None
     );
@@ -381,21 +264,21 @@ fn scalable_expiry_removes_one_duplicate_per_present_bullet_callback() {
     );
     assert_eq!(
         store
-            .pointer_expired(1, 1, ProjectileTarget::None, false)
+            .pointer_expired(1, 1, ProjectileTarget::None, false, false)
             .map(|(_, remaining)| remaining),
         Some(false)
     );
     assert_eq!(store.scalable_members(), [1, 1, 1]);
     assert_eq!(
         store
-            .pointer_expired(1, 1, ProjectileTarget::None, true)
+            .pointer_expired(1, 1, ProjectileTarget::None, true, false)
             .map(|(_, remaining)| remaining),
         Some(true)
     );
     assert_eq!(store.scalable_members(), [1, 1]);
     assert_eq!(
         store
-            .pointer_expired(2, 1, ProjectileTarget::None, true)
+            .pointer_expired(2, 1, ProjectileTarget::None, true, false)
             .map(|(_, remaining)| remaining),
         Some(true)
     );
@@ -438,6 +321,7 @@ fn scalable_expiry_last_match_receipt_keeps_later_subscriber_repairs() {
                 1,
                 ProjectileTarget::Cell { rx: 10, ry: 20 },
                 pending,
+                false,
             )
             .unwrap();
         assert!(

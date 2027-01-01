@@ -18,7 +18,9 @@
 //! - Part of rules/ — no dependencies on sim/, render/, ui/, etc.
 
 use crate::rules::ini_parser::IniSection;
-use crate::rules::ini_value::{NPATCH_ACTION_NAMES, truncate_native_bytes};
+use crate::rules::ini_value::{
+    NPATCH_ACTION_NAMES, PSYCHICGAS_ACTION_NAMES, truncate_native_bytes,
+};
 
 /// `SuperWeaponTypeClass` constructor recharge, `0x1194` frames (5 minutes)
 /// at `0x006CE5E9`.
@@ -88,6 +90,10 @@ pub enum SuperWeaponKind {
     /// or map that lists such a type plays it. One ion blast at the cell
     /// (`sim::superweapon::ion_cannon`).
     IonCannon,
+    /// DeeZire mode swap `Type=PsychicGas` (`PsychicGasSpecial`): gamemd,
+    /// Ares and Phobos have no such SuperWeaponType, so VERA parses it
+    /// explicitly and launches it with a deterministic no-effect outcome.
+    PsychicGas,
     /// Constructor Type=-1: no recognized name has replaced it. Launch's
     /// unsigned guard6CC3AC returns without a case; ordinary ClickFire still
     /// consumes readiness or its one-time grant. This is not an extension.
@@ -229,6 +235,7 @@ impl SuperWeaponKind {
             // VERA's tag, past gamemd's twelve slots and the Ares tags.
             Self::IonCannon => 0x201,
             Self::GenericWarhead => -1,
+            Self::PsychicGas => -1,
             Self::NoEffect => -1,
         }
     }
@@ -265,6 +272,11 @@ impl SuperWeaponKind {
             // reads Type= the same way (ReadString 0x28, a case-insensitive
             // compare). No gamemd, Ares or Phobos Type has this name.
             "ioncannon" => Some(Self::IonCannon),
+            // DeeZire v8.0 mode swap (`PsychicGasSpecial`). gamemd contains no
+            // PsychicGas Type string; keep it as an explicit no-effect kind so
+            // the mod's Type/Action parse deterministically instead of being
+            // silently dropped.
+            "psychicgas" => Some(Self::PsychicGas),
             _ => None,
         }
     }
@@ -968,6 +980,11 @@ impl SuperWeaponType {
                 // gamemd's lacks; this type reads it beside gamemd's names.
                 SuperWeaponKind::IonCannon => section
                     .read_action_name_with("Action", &["IonCannon"])
+                    .map(str::to_string),
+                // DeeZire's PsychicGas action is not in gamemd's table; its
+                // Type and Action parse together as an explicit no-effect kind.
+                SuperWeaponKind::PsychicGas => section
+                    .read_action_name_with("Action", &PSYCHICGAS_ACTION_NAMES)
                     .map(str::to_string),
                 // NPatch Extended patches ReadAction474EE0's name table, and
                 // the `Action=` it accepts are its `[MouseCursors]` keys (NPSE
@@ -2666,16 +2683,38 @@ impl SuperWeaponBuildingRequirements {
 /// `SW.NegTechnos` (`src/Ext/SWType/SWHelpers.cpp::IsAvailable`). The ordered
 /// Process owner reads them and `RuleSet` projects one entry per registered
 /// definition, so a type whose effect body is unimplemented still answers
-/// availability. Constructor defaults: level 0, both lists empty.
-#[cfg(feature = "phobos")]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct PhobosSuperWeaponAvailability {
+/// availability. Constructor defaults: level 0, both lists empty,
+/// AllowPlayer/AllowAI yes.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct PhobosSuperWeaponAvailability {
+    #[serde(default)]
     tech_level: i32,
+    #[serde(default)]
     aux_technos: Vec<String>,
+    #[serde(default)]
     neg_technos: Vec<String>,
+    #[serde(default = "phobos_allow_default")]
+    allow_player: bool,
+    #[serde(default = "phobos_allow_default")]
+    allow_ai: bool,
 }
 
-#[cfg(feature = "phobos")]
+fn phobos_allow_default() -> bool {
+    true
+}
+
+impl Default for PhobosSuperWeaponAvailability {
+    fn default() -> Self {
+        Self {
+            tech_level: 0,
+            aux_technos: Vec::new(),
+            neg_technos: Vec::new(),
+            allow_player: true,
+            allow_ai: true,
+        }
+    }
+}
+
 impl PhobosSuperWeaponAvailability {
     pub fn tech_level(&self) -> i32 {
         self.tech_level
@@ -2685,12 +2724,43 @@ impl PhobosSuperWeaponAvailability {
         self.tech_level = level;
     }
 
+    pub fn aux_technos(&self) -> &[String] {
+        &self.aux_technos
+    }
+
+    pub fn neg_technos(&self) -> &[String] {
+        &self.neg_technos
+    }
+
     pub fn set_aux_technos(&mut self, technos: Vec<String>) {
         self.aux_technos = technos;
     }
 
     pub fn set_neg_technos(&mut self, technos: Vec<String>) {
         self.neg_technos = technos;
+    }
+
+    pub fn allow_player(&self) -> bool {
+        self.allow_player
+    }
+
+    pub fn allow_ai(&self) -> bool {
+        self.allow_ai
+    }
+
+    /// Apply the `SW.AllowPlayer`/`SW.AllowAI` gate pair from a rules read.
+    pub fn apply_sw_allow_switches(&mut self, allow_player: bool, allow_ai: bool) {
+        self.allow_player = allow_player;
+        self.allow_ai = allow_ai;
+    }
+
+    /// `SW.AllowPlayer`/`SW.AllowAI` for a human or computer owner.
+    pub fn allows_controller(&self, player: bool) -> bool {
+        if player {
+            self.allow_player
+        } else {
+            self.allow_ai
+        }
     }
 
     /// `pHouse->TechLevel < SW_TechLevel` refuses the weapon; the level is a
@@ -2909,5 +2979,26 @@ Type=BogusType
         let sw = SuperWeaponType::from_ini_section("Drop", ini.section("Drop").unwrap());
         assert_eq!(sw.kind, SuperWeaponKind::NoEffect);
         assert!(!sw.kind.is_extension());
+    }
+
+    /// DeeZire mode files swap `[PsychicGasSpecial]` onto the Psychic Beacon
+    /// with `Type=PsychicGas` and `Action=PsychicGas`. gamemd has neither name;
+    /// VERA parses both explicitly and launches them as a deterministic
+    /// no-effect kind, so the mod data is never silently dropped.
+    #[test]
+    fn deezire_compat_psychic_gas_type_and_action_parse_as_no_effect() {
+        let ini = IniFile::from_str(
+            "[PsychicGasSpecial]\nName=Psychic Gas\nType=PsychicGas\n\
+             Action=PsychicGas\nSidebarImage=PGASICON\nRechargeTime=8\n",
+        );
+        let sw =
+            SuperWeaponType::from_ini_section("PsychicGasSpecial", ini.section("PsychicGasSpecial").unwrap());
+        assert_eq!(sw.kind, SuperWeaponKind::PsychicGas);
+        assert_eq!(sw.kind.native_index(), -1);
+        assert_eq!(sw.action.as_deref(), Some("PsychicGas"));
+        assert!(!sw.kind.is_extension());
+        assert!(!sw.kind.has_ares_handler());
+        assert_eq!(SuperWeaponKind::from_ini_str("psychicgas"), Some(SuperWeaponKind::PsychicGas));
+        assert_eq!(sw.recharge_time_frames, 7200);
     }
 }

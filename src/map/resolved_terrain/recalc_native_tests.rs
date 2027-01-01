@@ -578,6 +578,7 @@ fn run_bridge_catalog_native_group(group: &serde_json::Value, files: &[Vec<u8>])
         let cached_variant = grid.cells[index].variant;
         grid.cells[index].variant = u8::MAX;
         let selected = grid.tactical_draw_variant(16, 16).unwrap();
+        assert_eq!(grid.tactical_draw_tile(16, 16).unwrap().0.variant, selected);
         assert_eq!(grid.cells[index].variant, u8::MAX);
         grid.cells[index].variant = cached_variant;
         assert_eq!(
@@ -677,6 +678,21 @@ fn tactical_tmp_catalog_without_bridge_family_keeps_current_tile_selection() {
     // Original ordinary2 corpus at (16,16), sub0 chooses pristine0.
     assert_eq!(grid.tactical_draw_variant(16, 16), Some(0));
     assert_eq!(grid.cell(16, 16).unwrap().variant, 7);
+
+    // One shared tile record must still yield both artwork variants.
+    let mut picture = grid.clone();
+    picture.freeze_map_picture();
+    assert!(picture.is_picture());
+    let mut seen = std::collections::BTreeSet::new();
+    for y in 0..17 {
+        for x in 0..17 {
+            let expected = grid.tactical_draw_tile(x, y).unwrap();
+            seen.insert(expected.0.variant);
+            assert_eq!(picture.tactical_draw_tile(x, y), Some(expected));
+            assert_eq!(picture.tactical_draw_variant(x, y), Some(expected.0.variant));
+        }
+    }
+    assert_eq!(seen, [0, 1].into_iter().collect());
 }
 
 #[test]

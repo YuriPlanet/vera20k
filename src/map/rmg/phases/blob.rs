@@ -6,7 +6,7 @@
 //! tiler then validates the shoreline; on failure the whole blob rolls back
 //! to water. Draw accounting: 2 seed draws per attempt (random-seed path
 //! only), 1 jitter draw per accepted neighbor (undirected only), 2 Gaussian
-//! values per pop (cached-twin semantics), plus the tiler's own draws.
+//! values per growth step (cached-twin semantics), plus the tiler's own draws.
 
 use crate::map::rmg::grid::RmgGrid;
 use crate::map::rmg::rng::{RANGE_K_BITS, RmgRng};
@@ -129,7 +129,7 @@ fn directed_key(
 }
 
 /// Carve one blob (`RandomMapGenerator::CarveBlob @ 0x0059BBC0`). Returns the
-/// pop count, or 0 on failure/rollback.
+/// number of growth steps and drained cells, or 0 on failure/rollback.
 ///
 /// `blob_counter` is the shared blob-id source: the current value tags this
 /// blob, and a successful commit increments it here (the failure-path
@@ -138,10 +138,8 @@ pub fn carve(ctx: &mut BlobCtx<'_>, blob_counter: &mut i32, params: &BlobParams)
     let blob_id = *blob_counter;
     // 0x0059BBCC..0x0059BBF3: fewer than 401 cells read as 400, and the node
     // pool and heap both take `8 * max_cells + 2` slots (at least 3,202).
-    // Neither can fill: the only inserts are the seed and at most four per
-    // pop (directions 0, 2, 4, 6) over at most `max_cells` pops, so at most
-    // `4 * max_cells + 1` nodes. The pool check and the heap's full-drop are
-    // kept as native writes them (the heap insert at 0x0059C23C).
+    // Neither can fill. Each growth step adds at most four neighbors,
+    // so the seed and all candidates use at most `4 * max_cells + 1` nodes.
     let max_cells = params.max_cells.max(400);
     let cap = (max_cells * 8 + 2).max(100) as usize;
 
@@ -208,12 +206,14 @@ pub fn carve(ctx: &mut BlobCtx<'_>, blob_counter: &mut i32, params: &BlobParams)
     let mut nodes_used = 1usize; // the seed node
     heap.push((0.0, seed), by_key);
 
-    let mut pops = 0i32;
-    while pops < max_cells {
-        let Some((_, coord)) = heap.pop(by_key) else {
+    let mut counted = 0;
+    while let Some((_, coord)) = heap.pop(by_key) {
+        // The next candidate leaves the heap before the limit check.
+        // It stays marked, but the final drain neither claims nor counts it.
+        if counted == max_cells {
             break;
-        };
-        pops += 1;
+        }
+        counted += 1;
 
         // Commit the popped cell to land.
         ctx.scratch.get_mut(coord.0, coord.1).region = blob_id;
@@ -254,16 +254,16 @@ pub fn carve(ctx: &mut BlobCtx<'_>, blob_counter: &mut i32, params: &BlobParams)
             heap.push((key, (nx, ny)), by_key);
         }
 
-        // Center drift: two Gaussian values per pop.
+        // The center drifts by two Gaussian values per growth step.
         let gx = TruncF64::from_f64(self_gauss(ctx));
         cx = cx.add(gx.mul(drift));
         let gy = TruncF64::from_f64(self_gauss(ctx));
         cy = cy.add(gy.mul(drift));
     }
 
-    // Drain: remaining nodes still count as pops; late commits are gated.
+    // Count the rest of the frontier, claiming only free water cells.
     while let Some((_, coord)) = heap.pop(by_key) {
-        pops += 1;
+        counted += 1;
         let free = ctx.scratch.get(coord.0, coord.1).region == 0;
         let watery = ctx
             .grid
@@ -299,7 +299,7 @@ pub fn carve(ctx: &mut BlobCtx<'_>, blob_counter: &mut i32, params: &BlobParams)
 
     if ok {
         *blob_counter += 1;
-        return pops;
+        return counted;
     }
     // Rollback: re-water everything this blob claimed.
     for ((x, y), cell) in ctx.grid.cells_in_native_order_mut() {

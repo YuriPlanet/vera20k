@@ -164,7 +164,7 @@ export function renderReplays(stage: HTMLElement, ctx: ReplaysViewContext): void
                     rp.modifiedEpochMs ? formatEpochShort(rp.modifiedEpochMs) : '',
                     formatBytes(rp.sizeBytes),
                   ].filter(Boolean);
-                  const customStem = rp.filename.replace(/\.json(\.gz)?$/i, '').replace(/\.vrp$/i, '');
+                  const customStem = rp.filename.replace(/\.(json(\.gz)?|vrep)$/i, '');
                   const showCustomStem =
                     customStem.length > 0 &&
                     customStem.toLowerCase() !== rp.mapName.trim().toLowerCase() &&
@@ -305,15 +305,15 @@ export function renderReplays(stage: HTMLElement, ctx: ReplaysViewContext): void
       if (renameBtn?.dataset.renameReplay) {
         const rpPath = renameBtn.dataset.renameReplay;
         const curName = renameBtn.dataset.renameCur || '';
-        const initialStem = curName.replace(/\.json(\.gz)?$/i, '');
+        const initialStem = curName.replace(/\.(json(\.gz)?|vrep)$/i, '');
         openTextPromptModal({
           title: L('Rename Replay', '重命名录像文件', 'Replay umbenennen', 'เปลี่ยนชื่อไฟล์รีเพลย์', 'Đổi tên Replay'),
           label: L(
-            'New name (.json / .json.gz extension preserved)',
-            '新名称（将自动保留 .json / .json.gz 扩展名）',
-            'Neuer Name (Endung .json / .json.gz bleibt erhalten)',
-            'ชื่อใหม่ (คงนามสกุล .json / .json.gz ให้อัตโนมัติ)',
-            'Tên mới (tự động giữ đuôi .json / .json.gz)'
+            'New name (.vrep / .json / .json.gz extension preserved)',
+            '新名称（将自动保留 .vrep / .json / .json.gz 扩展名）',
+            'Neuer Name (Endung .vrep / .json / .json.gz bleibt erhalten)',
+            'ชื่อใหม่ (คงนามสกุล .vrep / .json / .json.gz ให้อัตโนมัติ)',
+            'Tên mới (tự động giữ đuôi .vrep / .json / .json.gz)'
           ),
           initialValue: initialStem,
           confirmLabel: L('Rename', '重命名', 'Umbenennen', 'เปลี่ยนชื่อ', 'Đổi tên'),

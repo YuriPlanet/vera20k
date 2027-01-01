@@ -1,4 +1,4 @@
-//! Rust regression tests for the tracked frame passes ([`super::TrackedCells`]
+//! Rust regression tests for the tracked frame passes ([`crate::sim::vision::TrackedCells`]
 //! and the skipped unchanged sources): a battle's fog is the fog that
 //! visiting every cell and footprint gives. No native behavior is claimed.
 use crate::rules::retail_ini_fixture::retail_unlayered_rules;
@@ -43,7 +43,7 @@ fn reveal_between_frames(
             .find(|entity| entity.owner() == firer_owner)
             .map(|entity| crate::sim::movement::ground_pose::position_world_coord(&entity.position))
     {
-        super::reveal_shroud_on_fire(
+        crate::sim::vision::reveal_shroud_on_fire(
             &mut sim.fog,
             viewer,
             coord,
@@ -81,7 +81,7 @@ fn tracked_fog_passes_match_visiting_every_cell() {
         return;
     };
     let run = |every_cell: bool| {
-        super::VISIT_EVERY_CELL.set(every_cell);
+        crate::sim::vision::VISIT_EVERY_CELL.set(every_cell);
         let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x70AF50);
         intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
@@ -126,7 +126,7 @@ fn tracked_fog_passes_match_visiting_every_cell() {
                 sim.state_hash()
             })
             .collect();
-        super::VISIT_EVERY_CELL.set(false);
+        crate::sim::vision::VISIT_EVERY_CELL.set(false);
         (hashes, start - sim.substrate.entities.len())
     };
     let (tracked, deaths) = run(false);

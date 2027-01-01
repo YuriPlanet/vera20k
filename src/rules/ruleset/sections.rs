@@ -457,6 +457,10 @@ pub struct GarrisonRules {
     /// (`[CombatDamage] OpenTransport.DamageMultiplier=`), default 1.0. The
     /// passenger type's `OpenTransport.DamageMultiplier=` overrides it.
     pub open_transport_damage_multiplier: f32,
+    /// Phobos `RulesExt::Global()->OpenTransport_RangeBonus`
+    /// (`[CombatDamage] OpenTransport.RangeBonus=`), default `0`. The
+    /// passenger type's `OpenTransport.RangeBonus=` overrides it.
+    pub open_transport_range_bonus: i32,
 }
 
 impl Default for GarrisonRules {
@@ -471,6 +475,7 @@ impl Default for GarrisonRules {
             open_topped_damage_multiplier: 1.0,
             open_topped_range_bonus: 2,
             open_transport_damage_multiplier: 1.0,
+            open_transport_range_bonus: 0,
         }
     }
 }
@@ -553,6 +558,9 @@ impl GarrisonRules {
                     "OpenTransport.DamageMultiplier",
                     d.open_transport_damage_multiplier,
                 )
+            }),
+            open_transport_range_bonus: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_int("OpenTransport.RangeBonus", d.open_transport_range_bonus)
             }),
         }
     }
@@ -670,8 +678,9 @@ pub struct RadiationRules {
     /// it enables radiation damage to buildings.
     pub application_delay_building: i32,
     /// Phobos `[Radiation] RadBuildingDamageMaxCount` (default -1: no limit).
-    /// Phobos' building hook tests a per-site counter it never increments, so
-    /// the key is retained without an observable effect.
+    /// Phobos' building hook tests a per-site counter without ever incrementing
+    /// it; VERA counts accepted hits per site in one building AI pass, shared
+    /// across the building's foundation cells.
     pub building_damage_max_count: i32,
     /// Phobos `[Radiation] RadSiteWarhead.Detonate` (default false): makes
     /// `RadSiteWarhead` detonate on affected objects.

@@ -7,9 +7,9 @@
 //! The pending guard is HouseClass::Manual_Place4FB852..4FB859: any pending
 //! building rejects a new entry, including another type's completed building.
 
-use crate::app::input::state::MatchInputState;
 use crate::app::input::hotkeys::HotkeyBindings;
 use crate::app::input::sidebar_eva::{self, CameoClick, CameoOrder, CameoPress};
+use crate::app::input::state::MatchInputState;
 use crate::app::sidebar_projection::{SidebarProjectionState, cameo_candidates};
 use crate::app::types::TargetingMode;
 use crate::rules::ruleset::RuleSet;
@@ -17,6 +17,7 @@ use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::sim::production::{self, BuildQueueState, ProductionCategory};
+use crate::sim::vision_fixtures::FogStateFixtures;
 use crate::sim::world::{
     FrameEffects, LifecycleOutput, SimFrameOutput, SimSoundEvent, Simulation, TickLane,
 };

@@ -1,4 +1,5 @@
 use super::*;
+use crate::sim::game_entity::GameEntityFixtures;
 use crate::sim::world::Simulation;
 
 /// An all-berserk selection's left release follows the best object's
@@ -23,10 +24,8 @@ fn an_all_berserk_click_follows_the_best_objects_class() {
         let id = sim
             .spawn_object(kind, "Americans", rx, 5, 0, &rules)
             .unwrap();
-        sim.entity_mut_for_test(id)
-            .unwrap()
-            .berserk_mut()
-            .set_active_for_test(berserk);
+        sim.entities_mut_for_test()
+            .set_berserk_for_test(id, crate::sim::combat::BerserkState::for_test(berserk, 0));
         id
     };
     let gi = spawn("GI", 3, true);
@@ -215,12 +214,24 @@ fn order_voice_key_follows_the_committed_mission() {
 
 #[test]
 fn a_loaded_bio_reactor_self_click_and_hover_cursor_offer_unload() {
-    let rules =
-        crate::rules::ruleset::RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+    loaded_absorber_offers_unload("InfantryAbsorb");
+}
+
+/// The original's click accepts either absorber flag, so a building that
+/// takes only vehicles lets them out the same way.
+#[test]
+fn a_loaded_unit_absorber_self_click_and_hover_cursor_offer_unload() {
+    loaded_absorber_offers_unload("UnitAbsorb");
+}
+
+fn loaded_absorber_offers_unload(absorb_key: &str) {
+    let rules = crate::rules::ruleset::RuleSet::from_ini(
+        &crate::rules::ini_parser::IniFile::from_str(&format!(
             "[BuildingTypes]\n0=YAPOWR\n[YAPOWR]\nStrength=1000\n\
-             InfantryAbsorb=yes\nPassengers=5\n",
-        ))
-        .expect("Bio Reactor input rules");
+             {absorb_key}=yes\nPassengers=5\n",
+        )),
+    )
+    .expect("absorber input rules");
     let mut sim = Simulation::new();
     sim.resolve_type_handles(&rules);
     let owner = sim.intern("Americans");
@@ -228,7 +239,7 @@ fn a_loaded_bio_reactor_self_click_and_hover_cursor_offer_unload() {
         .set_current_house_for_test(Some(owner));
     let reactor = sim
         .spawn_object_limbo_at_height("YAPOWR", "Americans", 10, 10, 0, 0, &rules)
-        .expect("Bio Reactor builds");
+        .expect("the absorber builds");
     let mut cargo = crate::sim::passenger::PassengerCargo::new(5, 0.0);
     cargo.board_forced_chain(&[(99, 1.0)]);
     sim.entity_mut_for_test(reactor)
@@ -593,13 +604,13 @@ fn represented_infantry_controllability_gates_match_native_hut_clicks() {
                 ));
         }
         if gates["paralysis_start"].is_number() {
-            sim.entity_mut_for_test(engineer)
-                .unwrap()
-                .parasite_mut()
-                .set_paralysis_for_test(CdTimer::from_raw(
+            sim.entities_mut_for_test().set_paralysis_for_test(
+                engineer,
+                CdTimer::from_raw(
                     gates["paralysis_start"].as_i64().unwrap() as i32,
                     gates["paralysis_duration"].as_i64().unwrap() as i32,
-                ));
+                ),
+            );
         }
         if gates["warp_out"] == true {
             let (entity, status) = sim

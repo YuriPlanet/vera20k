@@ -98,7 +98,7 @@ use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::passenger::add_cargo_members;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::CallFollowUp;
@@ -174,11 +174,7 @@ pub(crate) fn launch(
     // This case plays no positional cue: the target cell's centre, with no
     // Map lookup (a lookup off the map would stamp the shared Dummy).
     let world = crate::sim::components::DriveCoord::cell(target_rx, target_ry, 0).into();
-    sounds.emit(SimSoundEvent::SuperWeaponLaunched {
-        owner,
-        sw_type,
-        world,
-    });
+    sounds.emit(super_weapons.launched_event(owner, sw_type, world));
     let Some(cell) = drop_cell(
         playfield_bounds,
         playfield_size_height,
@@ -649,6 +645,8 @@ pub(crate) enum Payload<'a> {
     Infantry(&'a str, u32),
     /// Ares SendPDPlane: each type its count times.
     Ares(&'a [TechnoTypeReference], &'a [i32]),
+    /// VERA: a dropship loadout's units. Otherwise as SendParadropPlanes.
+    Loadout(&'a [crate::sim::dropship_loadout::LoadoutType]),
 }
 
 impl Payload<'_> {
@@ -758,7 +756,7 @@ pub(crate) fn send_planes(
         .entities
         .get_mut_with_target_and_passive_scan(plane)
         .expect("constructed plane");
-    crate::sim::mission::concrete_effects::represented_assign_target(
+    let assigned = crate::sim::mission::concrete_effects::represented_assign_target(
         entity,
         plane_mission,
         attack_target,
@@ -767,6 +765,23 @@ pub(crate) fn send_planes(
         rules.ares_form(),
         rules.keeps_interrupted_burst(),
     );
+    if assigned {
+        crate::sim::combat::gattling::apply_rate_down_target_reset(
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.fog,
+            &sim.house_alliances,
+            &mut sim.sound_events,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.super_weapons,
+            &sim.terrain_objects,
+            plane,
+            rules,
+            frame_effects,
+        );
+    }
     let spawn = phobos_reinforcement_spawn(
         rules,
         plane_type,
@@ -832,6 +847,12 @@ pub(crate) fn send_planes(
             count,
             frame_effects,
         ),
+        Payload::Loadout(units) => {
+            for unit in units {
+                let (category, id) = (unit.category, unit.id.as_str());
+                board_passengers(sim, rules, plane, owner, category, id, 1, frame_effects);
+            }
+        }
         // 100742B8..: only InfantryTypes and UnitTypes board.
         Payload::Ares(types, counts) => {
             for (ty, &count) in types.iter().zip(counts) {
@@ -858,6 +879,49 @@ pub(crate) fn send_planes(
         crate::sim::mission::authority::commence_entity_mission(entity, mission, now);
     }
     placed.is_some()
+}
+
+/// VERA `DropshipDelivery=Paradrop`: one of `owner`'s paradrop planes
+/// ([`house_paradrop_plane`]) flies in from its edge and drops `cargo` at
+/// `cell`, moved off water as a paradrop's target is ([`drop_cell`]).
+/// Whether the plane took off.
+pub(crate) fn drop_loadout(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    cargo: &[crate::sim::dropship_loadout::LoadoutType],
+    cell: (u16, u16),
+    frame_effects: &mut FrameEffects<'_>,
+) -> bool {
+    let Some(target) = drop_cell(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        &sim.substrate.entities,
+        &sim.terrain_objects,
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        sim.session.binary_frame(),
+        cell,
+    ) else {
+        return false;
+    };
+    let plane = house_paradrop_plane(&sim.interner, &sim.houses, rules, owner);
+    let flown = send_planes(
+        sim,
+        rules,
+        owner,
+        plane,
+        MissionType::ParadropApproach,
+        target,
+        Payload::Loadout(cargo),
+        frame_effects,
+    );
+    sim.apply_call_follow_ups(rules, frame_effects);
+    flown
 }
 
 /// VERA's bound on the passengers one type puts in one plane. The counts come

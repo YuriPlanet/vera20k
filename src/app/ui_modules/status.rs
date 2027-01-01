@@ -44,8 +44,8 @@
 //! under `[VeraWasm] MapUI=full` may.
 //!
 //! Residuals: the templates draw over the battlefield after its objects, not
-//! at each object's depth; zoom keeps their pixel size, while a unit's health
-//! bar grows by whole steps when zoomed in (twice its pixels at 200%).
+//! at each object's depth. Their geometry stays in world pixels so each
+//! template follows its object at every zoom level.
 
 use vera20k_gui::status::{
     Amount, ArtId, Band, Condition, Element, ObjectView, SourceId, StatusTemplate, World,

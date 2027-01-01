@@ -47,6 +47,34 @@ The b36 names above replace the older `BuildingPlacementGrid.TranslucentLevel`,
 keys are read. `ShowBuildingPlacementPreview` is likewise replaced by
 `ShowPlacementPreview`.
 
+## The preview without Phobos
+
+A player can turn the preview on for every game, the original included, with
+**Experimental → Building placement preview** in Options, under **Enable
+experimental features (master)** (`[VERA] ExperimentalMaster=yes` and `[VERA]
+PlacementPreview=yes` in `VERA.INI`). It is off by default, and changes only
+what that player sees.
+
+It draws the same image as below, at 50% opacity unless the type or an active
+Phobos preview sets another, and tints it red where the building can't be
+placed. A type with `PlacementPreview=no` still shows none. Where Phobos also
+draws its preview, there is one ghost, with the red tint.
+
+With this option on, three kinds of building take other art than below:
+
+- A wall without art of its own takes the art of its `ToOverlay=` overlay.
+- A building whose `Buildup=` names its own body SHP, as an animated gate's
+  can, shows the body's frame 0, not the middle of that SHP. An upgrade shows
+  the frame below instead.
+- An upgrade (`PowersUpBuilding=`) without a separate buildup uses the animation
+  named by `Image=`. The preview shows the frame where the animation restarts,
+  normally `LoopStart=`. One-shot and ping-pong animations show their first
+  frame. Reverse animations start and restart from the other end.
+  `PlacementPreview.ShapeFrame=` overrides this choice. The preview does not
+  follow a later `Next=` animation.
+
+Buildings drawn from a `Picture=` take none of these.
+
 ## Test scene
 
 `tests/maps/phobos-placement-preview.map` is an interactive scene with a human
@@ -87,8 +115,9 @@ type). The values use the native 0/25/50/75 mapping (0 = opaque, 25 = 75%
 opacity, 50 = 50%, 75 = 25%).
 
 The ghost is submitted after the PLACE cells in the placement pass, through
-the existing alpha-blended surface material. The strip cache is per match and
-keyed by type, authored Shape/Palette and placing house colour.
+the existing alpha-blended surface material. Of an SHP, only
+the frame that is drawn is uploaded. It is kept per match, keyed by type, authored
+Shape/ShapeFrame/Palette and placing house colour.
 
 ## Where VERA20K owns it
 
@@ -112,6 +141,9 @@ keyed by type, authored Shape/Palette and placing house colour.
   unusual height-corrected cells are not separately queried.
 - `ShapeFrame` is clamped to the loaded SHP's last frame; the native clamp
   permits one past the last frame.
+- An upgrade's ghost is drawn at the placement cell, and the installed upgrade
+  at its host's origin moved by the host's `PowerUpNLocXX=`/`PowerUpNLocYY=`,
+  so the two can be some cells apart.
 - The ghost draws the body/buildup image only; bibs, building animations,
   shadows and embedded shadows are not part of the placement preview.
 - The client switch default follows the source (`yes`); the UI document says
@@ -119,5 +151,6 @@ keyed by type, authored Shape/Palette and placing house colour.
 - gamemd draws the wall auto-fill markers (`0x6D5730`/`0x6D59D0`/`0x6D5C50`)
   after the `0x6D528A` hook; VERA draws the preview after every PLACE cell,
   which differs only while placing walls.
-- No test anchors the preview image, frame or palette choice against retail
-  assets or native output yet.
+- No test anchors the preview image, frame or palette choice against native
+  output yet. A test over the retail files checks that every building a player
+  can build has a preview in every theater.

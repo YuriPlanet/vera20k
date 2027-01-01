@@ -148,20 +148,7 @@ pub struct BridgeDamageDrivers<'a> {
     pub frame_effects: FrameEffects<'a>,
 }
 
-impl<'a> BridgeDamageDrivers<'a> {
-    pub fn new(
-        sim: &'a mut Simulation,
-        rules: &'a RuleSet,
-        frame_effects: FrameEffects<'a>,
-    ) -> Self {
-        Self {
-            sim,
-            rules,
-            collapsed: false,
-            frame_effects,
-        }
-    }
-
+impl BridgeDamageDrivers<'_> {
     /// ApplyDamageToCell `0x00587180`: the driver is chosen again from live
     /// cell state on every call ([`damage_dispatch::select_driver`]); no
     /// match returns false. The resident Map+D4 vector is cleared on both
@@ -219,12 +206,6 @@ impl<'a> BridgeDamageDrivers<'a> {
         returned
     }
 
-    /// Read-only receipt of the cascades already published by this owner.
-    /// The bridge state and mutation services remain private to the host.
-    pub(crate) fn collapsed(&self) -> bool {
-        self.collapsed
-    }
-
     /// One driver at `input`: DamageOrdinaryWoodBridge (`0x0057BAA0`) or
     /// DestroyBridge_High (`0x0057CCF0`) for a direct path, the family's
     /// state machine (`0x00576BA0`, `0x00571490`) otherwise. Each publishes
@@ -243,6 +224,9 @@ impl<'a> BridgeDamageDrivers<'a> {
                     panic!("ordinary {family:?} bridge publication at {input:?}: {error}")
                 })
         };
+        if result.collapsed {
+            self.sim.navigation_requests.bridge_changed();
+        }
         self.collapsed |= result.collapsed;
         result.returned
     }
@@ -326,9 +310,8 @@ impl DamageHost for LiveDamage<'_> {
 
 /// Apply_area_damage's bridge blocks for one event
 /// ([`CallFollowUp::BridgeDamage`] applies it). Returns whether a driver
-/// collapsed a span; the note's applier then tells the frame's end to
-/// rebuild the bridge projection (`NavigationRequests::bridge_changed`).
-#[must_use = "a collapse owes NavigationRequests::bridge_changed"]
+/// collapsed a span; the collapse itself is already published into
+/// `NavigationRequests`.
 pub(in crate::sim::world) fn dispatch_event(
     sim: &mut Simulation,
     event: &BridgeDamageEvent,
@@ -346,7 +329,12 @@ pub(in crate::sim::world) fn dispatch_event(
         .unwrap()
         .native_cell_identity((event.rx as i16, event.ry as i16));
     let mut host = LiveDamage {
-        drivers: BridgeDamageDrivers::new(sim, rules, frame_effects.reborrow()),
+        drivers: BridgeDamageDrivers {
+            sim,
+            rules,
+            collapsed: false,
+            frame_effects: frame_effects.reborrow(),
+        },
         event,
         strength,
     };

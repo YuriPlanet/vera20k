@@ -34,16 +34,19 @@
 
 use super::TargetKind;
 use super::combat_weapon::{
-    attacker_facts, is_ally_by_object, techno_target_facts, what_weapon_should_i_use,
+    attacker_facts_with_gattling_stage, is_ally_by_object, techno_target_facts,
 };
+use super::phobos_multiweapon::{WeaponSelectionWorld, what_weapon_should_i_use_with_world};
 use super::threat_range::{self, ScanMission};
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::bomb::BombList;
 use crate::sim::capture_manager::capture_manager_is_full;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::game_entity::GameEntityRuntime;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::{InternedId, StringInterner};
@@ -60,17 +63,7 @@ use crate::util::native_x87::{
     MaskedX87Chop53 as X87Chop53, MaskedX87Ordering as X87Ordering, MaskedX87Value,
 };
 
-/// The fire state of an occupied building attacker
-/// ([`super::combat_weapon::is_occupied`]), read in Phase 1. Its weapon is
-/// GetWeapon's, read live ([`super::combat_weapon::get_weapon`]).
-#[derive(Debug, Clone, Copy)]
-pub struct GarrisonSnapshot {
-    /// `+0x69C`, the firing occupant's index: the shot's muzzle port.
-    pub fire_index: i32,
-    /// GetROF's divisor: all occupants (+0x694), or just the anti-air crew
-    /// for a Battle Bunker's air shot.
-    pub occupant_count: i32,
-}
+pub use super::combat_weapon::GarrisonSnapshot;
 
 /// Snapshot of an attacker's state for target scanning.
 /// Extracted to avoid borrow conflicts during entity iteration.
@@ -151,7 +144,7 @@ pub(crate) fn greatest_threat_for_entity(
     terrain: Option<&ResolvedTerrainGrid>,
     require_playfield_membership: bool,
     mask: ScanMission,
-    zone_grid: Option<&crate::sim::pathfinding::zone_map::ZoneGrid>,
+    zone_grid: Option<&crate::sim::pathfinding::zone::ZoneGrid>,
     los: super::line_of_fire::LineOfFireInputs<'_>,
     fire_world: Option<super::greatest_threat::ScanWorld<'_>>,
     scan_coord: Option<[i32; 3]>,
@@ -192,55 +185,6 @@ pub(crate) fn greatest_threat_for_entity(
     )
 }
 
-/// `TechnoClass::Calculate_Threat_Score @ 0x0070CD10` as `ShouldRetaliate`
-/// consumes it, on the native `&NullCoord` branch — verified, not assumed:
-/// both `ShouldRetaliate` callsites push the sentinel literally
-/// (`PUSH 0xb0ea90 @ 0x00708A81` and `@ 0x00708A92` before the calls at
-/// `0x00708A89` / `0x00708A9A`), so this comparison is on the CELL scale. The
-/// lepton-scale branch is reachable only from `Evaluate_Candidate`'s mask-0
-/// flat walk; see [`super::greatest_threat::ThreatReference`].
-///
-/// The five coefficients are the ones the scorer's own house selects — see
-/// [`super::greatest_threat::ThreatCoefficients`] and
-/// [`super::greatest_threat::HOUSE_SELECTS_OWN_COEFFICIENTS`]. This used to read
-/// the `[General] Dumb*Coefficient` set unconditionally, which is the branch
-/// native takes only for a house constructed without a country type — no house
-/// in a skirmish. The two sets differ by two sign flips and a 10x on the
-/// distance weight, so a defender picking between its current target and
-/// whatever just shot it could come to the opposite conclusion.
-pub(crate) fn calculate_ai_threat_score(
-    entities: &EntityStore,
-    scorer_id: u64,
-    candidate_id: u64,
-    rules: &RuleSet,
-    interner: &StringInterner,
-    terrain: Option<&ResolvedTerrainGrid>,
-    alliances: Option<&HouseAlliances>,
-    scorer_enemy_house: Option<crate::sim::intern::InternedId>,
-    frame: i32,
-) -> Option<MaskedX87Value> {
-    let scorer = entities.get(scorer_id)?;
-    let scorer_type = interner.object_type(scorer.type_ref(), rules)?;
-    let coefficients = super::greatest_threat::ThreatCoefficients::resolve(
-        rules,
-        scorer_type,
-        super::greatest_threat::HOUSE_SELECTS_OWN_COEFFICIENTS,
-    );
-    super::greatest_threat::calculate_threat_score(
-        entities,
-        scorer_id,
-        candidate_id,
-        rules,
-        interner,
-        terrain,
-        alliances,
-        coefficients,
-        super::greatest_threat::ThreatReference::NullCoord,
-        scorer_enemy_house,
-        frame,
-    )
-}
-
 /// SelectWeapon (vt+0x2E4) of `victim` against `source`, as ShouldRetaliate
 /// (`0x007088DB`) and ReceiveDamage's reach gate (`0x00702A5D`) each call it.
 /// An occupied building answers slot 0 (ladder arm B), and its GetWeapon
@@ -250,6 +194,8 @@ pub(crate) fn retaliation_weapon_index(
     entities: &EntityStore,
     interner: &StringInterner,
     alliances: &HouseAlliances,
+    houses: &Houses,
+    bombs: &BombList,
     terrain: Option<&ResolvedTerrainGrid>,
     binary_frame: u32,
     rules: &RuleSet,
@@ -269,14 +215,31 @@ pub(crate) fn retaliation_weapon_index(
         binary_frame as i32,
         rules,
         interner,
+    )
+    .with_health(
+        entities
+            .get_with_core(source.stable_id())
+            .map_or(0, |(_, core)| core.health().current()),
     );
-    what_weapon_should_i_use(
+    let world = WeaponSelectionWorld {
+        houses,
+        bombs,
+        occupancy: None,
+    };
+    what_weapon_should_i_use_with_world(
         rules,
+        victim,
+        entities,
+        terrain,
+        Some(&world),
+        Some(alliances),
+        interner,
         victim_type,
-        &attacker_facts(
+        &attacker_facts_with_gattling_stage(
             victim,
             entities.mission(victim.stable_id()).unwrap_or_default(),
             victim_type,
+            entities.gattling(victim.stable_id()).stage(),
         ),
         Some(&source_as_target),
         |index| {
@@ -374,6 +337,10 @@ pub(crate) fn should_retaliate(
     };
     let house = houses.get(&victim.owner());
     let human = house.is_some_and(|house| house.is_controlled_by_human(session.rule_policy()));
+    // VERA: a Wasm module's `DisableTargeting` (`ext_state::modifiers`).
+    if victim.module_targeting_disabled() {
+        return false;
+    }
     // `0x007087DD` CanRetaliate; `0x007087EB` a slave (SlaveOwner `+0x2DC`);
     // `0x007087F9` a slaver (SlaveManager `+0x2D8`). A slave freed by its
     // master's death (`0x006B0B73`) retaliates again.
@@ -406,7 +373,16 @@ pub(crate) fn should_retaliate(
     // `0x00708880`: the owner's one-way alliance with the source's house;
     // `0x00708899`: the source is disguised to the owner (vt+0xC8).
     let allied = is_ally_by_object(Some(alliances), interner, victim.owner(), source.owner());
-    if allied || source.is_disguised_to(victim.owner(), Some(fog), Some(alliances), interner) {
+    if allied
+        || (source.is_disguised_to(victim.owner(), Some(fog), Some(alliances), interner)
+            && !crate::sim::cloak_disguise::vera_recognizes_motion_or_fire(
+                house,
+                human,
+                source,
+                source_type,
+                session.binary_frame(),
+            ))
+    {
         return false;
     }
     // Every weapon read below goes through GetWeapon (vt+0x3F8), which for an
@@ -451,6 +427,8 @@ pub(crate) fn should_retaliate(
         entity_store,
         string_interner,
         alliances,
+        houses,
+        bombs,
         terrain,
         session.binary_frame(),
         rules,
@@ -468,8 +446,8 @@ pub(crate) fn should_retaliate(
     if human {
         // `0x00708905..0x007089A5`: a human's C4 infantryman, or a rank that
         // holds C4, leaves a building source alone.
-        if source.category() == EntityCategory::Structure
-            && ((victim.category() == EntityCategory::Infantry && victim_type.c4)
+        if source.category().is_structure()
+            && ((victim.category().is_infantry() && victim_type.c4)
                 || super::veterancy::has_weapon_ability(
                     victim.veterancy.rank_kind(),
                     victim_type,
@@ -480,7 +458,7 @@ pub(crate) fn should_retaliate(
         }
         // `0x007089AF..0x007089E2`: a human's unit that deploys into an
         // `Artillary=` building (none in retail).
-        if victim.category() == EntityCategory::Unit
+        if victim.category().is_unit()
             && victim_type
                 .deploys_into
                 .as_deref()
@@ -499,7 +477,7 @@ pub(crate) fn should_retaliate(
         Some(alliances),
         rules,
         victim.owner(),
-        victim.berserk().is_active(),
+        entities.berserk_is_active(victim_id),
         source,
         session.binary_frame() as i32,
     ) {
@@ -509,7 +487,7 @@ pub(crate) fn should_retaliate(
         // 0x007089E8..0x00708A26 admits Guard, Area Guard and Patrol.
         // Attack-move travels on Move. Outside campaigns its scans skip passive houses.
         // Let the hit itself identify a neutral attacker during that order.
-        if !rules.general.player_return_fire && victim.category() != EntityCategory::Structure {
+        if !rules.general.player_return_fire && !victim.category().is_structure() {
             use crate::sim::mission::MissionType;
             match victim_mission.current().known() {
                 Some(MissionType::Guard | MissionType::AreaGuard | MissionType::Patrol) => {}
@@ -523,7 +501,7 @@ pub(crate) fn should_retaliate(
         }
     }
     // `0x00708A2C..0x00708A54`: a member of a `Suicide=` team.
-    if victim.category() != EntityCategory::Structure
+    if !victim.category().is_structure()
         && teams
             .member_team_type(victim_id)
             .is_some_and(|team_type| team_type.suicide)
@@ -534,55 +512,55 @@ pub(crate) fn should_retaliate(
     // target (the `+0x14` Object flag, `0x00708A73`) whose raw float10 threat
     // score is strictly greater; under
     // [`RuleSet::retaliation_keeps_equal_threat_target`], one as great too.
-    let victim_enemy = houses
-        .get(&victim.owner())
-        .and_then(|house| house.enemy_house());
-    if !human {
-        let score_pair = match victim_target {
-            Some(TargetKind::Entity(current_id)) if current_id == source_id => {
-                // Both calls read the same (victim, candidate, frame) state
-                // and no write happens between them; compute once.
-                calculate_ai_threat_score(
-                    entities,
-                    victim_id,
-                    source_id,
-                    rules,
-                    interner,
-                    terrain,
-                    Some(alliances),
-                    victim_enemy,
-                    session.binary_frame() as i32,
-                )
-                .map(|score| (score, score))
-            }
-            Some(TargetKind::Entity(current_id)) => match (
-                calculate_ai_threat_score(
-                    entities,
-                    victim_id,
-                    current_id,
-                    rules,
-                    interner,
-                    terrain,
-                    Some(alliances),
-                    victim_enemy,
-                    session.binary_frame() as i32,
-                ),
-                calculate_ai_threat_score(
-                    entities,
-                    victim_id,
-                    source_id,
-                    rules,
-                    interner,
-                    terrain,
-                    Some(alliances),
-                    victim_enemy,
-                    session.binary_frame() as i32,
-                ),
-            ) {
+    if !human && let Some(TargetKind::Entity(current_id)) = victim_target {
+        let victim_enemy = house.and_then(|house| house.enemy_house());
+        // Native ShouldRetaliate pushes `&NullCoord` (`0x00708A89`/`0x00708A9A`) and
+        // uses the scorer house's coefficient set (`HOUSE_SELECTS_OWN_COEFFICIENTS`).
+        // Both scores read the same victim and coefficients; resolve them once
+        // instead of loading the scorer and its type per candidate.
+        let coefficients = super::greatest_threat::ThreatCoefficients::resolve(
+            rules,
+            victim_type,
+            super::greatest_threat::HOUSE_SELECTS_OWN_COEFFICIENTS,
+        );
+        let scorer = super::greatest_threat::ThreatScorer::new(
+            victim,
+            victim_status,
+            victim_mission,
+            victim_type,
+            terrain,
+        );
+        let frame = session.binary_frame() as i32;
+        let world = WeaponSelectionWorld {
+            houses,
+            bombs,
+            occupancy: Some(occupancy),
+        };
+        let score = |candidate_id| {
+            super::greatest_threat::calculate_threat_score_prepared(
+                entities,
+                &scorer,
+                candidate_id,
+                rules,
+                interner,
+                terrain,
+                Some(alliances),
+                Some(&world),
+                coefficients,
+                super::greatest_threat::ThreatReference::NullCoord,
+                victim_enemy,
+                frame,
+            )
+        };
+        let score_pair = if current_id == source_id {
+            // Both calls read the same (victim, candidate, frame) state
+            // and no write happens between them; compute once.
+            score(source_id).map(|score| (score, score))
+        } else {
+            match (score(current_id), score(source_id)) {
                 (Some(current_score), Some(source_score)) => Some((current_score, source_score)),
                 _ => None,
-            },
-            _ => None,
+            }
         };
         if let Some((current_score, source_score)) = score_pair
             && retaliation_score_refuses(
@@ -595,7 +573,7 @@ pub(crate) fn should_retaliate(
         }
     }
     // `0x00708AAA..0x00708AC3`: a Foot never turns on the parasite eating it.
-    if victim.parasite().eater() == Some(source_id) {
+    if entities.parasite(victim_id).eater() == Some(source_id) {
         return false;
     }
     // `0x00708AC5..0x00708B09`: the selected weapon's Verses against the
@@ -708,7 +686,7 @@ pub(crate) fn slave_miner_should_return_fire(
     };
     if !victim_type.can_retaliate
         || core.attack_target().target().is_some()
-        || victim.parasite().eater() == Some(source_id)
+        || entities.parasite(victim_id).eater() == Some(source_id)
     {
         return false;
     }
@@ -757,6 +735,8 @@ pub(crate) fn slave_miner_should_return_fire(
         entity_store,
         string_interner,
         alliances,
+        houses,
+        bombs,
         terrain,
         session.binary_frame(),
         rules,
@@ -938,7 +918,7 @@ pub(crate) fn maybe_queue_slave_miner_return_fire(
                 Some(alliances),
                 rules,
                 retaliator.owner(),
-                retaliator.berserk().is_active(),
+                substrate.entities.berserk_is_active(target_id),
                 controlled,
                 session.binary_frame() as i32,
             )
@@ -999,7 +979,7 @@ pub(crate) fn mark_slave_miner_return_fire_acquired(
     if entities
         .get_with_core(target_id)
         .is_some_and(|(entity, core)| {
-            entity.category() == EntityCategory::Unit
+            entity.category().is_unit()
                 && core.attack_target().target() == Some(TargetKind::Entity(attacker_id))
         })
         && let Some(scan) = entities.passive_scan_mut(target_id)

@@ -34,7 +34,6 @@ struct RocketProcessHost<'a> {
     trig: &'a TrigTable,
     id: u64,
     frame: u32,
-    bridge_state_changed: bool,
     frame_effects: FrameEffects<'a>,
 }
 
@@ -66,6 +65,14 @@ impl RocketHost for RocketProcessHost<'_> {
     }
     fn vera_only_map(&self) -> bool {
         self.sim.session.map_exceeds_original_size()
+    }
+    fn fix_dreadnought_overshoot(&self) -> bool {
+        self.rules.general.fix_original_bugs
+            && self
+                .sim
+                .interner
+                .resolve(self.owner().type_ref())
+                .eq_ignore_ascii_case(&self.rules.missile_spawn.dmisl.type_name)
     }
     fn spawn_owner_is_elite(&self) -> bool {
         self.owner()
@@ -138,11 +145,10 @@ impl RocketHost for RocketProcessHost<'_> {
             &self.sim.map.resolved_terrain,
             self.id,
             self.rules,
-            None,
         );
     }
     fn tracker_cell(&self) -> (i16, i16) {
-        self.owner().air_tracker_cell()
+        self.sim.substrate.entities.air_tracker_cell(self.id)
     }
     fn tracker_add(&mut self) {
         Simulation::aircraft_tracker_add(&self.sim.session, &mut self.sim.substrate, self.id);
@@ -320,7 +326,7 @@ impl RocketHost for RocketProcessHost<'_> {
             return;
         };
         let warhead_ref = self.sim.interner.intern(warhead);
-        self.bridge_state_changed |= crate::sim::combat::world_receiver::apply_area_damage(
+        crate::sim::combat::world_receiver::apply_area_damage(
             self.sim,
             self.rules,
             Some(self.rules.overlay_registry()),
@@ -330,8 +336,7 @@ impl RocketHost for RocketProcessHost<'_> {
             true,
             (self.id, None, warhead_ref),
             &mut self.frame_effects,
-        )
-        .bridge_state_changed;
+        );
     }
     fn weapon_detonation(&mut self, weapon: &str, coord: [i32; 3]) {
         use crate::sim::projectile::{
@@ -381,7 +386,7 @@ impl RocketHost for RocketProcessHost<'_> {
             payload: bullet.payload(),
             reason: ProjectileDetonationReason::DeathWeapon,
         };
-        self.bridge_state_changed |= self.sim.commit_logic_projectile_detonations(
+        self.sim.commit_projectile_detonations(
             self.rules,
             Some(self.rules.overlay_registry()),
             &[detonation],
@@ -392,19 +397,15 @@ impl RocketHost for RocketProcessHost<'_> {
         self.sim
             .apply_call_follow_ups(self.rules, &mut self.frame_effects);
     }
+    fn rocket_explosion(&mut self) {
+        self.sim.kratos_on_rocket_explosion(self.id, self.rules);
+    }
     fn uninit(&mut self) {
         self.sim.uninit_with_context(
             self.id,
             UninitContext::new(self.rules).with_effects(&mut self.frame_effects),
         );
     }
-}
-
-/// What one Rocket Process did that its object turn reports on.
-#[derive(Debug, Default, Clone, Copy)]
-pub(crate) struct RocketProcessOutcome {
-    /// The impact's area damage changed a bridge.
-    pub(crate) bridge_state_changed: bool,
 }
 
 impl Simulation {
@@ -439,9 +440,9 @@ impl Simulation {
         id: u64,
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
-    ) -> RocketProcessOutcome {
+    ) {
         let Some(entity) = self.substrate.entities.get(id) else {
-            return RocketProcessOutcome::default();
+            return;
         };
         // A working copy, as Jumpjet keeps one: the host's callbacks run
         // through the whole simulation and read the installed instance
@@ -454,7 +455,7 @@ impl Simulation {
             .and_then(|locomotor| locomotor.rocket_runtime())
             .cloned()
         else {
-            return RocketProcessOutcome::default();
+            return;
         };
         let type_name = self.interner.resolve(entity.type_ref());
         let (block, cmisl) = rules.rocket_block(type_name);
@@ -467,13 +468,9 @@ impl Simulation {
             trig,
             id,
             frame,
-            bridge_state_changed: false,
             frame_effects: frame_effects.reborrow(),
         };
         rocket_movement::process(&mut rocket, block, cmisl, &ext, &mut host);
-        let outcome = RocketProcessOutcome {
-            bridge_state_changed: host.bridge_state_changed,
-        };
         if let Some(installed) = self
             .substrate
             .entities
@@ -483,6 +480,5 @@ impl Simulation {
         {
             *installed = rocket;
         }
-        outcome
     }
 }

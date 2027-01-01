@@ -41,10 +41,16 @@ AnimRemapUseInvokerFallback=no      ; 布尔，默认 no
 
 动画若已有显式 `AnimRemap=` 或建筑附着配色，仍优先使用原 remap；AltPalette 只补充原本没有 remap 的动画。有所属方且使用原生 `NO_REMAP` 配色（例如 Neutral 或 Civilian）时仍保留 `NO_REMAP`，不会被视为无所属方。只有无所属方的动画，在经过调用者回退之后才使用 `AnimRemapDefaultColorScheme=`。`AltPalette.ApplyLighting=yes` 选择 Phobos 的受光 N53 奇偶位（`ColorScheme::Array` 中 `+1`）；VERA 用地图格子的配色 RGB 配置表示，默认保持中性配置，两者均使用 53 行 Convert 和格子亮度。
 
-原生格子抽屉判定（`UseCellLightConvert`，`0x004231FB`）先于 AltPalette（`0x004232E2`）执行。使用格子抽屉的动画保留该色盘，不会选择或上报 AltPalette 配色；其图集键固定在 `AnimCell` 上下文中，所属方颜色为 0。建筑槽动画没有 `AnimClass::Owner`：其构造函数（`0x421EA0`，由 `0x451890` 调用）清零 `+0x180`，槽位创建与 `BuildingClass::ChangeOwner`（`0x448260`）都不会调用 `SetOwnerHouse`（`0x424CA0`）；它也没有调用者，因此 AltPalette 使用 `AnimRemapDefaultColorScheme=`。建筑被占领或心控易主后，其槽位动画不会随之改色。图集预注册与槽位绘制共用同一套色盘键函数，保证预注册键与绘制键一致。
+地形色盘的优先级高于 `AltPalette`。如果建筑动画既不使用建筑配色，也不使用地形色盘，`AltPalette=yes` 会采用 `AnimRemapDefaultColorScheme` 指定的配色。建筑动画没有单独的所属方或触发者，因此建筑被占领或心灵控制后，这个默认配色保持不变。
 
 ## TheaterPalette
 
-`TheaterPalette=` 设置 Phobos 的 `UseCellLightConvert` 标志：动画改用地形/气候色盘绘制，而不再走全局 `ANIM.PAL`/配色路径。地形平铺动画默认 `yes`（Phobos `TileAnimDrawer` 钩子 `0x47DA74`）；非平铺动画默认 `no`（构造钩子 `0x4226F6`），即使建筑槽动画的 `ShouldUseCellDrawer=` 为 `yes` 也一样。显式的 `TheaterPalette=yes` 或 `no` 会覆盖该动画类型的默认值，并在动画运行期间刷新（`0x424807`）。Phobos 关闭时仍由原版 `ShouldUseCellDrawer=`（默认 `yes`）决定。构造钩子在 `0x421EA0` 创建槽位动画时设置一次，建筑易主时不会有二次写入改写该值。
+启用 Phobos 后，`TheaterPalette=yes` 会使用动画实际所在格的地形色盘和光照。地形格动画默认为 `yes`，其他动画默认为 `no`。在 ART 中显式设置该项可以覆盖默认值，也可以在自动模式下启用 Phobos。若在 `[General]` 中设置了 `Phobos=no`，该项就不会生效。
 
-该标志优先于 `AltPalette`、显式 remap 与 `ShouldUseCellDrawer`，但原生 `IsVeins=yes` 分支保持更高优先级（Phobos 下保留 `ShouldUseCellDrawer=`）。VERA 既有的 `IsVeins` 色盘分支仍是已记录的休眠残余；`TheaterPalette` 不会覆盖它。图集预注册键时，以及自由动画与建筑槽动画绘制时，使用同一有效抽屉判定，覆盖 `ShouldUseCellDrawer=no` 搭配 `TheaterPalette=yes` 以及反向组合。该 ART 键仅在 Phobos 开启时读取；仅出现 ART 层的 `TheaterPalette` 键会自动开启 Phobos 开关，而显式的 `[General] Phobos=no` 使其保持休眠。
+建筑动画默认采用 `ShouldUseCellDrawer=yes`，继承建筑所属方的配色。省略 `TheaterPalette` 或将其设为 `no` 时，动画会保留该配色。例如，启用 Phobos 后，发电厂的 `ActiveAnim` 仍会在每一帧显示所属方的颜色。通过 `Next` 切换到后续动画时，会使用后续动画自身的色盘设置。
+
+### IsVeins 和 Tiled
+
+设置 `IsVeins=yes` 后，建筑动画和独立动画都会使用本地玩家的配色。该项的优先级高于 `TheaterPalette`、显式颜色重映射、建筑配色和 `AltPalette`。动画采用其所在格的常规亮度。若设置了 `UseNormalLight=yes`，亮度值则固定为 1000。
+
+设置 `Tiled=yes` 后，每个平铺单元都使用 `ANIM.PAL`。如果 Phobos 已加载 `CustomPalette`，则使用该自定义色盘。平铺时仍保留上述亮度。

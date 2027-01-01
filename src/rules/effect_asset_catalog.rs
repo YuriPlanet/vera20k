@@ -17,6 +17,7 @@ use crate::assets::shp_file::ShpFile;
 use crate::rules::art_data;
 use crate::rules::overlay_types::{OverlayId, OverlayTypeRegistry};
 use crate::rules::ruleset::RuleSet;
+use crate::rules::terrain_asset_catalog::TerrainAssetLoadPhase;
 
 /// Raw and consumer-visible frame counts for one authoritative effect asset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -363,6 +364,10 @@ pub const SQUID_GRAPPLE_ANIM: &str = "SQDG";
 /// authors several names with no art section or sprite, which is why the
 /// binder that consumes it is the tolerant one.
 pub fn anim_class_roots(rules: &RuleSet) -> Vec<String> {
+    anim_class_roots_for_load(rules, TerrainAssetLoadPhase::Fresh)
+}
+
+fn anim_class_roots_for_load(rules: &RuleSet, phase: TerrainAssetLoadPhase) -> Vec<String> {
     let mut roots = BTreeSet::new();
     let mut insert = |name: &str| {
         // Type factory references are literal IDs: comma tokens may contain
@@ -379,6 +384,21 @@ pub fn anim_class_roots(rules: &RuleSet) -> Vec<String> {
         for sw in rules.super_weapons.values() {
             if let Some(Some(animation)) = &sw.presentation.animation {
                 insert(animation);
+            }
+            // The Ares Dominator follows its own AnimClass instances for
+            // strike timing. Their damage and Next chains need physical
+            // frames even when the global defaults use different types.
+            if sw.kind == crate::rules::superweapon_type::SuperWeaponKind::PsychicDominator
+                && let Some(metadata) = rules.super_weapon_metadata(&sw.id)
+            {
+                let dom = metadata.launch().dominator();
+                for name in [&dom.first_anim, &dom.second_anim, &dom.control_anim]
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                {
+                    insert(name);
+                }
             }
         }
     }
@@ -570,6 +590,18 @@ pub fn anim_class_roots(rules: &RuleSet) -> Vec<String> {
                 insert(name);
             }
         }
+        // An effect can be the only producer of an animation. Bind its
+        // own type even when its frames come from another image.
+        for effect in rules.attach_effect_types().types() {
+            for name in effect
+                .animation
+                .iter()
+                .chain(&effect.cumulative_animations)
+                .chain(&effect.armor_multiplier_hit_anim)
+            {
+                insert(name);
+            }
+        }
         // Phobos `TerrainTypeExt::DestroyAnim=` constructs one of these on
         // the lethal path, even when no other producer names the anim.
         for terrain in rules.terrain_object_types.values() {
@@ -735,6 +767,12 @@ pub fn anim_class_roots(rules: &RuleSet) -> Vec<String> {
     // The nuke's buildup (`sim::superweapon::nuke`): without this root the
     // falling missile waited on no anim and struck one frame after landing.
     insert(NUKE_BALL_ANIM);
+    // Check the incoming save against the animations it recorded. Then
+    // load the silo blast and sound for play, so a recording made after
+    // loading an old save starts with the same effects as its playback.
+    if phase != TerrainAssetLoadPhase::VerifySaved {
+        insert(&rules.general.nuke_take_off);
+    }
     insert(PSI_WARNING_ANIM);
     insert(SQUID_GRAPPLE_ANIM);
     // Phobos `Parasite.GrappleAnim` (global and per warhead) replaces the
@@ -769,7 +807,14 @@ pub fn anim_class_roots(rules: &RuleSet) -> Vec<String> {
 /// names that first failed were a separate resolver fault, since fixed in
 /// `art_data::effect_shp_candidates`.)
 pub fn tolerant_anim_class_roots(rules: &RuleSet) -> Vec<String> {
-    let mut roots = anim_class_roots(rules);
+    tolerant_anim_class_roots_for_load(rules, TerrainAssetLoadPhase::Fresh)
+}
+
+pub(super) fn tolerant_anim_class_roots_for_load(
+    rules: &RuleSet,
+    phase: TerrainAssetLoadPhase,
+) -> Vec<String> {
+    let mut roots = anim_class_roots_for_load(rules, phase);
     roots.extend(
         rules
             .art()
@@ -910,6 +955,21 @@ mod anim_class_root_tests {
     use crate::rules::ruleset::RuleSet;
 
     #[test]
+    fn roots_cover_per_weapon_ares_dominator_animations() {
+        let _ares = crate::rules::ares_switch::read_ares_way(true);
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[Animations]\n0=VORTEX\n1=BURST\n2=CONTROLFX\n\
+             [SuperWeaponTypes]\n0=Storm\n[Storm]\nType=PsychicDominator\n\
+             Dominator.FirstAnim=VORTEX\nDominator.SecondAnim=BURST\nDominator.ControlAnim=CONTROLFX\n",
+        ))
+        .unwrap();
+        let roots = anim_class_roots(&rules);
+        for name in ["VORTEX", "BURST", "CONTROLFX"] {
+            assert!(roots.iter().any(|root| root == name), "{name} missing");
+        }
+    }
+
+    #[test]
     fn bridge_roots_preserve_literal_factory_tokens_and_unread_types() {
         let rules = RuleSet::from_ini(&IniFile::from_str(
             // FX is registered: Ares reads BridgeExplosions Find-only
@@ -934,7 +994,7 @@ mod anim_class_root_tests {
             // The weather anims are registered for Ares's Find-only lists.
             "[Animations]\n0=MYCLOUD1\n1=MYCLOUD2\n2=MYBOLT\n\
              [General]\nBehind=MYBEHIND\nWarpOut=MYWARP\nIronCurtainInvokeAnim=MYIRON\n\
-             ForceShieldInvokeAnim=MYSHIELD\nIonBlast=MYRING\n\
+             ForceShieldInvokeAnim=MYSHIELD\nIonBlast=MYRING\nNukeTakeOff=MYLIFT\n\
              DominatorFirstAnim=MYHEAD\nDominatorSecondAnim=MYLOC\n\
              WeatherConClouds=MYCLOUD1,MYCLOUD2\nWeatherConBolts=MYBOLT\n\
              [CombatDamage]\nControlledAnimationType=MYMIND\n\
@@ -944,7 +1004,7 @@ mod anim_class_root_tests {
         let roots = anim_class_roots(&rules);
         for name in [
             "MYBEHIND", "MYWARP", "MYIRON", "MYSHIELD", "MYRING", "MYCLOUD1", "MYCLOUD2", "MYBOLT",
-            "MYHEAD", "MYLOC", "MYMIND", "MYPERMA",
+            "MYHEAD", "MYLOC", "MYMIND", "MYPERMA", "MYLIFT",
         ] {
             assert!(
                 roots.iter().any(|root| root == name),

@@ -63,14 +63,41 @@ Solange Phobos an ist, gehört der Wert zur Mehrspieler-Regelprüfsumme; ein Rau
 mit abweichenden Werten wird daher abgelehnt, statt mit unterschiedlichen Regeln
 zu starten.
 
-## Abweichungen
+## Verhaltenshinweise
 
 - Die Kette hängt weiterhin an den `DamageLevels` der Mauer. Ein Mauertyp mit
   `DamageLevels` von 2 oder weniger erreicht die vorletzte Stufe nie und löst
   deshalb keine Kette aus, unabhängig vom Wert; das ist die native Prüfung.
 - Frame und Konnektivität des Nachbarn berechnet der native Aufräumpfad neu,
   nicht dieser Schlüssel.
-- Dass eine Einheit eine Mauer weiter beschießt, die durch die Zerstörung eines
-  Nachbarn verschwindet, ist eine eigene Korrektur unter
-  [Fehler des Originalspiels beheben](original-bug-fixes.md); dieser Schlüssel
-  ändert nur den Schaden eines überlebenden Nachbarn.
+- Dass eine Einheit eine Mauer nicht weiter beschießt, die durch die Zerstörung
+  eines Nachbarn verschwindet, regelt dieselbe Korrektur wie unter
+  [Fehler des Originalspiels beheben](original-bug-fixes.md), die auch mit
+  Phobos gilt; dieser Schlüssel ändert nur den Schaden eines überlebenden
+  Nachbarn.
+
+## Tore
+
+Mit Phobos verbindet sich eine Mauer jedes Typs auch mit einem Tor aus
+`[AI] EWGates=` oder `NSGates=`: am West- oder Ostende eines Gebäudes aus
+`EWGates=`, am Nord- oder Südende eines aus `NSGates=`. Das Original verbindet
+Sandsäcke (`GASAND`) und die alliierte Mauer mit den Toren aus `GDIGateOne=` und
+`GDIGateTwo=`, die sowjetische Mauer mit denen aus `NodGateOne=` und
+`NodGateTwo=`, und kein anderes Paar. Eine verbundene Mauer zeigt das verbundene
+Bild. Beschädigte Sandsäcke, alliierte und sowjetische Mauern am Tor fallen
+außerdem nicht mehr allein deshalb, weil ihre anderen Nachbarn fehlen.
+
+Das Platzieren eines gelisteten Tors aktualisiert die Mauern an seinen Enden. Das
+Entfernen tut es wie in Phobos nur, wenn auch einer der vier Schlüssel
+`GateOne=` und `GateTwo=` das Tor nennt. Sonst behalten sie ihr Bild, bis etwas
+anderes sie aktualisiert.
+
+In Yuris Rache nennen beide Listen ein Platzhaltergebäude, dessen eigene Karten
+spielen also wie bisher. Alarmstufe Rot 2 listet seine vier Tore auf, die auch
+diese vier Schlüssel nennen. Neu sind dort die alliierte Mauer oder Sandsäcke an
+einem sowjetischen Tor, die sowjetische Mauer an einem alliierten Tor und die
+übrigen Mauertypen, etwa die Zäune der Karten, an jedem Tor.
+
+Die Hooks sind `0x00480552` (die Nachbarprüfung), `0x00441053` und `0x004410E1`
+(das Platzieren). VERA20K hält sie in `sim/cell_kernel.rs` und
+`sim/world/world_spawn/wall_unlimbo.rs`.

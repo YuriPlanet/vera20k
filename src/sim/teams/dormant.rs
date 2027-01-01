@@ -115,6 +115,12 @@ impl DormantTeams {
         self.reported
     }
 
+    /// Whether this world runs without the scripts on purpose.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn runs_without_scripts_for_test(&self) -> bool {
+        self.on_purpose
+    }
+
     /// Runs this world without the scripts on purpose, as a test of this
     /// stand-in above this crate does: its team work is reported and logged,
     /// and a debug build does not stop.
@@ -155,6 +161,10 @@ impl TeamRoster for DormantTeams {
 
     fn member_team_loadable(&self, _entity_id: u64) -> Option<bool> {
         None
+    }
+
+    fn member_team_focuses(&self, _entity_id: u64, _target: TargetKind) -> bool {
+        false
     }
 
     fn member_team_type(&self, _entity_id: u64) -> Option<TeamTypeDefinition> {
@@ -223,7 +233,6 @@ impl TeamRoster for DormantTeams {
     }
 
     fn detach_target(&mut self, _target: TargetKind, _terrain: Option<&ResolvedTerrainGrid>) {}
-
 
     fn definitions(&self) -> &TeamDefinitions {
         &self.definitions
@@ -399,6 +408,8 @@ impl TeamRoster for DormantTeams {
         _interner: &StringInterner,
         _terrain_objects: &TerrainObjectStore,
         _alliances: &HouseAlliances,
+        _houses: &crate::sim::houses::Houses,
+        _bombs: &crate::sim::bomb::BombList,
         _terrain: Option<&ResolvedTerrainGrid>,
         _overlays: Option<&OverlayGrid>,
         _binary_frame: u32,

@@ -167,16 +167,19 @@ fn empty_fv_two_shot_fireat_matches_native_muzzles_ids_rearm_and_rng() {
             &rules,
             firer,
             fv_type,
-            &super::combat_weapon::attacker_facts(
+            &super::combat_weapon::attacker_facts_with_gattling_stage(
                 firer,
                 world.substrate.entities.mission(firer_id).unwrap(),
                 fv_type,
+                world.substrate.entities.gattling(firer_id).stage(),
             ),
             Some(&super::combat_weapon::cell_target_facts(
                 target_cell[0].as_u64().unwrap() as u16,
                 target_cell[1].as_u64().unwrap() as u16,
                 world.map.resolved_terrain.as_ref(),
                 None,
+                None,
+                Some(&rules),
             )),
             &world.substrate.entities,
             &world.interner,
@@ -184,6 +187,7 @@ fn empty_fv_two_shot_fireat_matches_native_muzzles_ids_rearm_and_rng() {
         .unwrap();
         let shot = world_fire::AdmittedFire {
             prepared: None,
+            attacker_override: None,
             target_type_ref: snapshot.type_id,
             snap: snapshot,
             obj: fv_type,
@@ -204,6 +208,7 @@ fn empty_fv_two_shot_fireat_matches_native_muzzles_ids_rearm_and_rng() {
             &mut emitted,
             None,
             &mut crate::sim::world::FrameEffects::default(),
+            true,
         );
         let new_bullets: Vec<_> = world
             .projectiles

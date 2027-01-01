@@ -145,6 +145,7 @@ fn foot_ai_restore_retires_same_drive_fields_as_direct_destination() {
         &sim.substrate.occupancy,
         &mut sim.substrate.entities,
             &sim.substrate.miners,
+            &mut sim.substrate.call_follow_ups,
         &sim.interner,
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),
@@ -157,6 +158,7 @@ fn foot_ai_restore_retires_same_drive_fields_as_direct_destination() {
         &sim.substrate.occupancy,
         &mut sim.substrate.entities,
             &sim.substrate.miners,
+            &mut sim.substrate.call_follow_ups,
         &sim.interner,
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),
@@ -203,6 +205,7 @@ fn refused_restore_keeps_live_head_and_forced_segment() {
             &sim.substrate.occupancy,
             &mut sim.substrate.entities,
             &sim.substrate.miners,
+            &mut sim.substrate.call_follow_ups,
             &sim.interner,
             &sim.houses,
             sim.map.resolved_terrain.as_ref(),
@@ -335,7 +338,13 @@ fn foot_speed_ownership_matches_original_helper_witnesses() {
             assert_eq!(owner_speed.native_applied_fraction(), expected);
             entity.foot_speed = owner_speed.clone();
             assert!(begin_drive_for_teleporter(entity, 3));
-            super::super::navcom::set_destination_internal_cell(entity, (12, 8), None, 0);
+            super::super::navcom::set_destination_internal_cell(
+                entity,
+                (12, 8),
+                None,
+                0,
+                crate::sim::entity_store::ParasiteFacts::default(),
+            );
             assert_eq!(entity.foot_speed, owner_speed);
             assert_eq!(
                 entity
@@ -354,6 +363,7 @@ fn foot_speed_ownership_matches_original_helper_witnesses() {
                 &sim.substrate.occupancy,
                 &mut sim.substrate.entities,
             &sim.substrate.miners,
+            &mut sim.substrate.call_follow_ups,
                 &sim.interner,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
@@ -381,7 +391,13 @@ fn foot_speed_ownership_matches_original_helper_witnesses() {
             assert_eq!(owner_speed.native_applied_fraction(), expected);
             entity.foot_speed = owner_speed.clone();
             entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Ship));
-            super::super::navcom::set_destination_internal_cell(entity, (12, 8), None, 0);
+            super::super::navcom::set_destination_internal_cell(
+                entity,
+                (12, 8),
+                None,
+                0,
+                crate::sim::entity_store::ParasiteFacts::default(),
+            );
             assert_eq!(entity.foot_speed, owner_speed);
             assert_eq!(
                 entity
@@ -489,6 +505,7 @@ fn foot_queue_operations_match_original_memory_witnesses() {
                 &sim.substrate.occupancy,
                 &mut sim.substrate.entities,
             &sim.substrate.miners,
+            &mut sim.substrate.call_follow_ups,
                 &sim.interner,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
@@ -540,6 +557,7 @@ fn drive_end_denial_flags_survive_save_and_block_generic_restore() {
             &loaded.substrate.occupancy,
             &mut loaded.substrate.entities,
             &loaded.substrate.miners,
+            &mut loaded.substrate.call_follow_ups,
             &loaded.interner,
             &loaded.houses,
             loaded.map.resolved_terrain.as_ref(),
@@ -560,6 +578,7 @@ fn drive_end_denial_flags_survive_save_and_block_generic_restore() {
             &loaded.substrate.occupancy,
             &mut loaded.substrate.entities,
             &loaded.substrate.miners,
+            &mut loaded.substrate.call_follow_ups,
             &loaded.interner,
             &loaded.houses,
             loaded.map.resolved_terrain.as_ref(),

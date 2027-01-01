@@ -57,6 +57,34 @@ async function launchMission() {
 }
 
 describe('Independent mode preferences', () => {
+  it('reads options and launches the selected mod campaign and game menu with its folder name', async () => {
+    const folder = 'Ice Files';
+    const scenario = 'ICE01.MAP';
+    const { state } = app;
+    state.engine.ra2Valid = true;
+    state.localMods = { modsDir: '/mods', available: true, mods: [{
+      folder, title: 'Winter', version: '1', description: '', path: '/mods/Ice Files', requiresAres: false,
+    }] };
+    mocks.runVeraProbe.mockResolvedValue({
+      ...sampleProbe(),
+      campaigns: [{ id: 'ICE', name: 'Winter', scenario, missions: [{ scenario, name: 'Ice', briefing: '' }] }],
+    });
+    app.setTopSection('campaign');
+    choose('play-mod', folder);
+    await flushAsync();
+    expect(gameOptions).toHaveBeenLastCalledWith({ ...target, modFolder: folder }, { defaultsOnly: true });
+    expect(state.campaign.selectedScenario).toBe(scenario);
+    expect(mocks.saveConfig).toHaveBeenCalledWith(expect.objectContaining({
+      activeMod: folder, playPreferences: expect.objectContaining({ campaignScenario: scenario }),
+    }));
+    await launchMission();
+    expect(mocks.launchCampaign).toHaveBeenCalledWith(expect.objectContaining({ scenario, modFolder: folder }));
+    app.setTopSection('library', 'mods');
+    document.getElementById('mods-play')!.click();
+    await flushAsync();
+    expect(mocks.launchVeraDirect).toHaveBeenCalledWith(target.veraBin, target.ra2Dir, folder);
+  });
+
   it('keeps an unset speed through setup and preserves Unlimited once chosen', async () => {
     app.state.skirmish.gameSpeed = null;
     const earlySave = JSON.stringify(buildSavedSkirmishSetup());
@@ -280,30 +308,16 @@ describe('Independent mode preferences', () => {
     expect(app.state.campaign).toMatchObject({ gameSpeed: 8, difficulty: 2 });
   });
 
-  it('updates Original AI through the profile revision and waits for fresh rules before starting', async () => {
-    const off = profile(8, 2);
-    off.matchDefaults!.originalAi = false;
-    const on = { ...off, rulesChanged: true, revision: 'two', matchDefaults: { ...off.matchDefaults!, originalAi: true } };
-    vi.mocked(gameOptions).mockResolvedValueOnce(off).mockResolvedValueOnce(on);
+  it('ignores the retired AI override from an older engine and keeps offline cheats', async () => {
+    const legacy = profile(8, 2);
+    Object.assign(legacy.matchDefaults!, { originalAi: true });
+    vi.mocked(gameOptions).mockResolvedValueOnce(legacy);
     await loadMatchDefaults();
     app.setTopSection('skirmish');
     document.getElementById('sk-more-options-btn')!.click();
-    const ai = document.querySelector<HTMLInputElement>('#sk-original-ai')!;
-    expect(ai.checked).toBe(false);
-    ai.click();
-    expect(app.state.engine.savingSkirmishRules).toBe(true);
-    await app.triggerRealSkirmishLaunch();
-    expect(mocks.launchSkirmish).not.toHaveBeenCalled();
-    await flushAsync();
-    expect(gameOptions).toHaveBeenLastCalledWith(target, {revision: 'one', changes: {OriginalAi: true}});
-    expect(mocks.runVeraProbe).toHaveBeenCalled();
-    expect(currentDefaults()?.originalAi).toBe(true);
-    expect(app.state.engine.savingSkirmishRules).toBe(false);
-    vi.mocked(gameOptions).mockRejectedValueOnce('PROFILE_CHANGED').mockResolvedValueOnce(on);
-    document.getElementById('sk-original-ai')!.click();
-    await flushAsync();
-    expect(currentDefaults()?.originalAi).toBe(true);
-    expect(document.getElementById('toast-root')?.textContent).toContain('Could not save');
+    expect(document.getElementById('sk-original-ai')).toBeNull();
+    expect(document.getElementById('sk-cheats')).not.toBeNull();
+    expect(currentDefaults()).not.toHaveProperty('originalAi');
     app.state.skirmish.moreOptionsOpen = false;
   });
 
@@ -420,8 +434,14 @@ describe('Independent mode preferences', () => {
     access.click();
     expect(password.required).toBe(true);
     expect(password.hidden || password.disabled).toBe(false);
-    password.value = 'local-test';
+    // Only passwords that the game's own password box can also enter.
+    const allowed = new RegExp(`^(?:${password.pattern})$`, 'v');
+    expect(['a', 'Pa55-w_d', '~!@#$%^&'].every((entry) => allowed.test(entry))).toBe(true);
+    expect(['', 'ninechars', 'a b', 'a,b', 'a;b', 'pässe', '密码'].some((entry) => allowed.test(entry))).toBe(false);
+    expect(document.getElementById('cr-pass-hint')!.hidden).toBe(false);
+    password.value = 'letmein';
     access.click();
+    expect(document.getElementById('cr-pass-hint')!.hidden).toBe(true);
     expect(password.value).toBe('');
     expect(password.required).toBe(false);
     expect(password.disabled && password.hidden).toBe(true);

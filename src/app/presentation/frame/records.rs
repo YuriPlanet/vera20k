@@ -6,7 +6,6 @@
 //! Only the last reader can recycle the buffers for a later capture.
 
 use super::{Capture, ObjectRecord, PresentationFrame};
-use crate::map::entities::EntityCategory;
 
 /// A draw can find and cull an object without bringing its pose,
 /// appearance or status into cache. The workers write these entries in
@@ -49,7 +48,7 @@ impl Records {
                         id,
                         span: crate::app::presentation::display_members::screen_span_of(&record),
                         digit: digit(entity).unwrap_or(u8::MAX),
-                        structure: record.category() == EntityCategory::Structure,
+                        structure: record.category().is_structure(),
                         line_source: record.may_draw_a_line(),
                         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
                         upgraded: record.details.is_stored()

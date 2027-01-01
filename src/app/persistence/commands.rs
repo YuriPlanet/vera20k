@@ -2,7 +2,6 @@
 
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
-use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -78,6 +77,7 @@ pub(crate) fn save_game(
     description: &str,
     overwrite: Option<&Path>,
 ) -> Result<PathBuf, SaveCommandError> {
+    crate::util::crash::breadcrumb("save/player", 0);
     save(
         platform,
         renderer,
@@ -107,6 +107,7 @@ pub(crate) fn autosave_game(
     process_assets: &ProcessAssets,
     description: &str,
 ) -> Result<PathBuf, SaveCommandError> {
+    crate::util::crash::breadcrumb("save/autosave", 0);
     save(
         platform,
         renderer,
@@ -252,6 +253,7 @@ pub(crate) struct PreparedSave<'a> {
     tactical_view: crate::sim::snapshot::SavedTacticalView,
     local_view: crate::sim::snapshot::saved_local_view::SavedLocalView,
     resources: crate::sim::snapshot::scenario_resources::SavedScenarioResourcesRef<'a>,
+    saved_laser_trails: Option<crate::sim::snapshot::SavedLaserTrails>,
 }
 
 fn prepare_save<'a>(
@@ -275,7 +277,8 @@ fn prepare_save<'a>(
         .runtime()
         .ok_or(SaveCommandError::MissingSimulation)?;
     let map_hash = match_state
-        .map_meta.hash()
+        .map_meta
+        .hash()
         .ok_or(SaveCommandError::MissingMapHash)?;
     let sim = &runtime.simulation;
     let now = crate::util::time::SystemTime::now()
@@ -287,7 +290,8 @@ fn prepare_save<'a>(
     let presentation = &match_state.match_presentation;
     let active_tab = saved_active_tab(presentation.sidebar().active_tab());
     let sidebar_order = presentation
-        .sidebar().projection()
+        .sidebar()
+        .projection()
         .model
         .saved_order()
         .map(|order| order.with_active_tab(active_tab));
@@ -313,7 +317,8 @@ fn prepare_save<'a>(
         .ok_or(SaveCommandError::MissingResources("terrain template"))?
         .capture_saved_template()?;
     let source = match_state
-        .map_meta.source()
+        .map_meta
+        .source()
         .ok_or(SaveCommandError::MissingResources("map source"))?;
     let presentation = &match_state.match_presentation;
     let mut local_view = match_state.input.capture_saved_local_view(
@@ -324,12 +329,14 @@ fn prepare_save<'a>(
     local_view.set_power_bar(presentation.sidebar().power_bar_anim().saved());
     local_view.set_radar_housing(
         presentation
-            .radar().radar_anim()
+            .radar()
+            .radar_anim()
             .map(crate::render::radar::anim::RadarAnimState::saved_housing),
     );
     local_view.set_credits_counter(match_state.local_player_owner().and_then(|owner| {
         presentation
-            .sidebar().projection()
+            .sidebar()
+            .projection()
             .model
             .saved_credits_counter(owner)
     }));
@@ -370,7 +377,9 @@ fn prepare_save<'a>(
             .as_ref()
             .map(crate::audio::sfx::SfxPlayer::saved_static_sounds)
             .unwrap_or_default(),
-    );
+    )
+    .with_replay_start(match_state.match_diagnostics.replay_start_for_save());
+    let saved_laser_trails = presentation.effects().saved_laser_trails();
     let resources = crate::sim::snapshot::scenario_resources::SavedScenarioResourcesRef::capture(
         &runtime.resources,
         processed,
@@ -390,6 +399,7 @@ fn prepare_save<'a>(
         tactical_view,
         local_view,
         resources,
+        saved_laser_trails,
     })
 }
 
@@ -430,7 +440,7 @@ impl PreparedSave<'_> {
             .set_elapsed_buckets(clock_save.accumulated_buckets());
         let (cell_lighting, anim_intensities) = self.lighting.saved_at(sim);
         self.local_view.set_lighting(cell_lighting);
-        let bytes = crate::sim::snapshot::GameSnapshot::save_validated_with_presentation(
+        let bytes = crate::sim::snapshot::GameSnapshot::save_validated_with_presentation_and_laser_trails(
             sim,
             self.map_hash,
             self.rules_hash,
@@ -442,6 +452,7 @@ impl PreparedSave<'_> {
             Some(&self.tactical_view),
             Some(&self.local_view),
             Some(&self.resources),
+            self.saved_laser_trails.as_ref(),
         );
         let result = bytes.map_err(SaveCommandError::Encode).and_then(|bytes| {
             match destination {
@@ -468,6 +479,69 @@ impl PreparedSave<'_> {
     }
 }
 
+#[cfg(all(test, tests_app))]
+pub(crate) fn write_prepared_save_for_test(
+    runtime: &crate::sim::runtime::SimRuntime,
+    owner: &crate::rules::process_owner::NativeRulesProcessOwner,
+    map: &crate::sim::snapshot::scenario_resources::SavedMapMetadata,
+    name: &str,
+    lighting: crate::app::presentation::lighting::MatchLighting,
+    local_view: crate::sim::snapshot::saved_local_view::SavedLocalView,
+    saved_laser_trails: Option<crate::sim::snapshot::SavedLaserTrails>,
+    repository: &super::SaveRepository,
+) -> Result<PathBuf, SaveCommandError> {
+    let terrain = runtime
+        .resources
+        .terrain_template
+        .as_ref()
+        .ok_or(SaveCommandError::MissingResources("terrain template"))?
+        .capture_saved_template()?;
+    let processed = owner
+        .saved_scenario_rules()
+        .ok_or(SaveCommandError::MissingResources(
+            "processed scenario rules",
+        ))?;
+    let resources = crate::sim::snapshot::scenario_resources::SavedScenarioResourcesRef::capture(
+        &runtime.resources,
+        processed,
+        owner.fixed_art().content_hash(),
+        terrain,
+        map.clone(),
+    );
+    let sanitized =
+        super::SaveRepository::filename_part(name).ok_or(SaveCommandError::EmptyDescription)?;
+    let prepared = PreparedSave {
+        map_hash: map.map_hash(),
+        rules_hash: runtime.resources.rules.simulation_config_hash(),
+        description: name.to_owned(),
+        sanitized: Some(sanitized),
+        timestamp: 123,
+        sinking_waterlines: Vec::new(),
+        lighting,
+        sidebar_order: None,
+        tactical_view: crate::sim::snapshot::SavedTacticalView {
+            view_center_world_pixels: [0.0, 0.0],
+            zoom: 1.0,
+            focus_start: [0, 0],
+            focus_target: [0, 0],
+            focus_rate_bits: 0,
+            focus_progress_bits: 0.0f32.to_bits(),
+            last_ai_frame: 0,
+        },
+        local_view,
+        resources,
+        saved_laser_trails,
+    };
+    let mut clock =
+        crate::app::match_runtime::frame_pacer::ScenarioElapsedClock::from_saved_accumulator(0, 0);
+    prepared.write(
+        &runtime.simulation,
+        repository,
+        &mut clock,
+        SaveDestination::Player(None),
+    )
+}
+
 #[cfg(feature = "dev-overlays")]
 fn log_save_result(label: &str, result: Result<PathBuf, SaveCommandError>) {
     match result {
@@ -486,9 +560,9 @@ fn log_save_result(label: &str, result: Result<PathBuf, SaveCommandError>) {
 
 #[cfg(test)]
 use crate::app::persistence::state::PendingSavedGameLoad;
-pub(crate) use crate::app::persistence::state::request_saved_game_load;
 #[cfg(feature = "dev-overlays")]
 pub(crate) use crate::app::persistence::state::quickload;
+pub(crate) use crate::app::persistence::state::request_saved_game_load;
 
 /// Every event-loop turn: check whether an opt-in autosave is due.
 pub(crate) fn poll_autosave(
@@ -507,7 +581,10 @@ pub(crate) fn poll_autosave(
         .sim_runtime
         .runtime()
         .map(|runtime| runtime.simulation.session().binary_frame());
-    let in_match = *screen == crate::ui::game_screen::GameScreen::InGame && frame.is_some();
+    // While the player chooses a dropship loadout, the match has yet to begin.
+    let in_match = *screen == crate::ui::game_screen::GameScreen::InGame
+        && frame.is_some()
+        && !match_state.choosing_dropship_loadout();
     let single_player = match_state.session_mode().is_single_player();
     let now = crate::util::time::Instant::now();
     if !in_match {
@@ -586,6 +663,7 @@ pub(crate) fn pump_saved_game_load(state: &mut AppState) -> Option<bool> {
     let from_menu = *state.frontend.chrome.screen() == crate::ui::game_screen::GameScreen::MainMenu;
     let from_browser = state.match_state.menus.saved_game_browser().is_some();
     let result = restore_save_file(state, path);
+    let loaded = result.is_ok();
     if from_menu {
         crate::app::shell_load_saved_game::finish_load_saved_game_from_menu(
             state.frontend.chrome.screen(),
@@ -626,6 +704,33 @@ pub(crate) fn pump_saved_game_load(state: &mut AppState) -> Option<bool> {
         #[cfg(not(feature = "dev-overlays"))]
         log::warn!("Load: {}: {error}", path.display());
     }
+    if loaded
+        && let Some(page) =
+            crate::app::loading::transitions::dropship_screen_page(&state.match_state)
+    {
+        let source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.chrome.shell_route(),
+            state.frontend.chrome.screen(),
+        );
+        crate::app::App::enter_in_game_menu_state(
+            &mut state.platform,
+            &state.config,
+            &state.renderer,
+            &mut state.shell_art,
+            &mut state.frontend,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &mut state.match_state,
+            source,
+            &state.shell_rules,
+            &state.process_assets,
+            &state.strings,
+            &mut state.audio,
+            &state.persistence,
+            &mut state.settings,
+            page,
+        );
+    }
     state.platform.window.request_redraw();
     Some(false)
 }
@@ -637,6 +742,7 @@ pub(crate) fn try_load_save_file(
     state: &mut AppState,
     path: &Path,
 ) -> Result<(), crate::app::persistence::PreparedLoadError> {
+    crate::util::crash::breadcrumb("load/save", 0);
     let rules_source = crate::app::shell_rules::RulesSource::of(
         state.frontend.chrome.shell_route(),
         state.frontend.chrome.screen(),
@@ -701,7 +807,7 @@ fn restore_save_file(
             .native_rules()
             .ok_or(PreparedLoadError::MissingRules)?;
         let load_clock = crate::app::match_runtime::frame_pacer::wall_clock_ms;
-        PreparedSavedGame::from_repository(
+        let prepared = PreparedSavedGame::from_repository(
             SavedGamePreparationView {
                 repository: &state.persistence.repository,
                 current_simulation: state
@@ -724,30 +830,41 @@ fn restore_save_file(
                 .match_presentation
                 .in_game_options()
                 .detail_level,
-        )
+        )?;
+        #[cfg(target_os = "horizon")]
+        let prepared = {
+            // Sprites and sidebar art can reject a save. Keep the current
+            // match intact until those checks pass, then free its textures
+            // before uploading the incoming map's terrain.
+            crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
+            state
+                .match_state
+                .match_presentation
+                .drop_outgoing_match_gpu();
+            state.renderer.unit_frame.reset_world_art();
+            state.renderer.terrain_picture.clear();
+            state.shell_art.release_chrome();
+            let gpu = &state.renderer.gpu;
+            let submission = gpu.queue().submit(std::iter::empty());
+            let _ = gpu.device().poll(wgpu::PollType::Wait {
+                submission_index: submission,
+                timeout: Some(std::time::Duration::from_secs(10)),
+            });
+            prepared.with_terrain_atlas(&assets, gpu, &state.renderer.batch_renderer)?
+        };
+        Ok::<_, PreparedLoadError>(prepared)
     })();
     // Every recoverable outcome returns this exact process manager. Its save
     // preparation guard has already restored outgoing lookup order on error.
     state.process_assets.return_from_loading(assets);
     let prepared = prepared?;
     crate::app::match_runtime::restore::commit_prepared_load(state, path, prepared, from_menu);
-    if from_menu {
-        let runtime = state
-            .match_state
-            .sim_runtime
-            .write_sim(SimWrite::Lifecycle)
-            .expect("saved world committed");
-        resume_menu_saved_game_rng(
-            &mut runtime.simulation,
-            &mut crate::app::match_bootstrap::OrdinaryMatchSeedClock,
-        );
-    }
     Ok(())
 }
 
 /// Main52E619 initializes the stock Scenario/Main streams after loading
 /// from the menu. The custom snapshot path retains its saved continuation.
-pub(super) fn resume_menu_saved_game_rng(
+pub(crate) fn resume_menu_saved_game_rng(
     simulation: &mut crate::sim::world::Simulation,
     clock: &mut impl crate::app::match_bootstrap::MatchSeedClock,
 ) {
@@ -776,6 +893,7 @@ fn log_prepared_load_error(
         | PreparedLoadError::MissingMapHash
         | PreparedLoadError::MissingTerrainTemplate => log::error!("Load: {error}"),
         PreparedLoadError::Snapshot(source) => log::error!("Load: {source}"),
+        PreparedLoadError::Migration(source) => log::error!("Load: converting old save: {source}"),
         PreparedLoadError::Restore(source) => {
             log::error!("Load: restoration validation failed: {source}")
         }

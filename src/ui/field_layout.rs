@@ -151,10 +151,10 @@ impl Default for TooltipPlace {
 }
 
 impl TooltipPlace {
-    /// The original's: 12 right of the cursor and 16 under it.
+    /// Retail tooltip offset: aligned horizontally with the cursor and 16 px below it.
     pub const ORIGINAL: Self = Self {
         hold: None,
-        x: 12,
+        x: 0,
         y: 16,
     };
 

@@ -30,6 +30,7 @@ tests-skirmish-launch = []
 
 [dependencies]
 vera20k-util = { path = "../util" }
+vera20k-values = { path = "../values" }
 vera20k-rules = { path = "../rules" }
 vera20k-map = { path = "../map" }
 vera20k-sim-base = { path = "../sim/base" }

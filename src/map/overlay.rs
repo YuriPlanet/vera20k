@@ -316,7 +316,7 @@ pub fn parse_terrain_objects(ini: &IniFile, signed_new_ini_format: i32) -> Vec<T
     };
 
     let mut objects: Vec<TerrainObject> = Vec::new();
-    let radix = if signed_new_ini_format < 4 { 128 } else { 1000 };
+    let format = super::cell_text::CellText::from_ini(ini);
 
     // `TerrainClass__Read_Map_Section @ 0x0071CA70`: the cell is `atoi` of the
     // entry name, the type a 0x80-byte ReadString. IDIV/remainder are signed;
@@ -331,8 +331,13 @@ pub fn parse_terrain_objects(ini: &IniFile, signed_new_ini_format: i32) -> Vec<T
         let name = name.to_string();
         let pos = crate::rules::ini_value::crt_atoi(key);
 
-        let ry: u16 = (pos / radix) as u16;
-        let rx: u16 = (pos % radix) as u16;
+        let (rx, ry) = if signed_new_ini_format < 4 {
+            ((pos % 128) as u16, (pos / 128) as u16)
+        } else if let Some(cell) = format.decode(pos) {
+            cell
+        } else {
+            continue;
+        };
 
         objects.push(TerrainObject { rx, ry, name });
     }

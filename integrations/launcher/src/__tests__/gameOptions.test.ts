@@ -53,6 +53,47 @@ beforeEach(() => {
 });
 
 describe('Game Options editor', () => {
+  it('can clear a missing co-pilot without a second selection or an automatic edit', async () => {
+    const row = {id:'Copilot', label:'Co-pilot', page:'Extensions', kind:'select' as const,
+      value:'', choices:[{value:'',label:'Off'}, {value:'Helper.wasm',label:'Helper'}]};
+    call.mockResolvedValueOnce({...initial, rows:[...initial.rows, {...row, missingSelection:true}]});
+    call.mockResolvedValueOnce({...initial, revision:'two', rows:[...initial.rows, row]});
+    const game = await open();
+    page('Extensions');
+    const select = find<HTMLSelectElement>('#go-Copilot');
+    expect(select.selectedOptions[0].disabled).toBe(true);
+    expect([...select.options].filter(o => !o.hidden).map(o => o.value)).toEqual(['','Helper.wasm']);
+    expect(game.canLeave()).toBe(true);
+    change('Copilot','');
+    page('Audio');
+    page('Extensions');
+    expect(input('Copilot').value).toBe('');
+    expect(game.canLeave()).toBe(false);
+    find('.go-apply').click();
+    await flush();
+    expect(call).toHaveBeenLastCalledWith(target, {
+      revision:'one',changes:{Copilot:''},bindings:[],resetKeys:false,
+    });
+    expect(find<HTMLSelectElement>('#go-Copilot').selectedOptions[0].disabled).toBe(false);
+    expect(game.canLeave()).toBe(true);
+  });
+
+  it('does not expose the retired Original AI checkbox from an older engine', async () => {
+    call.mockResolvedValueOnce({ ...initial, rows: [
+      ...initial.rows,
+      { id: 'OriginalAi', label: 'Original AI', page: 'Gameplay', kind: 'toggle', value: true },
+      { id: 'BuildingProductionQueue', label: 'Building queue', page: 'Gameplay', kind: 'toggle', value: false },
+    ] });
+    await open();
+    const search = find<HTMLInputElement>('.go-find');
+    search.value = 'Original AI';
+    search.dispatchEvent(new Event('input'));
+    expect(input('OriginalAi')).toBeNull();
+    search.value = 'Building queue';
+    search.dispatchEvent(new Event('input'));
+    expect(input('BuildingProductionQueue')).not.toBeNull();
+  });
+
   it('switches zoom choices between physical window and full-screen sizes', async () => {
     const screen = initial.screens[0];
     call.mockResolvedValueOnce({...initial,screens:[screen,

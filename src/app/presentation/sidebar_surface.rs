@@ -1,31 +1,21 @@
 //! The sidebar's own surfaces: gamemd's `g_SidebarSurface`, and the command
 //! bar along the frame's bottom.
 //!
-//! Both draw in their own native pixels (`ui::sidebar::frame`): the sidebar
-//! into a surface 168 pixels wide, the bar into one 32 pixels tall.
-//! `SidebarClass::BlitToScreen` (`6A70E0`) puts the finished sidebar in the
-//! frame's right-hand column; here that copy, and the bar's into the bottom
-//! strip, also scale by the player's Sidebar size. Normal and Extra Large
-//! copy 1:1 or in whole blocks; Large draws at its frame's 1.5 pixels and
-//! copies 1:1, so a cameo its columns shrank is rasterized at the size it
-//! shows rather than in a smaller cell scaled up afterwards.
+//! Both use their native coordinates for layout and hit testing. The
+//! original column is 168 pixels wide and the bottom strip 32 pixels tall.
+//! Stock art follows the combined sidebar size and interface zoom. At 150%
+//! the bars draw directly at the display size using the original artwork.
 //!
 //! Drawing into the surfaces also keeps the sidebar's depth there: the frame's
 //! column keeps the cleared depth, so the tooltips and the software cursor
 //! drawn after the copy always show over the radar, as gamemd draws the mouse
 //! last.
 //!
-//! A zoomed match draws the surfaces at the window's pixels instead
-//! (`SidebarFrame::in_window`): each sidebar pixel a block of whole window
-//! pixels. Their cameras stay in sidebar pixels, so every draw lands where
-//! it did and covers its pixels' blocks. The match composition is at the
-//! window's pixels too (`docs/en/zoom-one-pass.md`), so the copy puts them
-//! there at full size, and the UI drawn after it goes over them.
-//!
 //! The column's text always draws at the window's pixels: in the surface
 //! where its pixels are the window's, over the copy where they are not
 //! ([`column_text`]).
 
+use crate::app::state::CapturePresentation;
 use crate::render::batch::{BatchRenderer, CameraUniform};
 use crate::render::bit_font::TextRaster;
 use crate::render::scaled_copy::ScaledSurface;
@@ -124,17 +114,19 @@ pub fn touch_hud_sidebar_percent(
 }
 
 /// Whether HD art is on (`render::hd_switch`), and whether its debug tint is: the
-/// `VERA20K_HD_ART` capture override, else `[VERA] HdArt=`, which the Options
-/// list and the HD art key (Page Up) set. Either way only with an HD art pack
-/// (`render::hd_art::pack_available`): without one the setting is kept but
-/// draws nothing.
+/// `VERA20K_HD_ART` capture override, else `[VERA] HdArtWithPack=`, which the
+/// Options list and the HD art key (Page Up) set. Either way only with an HD
+/// art pack (`render::hd_art::pack_available`): without one the setting is
+/// kept but draws nothing.
 pub fn hd_art_on(
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
 ) -> (bool, bool) {
-    if !crate::render::hd_art::pack_available() {
-        return (false, false);
-    }
-    crate::render::hd_switch::env_override().unwrap_or((settings.hd_art_on(), false))
+    use crate::render::{hd_art, hd_switch};
+    hd_switch::drawn(
+        hd_art::pack_available(),
+        hd_switch::env_override(),
+        settings.hd_art_on(),
+    )
 }
 
 /// The sidebar's place and size in the match frame (`ui::sidebar::frame`),
@@ -171,30 +163,55 @@ pub fn sidebar_frame_in(
     let zoom = renderer
         .match_zoom_pass(screen)
         .map_or(100, |pass| pass.geometry().percent);
-    let capture = platform.capture.choices();
-    // Touch HUD computes `sidebar_percent` continuously from screen geometry
-    // (often 150% or another non-100-multiple). Drawing at a whole scale
-    // prevents 1 px minimap borders from rasterizing at alternating 1/2 px
-    // thicknesses (2 px vs 4 px after 2x copy) and keeps minimap cells crisp.
-    #[cfg(any(
-        target_os = "android",
-        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-    ))]
-    let touch_hud = touch_hud_active();
-    #[cfg(not(any(
-        target_os = "android",
-        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-    )))]
-    let touch_hud = false;
-    let frame = sidebar_frame_for(platform, settings, spec, width, height).in_window(
+    frame_at_zoom(
+        sidebar_frame_for(platform, settings, spec, width, height),
         zoom,
-        touch_hud || settings.draws_hd_radar(capture) || settings.draws_smooth_sidebar(capture),
+        settings,
+        platform.capture.choices(),
+        hd_art_on(settings).0,
+        renderer.gpu.device().limits().max_texture_dimension_2d,
+    )
+}
+
+/// Touch controls display the radar alone and request their own button art.
+/// Reference captures keep the original pixels unless they opt in.
+pub fn filter_stock_sidebar(capture: Option<&CapturePresentation>, touch_hud: bool) -> bool {
+    !touch_hud && capture.is_none_or(|capture| capture.smooth_sidebar)
+}
+
+/// The optional HD radar needs an integer terrain grid. Keep its 3x grid
+/// at 150% even though the stock bars now draw directly at 1.5x. Native
+/// reference captures still use their unfiltered fractional surface.
+pub fn hd_radar_scale(frame: SidebarFrame, capture: Option<&CapturePresentation>) -> Option<u32> {
+    let scale = frame.draw_scale();
+    if scale == 1.5 && filter_stock_sidebar(capture, touch_hud_active()) {
+        return Some(3);
+    }
+    (scale > 1.0 && scale.fract() == 0.0).then_some(scale as u32)
+}
+
+fn frame_at_zoom(
+    frame: SidebarFrame,
+    zoom: u32,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    capture: Option<&CapturePresentation>,
+    hd_art: bool,
+    texture_limit: u32,
+) -> SidebarFrame {
+    let touch_hud = touch_hud_active();
+    // The automatic stock filter must not change the pack's base scale.
+    // Only an explicit capture request or HD radar sharpens that path.
+    let frame = frame.in_window(
+        zoom,
+        touch_hud || settings.draws_hd_radar(capture) || capture.is_some_and(|c| c.smooth_sidebar),
     );
     // VERA's HD sidebar draws Normal at 2 and Large at 3 and halves them: its
     // pictures need a whole scale of 2 or more (`render::sidebar_smoothing`).
     // Touch HUD also keeps a whole draw scale on unzoomed non-integer screens.
-    if touch_hud || hd_art_on(settings).0 {
+    if touch_hud || hd_art {
         frame.with_whole_draw_scale()
+    } else if filter_stock_sidebar(capture, touch_hud) {
+        frame.with_balanced_draw_scale(texture_limit)
     } else {
         frame
     }
@@ -286,7 +303,10 @@ pub fn message_lane_view(
     );
     let (_, tactical_y, _, tactical_h) =
         tactical_viewport_px_for_spec(platform, renderer, screen, spec, settings);
-    let top = renderer.performance_overlay.message_top();
+    let top = renderer
+        .performance_overlay
+        .message_top()
+        .max(renderer.loadout_overlay_reach.rows());
     #[cfg(target_os = "android")]
     let (x, mut y) = {
         let window = platform.window.inner_size();
@@ -398,6 +418,8 @@ pub struct SidebarPicture {
     pub textures: Vec<Option<wgpu::BindGroup>>,
     /// The generations of the minimap's and the housing's pictures.
     pub radar: [u64; 2],
+    /// Generation of the locally drawn coverage and contact layer.
+    pub coverage: u64,
     /// The generation of the [`VIEWPORT_OUTLINE`], and whether it lies
     /// wholly on the minimap's quad.
     pub outline: u64,
@@ -516,6 +538,7 @@ impl SidebarSurface {
             Some(drawn) if *drawn == inputs => SidebarRedraw::Nothing,
             Some(drawn) => {
                 drawn.0.radar[0] = inputs.0.radar[0];
+                drawn.0.coverage = inputs.0.coverage;
                 // The quad repaints an outline that was and stays on it.
                 if drawn.0.outline_on_minimap && inputs.0.outline_on_minimap {
                     drawn.0.outline = inputs.0.outline;
@@ -532,20 +555,35 @@ impl SidebarSurface {
         redraw
     }
 
+    /// Where `quad` lies on the column, in its pixels: its corner and size.
+    pub fn column_rect(&self, quad: &crate::render::batch::SpriteInstance) -> [f32; 4] {
+        let origin = self.column_camera.camera_pos;
+        let scale = self.frame.draw_scale();
+        [
+            (quad.position[0] - origin[0]) * scale,
+            (quad.position[1] - origin[1]) * scale,
+            quad.size[0] * scale,
+            quad.size[1] * scale,
+        ]
+    }
+
+    /// The column's size in its pixels, and how many of them a sidebar pixel
+    /// spans.
+    pub fn column_size(&self) -> ((u32, u32), f32) {
+        (self.frame.surface_draw_size(), self.frame.draw_scale())
+    }
+
     /// The column's pixels under `quad`, as a scissor rect; None if it is off
     /// the surface.
     pub fn column_area(
         &self,
         quad: &crate::render::batch::SpriteInstance,
     ) -> Option<[u32; 4]> {
-        let origin = self.column_camera.camera_pos;
-        let scale = self.frame.draw_scale();
-        let left = (quad.position[0] - origin[0]) * scale;
-        let top = (quad.position[1] - origin[1]) * scale;
+        let [left, top, across, down] = self.column_rect(quad);
         let (width, height) = self.frame.surface_draw_size();
         // Float casts saturate, so a quad past the corner clamps to it.
-        let right = ((left + quad.size[0] * scale).ceil() as u32).min(width);
-        let bottom = ((top + quad.size[1] * scale).ceil() as u32).min(height);
+        let right = ((left + across).ceil() as u32).min(width);
+        let bottom = ((top + down).ceil() as u32).min(height);
         let (left, top) = (
             (left.floor() as u32).min(width),
             (top.floor() as u32).min(height),
@@ -1149,15 +1187,63 @@ mod tests {
         );
     }
 
-    /// The column's text draws in the surface where the surface pixels are the
-    /// shown pixels (Large's 1:1 copy, the whole steps), and over the copy
-    /// where it would be resampled.
+    #[test]
+    fn stock_filter_follows_the_visible_bars_and_capture_choice() {
+        let mut capture = CapturePresentation::default();
+        assert!(filter_stock_sidebar(None, false));
+        assert!(!filter_stock_sidebar(None, true));
+        assert!(!filter_stock_sidebar(Some(&capture), false));
+        capture.smooth_sidebar = true;
+        assert!(filter_stock_sidebar(Some(&capture), false));
+        assert!(!filter_stock_sidebar(Some(&capture), true));
+        assert!(!capture.hd_radar);
+    }
+
+    #[test]
+    fn hd_radar_keeps_its_grid_with_direct_large_bars() {
+        let settings = crate::app::persistence::options_profile::RetailOptionsProfile::default();
+        let mut capture = CapturePresentation {
+            hd_radar: true,
+            smooth_sidebar: true,
+            ..Default::default()
+        };
+        for (size, zoom) in [(150, 100), (100, 150)] {
+            let frame = SidebarFrame::new(1920, 1080, size);
+            let bars = frame_at_zoom(frame, zoom, &settings, Some(&capture), false, 8192);
+            assert_eq!(bars.draw_scale(), 1.5);
+            assert_eq!(hd_radar_scale(bars, Some(&capture)), Some(3));
+            assert_eq!(hd_radar_scale(bars, None), Some(3));
+        }
+        capture.smooth_sidebar = false;
+        let reference = SidebarFrame::new(1920, 1080, 150).in_window(100, true);
+        assert_eq!(hd_radar_scale(reference, Some(&capture)), None);
+        assert_eq!(hd_radar_scale(SidebarFrame::native(1920, 1080), None), None);
+        let xl = SidebarFrame::new(1920, 1080, 200).in_window(100, false);
+        assert_eq!(hd_radar_scale(xl, None), Some(2));
+    }
+
+    #[test]
+    fn automatic_filtering_keeps_the_pack_at_its_original_large_scale() {
+        let settings = crate::app::persistence::options_profile::RetailOptionsProfile::default();
+        for (zoom, stock) in [(100, 1.5), (150, 3.0), (350, 4.0)] {
+            let large = SidebarFrame::new(5120 * 100 / zoom, 2880 * 100 / zoom, 150);
+            let pack = frame_at_zoom(large, zoom, &settings, None, true, 8192);
+            let balanced = frame_at_zoom(large, zoom, &settings, None, false, 8192);
+            assert_eq!(pack.draw_scale(), 3.0);
+            assert_eq!(balanced.draw_scale(), stock);
+            assert_eq!(balanced.column(), pack.column());
+            assert_eq!(balanced.strip(), pack.strip());
+        }
+    }
+
+    /// Draw live text over the copy when the surface would resample it.
     #[test]
     fn column_text_goes_where_its_pixels_are_shown() {
         let camera = [64.0, 32.0];
-        // Large unzoomed at 1080p copies 1:1, so the surface holds the text
-        // at its 1.5x pixels.
-        let large = SidebarFrame::new(1920, 1080, 150).in_window(100, true);
+        // Stock 150% draws live text directly on its 1:1 surface.
+        let large = SidebarFrame::new(1920, 1080, 150)
+            .in_window(100, true)
+            .with_balanced_draw_scale(8192);
         let ColumnText::Surface(Some(raster)) = place_column_text(large, camera, None) else {
             panic!("Large's 1:1 copy keeps its text in the surface");
         };
@@ -1165,6 +1251,16 @@ mod tests {
         let corner = [camera[0] + large.layout_left(), camera[1]];
         assert_eq!(raster.point(corner), [0.0, 0.0]);
         assert_eq!(raster.point([corner[0] + 10.0, 36.0]), [15.0, 6.0]);
+        // With the HD pack, only the artwork is supersampled.
+        let hd = large.with_whole_draw_scale();
+        let ColumnText::Frame(raster) = place_column_text(hd, camera, None) else {
+            panic!("text must stay out of the half-size copy");
+        };
+        assert_eq!(raster.scale, 1.5);
+        assert_eq!(
+            raster.point(corner),
+            [camera[0] + large.frame_left(), camera[1]]
+        );
         // Normal zoomed 150%: over the window copy, where the zoom puts it.
         let window = TextRaster {
             scale: 1.5,
@@ -1227,6 +1323,46 @@ mod tests {
         }
     }
 
+    /// At 150% both stock paths copy each surface pixel directly through
+    /// the seam. The HD pack still averages each 2x2 block.
+    #[test]
+    #[ignore = "requires a wgpu adapter; executes both production sidebar copies"]
+    fn large_stock_bars_copy_directly_while_hd_downsamples() {
+        const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
+        let gpu = gpu();
+        let make = |width, height, size, zoom| {
+            SidebarFrame::new(width, height, size)
+                .in_window(zoom, true)
+                .with_balanced_draw_scale(gpu.device.limits().max_texture_dimension_2d)
+        };
+        let large = make(1200, 900, 150, 100);
+        let normal = make(800, 600, 100, 150);
+        let batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, FORMAT);
+        let mut surface = SidebarSurface::new(&gpu.device, &gpu.queue, FORMAT, &batch, large);
+        let mut render = |frame: SidebarFrame| {
+            surface.set_frame(&gpu.device, &gpu.queue, frame);
+            let sample = |x: u32, y: u32| ((x % 2) * 40 + (y % 2) * 80) as u8;
+            fill(&gpu, &surface, SidebarPart::Column, |x, y| {
+                [sample(x, y), 0, 0, 255]
+            });
+            fill(&gpu, &surface, SidebarPart::Bar, |x, y| {
+                [0, sample(x, y), 0, 255]
+            });
+            composite(&gpu, &surface, FORMAT, frame.frame_size(), |_| {})
+        };
+        let pixels = render(large);
+        assert_eq!(pixel(&pixels, 1200, 947, 851), [9, 9, 9, 255]);
+        assert_eq!(pixel(&pixels, 1200, 947, 852), [0, 40, 0, 255]);
+        assert_eq!(pixel(&pixels, 1200, 948, 852), [0, 0, 0, 255]);
+        assert_eq!(pixel(&pixels, 1200, 1199, 899), [120, 0, 0, 255]);
+        assert!(render(normal) == pixels);
+
+        let hd = render(large.with_whole_draw_scale());
+        assert_eq!(pixel(&hd, 1200, 947, 852), [0, 60, 0, 255]);
+        assert_eq!(pixel(&hd, 1200, 948, 852), [60, 0, 0, 255]);
+        assert_eq!(pixel(&hd, 1200, 1199, 899), [60, 0, 0, 255]);
+    }
+
     /// Zoomed to 300%, the surfaces draw 3x3 window pixels per sidebar
     /// pixel, and the copy puts every one of them in the match composition,
     /// which is at the window's pixels.
@@ -1274,6 +1410,7 @@ mod tests {
             streams: vec![stream],
             textures: Vec::new(),
             radar: [minimap, housing],
+            coverage: 0,
             outline,
             outline_on_minimap,
             text_in_surface: true,
@@ -1304,6 +1441,18 @@ mod tests {
             surface.redraw_for(picture(2, 3, 2, 4, false)),
             SidebarRedraw::Nothing
         );
+
+        // A moving radar contact invalidates only the minimap. The rest of
+        // the sidebar stays cached even if the camera outline is unchanged.
+        for (coverage, expected) in [
+            (1, SidebarRedraw::Minimap),
+            (1, SidebarRedraw::Nothing),
+            (2, SidebarRedraw::Minimap),
+        ] {
+            let mut changed = picture(2, 3, 2, 4, false);
+            changed.coverage = coverage;
+            assert_eq!(surface.redraw_for(changed), expected);
+        }
 
         let origin = surface.column_camera.camera_pos;
         let quad = |x, y| crate::render::batch::SpriteInstance {

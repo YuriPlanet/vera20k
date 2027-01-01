@@ -299,13 +299,29 @@ impl BaseZoneFill<'_> {
             } else {
                 run.seed_y - 1
             };
+            let Some(candidate) = base_record_index(run.scan_x, candidate_y, width, height) else {
+                run.scan_x += 1;
+                continue;
+            };
+            let neighbor = self.node_indices[candidate];
+            if neighbor == node_id {
+                // On the way back up the fill stack, much of the adjacent
+                // row already belongs to this node. None of those cells can
+                // start a run or add an edge, whatever the two heights are.
+                let last = run.right.min(i32::from(width) - 1);
+                let end = candidate + (last - run.scan_x) as usize;
+                let span = &self.node_indices[candidate..=end];
+                run.scan_x += span
+                    .iter()
+                    .position(|&id| id != node_id)
+                    .unwrap_or(span.len()) as i32;
+                continue;
+            }
             let reference_x = (run.scan_x + 1).min(run.right - 1);
-            if let (Some(candidate), Some(candidate_level), Some(reference_level)) = (
-                base_record_index(run.scan_x, candidate_y, width, height),
-                base_level_at(self.levels, run.scan_x, candidate_y, width, height),
+            if let (Some(candidate_level), Some(reference_level)) = (
+                self.levels.get(candidate).copied(),
                 base_level_at(self.levels, reference_x, run.seed_y, width, height),
             ) {
-                let neighbor = self.node_indices[candidate];
                 let height_allowed =
                     level_gap(candidate_level, reference_level, self.signed_levels) < 2;
                 if neighbor == 0
@@ -314,7 +330,6 @@ impl BaseZoneFill<'_> {
                 {
                     return Some((run.scan_x, candidate_y, candidate_level));
                 } else if neighbor != 0
-                    && neighbor != node_id
                     && (height_allowed || movement_class == zone_class::IMPASSABLE)
                 {
                     self.edge_buckets.register(neighbor, node_id);
@@ -425,6 +440,12 @@ pub fn rebuild_zone_ids_for_passability(
     for start_node in 1..=node_count {
         if zone_id_by_node[start_node as usize] != 0 {
             continue;
+        }
+        // Live movement rows reserve the word maximum for unrestricted
+        // nearby-cell searches on both grids. It also means outside on the
+        // compact grid. The generator uses zero and keeps its own numbering.
+        if next_label == ZoneId::from(u16::MAX) && invalid != ZONE_INVALID {
+            next_label += 1;
         }
         zone_id_by_node[start_node as usize] = next_label;
         queue.push_back(start_node);

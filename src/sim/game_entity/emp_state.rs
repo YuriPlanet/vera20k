@@ -69,3 +69,46 @@ impl EmpState {
         self.last_mission = raw;
     }
 }
+
+/// Whether the mission lets Ares deactivate the object now: not while it
+/// unloads, sells or is under construction (Installed10062D60).
+pub fn advisable(mission: crate::sim::mission::MissionCom) -> bool {
+    use crate::sim::mission::MissionType;
+    // Installed10062D60 calls vt184: original5B3040 returns current+AC,
+    // or queued+B4 when current is NONE. LastMission separately saves rawAC.
+    !matches!(
+        mission.effective().known(),
+        Some(MissionType::Unload | MissionType::Selling | MissionType::Construction)
+    )
+}
+
+/// IsTypeEMPProne for a BuildingType, inlined in isEMPImmune10062D90
+/// (10062DC0..10062E32): an InvisibleInGame (+0x1701) type never is; a
+/// Powered (+0x1573) type with a positive drain (+0xEE4) is, and so is a
+/// Radar (+0x16A4) type, one whose SuperWeapon (+0x16F0) or SuperWeapon2
+/// (+0x16F4) index is not negative, an UndeploysInto (+0x408), PowersUnit
+/// (+0x40C), Sensors (+0xC9D), LaserFencePost (+0x16BE) or GapGenerator
+/// (+0xCD1) one. Each kind's effect is its existing owner's: the shared
+/// Deactivate/Reactivate (factory queues, Ares1004CCB0/1004CDC0), the
+/// operational edge4549B0 (gap, PowersUnit, sensors, Prism network,
+/// captives) and Is_Operational4555D0 (clones, fire), the House tech and
+/// Super passes, and Mission_Selling's hook44A04C for an undeployer.
+pub fn building_emp_prone(
+    object: &crate::rules::object_type::ObjectType,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> bool {
+    let super_weapon = |name: Option<&str>| {
+        name.and_then(|name| rules.super_weapon_index(name))
+            .is_some()
+    };
+    !object.invisible_in_game
+        && ((object.powered && object.power_drain() > 0)
+            || object.radar
+            || super_weapon(object.super_weapon.as_deref())
+            || super_weapon(object.super_weapon2.as_deref())
+            || object.undeploys_into.is_some()
+            || object.powers_unit.is_some()
+            || object.sensors
+            || object.laser_fence_post
+            || object.gap_generator)
+}

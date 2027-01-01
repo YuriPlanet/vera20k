@@ -58,8 +58,8 @@ use crate::sim::movement::ground_pose::{
     position_world_coord, query_object_cell, terrain_projection_differs,
 };
 use crate::sim::movement::infantry_action::{
-    ActionInput, DO_PARADROP, DefaultArm, default_arm_request, movement_request, sequence_complete,
-    sequencer_takes_default_arm,
+    ActionInput, DO_PARADROP, DefaultArm, default_arm_request, guard_outside_map, movement_request,
+    sequence_complete, sequencer_takes_default_arm,
 };
 use crate::sim::movement::jumpjet_movement::jumpjet_flight::{STATE_GROUND, STATE_TRANSLATE};
 use crate::sim::movement::locomotor_owner::piggyback_end_admitted;
@@ -790,6 +790,11 @@ impl PairReads<'_> {
         {
             return false;
         }
+        if self.rules.kratos() && !shooter.kratos_attach_effects().is_empty() {
+            // Kratos AE status/no-money/freeze can change between planning
+            // and firing without changing any other sampled actor.
+            return false;
+        }
         if self.rules.ares()
             && (shooter.passenger_role().inside_transport_id().is_some()
                 || shooter.seldom.ares.ares_prism.support_target().is_some())
@@ -843,7 +848,7 @@ impl PairReads<'_> {
             return false;
         };
         let invisible = obj.invisible
-            || target.category() == EntityCategory::Structure && obj.invisible_in_game;
+            || target.category().is_structure() && obj.invisible_in_game;
         let owned = crate::sim::world::shared_owned_by_current_house(self.session, target);
         ![false, true].into_iter().any(|sensed| {
             target.visual_character(
@@ -932,7 +937,7 @@ fn shared_foot_tail_is_pure(
     }
     if !quiet
         && ((!entity.is_warping_in() && entity.pending_entry().is_some())
-            || entity.parasite().eater().is_some())
+            || view.world.entities.parasite(entity.stable_id()).eater().is_some())
     {
         return false;
     }
@@ -1016,7 +1021,7 @@ fn compute_pure_unit(
     let reload_writes = if locomotor_rests {
         entity.reload_unit_ammo_writes_when_locomotor_rests(obj, now)
     } else {
-        entity.reload_unit_ammo_writes(obj, now)
+        entity.reload_unit_ammo_writes(obj, now, crate::sim::movement::motion_query::is_moving)
     };
     if reload_writes || queued_mission_commences_after_move(view, mission, stable_id) {
         return PostTurnPlan::Deferred;
@@ -1084,8 +1089,7 @@ fn compute_pure_unit(
 
     if let Some(target) = shot_target(world.entities.attack_target_at(slot), None) {
         let sonic_blocked = world.active_wave_links.wave_of(stable_id).is_some()
-            && combat_weapon::weapon_for_index(obj, entity.veterancy.rank(), 0)
-                .and_then(|record| record.weapon(view.rules))
+            && combat_weapon::own_primary(entity, obj, view.rules)
                 .is_some_and(|weapon| weapon.is_sonic);
         if !sonic_blocked {
             let Some(((target_rx, target_ry, target_sub_x, target_sub_y), resolved_entity)) =
@@ -1195,8 +1199,14 @@ fn compute_pure_unit(
                         // turretless ordinary arm writes body and secondary
                         // only while stationary with no destination.
                         if obj.has_turret {
-                            if entity.barrel_facing.is_some() {
-                                pre_barrel_dest = Some(dir);
+                            if let Some(barrel) = &entity.barrel_facing {
+                                // A Wasm module's turret limit holds here too.
+                                let held = entity.module_turret().unwrap_or_default();
+                                pre_barrel_dest = Some(held.aim(
+                                    world.entities.body_facing_at(slot).current(binary_frame),
+                                    barrel.current(binary_frame),
+                                    dir,
+                                ));
                             }
                         } else {
                             let phase = entity
@@ -1243,11 +1253,7 @@ fn compute_pure_unit(
     // without a code it takes the no-target arm whatever slot 0 holds, so
     // slot 0's weapon is looked up only for a code that update reads.
     let outcome = match fire_code {
-        Some(code)
-            if combat_weapon::weapon_for_index(obj, entity.veterancy.rank(), 0)
-                .and_then(|record| record.weapon_id)
-                .is_some() =>
-        {
+        Some(code) if combat_weapon::own_primary_named(entity, obj, view.rules) => {
             UnitFireOutcome::Code(code)
         }
         _ => UnitFireOutcome::NoTarget,
@@ -1350,6 +1356,13 @@ fn compute_pure_infantry(
     let mission = world.entities.mission_at(slot);
     if !shared_foot_tail_is_pure(view, entity, status, quiet)
         || world.entities.ion_blast_lift_pixels_at(slot) != 0
+        || guard_outside_map(
+            entity,
+            mission,
+            world.playfield_bounds,
+            world.playfield_size_height,
+            world.terrain,
+        )
     {
         return PostTurnPlan::Deferred;
     }
@@ -1487,8 +1500,8 @@ fn compute_pure_infantry(
                 };
                 let prone = infantry.is_prone();
                 let stage_val = stage.value();
-                if stage_val != infantry_fire_frame(obj, sequences, 0, prone)
-                    && stage_val != infantry_fire_frame(obj, sequences, 1, prone)
+                if stage_val != infantry_fire_frame(obj, sequences, false, prone)
+                    && stage_val != infantry_fire_frame(obj, sequences, true, prone)
                 {
                     if switches.latched_choice_counting {
                         return PostTurnPlan::Deferred;
@@ -1512,7 +1525,14 @@ fn compute_pure_infantry(
                         return PostTurnPlan::Deferred;
                     };
                     let weapon_index = shot.subject.weapon_index;
-                    if stage_val == infantry_fire_frame(obj, sequences, weapon_index, prone) {
+                    if stage_val
+                        == infantry_fire_frame(
+                            obj,
+                            sequences,
+                            obj.is_secondary_weapon(view.rules, weapon_index),
+                            prone,
+                        )
+                    {
                         let answer = FireAnswer {
                             target,
                             weapon_index,
@@ -1695,21 +1715,33 @@ impl<'a> Shot<'a> {
     ) -> Option<Self> {
         let world = &view.world;
         let fog = fog_enabled_in(view.receiver_fixture);
-        let (weapon_index, selected) = combat_weapon::select_weapon_against_resolved(
-            view.rules,
-            entity,
-            obj,
-            &combat_weapon::attacker_facts(entity, mission, obj),
-            Some(&target),
-            victim.actor_type(),
-            world.entities,
-            world.terrain_objects,
-            world.overlays,
-            world.session.binary_frame(),
-            world.interner,
-            world.terrain,
-            fog.then_some(world.alliances),
-        )?;
+        let selection_world = crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+            houses: world.houses,
+            bombs: world.bombs,
+            occupancy: Some(world.occupancy),
+        };
+        let (weapon_index, selected) =
+            crate::sim::combat::phobos_multiweapon::select_weapon_against_resolved_with_world(
+                view.rules,
+                entity,
+                obj,
+                &combat_weapon::attacker_facts_with_gattling_stage(
+                    entity,
+                    mission,
+                    obj,
+                    world.entities.gattling_at(slot).stage(),
+                ),
+                Some(&target),
+                victim.actor_type(),
+                world.entities,
+                world.terrain_objects,
+                world.overlays,
+                world.session.binary_frame(),
+                world.interner,
+                world.terrain,
+                fog.then_some(world.alliances),
+                Some(&selection_world),
+            )?;
         let subject = world.fire_subject(
             view.rules,
             fog.then_some(view.fog),
@@ -1938,14 +1970,13 @@ mod tests {
         let target = sim.substrate.entities.get(victim).expect("victim entity");
         let weapon = rules.weapon("105mm").expect("105mm");
         let obj = rules.object("NO_TURR").expect("NO_TURR");
-        let selected = SelectedWeapon {
-            weapon_id: "105mm",
+        let selected = SelectedWeapon::for_test(
+            "105mm",
             weapon,
-            warhead: rules.weapon_warhead(weapon).expect("105mm warhead"),
-            slot: combat_weapon::WeaponSlot::Primary,
-            index: 0,
-            air_garrison: None,
-        };
+            rules.weapon_warhead(weapon).expect("105mm warhead"),
+            combat_weapon::WeaponSlot::Primary,
+            0,
+        );
         let from = (
             entity.position.rx(),
             entity.position.ry(),
@@ -2005,14 +2036,13 @@ mod tests {
         let target_entity = sim.substrate.entities.get(victim).expect("victim entity");
         let weapon = rules.weapon("105mm").expect("105mm");
         let obj = rules.object("NO_TURR").expect("NO_TURR");
-        let selected = SelectedWeapon {
-            weapon_id: "105mm",
+        let selected = SelectedWeapon::for_test(
+            "105mm",
             weapon,
-            warhead: rules.weapon_warhead(weapon).expect("105mm warhead"),
-            slot: combat_weapon::WeaponSlot::Primary,
-            index: 0,
-            air_garrison: None,
-        };
+            rules.weapon_warhead(weapon).expect("105mm warhead"),
+            combat_weapon::WeaponSlot::Primary,
+            0,
+        );
         let to = (
             target_entity.position.rx(),
             target_entity.position.ry(),
@@ -2061,14 +2091,13 @@ mod tests {
         let target_entity = sim.substrate.entities.get(victim).expect("victim entity");
         let weapon = rules.weapon("105mm").expect("105mm");
         let obj = rules.object("MTNK").expect("MTNK");
-        let selected = SelectedWeapon {
-            weapon_id: "105mm",
+        let selected = SelectedWeapon::for_test(
+            "105mm",
             weapon,
-            warhead: rules.weapon_warhead(weapon).expect("105mm warhead"),
-            slot: combat_weapon::WeaponSlot::Primary,
-            index: 0,
-            air_garrison: None,
-        };
+            rules.weapon_warhead(weapon).expect("105mm warhead"),
+            combat_weapon::WeaponSlot::Primary,
+            0,
+        );
         let to = (
             target_entity.position.rx(),
             target_entity.position.ry(),
@@ -3768,7 +3797,11 @@ mod tests {
             crate::sim::movement::motion_query::is_moving(entity),
             Some(true)
         );
-        assert!(entity.reload_unit_ammo_writes(obj, now));
+        assert!(entity.reload_unit_ammo_writes(
+            obj,
+            now,
+            crate::sim::movement::motion_query::is_moving
+        ));
 
         let dummy = crate::sim::world::effective_shared_cell_dummy(
             sim.map.resolved_terrain.as_ref(),
@@ -3967,14 +4000,21 @@ mod tests {
                 })
                 .collect();
             for (n, &tank) in tanks.iter().enumerate() {
-                let entity = sim.substrate.entities.get_mut(tank).expect("a stored tank");
-                *entity.gattling_mut() = crate::sim::combat::gattling::GattlingState::from_fields(
-                    (n % 3) as i32,
-                    6,
-                    n % 2 == 0,
+                sim.substrate.entities.set_gattling(
+                    tank,
+                    crate::sim::combat::gattling::GattlingState::from_fields(
+                        (n % 3) as i32,
+                        6,
+                        n % 2 == 0,
+                    ),
                 );
                 if n % 2 == 1 {
-                    entity.veterancy.set_elite();
+                    sim.substrate
+                        .entities
+                        .get_mut(tank)
+                        .expect("a stored tank")
+                        .veterancy
+                        .set_elite();
                 }
             }
             let mut frames = Vec::new();
@@ -4010,8 +4050,8 @@ mod tests {
                             "{:?} {:?}",
                             sim.substrate
                                 .entities
-                                .get(tank)
-                                .map(|entity| *entity.gattling()),
+                                .contains(tank)
+                                .then(|| *sim.substrate.entities.gattling(tank)),
                             sim.substrate.entities.turret_anim_frame(tank)
                         )
                     })
@@ -4253,15 +4293,40 @@ ArmorMultiplier=0.5
         };
         assert!(answer.target_unchanged(&sim.substrate.entities));
         let warhead = sim.interner.intern("HIT");
-        sim.apply_warhead_attach_effects(
+        let detonations = crate::sim::attach_effect::apply_warhead_attach_effects(
             target,
             warhead,
             None,
             None,
             &rules,
-            &mut crate::sim::world::FrameEffects::empty(),
-            None,
+            &mut crate::sim::attach_effect::AttachEffectAnimOwners {
+                object_placement_scope_depth: sim.object_placement_scope_depth(),
+                substrate: &mut sim.substrate,
+                interner: &mut sim.interner,
+                building_upgrade_art_names: &sim.building_upgrade_art_names,
+                terrain_objects: &mut sim.terrain_objects,
+                ore_growth_config: &sim.ore_growth_config,
+                ore_growth_state: &mut sim.ore_growth_state,
+                houses: &sim.houses,
+                session: &sim.session,
+                rng: &mut sim.scenario_rng,
+                native_unique_ids: &mut sim.native_unique_ids,
+                fog: &mut sim.fog,
+                lifecycle_test_events: &mut sim.lifecycle_test_events,
+                sounds: &mut sim.sound_events,
+                projectiles: &mut sim.projectiles,
+                waves: &mut sim.waves,
+                expiry_listeners: &mut sim.expiry_listeners,
+                resolved_terrain: &mut sim.map.resolved_terrain,
+                shared_cell_dummy: &sim.map.shared_cell_dummy,
+                overlay_grid: &mut sim.map.overlay_grid,
+                smudge_grid_slot: &mut sim.map.smudge_grid,
+                dirty_cells: &mut sim.dirty_cells,
+                power_states: &sim.power_states,
+                alpha_shapes: &mut sim.alpha_shapes,
+            },
         );
+        assert!(detonations.is_empty());
         let entity = sim.substrate.entities.get(target).expect("target");
         assert!(
             !entity.has_attachments(),

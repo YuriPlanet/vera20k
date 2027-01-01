@@ -24,22 +24,21 @@
 //! - Reads the objects from the presentation frame (`app::presentation::frame`) and
 //!   the rest of the world from sim/, but NEVER mutates sim state.
 
-use crate::map::entities::EntityCategory;
 use crate::map::houses::HouseColorMap;
 use crate::map::playfield::PlayfieldBounds;
 use crate::map::terrain::TerrainGrid;
 use crate::render::batch::{BatchRenderer, BatchTexture, SpriteInstance};
 use crate::render::gpu::GpuContext;
+use crate::render::overlay_atlas::OverlayRadarColors;
 use crate::render::snapshot::SnapshotObject;
 use crate::rules::house_colors::HouseColorRamps;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::intern::InternedId;
+use crate::sim::render_view::{RadarControl, RadarHouses};
 use crate::sim::vision::FogState;
-use crate::sim::world::ControlProjection;
-use std::collections::HashMap;
 
 use super::compose::{RadarCompositor, RadarStore, RadarVisibility};
-use super::current_cell::CurrentRadarCellAuthority;
+use super::current_cell::{CurrentRadarCellAuthority, OverlayFog};
 use super::events::{ClientRadarEvents, RadarEventSource};
 use super::geometry::NativeRadarSurfaceGeometry;
 use super::hd::HdRadar;
@@ -119,9 +118,9 @@ pub fn logic_order_updates<'a>(
     frame: &impl crate::render::snapshot::SnapshotObjects,
     local_owner: Option<InternedId>,
     fog: &FogState,
-    alliances: &crate::sim::house_diplomacy::HouseAlliances,
+    alliances: &crate::sim::house_diplomacy_state::HouseAlliances,
     full_visibility: bool,
-    control: &ControlProjection<'_>,
+    control: &impl RadarControl,
     rules: Option<&RuleSet>,
     interner: Option<&crate::sim::intern::StringInterner>,
     projection: RadarProjectionFacts,
@@ -292,6 +291,7 @@ pub struct MinimapRenderer {
     last_conceal_unseen: bool,
     /// The drained simulation radar marks this minimap has not uploaded yet.
     radar_terrain_backlog: RadarTerrainBacklog,
+    overlay_fog: OverlayFog,
     pub(super) playfield_bounds: Option<PlayfieldBounds>,
     installed_playfield_authority: Option<PlayfieldAuthorityStamp>,
     /// Client-local +0x423/discovery cache; never snapshot/hash authority.
@@ -321,14 +321,15 @@ impl MinimapRenderer {
         queue: &wgpu::Queue,
         batch: &BatchRenderer,
         grid: &TerrainGrid,
-        runtime: Option<&crate::sim::runtime::SimRuntime>,
+        current_cell_authority: Option<CurrentRadarCellAuthority<'_>>,
         overlay_data: &[MinimapOverlayDatum],
-        overlay_radar_colors: &HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
+        overlay_radar_colors: &OverlayRadarColors,
         theater_name: &str,
         playfield_bounds: Option<PlayfieldBounds>,
         playfield_revision: u64,
     ) -> Self {
-        let resolved_terrain = runtime.and_then(|runtime| runtime.view().resolved_terrain());
+        let resolved_terrain =
+            current_cell_authority.and_then(|authority| authority.resolved_terrain());
         let projection = MinimapPlayfieldProjection::derive(
             grid,
             resolved_terrain,
@@ -336,7 +337,7 @@ impl MinimapRenderer {
             overlay_radar_colors,
             theater_name,
             playfield_bounds,
-            runtime.map(CurrentRadarCellAuthority::from_runtime),
+            current_cell_authority,
         );
 
         let mut compositor = RadarCompositor::new(device, queue, batch);
@@ -392,6 +393,7 @@ impl MinimapRenderer {
             last_relation_color_generation: u64::MAX,
             last_conceal_unseen: false,
             radar_terrain_backlog: RadarTerrainBacklog::default(),
+            overlay_fog: OverlayFog::default(),
             playfield_bounds,
             installed_playfield_authority: Some(PlayfieldAuthorityStamp {
                 bounds: playfield_bounds,
@@ -440,9 +442,9 @@ impl MinimapRenderer {
         &mut self,
         gpu: &GpuContext,
         grid: &TerrainGrid,
-        runtime: Option<&crate::sim::runtime::SimRuntime>,
+        current_cell_authority: Option<CurrentRadarCellAuthority<'_>>,
         overlay_data: &[MinimapOverlayDatum],
-        overlay_radar_colors: &HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
+        overlay_radar_colors: &OverlayRadarColors,
         theater_name: &str,
         playfield_bounds: Option<PlayfieldBounds>,
         playfield_revision: u64,
@@ -460,8 +462,8 @@ impl MinimapRenderer {
         }
 
         let action40_rebuild = self.installed_playfield_authority.is_some();
-        let resolved_terrain = runtime.and_then(|runtime| runtime.simulation.resolved_terrain());
-        let current_cell_authority = runtime.map(CurrentRadarCellAuthority::from_runtime);
+        let resolved_terrain =
+            current_cell_authority.and_then(|authority| authority.resolved_terrain());
         let projection = MinimapPlayfieldProjection::derive(
             grid,
             resolved_terrain,
@@ -478,6 +480,7 @@ impl MinimapRenderer {
         self.world_height = projection.world_height;
         self.terrain_pixels = projection.terrain_pixels;
         self.overlay_pixels = projection.overlay_pixels;
+        self.overlay_fog = OverlayFog::default();
         self.map_offset_x = projection.map_offset_x;
         self.map_offset_y = projection.map_offset_y;
         self.map_pixel_w = projection.map_pixel_w;
@@ -538,6 +541,15 @@ impl MinimapRenderer {
         self.radar_terrain_backlog.extend(cells);
     }
 
+    pub fn queue_fog_overlays(
+        &mut self,
+        entries: &[crate::map::overlay::OverlayEntry],
+        rules: &RuleSet,
+    ) {
+        self.overlay_fog
+            .queue_new_overlays(entries, rules, &mut self.radar_terrain_backlog);
+    }
+
     pub fn queue_radar_visibility_marks(&mut self, marks: RadarVisibilityMarks) {
         self.pending_visibility.merge(marks);
     }
@@ -550,6 +562,7 @@ impl MinimapRenderer {
         // timeline, so that timeline's undrawn marks go too.
         self.last_radar_terrain_dirty_generation = u64::MAX;
         self.radar_terrain_backlog.clear();
+        self.overlay_fog = OverlayFog::default();
         self.pending_visibility = RadarVisibilityMarks::default();
         self.previous_border_pixels.clear();
         self.pending_beacon_rects.clear();
@@ -562,7 +575,7 @@ impl MinimapRenderer {
         self.viewport_state.reset_for_rebuild();
     }
 
-    pub fn saved_radar_events(&self) -> crate::sim::snapshot::saved_local_view::SavedRadarEvents {
+    pub fn saved_radar_events(&self) -> crate::sim::saved_local_view::SavedRadarEvents {
         self.radar_events.saved()
     }
 
@@ -583,19 +596,19 @@ impl MinimapRenderer {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         frame: &impl crate::render::snapshot::SnapshotObjects,
-        houses: &crate::sim::houses::Houses,
+        houses: &impl RadarHouses,
         house_colors: &HouseColorMap,
         sim_tick: u64,
         binary_frame: u32,
         local_owner: Option<InternedId>,
         fog: &FogState,
-        alliances: &crate::sim::house_diplomacy::HouseAlliances,
+        alliances: &crate::sim::house_diplomacy_state::HouseAlliances,
         full_visibility: bool,
-        control: ControlProjection<'_>,
+        control: impl RadarControl,
         rules: Option<&RuleSet>,
         interner: Option<&crate::sim::intern::StringInterner>,
         overlay_grid: Option<&crate::sim::overlay_grid::OverlayGrid>,
-        overlay_radar_colors: &HashMap<(crate::rules::overlay_types::OverlayId, u8), [u8; 3]>,
+        overlay_radar_colors: &OverlayRadarColors,
         resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
         beacons: Option<(
             &crate::render::beacon_art::BeaconArt,
@@ -637,6 +650,15 @@ impl MinimapRenderer {
         {
             return None;
         }
+        let sight = local_owner
+            .filter(|_| conceal_unseen && !full_visibility)
+            .map(|viewer| fog.client_sight(viewer));
+        let authority = CurrentRadarCellAuthority::new(resolved_terrain, overlay_grid, rules)
+            .with_overlay_fog(
+                sight,
+                &mut self.overlay_fog,
+                &mut self.radar_terrain_backlog,
+            );
         let staged_radar_terrain_update = stage_radar_terrain_dirty_generation(
             RadarTerrainUpdateLayers {
                 base_rgba: &mut self.base_terrain_rgba,
@@ -646,7 +668,7 @@ impl MinimapRenderer {
                 native_terrain: &mut self.native_radar_terrain,
                 playfield: self.playfield_bounds,
             },
-            CurrentRadarCellAuthority::new(resolved_terrain, overlay_grid, rules),
+            authority,
             self.structural_bridge_radar_color,
             overlay_radar_colors,
             self.radar_terrain_backlog.cells(),
@@ -677,7 +699,7 @@ impl MinimapRenderer {
             // The frame's records are in stable-id order.
             let records: Vec<_> = frame.objects().collect();
             for entity in records.into_iter().rev() {
-                if entity.category() != EntityCategory::Structure {
+                if !entity.category().is_structure() {
                     continue;
                 }
                 if !entity.lifecycle().object_alive() || entity.lifecycle().in_limbo() {
@@ -1069,7 +1091,7 @@ impl MinimapRenderer {
     /// gates that caller's EVA line.
     pub fn admit_radar_event(
         &mut self,
-        request: crate::sim::radar::RadarEventRequest,
+        request: crate::sim::radar_state::RadarEventRequest,
         sim_tick: u64,
         rules: Option<&RuleSet>,
     ) -> bool {

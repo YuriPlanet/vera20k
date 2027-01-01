@@ -63,7 +63,7 @@ vera20k --probe [--ra2-dir <dir>] [--map <map-file>] [--mod <folder> | --no-mod]
 
 - `digest`：对象去掉 `digest` 后的紧凑 JSON 的 SHA-256 前 16 个十六进制数字，键按所示顺序排列。相同的部分在每个平台上给出相同的摘要。
 - `files`：`rules_digest` 的每个组成部分对应一个部分，按其顺序：`rules`（不含选项开关的规则根，由 `settings` 指明）、`langrule`（仅在读取时）、`art`、`ai`、`mode`（模式的 INI；没有 INI 的模式没有此项）、每个地形的 INI 对应 `theater:<ini 名>`、`tiles`（游戏文件夹改动的地形图块），以及带 mod 时的 `mod_files`（其文件夹）和 `map_additions`（如果有）。没有 mod 时，地形部分是原版安装附带的副本（`source` 为 `retail`，未改动），`tiles` 为 `absent`：原版游戏把其文件夹中的地形文件留给每场比赛（[Networking](Networking.md)），因此它们不属于任何部分。`name` 是文件名，绝不是路径；`digest` 是该部分摘要的前 16 个十六进制数字，或 `absent`；`source` 为 `retail`（原版档案）、`loose`（游戏文件夹中的文件）、`mix:<archive>`（另一个档案的小写名称，例如 `expandmd99.mix`）、`mod` 或 `unknown`；`changed` 表示它是否与原版副本不同。改动的 INI 会在 `sections` 中列出与原版副本不同的段（新增、删除或修改），排序后最多 20 个，其余数量计入 `sections_more`。`ai` 部分和 `rules_digest` 指向游戏文件夹的 AI INI。不安排电脑的网络比赛会改读原版副本（[Networking](Networking.md)），因此两个仅在 `ai` 上不同的游戏仍能一起参加这样的比赛，尽管摘要不同：比较 `rules_digest` 的启动器仍会像以前一样把它们分开。
-- `settings`：游戏实际采用的选项开关（`terrain_deformation`、`superweapon_limit`、`building_production_queue` 和 `original_ai`；后两者在关闭时省略，且只在单人游戏中开启：网络启动会将它们关闭，探测报告也是如此，其电脑玩 [VERA AI](vera-ai.md)）、按摘要计算方式表示的 Ares 设置（当设置决定打开哪个游戏时为 `on` 或 `off`；`auto` 表示自动，以及自动会打开游戏的设置，例如无 mod 时的关闭）、`ares.mix` 是否已挂载、启动规则启用 Kratos 时的 `kratos: true`、任何 NPatch 功能或修复参与时的 `npatch: true`、其修复链参与时的 `npatch_fixes: true`、启动规则启用 Phobos 时的 `phobos: true`（关闭时均省略）、`resources` 下列出的 INI 根和地形后缀是否都属于 YR（`ini_roots_stock`）、[RA2 模式](ra2-mode.md)开启时的 `ra2: true`（关闭时省略），以及 mod（`title` 和 `version`，来自其 `mod.ini`，否则用其文件夹名；没有时 `version` 为空）。当 mod 需要 Ares，或游戏以 YR 之外的名字读取这些 INI 根或档案之一时，`resources` 会按摘要比较它们的方式列出，全部小写：`requires_ares`、`roots`（规则、美术、AI、模式和地图目录）和 `archives`（扩展与地图前缀、多人游戏与主题档案、电影前缀）；否则省略。声音、EVA、主题、战役、任务和地图选择的根都不在任何部分中：摘要不比较它们的名称。从 mod 的静态补丁表读取的文件，会贡献与其在 `mod.ini` 中等价声明相同的资源名称和摘要输入。房主启用自动化时，规则部件包含 `settings.automation_allowed: true`。玩家界面上的名称是“Allow automation”。开关关闭时省略该字段。`settings.ini` 以 VERA.INI 形式列出本次启动实际生效的设置，包括默认值。`[VERA]` 键为 `Ares`、`Kratos`、`NPatch`、`Phobos`、`RA2Mode`、`TerrainDeformation`、`SuperweaponLimit` 与 `WasmBudget`。启动器可以按段与键显示差异。要套用房主的设置，先用玩家自己的探针确定哪些段与键可以写入。忽略未知的段/键对。只接受游戏为该键所写格式的单行标量字符串，并通过 INI 写入器赋值。再次探测并在启动前比较 `rules_digest`。离开房间时恢复玩家原来的文件条目，并删除原本不存在的键。新构建可以通过自己的探针暴露新的键。来自游戏文件夹（`ares_mix`）或 VERA.INI（`ini_roots_stock` 与 `resources`）的设置会单独报告。
+- `settings`：游戏实际采用的选项开关（`terrain_deformation`、`superweapon_limit`、`building_production_queue`，最后一项仅在单人游戏中启用时显示）、按摘要计算方式表示的 Ares 设置（当设置决定打开哪个游戏时为 `on` 或 `off`；`auto` 表示自动，以及自动会打开游戏的设置，例如无 mod 时的关闭）、`ares.mix` 是否已挂载、启动规则启用 Kratos 时的 `kratos: true`、任何 NPatch 功能或修复参与时的 `npatch: true`、其修复链参与时的 `npatch_fixes: true`、启动规则启用 Phobos 时的 `phobos: true`（关闭时均省略）、`resources` 下列出的 INI 根和地形后缀是否都属于 YR（`ini_roots_stock`）、[RA2 模式](ra2-mode.md)开启时的 `ra2: true`（关闭时省略），以及 mod（`title` 和 `version`，来自其 `mod.ini`，否则用其文件夹名；没有时 `version` 为空）。当 mod 需要 Ares，或游戏以 YR 之外的名字读取这些 INI 根或档案之一时，`resources` 会按摘要比较它们的方式列出，全部小写：`requires_ares`、`roots`（规则、美术、AI、模式和地图目录）和 `archives`（扩展与地图前缀、多人游戏与主题档案、电影前缀）；否则省略。声音、EVA、主题、战役、任务和地图选择的根都不在任何部分中：摘要不比较它们的名称。从 mod 的静态补丁表读取的文件，会贡献与其在 `mod.ini` 中等价声明相同的资源名称和摘要输入。房主启用自动化时，规则部件包含 `settings.automation_allowed: true`。玩家界面上的名称是“Allow automation”。开关关闭时省略该字段。`settings.ini` 以 VERA.INI 形式列出本次启动实际生效的设置，包括默认值。`[VERA]` 键为 `Ares`、`Kratos`、`NPatch`、`Phobos`、`RA2Mode`、`TerrainDeformation`、`SuperweaponLimit` 与 `WasmBudget`。启动器可以按段与键显示差异。要套用房主的设置，先用玩家自己的探针确定哪些段与键可以写入。忽略未知的段/键对。只接受游戏为该键所写格式的单行标量字符串，并通过 INI 写入器赋值。再次探测并在启动前比较 `rules_digest`。离开房间时恢复玩家原来的文件条目，并删除原本不存在的键。新构建可以通过自己的探针暴露新的键。来自游戏文件夹（`ares_mix`）或 VERA.INI（`ini_roots_stock` 与 `resources`）的设置会单独报告。
 - `mod_check`：带 `mod-files.txt` 的 mod，其文件与该列表的差异（`changed`、`missing`、`extra`，每类最多 20 个路径）；否则为 null。它可以列出 `mod_files` 部分遗漏的文件：只用于显示、播放或讲述某些内容的文件，例如 `.csf`（[Networking](Networking.md)）。
 
 对象最多 8192 字节：先截断较长的列表，再把自由文本（文件名、来源、mod 的标题和版本、`resources` 名称）截到 64 个字符，最后从末尾截断文件；`digest` 始终是实际发送对象的摘要。
@@ -151,11 +151,14 @@ vera20k --generate-map (--code <VR1-…> | --sed <file>) --output <map-file> [--
 | `NumPlayers` | 2 至 120；超过 30 人的地图仅能离线游玩 |
 | `Seed` | 0 至 65535；必填 |
 | `MapType` | 0 群岛、1 大陆、2 团队大陆、3 内陆、4 山地 |
-| `Theater` | 0 温带、1 雪地 |
+| `Theater` | 0 温带、1 雪地、2 都市、3 沙漠 |
 | `VeraFair` | `yes` 表示公平起始 |
 | `Ruggedness`, `WaterAmount`, `Tiberium`, `TiberiumLayout`, `Vegetation`, `Resources`, `Time`, `Accessibility`, `RegionSize` | 可选，与对话框的滑块一致 |
+| `VeraUrban`, `UrbanPresence` | `yes` 与 0–100，对应“建筑物”滑块（城市存在感） |
+| `VeraTechBuildings`, `VeraDerelicts`, `VeraDamage`, `VeraCivilians`, `VeraAnimals`, `VeraWild` | 可选，0–100，与“中立”页滑块一致 |
+| `VeraOreVariant`, `VeraTownVariant`, `VeraTownStyle`, `VeraCountryside`, `VeraLandmark`, `VeraFences`, `VeraRoads`, `VeraRuins`, `VeraBaseRoom`, `VeraSeaAccess`, `VeraFairTech`, `VeraCentreGems`, `VeraMood` | 可选，与[额外项](random-map-extras.md)的选择一致；省略或为 0 即关闭或原始 |
 
-超出范围的数字会像对话框那样被限制。其他地形、城市存在感（`VeraUrban`）和[额外项](random-map-extras.md)目前会被拒绝，无法安置所有玩家的地图也会被拒绝。生成使用与探测相同的默认模式及其规则。如果该模式不允许随机地图，生成会报告模式 ID 并拒绝请求。
+超出范围的数字会像对话框那样被限制。0 至 3 之外的气候，以及无法安置所有玩家的地图会被拒绝。对话框提供的全部选项与额外项都按相同含义接受；生成不会读取 Ares 的“城市区域”复选框，因为选项来自共享代码而非 Ares。生成使用与探测相同的默认模式及其规则。如果该模式不允许随机地图，生成会报告模式 ID 并拒绝请求。
 
 它把地图写入 `--output`，只有新文件完整后才替换该文件：一张名为 `Random Map <seed>` 的多人地图，带预览和起始标头。随后打印
 
@@ -199,7 +202,9 @@ Cursor=4096      ; where the launcher stopped reading the session's events
 
 `Cursor` 是启动器在该会话中读到的最后一个大厅事件。游戏从它之后继续读取，因此既不会重放启动器的事件，也不会请求大厅已不再保留的事件。省略时为 0，与以前相同；它不能与 `ResumeCursor` 同时出现，返回的游戏改从后者之后读取。
 
-游戏的大厅命令在它随机抽取的前缀下携带 `request_id`，因此永远不会与同一会话中启动器或其他游戏的命令重复（大厅对重复的 ID 只作应答而不执行，或予以拒绝）。如果大厅丢失了会话的事件历史，游戏会停止使用该会话，并把它留给启动器，而不会注销它。它的 `finish` 还会说明是否所有对手都已离开（`opponents_left`），供启动器自己的游戏服务使用；大厅会拒绝该字段，游戏随后会不带它再次发送 `finish`。
+如果另一名玩家在本游戏载入对局期间结束了它，游戏会在对话框中告知其玩家。玩家按“确定”后（最迟 15 秒后），游戏发送 `finish`，并以结果 `disconnected` 退出。已载入完毕、正在等待其他人的游戏则在对局自身的对话框中告知，并等待玩家按“确定”。
+
+游戏的大厅命令在它随机抽取的前缀下携带 `request_id`，因此永远不会与同一会话中启动器或其他游戏的命令重复（大厅对重复的 ID 只作应答而不执行，或予以拒绝）。如果大厅丢失了会话的事件历史，游戏会停止使用该会话，并把它留给启动器，而不会注销它。带有 `Room` 时，它的 `finish` 携带实际进行过的对局的 [`network_quality`](lobby-protocol.md) 报告，与 `spawn_result.json` 中的相同。没有 `Room` 时（供启动器自己的游戏服务使用），`finish` 改为说明是否所有对手都已离开（`opponents_left`）；若服务拒绝该字段，游戏会不带它再次发送同一 `finish`。
 
 探测房间可得知游戏将向它报告什么：
 

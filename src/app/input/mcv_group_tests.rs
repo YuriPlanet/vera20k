@@ -131,7 +131,7 @@ fn frame(runtime: &mut SimRuntime, input: &mut MatchInputState, payloads: Vec<Co
         input,
         &runtime.simulation,
         Some(&runtime.resources.rules),
-        &logic_selects(&output.lifecycle_outputs),
+        &frame_selects(&output.lifecycle_outputs),
     );
 }
 

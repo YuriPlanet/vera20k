@@ -92,7 +92,7 @@ as Ares in every game); **residual** (gameplay, but its host is unported);
 | `0x5F698F` | `1005CE70` | GetCell skips a duplicate lookup | n/a: no behaviour change |
 | `0x5F77F0` | `1005CE80` | Pip SHPs freed with `delete` | n/a: memory |
 | `0x621B80` | `1005C720` | FillRect clipped to the surface | presentation |
-| `0x62A2F8` | `1005CF20` | A parasite whose victim dies two levels up drops from the victim as a bomb | ported: `parasite::parasite_pointer_expired` (no test: parasite fixture) |
+| `0x62A2F8` | `1005CF20` | A parasite whose victim dies two levels up drops from the victim as a bomb | ported: `parasite::ares_bomb_drop` (no test: parasite fixture) |
 | `0x62C2ED`, `0x62CDE8` | `1005CFE0`, `1005CFA0` | Gas and fire particles name their Techno owner and its house as attacker | ported: `particles::gas`, `particles::fire` (no test: attribution only) |
 | `0x65D8FB`, `0x65EC4A` | `1005D170` | Reinforcements (actions 7, 80, 107) need an existing house, not a defeated `Player@X` one in multiplayer | ported: `team_script_vm::reinforcements` (no test) |
 | `0x671152` | `1005D040` | PrismSupportModifier | ported earlier (`ruleset`) |
@@ -107,7 +107,7 @@ as Ares in every game); **residual** (gameplay, but its host is unported);
 | `0x6FCA30` | `1005D2B0` | DecloakToFire: a passenger of a cloaked transport answers CLOAKED | ported: `fire_error` T48 (no test) |
 | `0x6FCF53` | `1005D320` | Assign_Target(NULL) keeps CurrentBurstIndex | ported: `concrete_effects::represented_assign_target_admitted` |
 | `0x700E47` | `1005D1C0` | A falling or warping-in unit cannot deploy | ported: `deploy::can_deploy_slash_unload` |
-| `0x707A47` | `1005D2E0` | LastTarget cleared on expiry | n/a: VERA keeps no LastTarget |
+| `0x707A47` | `1005D2E0` | LastTarget cleared on expiry | ported: `pointer_expiry` forgets a suspended target that is going away before it restores the suspended mission |
 | `0x707B09` | `1005D300` | MindControlledBy cleared on the controller's expiry | n/a: dangling-pointer guard; the capture manager's release clears VERA's id link |
 | `0x70CBDA` | `1005D260` | Railgun line damage names the firer's house | ported: `railgun` (no test: the receiver already derives it from the live firer) |
 | `0x7119D5`, `0x716D98`, `0x717823`, `0x717855` | `1005D350`, `1005D390`, `1005D3C0` | No-init constructor and palette pointer resets | n/a: save/load plumbing |

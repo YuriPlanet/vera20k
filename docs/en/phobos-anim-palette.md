@@ -61,40 +61,32 @@ N53 parity (`+1` in `ColorScheme::Array`); VERA maps it to the grid
 colour-scheme RGB profile while the default keeps the neutral profile. Both use
 the 53-row convert and the cell's brightness.
 
-The native cell-drawer check (`UseCellLightConvert`, `0x004231FB`) runs before
-AltPalette (`0x004232E2`). An animation that uses the cell drawer keeps that
-palette and never selects or reports an AltPalette scheme; its atlas key stays
-in the `AnimCell` context with house colour 0. A building-slot animation
-has no `AnimClass::Owner`: its constructor (`0x421EA0`, called from
-`0x451890`) clears `+0x180`, and neither slot creation nor
-`BuildingClass::ChangeOwner` (`0x448260`) calls `SetOwnerHouse`
-(`0x424CA0`). It has no invoker either, so AltPalette uses
-`AnimRemapDefaultColorScheme=`. Changing the building's owner through a
-capture or mind control does not recolour its slot animations. Atlas
-pre-registration and the slot draw share one palette-key function, so a
-prepared key and a drawn key always agree.
+Cell palettes take priority over `AltPalette`. When the building's scheme
+and the cell palette are both off, a building slot with `AltPalette=yes`
+uses `AnimRemapDefaultColorScheme`. The slot has no separate owner or
+invoker, so capture and mind control leave that fallback colour unchanged.
 
 ## TheaterPalette
 
-`TheaterPalette=` sets Phobos' `UseCellLightConvert` flag: the animation draws
-its palette through the cell's climate/terrain palette drawer instead of the
-global `ANIM.PAL`/scheme path. Terrain tile animations default to `yes` (the
-Phobos `TileAnimDrawer` hook at `0x47DA74`); non-tile animations default to
-`no` (the constructor hook at `0x4226F6`), including building-slot animations
-whose `ShouldUseCellDrawer=` is `yes`. An explicit `TheaterPalette=yes` or `no`
-overrides the default for that animation type, and the setting is refreshed
-while the animation runs (`0x424807`). With Phobos off, the stock
-`ShouldUseCellDrawer=` choice (default `yes`) still applies. The constructor
-hook runs when `0x421EA0` creates the slot animation; nothing later rewrites
-it when the building changes owner.
+With Phobos enabled, `TheaterPalette=yes` selects the terrain palette and
+lighting at the tile where the animation appears. Terrain tile animations
+default to `yes`. Other animations default to `no`. An explicit setting in
+ART overrides that default. This key can activate Phobos in automatic mode.
+Set `Phobos=no` in `[General]` to ignore it.
 
-The flag takes precedence over `AltPalette`, explicit remaps and
-`ShouldUseCellDrawer`, except that the native `IsVeins=yes` arm keeps its own
-higher priority (under Phobos it keeps `ShouldUseCellDrawer=`). VERA's existing
-`IsVeins` palette arm remains a documented dormant residual;
-`TheaterPalette` never overrides it. The same effective drawer choice is used
-when the sprite atlas pre-registers keys and when free animations and
-building-slot animations draw, including the combinations
-`ShouldUseCellDrawer=no` with `TheaterPalette=yes` and the reverse. The ART key
-is only read while Phobos is on; an ART-only `TheaterPalette` key turns the
-Phobos switch on, while an explicit `[General] Phobos=no` keeps it dormant.
+Building slots normally inherit their building's colour scheme because
+`ShouldUseCellDrawer` defaults to `yes`. Leaving out `TheaterPalette` or
+setting it to `no` preserves that scheme. For example, a power plant can
+keep its owner's colours on every frame of `ActiveAnim` with Phobos enabled.
+An animation reached through `Next` uses its own palette settings.
+
+### IsVeins and Tiled
+
+`IsVeins=yes` gives both building and free animations the local player's
+colour scheme. It takes priority over `TheaterPalette`, explicit colour
+remaps, the building's scheme and `AltPalette`. The animation uses the
+common brightness of its own tile unless `UseNormalLight=yes` sets the
+intensity to 1000.
+
+`Tiled=yes` draws each tile with `ANIM.PAL`, or with `CustomPalette` if
+Phobos loaded one. Tiling preserves the brightness selected above.

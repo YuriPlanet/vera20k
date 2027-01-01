@@ -49,11 +49,15 @@ impl App {
         Self::close_finished_scenario(state);
         let defeat = CampaignDefeat { retry };
         match movie {
-            Some(movie) => Self::start_fullscreen_movie(
-                state,
-                &movie,
-                crate::app::shell_driver::MovieReturn::CampaignDefeat(Box::new(defeat)),
-            ),
+            Some(movie) => {
+                Self::fullscreen_movie(
+                    state,
+                    crate::app::shell_driver::MovieStep::Start(
+                        &movie,
+                        crate::app::shell_driver::MovieReturn::CampaignDefeat(Box::new(defeat)),
+                    ),
+                );
+            }
             None => Self::open_campaign_replay_prompt(
                 &state.platform.window,
                 &state.renderer,

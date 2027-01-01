@@ -3,6 +3,9 @@
 //! Unit7435DA, Aircraft41B3A5, Infantry51FE5C, Building44FB67.
 
 use super::*;
+use crate::map::cell_index::NativeCellIdentity;
+use crate::map::resolved_terrain::NativeCellQuery;
+use crate::sim::game_entity::voxel_recoil_state::VoxelRecoil;
 use crate::util::native_x87::{NativeF64Bits, X87Chop53 as X87};
 
 pub(super) fn map_object_type<'a>(
@@ -20,7 +23,7 @@ pub(super) fn map_object_type<'a>(
 }
 
 pub(super) fn authored_health(category: EntityCategory, authored: i32, strength: i32) -> i32 {
-    let authored = if category == EntityCategory::Structure {
+    let authored = if category.is_structure() {
         authored.min(256)
     } else {
         authored
@@ -72,17 +75,22 @@ fn apply(
 impl Simulation {
     /// Mobile loaders write authored HP only after successful Unlimbo and reload
     /// live type Strength then. Building44FB67..44FBF9 writes both fields first.
-    /// Keeping this transaction separate also preserves constructor Strength for
-    /// manager creation and admission callbacks of mobile classes.
+    /// Keeping this transaction separate also preserves constructor health
+    /// (type Strength, or Phobos InitialStrength) for manager creation and
+    /// admission callbacks of mobile classes.
     pub(super) fn unlimbo_authored_techno(
         &mut self,
         entity: GameEntity,
         hot: crate::sim::entity_store::HotRow,
+        voxel_recoil: Option<Box<VoxelRecoil>>,
+        parasite: crate::sim::combat::parasite_state::FootParasite,
         authored: i32,
+        check_infantry_cell: bool,
+        terrain: Option<&ResolvedTerrainGrid>,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     ) -> (u64, RevealOutcome) {
-        let building = entity.category() == EntityCategory::Structure;
+        let building = entity.category().is_structure();
         // InitManagers belongs to construction, before the map loader's stores.
         let (id, position) = store_with_constructor_managers(
             &mut self.substrate,
@@ -95,9 +103,26 @@ impl Simulation {
             &mut self.planning,
             entity,
             hot,
+            voxel_recoil,
+            parasite,
             rules,
             &mut super::FrameEffects::default(),
+            None,
         );
+        // A map infantry row consumes its constructor identity even on a
+        // missing cell. Real cells outside the playable area remain legal.
+        if check_infantry_cell && let Some(terrain) = terrain.or(self.map.resolved_terrain.as_ref())
+        {
+            let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&position);
+            if NativeCellQuery::canonical(terrain).lookup_world(x, y) == NativeCellIdentity::Dummy {
+                return (
+                    id,
+                    RevealOutcome::Failed(
+                        crate::sim::world::lifecycle::RevealFailure::RejectedEarly,
+                    ),
+                );
+            }
+        }
         if building {
             let entity = self
                 .substrate

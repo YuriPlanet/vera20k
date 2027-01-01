@@ -197,3 +197,74 @@ fn a_saves_live_team_passes_through_a_world_without_the_scripts_body() {
     assert_eq!(loaded.team_script_vm().saved().unwrap(), saved);
     assert_eq!(roster_hash(&loaded), roster_hash(&original));
 }
+
+/// The Phobos team-script writer added wait-without-target state to
+/// `TeamScriptState` without a history entry. A live team from the
+/// AlternateFLH writer reads that state as its defaults after a full snapshot
+/// migration.
+#[test]
+fn old_phobos_team_saves_restore_wait_without_target_defaults() {
+    crate::test_fixture::on_game_stack(
+        old_phobos_team_saves_restore_wait_without_target_defaults_body,
+    );
+}
+
+fn old_phobos_team_saves_restore_wait_without_target_defaults_body() {
+    use super::TeamRosterVmForTest;
+    use crate::sim::snapshot::migration::migrate;
+    use crate::sim::snapshot::{GameSnapshot, storage};
+    use crate::sim::teams::SavedTeams;
+    use crate::util::save_codec;
+
+    let fixture = "tools/save_compatibility/fixtures/v0.4.9-units.sav";
+    let mut current = storage::decode(crate::test_fixture::bytes(fixture)).unwrap();
+    migrate(&mut current).unwrap();
+    let mut snapshot: GameSnapshot = save_codec::deserialize(&current).unwrap();
+    let member = snapshot
+        .sim
+        .entities()
+        .ids_of_categories(|category| category.is_foot())
+        .into_iter()
+        .next()
+        .expect("fixture holds a foot unit");
+    let team_id = super::join_team_for_test(&mut snapshot.sim, &[member], false, false);
+    let expected = snapshot.sim.team_script_vm().saved().unwrap();
+    assert_ne!(expected, SavedTeams::default());
+
+    const PHOBOS_ALTERNATE_FLH: u32 = 0x9F61_3D16;
+    let missing: &'static [(&'static str, &'static [&'static str])] = &[(
+        "TeamScriptState",
+        &[
+            "phobos_wait_no_target_attempts",
+            "phobos_wait_no_target_counter",
+            "phobos_wait_no_target_timer",
+            "phobos_attack_item",
+            "phobos_last_kill_was_team_target",
+            "phobos_move_close_enough",
+            "phobos_move_mission_end_mode",
+        ],
+    )];
+    let mut old = snapshot
+        .serialize_previous_for_test(PHOBOS_ALTERNATE_FLH, missing)
+        .unwrap()
+        .expect("the AlternateFLH writer");
+    migrate(&mut old).unwrap();
+    let mut converted = GameSnapshot::load_with_resources(&old).unwrap();
+    assert_eq!(
+        converted.sim.team_script_vm().saved().unwrap(),
+        expected,
+        "a live team's old record keeps its defaults through migration"
+    );
+
+    super::attach(&mut converted.sim);
+    let state = converted
+        .sim
+        .team_script_vm()
+        .vm_for_test()
+        .team(team_id)
+        .expect("the live team restores");
+    assert_eq!(state.phobos_wait_no_target_attempts_for_test(), 0);
+    assert_eq!(state.phobos_wait_no_target_counter_for_test(), 0);
+    assert_eq!(state.phobos_attack_item_for_test(), None);
+    assert_eq!(state.phobos_move_mission_end_mode_for_test(), 0);
+}

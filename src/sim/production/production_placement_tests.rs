@@ -6,7 +6,6 @@ use super::{
     place_production_with_overlays, placement_preview_for_owner_with_overlays,
     ready_buildings_for_owner,
 };
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid};
 use crate::rules::ini_parser::IniFile;
 use crate::rules::overlay_types::OverlayTypeRegistry;
@@ -22,7 +21,57 @@ use crate::sim::world::Simulation;
 use super::tests::{
     build_catalog_rules, placement_radius_rules, spawn_structure, stamp_type_foundation,
 };
+
+mod refund_log_capture {
+    use std::sync::{Mutex, OnceLock};
+
+    static MESSAGES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    struct Logger;
+
+    impl log::Log for Logger {
+        fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+            metadata.level() <= log::Level::Warn
+        }
+
+        fn log(&self, record: &log::Record<'_>) {
+            if self.enabled(record.metadata()) {
+                MESSAGES
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(record.args().to_string());
+            }
+        }
+
+        fn flush(&self) {}
+    }
+
+    static LOGGER: Logger = Logger;
+
+    pub(super) fn install() {
+        static ONCE: OnceLock<()> = OnceLock::new();
+        ONCE.get_or_init(|| {
+            let _ = log::set_logger(&LOGGER);
+            log::set_max_level(log::LevelFilter::Warn);
+        });
+    }
+
+    pub(super) fn mark() -> usize {
+        MESSAGES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len()
+    }
+
+    pub(super) fn messages_since(mark: usize) -> Vec<String> {
+        let messages = MESSAGES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        messages[mark.min(messages.len())..].to_vec()
+    }
+}
 use crate::rules::art_data::ArtRegistry;
+use crate::sim::game_entity::GameEntityFixtures;
 use crate::sim::mission::MissionType;
 use crate::sim::world::cost_of;
 
@@ -107,7 +156,7 @@ fn ready_and_place(
                 && entity.type_ref() == type_ref
                 && entity.position.rx() == rx
                 && entity.position.ry() == ry
-                && entity.category() == EntityCategory::Structure
+                && entity.category().is_structure()
         })
         .map(|entity| entity.stable_id())
         .expect("placed building should exist")
@@ -157,7 +206,7 @@ fn unit_ids(sim: &Simulation, owner: &str, type_id: &str) -> Vec<u64> {
         .entities
         .values()
         .filter(|entity| {
-            entity.category() == EntityCategory::Unit
+            entity.category().is_unit()
                 && sim
                     .interner
                     .resolve(entity.owner())
@@ -267,7 +316,7 @@ fn install_refinery_test_terrain_on(
     sim.set_playfield_size_height_for_test(Some(64));
     let terrain = resolved_clear_grid_with_override(64, 64, override_cell);
     sim.map.zone_grid = Some(
-        crate::sim::pathfinding::zone_map::ZoneGrid::build_with_terrain(
+        crate::sim::pathfinding::test_support::ZoneGrid::build_with_terrain(
             &PathGrid::from_resolved_terrain(&terrain),
             &terrain,
             &[],
@@ -789,6 +838,49 @@ fn free_unit_search_asks_wheel_ground_whatever_the_free_units_speed_type() {
             "frame {frame}"
         );
     }
+}
+
+#[test]
+fn refinery_refund_warning_names_a_repeated_house_by_its_stored_name() {
+    use crate::sim::house_state::HouseState;
+    use crate::util::native_x87::NativeF32Bits;
+
+    refund_log_capture::install();
+    let mut sim = placement_sim();
+    let rules = stock_refinery_completion_rules();
+    sim.session.set_binary_frame_for_test(0);
+    let country = sim.interner.intern("Americans");
+    let duplicate = sim.interner.intern("\0HOUSE:7:RefundOwner");
+    let mut house = HouseState::new(duplicate, 0, Some(country), true, 5000, 10);
+    house.initialize_scenario_name("RefundOwner");
+    sim.houses_mut_for_test().register(house);
+    let owner = sim.interner.resolve(duplicate).to_owned();
+    let marker = refund_log_capture::mark();
+    let mut grid = PathGrid::new(64, 64);
+    spawn_structure(&mut sim, &rules, 1, &owner, "GACNST", 14, 20);
+    let refinery_id = ready_and_place(&mut sim, &rules, &owner, "GAREFN", 20, 20);
+    block_building_foundation(&mut grid, &rules, "GAREFN", 20, 20);
+    // Every Wheel candidate is impassable for the Track free unit, so the
+    // primary cell and both fallback searches refuse it and it is refunded.
+    install_refinery_test_terrain_on(&mut sim, |cell| {
+        cell.speed_costs.track = Some(NativeF32Bits::POSITIVE_ZERO);
+        cell.base_speed_costs.track = Some(NativeF32Bits::POSITIVE_ZERO);
+    });
+    set_ticks_until_completion(&mut sim, refinery_id, 1);
+    let completion = sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
+    assert!(!completion.spawned_entities);
+    assert!(unit_ids(&sim, &owner, "CMIN").is_empty());
+    let warning = refund_log_capture::messages_since(marker)
+        .into_iter()
+        .find(|line| {
+            // Other tests of this process log the same refusal.
+            line.contains("could not place free unit") && line.contains("RefundOwner")
+        })
+        .expect("refused free unit must log its refund");
+    assert!(warning.contains("refunded"), "{warning}");
+    assert!(warning.contains("to RefundOwner"), "{warning}");
+    assert!(!warning.contains("HOUSE:") && !warning.contains('\0'), "{warning}");
+    assert_eq!(sim.house_display_name(duplicate), "RefundOwner");
 }
 
 #[test]
@@ -1448,7 +1540,7 @@ fn a_hover_pad_grand_opening_spawns_its_pad_aircraft() {
         .substrate
         .entities
         .values()
-        .find(|entity| entity.category() == EntityCategory::Aircraft)
+        .find(|entity| entity.category().is_aircraft())
         .expect("one PadAircraft");
     assert_eq!(sim.interner.resolve(plane.type_ref()), "ORCA");
     assert_eq!(
@@ -1476,6 +1568,11 @@ fn a_hover_pad_grand_opening_spawns_its_pad_aircraft() {
             .slot(0),
         Some(plane.stable_id()),
         "HELLO links the aircraft to the pad"
+    );
+    assert_eq!(
+        plane.seldom.radio_contacts.slot(0),
+        Some(pad),
+        "aircraft transmits HELLO to the pad so both sides hold the contact"
     );
 }
 

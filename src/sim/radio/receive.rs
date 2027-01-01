@@ -573,6 +573,13 @@ pub(crate) enum CanLoad {
     AskOccupied,
 }
 
+fn accepts_miner(
+    building: &crate::rules::object_type::ObjectType,
+    unit: &crate::rules::object_type::ObjectType,
+) -> bool {
+    building.dock_unload && unit.harvester || building.weeder && unit.weeder
+}
+
 /// CAN_LOAD0F, Building43C2D0: common admission, then class/type arm.
 /// The refinery scanner and pending depot entry use this same receiver.
 /// Effective mission43C310, body43C34C, contacts43C35A, Naval/Balloon/online
@@ -725,7 +732,7 @@ pub(crate) fn can_load(
     // building therefore takes only an admitted infantryman; a vehicle is
     // not a vat customer and must be refused (issue: tanks were recycled).
     if building_type.grinding
-        || (rules.ra2() && building_type.cloning && unit.category() == EntityCategory::Infantry)
+        || (rules.ra2() && building_type.cloning && unit.category().is_infantry())
     {
         return CanLoad::Answer(RadioResponse::Roger);
     }
@@ -751,7 +758,7 @@ pub(crate) fn can_load(
     //Hospital43C58F..C61D: Infantry only, no captives or mind control;
     //building Ammo must be nonzero. Techno's constructor starts it at0,
     //and Building43FE98 explicitly excludes hospitals from auto-refill.
-    if building_type.hospital && unit.category() == EntityCategory::Infantry {
+    if building_type.hospital && unit.category().is_infantry() {
         // Original RA2 leaves Hospital Ammo=0 in rules.ini (the "healing
         // count" field is commented out) and treats that as unlimited healing;
         // only captives/mind-controlled are refused. On the RA2 profile drop
@@ -771,7 +778,7 @@ pub(crate) fn can_load(
     // Native reads the absolute value of Ammo, so the constructor's -1 still
     // admits exactly one soldier. Captives and mind-controlled infantry are
     // refused just as they are at the Hospital.
-    if building_type.armory() && unit.category() == EntityCategory::Infantry {
+    if building_type.armory() && unit.category().is_infantry() {
         let refused = unit
             .capture_manager()
             .is_some_and(|manager| manager.has_any())
@@ -785,16 +792,13 @@ pub(crate) fn can_load(
     }
     // 0x0043C620: a Helipad takes an Aircraft and nothing else.
     if building_type.helipad {
-        return CanLoad::Answer(if unit.category() == EntityCategory::Aircraft {
+        return CanLoad::Answer(if unit.category().is_aircraft() {
             RadioResponse::Roger
         } else {
             RadioResponse::Negatory
         });
     }
-    if unit.category() == EntityCategory::Unit
-        && (building_type.dock_unload && unit_type.harvester
-            || building_type.weeder && unit_type.weeder)
-    {
+    if unit.category().is_unit() && accepts_miner(building_type, unit_type) {
         // Native passenger-head+118 is never filled by a refinery unload.
         return CanLoad::Answer(RadioResponse::Roger);
     }
@@ -859,7 +863,7 @@ fn building_can_load(
 /// the IsOccupied question answered by its receiver ([`foot_is_occupied`]);
 /// a Unit through [`unit_can_enter_radio`] and an Aircraft through
 /// [`aircraft_can_enter_radio`]. No Infantry receiver handles it.
-pub(crate) fn can_load_query(
+pub fn can_load_query(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
     interner: &StringInterner,
@@ -913,6 +917,27 @@ pub(crate) fn can_load_query(
             _ => RadioResponse::Roger,
         },
     }
+}
+/// Local on-sender admission for bunker / repair-bay entry facts: CAN_LOAD
+/// reaches `AskOccupied` and the foot's current cell has `sender` as its first
+/// ground building (IsOccupied ROGER). Unlike the anywhere-click query this
+/// answers only when the actor already stands on the sender's foundation cell.
+pub fn can_load_here_query(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    ares_tunnels: &AresTunnels,
+    carrier_id: u64,
+    from: u64,
+    rules: &RuleSet,
+) -> bool {
+    matches!(
+        can_load(entities, interner, alliances, ares_tunnels, carrier_id, from,
+            RadioPayload::default(), rules),
+        CanLoad::AskOccupied,
+    ) && foot_is_occupied(occupancy, entities, from, Some(carrier_id))
+        == RadioResponse::Roger
 }
 
 /// IsOccupied (0x23), `FootClass::Receive_Radio @ 0x004D8FB0`: ROGER when
@@ -975,6 +1000,20 @@ fn building_docking(
     let Some(object) = sim.object_type(building.type_ref(), rules) else {
         return RadioResponse::None;
     };
+    // A unit can inherit a miner's Enter in Planning Mode without the
+    // CAN_LOAD click check. Refuse it before HELLO reserves the pad and
+    // DOCK_NOW queues its own Unload (0x0043C788..0x0043C7B2).
+    if object.dock_unload
+        && rules.checks_refinery_docking()
+        && sim.substrate.entities.get(from).is_some_and(|unit| {
+            unit.category().is_unit()
+                && sim
+                    .object_type(unit.type_ref(), rules)
+                    .is_some_and(|ty| !accepts_miner(object, ty))
+        })
+    {
+        return RadioResponse::Negatory;
+    }
     // UnitRepair43C814..849 asks the existing contact whether its
     // signed Health/Strength is full before any HELLO or movement probe.
     // Firestorm 2.0's depot asks it message 0x20 (`BuildingClass::
@@ -1038,9 +1077,9 @@ fn building_docking(
     } else {
         DOCK_PAD_OFFSET
     };
-    // Building43C882/43CB0C..CBC0: Hospital bypasses the general dock's
-    // HELLO/NeedToMove arm. Full contacts may release a finished patient.
-    if object.hospital {
+    // Hospitals and Armories bypass the general dock HELLO/NeedToMove arm.
+    // Full contacts may release a finished patient or trainee.
+    if object.hospital || object.armory() {
         if !building.seldom.radio_contacts.has_free_or(from) {
             let capacity = building.seldom.radio_contacts.capacity();
             for slot in 0..capacity {
@@ -1121,7 +1160,7 @@ fn building_docking(
     let pad_force = contacted
         && pad_dock
         && sim.substrate.entities.get(from).is_some_and(|foot| {
-            foot.category() != EntityCategory::Structure
+            !foot.category().is_structure()
                 && foot.navigation.nav_com().is_some()
                 && foot.navigation.nav_com()
                     != crate::sim::movement::building_dock_cell(
@@ -1641,7 +1680,9 @@ fn unit_want_ride(
     if status.is_warped_out() {
         return RadioResponse::None;
     }
-    let in_tube = entity.low_bridge_tube_state().is_some();
+    // Raw presence, not the signed-byte gate: a tube row above 127
+    // still blocks WANT_RIDE.
+    let in_tube = entities.low_bridge_tube_state(unit).is_some();
     if let Some(terrain) = resolved_terrain
         && let Ok(coord) = navigation_target_coordinate(
             entities,
@@ -1771,7 +1812,7 @@ fn unit_docking(
                 })
         };
         let transport_zone = retained_zone(transport);
-        let sender_zone = if sender.category() == EntityCategory::Structure {
+        let sender_zone = if sender.category().is_structure() {
             Some(u32::MAX)
         } else {
             retained_zone(sender)
@@ -1926,7 +1967,7 @@ pub(crate) fn unit_can_enter_radio(
         })
         .is_some()
         || passenger.seldom.mind_control.is_mind_controlled()
-        || passenger.parasite().eater().is_some()
+        || entities.parasite(passenger.stable_id()).eater().is_some()
         || passenger
             .capture_manager()
             .is_some_and(|manager| manager.has_any())
@@ -2005,7 +2046,7 @@ pub(crate) fn dock_unload_facing(
             .get(unit)
             .and_then(|entity| entity.seldom.radio_contacts.slot(0))
             .and_then(|dock| entities.get(dock))
-            .filter(|dock| dock.category() == EntityCategory::Structure)
+            .filter(|dock| dock.category().is_structure())
         && let Some(object) = interner.object_type(dock.type_ref(), rules)
     {
         return object.building_type_ext().dock_unload_direction();
@@ -2073,7 +2114,7 @@ fn unit_prepare_to_dock(
         sim.substrate
             .entities
             .get(dock)
-            .is_some_and(|contact| contact.category() == EntityCategory::Structure)
+            .is_some_and(|contact| contact.category().is_structure())
     });
     if let Some(dock) = dock {
         transmit(
@@ -2584,7 +2625,7 @@ fn aircraft_move_here(
             .substrate
             .entities
             .get(id)
-            .filter(|entity| entity.category() == EntityCategory::Structure)
+            .filter(|entity| entity.category().is_structure())
             .map(|_| id),
         NavTargetRef::Cell { .. } => None,
     });
@@ -2821,8 +2862,47 @@ fn foot_object_arms(
         RadioMessage::IsOccupied => {
             foot_is_occupied(&substrate.occupancy, &substrate.entities, foot, sender)
         }
-        // 0x11 has no represented sender.
-        RadioMessage::IsUnitLinked => RadioResponse::None,
+        RadioMessage::IsUnitLinked => {
+            let enter = MissionId::from_known(MissionType::Enter);
+            let loading = substrate
+                .entities
+                .mission(foot)
+                .is_some_and(|mission| mission.current() == enter || mission.queued() == enter);
+            if loading {
+                let _ = techno_object_arms(
+                    substrate,
+                    interner,
+                    alliances,
+                    houses,
+                    ares_tunnels,
+                    terrain_objects,
+                    terrain,
+                    binary_frame,
+                    lifecycle_test_events,
+                    foot,
+                    sender,
+                    msg,
+                    rules,
+                );
+                RadioResponse::Roger
+            } else {
+                techno_object_arms(
+                    substrate,
+                    interner,
+                    alliances,
+                    houses,
+                    ares_tunnels,
+                    terrain_objects,
+                    terrain,
+                    binary_frame,
+                    lifecycle_test_events,
+                    foot,
+                    sender,
+                    msg,
+                    rules,
+                )
+            }
+        }
         _ => techno_object_arms(
             substrate,
             interner,
@@ -3431,11 +3511,11 @@ fn techno_repair_tick(
         return RadioResponse::Negatory;
     }
     let strength = object.strength;
-    let infantry = entity.category() == EntityCategory::Infantry;
+    let infantry = entity.category().is_infantry();
     let sender_object = if rules.phobos() {
         sender
             .and_then(|sender| substrate.entities.get(sender))
-            .filter(|entity| entity.category() == EntityCategory::Structure)
+            .filter(|entity| entity.category().is_structure())
             .and_then(|entity| interner.object_type(entity.type_ref(), rules))
     } else {
         None
@@ -3470,11 +3550,11 @@ fn techno_repair_tick(
     if cost != 0 {
         crate::sim::credit_income::spend_money(&mut *houses, owner, cost);
     }
+    let eater = substrate.entities.parasite(techno).eater();
     let Some((entity, health)) = substrate.entities.get_mut_with_health(techno) else {
         return RadioResponse::None;
     };
     health.heal(heal);
-    let eater = entity.parasite().eater();
     if let Some(est) = substrate.entities.estimated_health_mut(techno) {
         est.add_repair(heal);
     }
@@ -3520,6 +3600,16 @@ struct UnitRepairTerms {
     cost: i32,
     suppressed: bool,
     disabled: bool,
+}
+
+/// First paid tick for a ground vehicle, including a periodic Phobos bay.
+pub(crate) fn vehicle_repair_cost(
+    rules: &RuleSet,
+    building: &crate::rules::object_type::ObjectType,
+    recipient: &crate::rules::object_type::ObjectType,
+) -> Option<i32> {
+    let terms = unit_repair_terms(rules, Some(building), false, recipient, true);
+    (!terms.disabled).then_some(terms.cost)
 }
 
 fn unit_repair_terms(
@@ -3671,7 +3761,7 @@ fn techno_tether(
     let Some(entity) = substrate.entities.get(techno) else {
         return RadioResponse::None;
     };
-    let airport_bound = entity.category() == EntityCategory::Aircraft
+    let airport_bound = entity.category().is_aircraft()
         && interner
             .object_type(entity.type_ref(), rules)
             .is_some_and(|object| object.airport_bound);

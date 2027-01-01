@@ -113,9 +113,11 @@ pub enum TranslatedLine {
         color: u32,
         visit: bool,
     },
+    /// `scope`: who the line was sent to, so a PM's translation stays one.
     Match {
         name: String,
         color: i32,
+        scope: crate::net::lan_messages::ingame::ChatScope,
     },
 }
 

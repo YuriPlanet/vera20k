@@ -640,26 +640,40 @@ fn the_vanish_animation_gets_the_dying_object_as_invoker_and_no_owner_object() {
         .spawn_object("TANKVANISH", "Americans", 10, 10, 0, &rules)
         .expect("TANKVANISH spawns");
     let owner = sim.entities().get(tank).unwrap().owner();
-    tick(&mut sim, &rules, 2);
-    let anims: Vec<_> = sim.anims().collect();
-    assert_eq!(anims.len(), 1, "one vanish animation");
-    let anim = anims[0].1;
-    assert_eq!(sim.interner.resolve(anim.type_id()), "VA");
+    // The first visit starts the countdown; the next object pass vanishes the
+    // tank, which the frame's end then destroys.
+    tick(&mut sim, &rules, 1);
+    sim.object_ai_stage(Some(&rules));
+    assert!(sim.object_is_pending_delete(tank), "the tank vanished");
+    let vanish_anim = |sim: &Simulation| {
+        let anims: Vec<_> = sim.anims().collect();
+        assert_eq!(anims.len(), 1, "one vanish animation");
+        let anim = anims[0].1;
+        assert_eq!(sim.interner.resolve(anim.type_id()), "VA");
+        assert_eq!(
+            anim.invoker_house(),
+            Some(owner),
+            "the dying object's house rides along as InvokerHouse"
+        );
+        assert_eq!(anim.owner_house(), Some(owner), "its house owns the anim");
+        assert_eq!(
+            anim.owner_entity(),
+            None,
+            "native passes no ownedObject, so the anim has no owner object"
+        );
+        anim.invoker()
+    };
     assert_eq!(
-        anim.invoker(),
-        None,
-        "InvalidateTechnoPointers clears the removed dying object as invoker"
+        vanish_anim(&sim),
+        Some(tank),
+        "the dying object is the animation's invoker"
     );
+    sim.process_pending_delete();
+    assert!(sim.entities().get(tank).is_none(), "the tank is destroyed");
     assert_eq!(
-        anim.invoker_house(),
-        Some(owner),
-        "and its house rides along as InvokerHouse"
-    );
-    assert_eq!(anim.owner_house(), Some(owner), "its house owns the anim");
-    assert_eq!(
-        anim.owner_entity(),
+        vanish_anim(&sim),
         None,
-        "native passes no ownedObject, so the anim has no owner object"
+        "a destroyed object is no longer the invoker"
     );
 }
 

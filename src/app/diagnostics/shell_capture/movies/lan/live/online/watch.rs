@@ -318,7 +318,7 @@ impl LiveRoundFlow {
                         && !house.is_defeated()
                         && !sim.session().is_observer_house(house.name())
                 })
-                .map(|house| sim.interner().resolve(house.name()).to_owned())
+                .map(|house| sim.house_display_name(house.name()).to_owned())
                 .collect();
             (native, start, expected_players)
         };
@@ -548,11 +548,7 @@ fn shown_view(sim_runtime: &SimHost) -> Result<String> {
         .session()
         .current_house()
         .context("the watcher follows no House")?;
-    Ok(sim
-        .interner()
-        .try_resolve(house)
-        .context("followed House name")?
-        .to_owned())
+    Ok(sim.house_display_name(house).to_owned())
 }
 
 /// A right press at the resting pointer through the watcher's mouse adapter,

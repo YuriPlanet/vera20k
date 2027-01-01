@@ -17,6 +17,15 @@ use super::{BuildCategory, DOCK_CONTACT_LIMIT, FactoryType, HouseMasks, Infantry
 use super::{InfantryInfiltration, InfantryPips, ObjectCategory, ObjectType, PipScale};
 
 impl ObjectType {
+    /// A storage building has capacity but no production or field pump.
+    pub fn is_fuel_reserve(&self) -> bool {
+        self.category == ObjectCategory::Building
+            && self.fuel_cargo > 0
+            && self.fuel_production == 0
+            && self.fuel_radius == 0
+            && !self.fuel_well
+    }
+
     /// Phobos per-type targeting cadence for `kind` and the owner's side, or
     /// `None` when the type leaves the key unset and inherits `[General]`.
     #[inline]
@@ -309,6 +318,13 @@ impl ObjectType {
         &self.kratos_freeze
     }
 
+    /// Kratos AE assignment keys and passenger groups for this type.
+    pub fn kratos_attach_effect(
+        &self,
+    ) -> &crate::rules::kratos_attach_effect::KratosAeAssign {
+        &self.kratos_attach_effect
+    }
+
     /// GetFLH6F3AF5: an open transport lends its zero-based cargo port.
     /// While `phobos` is on every port answers from Phobos' `AlternateFLHs`.
     pub fn alternate_fire_flh(&self, port: usize, phobos: bool) -> crate::rules::flh::Flh {
@@ -345,6 +361,69 @@ impl ObjectType {
     /// Phobos UnitType `BurstPerTurret=`.
     pub fn burst_per_turret(&self) -> i32 {
         self.weapon_offsets.burst_per_turret()
+    }
+
+    /// Phobos `MultiWeapon=`: active when `phobos` is on, `MultiWeapon=yes`,
+    /// `WeaponCount > 0`, and the type is neither `IsGattling` nor `Gunner`.
+    #[inline]
+    pub fn uses_multi_weapon(&self, phobos: bool) -> bool {
+        phobos && self.multi_weapon && self.weapon_count > 0 && !self.is_gattling && !self.gunner
+    }
+
+    /// Phobos `AutoTargetOwnPosition=`; inactive while the Phobos switch is
+    /// off, matching the extension reader's gate.
+    pub fn auto_target_own_position_enabled(&self, phobos: bool) -> bool {
+        phobos && self.auto_target_own_position
+    }
+
+    /// Phobos `AutoTargetOwnPosition.Self=`: pass the object itself to
+    /// `Assign_Target` rather than its own cell; native `Assign_Target` then
+    /// folds that self target to the object's cell (`0x006FCEB8`).
+    pub fn auto_target_own_position_targets_self(&self) -> bool {
+        self.auto_target_own_position_self
+    }
+
+    /// Phobos `RevengeWeapon=`, active only while Phobos is on.
+    pub fn revenge_weapon_name(&self, phobos: bool) -> Option<&str> {
+        phobos.then_some(self.revenge_weapon.as_deref()).flatten()
+    }
+
+    /// Number of leading weapon slots evaluated by Phobos `MultiWeapon`
+    /// selection and guard range (`MultiWeapon.SelectCount=`, default 2,
+    /// bounded by `WeaponCount` and `weapon_record_count()`).
+    #[inline]
+    pub fn multi_weapon_select_count(&self) -> usize {
+        let count_limit = usize::try_from(self.weapon_count.max(0))
+            .unwrap_or(0)
+            .min(self.weapon_record_count());
+        usize::try_from(self.multi_weapon_select_count.max(0))
+            .unwrap_or(0)
+            .min(count_limit)
+    }
+
+    /// The secondary list uses zero-based indices even though weapon keys start at one.
+    #[inline]
+    pub fn multi_weapon_is_secondary(&self, weapon_index: i32) -> bool {
+        weapon_index >= 0 && self.multi_weapon_is_secondary.contains(&weapon_index)
+    }
+
+    /// Phobos `ParseBurstFLHs`: authored per-burst FLH override for
+    /// `(weapon_index, use_elite, burst_index)`.
+    #[inline]
+    pub fn burst_flh(
+        &self,
+        weapon_index: i32,
+        use_elite: bool,
+        burst_index: i32,
+    ) -> Option<crate::rules::flh::Flh> {
+        self.weapon_offsets
+            .burst_flh(weapon_index, use_elite, burst_index)
+    }
+
+    /// Authored base and elite `Burst.FLH` tables, for the simulation config digest.
+    #[inline]
+    pub fn burst_flh_entries(&self) -> (&[(usize, usize, [i32; 3])], &[(usize, usize, [i32; 3])]) {
+        self.weapon_offsets.burst_flh_entries()
     }
 
     /// Phobos ART `AlternateFLH.OnTurret=` (`Ext/TechnoType/Body.cpp:1365`);
@@ -748,8 +827,9 @@ impl ObjectType {
 
     /// Phobos `BuildingClass_Mission_Unload_DeployFire` reaches its arm only
     /// when the building is neither a `GapGenerator=`, nor a `Factory=` (whose
-    /// primary-factory self action owns the click). Actual passengers keep the
-    /// stock unload arm ahead of it; an empty `Passengers=` capacity does not.
+    /// primary-factory self action owns the click). An absorber building with
+    /// actual cargo runs the stock absorber arm ahead of it; other passengers
+    /// and an empty `Passengers=` capacity do not block DeployFire.
     pub fn building_deploy_fire_admitted(&self) -> bool {
         self.deploy_fire && !self.gap_generator && !self.has_factory()
     }
@@ -776,6 +856,18 @@ impl ObjectType {
     #[inline]
     pub fn building_type_ext(&self) -> &crate::rules::ares_building_type::BuildingTypeExtRules {
         &self.building_type_ext
+    }
+
+    /// Whether an engineer may enter to repair this building: when Ares is
+    /// active, honors `BuildingTypeExt::EngineerRepairable` (defaulting to
+    /// `Repairable=`); otherwise returns `Repairable=` directly.
+    #[inline]
+    pub fn is_engineer_repairable(&self, ares: bool) -> bool {
+        if ares {
+            self.building_type_ext.engineer_repairable(self.repairable)
+        } else {
+            self.repairable
+        }
     }
 
     /// BuildingTypeExt `Fake=`, which DrawExtraInfo (Ares 10015F10, hook
@@ -1059,10 +1151,7 @@ impl ObjectType {
     /// Phobos `BuildingRadioLink.SyncOwner`: the type's nullable value, else
     /// `[General]`'s. True keeps the stock take-along. Only a game with Phobos
     /// switched on reads the key; the stock answer is true.
-    pub fn building_radio_link_sync_owner(
-        &self,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) -> bool {
+    pub fn building_radio_link_sync_owner(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
         if !rules.phobos() {
             return true;
         }
@@ -1157,10 +1246,66 @@ impl ObjectType {
             .unwrap_or(false)
     }
 
+    /// Whether this type takes the Phobos no-queue passenger entry path.
+    /// Buildings use `[General] NoQueueUpToEnter.Buildings` (inheriting
+    /// `NoQueueUpToEnter`) before the type override; every other techno type
+    /// inherits `[General] NoQueueUpToEnter` directly. Ares tunnels are not
+    /// consulted here: the feature leaves tunnel buildings on their stock
+    /// path.
+    pub fn phobos_no_queue_up_to_enter(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        if !rules.phobos() {
+            return false;
+        }
+        let general = &rules.general;
+        let fallback = if self.category == ObjectCategory::Building {
+            general
+                .phobos_no_queue_up_to_enter_buildings
+                .unwrap_or(general.phobos_no_queue_up_to_enter)
+        } else {
+            general.phobos_no_queue_up_to_enter
+        };
+        self.phobos_no_queue_up_to_enter.unwrap_or(fallback)
+    }
+
+    /// Whether this type takes the Phobos no-queue unloading path. The
+    /// building fallback is `NoQueueUpToUnload.Buildings`, which inherits
+    /// `NoQueueUpToUnload`.
+    pub fn phobos_no_queue_up_to_unload(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        if !rules.phobos() {
+            return false;
+        }
+        let general = &rules.general;
+        let fallback = if self.category == ObjectCategory::Building {
+            general
+                .phobos_no_queue_up_to_unload_buildings
+                .unwrap_or(general.phobos_no_queue_up_to_unload)
+        } else {
+            general.phobos_no_queue_up_to_unload
+        };
+        self.phobos_no_queue_up_to_unload.unwrap_or(fallback)
+    }
+
+    /// Phobos `NoQueueUpToEnter.BoardDistance`: the transport's square
+    /// lepton boarding radius, inheriting `[General]`'s default 384.
+    pub fn phobos_no_queue_board_distance(&self, rules: &crate::rules::ruleset::RuleSet) -> i32 {
+        if rules.phobos() {
+            self.phobos_no_queue_up_to_enter_board_distance
+                .unwrap_or(rules.general.phobos_no_queue_up_to_enter_board_distance)
+        } else {
+            384
+        }
+    }
+
     /// Phobos `TechnoTypeExt::VeteranCritChance`; `None` inherits
     /// `[General] VeteranCritChance`.
     pub fn veteran_crit_chance(&self) -> Option<f64> {
         self.veteran_crit_chance
+    }
+
+    /// Phobos `TechnoTypeExt::VeteranRange`; `None` inherits
+    /// `[General] VeteranRange`.
+    pub fn veteran_range(&self) -> Option<f64> {
+        self.veteran_range
     }
 
     /// Phobos extension rank abilities (`ReadAdditionalAbilities`).
@@ -1326,6 +1471,71 @@ impl ObjectType {
     /// `[CombatDamage] OpenTransport.DamageMultiplier=`.
     pub fn open_transport_damage_multiplier(&self) -> Option<f32> {
         self.open_transport_damage_multiplier
+    }
+
+    /// Phobos `TechnoTypeExt::ReloadInTransport`.
+    pub fn reload_in_transport(&self) -> Option<bool> {
+        self.reload_in_transport
+    }
+
+    /// Phobos `TechnoTypeExt::OpenTopped_RangeBonus`.
+    pub fn open_topped_range_bonus(&self) -> Option<i32> {
+        self.open_topped_range_bonus
+    }
+
+    /// Phobos `TechnoTypeExt::OpenTopped_WarpDistance`.
+    pub fn open_topped_warp_distance(&self) -> Option<i32> {
+        self.open_topped_warp_distance
+    }
+
+    /// Phobos `TechnoTypeExt::OpenTopped_IgnoreRangefinding`.
+    pub fn open_topped_ignore_rangefinding(&self) -> Option<bool> {
+        self.open_topped_ignore_rangefinding
+    }
+
+    /// Phobos `TechnoTypeExt::OpenTopped_AllowFiringIfDeactivated`.
+    pub fn open_topped_allow_firing_if_deactivated(&self) -> Option<bool> {
+        self.open_topped_allow_firing_if_deactivated
+    }
+
+    /// Phobos `TechnoTypeExt::OpenTopped_AllowFiringIfAttackedByLocomotor`.
+    pub fn open_topped_allow_firing_if_attacked_by_locomotor(&self) -> Option<bool> {
+        self.open_topped_allow_firing_if_attacked_by_locomotor
+    }
+
+    /// Phobos `TechnoTypeExt::OpenTopped_ShareTransportTarget`.
+    pub fn open_topped_share_transport_target(&self) -> Option<bool> {
+        self.open_topped_share_transport_target
+    }
+
+    /// Phobos `TechnoTypeExt::OpenTopped_DecloakToFire`.
+    pub fn open_topped_decloak_to_fire(&self) -> Option<bool> {
+        self.open_topped_decloak_to_fire
+    }
+
+    /// Phobos `TechnoTypeExt::OpenTransport_RangeBonus`.
+    pub fn open_transport_range_bonus(&self) -> Option<i32> {
+        self.open_transport_range_bonus
+    }
+
+    /// Phobos `TechnoTypeExt::Ammo_Shared`.
+    pub fn ammo_shared(&self) -> bool {
+        self.ammo_shared
+    }
+
+    /// Phobos `TechnoTypeExt::Ammo_Shared_Group`, default `-1` (wildcard).
+    pub fn ammo_shared_group(&self) -> i32 {
+        self.ammo_shared_group.unwrap_or(-1)
+    }
+
+    /// Phobos `TechnoTypeExt::Passengers_SyncOwner`.
+    pub fn passengers_sync_owner(&self) -> Option<bool> {
+        self.passengers_sync_owner
+    }
+
+    /// Phobos `TechnoTypeExt::Passengers_SyncOwner_RevertOnExit`.
+    pub fn passengers_sync_owner_revert_on_exit(&self) -> Option<bool> {
+        self.passengers_sync_owner_revert_on_exit
     }
 
     /// Phobos `DigitalDisplay.Health.FakeAtDisguise=`, `None` when inheriting.
@@ -1966,12 +2176,120 @@ impl ObjectType {
             .as_deref()
     }
 
+    /// Phobos `TechnoTypeExt::MultiWeapon` active for this game.
+    pub fn multi_weapon_active(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        rules.phobos() && self.multi_weapon
+    }
+
+    /// Phobos `MultiWeapon.IsSecondary` slot-index list (empty = default).
+    pub fn multi_weapon_secondary_flags(&self) -> &[i32] {
+        &self.multi_weapon_is_secondary
+    }
+
+    pub fn voice_weapon_attacks(&self) -> &[Option<String>] {
+        &self.voice_weapon_attacks
+    }
+
+    pub fn voice_elite_weapon_attacks(&self) -> &[Option<String>] {
+        &self.voice_elite_weapon_attacks
+    }
+
+    pub fn voice_elite_weapon_attack_suppressed(&self) -> &[bool] {
+        &self.voice_elite_weapon_attack_suppressed
+    }
+
+    /// Install the pass-retained Phobos voice vectors. A missing elite entry is
+    /// baked at parse time (it never inherits a later pass's normal voice), so
+    /// every `None` elite slot suppresses the query-time normal fallback.
+    pub fn set_phobos_voice_weapon_states(
+        &mut self,
+        normal: Vec<Option<String>>,
+        elite: Vec<Option<String>>,
+    ) {
+        self.voice_elite_weapon_attack_suppressed = elite.iter().map(Option::is_none).collect();
+        self.voice_weapon_attacks = normal;
+        self.voice_elite_weapon_attacks = elite;
+    }
+
+    /// Phobos `TechnoTypeExt::VoiceIFVRepair` per type.
+    pub fn phobos_voice_ifv_repair(&self) -> Option<&str> {
+        self.phobos_voice_ifv_repair.as_deref()
+    }
+
+    /// Phobos `TechnoTypeExt::IsSecondary(index)` (`Ext/TechnoType/Body.cpp`):
+    /// gattling uses odd non-zero slots; a MultiWeapon type with a non-empty
+    /// `MultiWeapon.IsSecondary` list uses its index flag; otherwise `index != 0`.
+    pub fn is_secondary_weapon(&self, rules: &crate::rules::ruleset::RuleSet, index: i32) -> bool {
+        if rules.phobos() {
+            if self.is_gattling {
+                return index != 0 && index % 2 != 0;
+            }
+            if self.multi_weapon && index >= 0 && !self.multi_weapon_is_secondary.is_empty() {
+                return self.multi_weapon_is_secondary.contains(&index);
+            }
+        }
+        index != 0
+    }
+
+    /// Phobos `VoiceWeaponNAttack` / `VoiceEliteWeaponNAttack` lookup for a
+    /// zero-based weapon index. `None` lets the caller use the primary/secondary
+    /// override and then the random VoiceAttack list.
+    pub fn voice_weapon_attack(&self, weapon_index: i32, elite: bool) -> Option<&str> {
+        let index = usize::try_from(weapon_index).ok()?;
+        if elite {
+            if self
+                .voice_elite_weapon_attack_suppressed
+                .get(index)
+                .copied()
+                .unwrap_or(false)
+            {
+                return None;
+            }
+            let elite_voice = self
+                .voice_elite_weapon_attacks
+                .get(index)
+                .and_then(Option::as_deref);
+            let normal_voice = self
+                .voice_weapon_attacks
+                .get(index)
+                .and_then(Option::as_deref);
+            elite_voice.or(normal_voice)
+        } else {
+            self.voice_weapon_attacks
+                .get(index)
+                .and_then(Option::as_deref)
+        }
+    }
+
+    /// Phobos `GetVoiceAttack` primary/secondary override fallback: an elite
+    /// override falls back to the non-elite one before the slot is dropped.
+    pub fn phobos_voice_attack_override(
+        &self,
+        rules: &crate::rules::ruleset::RuleSet,
+        weapon_index: i32,
+        elite: bool,
+    ) -> Option<&str> {
+        if !rules.phobos() {
+            return self.voice_attack_override(weapon_index, elite);
+        }
+        let secondary = self.is_secondary_weapon(rules, weapon_index);
+        let base = usize::from(secondary) * 2;
+        let normal = self.voice_attack_overrides[base].as_deref();
+        let elite_voice = self.voice_attack_overrides[base + 1].as_deref();
+        if elite {
+            elite_voice.or(normal)
+        } else {
+            normal
+        }
+    }
+
     /// Bind the existing native type reader's list and scalar slots against
     /// the one fixed catalog and its reached processed-section history.
     pub(crate) fn bind_order_voice_references(
         &mut self,
         section: Option<&IniSection>,
         sounds: &SoundRegistry,
+        phobos: bool,
     ) {
         self.voice_move = section.map_or_else(Vec::new, |section| {
             sounds.read_rules_sound_list(section, "VoiceMove")
@@ -1996,6 +2314,76 @@ impl ObjectType {
             "VoiceSecondaryEliteWeaponAttack",
         ]
         .map(|key| section.and_then(|section| sounds.read_rules_reference(section, key, None)));
+        if phobos {
+            self.phobos_voice_ifv_repair = section
+                .and_then(|section| sounds.read_phobos_reference(section, "VoiceIFVRepair", None));
+        } else {
+            self.phobos_voice_ifv_repair = None;
+        }
+        let has_processed_voice_state = !self.voice_weapon_attacks.is_empty()
+            || !self.voice_elite_weapon_attacks.is_empty()
+            || !self.voice_elite_weapon_attack_suppressed.is_empty();
+        if phobos && (self.turret_count > 0 || self.multi_weapon) && !has_processed_voice_state {
+            let count = usize::try_from(self.weapon_count.max(0)).unwrap_or(0);
+            let normal: Vec<Option<String>> = (0..count)
+                .map(|index| {
+                    section.and_then(|section| {
+                        sounds.read_rules_reference(
+                            section,
+                            &format!("VoiceWeapon{}Attack", index + 1),
+                            None,
+                        )
+                    })
+                })
+                .collect();
+            let mut elite = Vec::with_capacity(count);
+            let mut suppressed = Vec::with_capacity(count);
+            for index in 0..count {
+                let parsed = section.and_then(|section| {
+                    crate::rules::sound_ini::SoundRegistry::read_nullable_reference(
+                        Some(sounds),
+                        section,
+                        &format!("VoiceEliteWeapon{}Attack", index + 1),
+                    )
+                });
+                match parsed {
+                    Some(Some(id)) => {
+                        elite.push(Some(id));
+                        suppressed.push(false);
+                    }
+                    // `NullableIdx` records `none`/`<none>` as Value=-1 and
+                    // stops the slot from inheriting the normal voice.
+                    Some(None) => {
+                        elite.push(None);
+                        suppressed.push(true);
+                    }
+                    None => {
+                        elite.push(normal[index].clone());
+                        suppressed.push(false);
+                    }
+                }
+            }
+            self.voice_weapon_attacks = normal;
+            self.voice_elite_weapon_attacks = elite;
+            self.voice_elite_weapon_attack_suppressed = suppressed;
+        } else if !phobos || !(self.turret_count > 0 || self.multi_weapon) {
+            self.voice_weapon_attacks.clear();
+            self.voice_elite_weapon_attacks.clear();
+            self.voice_elite_weapon_attack_suppressed.clear();
+        }
+        // Rules passes store resolved cues when SOUNDMD was already fixed, and
+        // raw names when a fixture deferred sound binding. Reconcile both
+        // against the one catalog being bound now.
+        for voices in [
+            &mut self.voice_weapon_attacks,
+            &mut self.voice_elite_weapon_attacks,
+        ] {
+            for cue in voices {
+                *cue = cue
+                    .as_deref()
+                    .and_then(|name| sounds.get(name).map(|entry| entry.id.clone()));
+            }
+        }
         if crate::rules::ares_switch::ares_way() {
             self.ares_voice_repair = section
                 .and_then(|section| sounds.read_rules_reference(section, "VoiceRepair", None));
@@ -2067,6 +2455,15 @@ impl ObjectType {
         // ctor710FA5=-1. Unknown/empty later reads retain a valid override.
         self.mind_cleared_sound = section
             .and_then(|section| sounds.read_rules_reference(section, "MindClearedSound", None));
+        self.overload_death_sound = section.and_then(|section| {
+            crate::rules::phobos_switch::phobos_read(|| {
+                SoundRegistry::read_nullable_reference(
+                    Some(sounds),
+                    section,
+                    "Overload.DeathSound",
+                )
+            })
+        });
         if self.category == ObjectCategory::Building {
             let wall_cue = |key| {
                 section.and_then(|section| {
@@ -2147,6 +2544,7 @@ impl ObjectType {
             &self.voice_capture,
             &self.voice_pickup,
             &self.ares_voice_repair,
+            &self.phobos_voice_ifv_repair,
             &self.create_sound,
             &self.damage_sound,
             &self.crashing_sound,
@@ -2182,6 +2580,7 @@ impl ObjectType {
             .iter()
             .chain(&self.cloak_sounds)
             .chain([&self.bunker_walls_up_sound, &self.bunker_walls_down_sound])
+            .chain([&self.overload_death_sound])
             .flatten();
         let airstrike_voices = [false, true]
             .into_iter()
@@ -2195,6 +2594,8 @@ impl ObjectType {
                 scalars
                     .into_iter()
                     .chain(&self.voice_attack_overrides)
+                    .chain(&self.voice_weapon_attacks)
+                    .chain(&self.voice_elite_weapon_attacks)
                     .chain(&self.vehicle_thief_sounds)
                     .chain(overrides)
                     .filter_map(|name| name.as_deref()),
@@ -2599,6 +3000,17 @@ impl ObjectType {
         self.undeploys_into.is_some() && self.foundation.dimensions() == (1, 1)
     }
 
+    /// Mobile search arrays steer their own unarmed turret. Only vehicles
+    /// that opt into a directional sector use the separate selection group.
+    pub fn is_directional_radar(&self) -> bool {
+        self.category == ObjectCategory::Vehicle
+            && self.radar
+            && self.radar_arc < 360
+            && self.has_turret
+            && !self.turret_spins
+            && self.weapon_list.iter().all(Option::is_none)
+    }
+
     /// BuildingType::ReadINI at 0x0046108A negates a negative `Power=`
     /// into the signed drain dword. INT_MIN stays negative on x86.
     pub fn power_drain(&self) -> i32 {
@@ -2625,13 +3037,26 @@ impl ObjectType {
         self.band_selectable_in(false)
     }
 
+    /// [`Self::band_selectable_in`] with an extension hook that makes the
+    /// `0x00465D40` type query answer true (Phobos `BuildingTypeSelectable`);
+    /// Ares `MassSelectable=` (`0x00459C03`) still overrides the result.
+    pub(crate) fn band_selectable_in_with_type_query_hook(
+        &self,
+        per_factory_queues: bool,
+        type_query_hook: bool,
+    ) -> bool {
+        self.building_type_ext.mass_selectable(
+            type_query_hook
+                || self.is_1x1_with_undeploy()
+                || (per_factory_queues && self.has_factory()),
+        )
+    }
+
     /// [`Self::band_selectable`], where VERA's `PerFactoryQueues=yes` makes a
     /// factory (`Factory=`) mass selectable unless `MassSelectable=no` says
     /// otherwise (docs/en/multi-factory-production.md).
     pub fn band_selectable_in(&self, per_factory_queues: bool) -> bool {
-        self.building_type_ext.mass_selectable(
-            self.is_1x1_with_undeploy() || (per_factory_queues && self.has_factory()),
-        )
+        self.band_selectable_in_with_type_query_hook(per_factory_queues, false)
     }
 
     /// The slot the per-class House and HouseType factor getters select by the

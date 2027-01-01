@@ -452,8 +452,8 @@ fn npatch_passive_scan_refuses_an_invulnerable_candidate() {
         "the uncloaked, uncurtained enemy is a normal candidate"
     );
     let frame = sim.session.binary_frame();
-    crate::sim::superweapon::invulnerability::apply_invulnerability(
-        sim.substrate.entities.get_mut(target).unwrap(),
+    sim.substrate.entities.apply_invulnerability(
+        target,
         frame,
         100,
         crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain,

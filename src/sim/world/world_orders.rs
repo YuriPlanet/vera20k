@@ -7,17 +7,19 @@ use crate::sim::world::FrameEffects;
 
 use super::{SimSoundEvent, Simulation};
 use crate::map::entities::EntityCategory;
-use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::aircraft::carryall::carryall_tote_action;
 use crate::sim::ares_tunnel::AresTunnels;
-use crate::sim::ares_tunnel::ares_tunnel_type;
+use crate::sim::ares_tunnel::is_ares_tunnel;
+use crate::sim::bomb::BombList;
 use crate::sim::building_power::set_building_online;
 use crate::sim::c4_plant::infantry_per_cell_sabotage;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat;
 use crate::sim::control_authority::{CommandCapability, ControlScope};
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ErrandEffectMeta;
 use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -43,8 +45,6 @@ use crate::sim::world::world_commands::local_grant_source;
 use crate::sim::world::world_spawn::construction_yard_redeploy_core_gate;
 use crate::sim::world::world_spawn::entity_object_type;
 
-pub(crate) use vera20k_sim_world::sim::world::world_orders_state::CapturedInfantryType;
-
 /// Read-only control queries over the current session and House slots.
 /// The admitted seat authorizes orders. Native represented-viewer queries
 /// continue to use the original House flags and PlayerPtr. The borrowed
@@ -54,6 +54,9 @@ pub struct ControlProjection<'a> {
     session: &'a ScenarioSession,
     houses: &'a Houses,
     source: Option<(i8, InternedId)>,
+    // A host-authenticated module seat. Never use a local player's grants
+    // or PlayerPtr when asking the native query for this house.
+    module_house: Option<InternedId>,
 }
 
 impl<'a> ControlProjection<'a> {
@@ -63,7 +66,12 @@ impl<'a> ControlProjection<'a> {
             session,
             houses,
             source: None,
+            module_house: None,
         }
+    }
+
+    fn for_module_house(session: &'a ScenarioSession, houses: &'a Houses, owner: InternedId) -> Self {
+        Self { session, houses, source: None, module_house: Some(owner) }
     }
 
     pub fn native_player_on(&self, owner: InternedId, viewer: Option<InternedId>) -> bool {
@@ -93,6 +101,9 @@ impl<'a> ControlProjection<'a> {
     }
 
     pub fn local_command_house(&self) -> Option<InternedId> {
+        if let Some(owner) = self.module_house {
+            return Some(owner);
+        }
         if self.session.has_custom_control_grants() {
             self.source.map(|(_, house)| house)
         } else {
@@ -106,6 +117,9 @@ impl<'a> ControlProjection<'a> {
     }
 
     pub fn native_current_player(&self, owner: InternedId) -> bool {
+        if let Some(module_house) = self.module_house {
+            return owner == module_house;
+        }
         self.native_player_on(owner, self.native_player_pointer())
     }
 
@@ -114,6 +128,9 @@ impl<'a> ControlProjection<'a> {
     }
 
     fn granted_scope(&self, owner: InternedId) -> Option<ControlScope> {
+        if let Some(module_house) = self.module_house {
+            return Some(if owner == module_house { ControlScope::OwnFull } else { ControlScope::None });
+        }
         self.session
             .has_custom_control_grants()
             .then(|| match self.source {
@@ -185,12 +202,10 @@ impl<'a> ControlProjection<'a> {
     }
 }
 
-/// Native capture's consumed-actor result plus synchronous geometry changes
-/// that Rust's caller must carry to its derived map refresh.
+/// Native capture's consumed-actor result.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct VehicleCaptureOutcome {
     pub(crate) consumed: bool,
-    pub(crate) bridge_state_changed: bool,
 }
 
 /// Interior PerCell519948..519B58 result, before Engineer/hut type checks.
@@ -262,6 +277,11 @@ pub enum InfantryHealAction {
 /// ([`Simulation::entry_click_action`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntryClickAction {
+    /// Available ground stops beside the refinery, nearest first.
+    FuelDock {
+        preferred: (u16, u16),
+        alternate: Option<(u16, u16)>,
+    },
     /// Action 3.
     Enter,
     /// Action 0xB, at a `Grinding=` building (`+0x16AD`).
@@ -282,17 +302,16 @@ pub enum EntryClickAction {
 /// their callers do not ask.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntryBaseAction {
-    /// Select (7): the building rows and the passenger rows.
+    /// Select: the building rows and the passenger rows.
     Select,
-    /// Any other base action, such as Alt's Move (1): the passenger rows
-    /// only, and in RA2 mode a Unit's building arm, which asks over any
-    /// base action (game.exe `0x00703E7B`).
+    /// Any other non-attack base action, such as Alt Move.
     Other,
+    /// Attack (including force-fire on an armed actor).
+    Attack,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct BuildingEntryResult {
-    pub(crate) bridge_state_changed: bool,
     pub(crate) return_before_foot: bool,
 }
 
@@ -312,10 +331,15 @@ impl Simulation {
         use crate::sim::components::NavTargetRef;
         use crate::sim::movement::ground_pose::object_get_coords;
         use crate::util::native_x87::distance_3d_leptons;
-        let Some((actor, actor_status)) = self.substrate.entities.get_with_status(actor_id) else {
+        let Some((actor, actor_status)) = self
+            .substrate
+            .entities
+            .get_with_status(actor_id)
+            .filter(|_| self.substrate.entities.is_object_alive(actor_id))
+        else {
             return Ok(VehicleCaptureOutcome::default());
         };
-        if actor.category() != EntityCategory::Infantry {
+        if !actor.category().is_infantry() {
             return Ok(VehicleCaptureOutcome::default());
         }
         // The NavCom is read before the type only to spare an infantryman
@@ -335,11 +359,15 @@ impl Simulation {
         }) {
             return Ok(VehicleCaptureOutcome::default());
         }
-        let Some((target, target_status)) = self.substrate.entities.get_with_status(target_id)
+        let Some((target, target_status)) = self
+            .substrate
+            .entities
+            .get_with_status(target_id)
+            .filter(|_| self.substrate.entities.is_object_alive(target_id))
         else {
             return Ok(VehicleCaptureOutcome::default());
         };
-        if target.category() != EntityCategory::Unit
+        if !target.category().is_unit()
             || crate::sim::combat::combat_weapon::is_ally_by_object(
                 Some(&self.house_alliances),
                 &self.interner,
@@ -434,7 +462,7 @@ impl Simulation {
                         )
                     });
                 if let Some(index) = captor_type
-                    && let Some(target) = self.substrate.entities.get_mut(target_id)
+                    && let Some(target) = self.substrate.entities.get_mut_if_object_alive(target_id)
                 {
                     target.seldom.capture_infantry_type_index.record(index);
                 }
@@ -444,10 +472,7 @@ impl Simulation {
                     self.raise_module_event(rules, context.effects(), event);
                 }
                 self.uninit_with_context(actor_id, context);
-                return Ok(VehicleCaptureOutcome {
-                    consumed: true,
-                    bridge_state_changed: false,
-                });
+                return Ok(VehicleCaptureOutcome { consumed: true });
             }
         }
 
@@ -493,6 +518,10 @@ mod multi_engineer_tests;
 #[cfg(all(test, tests_sim_world_t_z))]
 #[path = "passenger_entry_tests.rs"]
 mod passenger_entry_tests;
+
+#[cfg(all(test, tests_sim_world_t_z))]
+#[path = "transport_passengers_tests.rs"]
+mod transport_passengers_tests;
 
 #[cfg(all(test, tests_sim_world_t_z))]
 #[path = "self_deploy_site_tests.rs"]
@@ -622,11 +651,9 @@ pub fn click_order_receivers(entities: &EntityStore, selection: &[u64], ares: bo
         .iter()
         .copied()
         .filter(|&id| {
-            !entities
-                .get_with_status(id)
-                .is_some_and(|(entity, status)| {
-                    entity.berserk().is_active() || (ares && status.is_offline())
-                })
+            !entities.get_with_status(id).is_some_and(|(_, status)| {
+                entities.berserk_is_active(id) || (ares && status.is_offline())
+            })
         })
         .collect()
 }
@@ -657,6 +684,7 @@ impl Simulation {
             &self.session,
             &self.house_alliances,
             &self.houses,
+            &self.bombs,
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
             actor_id,
@@ -685,6 +713,7 @@ pub fn unit_repair_action(
     session: &ScenarioSession,
     alliances: &HouseAlliances,
     houses: &Houses,
+    bombs: &BombList,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     actor_id: u64,
@@ -699,6 +728,8 @@ pub fn unit_repair_action(
         interner,
         terrain_objects,
         alliances,
+        houses,
+        bombs,
         terrain,
         overlays,
         session.binary_frame(),
@@ -727,6 +758,8 @@ impl Simulation {
             &self.interner,
             &self.terrain_objects,
             &self.house_alliances,
+            &self.houses,
+            &self.bombs,
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
             self.session.binary_frame(),
@@ -746,6 +779,8 @@ pub fn unit_repair_action_with(
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     alliances: &HouseAlliances,
+    houses: &Houses,
+    bombs: &BombList,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     binary_frame: u32,
@@ -756,9 +791,9 @@ pub fn unit_repair_action_with(
     keys: HealArmKeys,
     rules: &RuleSet,
 ) -> Option<UnitRepairAction> {
-    let actor = entities.get(actor_id)?;
+    let actor = entities.get_if_object_alive(actor_id)?;
     let actor_type = interner.object_type(actor.type_ref(), rules)?;
-    if actor.category() != EntityCategory::Unit
+    if !actor.category().is_unit()
         || !control.can_order_as_native_owner(actor.owner(), issuing_house)
         || combat::combat_weapon::weapon_damage_value(actor, actor_type, entities, rules, interner)
             >= 0
@@ -770,12 +805,15 @@ pub fn unit_repair_action_with(
     if !alliances.is_allied(interner, actor.owner(), target.owner()) {
         return Some(UnitRepairAction::Move);
     }
+    let cells = terrain.map(NativeCellQuery::isolated);
     let heal_warhead = heal_warhead_against(
         entities,
         interner,
         terrain_objects,
         alliances,
-        terrain,
+        houses,
+        bombs,
+        cells.as_ref(),
         overlays,
         binary_frame,
         actor_id,
@@ -801,7 +839,7 @@ pub fn unit_repair_action_with(
     vanilla_unit_heal_arm(
         occupancy,
         interner,
-        terrain,
+        cells.as_ref(),
         actor_id,
         target_id,
         target,
@@ -816,7 +854,7 @@ pub fn unit_repair_action_with(
 fn vanilla_unit_heal_arm(
     occupancy: &OccupancyGrid,
     interner: &StringInterner,
-    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    cells: Option<&NativeCellQuery<'_>>,
     actor_id: u64,
     target_id: u64,
     target: &crate::sim::game_entity::GameEntity,
@@ -833,12 +871,11 @@ fn vanilla_unit_heal_arm(
         target_type.non_vehicle,
         target_type.is_1x1_with_undeploy(),
         || {
-            if let Some(terrain) = resolved_terrain {
-                let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(terrain);
+            if let Some(cells) = cells {
                 crate::sim::movement::air_movement::is_low_flying_in_query(
                     target,
                     target_status,
-                    &cells,
+                    cells,
                     Some((rules, interner)),
                 )
             } else {
@@ -851,13 +888,21 @@ fn vanilla_unit_heal_arm(
             }
         },
     );
-    if !vehicle || target_id == actor_id {
+    // A sinking vehicle can remain selectable after the repair cutoff.
+    if !vehicle
+        || target_id == actor_id
+        || !crate::sim::movement::air_movement::above_manual_target_cutoff(
+            target,
+            target_status.on_bridge(),
+            cells,
+        )
+    {
         //73FE2F..73FE43 preserves the base action for a Building.
-        return (target.category() != EntityCategory::Structure)
+        return (!target.category().is_structure())
             .then_some(UnitRepairAction::Select);
     }
     //73FDE1..73FE06: a grounded aircraft on a building is excluded.
-    if aircraft_rests_on_building(occupancy, resolved_terrain, target) {
+    if aircraft_rests_on_building(occupancy, cells.map(NativeCellQuery::terrain), target) {
         return None;
     }
     // Rules+16F8 is the fixed 1.0 threshold, not an INI condition key.
@@ -871,7 +916,7 @@ fn aircraft_rests_on_building(
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     target: &crate::sim::game_entity::GameEntity,
 ) -> bool {
-    if target.category() != EntityCategory::Aircraft {
+    if !target.category().is_aircraft() {
         return false;
     }
     let coord = crate::sim::movement::ground_pose::position_world_coord(&target.position);
@@ -901,16 +946,21 @@ fn heal_warhead_against<'a>(
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     alliances: &HouseAlliances,
-    terrain: Option<&ResolvedTerrainGrid>,
+    houses: &Houses,
+    bombs: &BombList,
+    cells: Option<&NativeCellQuery<'_>>,
     overlays: Option<&OverlayGrid>,
     binary_frame: u32,
     actor_id: u64,
     target_id: u64,
     rules: &'a RuleSet,
 ) -> Option<&'a crate::rules::warhead_type::WarheadType> {
-    let (Some((actor_slot, actor)), Some(target)) =
-        (entities.get_in_hot_slot(actor_id), entities.get(target_id))
-    else {
+    let (Some((actor_slot, actor)), Some(target)) = (
+        entities
+            .get_in_hot_slot(actor_id)
+            .filter(|_| entities.is_object_alive(actor_id)),
+        entities.get_if_object_alive(target_id),
+    ) else {
         return None;
     };
     let (Some(actor_type), Some(_target_type)) = (
@@ -919,20 +969,30 @@ fn heal_warhead_against<'a>(
     ) else {
         return None;
     };
-    let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::isolated);
-    combat::combat_weapon::select_weapon_index_against_in_query(
+    let world = combat::phobos_multiweapon::WeaponSelectionWorld {
+        houses,
+        bombs,
+        occupancy: None,
+    };
+    combat::phobos_multiweapon::select_weapon_index_against_in_query_with_world(
         rules,
         actor,
         actor_type,
-        &combat::combat_weapon::attacker_facts(actor, entities.mission_at(actor_slot), actor_type),
+        &combat::combat_weapon::attacker_facts_with_gattling_stage(
+            actor,
+            entities.mission_at(actor_slot),
+            actor_type,
+            entities.gattling_at(actor_slot).stage(),
+        ),
         Some(&combat::TargetKind::Entity(target_id)),
         entities,
         terrain_objects,
         overlays,
         binary_frame,
         interner,
-        cells.as_ref(),
+        cells,
         Some(alliances),
+        Some(&world),
     )
     .and_then(|index| {
         combat::combat_weapon::get_weapon(actor, actor_type, index, entities, rules, interner)
@@ -1030,6 +1090,7 @@ impl Simulation {
             &self.session,
             &self.house_alliances,
             &self.houses,
+            &self.bombs,
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
             actor_id,
@@ -1067,6 +1128,7 @@ pub fn infantry_heal_action(
     session: &ScenarioSession,
     alliances: &HouseAlliances,
     houses: &Houses,
+    bombs: &BombList,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     actor_id: u64,
@@ -1080,6 +1142,8 @@ pub fn infantry_heal_action(
         interner,
         terrain_objects,
         alliances,
+        houses,
+        bombs,
         terrain,
         overlays,
         session.binary_frame(),
@@ -1107,6 +1171,8 @@ impl Simulation {
             &self.interner,
             &self.terrain_objects,
             &self.house_alliances,
+            &self.houses,
+            &self.bombs,
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
             self.session.binary_frame(),
@@ -1125,6 +1191,8 @@ pub fn infantry_heal_action_with(
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     alliances: &HouseAlliances,
+    houses: &Houses,
+    bombs: &BombList,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     binary_frame: u32,
@@ -1135,9 +1203,9 @@ pub fn infantry_heal_action_with(
     keys: HealArmKeys,
     rules: &RuleSet,
 ) -> Option<InfantryHealAction> {
-    let actor = entities.get(actor_id)?;
+    let actor = entities.get_if_object_alive(actor_id)?;
     let actor_type = interner.object_type(actor.type_ref(), rules)?;
-    if actor.category() != EntityCategory::Infantry
+    if !actor.category().is_infantry()
         || target_id == actor_id
         || !control.can_order_as_native_owner(actor.owner(), issuing_house)
         || combat::combat_weapon::weapon_damage_value(actor, actor_type, entities, rules, interner)
@@ -1154,12 +1222,15 @@ pub fn infantry_heal_action_with(
     if !alliances.is_allied(interner, actor.owner(), target.owner()) {
         return Some(InfantryHealAction::AttackSupport);
     }
+    let cells = terrain.map(NativeCellQuery::isolated);
     let heal_warhead = heal_warhead_against(
         entities,
         interner,
         terrain_objects,
         alliances,
-        terrain,
+        houses,
+        bombs,
+        cells.as_ref(),
         overlays,
         binary_frame,
         actor_id,
@@ -1168,14 +1239,14 @@ pub fn infantry_heal_action_with(
     );
     let damaged = !target_core.health().is_full(target_type.strength)
         || crate::sim::shield::shield_blocks_healing_target(rules, target, heal_warhead);
-    let infantry = target.category() == EntityCategory::Infantry;
+    let infantry = target.category().is_infantry();
     if rules.ares() {
         if damaged && !keys.force_move && heal_verses_positive(target_type, heal_warhead) {
             return Some(InfantryHealAction::Heal {
                 organic: target_type.organic || infantry,
             });
         }
-        if target.category() == EntityCategory::Structure && target_type.grinding {
+        if target.category().is_structure() && target_type.grinding {
             return None;
         }
     } else if infantry && damaged {
@@ -1233,13 +1304,13 @@ pub fn infantry_healer_guards_itself(
     actor_id: u64,
     rules: &RuleSet,
 ) -> bool {
-    let Some(actor) = entities.get(actor_id) else {
+    let Some(actor) = entities.get_if_object_alive(actor_id) else {
         return false;
     };
     let Some(actor_type) = interner.object_type(actor.type_ref(), rules) else {
         return false;
     };
-    actor.category() == EntityCategory::Infantry
+    actor.category().is_infantry()
         && control.can_order(actor.owner())
         && combat::combat_weapon::weapon_damage_value(actor, actor_type, entities, rules, interner)
             < 0
@@ -1326,9 +1397,12 @@ fn unit_building_click_action_with(
     target_id: u64,
     rules: &RuleSet,
 ) -> Option<EntryClickAction> {
-    let actor = entities.get(actor_id)?;
+    let actor = entities.get_if_object_alive(actor_id)?;
+    if !entities.is_object_alive(target_id) {
+        return None;
+    }
     let (target, target_status) = entities.get_with_status(target_id)?;
-    if actor.category() != EntityCategory::Unit
+    if !actor.category().is_unit()
         || !control.can_order(actor.owner())
         || !combat::combat_weapon::is_ally_by_object(
             Some(alliances),
@@ -1337,7 +1411,7 @@ fn unit_building_click_action_with(
             actor.owner(),
         )
         || target_status.is_warped_out()
-        || target.category() != EntityCategory::Structure
+        || !target.category().is_structure()
     {
         return None;
     }
@@ -1444,11 +1518,10 @@ fn unit_building_click_action_with(
 /// `MovementZone=Fly` vehicle the building admits (SHAD; HIND is not
 /// buildable, and ZEP's `BalloonHover=` fails CAN_LOAD) still answers
 /// NoEnter for base action Select. For any other base action that NoEnter
-/// is dropped and the base action stands. The arm also runs for base
-/// actions Attack (Ctrl) and GuardArea (Ctrl+Alt), which never reach this
-/// layer (`context_order::entry`): in game.exe Ctrl or Ctrl+Alt with a Unit
-/// over a friendly depot, refinery or naval yard that admits it sends it
-/// in, where VERA fires or guards.
+/// is dropped and the base action stands. Base actions Attack (Ctrl) and
+/// GuardArea (Ctrl+Alt) reach this building arm in RA2 mode (skipping the
+/// passenger row below) so a Unit over a friendly depot, refinery or naval
+/// yard that admits it enters instead of firing or guarding.
 ///
 /// RESIDUAL: the depot row first scans the Aircraft type's `Dock=` list
 /// (`+0x3E8`) for the building's type; one listed asks for a free radio
@@ -1492,6 +1565,129 @@ pub(crate) fn entry_click_action(
 }
 
 impl Simulation {
+    /// First standard-module context slice: the ordinary Select entry row for
+    /// a live own actor and a live own mobile carrier. None is deliberately
+    /// indistinguishable for non-owned, missing or otherwise absent handles.
+    /// This is a read-only preview, not a promise of eventual entry.
+    pub fn module_entry_context(
+        &self, owner: InternedId, actor: u64, target: u64, rules: &RuleSet,
+    ) -> Option<bool> {
+        let house = self.houses.get(&owner)?;
+        if house.is_human() || house.player_control() || house.is_defeated() {
+            return None;
+        }
+        let active_owned = |id| {
+            self.entities().get_with_status(id).filter(|(entity, status)| {
+                entity.owner() == owner && status.is_active()
+            })
+        };
+        active_owned(actor)?;
+        active_owned(target)?;
+        Some(self.module_mobile_entry_admitted(owner, actor, target, rules))
+    }
+
+    /// Revalidate ordinary standard mobile Enter at dispatch. Query is
+    /// own-only; execution also admits an actually visible allied carrier
+    /// exactly when the same native entry row allows it. This preserves the
+    /// ordinary command and save layout rather than creating a new order.
+    pub fn module_mobile_entry_admitted(
+        &self, owner: InternedId, actor: u64, target: u64, rules: &RuleSet,
+    ) -> bool {
+        let Some(house) = self.houses.get(&owner) else { return false; };
+        if house.is_human() || house.player_control() || house.is_defeated() {
+            return false;
+        }
+        let Some((actor_entity, actor_status)) = self.entities().get_with_status(actor) else { return false; };
+        let Some((target_entity, target_status)) = self.entities().get_with_status(target) else { return false; };
+        if actor == target || actor_entity.owner() != owner
+            || !actor_status.is_active() || !target_status.is_active()
+            || !matches!(actor_entity.category(), EntityCategory::Infantry | EntityCategory::Unit)
+            || !matches!(target_entity.category(), EntityCategory::Unit | EntityCategory::Aircraft)
+            || !self.interner.object_type(target_entity.type_ref(), rules)
+                .is_some_and(|object| object.passengers > 0)
+        {
+            return false;
+        }
+        if target_entity.owner() != owner
+            && !crate::sim::world::object_seen_by(
+                self.interner(), self.session(), self.houses(),
+                self.fog().simulation_sight(owner), self.house_alliances(),
+                self.resolved_terrain(), rules, target_entity,
+                self.entities().cloak(target_entity.stable_id()), target_status,
+            )
+        {
+            return false;
+        }
+        let control = ControlProjection::for_module_house(&self.session, &self.houses, owner);
+        self.local_techno_controllable_with(&control, actor, rules)
+            && self.entry_click_action_with(&control, actor, target, EntryBaseAction::Select, rules)
+                == Some(EntryClickAction::Enter)
+    }
+
+    /// Module-authenticated entry click projection for one non-human seat:
+    /// same non-human/non-player-control/non-defeated gate and module-house
+    /// ControlProjection as `module_mobile_entry_admitted`. Read-only preview;
+    /// execution receivers still decide. Used by StandardPlayer own grinder
+    /// admission and other own-seat entry queries.
+    /// The external adapter must authenticate the seat and apply its
+    /// legal observation/authority gate before returning this preview.
+    pub fn module_seat_entry_action(
+        &self,
+        owner: InternedId,
+        actor: u64,
+        target: u64,
+        base: EntryBaseAction,
+        rules: &RuleSet,
+    ) -> Option<EntryClickAction> {
+        let house = self.houses.get(&owner)?;
+        if house.is_human() || house.player_control() || house.is_defeated() {
+            return None;
+        }
+        let control = ControlProjection::for_module_house(&self.session, &self.houses, owner);
+        self.entry_click_action_with(&control, actor, target, base, rules)
+    }
+
+    /// Module-authenticated engineer building action for one non-human seat
+    /// (same gate and module-house ControlProjection as module_seat_entry_action).
+    /// Read-only admission preview; does not issue Capture or consume an actor.
+    /// The external adapter must authenticate the seat and apply its
+    /// legal observation/authority gate before returning this preview.
+    pub fn module_seat_engineer_building_action(
+        &self,
+        owner: InternedId,
+        actor_id: u64,
+        target_id: u64,
+        rules: &RuleSet,
+    ) -> Option<EngineerBuildingAction> {
+        let house = self.houses.get(&owner)?;
+        if house.is_human() || house.player_control() || house.is_defeated() {
+            return None;
+        }
+        let control = ControlProjection::for_module_house(&self.session, &self.houses, owner);
+        self.engineer_building_action_with(&control, actor_id, target_id, rules)
+    }
+
+    /// Module-authenticated infiltrator building action for one non-human seat.
+    /// Read-only admission preview; still requires the real Capture order.
+    /// The external adapter must authenticate the seat and apply its
+    /// legal observation/authority gate before returning this preview.
+    pub fn module_seat_infiltrator_building_action(
+        &self,
+        owner: InternedId,
+        actor_id: u64,
+        target_id: u64,
+        rules: &RuleSet,
+    ) -> bool {
+        let Some(house) = self.houses.get(&owner) else {
+            return false;
+        };
+        if house.is_human() || house.player_control() || house.is_defeated() {
+            return false;
+        }
+        let control = ControlProjection::for_module_house(&self.session, &self.houses, owner);
+        self.infiltrator_building_action_with(&control, actor_id, target_id, rules)
+    }
+
     pub fn entry_click_action_with(
         &self,
         control: &ControlProjection<'_>,
@@ -1500,7 +1696,34 @@ impl Simulation {
         base: EntryBaseAction,
         rules: &RuleSet,
     ) -> Option<EntryClickAction> {
-        entry_click_action_with(
+        self.entry_click_action_with_modifiers(
+            control,
+            actor_id,
+            target_id,
+            base,
+            base == EntryBaseAction::Attack,
+            false,
+            rules,
+        )
+    }
+
+    pub fn entry_click_action_with_modifiers(
+        &self,
+        control: &ControlProjection<'_>,
+        actor_id: u64,
+        target_id: u64,
+        base: EntryBaseAction,
+        force_fire: bool,
+        suppress_mobile_entry: bool,
+        rules: &RuleSet,
+    ) -> Option<EntryClickAction> {
+        if base == EntryBaseAction::Select
+            && !force_fire
+            && let Some(action) = self.fuel_dock_action(control, actor_id, target_id, rules)
+        {
+            return Some(action);
+        }
+        entry_click_action_with_modifiers(
             &self.substrate.occupancy,
             &self.substrate.entities,
             &self.substrate.spawn_managers,
@@ -1514,11 +1737,14 @@ impl Simulation {
             actor_id,
             target_id,
             base,
+            force_fire,
+            suppress_mobile_entry,
             rules,
         )
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn entry_click_action_with(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
@@ -1535,16 +1761,63 @@ pub fn entry_click_action_with(
     base: EntryBaseAction,
     rules: &RuleSet,
 ) -> Option<EntryClickAction> {
-    let actor = entities.get(actor_id)?;
+    entry_click_action_with_modifiers(
+        occupancy,
+        entities,
+        spawn_managers,
+        interner,
+        session,
+        alliances,
+        teams,
+        houses,
+        ares_tunnels,
+        control,
+        actor_id,
+        target_id,
+        base,
+        base == EntryBaseAction::Attack,
+        false,
+        rules,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn entry_click_action_with_modifiers(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    teams: &dyn TeamRoster,
+    houses: &Houses,
+    ares_tunnels: &AresTunnels,
+    control: &ControlProjection<'_>,
+    actor_id: u64,
+    target_id: u64,
+    base: EntryBaseAction,
+    force_fire: bool,
+    suppress_mobile_entry: bool,
+    rules: &RuleSet,
+) -> Option<EntryClickAction> {
+    if !entities.is_object_alive(target_id) {
+        return None;
+    }
+    let actor = entities.get_if_object_alive(actor_id)?;
     let (target, target_status) = entities.get_with_status(target_id)?;
     let select = base == EntryBaseAction::Select;
     match actor.category() {
         EntityCategory::Unit => {
+            if base == EntryBaseAction::Attack && !rules.ra2() {
+                return None;
+            }
             // RA2's arm (game.exe `0x00703E7B..0x00703EC5`) has no base-action
-            // test: it asks CAN_LOAD over the base action, so an armed tank
-            // over an ally's Service Depot answers Enter. It never answers
-            // NoEnter; YR's Fly NoEnter (`0x0074018D..0x0074019C`) stays on
-            // the Select base it had, and any other base action stands.
+            // test: it asks CAN_LOAD over every base action that reaches it
+            // (including Attack/Ctrl and GuardArea/Ctrl+Alt), so a Unit over a
+            // friendly depot, refinery or naval yard that admits it answers
+            // Enter. It never answers NoEnter; YR's Fly NoEnter
+            // (`0x0074018D..0x0074019C`) stays on the Select base it had, and
+            // any other base action stands.
             let building = if select || rules.ra2() {
                 unit_building_click_action_with(
                     occupancy,
@@ -1569,6 +1842,11 @@ pub fn entry_click_action_with(
                 // grinder with free passenger capacity into Enter.
                 return building;
             }
+            if base == EntryBaseAction::Attack {
+                // In RA2 mode only the building arm runs for Attack / GuardArea;
+                // the passenger row below still skips Attack / GuardArea.
+                return building;
+            }
             passenger_click_action(
                 occupancy,
                 entities,
@@ -1587,24 +1865,44 @@ pub fn entry_click_action_with(
             .or(building)
         }
         EntityCategory::Infantry => {
+            let service_action = infantry_hospital_or_armory_action(
+                occupancy,
+                entities,
+                interner,
+                alliances,
+                ares_tunnels,
+                control,
+                actor_id,
+                target_id,
+                force_fire,
+                rules,
+            );
+            // Deployed Deployer infantry evaluates Hospital and Armory checks
+            // before the force-move block turns Move into NoMove, so full-HP
+            // Hospital and elite Armory still answer NoEnter under Alt while
+            // other entry rows fall through to NoMove.
+            if suppress_mobile_entry {
+                return service_action;
+            }
+            if service_action.is_some() {
+                return service_action;
+            }
+            if base == EntryBaseAction::Attack {
+                return None;
+            }
             let target_obj = interner.object_type(target.type_ref(), rules)?;
+            let mut action = None;
             if rules.phobos()
-                && target.category() == EntityCategory::Structure
+                && target.category().is_structure()
                 && target_obj.grinding
                 && control.can_order(actor.owner())
             {
-                // Phobos 0x51F0AF: the grinder row runs before the passenger
-                // row and needs an allied target, no warp and no
-                // 1x1-with-undeploy exclusion (the hook removes the stock
-                // IsStrange gate). It answers for Select, or for another base
-                // action when Grinding.AllowAllies is set.
                 if target_status.is_warped_out() {
-                    return Some(EntryClickAction::NoEnter);
-                }
-                if alliances.is_allied(interner, actor.owner(), target.owner())
+                    action = Some(EntryClickAction::NoEnter);
+                } else if alliances.is_allied(interner, actor.owner(), target.owner())
                     && (target_obj.grinding_allow_allies || select)
                 {
-                    return Some(
+                    action = Some(
                         if crate::sim::building_entry::can_grind_techno(
                             entities, interner, alliances, target_id, actor_id, rules,
                         ) {
@@ -1615,31 +1913,32 @@ pub fn entry_click_action_with(
                     );
                 }
             }
-            if let Some(action) = passenger_click_action(
-                occupancy,
-                entities,
-                spawn_managers,
-                interner,
-                session,
-                alliances,
-                teams,
-                houses,
-                ares_tunnels,
-                control,
-                actor_id,
-                target_id,
-                rules,
-            ) {
-                return Some(action);
+            if action.is_none() {
+                action = passenger_click_action(
+                    occupancy,
+                    entities,
+                    spawn_managers,
+                    interner,
+                    session,
+                    alliances,
+                    teams,
+                    houses,
+                    ares_tunnels,
+                    control,
+                    actor_id,
+                    target_id,
+                    rules,
+                );
             }
-            (select
-                && target.category() == EntityCategory::Structure
+            if action.is_none()
+                && select
+                && target.category().is_structure()
                 && !target_status.is_warped_out()
                 && (target_obj.grinding || (rules.ra2() && target_obj.cloning))
                 && control.can_order(actor.owner())
-                && !target_obj.is_1x1_with_undeploy())
-            .then(|| {
-                if rules.phobos() && target_obj.grinding {
+                && !target_obj.is_1x1_with_undeploy()
+            {
+                action = Some(if rules.phobos() && target_obj.grinding {
                     if alliances.is_allied(interner, actor.owner(), target.owner())
                         && crate::sim::building_entry::can_grind_techno(
                             entities, interner, alliances, target_id, actor_id, rules,
@@ -1657,8 +1956,9 @@ pub fn entry_click_action_with(
                     EntryClickAction::Grind
                 } else {
                     EntryClickAction::NoEnter
-                }
-            })
+                });
+            }
+            action
         }
         EntityCategory::Aircraft => {
             // The Tote rung (`0x00417D06..0x00417D75`) for base Select.
@@ -1678,7 +1978,7 @@ pub fn entry_click_action_with(
             let target_obj = interner.object_type(target.type_ref(), rules)?;
             if !select
                 || !control.can_order(actor.owner())
-                || target.category() != EntityCategory::Structure
+                || !target.category().is_structure()
             {
                 return None;
             }
@@ -1691,37 +1991,42 @@ pub fn entry_click_action_with(
             // (+0x118, TechnoClass Passengers.FirstPassenger, which
             // BuildingClass::Receive_Radio 0x0043C2D0 also tests) and its
             // CAN_LOAD (vt+0x278(0xF)) is ROGER, else NoEnter.
-            if rules.ares() {
-                let docks =
-                    interner
-                        .object_type(actor.type_ref(), rules)
-                        .is_some_and(|actor_obj| {
-                            actor_obj
-                                .dock
-                                .iter()
-                                .any(|dock| dock.eq_ignore_ascii_case(&target_obj.id))
-                        });
-                docks.then(|| {
-                    if target.seldom.radio_contacts.has_free_or(actor_id)
-                        && target.passenger_role().passenger_count() == 0
-                        && crate::sim::radio::receive::can_load_query(
-                            occupancy,
-                            entities,
-                            interner,
-                            alliances,
-                            ares_tunnels,
-                            target_id,
-                            actor_id,
-                            rules,
-                        ) == crate::sim::radio::RadioResponse::Roger
-                    {
-                        EntryClickAction::Enter
-                    } else {
-                        EntryClickAction::NoEnter
-                    }
-                })
+            let docks = interner
+                .object_type(actor.type_ref(), rules)
+                .is_some_and(|actor_obj| {
+                    actor_obj
+                        .dock
+                        .iter()
+                        .any(|dock| dock.eq_ignore_ascii_case(&target_obj.id))
+                });
+            let can_dock_now = || {
+                if docks
+                    && target.seldom.radio_contacts.has_free_or(actor_id)
+                    && target.passenger_role().passenger_count() == 0
+                    && crate::sim::radio::receive::can_load_query(
+                        occupancy,
+                        entities,
+                        interner,
+                        alliances,
+                        ares_tunnels,
+                        target_id,
+                        actor_id,
+                        rules,
+                    ) == crate::sim::radio::RadioResponse::Roger
+                {
+                    EntryClickAction::Enter
+                } else {
+                    EntryClickAction::NoEnter
+                }
+            };
+            if rules.ares()
+                || interner
+                    .object_type(actor.type_ref(), rules)
+                    .is_some_and(|ty| ty.flight_weapons.is_some())
+            {
+                docks.then(can_dock_now)
             } else {
-                target_obj.unit_repair.then_some(EntryClickAction::NoEnter)
+                target_obj.unit_repair.then(can_dock_now)
             }
         }
         _ => None,
@@ -1743,10 +2048,12 @@ pub fn entry_click_action_with(
 ///   answers NoEnter;
 /// - otherwise the target's CAN_LOAD decides (`vt+0x278(0x0F)`,
 ///   [`can_load_query`]): ROGER is Enter, NEGATORY NoEnter, any other
-///   answer leaves the base action (`None`).
+///   answer leaves the base action (`None`). On ROGER, a Phobos
+///   `NoQueueUpToEnter` building overrides Enter with Grind (Repair).
 ///
-/// Ares refuses a `NoManualEnter` target with the Passengers test; its
-/// Infantry hook also admits Ares tunnels, which VERA does not port.
+/// Ares refuses a `NoManualEnter` target with the Passengers test. Its
+/// Infantry and Unit hooks also admit Ares tunnels; the NoQueueUpToEnter
+/// override never applies to Ares tunnels.
 ///
 /// [`can_load_query`]: crate::sim::radio::receive::can_load_query
 fn passenger_click_action(
@@ -1764,7 +2071,10 @@ fn passenger_click_action(
     target_id: u64,
     rules: &RuleSet,
 ) -> Option<EntryClickAction> {
-    let actor = entities.get(actor_id)?;
+    let actor = entities.get_if_object_alive(actor_id)?;
+    if !entities.is_object_alive(target_id) {
+        return None;
+    }
     let (target, target_status) = entities.get_with_status(target_id)?;
     let infantry = match actor.category() {
         EntityCategory::Infantry => true,
@@ -1773,21 +2083,9 @@ fn passenger_click_action(
     };
     // Ares 3.0 Infantry 100176E0 (hook 0x51ED8E) also lets him enter a
     // `Tunnel=` building, whatever its Passengers= (`sim::ares_tunnel`).
-    let tunnel = rules.ares()
-        && infantry
-        && ares_tunnel_type(entities, interner, target_id, rules).is_some();
+    let ares_tunnel = is_ares_tunnel(entities, interner, target_id, rules);
+    let tunnel = infantry && ares_tunnel;
     let target_obj = interner.object_type(target.type_ref(), rules)?;
-    // Original RA2 (0x51E8A1) offers a normal infantryman an Enter action
-    // on a Hospital even though it has Passengers=0; VERA's shared
-    // Passengers gate rejects it. Add the RA2-only hospital exception.
-    let hospital_entry = rules.ra2()
-        && infantry
-        && target.category() == EntityCategory::Structure
-        && target_obj.hospital;
-    // An Armory also service-admits infantry even when its Passengers=
-    // is 0; the shared Passengers gate would otherwise hide Enter.
-    let armory_entry =
-        infantry && target.category() == EntityCategory::Structure && target_obj.armory();
     if !combat::combat_weapon::is_ally_by_object(
         Some(alliances),
         interner,
@@ -1797,7 +2095,7 @@ fn passenger_click_action(
         || target_status.is_warped_out()
         || target.is_warping_in()
         || (!infantry && actor_id == target_id)
-        || (target_obj.passengers <= 0 && !tunnel && !hospital_entry && !armory_entry)
+        || (target_obj.passengers <= 0 && !tunnel)
     {
         return None;
     }
@@ -1831,13 +2129,13 @@ fn passenger_click_action(
             return Some(EntryClickAction::NoEnter);
         }
     }
-    if target.category() != EntityCategory::Structure
+    if !target.category().is_structure()
         && ((infantry && teams.member_team_loadable(target_id) == Some(false))
             || crate::sim::movement::motion_query::is_moving(target) == Some(true))
     {
         return Some(EntryClickAction::NoEnter);
     }
-    match crate::sim::radio::receive::can_load_query(
+    let response = crate::sim::radio::receive::can_load_query(
         occupancy,
         entities,
         interner,
@@ -1846,11 +2144,130 @@ fn passenger_click_action(
         target_id,
         actor_id,
         rules,
-    ) {
-        crate::sim::radio::RadioResponse::Roger => Some(EntryClickAction::Enter),
+    );
+    match response {
+        crate::sim::radio::RadioResponse::Roger => {
+            if rules.phobos()
+                && target.category() == EntityCategory::Structure
+                && target_obj.passengers > 0
+                && target_obj.phobos_no_queue_up_to_enter(rules)
+                && !ares_tunnel
+            {
+                // Phobos hooks 0x51EE36 / 0x740375 run only inside the
+                // CAN_LOAD ROGER branch of the native mouse-over handler:
+                // a NoQueueUpToEnter building answers Repair there instead
+                // of Enter. NEGATORY / no answer keep NoEnter / the stock
+                // base action.
+                Some(EntryClickAction::Grind)
+            } else {
+                Some(EntryClickAction::Enter)
+            }
+        }
         crate::sim::radio::RadioResponse::Negatory => Some(EntryClickAction::NoEnter),
         _ => None,
     }
+}
+
+/// Hospital (`Hospital=yes`) and Armory (`Armory=yes`) service-entry cursor
+/// checks for infantry targeting an allied structure.
+///
+/// - Hospital applies when force-fire (Ctrl) is not held: full-health infantry
+///   receives `NoEnter`; damaged non-deployed infantry queries radio load
+///   admission (`Enter` / `NoEnter`), while a deployed `Deployer=yes` soldier
+///   leaves the base action intact.
+/// - Armory applies even under force-fire (Ctrl): already-elite infantry
+///   receives `NoEnter`; non-elite non-deployed infantry queries radio load
+///   admission (`Enter` / `NoEnter`), while a deployed `Deployer=yes` soldier
+///   leaves the base action intact.
+#[allow(clippy::too_many_arguments)]
+fn infantry_hospital_or_armory_action(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    ares_tunnels: &AresTunnels,
+    control: &ControlProjection<'_>,
+    actor_id: u64,
+    target_id: u64,
+    force_fire: bool,
+    rules: &RuleSet,
+) -> Option<EntryClickAction> {
+    let (actor, actor_core) = entities.get_with_core(actor_id)?;
+    let (target, target_status) = entities.get_with_status(target_id)?;
+    if !actor.category().is_infantry()
+        || !target.category().is_structure()
+        || !control.can_order(actor.owner())
+        || target_status.is_warped_out()
+        || target.is_warping_in()
+        || !combat::combat_weapon::is_ally_by_object(
+            Some(alliances),
+            interner,
+            actor.owner(),
+            target.owner(),
+        )
+    {
+        return None;
+    }
+    let actor_obj = interner.object_type(actor.type_ref(), rules)?;
+    let target_obj = interner.object_type(target.type_ref(), rules)?;
+    let deployed_deployer = actor_obj.deployer && actor.infantry_deploy_doing();
+    let mut result = None;
+
+    if target_obj.hospital && !force_fire {
+        if actor_core.health().current() < actor_obj.strength {
+            if !deployed_deployer {
+                match crate::sim::radio::receive::can_load_query(
+                    occupancy,
+                    entities,
+                    interner,
+                    alliances,
+                    ares_tunnels,
+                    target_id,
+                    actor_id,
+                    rules,
+                ) {
+                    crate::sim::radio::RadioResponse::Roger => {
+                        result = Some(EntryClickAction::Enter);
+                    }
+                    crate::sim::radio::RadioResponse::Negatory => {
+                        result = Some(EntryClickAction::NoEnter);
+                    }
+                    _ => {}
+                }
+            }
+        } else {
+            result = Some(EntryClickAction::NoEnter);
+        }
+    }
+
+    if target_obj.armory() {
+        if actor.veterancy.rank() < crate::sim::combat::veterancy::RANK_ELITE_U16 {
+            if !deployed_deployer {
+                match crate::sim::radio::receive::can_load_query(
+                    occupancy,
+                    entities,
+                    interner,
+                    alliances,
+                    ares_tunnels,
+                    target_id,
+                    actor_id,
+                    rules,
+                ) {
+                    crate::sim::radio::RadioResponse::Roger => {
+                        result = Some(EntryClickAction::Enter);
+                    }
+                    crate::sim::radio::RadioResponse::Negatory => {
+                        result = Some(EntryClickAction::NoEnter);
+                    }
+                    _ => {}
+                }
+            }
+        } else {
+            result = Some(EntryClickAction::NoEnter);
+        }
+    }
+
+    result
 }
 
 impl Simulation {
@@ -1939,7 +2356,9 @@ pub fn unit_self_deploy_site_refused(
     let Some((entity, status)) = substrate
         .entities
         .get_with_status(id)
-        .filter(|(entity, _)| entity.category() == EntityCategory::Unit)
+        .filter(|(entity, _)| {
+            entity.category().is_unit() && substrate.entities.is_object_alive(id)
+        })
     else {
         return false;
     };
@@ -1991,7 +2410,7 @@ pub fn unit_self_deploy_site_refused(
         .passenger_role()
         .cargo()
         .and_then(|cargo| cargo.passengers().first())
-        .and_then(|&first| substrate.entities.get(first))
+        .and_then(|&first| substrate.entities.get_if_object_alive(first))
     else {
         return false;
     };
@@ -2045,6 +2464,7 @@ pub fn control_projection<'w>(
         session,
         houses,
         source,
+        module_house: None,
     }
 }
 
@@ -2110,6 +2530,11 @@ pub(super) fn assign_control_group(
     }
     let selected = selected.iter().copied().collect();
     let control = control_projection(session, houses);
+    // VERA network adaptation: the key's store is local to one client, so
+    // a network game keeps it in the local player's slot, off +214, without
+    // waking sleeping/steady/quiet entities or polluting touch logs on one peer.
+    // So does a House the computer plays: its teams leave out what +214 groups.
+    let lockstep = session.execution_topology().is_lockstep();
     let changes: Vec<_> = entities
         .iter_sorted()
         .filter_map(|(id, entity)| {
@@ -2117,14 +2542,14 @@ pub(super) fn assign_control_group(
             let next = crate::sim::world::Simulation::assigned_control_group(
                 &control, entity, current, group, &selected,
             );
-            (next != current).then_some((id, next))
+            let local = lockstep
+                || houses
+                    .get(&entity.owner())
+                    .is_some_and(|house| house.stand_in().is_some());
+            (next != current).then_some((id, next, local))
         })
         .collect();
-    // VERA network adaptation: the key's store is local to one client, so
-    // a network game keeps it in the local player's slot, off +214, without
-    // waking sleeping/steady/quiet entities or polluting touch logs on one peer.
-    let local = session.execution_topology().is_lockstep();
-    for (id, group) in changes {
+    for (id, group, local) in changes {
         if local {
             entities.assign_local_control_group_without_waking(id, group);
         } else {
@@ -2279,7 +2704,7 @@ pub fn local_techno_controllable_with(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
-    if !session.has_custom_control_grants() {
+    if !session.has_custom_control_grants() && control.module_house.is_none() {
         return techno_player_controllable(
             entities,
             spawn_managers,
@@ -2323,7 +2748,11 @@ fn techno_controllable_for(
     let Some(object) = interner.object_type(actor.type_ref(), rules) else {
         return false;
     };
-    if actor.category() == EntityCategory::Structure {
+    // VERA: a Wasm module's `IgnoreOrders` (`ext_state::modifiers`).
+    if actor.module_ignores_orders() {
+        return false;
+    }
+    if actor.category().is_structure() {
         // Steam gamemd: Building44F5C0, complete original control
         // vectors in procedural_drawing_oracle/factory_destination.py --control.
         // Buildings are outside the current Ares ground-victim producer;
@@ -2344,7 +2773,7 @@ fn techno_controllable_for(
     }
     let status = entities.status_at(slot);
     if object.spawned
-        || actor.parasite().is_paralyzed(session.binary_frame())
+        || entities.parasite_at(slot).is_paralyzed(session.binary_frame())
         || status.is_warped_out()
         || actor.is_warping_in()
         || actor.seldom.slave.owner().is_some()
@@ -2477,6 +2906,23 @@ fn techno_active_for(
             })
 }
 
+/// Native ordinary entry's repair-vs-capture relation predicate.
+/// No health, mission, visibility, warp, policy or route decision.
+pub fn engineer_entry_repairs_house(
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    actor_owner: InternedId,
+    building_owner: InternedId,
+    occupiable: bool,
+) -> bool {
+    alliances.is_allied(interner, actor_owner, building_owner)
+        || (occupiable
+            && houses
+                .get(&building_owner)
+                .is_some_and(|house| house.multiplay_passive()))
+}
+
 /// Ares `InfantryExt::GetEngineerEnterEnemyBuildingAction @ 10025220`:
 /// outside a campaign, and in skirmish only with MultiEngineer, a
 /// hostile building above `EngineerCaptureLevel` (Health over Strength in
@@ -2552,7 +2998,10 @@ pub fn ares_engineer_repairs_rubble(
     target_id: u64,
     rules: &RuleSet,
 ) -> bool {
-    let (Some(actor), Some(target)) = (entities.get(actor_id), entities.get(target_id)) else {
+    let (Some(actor), Some(target)) = (
+        entities.get_if_object_alive(actor_id),
+        entities.get_if_object_alive(target_id),
+    ) else {
         return false;
     };
     interner
@@ -2589,7 +3038,7 @@ impl Simulation {
         rules: &RuleSet,
     ) -> Option<EngineerBuildingAction> {
         let (actor, actor_core) = self.substrate.entities.get_with_core(actor_id)?;
-        if actor.category() != EntityCategory::Infantry
+        if !actor.category().is_infantry()
             || !self.object_type(actor.type_ref(), rules)?.engineer
             || !control.can_order(actor.owner())
         {
@@ -2597,20 +3046,13 @@ impl Simulation {
         }
         let (target, target_core) = self.substrate.entities.get_with_core(target_id)?;
         let target_status = target_core.status();
-        if target.category() != EntityCategory::Structure {
+        if !target.category().is_structure() {
             return None;
         }
         let object = self.object_type(target.type_ref(), rules)?;
         // Ares 3.0 10014850 (hook 0x51E4ED): `EngineerRepairable`, default
         // `Repairable=`.
-        let repairable = if rules.ares() {
-            object
-                .building_type_ext()
-                .engineer_repairable(object.repairable)
-        } else {
-            object.repairable
-        };
-        if object.is_1x1_with_undeploy() || !repairable {
+        if object.is_1x1_with_undeploy() || !object.is_engineer_repairable(rules.ares()) {
             return None;
         }
         if !object.bridge_repair_hut {
@@ -2809,11 +3251,14 @@ pub fn infiltrator_building_action_with(
     target_id: u64,
     rules: &RuleSet,
 ) -> bool {
-    let (Some(actor), Some(target)) = (entities.get(actor_id), entities.get(target_id)) else {
+    let (Some(actor), Some(target)) = (
+        entities.get_if_object_alive(actor_id),
+        entities.get_if_object_alive(target_id),
+    ) else {
         return false;
     };
-    if actor.category() != EntityCategory::Infantry
-        || target.category() != EntityCategory::Structure
+    if !actor.category().is_infantry()
+        || !target.category().is_structure()
         || !control.can_order(actor.owner())
     {
         return false;
@@ -2890,8 +3335,8 @@ impl Simulation {
             || actor_status.in_limbo()
             || !target_status.is_object_alive()
             || target_status.in_limbo()
-            || actor.category() != EntityCategory::Infantry
-            || target.category() != EntityCategory::Structure
+            || !actor.category().is_infantry()
+            || !target.category().is_structure()
         {
             return false;
         }
@@ -2918,13 +3363,7 @@ impl Simulation {
             return true;
         }
         if infantry.engineer {
-            let repairable = if rules.ares() {
-                building
-                    .building_type_ext()
-                    .engineer_repairable(building.repairable)
-            } else {
-                building.repairable
-            };
+            let repairable = building.is_engineer_repairable(rules.ares());
             let passive_occupation = self
                 .houses
                 .get(&target.owner())
@@ -2971,11 +3410,13 @@ pub fn infiltrate_action(
     building_id: u64,
     rules: &RuleSet,
 ) -> InfiltrateAction {
-    let (Some(infantry), Some(building)) = (entities.get(infantry_id), entities.get(building_id))
-    else {
+    let (Some(infantry), Some(building)) = (
+        entities.get_if_object_alive(infantry_id),
+        entities.get_if_object_alive(building_id),
+    ) else {
         return InfiltrateAction::None;
     };
-    if building.category() != EntityCategory::Structure {
+    if !building.category().is_structure() {
         return InfiltrateAction::None;
     }
     let (Some(kind), Some(target)) = (
@@ -3021,11 +3462,11 @@ pub(crate) fn infiltrator_target_building(
     let Some(crate::sim::combat::TargetKind::Entity(building_id)) = target else {
         return None;
     };
-    let actor = entities.get(actor_id)?;
-    let building = entities.get(building_id)?;
-    if actor.category() != EntityCategory::Infantry
+    let actor = entities.get_if_object_alive(actor_id)?;
+    let building = entities.get_if_object_alive(building_id)?;
+    if !actor.category().is_infantry()
         || actor.navigation.nav_com().is_some()
-        || building.category() != EntityCategory::Structure
+        || !building.category().is_structure()
     {
         return None;
     }
@@ -3215,8 +3656,8 @@ fn infantry_per_cell_building_admission(
     //which must not be treated as ordinary bridge repair. Stock CABHUT
     //has no UndeploysInto. One-cell building conversion remains a separate mechanism; ordinary
     //Engineer entry below shares this admitted ground-building identity.
-    if let Some(target) = nav_object.and_then(|id| entities.get(id))
-        && target.category() == EntityCategory::Structure
+    if let Some(target) = nav_object.and_then(|id| entities.get_if_object_alive(id))
+        && target.category().is_structure()
         && interner
             .object_type(target.type_ref(), rules)
             .is_some_and(|object| object.is_1x1_with_undeploy())
@@ -3269,7 +3710,7 @@ impl Simulation {
         {
             self.infantry_enter_idle_mode(id, rules, registry, frame_effects);
         }
-        let Some(infantry) = self.substrate.entities.get(id) else {
+        let Some(infantry) = self.substrate.entities.get_if_object_alive(id) else {
             return Ok(BuildingEntryResult::default());
         };
         let at = crate::sim::movement::ground_pose::position_world_coord(&infantry.position);
@@ -3282,23 +3723,21 @@ impl Simulation {
         {
             return Ok(BuildingEntryResult::default());
         }
-        let bridge_state_changed = self
-            .scatter(
-                id,
-                None,
-                crate::sim::movement::ScatterFlags::new(true, false),
-                rules,
-                registry,
-                frame_effects,
-            )
-            .map_err(|cause| super::FrameAdvanceError {
-                tick: self.session.tick(),
-                binary_frame: self.session.binary_frame(),
-                entity_id: id,
-                cause,
-            })?;
+        self.scatter(
+            id,
+            None,
+            crate::sim::movement::ScatterFlags::new(true, false),
+            rules,
+            registry,
+            frame_effects,
+        )
+        .map_err(|cause| super::FrameAdvanceError {
+            tick: self.session.tick(),
+            binary_frame: self.session.binary_frame(),
+            entity_id: id,
+            cause,
+        })?;
         Ok(BuildingEntryResult {
-            bridge_state_changed,
             return_before_foot: false,
         })
     }
@@ -3316,10 +3755,10 @@ impl Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<BuildingEntryResult, super::FrameAdvanceError> {
-        let Some(engineer) = self.substrate.entities.get(engineer_id) else {
+        let Some(engineer) = self.substrate.entities.get_if_object_alive(engineer_id) else {
             return Ok(BuildingEntryResult::default());
         };
-        if engineer.category() != EntityCategory::Infantry {
+        if !engineer.category().is_infantry() {
             return Ok(BuildingEntryResult::default());
         }
         let building_id = match infantry_per_cell_building_admission(
@@ -3348,7 +3787,7 @@ impl Simulation {
         //change either object; reload the Infantry after returning.
         let mut context = super::UninitContext::new(rules).with_effects(frame_effects);
         self.dispatch_object_tag_event(building_id, 1, Some(engineer_id), None, context.reborrow());
-        let Some(engineer) = self.substrate.entities.get(engineer_id) else {
+        let Some(engineer) = self.substrate.entities.get_if_object_alive(engineer_id) else {
             return Ok(BuildingEntryResult::default());
         };
         let Some(infantry_type) = self.object_type(engineer.type_ref(), rules) else {
@@ -3371,20 +3810,21 @@ impl Simulation {
             return Ok(BuildingEntryResult::default());
         };
         let building_status = building_hot.status();
-        let Some(object) = self.object_type(building.type_ref(), rules) else {
+        let building_type_ref = building.type_ref();
+        let building_owner = building.owner();
+        let Some(object) = self.object_type(building_type_ref, rules) else {
             return Ok(BuildingEntryResult::default());
         };
         if !object.bridge_repair_hut {
-            let allied = self
-                .house_alliances
-                .is_allied(&self.interner, owner, building.owner());
             //519D6E's passive-occupation repair branch has no warp gate.
-            let repair = allied
-                || (object.can_be_occupied
-                    && self
-                        .houses
-                        .get(&building.owner())
-                        .is_some_and(|house| house.multiplay_passive()));
+            let repair = engineer_entry_repairs_house(
+                &self.interner,
+                &self.house_alliances,
+                &self.houses,
+                owner,
+                building_owner,
+                object.can_be_occupied,
+            );
             let full = building_hot.health().current() == object.strength;
             let refused_capture = building_hot.mission().current().known()
                 == Some(MissionType::Selling)
@@ -3435,7 +3875,7 @@ impl Simulation {
             };
             if let Some(damage) = multi_engineer {
                 let warhead = self.interner.intern(&rules.bridge_warheads.c4_name);
-                let receipt = self.commit_direct_damage_receiver(
+                let _receipt = self.commit_direct_damage_receiver(
                     rules,
                     registry,
                     combat::EntityDamageEvent::direct_receiver(
@@ -3459,7 +3899,6 @@ impl Simulation {
                     super::UninitContext::new(rules).with_effects(frame_effects),
                 );
                 return Ok(BuildingEntryResult {
-                    bridge_state_changed: receipt.bridge_state_changed,
                     return_before_foot: true,
                 });
             }
@@ -3479,7 +3918,7 @@ impl Simulation {
                         context.effects(),
                     ))
                 } else {
-                    (!ext.engineer_repairable(object.repairable)).then_some(true)
+                    (!object.is_engineer_repairable(rules.ares())).then_some(true)
                 };
                 if let Some(turned_away) = turned_away {
                     if turned_away {
@@ -3512,9 +3951,33 @@ impl Simulation {
                     ..Default::default()
                 });
             }
-            let mut changed = false;
             if repair {
-                crate::sim::production::engineer_repair(
+                // Snapshot the authenticated actor and legally observable receiver
+                // immediately before the native health write. A pre-entry order,
+                // hidden receiver, full health or alternate rubble path never
+                // manufactures a repair event.
+                let effect = (self.trigger_runtime().module_listens(
+                        vera20k_wasm_ext_abi::triggers::EVENT_ENGINEER_REPAIRED)
+                        && building_hot.health().current() > 0
+                        && building_hot.health().current() < object.strength)
+                    .then(|| {
+                        let meta = ErrandEffectMeta::capture(
+                            &self.substrate.entities,
+                            &self.interner,
+                            &self.session,
+                            &self.houses,
+                            &self.house_alliances,
+                            &self.fog,
+                            self.map.resolved_terrain.as_ref(),
+                            rules,
+                            engineer_id,
+                            building_id,
+                        )?;
+                        let target_type = i64::from(self.interner.type_handle(building_type_ref, rules)?.0);
+                        let target_house = crate::sim::ext_state::house_ref(self.houses.index_of(building_owner)?);
+                        Some((meta, target_type, target_house, object.strength))
+                    }).flatten();
+                let repaired = crate::sim::production::engineer_repair(
                     self.object_placement_scope_depth(),
                     &mut self.substrate,
                     &mut self.interner,
@@ -3542,6 +4005,23 @@ impl Simulation {
                     rules,
                     building_id,
                 );
+                // Engineer repair stops paid repair through `toggle_repair`;
+                // raise its exact `RepairToggled` transition immediately.
+                self.drain_repair_toggles(rules, context.effects());
+                if repaired && let Some((meta, target_type, target_house, strength)) = effect
+                    && self.substrate.entities.hot_of(building_id)
+                        .is_some_and(|hot| hot.health().current() == strength)
+                {
+                    self.raise_module_event(rules, context.effects(), ModuleEvent {
+                        house: Some(meta.house_index),
+                        other: building_id,
+                        cell: Some(meta.cell),
+                        id: meta.type_id,
+                        value: target_type,
+                        value2: target_house,
+                        ..ModuleEvent::new(vera20k_wasm_ext_abi::triggers::EVENT_ENGINEER_REPAIRED, engineer_id)
+                    });
+                }
             } else if capturable {
                 //519F44 re-reads the Building Tag and raises Entered again;
                 //do not deduplicate the earlier519B53 call.519F4F then reads
@@ -3559,7 +4039,7 @@ impl Simulation {
                 // Lab stops being a free source of tech, and a mod's derelict
                 // defense or power plant works and draws its power (#5619).
                 let mut restore_derelict_power = false;
-                if let Some(building) = self.substrate.entities.get(building_id)
+                if let Some(building) = self.substrate.entities.get_if_object_alive(building_id)
                     && let Some(old_house) = self.houses.get_mut(&building.owner())
                 {
                     old_house.notify_building_capture();
@@ -3582,6 +4062,15 @@ impl Simulation {
                     .get(engineer_id)
                     .map(|engineer| engineer.owner())
                 {
+                    // The callbacks above can change either house. Check the
+                    // live owners now, and confirm the handoff before recording it.
+                    let hostile = self.substrate.entities.get_if_object_alive(building_id)
+                        .is_some_and(|b| {
+                            b.initial_owner() != capture_owner
+                                && !b.seldom.mind_control.is_mind_controlled()
+                                && self.houses.get(&b.owner()).is_some_and(|h| !h.multiplay_passive())
+                                && !self.house_alliances.is_allied(&self.interner, capture_owner, b.owner())
+                        });
                     announce_building_capture(
                         &self.substrate.entities,
                         &mut self.interner,
@@ -3599,6 +4088,28 @@ impl Simulation {
                         registry,
                         context.effects(),
                     );
+                    if hostile
+                        && self.substrate.entities.get_if_object_alive(building_id)
+                            .is_some_and(|b| b.owner() == capture_owner)
+                        && !crate::sim::ext_modules::module_claims(
+                            &self.houses,
+                            &self.ext_modules,
+                            capture_owner,
+                            vera20k_wasm_ext_abi::DOMAIN_FORCES
+                                | vera20k_wasm_ext_abi::DOMAIN_PRODUCTION
+                                | vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
+                        )
+                        && let Some(house) = self.houses.get_mut(&capture_owner)
+                        && house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen)
+                        && let Some(commander) = house.vera_commander_mut()
+                    {
+                        commander.army.note_engineer_capture(
+                            building_id,
+                            engineer_id,
+                            native_type_index,
+                            self.session.battle_frame(),
+                        );
+                    }
                     if restore_derelict_power
                         && self
                             .houses
@@ -3627,19 +4138,15 @@ impl Simulation {
                         self.apply_call_follow_ups(rules, context.effects());
                     }
                 }
-                if let Some(building) = self.substrate.entities.get_mut(building_id) {
+                if let Some(building) = self.substrate.entities.get_mut_if_object_alive(building_id)
+                {
                     // Techno+0x338 (`0x00519F94`).
                     building
                         .seldom
                         .capture_infantry_type_index
                         .record(native_type_index);
                 }
-                changed = self.scatter_building_infantry(
-                    building_id,
-                    rules,
-                    registry,
-                    context.effects(),
-                )?;
+                self.scatter_building_infantry(building_id, rules, registry, context.effects())?;
             }
             //519EAACapturable=false consumes too.519FF0 repair and519F9A
             //capture join Tag event48 then virtualUnInit, with no Foot tail.
@@ -3649,13 +4156,15 @@ impl Simulation {
                 super::UninitContext::new(rules).with_effects(frame_effects),
             );
             return Ok(BuildingEntryResult {
-                bridge_state_changed: changed,
                 return_before_foot: true,
             });
         }
         //519BB6 supplies the ENGINEER cell;519BCE..519C02 the hut building's
         //Location (Look_up_building_in_cell47C520 at519B20), before the repair.
         //519B90/50B6F0 gates insertion itself, including radar dedup state.
+        let Some(building) = self.substrate.entities.get(building_id) else {
+            return Ok(BuildingEntryResult::default());
+        };
         let hut_location = crate::sim::movement::ground_pose::object_location(
             building,
             building_status.on_bridge(),
@@ -3670,7 +4179,7 @@ impl Simulation {
             cell,
             hut_location,
         );
-        let mut changed = crate::sim::world::bridge_orchestrator::repair_from_engineer(
+        crate::sim::world::bridge_orchestrator::repair_from_engineer(
             self,
             rules,
             engineer_id,
@@ -3687,8 +4196,7 @@ impl Simulation {
         //519D17..519D36 descends Infantry's registry with +28(hut,false).
         //Clearing NavCom does not stop a retained Walk head/destination.
         self.expire_infantry_bridge_hut_targets(building_id, rules, context.effects());
-        changed |=
-            self.scatter_building_infantry(building_id, rules, registry, context.effects())?;
+        self.scatter_building_infantry(building_id, rules, registry, context.effects())?;
         //51A025 consumption raises own Tag48 before virtual UnInit.
         self.dispatch_object_tag_event(engineer_id, 48, Some(engineer_id), None, context);
         self.uninit_with_context(
@@ -3696,7 +4204,6 @@ impl Simulation {
             super::UninitContext::new(rules).with_effects(frame_effects),
         );
         Ok(BuildingEntryResult {
-            bridge_state_changed: changed,
             return_before_foot: true,
         })
     }
@@ -3798,6 +4305,29 @@ impl Simulation {
                 );
             // The building's event 1 the plant left.
             self.apply_call_follow_ups(rules, frame_effects);
+            if planted
+                && let Some(meta) = ErrandEffectMeta::capture(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.house_alliances,
+                    &self.fog,
+                    self.map.resolved_terrain.as_ref(),
+                    rules,
+                    infantry_id,
+                    building_id,
+                )
+            {
+                self.raise_errand_effect_event(
+                    rules,
+                    frame_effects,
+                    vera20k_wasm_ext_abi::triggers::EVENT_C4_PLANTED,
+                    infantry_id,
+                    building_id,
+                    meta,
+                );
+            }
             planted
         };
         if consumed {
@@ -3886,8 +4416,9 @@ impl Simulation {
     /// runs out:
     /// - A bridge repair hut (`0x00440213..0x00440331`) collapses its bridge
     ///   (`0x00574000`, or the wooden `0x00574C20`; `bridge_orchestrator`,
-    ///   which tells the frame's end) and lets its charge go (`+0x6DF`,
-    ///   C4AppliedBy `+0x540`). The hut takes no damage.
+    ///   which publishes synchronously and records the bridge change for the
+    ///   tick result) and lets its charge go (`+0x6DF`, C4AppliedBy `+0x540`).
+    ///   The hut takes no damage.
     /// - Any other building takes its own health as `C4Warhead=` damage
     ///   from C4AppliedBy, ignoring defenses (`0x00440333..0x00440358`), and
     ///   keeps the charge.
@@ -3918,6 +4449,21 @@ impl Simulation {
         if !pending.timer().expired(self.session.binary_frame() as i32) || health <= 0 {
             return;
         }
+        let c4_event = pending.source_entity_id().and_then(|planter| {
+            ErrandEffectMeta::capture(
+                &self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.houses,
+                &self.house_alliances,
+                &self.fog,
+                self.map.resolved_terrain.as_ref(),
+                rules,
+                planter,
+                building_id,
+            )
+            .map(|meta| (planter, meta))
+        });
 
         if bridge_hut {
             crate::sim::world::bridge_orchestrator::dispatch_bridge_collapse_from_hut_with_overlay_registry(
@@ -3926,8 +4472,18 @@ impl Simulation {
                 cell,
                 frame_effects,
             );
-            if let Some(hut) = self.substrate.entities.get_mut(building_id) {
+            if let Some(hut) = self.substrate.entities.get_mut_if_object_alive(building_id) {
                 hut.building.pending_c4_detonation.cancel();
+            }
+            if let Some((planter, meta)) = c4_event {
+                self.raise_errand_effect_event(
+                    rules,
+                    frame_effects,
+                    vera20k_wasm_ext_abi::triggers::EVENT_C4_EXPLODED,
+                    planter,
+                    building_id,
+                    meta,
+                );
             }
             return;
         }
@@ -3952,6 +4508,32 @@ impl Simulation {
             &[crate::sim::combat::combat_aoe::AreaDamageReceiver::Entity(
                 event,
             )],
+            frame_effects,
+        );
+        if let Some((planter, meta)) = c4_event {
+            self.raise_errand_effect_event(
+                rules,
+                frame_effects,
+                vera20k_wasm_ext_abi::triggers::EVENT_C4_EXPLODED,
+                planter,
+                building_id,
+                meta,
+            );
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn tick_pending_building_detonation_for_test(
+        &mut self,
+        building_id: u64,
+        rules: &RuleSet,
+        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) {
+        self.tick_pending_building_detonation(
+            building_id,
+            rules,
+            overlay_registry,
             frame_effects,
         );
     }

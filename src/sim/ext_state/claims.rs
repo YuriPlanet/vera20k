@@ -26,7 +26,9 @@
 //! house. [`seat_bot_houses`] gives each bot its house's four bits once the
 //! launch houses exist. A bot that stops releases them as any module does
 //! (`disable_ext_module`), and the native AI plays on for the house; the house
-//! keeps its `bot_seat`, so no other module claims there.
+//! keeps its `bot_seat`, so no other module claims there. While the bot holds
+//! `Forces`, its units keep own and allied targets as a player's units do.
+//! A mod or map module holding the same domain keeps the computer rules.
 //!
 //! "Mod AI" seats: the launch session marks computer seats
 //! (`SkirmishLaunchSession::mod_ai_slots`). Once the launch houses exist
@@ -123,6 +125,11 @@
 //! - `SuperWeapons`: `HouseClass::AI_TryFireSW @ 0x005098F0`
 //!   (`superweapon::ai_fire::try_fire`), choosing and firing.
 //!
+//! With `Production` claimed, a module may order a computer's Construction
+//! Yard to redeploy as a player would. The usual multiplayer, `MCVRedeploy`
+//! and mind-control checks still apply. VERA AI's own orders retain the
+//! computer's restrictions.
+//!
 //! Residuals:
 //! - The strategy tick still runs for a claimed house: the enemy search, the
 //!   anger nodes and its timer draw keep their place; only the decisions
@@ -144,12 +151,15 @@
 //!   discovered.
 //! - A frozen team of a house that claimed `Forces` is not dissolved while
 //!   the claim lasts, even when emptied.
+//! - A claim still leaves the computer's restriction on firing at targets
+//!   protected by the Iron Curtain in place.
 
 use std::collections::BTreeMap;
 
 use vera20k_wasm_ext_abi::{DOMAIN_ALL, DOMAIN_PRODUCTION, Status};
 
 use super::ModuleSource;
+use crate::skirmish_launch::BotSeatPolicy;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
@@ -160,10 +170,13 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::world::Simulation;
 
 /// One house's claimed bits, by owner.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct HouseClaim {
     /// Bits the mod module holds; [`SEAT_SIGHT`] beside them.
     by_mod: u8,
+    /// Bits stacked Multi-Mod layers hold (`ModLayer(layer)` -> bits).
+    #[serde(default)]
+    by_mod_layer: BTreeMap<u8, u8>,
     /// Bits the map module holds.
     by_map: u8,
     /// Bits the bot module of [`Self::bot_seat`] holds (RFC 0001 6j).
@@ -173,16 +186,27 @@ struct HouseClaim {
     /// house no bot plays.
     #[serde(default)]
     bot_seat: u8,
+    /// The host contract selected for the bot of [`Self::bot_seat`]. Default
+    /// for old claims; the save codec always writes it, so it is not skipped
+    /// like the self-describing launch JSON's optional field.
+    #[serde(default)]
+    bot_policy: BotSeatPolicy,
 }
 
-/// A house no bot plays hashes as before bots existed.
+/// A house no bot or mod layer plays hashes identically to before.
 impl std::hash::Hash for HouseClaim {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.by_mod.hash(state);
+        if !self.by_mod_layer.is_empty() {
+            self.by_mod_layer.hash(state);
+        }
         self.by_map.hash(state);
         if self.bot_seat != 0 {
             self.by_bot.hash(state);
             self.bot_seat.hash(state);
+        }
+        if !self.bot_policy.is_compatibility() {
+            self.bot_policy.hash(state);
         }
     }
 }
@@ -194,9 +218,10 @@ impl std::hash::Hash for HouseClaim {
 const SEAT_SIGHT: u8 = 0x80;
 
 impl HouseClaim {
-    const fn of(self, source: ModuleSource) -> u8 {
+    fn of(&self, source: ModuleSource) -> u8 {
         match source {
             ModuleSource::Mod => self.by_mod & DOMAIN_ALL as u8,
+            ModuleSource::ModLayer(layer) => self.by_mod_layer.get(&layer).copied().unwrap_or(0),
             ModuleSource::Map => self.by_map,
             ModuleSource::Bot(seat) if self.is_bot(seat) => self.by_bot,
             ModuleSource::Bot(_) => 0,
@@ -204,13 +229,13 @@ impl HouseClaim {
     }
 
     /// Whether the bot of seat `seat` plays this house.
-    const fn is_bot(self, seat: u8) -> bool {
+    const fn is_bot(&self, seat: u8) -> bool {
         self.bot_seat != 0 && self.bot_seat - 1 == seat
     }
 
     /// Whether `source` may claim here: a bot only on its own house, and
     /// the mod's and the map's modules on no bot's house (RFC 0001 6j).
-    const fn admits(self, source: ModuleSource) -> bool {
+    const fn admits(&self, source: ModuleSource) -> bool {
         match source {
             ModuleSource::Bot(seat) => self.is_bot(seat),
             _ => self.bot_seat == 0,
@@ -224,6 +249,13 @@ impl HouseClaim {
         let claimed = self.mask() != 0;
         match source {
             ModuleSource::Mod => self.by_mod = (self.by_mod & SEAT_SIGHT) | bits,
+            ModuleSource::ModLayer(layer) => {
+                if bits == 0 {
+                    self.by_mod_layer.remove(&layer);
+                } else {
+                    self.by_mod_layer.insert(layer, bits);
+                }
+            }
             ModuleSource::Map => self.by_map = bits,
             ModuleSource::Bot(_) => self.by_bot = bits,
         }
@@ -235,12 +267,13 @@ impl HouseClaim {
     }
 
     /// Every claimed `Domain` bit.
-    const fn mask(self) -> u8 {
-        (self.by_mod | self.by_map | self.by_bot) & DOMAIN_ALL as u8
+    fn mask(&self) -> u8 {
+        let layers = self.by_mod_layer.values().fold(0u8, |acc, &bits| acc | bits);
+        (self.by_mod | layers | self.by_map | self.by_bot) & DOMAIN_ALL as u8
     }
 
     /// Whether the house is a seat: claimed now or before, or a bot's.
-    const fn seat(self) -> bool {
+    fn seat(&self) -> bool {
         self.mask() != 0 || self.by_mod & SEAT_SIGHT != 0 || self.bot_seat != 0
     }
 }
@@ -254,6 +287,23 @@ pub struct DomainClaims {
 }
 
 impl DomainClaims {
+    /// Bot seats are fixed at launch, but their owners can relinquish
+    /// domains. Reapply just the allowed bits to the original seat so that
+    /// ownership and the sight marker still have to match exactly.
+    pub(crate) fn matches_checkpoint_roster(&self, launch: &Self) -> bool {
+        self.houses.len() == launch.houses.len()
+            && launch.houses.iter().all(|(index, start)| {
+                let Some(saved) = self.houses.get(index) else {
+                    return false;
+                };
+                let mut expected = start.clone();
+                if let Some(seat) = start.bot_seat.checked_sub(1) {
+                    expected.set(ModuleSource::Bot(seat), saved.by_bot & DOMAIN_ALL as u8);
+                }
+                saved == &expected
+            })
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.houses.is_empty()
     }
@@ -280,7 +330,7 @@ impl DomainClaims {
     /// or when the house is a bot's and `source` is not that bot, or
     /// `source` is a bot and the house is not its own (RFC 0001 6j).
     fn write(&mut self, index: u32, source: ModuleSource, bits: u8) -> Status {
-        let mut claim = self.houses.get(&index).copied().unwrap_or_default();
+        let mut claim = self.houses.get(&index).cloned().unwrap_or_default();
         if !claim.admits(source) {
             return Status::Refused;
         }
@@ -311,6 +361,15 @@ impl DomainClaims {
             .map(|(&index, _)| index as usize)
     }
 
+    /// The seat (`raw_slot_index`) of the bot that plays house `index`, also
+    /// after it stopped; `None` for a house no bot plays (RFC 0001 6j).
+    pub fn bot_seat(&self, index: usize) -> Option<u8> {
+        u32::try_from(index)
+            .ok()
+            .and_then(|index| self.houses.get(&index))
+            .and_then(|claim| claim.bot_seat.checked_sub(1))
+    }
+
     /// Whether a bot plays house `index`.
     pub fn is_bot_house(&self, index: usize) -> bool {
         u32::try_from(index)
@@ -319,15 +378,31 @@ impl DomainClaims {
             .is_some_and(|claim| claim.bot_seat != 0)
     }
 
+    /// The host contract of the bot that plays house `index`, also after it
+    /// stopped; `None` for a house no bot plays.
+    pub fn bot_policy(&self, index: usize) -> Option<BotSeatPolicy> {
+        u32::try_from(index)
+            .ok()
+            .and_then(|index| self.houses.get(&index))
+            .filter(|claim| claim.bot_seat != 0)
+            .map(|claim| claim.bot_policy)
+    }
+
+    /// The host contract of the bot of seat `seat` (its `raw_slot_index`).
+    pub fn bot_policy_of_seat(&self, seat: u8) -> Option<BotSeatPolicy> {
+        self.bot_house(seat).and_then(|index| self.bot_policy(index))
+    }
+
     /// Makes house `index` the bot of seat `seat`'s, with every domain its
     /// own; `false`, changing nothing, when another source claims there or
     /// another bot plays it.
-    fn seat_bot(&mut self, index: u32, seat: u8) -> bool {
-        let mut claim = self.houses.get(&index).copied().unwrap_or_default();
+    fn seat_bot(&mut self, index: u32, seat: u8, policy: BotSeatPolicy) -> bool {
+        let mut claim = self.houses.get(&index).cloned().unwrap_or_default();
         if claim.mask() != 0 || claim.bot_seat != 0 || seat == u8::MAX {
             return false;
         }
         claim.bot_seat = seat + 1;
+        claim.bot_policy = policy;
         claim.set(ModuleSource::Bot(seat), DOMAIN_ALL as u8);
         self.houses.insert(index, claim);
         true
@@ -335,7 +410,17 @@ impl DomainClaims {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn seat_bot_for_test(&mut self, index: u32, seat: u8) -> bool {
-        self.seat_bot(index, seat)
+        self.seat_bot(index, seat, BotSeatPolicy::Compatibility)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn seat_bot_with_policy_for_test(
+        &mut self,
+        index: u32,
+        seat: u8,
+        policy: BotSeatPolicy,
+    ) -> bool {
+        self.seat_bot(index, seat, policy)
     }
 
     /// Releases every bit `source` holds; the seats stay seats.
@@ -359,7 +444,8 @@ impl DomainClaims {
     }
 
     /// The store as checksum bytes, in house order; a bot's house adds its
-    /// bits and seat, so one without bots reads as before.
+    /// bits and seat and stacked mod layers add theirs, so one without
+    /// either reads as before.
     pub(crate) fn state_bytes(&self) -> impl Iterator<Item = u8> + '_ {
         self.houses.iter().flat_map(|(index, claim)| {
             let bot = (claim.bot_seat != 0).then_some([claim.by_bot, claim.bot_seat]);
@@ -368,6 +454,8 @@ impl DomainClaims {
                 .into_iter()
                 .chain([claim.by_mod, claim.by_map])
                 .chain(bot.into_iter().flatten())
+                .chain(claim.bot_policy.checksum_tag())
+                .chain(claim.by_mod_layer.iter().flat_map(|(&layer, &bits)| [layer, bits]))
         })
     }
 }
@@ -538,18 +626,19 @@ pub fn seat_bot_houses(
     interner: &StringInterner,
     houses_owner: &mut Houses,
     ext_modules: &mut crate::sim::ext_modules::ExtModules,
-    seats: &[(u8, String)],
+    seats: &[(u8, String, BotSeatPolicy)],
 ) -> Vec<String> {
     let mut notices = Vec::new();
     if seats.is_empty() {
         return notices;
     }
-    for (seat, name) in seats {
+    for (seat, name, policy) in seats {
         let number = u16::from(*seat) + 1;
-        let loaded = ext_modules
-            .status()
-            .iter()
-            .any(|(source, _)| *source == ModuleSource::Bot(*seat));
+        let loaded = ext_modules.recorded_bots().seats().contains(seat)
+            || ext_modules
+                .status()
+                .iter()
+                .any(|(source, _)| *source == ModuleSource::Bot(*seat));
         let index = interner
             .get(name)
             .filter(|id| houses_owner.get(id).is_some_and(|house| !house.is_human()))
@@ -558,7 +647,7 @@ pub fn seat_bot_houses(
         let notice = match index {
             _ if !loaded => format!("bot seat {number}: its bot module was not loaded"),
             None => format!("bot seat {number}: no computer house {name}"),
-            Some(index) if ext_modules.claims.seat_bot(index, *seat) => continue,
+            Some(index) if ext_modules.claims.seat_bot(index, *seat, *policy) => continue,
             Some(_) => format!("bot seat {number}: {name} is already claimed"),
         };
         log::warn!(target: "ext_module", "{notice}");
@@ -691,5 +780,27 @@ pub(crate) fn settle_module_seats(
             seat,
             rules,
         );
+    }
+}
+
+#[cfg(all(test, tests_sim_c_g))]
+mod tests {
+    use super::*;
+
+    /// Players compare these bytes online, so a stacked mod's claims are in
+    /// them, and a game without a stack reads as before.
+    #[test]
+    fn a_stacked_mods_claims_are_in_the_checksum() {
+        let mut claims = DomainClaims::default();
+        assert_eq!(claims.write(3, ModuleSource::Mod, 0b0001), Status::Ok);
+        let bytes = |claims: &DomainClaims| claims.state_bytes().collect::<Vec<u8>>();
+        let base = bytes(&claims);
+        assert_eq!(claims.write(3, ModuleSource::ModLayer(1), 0b0010), Status::Ok);
+        let one = bytes(&claims);
+        assert_eq!(one.len(), base.len() + 2);
+        assert_eq!(claims.write(3, ModuleSource::ModLayer(1), 0), Status::Ok);
+        assert_eq!(bytes(&claims), base);
+        assert_eq!(claims.write(3, ModuleSource::ModLayer(2), 0b0010), Status::Ok);
+        assert_ne!(bytes(&claims), one);
     }
 }

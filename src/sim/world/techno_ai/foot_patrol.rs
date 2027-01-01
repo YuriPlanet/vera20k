@@ -5,7 +5,6 @@
 
 use super::{ObjectAiCtx, Simulation, target_scan};
 use crate::map::cell_index::NativeCellIdentity;
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
@@ -27,8 +26,8 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
-use crate::sim::pathfinding::zone_map::ZoneQueryCell;
+use crate::sim::pathfinding::zone::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneQueryCell;
 use crate::sim::power_system::PowerStates;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
@@ -43,8 +42,6 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::TypeTechLevels;
 use crate::sim::world::techno_ai::target_scan::greatest_threat_represented;
 
-pub(crate) use vera20k_sim_world::sim::world::foot_patrol_state::PatrolPost;
-
 #[cfg(all(test, tests_sim_world_techno))]
 #[path = "foot_patrol_tests.rs"]
 mod tests;
@@ -56,7 +53,7 @@ pub(super) fn mission_patrol(
     ctx: &mut ObjectAiCtx<'_>,
 ) -> i32 {
     let actor = sim.substrate.entities.get(id).expect("Patrol receiver");
-    if actor.category() == EntityCategory::Unit {
+    if actor.category().is_unit() {
         let ticks = sim
             .object_type(actor.type_ref(), rules)
             .map_or(0, |t| t.deploy_time_ticks);
@@ -118,6 +115,13 @@ pub(super) fn mission_patrol(
                 rules,
                 id,
                 candidate,
+                Some(
+                    &crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+                        houses: &sim.houses,
+                        bombs: &sim.bombs,
+                        occupancy: Some(&sim.substrate.occupancy),
+                    },
+                ),
             );
             if let Some(candidate) = candidate
                 && qualifies(
@@ -255,6 +259,13 @@ pub(super) fn mission_patrol(
                 rules,
                 id,
                 object,
+                Some(
+                    &crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+                        houses: &sim.houses,
+                        bombs: &sim.bombs,
+                        occupancy: Some(&sim.substrate.occupancy),
+                    },
+                ),
             );
             if let Some(object) = object {
                 if healthy_allied_building_for_engineer(
@@ -355,6 +366,13 @@ pub(super) fn mission_patrol(
                     rules,
                     id,
                     candidate,
+                    Some(
+                        &crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+                            houses: &sim.houses,
+                            bombs: &sim.bombs,
+                            occupancy: Some(&sim.substrate.occupancy),
+                        },
+                    ),
                 );
                 if let Some(candidate) = candidate
                     && qualifies(
@@ -518,6 +536,13 @@ pub(super) fn mission_patrol(
                 rules,
                 id,
                 candidate,
+                Some(
+                    &crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+                        houses: &sim.houses,
+                        bombs: &sim.bombs,
+                        occupancy: Some(&sim.substrate.occupancy),
+                    },
+                ),
             );
             if let Some(candidate) = candidate
                 && qualifies(
@@ -733,8 +758,9 @@ fn should_bridge(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
+    let in_tube = entities.active_tube(id).is_some();
     let actor = entities.get(id);
-    if actor.is_some_and(|a| a.category().is_foot() && a.active_tube().is_some()) {
+    if actor.is_some_and(|a| a.category().is_foot()) && in_tube {
         return false;
     }
     let navigation = navigation_target_coordinate(
@@ -998,7 +1024,7 @@ fn healthy_allied_building_for_engineer(
     rules: &RuleSet,
 ) -> bool {
     let actor = entities.get(id).unwrap();
-    if actor.category() != EntityCategory::Infantry
+    if !actor.category().is_infantry()
         || !interner
             .object_type(actor.type_ref(), rules)
             .is_some_and(|t| t.engineer)
@@ -1010,7 +1036,7 @@ fn healthy_allied_building_for_engineer(
     };
     let Some((building, building_core)) = entities
         .get_with_core(target)
-        .filter(|(t, _)| t.category() == EntityCategory::Structure)
+        .filter(|(t, _)| t.category().is_structure())
     else {
         return false;
     };

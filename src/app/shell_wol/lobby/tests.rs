@@ -529,3 +529,165 @@ fn failed_wol_guest_admission_returns_none_and_rejects_roster_without_setup() {
         &[("Host".to_string(), true)],
     ));
 }
+
+#[test]
+fn a_refused_locale_command_can_retry_before_an_older_reply_arrives() {
+    let mut visit = WolVisit::open(false);
+    visit.api = true;
+    for (id, name) in [(40, "First"), (41, "Second")] {
+        visit.queue_locale(name);
+        visit.flush_locale_queue();
+        visit.bind_locale_request(&[name.into()], id);
+    }
+    visit.requests.clear();
+    visit.refuse_locale_request(41);
+    visit.queue_locale("FIRST");
+    visit.queue_locale("SECOND");
+    visit.flush_locale_queue();
+    assert_eq!(
+        visit.requests,
+        vec![WolServiceRequest::RequestLocales { names: vec!["SECOND".into()] }]
+    );
+    visit.bind_locale_request(&["SECOND".into()], 42);
+    visit.finish_locale_batch();
+    visit.refuse_locale_request(41);
+    assert_eq!(visit.locale_in_flight_batches.front().unwrap().0, Some(42));
+}
+
+#[test]
+fn a_profile_reply_does_not_release_an_unrelated_lobby_locale_request() {
+    let mut visit = WolVisit::open(false);
+    visit.api = true;
+    visit.locales.insert("local".into(), 2);
+    crate::app::shell_wol::service::send_locale(Some(&mut visit), "Local", 3);
+    visit.queue_locale("Other");
+    visit.flush_locale_queue();
+    assert_eq!(visit.locale_in_flight_batches.len(), 2);
+    visit.requests.clear();
+
+    let strings = crate::app::strings::Strings::new(None);
+    let account = crate::app::frontend::online_owners::WolAccountOwner::default();
+    let _ = crate::app::shell_wol::persona::user_locales(
+        Some(&mut visit), &account, None, &strings, Ok(vec![("Local".into(), 3)]),
+    );
+    visit.queue_locale("OTHER");
+    visit.flush_locale_queue();
+    assert!(visit.requests.is_empty());
+    let _ = crate::app::shell_wol::persona::user_locales(
+        Some(&mut visit), &account, None, &strings, Ok(Vec::new()),
+    );
+    visit.queue_locale("Other");
+    visit.flush_locale_queue();
+    assert_eq!(
+        visit.requests,
+        vec![WolServiceRequest::RequestLocales { names: vec!["Other".into()] }]
+    );
+}
+
+#[test]
+fn lobby_locale_queue_requests_listed_and_joined_users_in_batches_and_deduplicates() {
+    let mut visit = WolVisit::open(false);
+    visit.api = true;
+    visit.locales.insert("knownuser".into(), 3);
+    let globals = WolLobbyGlobals::default();
+
+    // Build 22 listed users: 1 already known (different case), 1 duplicate,
+    // and 21 distinct unknown users -> should emit 2 batches (20 + 1).
+    let mut listed = vec![
+        WolMember {
+            name: "KnownUser".into(),
+            ..WolMember::default()
+        },
+        WolMember {
+            name: "Alpha".into(),
+            ..WolMember::default()
+        },
+        WolMember {
+            name: "alpha".into(),
+            ..WolMember::default()
+        },
+    ];
+    for i in 1..=20 {
+        listed.push(WolMember {
+            name: format!("Player{i}"),
+            ..WolMember::default()
+        });
+    }
+
+    request_listed(Some(&mut visit), &globals, &listed);
+    let locale_batches: Vec<Vec<String>> = visit
+        .requests
+        .iter()
+        .filter_map(|req| match req {
+            WolServiceRequest::RequestLocales { names } => Some(names.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(locale_batches.len(), 2, "21 unknown users split into 20 + 1");
+    assert_eq!(locale_batches[0].len(), 20);
+    assert_eq!(locale_batches[0][0], "Alpha");
+    assert_eq!(locale_batches[1], vec!["Player20".to_string()]);
+    assert!(
+        !locale_batches
+            .iter()
+            .flatten()
+            .any(|n| n.eq_ignore_ascii_case("KnownUser")),
+        "already-known locale must not be re-requested"
+    );
+
+    // Re-listing while in flight must not emit duplicate RequestLocales.
+    visit.requests.clear();
+    request_listed(Some(&mut visit), &globals, &listed);
+    assert!(
+        !visit
+            .requests
+            .iter()
+            .any(|req| matches!(req, WolServiceRequest::RequestLocales { .. })),
+        "in-flight users must not be re-requested"
+    );
+
+    // Receiving a partial UserLocales reply populates visit.locales for the
+    // returned user and releases the entire front batch (including omitted
+    // offline users) so they do not leak in flight.
+    let strings = crate::app::strings::Strings::new(None);
+    let account = crate::app::frontend::online_owners::WolAccountOwner::default();
+    let _ = crate::app::shell_wol::persona::user_locales(
+        Some(&mut visit),
+        &account,
+        None,
+        &strings,
+        Ok(vec![("Alpha".into(), 5)]),
+    );
+    assert!(locale_name(Some(&visit), &strings, "ALPHA").is_some());
+    assert_eq!(visit.locale_in_flight_batches.len(), 1);
+    // Player1 was omitted from batch 0, so it can now be re-queued; Alpha is known.
+    visit.requests.clear();
+    visit.queue_locale("Player1");
+    visit.queue_locale("Alpha");
+    visit.flush_locale_queue();
+    assert_eq!(
+        visit.requests,
+        vec![WolServiceRequest::RequestLocales {
+            names: vec!["Player1".into()]
+        }]
+    );
+
+    // Failed UserLocales pops its batch, and clear_locale_queue resets all pending batches.
+    let _ = crate::app::shell_wol::persona::user_locales(
+        Some(&mut visit),
+        &account,
+        None,
+        &strings,
+        Err(0x8000_4005),
+    );
+    assert_eq!(visit.locale_in_flight_batches.len(), 1);
+    visit.clear_locale_queue();
+    assert!(visit.locale_in_flight_batches.is_empty());
+
+    // Without a live WOLAPI object, queueing is a no-op.
+    visit.api = false;
+    visit.requests.clear();
+    visit.queue_locale("Player20");
+    visit.flush_locale_queue();
+    assert!(visit.requests.is_empty());
+}

@@ -1,15 +1,16 @@
-//! The Mods page's New Mod: a mod folder that starts as the original game's
-//! main INI files, for the player to change. VERA-only; gamemd has no Mods
-//! folder. Each copy is the file the game folder gives with no mod in use,
-//! from an archive or loose, so an unchanged New Mod plays as the original
-//! game, and deleting its folder takes it away again (docs/en/modding.md).
+//! Make Your Own in Add Mod's box: a mod folder that starts as the original
+//! game's main INI files, for the player to change. VERA-only; gamemd has no
+//! Mods folder. Each copy is the file the game folder gives with no mod in
+//! use, from an archive or loose, so an unchanged new mod plays as the
+//! original game, and deleting its folder takes it away again
+//! (docs/en/modding.md).
 //!
 //! The Mods folder and its list are `app::mods`'; this only adds a folder.
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-/// The files New Mod copies, by the names the game reads them under: the
+/// The files a new mod copies, by the names the game reads them under: the
 /// rules, the art, the AI, the sounds, EVA's voice and the music.
 pub const COPIED: [&str; 6] = [
     "rulesmd.ini",
@@ -20,7 +21,7 @@ pub const COPIED: [&str; 6] = [
     "thememd.ini",
 ];
 
-/// The files New Mod writes for the player to fill in, every key commented
+/// The files a new mod gets for the player to fill in, every key commented
 /// out so that each changes nothing until the player takes a `;` away.
 const STARTERS: [(&str, &str); 2] = [
     // Every metadata line `assets::mod_definition::ModDefinition` reads, so the folder's name stays the
@@ -63,10 +64,10 @@ const STARTERS: [(&str, &str); 2] = [
 /// The name a translation that is no plain folder name gives way to.
 const FALLBACK_NAME: &str = "New Mod";
 
-/// How many folders of one name New Mod numbers before it gives up.
+/// How many folders of one name [`make`] numbers before it gives up.
 const MOST_OF_A_NAME: u32 = 99;
 
-/// The folder New Mod made.
+/// The folder [`make`] made.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Made {
     /// Its name in `Mods`.
@@ -104,7 +105,7 @@ pub fn make(
                 Err(error) => Some(Err(error)),
             }
         })
-        .unwrap_or_else(|| Err(io::Error::other("every New Mod name is taken")))?;
+        .unwrap_or_else(|| Err(io::Error::other("every name for a new mod is taken")))?;
     let mut copied = Vec::new();
     let filled = (|| {
         for file in COPIED {
@@ -113,13 +114,13 @@ pub fn make(
                     write_new(&dir.join(file), &bytes)?;
                     copied.push(file);
                 }
-                None => log::warn!("New Mod: the game has no {file}"),
+                None => log::warn!("New mod: the game has no {file}"),
             }
         }
         if copied.is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
-                "the game gave none of the files New Mod copies",
+                "the game gave none of the files a new mod copies",
             ));
         }
         STARTERS
@@ -178,8 +179,8 @@ mod tests {
         (root, paths)
     }
 
-    /// A game that gives the rules and the art, and nothing else New Mod asks
-    /// for.
+    /// A game that gives the rules and the art, and nothing else [`make`]
+    /// asks for.
     fn original(file: &str) -> Option<Vec<u8>> {
         match file {
             "rulesmd.ini" => Some(b"[General]\r\n".to_vec()),
@@ -246,7 +247,8 @@ mod tests {
     }
 
     /// A game that gives none of the files leaves no folder behind, and a
-    /// translated name that is no plain folder name gives way to New Mod.
+    /// translated name that is no plain folder name gives way to
+    /// [`FALLBACK_NAME`].
     #[test]
     fn new_mod_leaves_nothing_when_the_game_gives_nothing() {
         let (root, paths) = settings("nothing");

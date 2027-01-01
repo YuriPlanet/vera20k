@@ -49,6 +49,10 @@ Chơi trên máy tính HarmonyOS? Hãy thử [bản HRA20K không chính thức]
 
 ## Đóng góp
 
+VERA20K cần sự giúp sức của đủ mọi người, dù bạn lập trình, kiểm thử, dịch thuật, viết tài liệu,
+làm bản đồ hay hỗ trợ theo những cách khác. Cứ tham gia [VERA20K Discord](https://discord.gg/kmjRUn5m5F),
+chúng ta sẽ cùng giúp đỡ lẫn nhau.
+
 **Các PR được đánh giá cao** — tái cấu trúc mã, hiệu năng, tìm đường, UI/UX, trình tạo bản đồ ngẫu nhiên.
 
 Người đóng góp có thể nhận phụ trách các phần của engine, với nhiều tự do để thực hiện những thay
@@ -124,10 +128,10 @@ Mặc định, VERA20K dùng luật chơi của bản Yuri's Revenge gốc. Tron
 âm thanh, đồ họa và cách điều khiển hoặc bật các tính năng của VERA. Trò chơi lưu các tùy chọn
 trong `VERA.INI`. Các tùy chọn riêng của VERA nằm trong mục `[VERA]`.
 
-- **Mod:** trong **Options → Mods**, **Add Mod** cài một mod bạn đã tải về, còn **New Mod** bắt đầu một mod của riêng bạn. Mỗi mod có thư mục riêng trong `Mods`.
+- **Mod:** trong **Options → Mods**, **Add Mod** cài một mod bạn đã tải về, hoặc bắt đầu một mod của riêng bạn bằng **Make Your Own**. Mỗi mod có thư mục riêng trong `Mods`.
 - **Bản đồ:** đặt tệp `.map`, `.mpr` hoặc `.yrm` vào `Maps` để chơi trong Skirmish. Bản đồ bạn tải về khi chơi trực tuyến cũng được lưu ở đó.
 - **Nhạc:** đặt tệp WAV hoặc AUD vào `musics` và thêm tệp `music.ini` vào đó với `enable=yes` trong mục `[Music]`. Nhạc của bạn sẽ phát trong trận cùng với nhạc của trò chơi; với `ExclusiveMode=yes`, chỉ nhạc của bạn được phát.
-- **Đồ họa HD:** [gói đồ họa HD](../en/hd-art.md) được cài và chọn giống như một mod. Sau đó bật **HD art** trong **Options**.
+- **Đồ họa HD:** [gói đồ họa HD](../en/hd-art.md) được cài và chọn giống như một mod. Đồ họa của gói hiện ngay; bạn có thể tắt **HD art** trong **Options**.
 - **Ngôn ngữ:** tệp `vera20k.<language>.ini` thêm một ngôn ngữ hoặc thay đổi chữ trong trò chơi. Xem [hướng dẫn dịch](../../src/i18n/README.md).
 
 Thiết lập phòng chờ, mod và bản đồ có thể thay đổi luật chơi của từng trận. Mod và bản đồ có thể

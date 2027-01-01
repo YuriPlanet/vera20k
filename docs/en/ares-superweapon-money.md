@@ -44,9 +44,15 @@ sole owner of balances, spending and score:
   sidebar and automatic-launch admission (`0x10034E2F`, `0x100382F2`).
   A positive reward can be selected while the balance is negative.
   Queued ordinary zero-cost launches retain their native event handling.
-- Negative amounts use the existing Spend_Money owner. The full fee must be
-  available; no partial payment is accepted. The minimum signed i32 amount is
-  safely unaffordable by a signed wallet, never negated into an overflow.
+- Negative amounts use the existing Spend_Money owner. Sidebar and command
+  admission require the full fee and refuse with the superweapon's
+  owner-local `EVA.InsufficientFunds` cue; automatic launch checks also
+  require the full fee. These paths accept no partial payment. A Phobos
+  action 506 trigger launch calls Ares `Launch` directly: after a successful
+  Activate, the fee settles unconditionally through `TransactMoney`, so an
+  insufficient balance is spent down to zero without that refusal cue.
+  The minimum signed i32 amount is safely unaffordable by a signed wallet,
+  never negated into an overflow.
 - Positive amounts use Add_Credits and its existing wrapping i32 semantics.
   Rewards do not increment spending or score.
 - Readiness, supported configuration, required buildings and target/payload
@@ -57,6 +63,15 @@ sole owner of balances, spending and score:
   A declined effect does not pay a fee; ordinary readiness consumption still
   follows ClickFire. UnitDelivery accepts by enqueueing: later provider loss,
   blocked landing or save/reload cannot repeat settlement.
+- An active, online `Type=Battery` in charge-drain state 1 checks the
+  balance before starting its drain. After a reset, clicking in state 1
+  converts the elapsed recharge time into drain time. Activation settles
+  `Money.Amount` once. Stopping via a click, script or automatic fire
+  command needs no funds and gives no reward (Ares refuses a click that the
+  owner could not pay for again). Player commands still
+  respect automatic-only mode and `SW.UseAITargeting` constraints.
+  `SW.Unstoppable=yes` prevents an early stop. `Money.DrainAmount`
+  remains a separate periodic transaction.
 - Stock redirected powers retain the existing before-Launch settlement path;
   their activation-success boundaries still need separate ports.
 - The owner-local refusal cue defaults to the fixed EVA catalog's
@@ -98,7 +113,7 @@ Money-bearing two-stage configurations require a `PreClick=yes` source and a
 native mapping: `PreDependent`'s type/kind index selects an entry in
 `[SuperWeaponTypes]`. If several destinations match, registry order selects the
 first matching pair with money on either definition. Malformed half-pairs and
-charge-drain configurations remain refused; clearing a Chronosphere/Warp's
+two-stage charge-drain configurations remain refused; clearing a Chronosphere/Warp's
 phase flags does not turn its nonzero money setting into a supported single
 stage. Both source and destination clicks must be on the map.
 
@@ -144,8 +159,9 @@ and hash stream. The added nondefault state is hashed only for a paid workflow.
 This closes the mechanism described in [#2107](https://github.com/YuriPlanet/vera20k/issues/2107),
 subject to the evidence boundary below.
 
-Also excluded: charge-drain activation with `Money.Amount`, the reported
-donor's legacy SW.Money alias/test-range bypass and country restrictions.
+Other charge-drain types still reject activation with `Money.Amount`.
+The reported donor's legacy SW.Money alias, test-range bypass and country
+restrictions remain excluded.
 `Money.DrainAmount`/`Money.DrainDelay`, the common messages and
 `SW.AlwaysGranted` are described in [common keys](ares-superweapon-common.md).
 

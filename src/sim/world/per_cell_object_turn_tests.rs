@@ -38,7 +38,7 @@ fn output_arrival_fixture() -> (Simulation, RuleSet) {
             GameEntity::test_default_of_category(id, name, "Americans", cell.0, cell.1, category);
         entity.set_owner_for_test(sim.intern("Americans"));
         entity.set_type_ref_for_test(sim.intern(name));
-        if category == EntityCategory::Infantry {
+        if category.is_infantry() {
             entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Walk));
             entity
                 .navigation
@@ -50,7 +50,7 @@ fn output_arrival_fixture() -> (Simulation, RuleSet) {
         status
             .lifecycle_mut_for_test()
             .set_cell_marked_for_test(true);
-        if category == EntityCategory::Infantry {
+        if category.is_infantry() {
             status.set_in_playfield_for_test(false);
         }
     }

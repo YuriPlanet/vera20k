@@ -558,7 +558,7 @@ pub(super) fn has_occurred(
         }
         //71F28B selects the generic true tail71F1B4, no persistence write.
         EVENT_ANY => true,
-        _ => triggers.evaluate_event(condition, session.binary_frame(), entities, interner, rules),
+        _ => triggers.evaluate_event(condition, session.battle_frame(), entities, interner, rules),
     }
 }
 
@@ -610,12 +610,14 @@ pub(super) fn house_event_holds(
                 return true;
             }
             !house.base_projection().buildings().iter().any(|&id| {
-                entities.get_with_status(id).is_some_and(|(building, status)| {
-                    !status.in_limbo()
-                        && interner
-                            .object_type(building.type_ref(), rules)
-                            .is_some_and(|ty| ty.has_factory())
-                })
+                entities
+                    .get_with_status(id)
+                    .is_some_and(|(building, status)| {
+                        !status.in_limbo()
+                            && interner
+                                .object_type(building.type_ref(), rules)
+                                .is_some_and(|ty| ty.has_factory())
+                    })
             })
         }
         18 => houses

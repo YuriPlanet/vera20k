@@ -33,7 +33,11 @@ pub struct MainMenuOwner {
     shell_message_box: Option<ShellMessageBox>,
     options_dialog: Option<OptionsDialogState>,
     options_reopen_at: Option<Category>,
+    /// Kept while a child page (Keyboard, Profiles) rebuilds its Options parent.
+    options_have_map_module: bool,
     keyboard_dialog: Option<KeyboardState>,
+    #[cfg(target_os = "horizon")]
+    controller_dialog: Option<crate::app::input::controller::ControllerPage>,
 }
 
 impl MainMenuOwner {
@@ -130,6 +134,14 @@ impl MainMenuOwner {
         self.shell_message_box.take()
     }
 
+    pub fn set_options_have_map_module(&mut self, available: bool) {
+        self.options_have_map_module = available;
+    }
+
+    pub fn options_have_map_module(&self) -> bool {
+        self.options_have_map_module
+    }
+
     pub fn options_dialog(&self) -> Option<&OptionsDialogState> {
         self.options_dialog.as_ref()
     }
@@ -176,6 +188,40 @@ impl MainMenuOwner {
 
     pub fn take_keyboard_dialog(&mut self) -> Option<KeyboardState> {
         self.keyboard_dialog.take()
+    }
+
+    #[cfg(target_os = "horizon")]
+    pub fn controller_dialog(&self) -> Option<&crate::app::input::controller::ControllerPage> {
+        self.controller_dialog.as_ref()
+    }
+
+    #[cfg(target_os = "horizon")]
+    pub fn controller_dialog_mut(
+        &mut self,
+    ) -> Option<&mut crate::app::input::controller::ControllerPage> {
+        self.controller_dialog.as_mut()
+    }
+
+    #[cfg(target_os = "horizon")]
+    pub fn controller_dialog_slot_mut(
+        &mut self,
+    ) -> &mut Option<crate::app::input::controller::ControllerPage> {
+        &mut self.controller_dialog
+    }
+
+    #[cfg(target_os = "horizon")]
+    pub fn take_controller_dialog(&mut self) -> Option<crate::app::input::controller::ControllerPage> {
+        self.controller_dialog.take()
+    }
+
+    #[cfg(target_os = "horizon")]
+    pub fn keyboard_and_controller_slots_mut(
+        &mut self,
+    ) -> (
+        &mut Option<KeyboardState>,
+        &mut Option<crate::app::input::controller::ControllerPage>,
+    ) {
+        (&mut self.keyboard_dialog, &mut self.controller_dialog)
     }
 
     /// Whether any main-menu modal dialog (message box, options, keyboard) is open.
@@ -375,20 +421,34 @@ impl ShellMessageBox {
             self.purpose,
             ShellMessageBoxPurpose::ShellMenu(_)
                 | ShellMessageBoxPurpose::ModRestart(_)
-                | ShellMessageBoxPurpose::ModFiles(_)
                 | ShellMessageBoxPurpose::ModMade(_)
         ) || self.is_mod_import()
-            || self.is_android_mods_box()
+            || self.is_copilot_offer()
+            || self.is_mods_box()
     }
 
-    fn is_android_mods_box(&self) -> bool {
-        #[cfg(target_os = "android")]
-        return matches!(
+    fn is_copilot_offer(&self) -> bool {
+        #[cfg(any(
+            windows,
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "android"
+        ))]
+        return matches!(self.purpose, ShellMessageBoxPurpose::UseCopilot(_));
+        #[cfg(not(any(
+            windows,
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "android"
+        )))]
+        return false;
+    }
+
+    fn is_mods_box(&self) -> bool {
+        matches!(
             self.purpose,
             ShellMessageBoxPurpose::ModNotice | ShellMessageBoxPurpose::ModDelete(_)
-        );
-        #[cfg(not(target_os = "android"))]
-        false
+        )
     }
 
     pub fn is_mod_import(&self) -> bool {
@@ -409,6 +469,21 @@ impl ShellMessageBox {
             target_os = "android"
         )))]
         false
+    }
+
+    /// A mod of the library on its way here: how many of its bytes have
+    /// arrived, and of how many.
+    pub fn mod_download(&self) -> Option<(u64, u64)> {
+        #[cfg(any(
+            windows,
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "android"
+        ))]
+        if let ShellMessageBoxPurpose::ModImport(import) = &self.purpose {
+            return import.download_progress();
+        }
+        None
     }
 
     pub fn menu_settings(
@@ -445,7 +520,7 @@ pub enum ShellMessageBoxPurpose {
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     UpdateCheck,
     Notice,
-    ModRestart(Option<String>),
+    ModRestart(Vec<String>),
     #[cfg(any(
         windows,
         target_os = "macos",
@@ -460,21 +535,18 @@ pub enum ShellMessageBoxPurpose {
         target_os = "android"
     ))]
     ModAddChoice(String),
+    /// Asks whether to use the co-pilot file Get Mods just installed.
+    #[cfg(any(
+        windows,
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "android"
+    ))]
+    UseCopilot(String),
     #[cfg(target_os = "android")]
     ModExportChoice(String),
-    ModFiles(ModFilesBox),
     #[cfg_attr(target_os = "android", allow(dead_code))]
     ModMade(std::path::PathBuf),
-    #[cfg(target_os = "android")]
     ModNotice,
-    #[cfg(target_os = "android")]
-    ModDelete(String),
-}
-
-/// The boxes of the Mods page's Check Files, in order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ModFilesBox {
-    Reading,
-    Found,
-    Offer,
+    ModDelete(crate::app::mod_library::Removal),
 }

@@ -48,8 +48,7 @@ pub async fn lobby_sign_in(
 
 #[tauri::command]
 pub async fn lobby_sign_out(app: AppHandle, lobby: State<'_, LobbyManager>) -> Result<(), String> {
-    lobby.sign_out(&app).await;
-    Ok(())
+    lobby.explicit_sign_out(&app).await
 }
 
 #[tauri::command]
@@ -449,6 +448,7 @@ pub async fn lobby_launch_online_match(
             map_path.as_deref(),
             back_to_room,
             tournament,
+            None,
         )
         .await
 }
@@ -471,19 +471,48 @@ pub async fn lobby_resume_online_match(
     tournament: Option<i32>,
 ) -> Result<LaunchResponse, String> {
     lobby
-        .resume_online_match(
+        .launch_online_match(
             &app,
             &running,
             &vera_bin,
             &ra2_dir,
             mod_folder.as_deref(),
-            &match_id,
             &game_started,
             &host_options,
-            &pings,
             map_path.as_deref(),
             back_to_room,
             tournament,
+            Some((&match_id, &pings)),
         )
+        .await
+}
+
+#[tauri::command]
+pub async fn lobby_rejoin_offer(
+    lobby: State<'_, LobbyManager>,
+    running: State<'_, RunningEngine>,
+) -> Result<Option<crate::lobby_v4::rejoin::RejoinOffer>, String> {
+    if running.busy() {
+        return Ok(None);
+    }
+    Ok(lobby.rejoin_offer().await)
+}
+
+#[tauri::command]
+pub fn lobby_forget_rejoin(match_id: String) {
+    vera20k_util::util::match_rejoin::forget(&crate::lobby_v4::rejoin::directory(), &match_id);
+}
+
+#[tauri::command]
+pub async fn lobby_rejoin_saved(
+    app: AppHandle,
+    lobby: State<'_, LobbyManager>,
+    running: State<'_, RunningEngine>,
+    vera_bin: String,
+    ra2_dir: String,
+    match_id: String,
+) -> Result<crate::lobby_v4::rejoin::RejoinedGame, String> {
+    lobby
+        .rejoin_saved(&app, &running, &vera_bin, &ra2_dir, &match_id)
         .await
 }
