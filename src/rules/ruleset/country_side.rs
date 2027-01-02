@@ -7,7 +7,8 @@ use crate::rules::warhead_type::WarheadType;
 use crate::util::native_x87::{NativeF32Bits, NativeF64Bits};
 
 use super::{
-    CountryDifficultyBiases, CountryIdx, CountryRules, RuleSet, STOCK_UNKNOWN_INSIGNIA, SideIdx,
+    BuildingTypeSelectAdmission, CountryDifficultyBiases, CountryIdx, CountryRules, RuleSet,
+    STOCK_UNKNOWN_INSIGNIA, SideIdx,
 };
 
 impl RuleSet {
@@ -735,61 +736,153 @@ impl RuleSet {
     }
 
     /// Phobos `MindControl.IgnoreSize`: the type's own nullable, then
-    /// `[General]`, constructor default true.
-    #[cfg(feature = "phobos")]
+    /// `[General]`, constructor default true; stock node counting when Phobos
+    /// is off.
     pub fn mind_control_ignore_size_for(&self, ty: &ObjectType) -> bool {
-        ty.mind_control_ignore_size
-            .unwrap_or(self.mind_control.mind_control_ignore_size)
+        if self.phobos() {
+            ty.mind_control_ignore_size
+                .unwrap_or(self.mind_control.mind_control_ignore_size)
+        } else {
+            true
+        }
     }
 
     /// Phobos `MultiMindControl.ReleaseVictim`: the type's own nullable, then
-    /// `[General]`, constructor default false.
-    #[cfg(feature = "phobos")]
+    /// `[General]`, constructor default false; off when Phobos is off.
     pub fn multi_mind_control_release_victim_for(&self, ty: &ObjectType) -> bool {
-        ty.multi_mind_control_release_victim
-            .unwrap_or(self.mind_control.multi_mind_control_release_victim)
+        self.phobos()
+            && ty
+                .multi_mind_control_release_victim
+                .unwrap_or(self.mind_control.multi_mind_control_release_victim)
+    }
+
+    /// Phobos `FootExt::UpdateTypeData`: the old type's
+    /// `Convert.ResetMindControl=` (nullable), then `[General]` (false).
+    pub fn convert_reset_mind_control_for(&self, ty: &ObjectType) -> bool {
+        self.phobos()
+            && ty
+                .convert_reset_mind_control
+                .unwrap_or(self.mind_control.convert_reset_mind_control)
+    }
+
+    /// Phobos `Overload.Count=`: the type's nullable list, then
+    /// `[CombatDamage] OverloadCount=`.
+    pub fn overload_count_for<'a>(&'a self, ty: &'a ObjectType) -> &'a [i32] {
+        if self.phobos()
+            && let Some(count) = &ty.overload_count
+        {
+            return count;
+        }
+        &self.mind_control.overload_count
+    }
+
+    /// Phobos `Overload.Damage=`: the type's nullable list, then
+    /// `[CombatDamage] OverloadDamage=`.
+    pub fn overload_damage_for<'a>(&'a self, ty: &'a ObjectType) -> &'a [i32] {
+        if self.phobos()
+            && let Some(damage) = &ty.overload_damage
+        {
+            return damage;
+        }
+        &self.mind_control.overload_damage
+    }
+
+    /// Phobos `Overload.Frames=`: the type's nullable list, then
+    /// `[CombatDamage] OverloadFrames=`.
+    pub fn overload_frames_for<'a>(&'a self, ty: &'a ObjectType) -> &'a [i32] {
+        if self.phobos()
+            && let Some(frames) = &ty.overload_frames
+        {
+            return frames;
+        }
+        &self.mind_control.overload_frames
+    }
+
+    /// Phobos `Overload.DeathSound=`: the type's nullable sound index, then
+    /// `[AudioVisual] MasterMindOverloadDeathSound=`. An explicit `none`
+    /// silences the cue.
+    pub fn overload_death_sound_for<'a>(&'a self, ty: &'a ObjectType) -> Option<&'a str> {
+        if self.phobos()
+            && let Some(cue) = &ty.overload_death_sound
+        {
+            return cue.as_deref();
+        }
+        self.mind_control.overload_sound.as_deref()
+    }
+
+    /// Phobos `Overload.ParticleSys=`: the type's nullable particle-system
+    /// name, then `[CombatDamage] DefaultSparkSystem=`.
+    pub fn overload_particle_system_for<'a>(&'a self, ty: &'a ObjectType) -> Option<&'a str> {
+        if self.phobos()
+            && let Some(name) = &ty.overload_particle_sys
+            && self.ps_type_id_by_name(name).is_some()
+        {
+            return Some(name);
+        }
+        self.combat_damage.default_spark_system.as_deref()
+    }
+
+    /// Phobos `Overload.ParticleSysCount=`: the type's nullable count, then
+    /// `[CombatDamage] Overload.ParticleSysCount=` (constructor 5). Stock
+    /// builds always spawn five spark systems.
+    pub fn overload_particle_system_count_for(&self, ty: &ObjectType) -> i32 {
+        if !self.phobos() {
+            return 5;
+        }
+        if let Some(count) = ty.overload_particle_sys_count {
+            return count;
+        }
+        self.mind_control.overload_particle_system_count
     }
 
     /// Phobos `MindControlLink.VisibleToHouse`: the type's own nullable, then
     /// `[General]`, constructor default All.
-    #[cfg(feature = "phobos")]
     pub fn mind_control_link_visible_to_house_for(
         &self,
         ty: &ObjectType,
     ) -> crate::rules::phobos_shields::AffectedHouse {
-        ty.mind_control_link_visible_to_house
-            .unwrap_or(self.mind_control.mind_control_link_visible_to_house)
+        if self.phobos() {
+            ty.mind_control_link_visible_to_house
+                .unwrap_or(self.mind_control.mind_control_link_visible_to_house)
+        } else {
+            crate::rules::phobos_shields::AffectedHouse::ALL
+        }
     }
 
-    /// Type-select admission for a structure.
+    /// Type-select ID-match admission for a structure type.
     ///
-    /// The native ID match (`0x00732C30`) admits a building of a listed type
-    /// when CanBeSelectedNow (vt+0x13C) answers true or its type has
-    /// `UndeploysInto=` (`0x00732C61..0x00732C83`). A building's
-    /// CanBeSelectedNow (`0x00459C00`) first asks `0x00465D40`, true only for
-    /// a 1x1 `UndeploysInto=` type, so retail YR admits exactly the
-    /// `UndeploysInto=` buildings. RA2's ID match (game.exe `0x006F7610`)
-    /// compares IDs only, and its candidate filter (`0x006F6FE0`) has no
-    /// building test, so in RA2 mode every building of a listed type is
-    /// admitted. Phobos's hook makes `0x00465D40` answer true
-    /// during the ID match under `BuildingTypeSelectable`, with Ares and Phobos
-    /// running, which gives YR the same practical answer.
-    /// RESIDUAL: with the Phobos switch on, native still applies
-    /// CanBeSelectedNow's TechnoClass checks (`0x006FC030`); this admits every
-    /// building of the type.
-    pub fn structure_type_selectable(&self, id: &str) -> bool {
+    /// The native ID match (`0x00732C30`) admits a building when its
+    /// `CanBeSelectedNow` virtual (`0x00459C00`) answers true or when its type
+    /// has `UndeploysInto=` (`0x00732C61..0x00732C83`). CanBeSelectedNow first
+    /// asks the type test `0x00465D40`; Ares `MassSelectable=` (`0x00459C03`)
+    /// overrides that answer, and Phobos `BuildingTypeSelectable` makes it true
+    /// during the ID match while Ares and Phobos run. The caller still applies
+    /// the TechnoClass checks (`0x006FC030`) to the `CanBeSelectedNow` arm.
+    /// RA2's ID match compares IDs only, and YR's `UndeploysInto=` arm bypasses
+    /// CanBeSelectedNow, so both admit without those checks.
+    pub fn building_type_select_admission(&self, id: &str) -> BuildingTypeSelectAdmission {
         if self.ra2() {
-            return true;
+            return BuildingTypeSelectAdmission::Unconditional;
         }
-        if self.ares && self.phobos && self.general.building_type_selectable {
-            return true;
+        let phobos_hook = self.ares && self.phobos && self.general.building_type_selectable;
+        let Some(object) = self.object(id) else {
+            return if phobos_hook {
+                BuildingTypeSelectAdmission::CanBeSelectedNow
+            } else {
+                BuildingTypeSelectAdmission::Refused
+            };
+        };
+        if object.undeploys_into.is_some() {
+            return BuildingTypeSelectAdmission::Unconditional;
         }
-        // VERA `PerFactoryQueues=yes`: T also selects factories of a type.
-        self.object(id).is_some_and(|object| {
-            object.is_1x1_with_undeploy()
-                || object.undeploys_into.is_some()
-                || (self.general.per_factory_queues && object.has_factory())
-        })
+        if object.band_selectable_in_with_type_query_hook(
+            self.general.per_factory_queues,
+            phobos_hook,
+        ) {
+            BuildingTypeSelectAdmission::CanBeSelectedNow
+        } else {
+            BuildingTypeSelectAdmission::Refused
+        }
     }
 
     /// Phobos `[AudioVisual] MissingCameo=`: the file a cameo with no art

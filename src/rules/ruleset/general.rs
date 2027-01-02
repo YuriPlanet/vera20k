@@ -1475,6 +1475,11 @@ pub struct GeneralRules {
     /// aims its Force Shield at the alerted cell while the alert is younger
     /// (`HouseClass::AI_TryFireSW`, `0x00509A7F..0x00509A99`).
     pub ai_super_defense_frames: i32,
+    /// Phobos `[General] AISuperWeaponDelay=`: `None` keeps the stock
+    /// 106..112 frame AI superweapon check timer. A set value (including 0
+    /// and negatives) replaces it through a per-house timer that counts the
+    /// configured delay; zero or negative checks every frame.
+    pub phobos_ai_super_weapon_delay: Option<i32>,
     /// `[General] AIIonCannon*Value=`: what a computer house values an enemy
     /// object by when it aims a superweapon.
     pub ai_ion_cannon_values: AiIonCannonValues,
@@ -2078,6 +2083,27 @@ pub struct GeneralRules {
     /// unit answers NEED_TO_MOVE with ROGER, before that contact is
     /// transferred or sent away.
     pub phobos_building_radio_link_sync_owner: bool,
+    /// Phobos `[General] NoQueueUpToEnter=` (`Valueable<bool>` default false):
+    /// allied passengers near a transport board it without waiting in line,
+    /// and allied foot/vehicles near a `Passengers>0` building enter it
+    /// directly.
+    pub phobos_no_queue_up_to_enter: bool,
+    /// Phobos `[General] NoQueueUpToEnter.Buildings=` (`Nullable<bool>`):
+    /// building fallback for `NoQueueUpToEnter`; `None` inherits the general
+    /// value. Ares tunnels are never changed by this feature.
+    pub phobos_no_queue_up_to_enter_buildings: Option<bool>,
+    /// Phobos `[General] NoQueueUpToEnter.BoardDistance=` (`Valueable<int>`
+    /// default 384): square lepton distance under which a passenger may board
+    /// a no-queue transport.
+    pub phobos_no_queue_up_to_enter_board_distance: i32,
+    /// Phobos `[General] NoQueueUpToUnload=` (`Valueable<bool>` default
+    /// false): a transport unloads every passenger in one dispatch instead of
+    /// spacing them apart.
+    pub phobos_no_queue_up_to_unload: bool,
+    /// Phobos `[General] NoQueueUpToUnload.Buildings=` (`Nullable<bool>`):
+    /// building fallback for `NoQueueUpToUnload`; `None` inherits the general
+    /// value.
+    pub phobos_no_queue_up_to_unload_buildings: Option<bool>,
 
     // -- Chrono warp delay constants --
     /// Post-warp lock duration in game frames (ChronoDelay= in [General]).
@@ -2711,6 +2737,11 @@ impl Default for GeneralRules {
             ares_enabled: None,
             kratos_enabled: None,
             phobos_enabled: None,
+            phobos_no_queue_up_to_enter: false,
+            phobos_no_queue_up_to_enter_buildings: None,
+            phobos_no_queue_up_to_enter_board_distance: 384,
+            phobos_no_queue_up_to_unload: false,
+            phobos_no_queue_up_to_unload_buildings: None,
             max_waypoint_path_length: 15,
             talk_bubble_time: 300,
             flash_frame_time: 7,
@@ -3032,6 +3063,7 @@ impl Default for GeneralRules {
             ai_super_defense_probability: Vec::new(),
             ai_super_defense_distance: 10,
             ai_super_defense_frames: 25,
+            phobos_ai_super_weapon_delay: None,
             ai_ion_cannon_values: AiIonCannonValues::default(),
             psychic_dominator_activate_sound: None,
             genetic_mutator_activate_sound: None,

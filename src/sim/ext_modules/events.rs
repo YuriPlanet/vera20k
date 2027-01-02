@@ -133,9 +133,18 @@
 //!   misses hits without a projectile (`ModuleEvent::hits`).
 //! - The other 4.3 events answer `Unsupported`: `SpawnFire`, `MissionChanged`
 //!   (`ext_modules::control`),
-//!   `HouseTransfer` (before ChangeOwner, which would have to recheck),
-//!   the modifier events and `ProductionCancelled` (House Abandon 0x004FAA10
-//!   also settles every delivery).
+//!   `HouseTransfer` (before ChangeOwner, which would have to recheck) and
+//!   the modifier events.
+//! - StandardPlayer-only economic lifecycle events: `ProductionCancelled`
+//!   (1025) is raised after a real native `AbandonProduction` refund credits
+//!   the owner (`AbandonTail`), with the exact held product serial, owner
+//!   house, product type, refund and remaining balance. `Sold` (1066) and
+//!   `SaleRefund` (1067) are raised at the native refund credit of a completed
+//!   building sale or Ares repair-depot unit sale. `RepairToggled` (1068) is
+//!   raised after the native ToggleRepair command actually flips an own
+//!   building's RepairByte. All are global for a StandardPlayer seat only;
+//!   foreign houses, hidden objects, illegal payloads and compatibility or
+//!   non-standard listeners are filtered.
 
 use super::SimExtModulesExt;
 use super::triggers::SimExtTriggers;
@@ -152,12 +161,15 @@ use vera20k_wasm_ext::triggers::{
 };
 use vera20k_wasm_ext::triggers::{
     EVENT_CLOAKED, EVENT_COMMANDED, EVENT_DECLOAKED, EVENT_DEPLOYED, EVENT_EXPERIENCE_GAINED,
-    EVENT_ORDER_REFUSED, EVENT_ORDER_SUCCEEDED, EVENT_PROJECTILE_INCOMING, EVENT_PROMOTED,
-    EVENT_TARGET_CHANGED,
+    EVENT_ORDER_REFUSED, EVENT_ORDER_SUCCEEDED, EVENT_ORDER_DISPATCHED, EVENT_FACTORY_PRODUCT_ABANDONED, EVENT_PROJECTILE_INCOMING, EVENT_PROMOTED,
+    EVENT_BOMB_EXPLODED, EVENT_C4_EXPLODED, EVENT_ENGINEER_REPAIRED, EVENT_C4_PLANTED, EVENT_GRINDER_REFUND,
+    EVENT_PRODUCTION_CANCELLED, EVENT_REPAIR_TOGGLED, EVENT_SALE_REFUND, EVENT_SOLD,
+    EVENT_SUICIDE_DETONATED, EVENT_TARGET_CHANGED,
 };
 use vera20k_wasm_ext::{Invalid, Status, VarScope, property_id, property_name};
 
 use super::triggers::variable_scope;
+use super::triggers::EVENT_SPIED_BY;
 use super::{Host, ModuleEvent, Ref, decode_ref, house_ref, techno_type};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
@@ -366,7 +378,16 @@ impl Host<'_, '_> {
             | EVENT_SUPER_WEAPON_LAUNCHED
             | EVENT_HOUSE_POWER_POLL
             | EVENT_ORDER_REFUSED => TriggerScope::Global,
-            EVENT_ORDER_SUCCEEDED if self.is_standard_player() => TriggerScope::Global,
+            // Subject-bearing StandardPlayer events are initially house-wide;
+            // bind_trigger may narrow an eligible trigger to object scope.
+            EVENT_ORDER_SUCCEEDED | EVENT_ORDER_DISPATCHED | EVENT_FACTORY_PRODUCT_ABANDONED
+            | EVENT_PRODUCTION_CANCELLED | EVENT_SOLD | EVENT_SALE_REFUND | EVENT_REPAIR_TOGGLED
+            | EVENT_GRINDER_REFUND | EVENT_SUICIDE_DETONATED | EVENT_BOMB_EXPLODED
+            | EVENT_C4_PLANTED | EVENT_C4_EXPLODED | EVENT_ENGINEER_REPAIRED
+            | EVENT_KILLED | EVENT_TRANSPORT_ENTERED | EVENT_TRANSPORT_EXITED | EVENT_SPIED_BY
+            | EVENT_HOUSE_TRANSFERRED | EVENT_DEPLOYED | EVENT_BIRTH
+            | EVENT_PASSENGER_ADDED | EVENT_PASSENGER_REMOVED | EVENT_COMMANDED
+                if self.is_standard_player() => TriggerScope::Global,
             // A registered module event: object or global as registered.
             EVENT_MODULE => match self.sim.ext_modules().ini().event_is_global(def.id) {
                 Some(true) => TriggerScope::Global,

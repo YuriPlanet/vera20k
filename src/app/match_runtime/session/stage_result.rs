@@ -14,7 +14,10 @@ use crate::sim::campaign_carry_over::StageCarryOver;
 use crate::sim::house_state::HouseOutcomeKind;
 use crate::sim::world::Simulation;
 
-use super::{CampaignQuorum, MatchSession, NetworkPhase, NetworkReturnContext, NetworkRoomReturn};
+use super::{
+    CampaignQuorum, CampaignResume, MatchSession, NetworkPhase, NetworkReturnContext,
+    NetworkRoomReturn,
+};
 
 const VOTE_TIMEOUT_MS: u64 = 120_000;
 const HANDOFF_TIMEOUT_MS: u64 = 15_000;
@@ -525,6 +528,7 @@ impl MatchSession {
             connections,
             room_return,
             campaign_abort_pending,
+            ..
         } = &network.phase
         else {
             anyhow::bail!("a campaign result follows its frozen start");
@@ -747,6 +751,7 @@ impl MatchSession {
                     connections,
                     room_return,
                     campaign_abort_pending: false,
+                    begun: false,
                 };
                 Ok(StageHandoff::Lan(LoadingStartup::Network(startup)))
             }
@@ -755,7 +760,7 @@ impl MatchSession {
                     room_return: NetworkRoomReturn::Wol {
                         dropships: room_return.dropships(),
                         cooperative: None,
-                        campaign: Some(Box::new(room)),
+                        campaign: Some(Box::new(CampaignResume { room, voted: true })),
                     },
                 };
                 Ok(StageHandoff::Wol)
@@ -979,6 +984,186 @@ mod tests {
         assert_eq!(session.network_source_owner(0).as_deref(), Some("Bravo"));
     }
 
+    /// The opening mission, won with 310 credits for Alpha and 470 for Bravo.
+    fn won_opening(manifest: &CampaignManifest) -> CampaignResult {
+        let mut sim = Simulation::new();
+        for (name, credits) in [("Alpha", 310), ("Bravo", 470)] {
+            let owner = sim.intern(name);
+            let mut house = crate::sim::house_state::HouseState::new(owner, 0, None, true, 0, 0);
+            house.economy_mut_for_test().set_credits_for_test(credits);
+            sim.register_house(house);
+        }
+        CampaignResult::capture(
+            manifest,
+            &room(manifest, "Opening", StageCarryOver::default()),
+            &sim,
+            HouseOutcomeKind::Victory,
+            0,
+            &[0, 1],
+        )
+        .unwrap()
+    }
+
+    /// What the host of a room gets back, online or on the local network.
+    fn host_return(online: bool, campaign: Option<CampaignResume>) -> NetworkRoomReturn {
+        let campaign = campaign.map(Box::new);
+        if online {
+            NetworkRoomReturn::Wol {
+                dropships: true,
+                cooperative: None,
+                campaign,
+            }
+        } else {
+            NetworkRoomReturn::LanHost {
+                dropships: true,
+                campaign,
+            }
+        }
+    }
+
+    /// The host's game once `room`'s mission is to be loaded.
+    fn hosted_mission(
+        manifest: &CampaignManifest,
+        room: CampaignRoom,
+        online: bool,
+    ) -> MatchSession {
+        let mut session = lan_campaign_fixture(manifest, room, true);
+        if online {
+            session.network.as_mut().unwrap().return_context = NetworkReturnContext::Wol;
+        }
+        session.set_network_room_return(host_return(online, None));
+        session
+    }
+
+    fn back_in_lobby(mut session: MatchSession) -> NetworkRoomReturn {
+        session.return_to_network_lobby().unwrap();
+        assert!(session.campaign_room().is_none(), "no room is open yet");
+        session.take_network_room_return()
+    }
+
+    /// The room comes back on the mission whose start was called off, the
+    /// first or a later one with what it carried over, and its host starts it.
+    /// A mission that began is over, however it was left.
+    #[test]
+    fn a_called_off_start_keeps_its_mission_and_one_that_began_does_not() {
+        let manifest = manifest();
+        let won = won_opening(&manifest).plans()[2].clone();
+        assert!(!won.carry.is_empty());
+        for (stage, carry) in [
+            ("Opening", StageCarryOver::default()),
+            (won.stage.as_str(), won.carry.clone()),
+        ] {
+            let mission = room(&manifest, stage, carry);
+            for online in [false, true] {
+                let mut session = hosted_mission(&manifest, mission.clone(), online);
+                let kept = CampaignResume {
+                    room: mission.clone(),
+                    voted: false,
+                };
+                assert_eq!(
+                    back_in_lobby(session.clone()),
+                    host_return(online, Some(kept))
+                );
+                session.note_match_begun();
+                assert_eq!(back_in_lobby(session), host_return(online, None));
+            }
+            // A guest on the local network goes back to the host's room, and
+            // who has none to go back to stays without one.
+            let guest = NetworkRoomReturn::LanGuest {
+                host: "Host".into(),
+                game_id: 7,
+                until: None,
+            };
+            for unchanged in [guest, NetworkRoomReturn::Lobby] {
+                let mut session = hosted_mission(&manifest, mission.clone(), false);
+                session.set_network_room_return(unchanged.clone());
+                assert_eq!(back_in_lobby(session), unchanged);
+            }
+        }
+    }
+
+    /// A player who leaves while the others load calls the start off.
+    #[test]
+    fn a_player_lost_while_loading_leaves_the_mission_in_the_room() {
+        let manifest = manifest();
+        let mission = room(&manifest, "Opening", StageCarryOver::default());
+        let mut session = hosted_mission(&manifest, mission.clone(), true);
+        assert!(session.retire_network_start_on_departure(0));
+        let kept = CampaignResume {
+            room: mission,
+            voted: false,
+        };
+        assert_eq!(back_in_lobby(session), host_return(true, Some(kept)));
+    }
+
+    /// The mission after a vote has a start of its own, which can be called
+    /// off although the one before had begun. On the local network it loads at
+    /// once, online the voted room opens for it first.
+    #[test]
+    fn the_mission_after_a_vote_can_be_called_off_too() {
+        let manifest = manifest();
+        for online in [false, true] {
+            let opening = room(&manifest, "Opening", StageCarryOver::default());
+            let mut session = hosted_mission(&manifest, opening, online);
+            session.note_match_begun();
+
+            let mut result = won_opening(&manifest);
+            let won = result.plans()[2].clone();
+            let next = room(&manifest, &won.stage, won.carry);
+            let host = quorum(&[0, 1], 1, 1);
+            result.record_vote(0, won.choice);
+            result.record_vote(1, won.choice);
+            result.update(&host, 0);
+            let start = campaign_fixture_start(&manifest, &next);
+            result.verify_start(next.clone(), start, 1, 0).unwrap();
+            result.receive(&host, 0, Signal::StageAccepted(won.choice), 0);
+            let begin = result.outgoing(&host, 0).unwrap();
+            result.confirm_send(&begin.0, begin.1, 1, 0, sent_batch());
+            session.open_campaign_result(result).unwrap();
+            assert_eq!(
+                back_in_lobby(session.clone()),
+                host_return(online, None),
+                "the players have not agreed yet"
+            );
+
+            let begun = Signal::StageBegun(won.choice);
+            session.receive_campaign_stage_signal(&host, 0, begun, None, 1, None);
+            session.update_campaign_vote(&host, 1);
+            session.commit_campaign_stage(1).unwrap();
+            let kept = CampaignResume {
+                room: next,
+                voted: online,
+            };
+            assert_eq!(
+                back_in_lobby(session.clone()),
+                host_return(online, Some(kept))
+            );
+            if !online {
+                session.note_match_begun();
+                assert_eq!(back_in_lobby(session), host_return(online, None));
+            }
+        }
+    }
+
+    #[test]
+    fn a_called_off_start_of_an_ordinary_room_brings_no_campaign() {
+        for online in [false, true] {
+            let mut session = MatchSession::default();
+            session.enter_network(if online {
+                NetworkReturnContext::Wol
+            } else {
+                NetworkReturnContext::LanLobby
+            });
+            session
+                .accept_network_setup(super::super::tests::network_fixture(), true, None, false)
+                .unwrap();
+            session.prepare_network_timing(2, || 0).unwrap();
+            session.freeze_network_start(73, None).unwrap();
+            session.set_network_room_return(host_return(online, None));
+            assert_eq!(back_in_lobby(session), host_return(online, None));
+        }
+    }
+
     #[test]
     fn a_watcher_cannot_vote_or_change_the_ballot_after_it_leaves() {
         let mut result = result();
@@ -1100,24 +1285,8 @@ mod tests {
     #[test]
     fn branch_handoff_keeps_each_house_and_a_begin_at_the_guest_deadline() {
         let manifest = manifest();
-        let previous = room(&manifest, "Opening", StageCarryOver::default());
-        let mut sim = Simulation::new();
-        for (name, credits) in [("Alpha", 310), ("Bravo", 470)] {
-            let owner = sim.intern(name);
-            let mut house = crate::sim::house_state::HouseState::new(owner, 0, None, true, 0, 0);
-            house.economy_mut_for_test().set_credits_for_test(credits);
-            sim.register_house(house);
-        }
         // Slot order deliberately differs from the room coordinator.
-        let mut host = CampaignResult::capture(
-            &manifest,
-            &previous,
-            &sim,
-            HouseOutcomeKind::Victory,
-            0,
-            &[0, 1],
-        )
-        .unwrap();
+        let mut host = won_opening(&manifest);
         let mut guest = host.clone();
         assert!(
             host.plans()[0].carry.is_empty(),

@@ -182,7 +182,7 @@ fn an_army_way_weighs_the_enemy_that_beat_it_back() {
 fn a_ground_way_detours_around_a_thin_cliff_splitting_a_tile() {
     use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid, zone_class};
     use crate::rules::locomotor_type::MovementZone;
-    use crate::sim::pathfinding::{PathGrid, passability::LandType, zone_map::ZoneGrid};
+    use crate::sim::pathfinding::{LandType, PathGrid, test_support::ZoneGrid};
 
     // 80x80 ground arena with a 2-cell vertical cliff at x = 41..=42 (inside
     // tile tx = 10, which spans x = 40..=43!) for y = 20..=60. An opening
@@ -273,17 +273,73 @@ fn a_ground_way_takes_a_bridge_an_engineer_just_repaired() {
     let way = |sim: &Simulation| {
         let reach = super::super::army::reach_at(sim, MovementZone::Normal, from).unwrap();
         let dangers = Dangers::cover(Vec::new(), &[], (33, 33));
-        find(sim, &dangers, &[], 400, Some(reach), from, to, &[]).expect("the ford joins the banks")
+        let way = find(sim, &dangers, &[], 400, Some(reach), from, to, &[])
+            .expect("the ford joins the banks");
+        let column =
+            army(sim, &dangers, &[], 400, Some(reach), from, to).expect("the army can get across");
+        assert_eq!(column.path, way.path);
+        way
     };
     let uses_ford = |way: &Way| way.path.iter().any(|&(_, y)| y >= 24);
     let broken = way(&sim);
     assert!(uses_ford(&broken), "{:?}", broken.path);
 
-    assert!(
-        repair_from_engineer(&mut sim, &rules, engineer, &mut FrameEffects::default()).unwrap()
-    );
+    repair_from_engineer(&mut sim, &rules, engineer, &mut FrameEffects::default()).unwrap();
     assert!(sim.rebuild_dynamic_navigation(&rules));
     let repaired = way(&sim);
     assert!(!uses_ford(&repaired), "{:?}", repaired.path);
     assert!(repaired.path.len() < broken.path.len());
+}
+
+#[test]
+fn an_army_uses_the_distant_ramp_even_when_both_cliff_edges_share_a_zone() {
+    use crate::map::resolved_terrain::{test_clear_cell, test_grid};
+    use crate::rules::locomotor_type::MovementZone;
+    use crate::sim::pathfinding::PathGrid;
+    use crate::sim::pathfinding::zone::ZoneGrid;
+
+    // Place the drop both inside a routing tile and on a tile boundary.
+    // Every cell is walkable, but the only descent is near the top of the map.
+    for edge in [40, 42] {
+        let terrain = test_grid(80, 80, |x, y| {
+            let mut cell = test_clear_cell(x, y);
+            cell.level = if x < edge {
+                4
+            } else if (8..=11).contains(&y) {
+                3u16.saturating_sub(x - edge) as u8
+            } else {
+                0
+            };
+            cell
+        });
+        let paths = PathGrid::from_resolved_terrain(&terrain);
+        let zones = ZoneGrid::build_with_terrain(&paths, &terrain, &[], 80, 80);
+        let mut sim = Simulation::new();
+        *sim.path_grid_mut_for_test() = Some(paths.into());
+        *sim.zone_grid_mut_for_test() = Some(zones.into());
+        *sim.resolved_terrain_mut_for_test() = Some(terrain);
+        let dangers = Dangers::cover(Vec::new(), &[], (80, 80));
+        let left = (edge - 1, 52);
+        let right = (edge + 1, 52);
+        let reach = super::super::army::reach_at(&sim, MovementZone::Normal, left).unwrap();
+        assert_eq!(
+            Some(reach),
+            super::super::army::reach_at(&sim, MovementZone::Normal, right)
+        );
+        for (from, to) in [(left, right), (right, left)] {
+            let way = army(&sim, &dangers, &[], 400, Some(reach), from, to).unwrap();
+            assert!(
+                way.turns.iter().any(|&(_, y)| (8..=11).contains(&y)),
+                "{way:?}"
+            );
+            assert_eq!(way.turns.last(), Some(&to));
+            let air = army(&sim, &dangers, &[], 400, None, from, to).unwrap();
+            assert_eq!(air.turns, [to]);
+            // A burrowing column passes under the cliff.
+            let under = super::super::army::reach_at(&sim, MovementZone::Subterranean, from);
+            let way = army(&sim, &dangers, &[], 400, under, from, to).unwrap();
+            assert!(under.is_some());
+            assert_eq!(way.turns, [to]);
+        }
+    }
 }

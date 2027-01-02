@@ -1560,6 +1560,7 @@ pub fn zone_click(
                     &mut runtime.simulation,
                     &runtime.resources.rules,
                     first_id,
+                    None,
                     input.selection_voice_enabled(),
                 )
             })

@@ -1,6 +1,5 @@
-import { isTauriRuntime, openInFileManager } from '../backend/tauriBridge';
+import { importMod, isTauriRuntime, openInFileManager } from '../backend/tauriBridge';
 import { playText as text } from '../features/playText';
-import { persistConfig } from '../state/persistence';
 import { L, esc, state, tr } from '../state/store';
 import { setStageDelegation, shortVersionLabel, showToast } from '../ui/dom';
 
@@ -8,10 +7,61 @@ export interface ModsViewContext {
   setTopSection: (id: string) => void;
   openSetup: () => void;
   renderAll: () => void;
-  isQuickMatchQueued: () => boolean;
-  leaveQuickMatchQueueIfActive: (notifyServer: boolean) => void;
+  selectMod: (folder: string | null) => Promise<void>;
+  canChangeMod: () => boolean;
+  openGameMenu: () => Promise<void>;
   refreshEngineProbe: (silent?: boolean) => Promise<void>;
-  refreshLocalCatalogs: () => Promise<void>;
+  refreshMods: () => Promise<void>;
+}
+
+export function modPickerHtml(): string {
+  const mods = state.localMods?.mods || [];
+  const active = state.user.activeMod;
+  const busy = state.engine.checkingMod !== undefined || state.engine.importingMod;
+  return `<div class="play-mod-picker">
+    <button type="button" class="mode-link" data-manage-mods title="${esc(text('manageMods'))}">${esc(text('mods'))}</button>
+    <select id="play-mod" aria-label="${esc(text('mods'))}" class="inline-select h-8 pl-2 text-xs font-semibold text-white cursor-pointer" ${busy ? 'disabled' : ''}>
+      <option value="" ${!active ? 'selected' : ''}>${esc(tr().engineUi.stockYrName)}</option>
+      ${active && !mods.some(m => m.folder === active) ? `<option selected disabled>${esc(active)} · ${esc(text('missing'))}</option>` : ''}
+      ${mods.map(m => `<option value="${esc(m.folder)}" ${active === m.folder ? 'selected' : ''}>${esc(m.title)}${m.version ? ' · ' + esc(m.version) : ''}</option>`).join('')}
+      <option value="/manage">＋ ${esc(text('manageMods'))}…</option>
+    </select>
+    ${busy ? `<span role="status">${esc(text('check'))}</span>` : ''}
+  </div>`;
+}
+
+export function bindModPicker(
+  stage: HTMLElement,
+  selectMod: ModsViewContext['selectMod'],
+  manage: () => void,
+  canChange: boolean
+): void {
+  const picker = stage.querySelector<HTMLSelectElement>('#play-mod');
+  if (!picker) return;
+  stage.querySelector('[data-manage-mods]')?.addEventListener('click', manage);
+  picker.disabled ||= !canChange;
+  picker.addEventListener('change', () => {
+    if (picker.value === '/manage') manage();
+    else void selectMod(picker.value || null);
+  });
+}
+
+async function addMod(directory: boolean, ctx: ModsViewContext): Promise<void> {
+  if (state.engine.importingMod || !ctx.canChangeMod()) return;
+  const bin = state.engine.veraBin;
+  state.engine.importingMod = true;
+  ctx.renderAll();
+  try {
+    const folder = await importMod(bin, directory);
+    if (!folder || state.engine.veraBin !== bin) return;
+    await ctx.refreshMods();
+    if (state.engine.veraBin === bin) await ctx.selectMod(folder);
+  } catch (err) {
+    showToast(String(err), 'warning');
+  } finally {
+    state.engine.importingMod = false;
+    ctx.renderAll();
+  }
 }
 
 export function renderModsProbe(stage: HTMLElement, ctx: ModsViewContext): void {
@@ -23,6 +73,10 @@ export function renderModsProbe(stage: HTMLElement, ctx: ModsViewContext): void 
     || state.user.activeMod || eu.stockYrName;
   const files = probe?.rules_parts?.files || [];
   const inTauri = isTauriRuntime();
+  const checking = state.engine.checkingMod;
+  const busy = checking !== undefined || state.engine.importingMod;
+  const locked = busy || !ctx.canChangeMod() ? 'disabled' : '';
+  const failed = state.user.activeMod && state.engine.modError;
 
   const sampleProbe = {
     version: state.engine.versionStr || 'preview',
@@ -88,12 +142,17 @@ export function renderModsProbe(stage: HTMLElement, ctx: ModsViewContext): void 
           <span>${esc(text('chooseMod'))}</span>
           ${modCat?.modsDir ? `<button id="mods-open" class="mode-link">${esc(text('openMods'))} ↗</button>` : ''}
         </div>
+        ${inTauri ? `<div class="flex flex-wrap items-center gap-2 pb-1">
+          <button id="mods-add-folder" class="btn-cobalt mode-presets" ${locked}>＋ ${esc(text('addFolder'))}</button>
+          <button id="mods-add-zip" class="btn-steel mode-presets" ${locked}>＋ ${esc(text('addZip'))}</button>
+          ${busy ? `<span role="status" class="text-sm text-[#94c8fa]">${esc(text('check'))}</span>` : ''}
+        </div>` : ''}
         <div class="recessed-panel rounded-[3px] p-3.5 flex items-start justify-between gap-3 ${!state.user.activeMod ? 'border-[#64beff]' : ''}">
           <div class="space-y-1">
             <div class="font-bold text-sm text-white">${esc(eu.stockYrName)}</div>
             <p class="text-xs text-[#98bce4]">${esc(eu.stockYrDesc)}</p>
           </div>
-          <button data-select-mod="" class="${!state.user.activeMod ? 'btn-steel !text-[#5ef0a2] !border-[#35e285]/50' : 'btn-cobalt'} h-8 px-4 rounded-[2px] text-xs font-semibold uppercase cursor-pointer shrink-0">${esc(!state.user.activeMod ? t.activeBtn : t.selectBtn)}</button>
+          <button data-select-mod="" ${locked} class="${!state.user.activeMod ? 'btn-steel !text-[#5ef0a2] !border-[#35e285]/50' : 'btn-cobalt'} h-8 px-4 rounded-[2px] text-xs font-semibold uppercase cursor-pointer shrink-0">${esc(checking === null ? text('check') : !state.user.activeMod ? t.activeBtn : t.selectBtn)}</button>
         </div>
 
         ${
@@ -109,7 +168,7 @@ export function renderModsProbe(stage: HTMLElement, ctx: ModsViewContext): void 
 
         ${(modCat?.mods || [])
           .map((mod) => {
-            const active = state.user.activeMod === mod.folder;
+            const active = state.user.activeMod === mod.folder && !failed;
             return `
             <div class="recessed-panel rounded-[3px] p-3.5 flex items-start justify-between gap-3 ${active ? 'border-[#64beff]' : ''}">
               <div class="space-y-1 min-w-0">
@@ -119,9 +178,9 @@ export function renderModsProbe(stage: HTMLElement, ctx: ModsViewContext): void 
                   ${mod.requiresAres ? `<span class="px-1.5 py-0.5 rounded-[2px] text-xs font-mono bg-[#2a183b] text-[#d8b4fe]">Ares</span>` : ''}
                 </div>
                 ${mod.description ? `<p class="text-xs text-[#98bce4]">${esc(mod.description)}</p>` : ''}
-                <div class="text-xs font-mono text-[#769ec8] truncate">${esc(mod.folder)}</div>
+                ${mod.path ? `<div class="text-xs font-mono text-[#769ec8] truncate">${esc(mod.folder)}</div>` : ''}
               </div>
-              <button data-select-mod="${esc(mod.folder)}" class="${active ? 'btn-steel !text-[#5ef0a2] !border-[#35e285]/50' : 'btn-cobalt'} h-8 px-4 rounded-[2px] text-xs font-semibold uppercase cursor-pointer shrink-0">${esc(active ? t.activeBtn : t.selectBtn)}</button>
+              <button data-select-mod="${esc(mod.folder)}" ${locked} class="${active ? 'btn-steel !text-[#5ef0a2] !border-[#35e285]/50' : 'btn-cobalt'} h-8 px-4 rounded-[2px] text-xs font-semibold uppercase cursor-pointer shrink-0">${esc(checking === mod.folder ? text('check') : active ? t.activeBtn : t.selectBtn)}</button>
             </div>
           `;
           })
@@ -130,13 +189,15 @@ export function renderModsProbe(stage: HTMLElement, ctx: ModsViewContext): void 
 
       <div class="lg:col-span-6 floating-glass rounded-[4px] p-4 space-y-3 min-h-[260px] lg:min-h-0 lg:h-full overflow-y-auto">
         <section class="mod-play">
-          <small>${esc(text('active'))}</small>
+          <small>${esc(text(failed ? 'checkFailed' : 'active'))}</small>
           <h2>${esc(active)}</h2>
+          ${failed ? `<p role="alert" class="text-sm text-[#fcd34d] break-words">${esc(failed)}</p>` : ''}
           <div class="mods-controls">
             ${inTauri && (!state.engine.veraBin || !state.engine.ra2Valid)
               ? `<button class="btn-amber mode-presets" id="mods-setup">${esc(text('setup'))}</button>`
               : `<button class="btn-cobalt mode-presets" data-mod-go="campaign">${esc(tr().nav.campaign)} →</button>
-                 <button class="btn-cobalt mode-presets" data-mod-go="skirmish">${esc(tr().nav.skirmish)} →</button>`}
+                 <button class="btn-cobalt mode-presets" data-mod-go="skirmish">${esc(tr().nav.skirmish)} →</button>
+                 <button class="btn-steel mode-presets" id="mods-play" ${locked}>${esc(text('openMenu'))} →</button>`}
           </div>
         </section>
         <details class="settings-extra mod-files" ${state.engine.showRawProbe || !probe ? 'open' : ''}>
@@ -181,10 +242,12 @@ export function renderModsProbe(stage: HTMLElement, ctx: ModsViewContext): void 
     onClick: (_e, target) => {
       const go = target.closest<HTMLButtonElement>('[data-mod-go]')?.dataset.modGo;
       if (go) return ctx.setTopSection(go);
+      if (target.closest('#mods-play')) return void ctx.openGameMenu();
+      if (target.closest('#mods-add-folder')) return void addMod(true, ctx);
+      if (target.closest('#mods-add-zip')) return void addMod(false, ctx);
       if (target.closest('#mods-setup')) return ctx.openSetup();
       if (target.closest('#mods-open') && modCat?.modsDir) {
         void openInFileManager(modCat.modsDir, true)
-          .then(() => ctx.refreshLocalCatalogs())
           .catch(error => showToast(String(error), 'warning'));
         return;
       }
@@ -193,7 +256,7 @@ export function renderModsProbe(stage: HTMLElement, ctx: ModsViewContext): void 
         return;
       }
       if (target.closest('#mods-refresh-btn')) {
-        void ctx.refreshLocalCatalogs();
+        void ctx.refreshMods();
         return;
       }
       if (target.closest('#toggle-raw-probe')) {
@@ -205,15 +268,7 @@ export function renderModsProbe(stage: HTMLElement, ctx: ModsViewContext): void 
       }
       const modBtn = target.closest<HTMLButtonElement>('[data-select-mod]');
       if (modBtn) {
-        state.user.activeMod = modBtn.dataset.selectMod || null;
-        if (state.user.activeMod && ctx.isQuickMatchQueued()) {
-          ctx.leaveQuickMatchQueueIfActive(true);
-        }
-        state.engine.liveProbeJson = null;
-        state.campaign.search = '';
-        void persistConfig();
-        ctx.renderAll();
-        void ctx.refreshEngineProbe(false);
+        void ctx.selectMod(modBtn.dataset.selectMod || null);
       }
     },
   });

@@ -475,6 +475,30 @@ fn a_falling_soldier_told_to_scatter_gives_the_move_up_at_once() {
     assert!(called.is_admitted());
 }
 
+/// A module's push waits until he has landed: his fall stays straight.
+#[test]
+fn a_push_does_not_move_a_falling_soldier_told_to_scatter() {
+    let Some((rules, mut sim, man, (rx, ry))) = falling_friend() else {
+        return;
+    };
+    let target = (rx as i16 + 3, ry as i16);
+    let status = sim.start_module_push(man, target, 200, 4);
+    assert_eq!(status, vera20k_wasm_ext_abi::Status::Ok);
+    let pushes = |sim: &mut Simulation| sim.ext_modules.motions_mut().clone();
+    let waiting = pushes(&mut sim);
+    assert!(!waiting.is_empty());
+    let before = sim.substrate.entities.get(man).unwrap().position.clone();
+    let ctx = &mut crate::sim::world::ObjectAiCtx::default();
+    let _ = sim.process_active_locomotor_now(man, &rules, ctx).unwrap();
+    let after = &sim.substrate.entities.get(man).unwrap().position;
+    assert_eq!((after.rx(), after.ry()), (before.rx(), before.ry()));
+    assert_eq!(
+        (after.sub_x(), after.sub_y()),
+        (before.sub_x(), before.sub_y())
+    );
+    assert_eq!(pushes(&mut sim), waiting, "no frame of the push is spent");
+}
+
 /// So he never looks as if he were walking away: the vehicle that wants his
 /// cell has to ask again on every frame, and he lands where he was dropped.
 #[test]

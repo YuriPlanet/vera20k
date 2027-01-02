@@ -966,9 +966,12 @@ mod automation_i3 {
         let lease = clients[0].claim_automation_authority(GUEST).unwrap();
         assert!(lease.valid());
         assert_eq!(lease.sender(), 0);
+        assert_eq!(clients[0].local_automation_guest(), Some(GUEST));
         assert!(matches!(clients[0].claim_automation_authority(GUEST), Err(AutomationError::Revoked)));
         assert!(clients[0].remove_peer(1));
         assert!(!lease.valid());
+        assert!(clients[0].local_automation_guest().is_none());
+        assert_eq!(clients[0].install_local_automation_guest(GUEST.to_vec()), Err(AutomationError::Revoked));
         assert!(matches!(clients[0].claim_automation_authority(GUEST), Err(AutomationError::Revoked)));
         eprintln!("automation_i3 LAN: both READY, sender=0, nonauthority refused, disconnect lease retired");
     }

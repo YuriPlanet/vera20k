@@ -17,6 +17,7 @@
 use crate::assets::pal_file::Palette;
 use crate::render::batch::{BatchRenderer, BatchTexture, SpriteInstance};
 use crate::render::gpu::GpuContext;
+use crate::render::hd_interface::{HdPage, Packed};
 use crate::render::xbr;
 
 /// An atlas image kept on the CPU, with its pieces' rectangles.
@@ -484,6 +485,34 @@ impl SidebarPieces {
 
     pub fn source(&self) -> &SmoothSource {
         &self.source
+    }
+
+    /// VERA's HD art: these pieces as a page of interface art named `name`,
+    /// with its HD twin (`render::hd_interface`).
+    pub fn page(&self, name: &str, gpu: &GpuContext, batch: &BatchRenderer) -> BatchTexture {
+        let SmoothSource {
+            rgba,
+            size: [width, height],
+            pieces,
+            ..
+        } = &self.source;
+        let mut texture = batch.create_texture(gpu, rgba, *width, *height);
+        let pixels: Vec<Vec<u8>> = pieces
+            .iter()
+            .map(|&piece| piece_pixels(rgba, *width as usize, piece))
+            .collect();
+        let packed = pieces
+            .iter()
+            .zip(&pixels)
+            .map(|(&[x, y, width, height], rgba)| Packed {
+                name,
+                size: [width, height],
+                rgba,
+                origin: [x, y],
+            });
+        let twin = HdPage::new(name, &texture.view, *width, packed);
+        batch.keep_hd_page(&mut texture, twin);
+        texture
     }
 
     /// Point `instances`, drawn from the atlas, at the same pixels of a copy

@@ -7,6 +7,8 @@
 mod about_to_wait;
 #[cfg(target_os = "android")]
 mod classic_touch;
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub(super) mod discord_presence;
 mod routing;
 mod screen_keys;
 mod screen_wheel;
@@ -566,7 +568,9 @@ impl App {
                 setup::route(state, input);
             }
             ScreenPage::MovieList if left => Self::handle_movie_list_mouse(state, down),
-            ScreenPage::Mods | ScreenPage::GetMods if left => Self::handle_mods_mouse(state, down),
+            ScreenPage::Mods | ScreenPage::MixMods | ScreenPage::GetMods if left => {
+                Self::handle_mods_mouse(state, down)
+            }
             ScreenPage::PlayProfiles if left => {
                 let rules = crate::app::shell_rules::active_rules(
                     state.frontend.chrome.rules_source(),
@@ -1007,7 +1011,7 @@ impl App {
                 &state.saved_games,
                 &state.movies,
             ) == ScreenPage::Mods;
-            super::shell_mods::answer_name_dialog(
+            let _ = super::shell_mods::answer_name_dialog(
                 &state.platform,
                 &state.config,
                 &state.renderer,
@@ -1065,6 +1069,7 @@ impl App {
                 | ScreenPage::MovieList
                 | ScreenPage::Replays
                 | ScreenPage::Mods
+                | ScreenPage::MixMods
                 | ScreenPage::GetMods
                 | ScreenPage::PlayProfiles
                 | ScreenPage::Campaign
@@ -1184,6 +1189,11 @@ impl App {
             ScreenPage::Mods => {
                 Self::leave_shell_dialog_then(state, ShellSlideKind::Mods, ShellExitThen::CloseMods)
             }
+            ScreenPage::MixMods => Self::leave_shell_dialog_then(
+                state,
+                ShellSlideKind::MixMods,
+                ShellExitThen::CloseMixMods,
+            ),
             ScreenPage::GetMods => Self::leave_shell_dialog_then(
                 state,
                 ShellSlideKind::GetMods,
@@ -1385,6 +1395,7 @@ impl App {
         match crate::app::input::precedence::route_page(frontend, saved_games, movies) {
             ScreenPage::MovieList
             | ScreenPage::Mods
+            | ScreenPage::MixMods
             | ScreenPage::GetMods
             | ScreenPage::PlayProfiles
             | ScreenPage::Replays => super::shell_movies_credits::poll_family_list(window, dialogs),
@@ -1918,6 +1929,8 @@ impl ApplicationHandler for App {
 
     #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
     fn exiting(&mut self, event_loop: &ActiveEventLoop) {
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        self.discord_presence.disconnect();
         crate::util::observability::set_background_phase(
             crate::util::observability::Phase::ShuttingDown,
         );

@@ -132,6 +132,7 @@ impl Simulation {
                 bunker_wall_events: self.bunker_wall_events.clone(),
                 team_script_vm: Default::default(),
                 auto_death_objects: self.auto_death_objects.clone(),
+                transport_reloaders: self.transport_reloaders.clone(),
                 houses: Default::default(),
                 movement_pass_cache: Default::default(),
                 reveal_viewers: Default::default(),

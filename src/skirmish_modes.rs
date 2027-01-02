@@ -224,6 +224,7 @@ pub struct SkirmishGameMode {
     pub random_maps_allowed: bool,
     pub allies_allowed: bool,
     pub must_ally: bool,
+    pub client_teams: crate::assets::client_install::ClientTeamRules,
     /// `+0x3D` `WonlineTournamentAllowed`: listed in WOL tournament and clan
     /// rooms (`0x005D6203`).
     pub wonline_tournament_allowed: bool,
@@ -270,6 +271,7 @@ impl SkirmishGameMode {
             random_maps_allowed,
             allies_allowed: true,
             must_ally: false,
+            client_teams: Default::default(),
             // The constructor's +0x3D/+0x3E (0x005D5BEA..0x005D5BF6).
             wonline_tournament_allowed: true,
             wonline_clan_tournament_allowed: true,
@@ -380,15 +382,44 @@ pub fn skirmish_modes_from_selected_ini(
     });
     if let Some(client) = assets.client_install() {
         modes.retain_mut(|mode| {
-            // The native mode supplies gameplay policy. The client list
-            // tells us which of those modes can use its supplied maps.
             mode.random_maps_allowed = false;
-            mode.class.policy().lists_in_skirmish
-                && client.maps.iter().any(|map| {
-                    map.game_modes
-                        .iter()
-                        .any(|name| name.eq_ignore_ascii_case(&mode.map_filter))
+            if !mode.class.policy().lists_in_skirmish {
+                return false;
+            }
+            // A roster can share the Standard map pool between Battle and
+            // FreeForAll while the launcher gives the latter its own rules.
+            // Only redirect a missing override to an explicitly teamless mode.
+            if mode.class == MpModeClass::FreeForAll
+                && mode.map_filter.eq_ignore_ascii_case("standard")
+                && assets.resolve_ref(&mode.override_file).is_none()
+                && let Some(ffa) = client.modes.iter().find(|entry| {
+                    entry.teams.force_no_teams
+                        && entry.name.eq_ignore_ascii_case("Free for All")
+                        && client
+                            .maps
+                            .iter()
+                            .any(|map| map.game_modes.contains(&entry.name))
                 })
+            {
+                mode.map_filter.clone_from(&ffa.name);
+            }
+            let Some(entry) = client
+                .modes
+                .iter()
+                .find(|entry| entry.name.eq_ignore_ascii_case(&mode.map_filter))
+            else {
+                return false;
+            };
+            mode.client_teams = entry.teams;
+            if entry.teams.force_no_teams {
+                mode.allies_allowed = false;
+                mode.must_ally = false;
+            }
+            client.maps.iter().any(|map| {
+                map.game_modes
+                    .iter()
+                    .any(|name| name.eq_ignore_ascii_case(&mode.map_filter))
+            })
         });
     }
 

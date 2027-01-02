@@ -24,6 +24,7 @@
 //! holds it. A network visit's mode follows from the service it visits
 //! (`NetworkReturnContext`), so the visit stores no copy either.
 
+use crate::app::match_protocol::campaign_room::CampaignRoom;
 use crate::skirmish_launch::{
     LaunchTeam, NETWORK_PLAYER_SLOT_COUNT, SkirmishLaunchSession, SkirmishLocalSlot,
 };
@@ -61,9 +62,14 @@ pub enum NetworkReturnContext {
 pub enum NetworkRoomReturn {
     #[default]
     Lobby,
-    /// `dropships`: the host ticked Dropships for the match, so its room
-    /// comes back with it ([`MatchSession::keep_network_dropships`]).
-    LanHost { dropships: bool },
+    LanHost {
+        /// The host ticked Dropships for the match, so its room comes back
+        /// with it ([`MatchSession::keep_network_dropships`]).
+        dropships: bool,
+        /// As [`Self::Wol`]'s, but never a voted one: a LAN vote starts the
+        /// next mission without a room.
+        campaign: Option<Box<CampaignResume>>,
+    },
     LanGuest {
         host: String,
         game_id: u64,
@@ -74,7 +80,7 @@ pub enum NetworkRoomReturn {
         /// from their own settings if they become its host.
         dropships: bool,
         cooperative: Option<CooperativeResume>,
-        campaign: Option<Box<crate::app::match_protocol::campaign_room::CampaignRoom>>,
+        campaign: Option<Box<CampaignResume>>,
     },
 }
 
@@ -83,13 +89,34 @@ impl NetworkRoomReturn {
     pub fn dropships(&self) -> bool {
         matches!(
             self,
-            Self::LanHost { dropships: true }
-                | Self::Wol {
-                    dropships: true,
-                    ..
-                }
+            Self::LanHost {
+                dropships: true,
+                ..
+            } | Self::Wol {
+                dropships: true,
+                ..
+            }
         )
     }
+
+    /// The start of `room`'s mission was called off, so the room this player
+    /// may host opens on it again. A LAN guest goes back to the host's.
+    fn retry_campaign(&mut self, room: CampaignRoom) {
+        if let Self::LanHost { campaign, .. } | Self::Wol { campaign, .. } = self {
+            *campaign = Some(Box::new(CampaignResume { room, voted: false }));
+        }
+    }
+}
+
+/// The campaign mission a room opens on after a match, with its difficulty
+/// and what the missions before it carried over.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CampaignResume {
+    pub room: CampaignRoom,
+    /// The players voted for this mission, so their room starts it by itself.
+    /// One whose start was called off waits for the host: otherwise a game
+    /// that cannot load it would have the room start it again and again.
+    pub voted: bool,
 }
 
 /// The Cooperative stage selected by BC6's Continue for a kept WOL room.
@@ -283,6 +310,9 @@ enum NetworkPhase {
         connections: ConnectionRoster,
         room_return: NetworkRoomReturn,
         campaign_abort_pending: bool,
+        /// The match has run ([`MatchSession::note_match_begun`]). Until then
+        /// a return to the lobby means that its start was called off.
+        begun: bool,
     },
     CampaignResult {
         startup: Arc<crate::app::match_bootstrap::PreparedNetworkStartup>,
@@ -357,12 +387,29 @@ pub enum NetworkSendRequest {
     CooperativeGo,
 }
 
+/// VERA: whether the player at this machine can come back to the online
+/// match it plays once they have left it. The computer plays their base until
+/// they do ([`crate::sim::stand_in`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum WayBack {
+    /// They can't: leaving is for good.
+    #[default]
+    None,
+    /// The launcher that started this game offers it to them.
+    Offered,
+    /// Their game has told the match that they leave for now, and closes once
+    /// the match knows.
+    Leaving,
+    /// They left for now, and nothing gives up their place.
+    Kept,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct NetworkSession {
     official_ruleset: Option<crate::rules::room_inis::OfficialRuleset>,
     room_inis: Option<crate::rules::room_inis::RoomIniManifest>,
     verified_inis: Option<std::sync::Arc<crate::rules::room_inis::RoomIniPack>>,
-    campaign_room: Option<crate::app::match_protocol::campaign_room::CampaignRoom>,
+    campaign_room: Option<CampaignRoom>,
     /// The WOL game channel's kind (`0x0077D940`/`0x0077D970`), fixed for
     /// the setup it hosts.
     room: NetworkRoom,
@@ -386,6 +433,7 @@ struct NetworkSession {
     proposed_seed: Option<u32>,
     max_ahead_frames: Option<i32>,
     return_context: NetworkReturnContext,
+    way_back: WayBack,
     phase: NetworkPhase,
 }
 
@@ -674,6 +722,7 @@ impl MatchSession {
             proposed_seed: None,
             max_ahead_frames: None,
             return_context,
+            way_back: WayBack::None,
             phase: NetworkPhase::lobby(),
         });
     }

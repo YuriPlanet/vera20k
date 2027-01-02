@@ -1050,6 +1050,12 @@ impl GeneralRules {
         self.ai_super_defense_distance = general.read_range("AISuperDefenseDistance", 10);
         self.ai_super_defense_frames =
             general.read_int("AISuperDefenseFrames", defaults.ai_super_defense_frames);
+        self.phobos_ai_super_weapon_delay = phobos_read(|| {
+            general.read_phobos_nullable_int(
+                "AISuperWeaponDelay",
+                defaults.phobos_ai_super_weapon_delay,
+            )
+        });
         self.ai_ion_cannon_values = AiIonCannonValues::read(general);
         self.psychic_dominator_activate_sound = audio_visual
             .read_name("PsychicDominatorActivateSound", 0x80)
@@ -1305,6 +1311,22 @@ impl GeneralRules {
         });
         self.phobos_building_radio_link_sync_owner =
             phobos_read(|| general.read_bool("BuildingRadioLink.SyncOwner", true));
+        self.phobos_no_queue_up_to_enter = phobos_read(|| {
+            general
+                .read_phobos_nullable_bool("NoQueueUpToEnter", Some(false))
+                .unwrap_or(false)
+        });
+        self.phobos_no_queue_up_to_enter_buildings =
+            phobos_read(|| general.read_phobos_nullable_bool("NoQueueUpToEnter.Buildings", None));
+        self.phobos_no_queue_up_to_enter_board_distance =
+            phobos_read(|| general.read_phobos_int("NoQueueUpToEnter.BoardDistance", 384));
+        self.phobos_no_queue_up_to_unload = phobos_read(|| {
+            general
+                .read_phobos_nullable_bool("NoQueueUpToUnload", Some(false))
+                .unwrap_or(false)
+        });
+        self.phobos_no_queue_up_to_unload_buildings =
+            phobos_read(|| general.read_phobos_nullable_bool("NoQueueUpToUnload.Buildings", None));
         self.chrono_delay = general.read_int("ChronoDelay", 60);
         self.chrono_reinf_delay = general.read_int("ChronoReinfDelay", 180);
         self.chrono_distance_factor = general.read_int("ChronoDistanceFactor", 48);

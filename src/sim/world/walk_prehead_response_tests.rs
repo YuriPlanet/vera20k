@@ -241,6 +241,11 @@ fn fixture(row: &Value) -> (Simulation, RuleSet, OverlayTypeRegistry, u64, Optio
         input["candidate_raw"].as_u64().unwrap_or(0) as u8,
     );
     if let Some(other) = other {
+        let mut cloak = CloakRuntime::new(0);
+        cloak.set_state_for_test(input["cloak"].as_i64().unwrap_or(0) as i32);
+        sim.substrate
+            .entities
+            .set_cloak_for_test(other, Some(cloak));
         let (e, status) = sim
             .substrate
             .entities
@@ -258,9 +263,6 @@ fn fixture(row: &Value) -> (Simulation, RuleSet, OverlayTypeRegistry, u64, Optio
             .lifecycle_mut_for_test()
             .set_cell_marked_for_test(true);
         status.set_on_bridge_for_test(input["obstacle_deck"] == true);
-        let mut cloak = CloakRuntime::new(0);
-        cloak.set_state_for_test(input["cloak"].as_i64().unwrap_or(0) as i32);
-        e.install_cloak(Some(Box::new(cloak)));
         sim.substrate.occupancy.add(
             10,
             10,
@@ -385,15 +387,7 @@ fn compare(sim: &Simulation, id: u64, other: Option<u64>, expected: &Value, row:
             row["input"]
         );
     }
-    let cloak = other.map(|other| {
-        sim.substrate
-            .entities
-            .get(other)
-            .unwrap()
-            .cloak()
-            .cloned()
-            .unwrap()
-    });
+    let cloak = other.map(|other| sim.substrate.entities.cloak(other).cloned().unwrap());
     let logical = cloak.map_or([0; 6], |c| {
         [
             c.state(),

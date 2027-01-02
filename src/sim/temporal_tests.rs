@@ -1240,7 +1240,7 @@ fn a_warp_in_progress_survives_a_snapshot() {
         .expect("temporal links resolve");
     restored.rebuild_caches_after_load(
         terrain,
-        crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
+        crate::sim::pathfinding::TerrainSpeedConfig::default(),
         &rules,
     );
     restored
@@ -1483,8 +1483,8 @@ fn native_initiate_warp_corpus() {
         }
         if flag("iron_curtain") {
             let frame = sim.session.binary_frame();
-            crate::sim::superweapon::invulnerability::apply_invulnerability(
-                sim.substrate.entities.get_mut(target).unwrap(),
+            sim.substrate.entities.apply_invulnerability(
+                target,
                 frame,
                 100,
                 crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain,

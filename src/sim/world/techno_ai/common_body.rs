@@ -727,7 +727,10 @@ pub(super) fn drop_unsensed_cloaked_target_step(
     let Some(target) = entities.get(target_id) else {
         return;
     };
-    if !target.cloak().is_some_and(|cloak| cloak.is_fully_cloaked()) {
+    if !entities
+        .cloak(target_id)
+        .is_some_and(|cloak| cloak.is_fully_cloaked())
+    {
         return;
     }
     let target_cell = (target.position.rx(), target.position.ry());
@@ -802,9 +805,8 @@ pub(super) fn mission_counter_step(
         return true;
     }
     match sim.object_ai_fall(id, rules, ctx.overlay_registry, &mut ctx.effects) {
-        Ok((landed, changed)) => {
+        Ok(landed) => {
             outcome.landed |= landed;
-            outcome.bridge_state_changed |= changed;
         }
         Err(error) => {
             outcome.frame_error = Some(error);
@@ -915,9 +917,13 @@ pub(super) fn techno_common_steps(
     // Phobos `TechnoExt::UpdateAttachEffects` (Body.Update.cpp:895): one AI
     // phase and the animation check for every AttachEffect on this object.
     sim.update_phobos_attach_effects_with(id, rules, effects, overlay_registry);
+    // Kratos `AttachEffect::OnUpdate`: lifetime, delays, Next hand-off and the
+    // status cache used by the shared Phobos-compatible getters.
+    sim.update_kratos_attach_effects(id, rules, effects);
     if !ai_alive(&sim.substrate, id) {
         return false;
     }
+
     if rules.ares() {
         update_ares_operator_operability(
             &sim.substrate.occupancy,
@@ -1363,18 +1369,15 @@ pub(super) fn iron_tint_step(
     // stage never leaves 0 (`AirstrikeTintState::update_tint`), so the step
     // passes it by the category column without reading its record
     // (VERA-only; the same results).
-    let building = substrate.entities.category_of(id).is_some_and(|c| c.is_structure());
+    let building = substrate
+        .entities
+        .category_of(id)
+        .is_some_and(|c| c.is_structure());
     let airstrike_active = building && substrate.airstrike_tint_active(id);
     // A quiet unit's curtain is gone or spent (`world::quiet_units`).
+    // Peek-gated: a non-updating curtain is never handed out or woken.
     if !substrate.entities.is_quiet(id)
-        && let Some(curtain) = substrate
-            .entities
-            .get_mut_if(id, |entity| {
-                entity
-                    .invulnerability()
-                    .is_some_and(|curtain| curtain.updates(frame))
-            })
-            .and_then(|entity| entity.invulnerability_mut())
+        && let Some(curtain) = substrate.entities.invulnerability_mut_if(id, frame)
     {
         curtain.update_tint(frame, scenario_rng);
     }
@@ -1534,6 +1537,13 @@ pub(in crate::sim::world) fn illegal_target_drops(
         rules,
         id,
         Some(target),
+        Some(
+            &crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+                houses,
+                bombs,
+                occupancy: Some(occupancy),
+            },
+        ),
     );
     // Ares TechnoClass_Update_ZeroOutTarget (10056D80, hook 0x6FA4C6) skips
     // the clear for an Aircraft, resuming at 0x6FA4D1.
@@ -1671,6 +1681,13 @@ pub(super) fn target_reach_step(
         rules,
         id,
         Some(target),
+        Some(
+            &crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+                houses: &sim.houses,
+                bombs: &sim.bombs,
+                occupancy: Some(&sim.substrate.occupancy),
+            },
+        ),
     );
     if target_scan::can_fire_at(
         &sim.substrate.occupancy,
@@ -1723,7 +1740,7 @@ pub(in crate::sim::world) fn target_reach_acts(
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
     teams: &dyn TeamRoster,
-    zone_grid: Option<&crate::sim::pathfinding::zone_map::ZoneGrid>,
+    zone_grid: Option<&crate::sim::pathfinding::zone::ZoneGrid>,
     terrain: Option<&ResolvedTerrainGrid>,
     target: crate::sim::combat::TargetKind,
     entity: &GameEntity,
@@ -1995,11 +2012,8 @@ pub(in crate::sim::world) fn retained_target(
         && target_scan::weapon_at_index(entities, interner, rules, entity.stable_id(), 1)
             .and_then(|weapon| rules.weapon_warhead(weapon))
             .is_some_and(|warhead| warhead.electric_assault);
-    (engineer
-        || overpowers
-        || occupiable
-        || entities.berserk_is_active(entity.stable_id()))
-    .then_some(watch)
+    (engineer || overpowers || occupiable || entities.berserk_is_active(entity.stable_id()))
+        .then_some(watch)
 }
 
 /// Whether `house`'s objects keep an own or allied target as a human house's
@@ -2318,10 +2332,12 @@ fn behind_indicator_type<'r>(
     fog: &FogState,
     alliances: &HouseAlliances,
     entity: &GameEntity,
+    cloak: Option<&crate::sim::cloak_disguise::CloakRuntime>,
+    rare_links: &vera20k_sim_world::sim::game_entity_state::RareEntityLinks,
     rules: &'r RuleSet,
 ) -> Option<&'r str> {
-    if entity.behind_anim().is_some()
-        || screen_visual_character(interner, session, fog, alliances, entity, rules) != 0
+    if rare_links.behind_anim.is_some()
+        || screen_visual_character(interner, session, fog, alliances, entity, cloak, rules) != 0
     {
         return None;
     }
@@ -2360,7 +2376,7 @@ pub(in crate::sim::world) fn behind_indicator_may_act(
         object,
     )
     .and_then(behind_indicator_cell) else {
-        return entity.behind_anim().is_some();
+        return entities.rare_links(id).behind_anim.is_some();
     };
     if hidden_occupation.count(rx, ry) == 1
         && occupancy.listed_layer(rx, ry, id)
@@ -2369,9 +2385,19 @@ pub(in crate::sim::world) fn behind_indicator_may_act(
         return true;
     }
     if hidden_occupation.cell_hides_objects(occupancy, rx, ry) {
-        behind_indicator_type(interner, session, fog, alliances, entity, rules).is_some()
+        behind_indicator_type(
+            interner,
+            session,
+            fog,
+            alliances,
+            entity,
+            entities.cloak(id),
+            entities.rare_links(id),
+            rules,
+        )
+        .is_some()
     } else {
-        entity.behind_anim().is_some()
+        entities.rare_links(id).behind_anim.is_some()
     }
 }
 
@@ -2455,10 +2481,10 @@ pub(super) fn behind_indicator_step(
     let Some(coord) = coord else {
         // A quiet unit holds no Behind anim (`world::quiet_units`).
         if !substrate.entities.is_quiet(id)
-            && let Some(anim) = substrate
-                .entities
-                .get_mut_if(id, |entity| entity.behind_anim().is_some())
-                .and_then(|entity| entity.take_behind_anim())
+            // Admit on a read, as the old `get_mut_if` did: a row with
+            // no Behind anim hands nothing out and wakes nothing.
+            && substrate.entities.rare_links(id).behind_anim.is_some()
+            && let Some(anim) = substrate.entities.take_behind_anim(id)
         {
             destroy_anim(
                 object_placement_scope_depth,
@@ -2490,8 +2516,16 @@ pub(super) fn behind_indicator_step(
         }
         return;
     };
-    let Some(name) = behind_indicator_type(&*interner, session, &*fog, alliances, entity, rules)
-    else {
+    let Some(name) = behind_indicator_type(
+        &*interner,
+        session,
+        &*fog,
+        alliances,
+        entity,
+        substrate.entities.cloak(id),
+        substrate.entities.rare_links(id),
+        rules,
+    ) else {
         return;
     };
     let type_name = interner.intern(name);
@@ -2524,9 +2558,8 @@ pub(super) fn behind_indicator_step(
         descriptor,
         coord,
         houses,
-    ) && let Some(entity) = substrate.entities.get_mut(id)
-    {
-        entity.retain_behind_anim(anim);
+    ) {
+        substrate.entities.retain_behind_anim(id, anim);
     }
 }
 
@@ -2540,6 +2573,7 @@ fn screen_visual_character(
     fog: &FogState,
     alliances: &HouseAlliances,
     entity: &crate::sim::game_entity::GameEntity,
+    cloak: Option<&crate::sim::cloak_disguise::CloakRuntime>,
     rules: &RuleSet,
 ) -> u8 {
     screen_visual_character_for(
@@ -2548,6 +2582,7 @@ fn screen_visual_character(
         fog,
         alliances,
         entity,
+        cloak,
         rules,
         session.current_house(),
         shared_owned_by_current_house(session, entity),
@@ -2562,6 +2597,7 @@ fn screen_visual_character_for(
     fog: &FogState,
     alliances: &HouseAlliances,
     entity: &crate::sim::game_entity::GameEntity,
+    cloak: Option<&crate::sim::cloak_disguise::CloakRuntime>,
     rules: &RuleSet,
     viewer: Option<crate::sim::intern::InternedId>,
     owned_by_viewer: bool,
@@ -2571,10 +2607,10 @@ fn screen_visual_character_for(
     let allied = |a, b| is_ally_by_object(Some(alliances), interner, a, b);
     let object = interner.object_type(entity.type_ref(), rules);
     let invisible = object.is_some_and(|object| {
-        object.invisible
-            || entity.category().is_structure() && object.invisible_in_game
+        object.invisible || entity.category().is_structure() && object.invisible_in_game
     });
     entity.visual_character(
+        cloak,
         object.map_or(rules.general.cloaking_stages, |object| {
             object.cloaking_stages(rules.general.cloaking_stages)
         }),
@@ -2609,6 +2645,7 @@ pub fn object_seen_by(
     terrain: Option<&ResolvedTerrainGrid>,
     rules: &RuleSet,
     entity: &crate::sim::game_entity::GameEntity,
+    cloak: Option<&crate::sim::cloak_disguise::CloakRuntime>,
     status: crate::sim::entity_store::HotStatus,
 ) -> bool {
     if !status.is_object_alive() || status.in_limbo() {
@@ -2643,7 +2680,16 @@ pub fn object_seen_by(
             return false;
         }
     }
-    object_visible_on_known_cell(interner, session, sight.fog(), alliances, entity, rules, viewer)
+    object_visible_on_known_cell(
+        interner,
+        session,
+        sight.fog(),
+        alliances,
+        entity,
+        cloak,
+        rules,
+        viewer,
+    )
 }
 
 /// The viewer can see the object itself once its cell is in sight. A computer
@@ -2654,6 +2700,7 @@ pub(crate) fn object_visible_on_known_cell(
     fog: &FogState,
     alliances: &HouseAlliances,
     entity: &crate::sim::game_entity::GameEntity,
+    cloak: Option<&crate::sim::cloak_disguise::CloakRuntime>,
     rules: &RuleSet,
     viewer: crate::sim::intern::InternedId,
 ) -> bool {
@@ -2663,6 +2710,7 @@ pub(crate) fn object_visible_on_known_cell(
         fog,
         alliances,
         entity,
+        cloak,
         rules,
         Some(viewer),
         entity.owner() == viewer,
@@ -2989,7 +3037,7 @@ pub(super) fn unit_techno_bracket(
     // (start = current frame, delay = handler return). One committed-selector
     // match routes Harvest, Attack and the other represented Foot handlers.
     match dispatch_foot_mission(sim, id, rules, ctx) {
-        Ok(changed) => outcome.bridge_state_changed |= changed,
+        Ok(()) => outcome.record_structure_changes(&sim.navigation_requests),
         Err(error) => {
             outcome.frame_error = Some(super::FrameAdvanceError::new(
                 sim.session.tick(),

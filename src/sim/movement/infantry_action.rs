@@ -50,7 +50,7 @@ use crate::sim::movement::ground_pose::set_object_z;
 use crate::sim::movement::walk_path::infantry_stop_driver;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
@@ -63,7 +63,6 @@ use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
 use crate::sim::world::WorldMap;
-use crate::sim::world::damage_consequences::DamageCommitReceipt;
 use crate::sim::world::effective_shared_cell_dummy;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
@@ -1034,9 +1033,9 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
-    ) -> Result<DamageCommitReceipt, String> {
+    ) -> Result<(), String> {
         let Some((slot, actor)) = self.substrate.entities.get_in_hot_slot(id) else {
-            return Ok(DamageCommitReceipt::default());
+            return Ok(());
         };
         // Original51BCA4/51BCAC and51BF5E/51BF66 test Object+90, not
         // Health or the presentation death flag. Retained death sequences
@@ -1044,7 +1043,7 @@ impl Simulation {
         if !actor.category().is_infantry()
             || !self.substrate.entities.status_at(slot).is_object_alive()
         {
-            return Ok(DamageCommitReceipt::default());
+            return Ok(());
         }
         //51BDE7..51BE3E precedes the second Ready/Commence and Fear. A
         // rate-zero clock cancels+68D, then unforced Deployed/Ready. Prone
@@ -1073,7 +1072,7 @@ impl Simulation {
         // A team that holds the latch already is only read (`util::forked`).
         let Some((actor, core, mission)) = self.substrate.entities.get_with_core_and_mission(id)
         else {
-            return Ok(DamageCommitReceipt::default());
+            return Ok(());
         };
         if core.status().in_playfield()
             && self.team_script_vm.member_team_leaving_map(id) == Some(false)
@@ -1091,15 +1090,13 @@ impl Simulation {
             let mut context = crate::sim::world::UninitContext::new(rules).with_effects(effects);
             self.stun(id, context.reborrow());
             self.uninit_with_context(id, context);
-            return Ok(DamageCommitReceipt::default());
+            return Ok(());
         }
         // InfantryClass::AI51BEC0 calls TryThiefVehicleCapture5202F0 before
         // the second Ready/Commence. Success returns before Fear/Fire/Doing.
         let capture = self.infantry_try_thief_capture(id, rules, registry, effects)?;
         if capture.consumed {
-            let mut receipt = DamageCommitReceipt::default();
-            receipt.bridge_state_changed = capture.bridge_state_changed;
-            return Ok(receipt);
+            return Ok(());
         }
         object_ai_post_movement_promote_one(
             &mut self.substrate,
@@ -1112,24 +1109,23 @@ impl Simulation {
         );
         //51BF0B is after Process and the second Ready/Commence, including a
         // retained death sequence. Shared DoAction decides stance refusal.
-        let bridge_changed = self.infantry_fear_turn(id, rules, registry, effects)?;
+        self.infantry_fear_turn(id, rules, registry, effects)?;
         //51BF59 owns all Infantry firing; its new Bullet/Anim objects join
         // the current dynamic Logic suffix before the next actor visit.
-        let mut receipt = self.commit_fire_visit(
+        self.commit_fire_visit(
             crate::sim::combat::world_fire::FireVisit::InfantryTarget(id),
             rules,
             registry,
             effects,
         );
-        receipt.bridge_state_changed |= bridge_changed || capture.bridge_state_changed;
         if !self.substrate.entities.is_object_alive(id) {
-            return Ok(receipt);
+            return Ok(());
         }
         if self.infantry_sequencer(id, rules, effects) {
-            return Ok(receipt);
+            return Ok(());
         }
         self.infantry_movement_actions(id, rules, registry, effects);
-        Ok(receipt)
+        Ok(())
     }
 
     /// `InfantryClass::DoType_Sequencer @ 0x00520AE0` for an infantryman

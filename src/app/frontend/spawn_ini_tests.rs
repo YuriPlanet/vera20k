@@ -175,7 +175,7 @@ fn a_lone_spectator_watches_two_ai_offline() {
     assert!(error.contains("at least two AI players"), "{error}");
 }
 
-/// `[MPColors] Color=` carries the client's colour index: YR's eight
+/// A plain VERA `Color=` carries a lobby priority: YR's eight
 /// priorities and VERA's extra lobby colours 9..30. Priority 8 is the
 /// observer's.
 #[test]
@@ -564,6 +564,13 @@ fn a_launch_reads_the_session_events_after_the_launchers_cursor() {
             .to_string()
             .contains("BackToRoom cannot go with a watch ticket")
     );
+    let watch_keeps = watch_text.replacen("[Relay]\n", "[Relay]\nLeaveKeepsPlace=No\n", 1);
+    assert!(
+        relay(&watch_keeps)
+            .unwrap_err()
+            .to_string()
+            .contains("LeaveKeepsPlace cannot go with a watch ticket")
+    );
     for bad in [
         "Cursor=-1\n",
         "Cursor=x\n",
@@ -574,6 +581,29 @@ fn a_launch_reads_the_session_events_after_the_launchers_cursor() {
         let text = text.replacen("[Relay]\n", &format!("[Relay]\n{bad}"), 1);
         assert!(relay(&text).is_err(), "{bad}");
     }
+}
+
+/// docs/en/spawn.md "Coming back": a launcher that lets a player who quits
+/// back into the match says so, and offers a watcher no such thing.
+#[test]
+fn a_launch_knows_whether_a_player_who_quits_can_come_back() {
+    let relay = |text: &str| {
+        let SpawnGame::Network(network) = SpawnRequest::parse(text)?.game else {
+            panic!("network spawn")
+        };
+        let SpawnTransport::Relay(relay) = network.transport else {
+            panic!("relay transport")
+        };
+        Ok::<_, anyhow::Error>(relay)
+    };
+    let text = network_spawn(2, 1, &relay_section(1, 0b11));
+    let with = |key: &str| text.replacen("[Relay]\n", &format!("[Relay]\n{key}\n"), 1);
+    assert!(!relay(&text).unwrap().leave_keeps_place);
+    for (line, keeps) in [("LeaveKeepsPlace=Yes", true), ("LeaveKeepsPlace=No", false)] {
+        let relay = relay(&with(line)).unwrap();
+        assert_eq!(relay.leave_keeps_place, keeps, "{line}");
+    }
+    assert!(relay(&with("LeaveKeepsPlace=maybe")).is_err());
 }
 
 /// docs/en/spawn.md "Online rooms": `[Relay] Room` names the room's options
@@ -1090,5 +1120,100 @@ fn bot_seat_policy_roundtrips_through_launch_json() {
         serde_json::from_value::<SkirmishLaunchSession>(roundtrip).unwrap(),
         standard,
         "a second decode preserves the selected policy and launch"
+    );
+}
+
+#[test]
+fn client_spawn_keeps_contiguous_player_colors_across_mode_admission() {
+    use crate::map::source::test_support::TestDirectory;
+
+    let dir = TestDirectory::new("spawn-player-colors");
+    let resources = dir.path().join("Resources");
+    std::fs::create_dir_all(&resources).unwrap();
+    std::fs::write(resources.join("ClientDefinitions.ini"), "[Settings]\n").unwrap();
+    let colors = (0..13)
+        .map(|i| format!("Shade{i}=10,20,30,{i}\n"))
+        .collect::<String>();
+    let options = resources.join("GameOptions.ini");
+    std::fs::write(&options, format!("[MPColors]\n{colors}")).unwrap();
+    dir.write("spawnmap.ini", b"[Basic]\nName=Delta\n");
+    let path = dir.path().join("spawn.ini");
+    let export = SKIRMISH
+        .replace(
+            "SpecialHouseIsAlly=No",
+            "UIGameMode=Battle\nUIMapName=Delta",
+        )
+        .replace("Color=2", "Color=8")
+        .replace("Multi2=1\nMulti3=5", "Multi2=9\nMulti3=12");
+    std::fs::write(&path, &export).unwrap();
+    let request = SpawnRequest::read(&path).unwrap();
+    for request in [
+        request,
+        SpawnRequest::read_preview(&path)
+            .unwrap()
+            .admit_loaded_modes(&[])
+            .unwrap(),
+    ] {
+        let SpawnGame::Skirmish(session) = request.game else {
+            panic!("expected skirmish")
+        };
+        assert_eq!(session.local_slot().color_index, 9);
+        assert_eq!(session.opponents[0].color_index, 10);
+        assert_eq!(session.opponents[1].color_index, 13);
+    }
+    // A real observer still owns priority eight.
+    let watching = export
+        .replace("[SpawnLocations]\nMulti1=3\n", "[SpawnLocations]\n")
+        .replace(
+            "[Multi1_Alliances]\nHouseAllyOne=1\n[Multi2_Alliances]\nHouseAllyOne=0\n",
+            "",
+        )
+        + "[IsSpectator]\nMulti1=yes\n";
+    std::fs::write(&path, watching).unwrap();
+    let SpawnGame::Skirmish(session) = SpawnRequest::read(&path).unwrap().game else {
+        panic!("expected skirmish")
+    };
+    assert!(session.local_player().is_observer());
+    assert_eq!(session.local_slot().color_index, OBSERVER_PRIORITY);
+    assert_eq!(session.opponents[0].color_index, 10);
+    for invalid in ["9", "13", "-1"] {
+        std::fs::write(
+            &path,
+            export.replace("Color=8", &format!("Color={invalid}")),
+        )
+        .unwrap();
+        assert!(SpawnRequest::read(&path).is_err());
+    }
+    // The same directory can host a VERA launcher using native priorities.
+    std::fs::write(&path, SKIRMISH.replace("Color=2", "Color=9")).unwrap();
+    let SpawnGame::Skirmish(session) = SpawnRequest::read(&path).unwrap().game else {
+        panic!("expected skirmish")
+    };
+    assert_eq!(session.local_slot().color_index, 9);
+    std::fs::write(&path, &export).unwrap();
+    std::fs::write(
+        &options,
+        format!("[MPColors]\n{}", colors.replace(",8\n", ",9\n")),
+    )
+    .unwrap();
+    assert!(SpawnRequest::read(&path).is_err());
+}
+
+#[test]
+fn offline_special_house_default_keeps_network_admission_unchanged() {
+    for value in ["", "SpecialHouseIsAlly=Yes"] {
+        let offline = SKIRMISH.replace("SpecialHouseIsAlly=No", value);
+        assert!(SpawnRequest::parse(&offline).is_ok());
+        let online = network_spawn(2, 0, "").replace("SpecialHouseIsAlly=No", value);
+        assert!(
+            SpawnRequest::parse(&online)
+                .unwrap_err()
+                .to_string()
+                .contains("SpecialHouseIsAlly")
+        );
+    }
+    assert!(
+        SpawnRequest::parse(&SKIRMISH.replace("SpecialHouseIsAlly=No", "SpecialHouseIsAlly=?"))
+            .is_err()
     );
 }

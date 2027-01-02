@@ -9,9 +9,9 @@ use crate::map::source::{LoadedMap, test_support::TestDirectory};
 use crate::rules::ini_parser::IniFile;
 use crate::rules::retail_ini_fixture::{retail_assets, retail_rules_owner};
 use crate::sim::rng::SimRng;
+use crate::sim::snapshot::GameSnapshot;
 use crate::sim::snapshot::saved_local_view::{SavedLocalView, SavedLocalViewError, SavedPowerBar};
 use crate::sim::snapshot::scenario_resources::SavedScenarioResourcesRef;
-use crate::sim::snapshot::{GameSnapshot, SnapshotError};
 use crate::util::save_codec;
 
 const LOAD_CLOCK_MS: u64 = 16_000;
@@ -315,6 +315,216 @@ fn client_prepare_resources_resumes_latest_and_migrated_frozen_saves() {
                 },
             );
         }
+    });
+}
+
+#[cfg(not(feature = "phobos"))]
+fn match_presentation_for_laser_restore_test()
+-> crate::app::presentation::state::MatchPresentationState {
+    use crate::app::presentation::state::{MatchPresentationInit, MatchPresentationState};
+    MatchPresentationState::new(MatchPresentationInit {
+        high_terrain_lift: crate::render::locomotor_visual::HighTerrainLift::Native,
+        sidebar_layout_spec: Default::default(),
+        tooltips: Default::default(),
+        in_game_options: Default::default(),
+        target_lines: Default::default(),
+        digital_display_enabled: false,
+        show_placement_preview: false,
+        #[cfg(feature = "phobos")]
+        show_flash_on_selecting: false,
+        show_power_plant_enhancer_range: false,
+        show_weeds_counter: false,
+        type_select_use_ifv_mode: false,
+        hide_laser_trail_effects: false,
+        superweapon_sidebar_required_significance: 0,
+        software_cursor: None,
+        ra2_shell_cursor: None,
+    })
+}
+
+/// The app save path (`PreparedSave::write`), repository file, saved-game
+/// preparation/commit, and the exact `restore.rs` LaserTrail install must
+/// preserve history across a save/load and stay empty for an old save.
+#[cfg(not(feature = "phobos"))]
+#[test]
+fn saved_laser_trails_round_trip_through_prepared_save_file_commit_and_restore() {
+    crate::test_fixture::on_game_stack(|| {
+        let Some((root, mut assets)) = retail_assets() else {
+            return;
+        };
+        let mut sources =
+            crate::rules::retail_sources::RetailRulesSources::select(&assets).unwrap();
+        sources
+            .rulesmd
+            .ini
+            .merge(&IniFile::from_str("[General]\nPhobos=true\n"));
+        sources.artmd.ini.merge(&IniFile::from_str(
+            "[LaserTrailTypes]\n0=TrailRed\n[TrailRed]\nColor=255,0,0\n",
+        ));
+        let mut owner = sources
+            .into_owner(Default::default(), Default::default())
+            .unwrap();
+        assets
+            .register_neutral_archives()
+            .expect("retail shell archives");
+        let directory = TestDirectory::new("prepared-save-laser-trails");
+        directory.write("trail.map", map_text("TEMPERATE", 321, 8).as_bytes());
+        let source_path = directory.path().join("trail.map");
+        let source_name = source_path.to_str().unwrap();
+        let loaded =
+            crate::map::source::load_map_by_name_or_path_with_assets(&root, source_name, &assets)
+                .unwrap();
+        let mut cache = TileVariantSelectorCache::default();
+        let mode = IniFile::from_str("");
+        let (mut runtime, map, _) = bound_saved_world(
+            loaded,
+            source_name,
+            &mut assets,
+            &mut owner,
+            &mode,
+            &mut cache,
+        );
+        assert!(
+            runtime
+                .simulation
+                .rebuild_dynamic_navigation(&runtime.resources.rules)
+        );
+        assert!(runtime.resources.rules.phobos());
+        assert!(!runtime.resources.rules.art().laser_trails().is_empty());
+        let repository = SaveRepository::at(directory.path().join("saves"));
+        let rules_hash = runtime.resources.rules.simulation_config_hash();
+
+        // An old save without `saved_laser_trails` restores no trail state.
+        let old_bytes = snapshot_bytes(&runtime, &owner, &map, None, rules_hash);
+        let old_view = SavedGamePreparationView {
+            repository: &repository,
+            current_simulation: None,
+            frontend_main: &MainRng::new(1),
+            rules_owner: &owner,
+            tile_cache: &cache,
+            lighting: &crate::app::presentation::lighting::MatchLighting::default(),
+            load_clock: &|| LOAD_CLOCK_MS,
+        };
+        let old_loaded = assets
+            .prepare_saved_load(|assets| {
+                PreparedSavedGame::prepare_resources(&old_bytes, &old_view, assets)
+            })
+            .unwrap();
+        assert_eq!(old_loaded.saved_laser_trails, None);
+        let mut old_effects = match_presentation_for_laser_restore_test();
+        crate::app::match_runtime::restore::restore_saved_laser_trail_effects(
+            old_effects.effects_mut(),
+            old_loaded.saved_laser_trails.as_ref(),
+            &old_loaded.world.simulation,
+            &old_loaded.resources.rules,
+        );
+        assert_eq!(old_effects.effects().saved_laser_trails(), None);
+
+        let trail =
+            |flh, last_location| crate::sim::snapshot::saved_laser_trails::SavedLaserTrail {
+                type_index: 0,
+                origin: crate::sim::snapshot::saved_laser_trails::SavedLaserTrailOrigin::Intrinsic,
+                flh,
+                on_turret: false,
+                last_location,
+                visible: true,
+                cloaked: false,
+                current_color: [7, 8, 9],
+            };
+        let saved = crate::sim::snapshot::SavedLaserTrails {
+            owners: vec![
+                crate::sim::snapshot::saved_laser_trails::SavedLaserTrailOwner {
+                    key: crate::sim::snapshot::saved_laser_trails::SavedLaserTrailOwnerKey {
+                        kind: crate::sim::snapshot::saved_laser_trails::SavedLaserTrailOwnerKind::Techno,
+                        id: 7,
+                    },
+                    object_type: None,
+                    projectile_type: None,
+                    owner_house: None,
+                    in_tunnel: false,
+                    on_drop_pod: false,
+                    droppod_intrinsics_removed: false,
+                    suppressed_attach_droppod: Vec::new(),
+                    trails: vec![
+                        trail([12, -7, 3], Some([100, 200, 0])),
+                        trail([i32::MAX, i32::MIN, 0], Some([i32::MIN, 0, 0])),
+                    ],
+                },
+            ],
+        };
+        let mut local_view = SavedLocalView::new(
+            [[4, 5], [5, 4], [0, 0], [u16::MAX, 0]],
+            Vec::new(),
+            false,
+            None,
+            Default::default(),
+        )
+        .unwrap();
+        local_view.set_power_bar(native_saved_power());
+        local_view.set_credits_counter(Some(-7));
+        local_view.set_radar_events(saved_radar_for_fixture());
+        let mut lighting = crate::app::presentation::lighting::MatchLighting::default();
+        lighting.install(
+            crate::map::lighting::CellLightGrid::new(),
+            map.lighting().clone(),
+            2,
+            Some((
+                runtime.simulation.resolved_terrain().unwrap(),
+                &runtime.simulation,
+            )),
+            None,
+        );
+        let path = crate::app::persistence::commands::write_prepared_save_for_test(
+            &runtime,
+            &owner,
+            &map,
+            "prepared laser trails",
+            lighting,
+            local_view,
+            Some(saved),
+            &repository,
+        )
+        .unwrap();
+        let bytes = repository.read(&path).unwrap();
+        let loaded = assets
+            .prepare_saved_load(|assets| {
+                PreparedSavedGame::prepare_resources(&bytes, &old_view, assets)
+            })
+            .unwrap();
+        assert!(
+            loaded.saved_laser_trails.is_some(),
+            "PreparedSave writes the trail payload into the repository file"
+        );
+        let PreparedSavedResources {
+            world,
+            resources,
+            saved_laser_trails,
+            tile_cache,
+            ..
+        } = loaded;
+        let selector = tile_cache.selector();
+        let dummy = SharedCellDummy::fresh();
+        let (mut simulation, _presented) = world.into_committed(dummy, &MainRng::new(1));
+        simulation.bind_tile_variant_selector(selector);
+        let mut effects = match_presentation_for_laser_restore_test();
+        crate::app::match_runtime::restore::restore_saved_laser_trail_effects(
+            effects.effects_mut(),
+            saved_laser_trails.as_ref(),
+            &simulation,
+            &resources.rules,
+        );
+        let restored = effects.effects().saved_laser_trails().unwrap();
+        assert_eq!(restored.owners.len(), 1);
+        assert_eq!(restored.owners[0].key.id, 7);
+        assert_eq!(restored.owners[0].trails.len(), 2);
+        assert_eq!(
+            restored.owners[0].trails[0].last_location,
+            Some([100, 200, 0])
+        );
+        assert_eq!(restored.owners[0].trails[0].flh, [12, -7, 3]);
+        let limit = 1 << 26;
+        assert_eq!(restored.owners[0].trails[1].last_location, None);
+        assert_eq!(restored.owners[0].trails[1].flh, [limit, -limit, 0]);
     });
 }
 
@@ -1073,7 +1283,6 @@ struct IncomingSave {
     rules_hash: u64,
     bytes: Vec<u8>,
     bad_follow: Vec<u8>,
-    bad_rules: Vec<u8>,
     incoming_lookup: (String, i32, Vec<u8>),
     repository: SaveRepository,
 }
@@ -1198,7 +1407,6 @@ fn incoming_save(theater: &str, extra_rules: &str) -> Option<IncomingSave> {
     let rules_hash = incoming.resources.rules.simulation_config_hash();
     let bytes = snapshot_bytes(&incoming, &owner, &map, None, rules_hash);
     let bad_follow = snapshot_bytes(&incoming, &owner, &map, Some(MISSING_FOLLOW_ID), rules_hash);
-    let bad_rules = snapshot_bytes(&incoming, &owner, &map, None, rules_hash ^ 1);
     let incoming_lookup = lookup(&assets, &incoming_file).expect("incoming retail TMP is resolved");
     std::fs::remove_file(&source_path).unwrap();
     assert!(
@@ -1220,7 +1428,6 @@ fn incoming_save(theater: &str, extra_rules: &str) -> Option<IncomingSave> {
         rules_hash,
         bytes,
         bad_follow,
-        bad_rules,
         incoming_lookup,
         repository,
     })
@@ -1821,7 +2028,6 @@ fn unknown_terrain_type_load_validates_then_commits_and_resaves_its_same_owner_b
     let cursor = save.incoming.simulation.native_identity_cursor();
     let hash = save.incoming.resources.rules.simulation_config_hash();
     let bytes = snapshot_bytes(&save.incoming, &save.owner, &save.map, None, hash);
-    let bad = snapshot_bytes(&save.incoming, &save.owner, &save.map, None, hash ^ 1);
     let before = save_codec::serialize(save.owner.saved_scenario_rules().unwrap()).unwrap();
     let clock = || LOAD_CLOCK_MS;
     let frontend = frontend_main();
@@ -1835,21 +2041,13 @@ fn unknown_terrain_type_load_validates_then_commits_and_resaves_its_same_owner_b
         lighting: &crate::app::presentation::lighting::MatchLighting::default(),
         load_clock: &clock,
     };
-    let rejected = save
-        .assets
-        .prepare_saved_load(|assets| PreparedSavedGame::prepare_resources(&bad, &view, assets));
-    assert!(matches!(
-        rejected,
-        Err(PreparedLoadError::Snapshot(
-            SnapshotError::RulesMismatch { .. }
-        ))
-    ));
     let prepared = save
         .assets
         .prepare_saved_load(|assets| PreparedSavedGame::prepare_resources(&bytes, &view, assets))
         .unwrap();
     // TerrainTypeLoad71E22D binds index0 while CellLoad483B9F restores only
-    // the saved known member. The initial saved digest remains mandatory.
+    // the saved known member. The terrain rebuild may change the live digest,
+    // but the player save carries its own retained processed rules.
     assert_ne!(prepared.resources.rules.simulation_config_hash(), hash);
     assert!(
         prepared
@@ -1994,15 +2192,6 @@ fn arctic_type_load_validates_before_mutation_and_resaves_the_same_owner_body() 
         load_clock: &clock,
     };
     let rejected = save.assets.prepare_saved_load(|assets| {
-        PreparedSavedGame::prepare_resources(&save.bad_rules, &view, assets)
-    });
-    assert!(matches!(
-        rejected,
-        Err(PreparedLoadError::Snapshot(
-            SnapshotError::RulesMismatch { .. }
-        ))
-    ));
-    let rejected = save.assets.prepare_saved_load(|assets| {
         PreparedSavedGame::prepare_resources(&save.bad_follow, &view, assets)
     });
     assert!(matches!(
@@ -2142,7 +2331,6 @@ fn retail_saved_resources_prepare_cross_map_and_roll_back_late_failure_body() {
         rules_hash,
         bytes,
         bad_follow,
-        bad_rules,
         incoming_lookup,
         repository,
     } = save;
@@ -2223,20 +2411,6 @@ fn retail_saved_resources_prepare_cross_map_and_roll_back_late_failure_body() {
         lighting: &outgoing_lights,
         load_clock: &clock,
     };
-
-    // A wrong digest must still fail after rebuilding the incoming asset-bound
-    // rules. It must not be accepted from saved or outgoing header values alone.
-    let rejected = assets.prepare_saved_load(|assets| {
-        PreparedSavedGame::prepare_resources(&bad_rules, &view, assets)
-    });
-    assert!(
-        matches!(rejected, Err(PreparedLoadError::Snapshot(SnapshotError::RulesMismatch { expected, found })) if expected == rules_hash && found == (rules_hash ^ 1))
-    );
-    assert_eq!(assets.registered_archive_names(), outgoing_archives);
-    assert_eq!(
-        lookup(&assets, &outgoing_file),
-        Some(outgoing_lookup.clone())
-    );
 
     // Missing Follow is admitted structurally, then rejected only after the
     // world and live terrain have been prepared. Inspect lookup inside the

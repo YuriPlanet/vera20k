@@ -5,8 +5,6 @@
 //! independently of the in-memory layout.
 
 #[cfg(test)]
-use crate::map::entities::EntityCategory;
-#[cfg(test)]
 use crate::sim::ammo::TechnoAmmo;
 #[cfg(test)]
 use crate::sim::cloak_disguise::CloakRuntime;
@@ -172,6 +170,7 @@ impl GameEntityFixtures for GameEntity {
             .teleport_instance_for_test_mut()
             .unwrap();
         runtime.install_state_for_test(state);
+
     }
 }
 
@@ -326,27 +325,6 @@ pub(crate) fn retain_aircraft_unlimbo_control(
     }
 }
 
-#[cfg(test)]
-#[cfg(tests_sim_c_g)]
-#[test]
-fn a_stock_game_rejects_saved_delivery_base_override_and_keeps_base_space() {
-    let mut entity = GameEntity::test_default_of_category(
-        1,
-        "YARD",
-        "Americans",
-        20,
-        20,
-        EntityCategory::Structure,
-    );
-    assert!(entity.validate_ares_compatibility(false).is_ok());
-    assert!(entity.unit_delivery_provides_base_space());
-    entity.set_unit_delivery_base_normal(false);
-    assert_eq!(
-        entity.validate_ares_compatibility(false),
-        Err("delivery base overrides require a game Ares plays in")
-    );
-}
-
 #[cfg(all(test, tests_sim_c_g))]
 mod tests {
     use super::*;
@@ -414,12 +392,11 @@ mod tests {
         let native = native_cloak_fixture();
         let rows = native["cloak_transition"].as_array().unwrap();
         assert_eq!(rows.len(), 256);
-        let mut entity = GameEntity::test_default(1, "MTNK", "Americans", 10, 20);
+        let entity = GameEntity::test_default(1, "MTNK", "Americans", 10, 20);
         for row in rows {
             let mut cloak = CloakRuntime::new(0);
             cloak.set_state_for_test(row["state"].as_i64().unwrap() as i32);
             cloak.set_depth_for_test(row["depth"].as_i64().unwrap() as u32);
-            entity.install_cloak(Some(Box::new(cloak)));
             let owned = row["owned"].as_bool().unwrap();
             let query = if row["force"].as_bool().unwrap() {
                 crate::sim::cloak_disguise::VisualCharacterQuery::sensor(false, false, false)
@@ -429,7 +406,13 @@ mod tests {
                 )
             };
             assert_eq!(
-                entity.visual_character(row["stage"].as_i64().unwrap() as i32, false, owned, query),
+                entity.visual_character(
+                    Some(&cloak),
+                    row["stage"].as_i64().unwrap() as i32,
+                    false,
+                    owned,
+                    query
+                ),
                 row["character"].as_u64().unwrap() as u8,
                 "native control {row}"
             );
@@ -529,6 +512,7 @@ mod mission_shadow_tests {
         let wire = GameEntityWireRef::from_parts(
             &e,
             hot,
+            None,
             &crate::util::sparse::Sparse::EMPTY,
             None,
             None,
@@ -537,6 +521,12 @@ mod mission_shadow_tests {
             &crate::util::sparse::Sparse::EMPTY,
             crate::sim::movement::fly_height::FlightAttitude::LEVEL,
             None,
+            &crate::util::sparse::Sparse::EMPTY,
+            None,
+            None,
+            &crate::sim::combat::parasite_state::FootParasite::UNLINKED,
+            0,
+            false,
         );
         let json = serde_json::to_string(&wire).expect("serialize entity");
         assert!(
@@ -544,7 +534,7 @@ mod mission_shadow_tests {
             "mission must round-trip — present in serialized form"
         );
         let restored: GameEntityWire = serde_json::from_str(&json).expect("deserialize entity");
-        let (_, restored_hot, _, _, _, _, _, _, _, _) = restored.into_parts();
+        let (_, restored_hot, _, _, _, _, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
         assert_eq!(
             restored_hot.mission().current(),
             MissionId::from_known(MissionType::Attack)

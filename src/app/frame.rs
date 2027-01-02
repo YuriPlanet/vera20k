@@ -713,6 +713,7 @@ impl App {
                 );
             }
         }
+        crate::app::match_runtime::network_match_driver::say_player_is_here(&mut state.match_state);
         // The world is home until this pass lends the next tick: the client
         // modules get the frame a picture drawn beside the last one left owed,
         // unless the match is already ending.
@@ -798,6 +799,9 @@ impl App {
                 &state.settings,
             );
             let facts = state.match_state.cheat_admission_facts();
+            let fresh_skirmish = state.match_state.startup.offline_launch().is_some();
+            let streamer_paused = state.match_state.paused()
+                || crate::app::state::focus_freeze_active(&state.platform, &state.match_state);
             let cheat_theme = match crate::app::presentation::sidebar_render::current_sidebar_theme(
                 state.match_state.presentation_view(),
                 state.match_state.sim_runtime.rules(),
@@ -831,6 +835,28 @@ impl App {
                 panel,
                 cheat_rpc,
             ) = state.match_state.cheat_service_parts_mut();
+            // A series started from the pause menu opts in only for that series.
+            // Prepare the new round before restoring its roster and connection.
+            let rematch = if !matches!(state.frontend.chrome.screen(), GameScreen::Loading)
+                && !sim_runtime.is_lent()
+                && !sim_runtime.has_pending_job_result()
+            {
+                state.loading.take_audience_rematch().filter(|_| {
+                    in_game
+                        && fresh_skirmish
+                        && !spectator_map_view
+                        && crate::app::cheat_panel_runtime::viewer_gifts_available(
+                            state.frontend.chrome.screen(),
+                            facts,
+                            sim_runtime,
+                        )
+                })
+            } else {
+                None
+            };
+            if rematch.is_some() && !state.settings.viewer_gifts() {
+                panel.open_gifts_for_match();
+            }
             crate::app::cheat_panel_runtime::service(
                 &mut state.platform,
                 &state.renderer,
@@ -851,7 +877,25 @@ impl App {
                 extra_debug_active,
                 spectator_map_view,
                 cheat_rpc,
+                state
+                    .config
+                    .game_config()
+                    .map(|cfg| cfg.paths.settings_dir()),
+                streamer_paused,
+                fresh_skirmish,
             );
+            if let Some(series) = rematch {
+                panel.resume_audience(series);
+            }
+            if state.match_state.menus.in_game_menu()
+                == crate::ui::pause_menu::InGameMenuState::GameControls
+            {
+                crate::app::menus_driver::refresh_panel_controls(
+                    state.frontend.chrome.screen(),
+                    &mut state.match_state,
+                    &state.settings,
+                );
+            }
         }
         #[cfg(feature = "debug-tools")]
         if !fast_catch_up_pass {
@@ -1051,6 +1095,14 @@ impl App {
                 ..Default::default()
             };
         }
+        // Before the service pass, which then sends it at once.
+        crate::app::lan_service_driver::send_teammate_cursor(
+            &state.platform,
+            &state.renderer,
+            state.frontend.chrome.screen(),
+            &state.settings,
+            &mut state.match_state,
+        );
         crate::app::lan_service_driver::poll(state, scenario_now_ms);
         crate::app::match_runtime::narrative_driver::service(state, scenario_now_ms);
         crate::app::online_driver::stage_result_event(
@@ -1962,6 +2014,7 @@ impl App {
             }
             ScreenPage::InGameShell(InGameMenuState::Menu | InGameMenuState::GameControls) => {
                 let buttons = crate::app::input::pause_menu::button_states(
+                    platform,
                     &match_state.sim_runtime,
                     &match_state.match_presentation,
                     match_state.live_network.as_ref(),
@@ -2221,6 +2274,24 @@ impl App {
             &mut state.match_state.menus,
             crate::app::match_runtime::frame_pacer::wall_clock_ms(),
         );
+        // VERA's HD art draws the interface too, from here to the frame's end.
+        if crate::render::hd_switch::set_interface(
+            crate::app::presentation::sidebar_surface::hd_art_on(&state.settings).0,
+        ) {
+            crate::app::loading::transitions::reload_interface_pictures(
+                &state.renderer,
+                &state.process_assets,
+                &mut state.match_state,
+            );
+        }
+        // A menu opens with its pictures; a match does not stop for them. A
+        // capture's frame has all of it.
+        let in_match = *state.frontend.chrome.screen() == GameScreen::InGame;
+        let whole = !in_match || shell_capture.is_some() || hidden_run.is_some();
+        state
+            .renderer
+            .batch_renderer
+            .follow_hd_interface(&state.renderer.gpu, whole);
         // The glyph atlas empties or grows only between frames, while no
         // instance built from it is waiting to draw.
         state
@@ -3051,11 +3122,11 @@ impl App {
             }
             _ if page == Some(ModalPage::Keyboard) => {
                 // In-game Keyboard is dispatched separately from InGameShell.
-                // Route its Noto glyphs to the same window pass before painting it.
-                let previous_raster = state
-                    .renderer
-                    .bit_font
-                    .uses_noto()
+                // Route its Noto glyphs, and HD art's smooth ones, to the same
+                // window pass before painting it.
+                let window_text =
+                    state.renderer.bit_font.uses_noto() || crate::render::hd_switch::interface();
+                let previous_raster = window_text
                     .then(|| {
                         crate::app::presentation::window_ui::shell_raster(
                             &state.platform,
@@ -3235,11 +3306,11 @@ impl App {
                             PresentedShell::MovieList
                         })
                     }
-                    ScreenPage::Mods | ScreenPage::GetMods => {
-                        let (kind, presented) = if screen_page == ScreenPage::GetMods {
-                            (ShellSlideKind::GetMods, PresentedShell::Other)
-                        } else {
-                            (ShellSlideKind::Mods, PresentedShell::Mods)
+                    ScreenPage::Mods | ScreenPage::MixMods | ScreenPage::GetMods => {
+                        let (kind, presented) = match screen_page {
+                            ScreenPage::MixMods => (ShellSlideKind::MixMods, PresentedShell::Other),
+                            ScreenPage::GetMods => (ShellSlideKind::GetMods, PresentedShell::Other),
+                            _ => (ShellSlideKind::Mods, PresentedShell::Mods),
                         };
                         let exit_wave =
                             shell_transition::shell_exit_wave(&state.frontend.shell_exit, kind)

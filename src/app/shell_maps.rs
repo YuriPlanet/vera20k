@@ -134,7 +134,7 @@ pub fn append_online_records(
 /// Skirmish and online rooms share the library. LAN stays local, and the
 /// chooser itself filters out rooms restricted to official maps.
 pub fn listed_in_choose_map(shell_route: ShellRoute, session_mode: SessionMode) -> bool {
-    crate::app::worker::THREADS
+    crate::app::map_library::AVAILABLE
         && (shell_route == ShellRoute::Skirmish
             || (shell_route == ShellRoute::NetworkSetup && session_mode == SessionMode::Wol))
 }
@@ -489,7 +489,7 @@ mod tests {
                 .choose_map_modal_mut()
                 .unwrap()
                 .select_mode(ONLINE_MAPS_ROW, &[], &[], &layout);
-        assert_eq!(selected, crate::app::worker::THREADS);
+        assert_eq!(selected, crate::app::map_library::AVAILABLE);
         assert_eq!(requested(&shell), selected);
         assert!(!library_requested(route, &shell, false, true));
         assert!(!library_requested(
@@ -508,7 +508,7 @@ mod tests {
         let route = ShellRoute::NetworkSetup;
         assert_eq!(
             listed_in_choose_map(route, SessionMode::Wol),
-            crate::app::worker::THREADS
+            crate::app::map_library::AVAILABLE
         );
         assert!(!listed_in_choose_map(route, SessionMode::Lan));
         assert!(!listed_in_choose_map(

@@ -50,6 +50,8 @@ pub struct SpawnRequest {
     /// The launch file, read again once the mode roster is loaded
     /// ([`SpawnRequest::admit_loaded_modes`]).
     text: String,
+    /// Snapshot the external palette for the second parse after mode selection.
+    client_colors: Option<u8>,
     /// `[Relay] Room`'s file name until [`SpawnRequest::read`] reads it
     /// beside the launch file.
     room_file: Option<String>,
@@ -263,6 +265,9 @@ pub struct RelaySpawn {
     /// `[Relay] BackToRoom`: whether `finish` asks the lobby to return this
     /// player to their game room for a rematch (`back_to_room: true`).
     pub back_to_room: bool,
+    /// `[Relay] LeaveKeepsPlace`: whether the launcher offers a player who
+    /// quits the way back to the match (docs/en/spawn.md "Coming back").
+    pub leave_keeps_place: bool,
     /// `[Relay] Room` (docs/en/spawn.md "Online rooms"): the room this
     /// match plays, whose mode settings, options and seats
     /// [`SpawnRequest::read`] put in the session.
@@ -291,6 +296,7 @@ impl std::fmt::Debug for RelaySpawn {
             .field("resume", &self.resume)
             .field("cursor", &self.cursor)
             .field("back_to_room", &self.back_to_room)
+            .field("leave_keeps_place", &self.leave_keeps_place)
             .field(
                 "room",
                 &self
@@ -423,8 +429,10 @@ impl SpawnRequest {
         } else {
             (peek_ra2_room(&text, directory), transport)
         };
-        let mut request = Self::parse_for_edition(&text, ra2_room, read_transport)
-            .with_context(|| format!("invalid spawn launch file {}", path.display()))?;
+        let mut request = Self::parse_for_edition(&text, ra2_room, read_transport, || {
+            crate::assets::client_install::contiguous_player_colors(directory)
+        })
+        .with_context(|| format!("invalid spawn launch file {}", path.display()))?;
         if let Some(file) = request.room_file.take() {
             let SpawnGame::Network(network) = &mut request.game else {
                 unreachable!("[Relay] makes a network launch");
@@ -496,13 +504,14 @@ impl SpawnRequest {
     /// GameMode: the rows are known once the game loaded them, when
     /// [`Self::admit_loaded_modes`] reads the launch again.
     pub fn parse(text: &str) -> Result<Self> {
-        Self::parse_for_edition(text, false, transport)
+        Self::parse_for_edition(text, false, transport, || None)
     }
 
     fn parse_for_edition(
         text: &str,
         ra2_room: bool,
         read_transport: TransportReader,
+        read_colors: impl FnOnce() -> Option<u8>,
     ) -> Result<Self> {
         Self::parse_with_modes(
             text,
@@ -513,6 +522,7 @@ impl SpawnRequest {
                 &SkirmishLaunchMode::stock
             },
             read_transport,
+            read_colors,
         )
     }
 
@@ -535,6 +545,7 @@ impl SpawnRequest {
             },
             &SkirmishLaunchMode::stock,
             transport,
+            || self.client_colors,
         )?;
         if let SpawnGame::Skirmish(session) = &mut request.game {
             session.selected_map_file = admitted.selected_map_file.clone();
@@ -584,6 +595,7 @@ impl SpawnRequest {
         offline_row: ModeRow<'_>,
         network_row: ModeRow<'_>,
         read_transport: TransportReader,
+        read_colors: impl FnOnce() -> Option<u8>,
     ) -> Result<Self> {
         let ini = IniFile::from_str(text.trim_start_matches('\u{feff}'));
         let settings = ini
@@ -647,6 +659,7 @@ impl SpawnRequest {
             !scenario.is_empty(),
             "[Settings] Scenario must not be empty"
         );
+        let mut client_colors = None;
         let game = if boolean(settings, "IsSinglePlayer", false)? {
             ensure!(!multiplayer, "multiplayer campaigns are unsupported");
             ensure!(
@@ -680,6 +693,7 @@ impl SpawnRequest {
                 game_speed,
                 player_count,
                 network_row,
+                None,
             )?;
             let transport = read_transport(&ini, settings, &session)?;
             if let SpawnTransport::Relay(relay) = &transport {
@@ -695,6 +709,13 @@ impl SpawnRequest {
             }
             SpawnGame::Network(Box::new(NetworkSpawn { transport, session }))
         } else {
+            // CnCNet exports the untranslated mode and map labels alongside
+            // zero-based GameColorIndex values. VERA launchers use priorities
+            // even when the launch file lives in the same directory.
+            if settings.is_present("UIGameMode") && settings.is_present("UIMapName") {
+                client_colors = read_colors()
+                    .filter(|&n| n > OBSERVER_PRIORITY && i32::from(n) <= max_spawn_color_index());
+            }
             SpawnGame::Skirmish(Box::new(skirmish(
                 &ini,
                 settings,
@@ -704,6 +725,7 @@ impl SpawnRequest {
                 &|id| {
                     offline_row(id).or_else(|| offline_row(crate::skirmish_launch::BATTLE_MODE_ID))
                 },
+                client_colors,
             )?))
         };
         let ares_setting = settings.is_present("Ares").then(|| {
@@ -766,6 +788,7 @@ impl SpawnRequest {
             ares_setting,
             phobos_setting,
             text: text.to_owned(),
+            client_colors,
             room_file,
         })
     }
@@ -837,15 +860,16 @@ fn skirmish(
     game_speed: i32,
     player_count: usize,
     mode_row: ModeRow<'_>,
+    client_colors: Option<u8>,
 ) -> Result<SkirmishLaunchSession> {
     let mode = spawn_mode(settings, mode_row)?;
-    // The supplied client profile writes No. SpecialHouseIsAlly is a Spawner
-    // extension, not part of the stock offline Session's alliance owner.
+    // The external client's default (Yes) is the ordinary offline
+    // Post_Map_Init pass at 0x00686A9E. Retain the network profile check.
+    let multiplayer = player_count > 1 || ini.section("Relay").is_some();
     ensure!(
-        !boolean(settings, "SpecialHouseIsAlly", true)?,
+        !boolean(settings, "SpecialHouseIsAlly", true)? || !multiplayer,
         "SpecialHouseIsAlly=Yes is unsupported; use the VERA client profile"
     );
-    let multiplayer = player_count > 1 || ini.section("Relay").is_some();
     // *(VERA)* One human is admitted as a network room admits it, in any mode,
     // because a lobby plays every one-human game without a relay. Retail
     // Skirmish lists only Battle and Free for All (`0x005D6263`), which VERA's
@@ -913,7 +937,10 @@ fn skirmish(
             let color = if multiplayer { 0 } else { OBSERVER_PRIORITY };
             (LaunchCountry::from_country_index(0), color)
         } else {
-            (country(section, "Side")?, color(section, "Color")?)
+            (
+                country(section, "Side")?,
+                color(section, "Color", client_colors)?,
+            )
         };
         let start = start(
             ini,
@@ -979,7 +1006,7 @@ fn skirmish(
         }
         ensure!(!spectator(ini, raw_slot)?, "{key} is a spectator");
         validate_house_extensions(ini, raw_slot)?;
-        let color_index = color(ini.section_or_empty("HouseColors"), &key)?;
+        let color_index = color(ini.section_or_empty("HouseColors"), &key, client_colors)?;
         active.push(raw_slot);
         rows.push(raw_slot as u8);
         opponents.push(SkirmishAiSlot {
@@ -1076,6 +1103,7 @@ fn skirmish(
             .into(),
         ),
         extra_upgrade_crates: boolean(settings, "ExtraUpgradeCrates", false)?,
+        computer_takeover: boolean(settings, "ComputerTakeover", false)?,
         ally_change_allowed: boolean(settings, "AlliesAllowed", false)?,
         bans: Default::default(),
         teams: None,
@@ -1255,11 +1283,13 @@ fn country(section: &IniSection, key: &str) -> Result<LaunchCountry> {
 /// Colour slots this reader admits, one per byte the spawner can send.
 const COLOR_SLOTS: usize = 256;
 
-fn color(section: &IniSection, key: &str) -> Result<u8> {
-    // Client [MPColors] GameColorIndex is native color priority, not the
-    // [Colors] scheme-entry index. Existing house color binding resolves it
-    // through Game_GetLinkedColor (0x69A310).
-    //
+fn color(section: &IniSection, key: &str, client_colors: Option<u8>) -> Result<u8> {
+    if let Some(count) = client_colors {
+        // Slot 9 is player index 8 in the client, priority 9 in VERA.
+        // Spectators never call this function.
+        let index = ranged(section, key, -1, 0, i32::from(count) - 1)? as u8;
+        return Ok(index + u8::from(index >= OBSERVER_PRIORITY));
+    }
     // A launcher sends YR's eight priorities or VERA's extra lobby colours
     // 9..30, as VERA's own rooms do (`SkirmishColorMode`). This early reader
     // admits the list's whole width; the loaded rules' list resolves the entry,
@@ -1489,6 +1519,10 @@ fn transport(
                 !relay.is_present("BackToRoom"),
                 "[Relay] BackToRoom cannot go with a watch ticket"
             );
+            ensure!(
+                !relay.is_present("LeaveKeepsPlace"),
+                "[Relay] LeaveKeepsPlace cannot go with a watch ticket"
+            );
             // The lobby's watch decoder checks the ticket's and certificate's
             // match and the key widths; a watch ticket names no source.
             crate::app::shell_wol::decode_external_watch_grant(
@@ -1564,6 +1598,7 @@ fn transport(
             0
         };
         let back_to_room = boolean(relay, "BackToRoom", false)?;
+        let leave_keeps_place = boolean(relay, "LeaveKeepsPlace", false)?;
         return Ok(SpawnTransport::Relay(RelaySpawn {
             address,
             match_id,
@@ -1581,6 +1616,7 @@ fn transport(
             resume,
             cursor,
             back_to_room,
+            leave_keeps_place,
             room: None,
         }));
     }

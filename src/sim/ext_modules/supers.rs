@@ -49,18 +49,44 @@ impl Reader<'_> {
         index: usize,
         name: &str,
     ) -> (i64, Status) {
+        // StandardPlayer-only facts do not exist for another module's host:
+        // answer Unsupported even when the referenced Super is absent.
+        if vera20k_wasm_ext::standard_only_property(name) {
+            return (0, Status::Unsupported);
+        }
         let Some((instance, type_name)) = self.super_weapon(house, index) else {
             return (0, Status::Gone);
         };
-        let ready = instance.is_active() && instance.is_ready();
+        // Native `SuperClass::CanFire6CC360` admission: a suspended Super
+        // cannot fire even when its stored charge flag is still set, and a
+        // `UseChargeDrain=` type admits from its signed drain state rather
+        // than the ordinary charged flag. Stock unsuspended non-drain Supers
+        // keep the historical `is_active && is_ready` meaning.
+        let sw = self.rules.super_weapon(type_name);
+        let ready = instance.is_active()
+            && !instance.is_suspended()
+            && match sw {
+                Some(sw) if sw.use_charge_drain => instance.charge_drain_state() != 0,
+                _ => instance.is_ready(),
+            };
         let value = match name {
             "Type" => type_ref(NAME_SUPER_WEAPON, index as u32),
             "Owner" => house_ref(house),
             "Ready" => i64::from(ready),
+            // RFC 7.9 marks `RechargeTime` write-only (stock action 132);
+            // the Host still exposes the current effective recharge time in
+            // frames for own-super reads (`SuperClass::GetRechargeTime`):
+            // custom `+0x24` when set, else the type RechargeTime=.
+            "RechargeTime" => {
+                let Some(sw) = sw else {
+                    return (0, Status::NotFound);
+                };
+                i64::from(instance.recharge_time(sw))
+            }
             "ChargePercent" if ready => 100,
             "ChargePercent" if !instance.is_active() => 0,
             "ChargePercent" => {
-                let Some(sw) = self.rules.super_weapon(type_name) else {
+                let Some(sw) = sw else {
                     return (0, Status::NotFound);
                 };
                 let recharge = i64::from(instance.recharge_time(sw));

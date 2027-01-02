@@ -246,20 +246,28 @@ fn actor_weapon_against<'r>(
         sim.entities().gattling(actor.id).stage(),
     );
     let target_kind = TargetKind::Entity(target_id);
-    if let Some((_, Some(selected))) = combat_weapon::select_weapon_against_in_query(
-        rules,
-        actor.entity,
-        actor.object,
-        &facts,
-        Some(&target_kind),
-        sim.entities(),
-        sim.terrain_objects(),
-        sim.overlay_grid(),
-        sim.session().binary_frame(),
-        sim.interner(),
-        None,
-        Some(sim.house_alliances()),
-    ) && let Some(weapon) = rules.weapon(selected.weapon_id)
+    let world = crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+        houses: sim.houses(),
+        bombs: sim.bombs(),
+        occupancy: Some(sim.occupancy()),
+    };
+    if let Some((_, Some(selected))) =
+        crate::sim::combat::phobos_multiweapon::select_weapon_against_in_query_with_world(
+            rules,
+            actor.entity,
+            actor.object,
+            &facts,
+            Some(&target_kind),
+            sim.entities(),
+            sim.terrain_objects(),
+            sim.overlay_grid(),
+            sim.session().binary_frame(),
+            sim.interner(),
+            None,
+            Some(sim.house_alliances()),
+            Some(&world),
+        )
+        && let Some(weapon) = rules.weapon(selected.weapon_id)
     {
         return Some(weapon);
     }
@@ -388,8 +396,10 @@ pub(super) fn visible_hostile_in_radius<'a>(
     {
         return None;
     }
-    let fully_cloaked = candidate
-        .cloak()
+    let fully_cloaked = ctx
+        .sim
+        .entities()
+        .cloak(candidate.stable_id())
         .is_some_and(|cloak| cloak.is_fully_cloaked());
     let sensed = ctx
         .sim

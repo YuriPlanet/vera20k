@@ -3,7 +3,6 @@
 //! must still be in effect when the decision is made.
 use super::*;
 use crate::sim::commander_bridge::sustains_base;
-use crate::sim::production::can_sell_building;
 
 pub(in crate::sim::vera_commander) fn sell_captures(
     sim: &Simulation,
@@ -83,7 +82,7 @@ pub(in crate::sim::vera_commander) fn sell_captures(
                 |e| matches!(e.payload, Command::SellBuilding { entity_id } if entity_id == site),
             )
         };
-        if !can_sell_building(sim, rules, id) || scheduled(id) {
+        if !sim.can_sell_building(rules, id) || scheduled(id) {
             continue;
         }
         // Keep a building that actually counts for Short Game. A sale
@@ -254,7 +253,7 @@ fn short_game_keeps_a_counted_capture_while_other_sales_finish() {
                 .capture_infantry_type_index
                 .record(0);
             state.note_engineer_capture(id, 100 + i as u64, 0, 290);
-            assert!(can_sell_building(&sim, &rules, id));
+            assert!(sim.can_sell_building(&rules, id));
         }
         own.push(Own {
             type_id: sim.interner().get(name).unwrap(),

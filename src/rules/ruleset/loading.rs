@@ -47,6 +47,15 @@ impl RuleSet {
     /// [`Self::kratos`], [`Self::npatch`]) also count the keys only these
     /// readers read.
     pub fn from_processed_rules(processed: &ProcessedRulesLayers) -> Result<Self, RulesError> {
+        Self::boxed_from_processed_rules(processed).map(|rules| *rules)
+    }
+
+    /// [`Self::from_processed_rules`], boxed as soon as the rules are put
+    /// together, for loads with deep frames of their own. Unoptimized, each step
+    /// that hands them up by value keeps several whole copies in its frame.
+    pub(crate) fn boxed_from_processed_rules(
+        processed: &ProcessedRulesLayers,
+    ) -> Result<Box<Self>, RulesError> {
         let _ares_way = crate::rules::ares_switch::read_ares_way(
             processed.native_registry_state().reads_ares_way(),
         );
@@ -70,8 +79,21 @@ impl RuleSet {
         rules.ares = processed.ares_inputs().decide(ares_global, &reads);
         rules.ares_kept_off = processed.ares_inputs().kept_off(ares_global, &reads);
         rules.phobos = processed.phobos_inputs().decide(phobos_global, &reads);
+        if crate::rules::ares_switch::ares_way() || rules.phobos {
+            for (name, supers) in processed.additional_super_weapon_states() {
+                if let Some(handle) = rules.type_handle_in_category(ObjectCategory::Building, name)
+                {
+                    let building = &mut rules.object_list[handle.0 as usize];
+                    building.project_additional_super_weapons(supers);
+                }
+            }
+        }
         if !rules.phobos {
             rules.phobos_visuals = Default::default();
+            rules.phobos_globals.build_limit_group_content_if_any_match = false;
+            rules
+                .phobos_globals
+                .build_limit_group_not_buildable_if_queue_match = false;
             rules.anim_remap_default_color_scheme = crate::rules::house_colors::HouseColorIndex(0);
             rules.anim_remap_use_invoker_fallback = false;
             for terrain in rules.terrain_object_types.values_mut() {
@@ -128,11 +150,15 @@ impl RuleSet {
                 // shape unless the switch plays.
                 object.subterranean_height = None;
                 object.subterranean_speed = None;
+                object.build_limit_group = Default::default();
             }
-            // `Jumpjet*=` warhead overrides only apply while Phobos is on;
-            // with the switch off the target's own Jumpjet block stands.
+            // `Jumpjet*=` warhead overrides and `SuppressRevengeWeapons*`
+            // only apply while Phobos is on; with the switch off the target's
+            // own Jumpjet block stands and no warhead suppresses revenge fire.
             for warhead in &mut rules.warhead_types {
                 warhead.jumpjet_override = Default::default();
+                warhead.suppress_revenge_weapons = false;
+                warhead.suppress_revenge_weapon_types.clear();
             }
         }
         rules.reads_ares_way = processed.native_registry_state().reads_ares_way();
@@ -246,7 +272,7 @@ impl RuleSet {
             .filter(|&handle| self.object_by_handle(handle).id == id)
     }
 
-    fn project(processed: &ProcessedRulesLayers) -> Result<Self, RulesError> {
+    fn project(processed: &ProcessedRulesLayers) -> Result<Box<Self>, RulesError> {
         processed.validate_saved_state()?;
         let mut rules = Self::from_projected_ini(
             processed,
@@ -312,6 +338,11 @@ impl RuleSet {
                 object.multi_weapon = slots.multi_weapon();
                 object.multi_weapon_select_count = slots.multi_weapon_select_count();
                 object.multi_weapon_is_secondary = slots.multi_weapon_is_secondary().to_vec();
+                object.phobos_weapon_selection = slots.phobos_weapon_selection().clone();
+                object.set_phobos_voice_weapon_states(
+                    slots.phobos_voice_weapon_attacks().to_vec(),
+                    slots.phobos_voice_elite_weapon_attacks().to_vec(),
+                );
                 object.weapon_list = slots.base();
                 object.elite_weapon_list = slots.elite();
                 object.bind_weapon_offsets(slots.offsets());
@@ -483,20 +514,28 @@ impl RuleSet {
                 self.object_list[handle.0 as usize].project_phobos_drop_pod(drop_pod.clone());
             }
         }
+        for (category, name, state) in processed.techno_phobos_initial_strength_states() {
+            if !state.reached_section() {
+                continue;
+            }
+            if let Some(handle) = self.object_category_index.get(category, name) {
+                self.object_list[handle.0 as usize].initial_strength = state.initial_strength();
+            }
+        }
         for (category, name, retained) in processed.techno_combat_states() {
             if let Some(handle) = self.object_category_index.get(category, name) {
                 self.object_list[handle.0 as usize].bind_techno_combat_rules(retained);
+            }
+        }
+        for (category, name, retained) in processed.super_weapon_techno_states() {
+            if let Some(handle) = self.object_category_index.get(category, name) {
+                self.object_list[handle.0 as usize].bind_super_weapon_techno_rules(retained);
             }
         }
         if crate::rules::ares_switch::ares_way() {
             for (category, name, enabled, options) in processed.ares_spotlight_states() {
                 if let Some(handle) = self.object_category_index.get(category, name) {
                     self.object_list[handle.0 as usize].bind_ares_spotlight(enabled, options);
-                }
-            }
-            for (category, name, retained) in processed.super_weapon_techno_states() {
-                if let Some(handle) = self.object_category_index.get(category, name) {
-                    self.object_list[handle.0 as usize].bind_super_weapon_techno_rules(retained);
                 }
             }
             for (category, name, group) in processed.selection_group_states() {
@@ -942,13 +981,10 @@ impl RuleSet {
                 super_weapon.building_requirements = requirements.cloned();
             }
         }
-        #[cfg(feature = "phobos")]
-        {
-            self.phobos_super_weapon_metadata.clear();
-            for (name, availability) in processed.phobos_super_weapon_availability_states() {
-                self.phobos_super_weapon_metadata
-                    .insert(name.to_ascii_uppercase(), availability);
-            }
+        self.phobos_super_weapon_metadata.clear();
+        for (name, metadata) in processed.phobos_super_weapon_states() {
+            self.phobos_super_weapon_metadata
+                .insert(name.to_ascii_uppercase(), metadata);
         }
         for (name, gathering) in processed.ore_gathering_states() {
             if let Some(handle) = self.type_handle_in_category(ObjectCategory::Vehicle, name) {
@@ -964,12 +1000,6 @@ impl RuleSet {
                     .find(|sw| sw.id.eq_ignore_ascii_case(name))
                 {
                     sw.presentation = presentation.clone();
-                }
-            }
-            for (name, supers) in processed.additional_super_weapon_states() {
-                if let Some(handle) = self.type_handle_in_category(ObjectCategory::Building, name) {
-                    let building = &mut self.object_list[handle.0 as usize];
-                    building.project_additional_super_weapons(supers);
                 }
             }
         }
@@ -1391,6 +1421,7 @@ impl RuleSet {
                 ares.combat_mut().bind_sound_overrides(section, sounds);
             }
         }
+        let phobos = self.phobos();
         let type_array_indices = &self.type_array_indices;
         for object in &mut self.object_list {
             let section = match source {
@@ -1402,7 +1433,7 @@ impl RuleSet {
             };
             object.bind_scalar_sound_references(section, sounds);
             object.bind_deploy_voice_references(section, sounds);
-            object.bind_order_voice_references(section, sounds);
+            object.bind_order_voice_references(section, sounds, phobos);
             object.voice_select = section.map_or_else(Vec::new, |section| {
                 sounds.read_rules_sound_list(section, "VoiceSelect")
             });
@@ -1631,7 +1662,7 @@ impl RuleSet {
     fn from_projected_ini(
         processed: &ProcessedRulesLayers,
         country_side_registry: ProjectedCountrySideRegistry,
-    ) -> Result<Self, RulesError> {
+    ) -> Result<Box<Self>, RulesError> {
         let ini = processed.ini();
         let production: ProductionRules = ProductionRules::from_ini(ini);
         let mut general: GeneralRules = GeneralRules::from_ini(ini);
@@ -1803,6 +1834,21 @@ impl RuleSet {
         };
         let placement_preview_globals =
             crate::rules::phobos_placement_preview::PlacementPreviewGlobals::from_ini(ini);
+        let kratos_attach_effect_types = processed
+            .kratos_attach_effect_types()
+            .cloned()
+            .unwrap_or_default();
+        if !kratos_attach_effect_types.types().is_empty() {
+            log::info!(
+                "Kratos attach effect types: [{}]",
+                kratos_attach_effect_types
+                    .types()
+                    .iter()
+                    .map(|entry| entry.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
         let radiation = {
             let mut radiation = radiation;
             radiation.radiation_types = processed.radiation_types().cloned().unwrap_or_default();
@@ -1933,7 +1979,8 @@ impl RuleSet {
         );
         let (weapons, weapon_types) = parse_weapon_types(processed, ini);
         let (warheads, mut warhead_types) = parse_warhead_types(ini, &kratos_damage_text_globals);
-        let (projectiles, projectile_types) = parse_projectile_types(ini, &weapon_types);
+        let (projectiles, projectile_types, default_projectile, default_projectile_fallback) =
+            parse_projectile_types(ini, &weapon_types);
         let (ares_super_weapon_metadata, super_weapons, super_weapon_order) =
             parse_superweapon_types(ini, processed, general.psychic_reveal_radius);
         // Parse [CombatDamage] defaults (particle-system fallbacks).
@@ -2081,7 +2128,7 @@ impl RuleSet {
             &mut combat_damage,
             &mut warhead_types,
         );
-        let mut rules = RuleSet {
+        let mut rules = Box::new(RuleSet {
             object_list,
             object_index,
             serial: next_rule_set_serial(),
@@ -2097,6 +2144,8 @@ impl RuleSet {
             warhead_types,
             projectiles,
             projectile_types,
+            default_projectile,
+            default_projectile_fallback,
             countries,
             country_ids: country_side_registry.country_ids,
             country_indices: country_side_registry.country_indices,
@@ -2193,7 +2242,6 @@ impl RuleSet {
                 .map(|(name, cursors)| (name.to_ascii_uppercase(), cursors))
                 .collect(),
             ares_super_weapon_metadata,
-            #[cfg(feature = "phobos")]
             phobos_super_weapon_metadata: BTreeMap::new(),
             parallel_ai_queues:
                 crate::rules::phobos_parallel_ai_queues::ParallelAiQueueRules::from_ini(ini),
@@ -2229,6 +2277,7 @@ impl RuleSet {
             digital_display_globals,
             attach_effect_types,
             attach_effect_globals,
+            kratos_attach_effect_types,
             placement_preview_globals,
             skirmish_color_mode,
             radar_event_config,
@@ -2269,7 +2318,7 @@ impl RuleSet {
             // The boundary-sensitive RulesLayerStack hash.
             source_ini_hash: processed.content_hash(),
             match_cheat: None,
-        };
+        });
         rules.rebuild_animation_sequences();
         rules.bind_dropship_sides();
         Ok(rules)
@@ -2483,7 +2532,12 @@ fn parse_warhead_types(
 fn parse_projectile_types(
     ini: &IniFile,
     weapon_types: &[WeaponType],
-) -> (LookupMap<String, ProjectileHandle>, Vec<ProjectileType>) {
+) -> (
+    LookupMap<String, ProjectileHandle>,
+    Vec<ProjectileType>,
+    Option<ProjectileHandle>,
+    ProjectileType,
+) {
     // Step 4: Collect projectile IDs referenced by weapons and parse them.
     let mut projectiles: LookupMap<String, ProjectileHandle> = LookupMap::default();
     let mut projectile_types: Vec<ProjectileType> = Vec::new();
@@ -2514,7 +2568,21 @@ fn parse_projectile_types(
         }
     }
 
-    (projectiles, projectile_types)
+    // Phobos `BulletTypeExt::GetDefaultBulletType`: only the registered
+    // `<none>` bullet type carries its INI section; otherwise the fresh
+    // constructor-default type is used without reading any section.
+    let default_projectile = projectile_types
+        .iter()
+        .position(|projectile| projectile.id.eq_ignore_ascii_case("<none>"))
+        .map(|index| ProjectileHandle(index as u32));
+    let default_projectile_fallback = ProjectileType::constructor_default("<none>");
+
+    (
+        projectiles,
+        projectile_types,
+        default_projectile,
+        default_projectile_fallback,
+    )
 }
 
 fn parse_superweapon_types(
@@ -2967,6 +3035,32 @@ mod tests {
         assert!(!off.phobos());
         assert_eq!(off.anim_remap_default_color_scheme.0, 0);
         assert!(!off.anim_remap_use_invoker_fallback);
+    }
+
+    #[test]
+    fn phobos_non_ares_reads_ares_superweapons_list() {
+        let parse = |switch: &str| {
+            RuleSet::from_ini(&IniFile::from_str(&format!(
+                "[General]\nPhobos={switch}\n\
+                 [SuperWeaponTypes]\n0=SW1\n[SW1]\nType=MultiMissile\n\
+                 [BuildingTypes]\n0=TEST\n[TEST]\nStrength=1000\nSuperWeapons=SW1\n"
+            )))
+            .expect("the rules read")
+        };
+        let rules = parse("yes");
+        assert!(!rules.ares_form(), "Ares is not switched on by this read");
+        let building = rules
+            .object_in_category(ObjectCategory::Building, "TEST")
+            .expect("the building reads");
+        assert_eq!(building.additional_super_weapons(), ["SW1"]);
+        let off = parse("no");
+        let building = off
+            .object_in_category(ObjectCategory::Building, "TEST")
+            .expect("the building reads");
+        assert!(
+            building.additional_super_weapons().is_empty(),
+            "Phobos off keeps the shared Ares key dormant"
+        );
     }
 
     #[test]
@@ -3538,5 +3632,27 @@ mod deezire_compat {
             4,
             "no registered entry dropped or duplicated"
         );
+    }
+
+    #[test]
+    fn default_projectile_reads_only_a_registered_none_bullet_type() {
+        let ini =
+            IniFile::from_str("[<none>]\nCluster=2\nClusterScatter.Min=0\nClusterScatter.Max=0\n");
+        let weapon_ini = IniFile::from_str("[GUN]\nDamage=0\n");
+        let mut weapon = WeaponType::from_ini_section("GUN", weapon_ini.section("GUN").unwrap());
+        weapon.projectile = Some("<none>".to_string());
+        let (projectiles, types, default, fallback) =
+            parse_projectile_types(&ini, std::slice::from_ref(&weapon));
+        assert_eq!(types.len(), 1);
+        assert_eq!(types[0].id, "<none>");
+        assert_eq!(types[0].cluster, 2);
+        assert_eq!(default, projectiles.get("<none>").copied());
+        assert_eq!(fallback.cluster, 1);
+
+        let ignored = IniFile::from_str("[NONE]\nCluster=3\n[<none>]\nCluster=4\n");
+        let (_, types, default, fallback) = parse_projectile_types(&ignored, &[]);
+        assert!(types.is_empty());
+        assert!(default.is_none());
+        assert_eq!(fallback.cluster, 1);
     }
 }

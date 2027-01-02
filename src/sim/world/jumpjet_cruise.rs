@@ -73,7 +73,6 @@ struct CruiseHost<'a> {
     touched_down: bool,
     impact: bool,
     crash_latched: bool,
-    bridge_state_changed: bool,
     per_cell_error: Option<super::FrameAdvanceError>,
 }
 
@@ -634,7 +633,7 @@ impl JumpjetFlightHost for CruiseHost<'_> {
         self.slot_holder(cell).is_none()
     }
     fn tracker_cell(&self) -> (i16, i16) {
-        self.owner().air_tracker_cell()
+        self.sim.substrate.entities.air_tracker_cell(self.stable_id)
     }
     fn tracker_add(&mut self) {
         Simulation::aircraft_tracker_add(
@@ -823,7 +822,7 @@ impl JumpjetFlightHost for CruiseHost<'_> {
         }
         reclaim_owner_runtime(&self.sim.substrate.entities, id, runtime);
         match result {
-            Ok(changed) => self.bridge_state_changed |= changed,
+            Ok(()) => {}
             Err(error) => {
                 self.per_cell_error = Some(error);
                 return false;
@@ -1259,7 +1258,6 @@ pub(in crate::sim::world) fn cruise_process(
         touched_down: false,
         impact: false,
         crash_latched: false,
-        bridge_state_changed: false,
         per_cell_error: None,
     };
     let state = jumpjet_flight::process(runtime, &mut host);
@@ -1304,7 +1302,6 @@ pub(in crate::sim::world) fn cruise_process(
         arrivals: u32::from(host.touched_down || ended_cruise),
         impact: host.impact,
         touched_down: host.touched_down,
-        bridge_state_changed: host.bridge_state_changed,
     })
 }
 
@@ -1533,9 +1530,15 @@ mod tests {
             .entities
             .set_foot_occupation_enabled_for_test(1, true);
         {
-            let status = sim.substrate.entities.status_mut_for_test(1).expect("jumpjet");
+            let status = sim
+                .substrate
+                .entities
+                .status_mut_for_test(1)
+                .expect("jumpjet");
             status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
-            status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
+            status
+                .lifecycle_mut_for_test()
+                .set_cell_marked_for_test(true);
         }
         // Unlimbo's threat publication, which ChangeOwner withdraws.
         sim.substrate
@@ -1692,8 +1695,9 @@ mod tests {
         let mut sim = hovering_jumpjet(0x40);
         // The owner holds (13,10) but sits at (10,10) — the drift case.
         assert!(sim.substrate.set_cell_air_slot((13, 10), Some(1)));
-        let actor = sim.substrate.entities.get_mut(1).unwrap();
-        *actor = actor.clone().with_air_tracker_cell_for_test((13, 10));
+        sim.substrate
+            .entities
+            .with_air_tracker_cell_for_test(1, (13, 10));
         {
             let locomotor = sim
                 .substrate
@@ -1762,7 +1766,9 @@ mod tests {
                 .get_mut_with_status_for_test(1)
                 .expect("jumpjet");
             status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
-            status.lifecycle_mut_for_test().set_cell_marked_for_test(true);
+            status
+                .lifecycle_mut_for_test()
+                .set_cell_marked_for_test(true);
             jumpjet.position.set_sub_x_for_test(SimFixed::from_num(250));
             let runtime = jumpjet
                 .locomotor
@@ -1789,7 +1795,7 @@ mod tests {
         assert!(!stats.impact);
         let jumpjet = sim.substrate.entities.get(1).expect("jumpjet");
         assert_eq!((jumpjet.position.rx(), jumpjet.position.ry()), (11, 10));
-        assert_eq!(jumpjet.air_tracker_cell(), (10, 10));
+        assert_eq!(sim.substrate.entities.air_tracker_cell(1), (10, 10));
     }
 
     /// `0x54BC99` replaces the stock `YuriBarracks` test: a contact type with

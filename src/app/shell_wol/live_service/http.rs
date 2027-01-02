@@ -378,6 +378,8 @@ pub enum Response {
         official_rulesets: bool,
         /// The lobby offers `auto_ready_option`.
         auto_ready_option: bool,
+        /// The lobby offers `computer_takeover`.
+        computer_takeover: bool,
         /// The lobby offers `chat_box`.
         chat_box: bool,
         /// The lobby offers `start_prompt`.
@@ -836,10 +838,10 @@ struct Client {
     /// The `Vera-Changes` header its sign-ins send, from the last
     /// `Request::OpenSession`.
     changes: String,
-    /// The match `/v1/match/resume` recovers after a lost event history and
-    /// a held bearer's logout finishes first: the live service's, as
-    /// `Request::HoldMatch` last named it, or a returning launcher's from
-    /// `AdoptSession` until the service holds it.
+    /// The match `/v1/match/resume` recovers after a lost event history or
+    /// late word of a leave, and a held bearer's logout finishes first: the
+    /// live service's, as `Request::HoldMatch` last named it, or a returning
+    /// launcher's from `AdoptSession` until the service holds it.
     active_match: Option<String>,
     /// The bearer came from an external launcher, not `/v1/sessions`.
     spawned: bool,
@@ -1267,6 +1269,13 @@ macro_rules! serial_driver {
         }
     }
 
+    /// Asks the lobby for this player's place in the match the live service holds.
+    $($asynchronous)? fn resume_match(&mut self, output: &Sender<Response>) -> Result<(), RequestFailure> {
+        let match_id = self.active_match.as_deref().ok_or(RequestFailure::AlreadyFinished)?;
+        let value = platform_await!(self.request(&format!("/v1/match/resume?match_id={match_id}"), None))?;
+        self.accept_match_resume(value, output)
+    }
+
     $($asynchronous)? fn session_failed(&mut self, error: RequestFailure, output: &Sender<Response>) -> bool {
         if let RequestFailure::UpgradeRequired(message) = error {
             // A 426 refuses this request alone: the session stays, and its
@@ -1274,12 +1283,8 @@ macro_rules! serial_driver {
             let _ = output.send(Response::Outdated { message });
             return false;
         }
-        if error == RequestFailure::LostCursor
-            && let Some(match_id) = self.active_match.clone()
-        {
-            let recovered = platform_await!(self
-                .request(&format!("/v1/match/resume?match_id={match_id}"), None))
-                .and_then(|value| self.accept_match_resume(value, output));
+        if error == RequestFailure::LostCursor && self.active_match.is_some() {
+            let recovered = platform_await!(self.resume_match(output));
             // Shell event history is separate from the committed gameplay
             // journal. Network failures keep the same bearer/identity/cursor
             // until a matching active-match recovery succeeds.
@@ -1510,6 +1515,7 @@ macro_rules! serial_driver {
                                 lobby_visits: session.features.iter().any(|feature| feature == "visit_lobby"),
                                 official_rulesets: session.features.iter().any(|feature| feature == "official_rulesets"),
                                 auto_ready_option: session.features.iter().any(|feature| feature == "auto_ready_option"),
+                                computer_takeover: session.features.iter().any(|feature| feature == "computer_takeover"),
                                 start_prompt: session.features.iter().any(|feature| feature == "start_prompt"),
                                 match_exit: session.features.iter().any(|feature| feature == "match_exit"),
                                 campaign_rooms: session.features.iter().any(|feature| feature == "campaign_rooms"),
@@ -1650,6 +1656,17 @@ macro_rules! serial_driver {
                 match result {
                     Ok(()) => {
                         let _ = output.send(Response::CommandCompleted { id, operation });
+                    }
+                    // The lobby counts this player as gone: word of an earlier
+                    // leave reached it after they were back. It lets them in
+                    // again, unless their match is over.
+                    Err(RequestFailure::AlreadyFinished) if operation == "renew_relay" => {
+                        let read = client.cursor;
+                        if platform_await!(client.resume_match(&output)).is_ok() {
+                            // No history is lost here: read on where it was.
+                            client.cursor = read;
+                            log::info!("The lobby had counted this player as gone and let them back in");
+                        }
                     }
                     Err(error) if client.watching && operation == "watch_chat" => {
                         // A launcher's watcher shares the launcher's bearer: never tear
@@ -2280,6 +2297,86 @@ mod tests {
         };
         assert_eq!(event.kind, "relay_renewed");
         assert_eq!(event.payload["match_id"], id);
+    }
+
+    /// docs/en/lobby-protocol.md "Computer Takeover": the report that a player
+    /// left for now can reach the lobby after they are back. Their next renewal
+    /// gets them their place again, unless the match is over by then, and the
+    /// lobby's events are read on from where they were. A finish the lobby
+    /// refuses the same way leaves it at that.
+    #[test]
+    fn a_player_who_is_back_keeps_their_place_when_word_of_their_leave_comes_late() {
+        const MATCH: &str = "11111111-1111-1111-1111-111111111111";
+        for over in [false, true] {
+            let (address, lobby) = local_lobby(move |head, _| match request_path(head) {
+                path if path.starts_with("/v1/match/resume") && !over => (
+                    200,
+                    json!({"match_id":MATCH,"cursor":31,"relay":{
+                        "address":"127.0.0.1:5000","ticket":"test","packet_key":"test",
+                        "payload_key":"test","source_index":1,"ordering_certificate":"test"}}),
+                ),
+                path if path.starts_with("/v1/events") => (200, json!({"cursor":30,"events":[]})),
+                _ => (409, json!({"error":{"code":"unknown_match"}})),
+            });
+            let (requests, input) = std::sync::mpsc::channel();
+            let (output, responses) = std::sync::mpsc::channel();
+            let stopping = Arc::new(AtomicBool::new(false));
+            let worker = {
+                let stopping = Arc::clone(&stopping);
+                let base = format!("http://{address}");
+                std::thread::spawn(move || run(base, "test-build".into(), input, output, stopping))
+            };
+            requests
+                .send(Request::AdoptSession {
+                    token: MATCH.into(),
+                    cursor: 20,
+                    resume: Some((MATCH.into(), 30)),
+                    watch: None,
+                })
+                .unwrap();
+            for (id, operation) in [(1, "renew_relay"), (2, "finish")] {
+                requests
+                    .send(Request::Command {
+                        id,
+                        operation,
+                        payload: json!({"match_id":MATCH}),
+                    })
+                    .unwrap();
+            }
+            let mut renewed = 0;
+            loop {
+                match responses.recv_timeout(Duration::from_secs(10)).unwrap() {
+                    Response::Event(event) => {
+                        assert_eq!(event.kind, "relay_renewed");
+                        assert_eq!(event.payload["match_id"], MATCH);
+                        renewed += 1;
+                    }
+                    Response::CommandFailed {
+                        operation: "finish",
+                        failure,
+                        ..
+                    } => {
+                        assert_eq!(failure, CommandFailure::AlreadyFinished);
+                        break;
+                    }
+                    _ => panic!("the lobby's refusal ended more than the renewal"),
+                }
+            }
+            assert_eq!(renewed, usize::from(!over));
+            stopping.store(true, Ordering::Release);
+            drop(requests);
+            worker.join().unwrap();
+            let asked: Vec<_> = close_lobby(address, lobby)
+                .iter()
+                .filter(|(head, _)| !request_path(head).starts_with("/v1/events"))
+                .map(|(head, body)| match body["operation"].as_str() {
+                    Some(operation) => format!("{operation} after {}", body["after"]),
+                    None => request_path(head).to_owned(),
+                })
+                .collect();
+            let resume = format!("/v1/match/resume?match_id={MATCH}");
+            assert_eq!(asked, ["renew_relay after 30", &resume, "finish after 30"]);
+        }
     }
 
     /// docs/en/spawn.md "Online rooms": a game reads its launcher's session

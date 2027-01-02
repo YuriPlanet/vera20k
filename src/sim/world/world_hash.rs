@@ -413,6 +413,10 @@ impl Simulation {
                         b"phobos-auto-death-objects-v1".hash(h);
                         self.auto_death_objects.ids().hash(h);
                     }
+                    if !self.transport_reloaders.is_empty() {
+                        b"phobos-transport-reloaders-v1".hash(h);
+                        self.transport_reloaders.ids().hash(h);
+                    }
                     // The objects waiting for deletion, in order and with
                     // duplicates kept, after their count.
                     self.substrate.pending_delete.hash_state(h);
@@ -536,8 +540,10 @@ impl Simulation {
             {
                 retained.store(true, Ordering::Relaxed);
             }
+            let foot_air = slot.foot_air();
             Some(entity_digest(
                 entity,
+                entities.cloak(entity.stable_id()),
                 slot,
                 entities.damage_fires(slot.id()),
                 slot.rocking(),
@@ -546,6 +552,12 @@ impl Simulation {
                 entities.gattling(slot.id()),
                 slot.flight_attitude(),
                 slot.kratos_aircraft_attitude(),
+                slot.rare_links(),
+                slot.invulnerability(),
+                foot_air,
+                slot.parasite(),
+                slot.production_start_price(),
+                slot.nominal_survivor(),
                 &self.substrate.slave_managers,
                 &self.substrate.spawn_managers,
                 &self.substrate.miners,
@@ -1173,6 +1185,12 @@ fn hash_houses<'a>(
             house.player_control().hash(hasher);
         }
         (house.difficulty() as i32).hash(hasher);
+        // VERA's stand-in for a player, folded only while there is one.
+        if let Some(stand_in) = house.stand_in() {
+            b"house-stand-in-v1".hash(hasher);
+            (stand_in.difficulty() as i32).hash(hasher);
+            stand_in.player_left().hash(hasher);
+        }
         // VERA AI (docs/en/vera-ai.md): tagged only off Original AI, so a world
         // without it hashes as before.
         match house.ai_profile() {
@@ -1180,8 +1198,12 @@ fn hash_houses<'a>(
             crate::rules::vera_ai::AiProfile::Vera => b"house-vera-ai-v1".hash(hasher),
             crate::rules::vera_ai::AiProfile::Adaptive => b"house-vera-adaptive-v1".hash(hasher),
         }
-        // Include the controller from launch, so a pre-commander or pre-virtual-purifier
-        // replay with Brutal VERA seats is caught by the startup hash check.
+        // Distinguish harvest rules before the first deposit. Older
+        // recordings keep their original startup hash.
+        let policy = session.rule_policy();
+        if house.commander_uses_player_rules(policy) && policy.vera_player_harvest() {
+            b"vera-player-harvest-v1".hash(hasher);
+        }
         if computers && house.plays_commander() {
             b"house-recorded-commander-v1".hash(hasher);
             house
@@ -1350,6 +1372,24 @@ fn hash_houses<'a>(
         if *house.strategy_timer() != crate::sim::house_state::strategy_timer_at_construction() {
             b"house-strategy-timer-v1".hash(hasher);
             house.strategy_timer().hash(hasher);
+        }
+        if *house.phobos_ai_super_weapon_timer()
+            != crate::sim::house_state::strategy_timer_at_construction()
+        {
+            b"house-phobos-ai-super-weapon-timer-v1".hash(hasher);
+            house.phobos_ai_super_weapon_timer().hash(hasher);
+        }
+        if !house.phobos_limbo_buildings().is_empty() {
+            b"house-phobos-limbo-buildings-v1".hash(hasher);
+            house.phobos_limbo_buildings().hash(hasher);
+        }
+        if !house.phobos_shot_count_entries().is_empty() {
+            b"house-phobos-sw-shot-counts-v1".hash(hasher);
+            house.phobos_shot_count_entries().hash(hasher);
+        }
+        if !house.phobos_suspended_empulse_entries().is_empty() {
+            b"house-phobos-suspended-empulse-v1".hash(hasher);
+            house.phobos_suspended_empulse_entries().hash(hasher);
         }
         if *house.enemy_search_timer()
             != crate::sim::house_state::enemy_search_timer_at_construction()
@@ -1593,6 +1633,7 @@ fn hash_super_weapons(
 /// these in stable ID order; a hole in the store contributes none.
 fn entity_digest(
     entity: &GameEntity,
+    cloak: Option<&crate::sim::cloak_disguise::CloakRuntime>,
     slot: LiveSlot<'_>,
     damage_fires: &vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires,
     rocking: Option<&crate::sim::rocking::RockingState>,
@@ -1603,6 +1644,12 @@ fn entity_digest(
     kratos_aircraft_attitude: Option<
         vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude
     >,
+    rare_links: &vera20k_sim_world::sim::game_entity_state::RareEntityLinks,
+    invulnerability: Option<vera20k_sim_world::sim::superweapon::invulnerability_state::InvulnerabilityState>,
+    foot_air: vera20k_sim_world::sim::game_entity::foot_air_state::FootAirState,
+    parasite: &vera20k_sim_world::sim::combat::parasite_state::FootParasite,
+    production_start_price: i32,
+    nominal_survivor: bool,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -1614,6 +1661,7 @@ fn entity_digest(
     hash_entity(
         entity,
         slot.hot(),
+        cloak,
         damage_fires,
         rocking,
         berserk,
@@ -1621,6 +1669,12 @@ fn entity_digest(
         gattling,
         flight_attitude,
         kratos_aircraft_attitude,
+        rare_links,
+        invulnerability,
+        &foot_air,
+        parasite,
+        production_start_price,
+        nominal_survivor,
         slave_managers,
         spawn_managers,
         miners,

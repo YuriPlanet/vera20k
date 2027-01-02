@@ -30,6 +30,23 @@ impl App {
         {
             return;
         }
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        if self.shell_capture.is_none()
+            && self.hidden_run.is_none()
+            && let Some(state) = self.state.as_mut()
+            && (state.platform.dashboard_is_open() || state.match_state.cheat_panel().gifts_enabled())
+        {
+            let in_game = matches!(state.frontend.chrome.screen(), GameScreen::InGame)
+                && !state.exit.saying_goodbye();
+            state.platform.drive_dashboard(
+                event_loop,
+                state.match_state.cheat_panel_mut(),
+                &state.renderer,
+                &mut state.audio,
+                state.settings.color_vision_matrix(),
+                in_game,
+            );
+        }
         let shell_scroll_wake = match self.about_to_wait_services(event_loop) {
             ServiceWake::Return => return,
             ServiceWake::Wake(wake) => wake,
@@ -243,6 +260,20 @@ impl App {
             || Self::close_after_graphics_loss(state, event_loop)
         {
             return ServiceWake::Return;
+        }
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        if self.shell_capture.is_none()
+            && self.hidden_run.is_none()
+            && !state.platform.capture.running()
+            && !Self::invisible_spawn_window(&state.platform, &state.external_launch)
+        {
+            self.discord_presence.update(
+                state.settings.discord_presence(),
+                &state.frontend,
+                &state.match_state,
+                &state.maps,
+                &state.strings,
+            );
         }
         Self::follow_window_full_screen(
             &mut state.platform,

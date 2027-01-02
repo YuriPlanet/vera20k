@@ -47,7 +47,7 @@ fn deck_of(sim: &Simulation, cell: (u16, u16)) -> Vec<(u16, u16)> {
 
 // A high bridge has a separate deck. Only a solid low span between
 // distinct water components can open a new sea route.
-fn low_span(sim: &Simulation, cell: (u16, u16)) -> bool {
+pub(super) fn low_span(sim: &Simulation, cell: (u16, u16)) -> bool {
     // The direction metadata survives collapse. Read the live overlay,
     // just as the damage dispatcher does for both ordinary bridge families.
     let overlay = sim.overlay_grid().and_then(|grid| grid.cell(cell.0, cell.1).overlay_id);
@@ -1197,7 +1197,9 @@ pub(super) fn deny_enemy_tech(
         let mut candidates: Vec<_> = view.army().filter(|u| (start && u.mission != Some(MissionType::Attack)) || continuing(u)).collect();
         candidates.sort_by_key(|u| (!continuing(u), u.kind != Kind::Naval, u.id));
         for u in candidates {
+            // An attack under way keeps its guns: a site it passes can wait.
             if u.docked || orders.held(u.id) || u.in_team || insertion::reserved(state,u.id)
+                || out_with_attack(state, u.id)
                 || state.boarding.values().any(|&(car,_)|car==u.id)
                 || state.boarding.contains_key(&u.id) || tech_rides::committed_to_trip(view,state,u)
                 || !matches!(u.kind, Kind::Naval | Kind::Vehicle | Kind::Infantry) {
@@ -1279,6 +1281,15 @@ fn recapture_and_denial_use_the_benefits_of_renamed_sites() {
     deny_enemy_tech(&sim, &rules, &view, &profiles, &mut state, &mut orders);
     assert_eq!(state.orders[&1].target, 3);
     assert_eq!(state.orders[&4].target, 3);
+    let mut marching = ArmyState {
+        mode: Mode::Advance,
+        ..Default::default()
+    };
+    marching.wave.push(1);
+    let mut orders = Orders::new(view.owner, 300, 300);
+    deny_enemy_tech(&sim, &rules, &view, &profiles, &mut marching, &mut orders);
+    assert!(!orders.held(1), "the wave keeps its tank");
+    assert!(orders.held(4));
     let mut dangerous=ArmyState::default();
     view.seen[0].type_id=key("BLAST");
     let mut salvo=Orders::new(view.owner,300,300);

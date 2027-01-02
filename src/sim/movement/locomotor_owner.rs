@@ -30,6 +30,7 @@ use crate::sim::rng::SimRng;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::{CallFollowUp, CallFollowUps};
 
 /// The Unit setter's Drive for a Teleporter (`0x007425E6..0x0074277E`): the
 /// Chrono Miner stays a Teleport unit while a Drive drives it. An active
@@ -203,6 +204,7 @@ pub(crate) fn try_end_piggyback(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
     miners: &crate::sim::miner::MinerStore,
+    call_follow_ups: &mut CallFollowUps,
     interner: &StringInterner,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -215,6 +217,7 @@ pub(crate) fn try_end_piggyback(
             occupancy,
             entities,
             miners,
+            call_follow_ups,
             interner,
             houses,
             terrain,
@@ -257,6 +260,7 @@ pub(crate) fn foot_ai_end_piggyback(
         &substrate.occupancy,
         &mut substrate.entities,
         &substrate.miners,
+        &mut substrate.call_follow_ups,
         interner,
         houses,
         resolved_terrain.as_ref(),
@@ -296,6 +300,7 @@ pub(crate) fn end_admitted_piggyback(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
     miners: &crate::sim::miner::MinerStore,
+    call_follow_ups: &mut CallFollowUps,
     interner: &StringInterner,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -307,6 +312,11 @@ pub(crate) fn end_admitted_piggyback(
         return false;
     };
     let ended = end_piggyback(entity);
+    // Phobos (hook `0x0054DAC4`) gives the body the turn rate back that the
+    // lift took (`locomotor_lift::turn_as_a_jumpjet`).
+    if ended.lift_ended && rules.phobos() {
+        call_follow_ups.push(CallFollowUp::TypeBodyRot { id });
+    }
     if ended.lift_ended
         && let Some(entity) = entities.get(id)
     {

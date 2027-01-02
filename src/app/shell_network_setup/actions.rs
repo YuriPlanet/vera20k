@@ -29,6 +29,9 @@ use crate::app::shell_wol::lobby::WolLobbyGlobals;
 use crate::app::strings::Strings;
 use crate::skirmish_launch::{AiDifficulty, LaunchCountry, LaunchStartPosition, LaunchTeam};
 use crate::ui::multiplayer_setup::*;
+use crate::util::play_profiles::{
+    CRATE_COUNT_STEPS, CRATE_REGEN_STEPS, TIBERIUM_PERCENT_STEPS, step_value,
+};
 use crate::ui::shell::controller::DialogController;
 use crate::ui::skirmish_shell::SkirmishShellState;
 use crate::util::config::GameConfig;
@@ -849,6 +852,9 @@ fn toggle(
             let rules = &mut options.host_rules;
             rules.dropship_loadout = !rules.dropship_loadout;
         }
+        crate::ui::multiplayer_setup::COMPUTER_TAKEOVER => {
+            options.computer_takeover = !options.computer_takeover;
+        }
         VERA_PATHFINDING => {
             let rules = &mut options.host_rules;
             rules.retail_pathfinding = !rules.retail_pathfinding;
@@ -1069,6 +1075,26 @@ fn trackbar(
                 options.host_rules.superweapon_limit = limit;
             }
             TECH_LEVEL => options.tech_level = value,
+            CRATE_MAXIMUM => {
+                let value = step_value(&CRATE_COUNT_STEPS, value);
+                options.host_rules.crate_maximum = (value != 0).then_some(value);
+            }
+            CRATE_MINIMUM => {
+                let value = step_value(&CRATE_COUNT_STEPS, value);
+                options.host_rules.crate_minimum = (value != 0).then_some(value);
+            }
+            CRATE_REGEN => {
+                let value = step_value(&CRATE_REGEN_STEPS, value);
+                options.host_rules.crate_regen_minutes = (value != 0).then_some(value);
+            }
+            TIBERIUM_VALUE_PERCENT => {
+                let percent = step_value(&TIBERIUM_PERCENT_STEPS, value) as u16;
+                options.host_rules.tiberium_value_percent = (percent != 100).then_some(percent);
+            }
+            TIBERIUM_GROWTH_PERCENT => {
+                let percent = step_value(&TIBERIUM_PERCENT_STEPS, value) as u16;
+                options.host_rules.tiberium_growth_percent = (percent != 100).then_some(percent);
+            }
             _ => anyhow::bail!("unknown setup slider"),
         }
         // A drag sends only when its value moves.
@@ -1829,7 +1855,10 @@ pub fn prepare_commit_start(
             }
         }
     } else if dialog.host {
-        NetworkRoomReturn::LanHost { dropships }
+        NetworkRoomReturn::LanHost {
+            dropships,
+            campaign: None,
+        }
     } else {
         crate::app::lan_service::admitted_host_room(lan_service)
             .map(|(host, game_id)| NetworkRoomReturn::LanGuest {

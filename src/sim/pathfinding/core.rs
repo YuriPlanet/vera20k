@@ -1425,6 +1425,13 @@ fn astar_search_in_workspace<E: SearchFootEntry + ?Sized, const WIDEN: bool, con
             || (start_layer == MovementLayer::Ground
                 && !start_cell.has_structural_bridge()
                 && !goal_cell.has_structural_bridge()));
+    let follow_line = direct_steps
+        && passage.is_none()
+        && bend.is_none()
+        && shift.is_none()
+        && start.0 != goal.0
+        && start.1 != goal.1
+        && start.0.abs_diff(goal.0) != start.1.abs_diff(goal.1);
     let unit_edges: [f32; 8] = std::array::from_fn(|direction| compass_edge_cost(1, direction));
     let unit_turn_edges: [f32; 8] = if WIDEN {
         std::array::from_fn(|direction| chop_sum_f32(unit_edges[direction], corridor::TURN_COST))
@@ -1607,6 +1614,10 @@ fn astar_search_in_workspace<E: SearchFootEntry + ?Sized, const WIDEN: bool, con
         let mut held = None;
         let mut deferred = 0;
         let prev_dir = current.in_dir();
+        let preferred = (follow_line && !on_bridge).then(|| {
+            let incoming = DIRECTION_DELTAS.get(usize::from(prev_dir)).copied();
+            corridor::line_step(start, (cx, cy), goal, incoming)
+        });
         let fallback_previous = if favor_straight && (w < 3 || prev_dir == IN_DIR_TUBE) {
             let layer = if on_bridge { &*bridge } else { &*ground };
             layer
@@ -1729,11 +1740,11 @@ fn astar_search_in_workspace<E: SearchFootEntry + ?Sized, const WIDEN: bool, con
                 if (FLAT || dir_index < 8) && !is_goal {
                     let direct = direct_steps
                         && !on_bridge
-                        && corridor::direct_step((cx, cy), (nx, ny), goal)
-                        && matches!(
-                            local_traffic(),
-                            corridor::Traffic::Alone | corridor::Traffic::Formation
-                        );
+                        && preferred.map_or_else(
+                            || corridor::direct_step((cx, cy), (nx, ny), goal),
+                            |step| step == (nx, ny),
+                        )
+                        && local_traffic() != corridor::Traffic::Other;
                     if !direct {
                         deferred |= 1 << dir_index;
                         continue;
@@ -1961,7 +1972,13 @@ fn astar_search_in_workspace<E: SearchFootEntry + ?Sized, const WIDEN: bool, con
             };
             let (g_cost, f_cost) = if WIDEN {
                 let g = chop_sum_f32(edge, current.g_cost);
-                (g, corridor::priority(g, (nx, ny), goal, via))
+                let mut priority = corridor::priority(g, (nx, ny), goal, via);
+                // Break equal-distance ties even across a turn. Keep the
+                // paid costs, traffic penalties and approach lanes intact.
+                if preferred == Some((nx, ny)) && !neighbor_use_bridge && dir_index < 8 {
+                    priority -= 2.0 * corridor::TURN_COST;
+                }
+                (g, priority)
             } else {
                 node_costs(current.g_cost, edge, (nx, ny), requested_goal, sqrt_table)
             };

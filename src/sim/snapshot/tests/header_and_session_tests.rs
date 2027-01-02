@@ -43,7 +43,11 @@ fn fourth_side_save_refuses_a_house_outside_the_loaded_side_registry() {
     fourth
         .houses_mut_for_test()
         .register(HouseState::new(owner, 3, None, true, 0, 1));
-    assert!(fourth.validate_side_registry_for_load_for_test(&rules).is_ok());
+    assert!(
+        fourth
+            .validate_side_registry_for_load_for_test(&rules)
+            .is_ok()
+    );
 
     let stock = rules_with_three_sides();
     assert_eq!(stock.allocated_sides().count(), 3);
@@ -207,8 +211,65 @@ fn gsi_17_02_header_roundtrip_carries_identity_versions_and_description() {
     assert_eq!(header.envelope_version, SNAPSHOT_ENVELOPE_VERSION);
     assert_eq!(header.layout, snapshot_layout());
     assert_eq!(header.compatibility, RulesCompatibility::default());
+    assert_eq!(header.build_version, crate::util::version::GAME_VERSION);
     assert_eq!(header.description, "Hold the northern ridge");
     assert_eq!(header.map_name, "OFFICIAL.MAP");
+}
+
+#[test]
+fn an_older_header_without_a_stored_build_version_still_lists() {
+    let bytes = crate::test_fixture::bytes("tools/save_compatibility/fixtures/8FD1415D.sav");
+    let header = GameSnapshot::read_metadata(bytes).expect("v0.5.3 header");
+    assert_eq!(header.layout, 0x8FD1_415D);
+    assert!(header.build_version.is_empty());
+    assert_eq!(
+        migration::save_version_label(&header, "0.5.5").as_deref(),
+        Some("v0.5.3")
+    );
+}
+
+#[test]
+fn a_v0_5_4_header_without_a_stored_build_version_lists_with_its_release() {
+    let bytes = crate::test_fixture::bytes("tools/save_compatibility/fixtures/BCC82534.sav");
+    let header = GameSnapshot::read_metadata(bytes).expect("v0.5.4 header");
+    assert_eq!(header.layout, 0xBCC8_2534);
+    assert!(header.build_version.is_empty());
+    assert_eq!(
+        migration::save_version_label(&header, "0.5.5").as_deref(),
+        Some("v0.5.4")
+    );
+}
+
+#[test]
+fn a_v1_header_with_capability_lists_without_reading_body_as_build_version() {
+    let old = LegacyCompatibleGameSnapshotHeader {
+        product_magic: SNAPSHOT_PRODUCT_MAGIC,
+        envelope_version: 1,
+        layout: 459,
+        description: "Legacy campaign".into(),
+        map_hash: 0x1122_3344,
+        rules_hash: 0x5566_7788,
+        tick: 42,
+        save_timestamp: 1234,
+        map_name: "LEGACY.MAP".into(),
+        compatibility: RulesCompatibility::default(),
+    };
+    let mut bytes = save_codec::serialize(&old).unwrap();
+    // First bytes of the version 1 body would be read as a String length and
+    // payload by the current header decoder.
+    bytes.extend_from_slice(&1u64.to_le_bytes());
+    bytes.push(b'x');
+    bytes.extend_from_slice(&[0; 16]);
+    let header = GameSnapshot::read_metadata(&bytes).expect("v1 capability header");
+    assert_eq!(header.layout, 459);
+    assert_eq!(header.description, "Legacy campaign");
+    assert_eq!(header.map_hash, 0x1122_3344);
+    assert_eq!(header.rules_hash, 0x5566_7788);
+    assert_eq!(header.tick, 42);
+    assert_eq!(header.save_timestamp, 1234);
+    assert_eq!(header.map_name, "LEGACY.MAP");
+    assert_eq!(header.compatibility, RulesCompatibility::default());
+    assert!(header.build_version.is_empty());
 }
 
 #[test]
@@ -483,9 +544,9 @@ fn custom_rules_and_canonical_control_grants_survive_snapshot() {
     let mut restored = GameSnapshot::load_validated(&bytes, 1, 2, sim.session().map_name())
         .unwrap()
         .sim;
-    restored.retain_player_load_process_for_test(
-        crate::sim::world::SnapshotProcessState::Cold(&crate::sim::rng::MainRng::new(79)),
-    );
+    restored.retain_player_load_process_for_test(crate::sim::world::SnapshotProcessState::Cold(
+        &crate::sim::rng::MainRng::new(79),
+    ));
     restored.restore_after_snapshot_load().unwrap();
     assert_eq!(restored.session().seed(), 29);
     assert_eq!(restored.session().rule_policy(), policy);
@@ -639,17 +700,16 @@ fn custom_player_file_resumes_live_navigation_and_fallback_cell() {
         )
         .unwrap();
     assert_eq!(
-        restored.effective_shared_cell_dummy_for_test().state_words(),
+        restored
+            .effective_shared_cell_dummy_for_test()
+            .state_words(),
         dummy_state_words
     );
     assert_eq!(
         restored.raw_cell_occupation_for_test().dummy_for_hash(),
         live.raw_cell_occupation_for_test().dummy_for_hash()
     );
-    assert_zone_grids_equivalent(
-        restored.zone_grid().unwrap(),
-        live.zone_grid().unwrap(),
-    );
+    assert_zone_grids_equivalent(restored.zone_grid().unwrap(), live.zone_grid().unwrap());
     assert_eq!(restored.state_hash(), live.state_hash());
 }
 
@@ -723,11 +783,8 @@ fn network_local_view_identity_round_trips_outside_shared_hash() {
     sim.session_mut_for_test()
         .set_game_mode(ScenarioGameMode::Lan);
     sim.session_mut_for_test().install_network_timing(73);
-    sim.session_mut_for_test().install_network_command_timing(
-        0,
-        std::num::NonZeroU8::MIN,
-        [0, 1],
-    );
+    sim.session_mut_for_test()
+        .install_network_command_timing(0, std::num::NonZeroU8::MIN, [0, 1]);
     sim.session_mut_for_test()
         .install_multiplayer_house_identity(crate::skirmish_modes::MpModeClass::Battle, vec![]);
     sim.session_mut_for_test()
@@ -873,7 +930,12 @@ fn legacy_brutal_save_converts_without_player_rules() {
         let recorded = GameSnapshot::load_with_resources(&frozen)
             .unwrap()
             .into_simulation_for_test();
-        assert!(!recorded.session().rule_policy().vera_commander_player_rules());
+        assert!(
+            !recorded
+                .session()
+                .rule_policy()
+                .vera_commander_player_rules()
+        );
     });
 }
 
@@ -926,11 +988,17 @@ fn envelope_prefix_structs_match_game_snapshot_layout_order() {
         let header_desc = save_codec::layout::describe::<GameSnapshotHeader>().unwrap();
         let preamble_desc = save_codec::layout::describe::<GameSnapshotPreamble>().unwrap();
         let legacy_desc = save_codec::layout::describe::<LegacyGameSnapshotHeader>().unwrap();
+        let legacy_compatible_desc =
+            save_codec::layout::describe::<LegacyCompatibleGameSnapshotHeader>().unwrap();
 
         let snapshot_fields = struct_fields(&snapshot_desc, "GameSnapshot");
         let header_fields = struct_fields(&header_desc, "GameSnapshotHeader");
         let preamble_fields = struct_fields(&preamble_desc, "GameSnapshotPreamble");
         let legacy_fields = struct_fields(&legacy_desc, "LegacyGameSnapshotHeader");
+        let legacy_compatible_fields = struct_fields(
+            &legacy_compatible_desc,
+            "LegacyCompatibleGameSnapshotHeader",
+        );
 
         assert_eq!(
             &header_fields[..preamble_fields.len()],
@@ -943,12 +1011,12 @@ fn envelope_prefix_structs_match_game_snapshot_layout_order() {
             "GameSnapshotHeader must be an exact prefix of GameSnapshot"
         );
         // LegacyGameSnapshotHeader is frozen for pre-459 v1 saves (every
-        // GameSnapshotHeader prefix field except `compatibility`, with `layout`
-        // originally named `version`). Compare full `name:type` pairs so
-        // same-type field reorders cannot slip past.
+        // GameSnapshotHeader prefix field except `compatibility` and
+        // `build_version`, with `layout` originally named `version`). Compare
+        // full `name:type` pairs so same-type field reorders cannot slip past.
         assert_eq!(
             legacy_fields.len(),
-            header_fields.len() - 1,
+            header_fields.len() - 2,
             "LegacyGameSnapshotHeader must keep its frozen 9-field v1 prefix"
         );
         let normalized_legacy: Vec<String> = legacy_fields
@@ -965,6 +1033,16 @@ fn envelope_prefix_structs_match_game_snapshot_layout_order() {
             normalized_legacy.as_slice(),
             &header_fields[..legacy_fields.len()],
             "LegacyGameSnapshotHeader field names and types must match GameSnapshotHeader prefix"
+        );
+        assert_eq!(
+            legacy_compatible_fields.len(),
+            header_fields.len() - 1,
+            "LegacyCompatibleGameSnapshotHeader must keep its frozen 10-field v1 prefix"
+        );
+        assert_eq!(
+            legacy_compatible_fields.as_slice(),
+            &header_fields[..legacy_compatible_fields.len()],
+            "LegacyCompatibleGameSnapshotHeader field names and types must match GameSnapshotHeader prefix"
         );
     });
 }

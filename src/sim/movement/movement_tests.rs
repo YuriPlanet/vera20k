@@ -9,7 +9,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::test_interner;
 use crate::sim::movement::locomotor::MovementLayer;
-use crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig;
+use crate::sim::pathfinding::TerrainSpeedConfig;
 use crate::sim::rng::SimRng;
 use crate::sim::world::Simulation;
 use crate::util::fixed_math::{SIM_ONE, SimFixed};
@@ -834,7 +834,13 @@ fn gsi_06_13_fixture_mover(
     );
     // A seeded path is only Foot+5E0. Native terminal +504 checks NavCom
     // independently; install the real destination before executing it.
-    super::navcom::set_destination_internal_cell(&mut e, goal, None, 0);
+    super::navcom::set_destination_internal_cell(
+        &mut e,
+        goal,
+        None,
+        0,
+        crate::sim::entity_store::ParasiteFacts::default(),
+    );
     (e, hot)
 }
 

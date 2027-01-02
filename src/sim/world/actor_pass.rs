@@ -78,7 +78,7 @@ fn stationary_refuses_strength(
     if hp < object.strength
         && (view.healing.due()
             || entities.estimated_health_at(slot).get() != hp
-            || entity.behind_anim().is_some()
+            || entities.rare_links_at(slot).behind_anim.is_some()
             || view.rules.ares()
             || entity
                 .seldom
@@ -166,13 +166,13 @@ fn stationary_move(
         || entity.sinking().is_active()
         || entity.is_unit_follower()
         || entity.unit_follower().is_some()
-        || entity.cloak().is_some()
+        || entities.cloak(entity.stable_id()).is_some()
         || entity.capture_manager().is_some()
         || world.spawn_managers.get(entity.stable_id()).is_some()
-        || entity.invulnerability().is_some()
+        || entities.invulnerability_at(slot).is_some()
         || entities.berserk_is_active_at(slot)
         || entity.veterancy.rank_changed()
-        || entity.parasite().is_infested()
+        || entities.parasite_at(slot).is_infested()
         || entities.voxel_recoil_moves_at(slot)
         || entities.rocking_updates_at(slot)
     {
@@ -535,10 +535,9 @@ mod tests {
             use crate::sim::combat::gattling::GattlingState;
             assert!(rules.object("TEST").unwrap().is_gattling);
             for (stage, value, sound) in [(1, 0, false), (0, 3, false), (0, 0, true)] {
-                sim.substrate.entities.set_gattling(
-                    id,
-                    GattlingState::from_fields(stage, value, sound),
-                );
+                sim.substrate
+                    .entities
+                    .set_gattling(id, GattlingState::from_fields(stage, value, sound));
                 assert!(!waits(&sim));
             }
             sim.substrate.entities.set_gattling(id, Default::default());

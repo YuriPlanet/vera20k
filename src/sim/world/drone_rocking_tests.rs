@@ -209,8 +209,17 @@ impl DroneScene {
                     self.rules.weapon("DroneJump").unwrap().damage
                 );
                 assert!(source_core.status().in_limbo());
-                assert_eq!(source.parasite().class().unwrap().victim(), Some(self.tank));
-                assert_eq!(victim.parasite().eater(), Some(self.drone));
+                assert_eq!(
+                    self.sim.substrate.entities.parasite(self.drone)
+                        .class()
+                        .unwrap()
+                        .victim(),
+                    Some(self.tank)
+                );
+                assert_eq!(
+                    self.sim.substrate.entities.parasite(self.tank).eater(),
+                    Some(self.drone)
+                );
                 return self.sim.session.binary_frame();
             }
             previous_health = health;
@@ -276,11 +285,23 @@ impl DroneScene {
         assert!(source_core.status().is_object_alive() && source_core.health().current() > 0);
         assert!(source_core.status().in_limbo());
         assert!(target_core.status().is_object_alive() && target_core.health().current() > 0);
-        assert_eq!(source.parasite().class().unwrap().victim(), Some(self.tank));
-        assert_eq!(target.parasite().eater(), Some(self.drone));
+        assert_eq!(
+            self.sim.substrate.entities.parasite(self.drone)
+                .class()
+                .unwrap()
+                .victim(),
+            Some(self.tank)
+        );
+        assert_eq!(
+            self.sim.substrate.entities.parasite(self.tank).eater(),
+            Some(self.drone)
+        );
         assert!(
-            !target
-                .parasite()
+            !self
+                .sim
+                .substrate
+                .entities
+                .parasite(self.tank)
                 .is_paralyzed(self.sim.session.binary_frame())
         );
     }
@@ -470,12 +491,21 @@ fn stock_terror_drone_sonic_release_retains_rates_then_naturally_settles() {
     let (source, source_core) = scene.sim.substrate.entities.get_with_core(scene.drone).unwrap();
     assert!(source_core.status().is_object_alive() && source_core.health().current() > 0);
     assert!(!source_core.status().in_limbo());
-    assert_eq!(source.parasite().class().unwrap().victim(), None);
+    assert_eq!(
+        scene.sim.substrate.entities.parasite(scene.drone)
+            .class()
+            .unwrap()
+            .victim(),
+        None
+    );
     let (host, host_core) = scene.sim.substrate.entities.get_with_core(scene.tank).unwrap();
-    assert_eq!(host.parasite().eater(), None);
+    assert_eq!(scene.sim.substrate.entities.parasite(scene.tank).eater(), None);
     assert!(
-        !host
-            .parasite()
+        !scene
+            .sim
+            .substrate
+            .entities
+            .parasite(scene.tank)
             .is_paralyzed(scene.sim.session.binary_frame())
     );
     // ExitUnit62A862 clears only sideways angle, not forwards or either rate.
@@ -487,7 +517,7 @@ fn stock_terror_drone_sonic_release_retains_rates_then_naturally_settles() {
         scene.step();
         let (host, host_core) = scene.sim.substrate.entities.get_with_core(scene.tank).unwrap();
         assert!(host_core.status().is_object_alive());
-        assert_eq!(host.parasite().eater(), None);
+        assert_eq!(scene.sim.substrate.entities.parasite(scene.tank).eater(), None);
         assert_eq!(host_core.health().current(), health, "release must end real bites");
         if scene.rates() == [SimFixed::ZERO; 2] && scene.angles() == [SimFixed::ZERO; 2] {
             settled = true;
@@ -525,8 +555,20 @@ fn stock_terror_drone_own_bites_kill_the_host_and_release_its_live_owner() {
     let (source, source_core) = scene.sim.substrate.entities.get_with_core(scene.drone).unwrap();
     assert!(source_core.status().is_object_alive() && source_core.health().current() > 0);
     assert!(!source_core.status().in_limbo());
-    assert_eq!(source.parasite().class().unwrap().victim(), None);
-    assert_eq!(source.parasite().class().unwrap().grapple_anim(), None);
+    assert_eq!(
+        scene.sim.substrate.entities.parasite(scene.drone)
+            .class()
+            .unwrap()
+            .victim(),
+        None
+    );
+    assert_eq!(
+        scene.sim.substrate.entities.parasite(scene.drone)
+            .class()
+            .unwrap()
+            .grapple_anim(),
+        None
+    );
 }
 
 #[test]
@@ -553,14 +595,7 @@ fn stock_terror_drone_owner_death_clears_the_link_without_erasing_host_rock() {
             .contains_object(&scene.drone)
     );
     assert_eq!(
-        scene
-            .sim
-            .substrate
-            .entities
-            .get(scene.tank)
-            .unwrap()
-            .parasite()
-            .eater(),
+        scene.sim.substrate.entities.parasite(scene.tank).eater(),
         None
     );
     // FootPointerExpired4D998C clears the dead eater backlink. No native
@@ -573,7 +608,7 @@ fn stock_terror_drone_owner_death_clears_the_link_without_erasing_host_rock() {
     assert!(!scene.sim.substrate.entities.contains(scene.drone));
     let (host, host_core) = scene.sim.substrate.entities.get_with_core(scene.tank).unwrap();
     assert!(host_core.status().is_object_alive() && host_core.health().current() > 0);
-    assert_eq!(host.parasite().eater(), None);
+    assert_eq!(scene.sim.substrate.entities.parasite(scene.tank).eater(), None);
 }
 
 #[test]
@@ -629,9 +664,7 @@ fn stock_terror_drone_internal_restore_keeps_rock_and_restarts_its_bite_timer() 
         .sim
         .substrate
         .entities
-        .get(scene.drone)
-        .unwrap()
-        .parasite()
+        .parasite(scene.drone)
         .class()
         .unwrap();
     let (suppression, damage) = state.grapple_timers_for_test();
@@ -722,7 +755,14 @@ fn compare_drone_component(scene: &DroneScene, native: &serde_json::Value) {
     compare_drone_actor(&scene.sim, &scene.rules, scene.drone, &native["source"]);
     compare_drone_actor(&scene.sim, &scene.rules, scene.tank, &native["victim"]);
     let source = scene.sim.substrate.entities.get(scene.drone).unwrap();
-    let state = source.parasite().class().unwrap();
+    let _ = source;
+    let state = scene
+        .sim
+        .substrate
+        .entities
+        .parasite(scene.drone)
+        .class()
+        .unwrap();
     assert_eq!(state.victim(), Some(scene.tank));
     assert_eq!(state.grapple_anim(), None);
     assert!(native["held_anim"].is_null());
@@ -750,8 +790,11 @@ fn compare_drone_component(scene: &DroneScene, native: &serde_json::Value) {
         );
     }
     let victim = scene.sim.substrate.entities.get(scene.tank).unwrap();
-    assert_eq!(victim.parasite().eater(), Some(scene.drone));
-    let timer = victim.parasite().paralysis();
+    assert_eq!(
+        scene.sim.substrate.entities.parasite(scene.tank).eater(),
+        Some(scene.drone)
+    );
+    let timer = scene.sim.substrate.entities.parasite(scene.tank).paralysis();
     assert_eq!(
         json!([timer.start_frame(), timer.duration()]),
         json!([

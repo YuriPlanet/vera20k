@@ -4,7 +4,7 @@ title: "超级武器科技门槛"
 lang: zh-CN
 support:
   - extension: Phobos
-    state: not-ported
+    state: implemented
     optional: true
 ---
 
@@ -12,7 +12,7 @@ support:
 
 Phobos 为每个 `[SuperWeaponTypes]` 条目新增三个可用性键。它们决定一个阵营能否拥有该超级武器——侧边栏授予、充能、命令与 AI 的使用——而不影响它发射后的效果。
 
-目前 VERA20K 的 Phobos 开关还无法启用这些可用性检查。
+VERA20K 在所有构建中包含这些检查，启用 Phobos 后生效。
 
 ```ini
 [SOMESW]                    ; SuperWeaponType
@@ -38,9 +38,9 @@ TechLevel → Shots → AllowPlayer/AllowAI → RequiredHouses/ForbiddenHouses
 
 Phobos 将 Ares 的 `SWTypeExt::IsAvailable`（`src/Misc/Hooks.Ares.cpp`，Ares 基址 `+0x32BE0` 与 `+0x335E0`）补丁为调用自己的实现，因此 Ares 的门槛原位保留，Phobos 的门槛把它们包住。科技对象列表是 `ValueableVector<TechnoTypeClass*>`：每个词条在所有科技对象族中解析（`TechnoTypeClass::Find`），未知名字跳过；读到列表就替换原有列表，键缺失则保留原列表。上文提到的建筑门槛——原版 `AuxBuilding=` 与 Ares 的 `SW.AuxBuildings`/`SW.NegBuildings`——仍归各自的所有者。
 
-## 尚未启用的实现
+## 实现
 
-以下代码在当前版本中尚未启用，启动选项和地图设置都无法开启这些功能。
+以下代码由所有构建编译，并在启用 Phobos 时生效。
 
 - `rules/native_processing.rs` 在与 Ares 键同一趟有序处理中读取这三个键：后一层 INI 再次提到该超级武器时替换其列表，键缺失时保留等级。
 - `rules/ruleset.rs` 为每个已注册定义投影一个 `PhobosSuperWeaponAvailability`，以 `phobos-super-availability-v1` 参与哈希——投影覆盖效果体尚未在 VERA20K 实现的类型。

@@ -91,6 +91,7 @@ use crate::sim::combat::world_receiver::{
 use crate::sim::combat::{DeathEffects, UnderAttackEvent};
 use crate::sim::components::DriveCoord;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ErrandEffectMeta;
 use crate::sim::game_entity::ares_cell_spread_technos;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
@@ -261,6 +262,9 @@ fn within_bomb_sight(detector: DriveCoord, carrier: DriveCoord, range: i32) -> b
 pub(crate) struct BombBlast {
     /// The planter, or `RAD_NO_ATTACKER` once its pointer expired.
     source: u64,
+    /// Raw retained planter id when its pointer is still present (used for exact
+    /// own-seat BombExploded; None once forgotten).
+    planter: Option<u64>,
     /// The carrier's Location, which the blast, its anim and the hut's
     /// bridge all use (`0x00438775..0x0043879F`).
     location: ProjectileCoord,
@@ -1021,10 +1025,10 @@ impl Simulation {
                 bridge_hut,
             )
         };
+        let planter = bomb.planter();
         BombBlast {
-            source: bomb
-                .planter()
-                .unwrap_or(crate::sim::combat::RAD_NO_ATTACKER),
+            source: planter.unwrap_or(crate::sim::combat::RAD_NO_ATTACKER),
+            planter,
             location,
             bridge_hut,
             damage,
@@ -1034,7 +1038,7 @@ impl Simulation {
 
     /// The fuse check in `TechnoClass::AI_Update` (`0x006FA6F5..0x006FA717`),
     /// in the carrier's own object visit. The blast runs outside any damage
-    /// transaction ([`apply_area_damage`]). Returns whether a bridge changed.
+    /// transaction ([`apply_area_damage`]).
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn bomb_fuse_step(
         &mut self,
@@ -1042,18 +1046,18 @@ impl Simulation {
         rules: &RuleSet,
         overlay_registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    ) {
         let Some(status) = self.substrate.entities.status(carrier) else {
-            return false;
+            return;
         };
         let expired = self
             .bombs
             .record(carrier)
             .is_some_and(|bomb| bomb.expired(self.session.binary_frame() as i32));
         if !expired || status.in_limbo() {
-            return false;
+            return;
         }
-        self.bomb_detonate(carrier, rules, overlay_registry, frame_effects)
+        self.bomb_detonate(carrier, rules, overlay_registry, frame_effects);
     }
 
     /// The Detonate rung of `TechnoClass::What_Action_OnObject`
@@ -1086,8 +1090,13 @@ impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn sample_bomb_sight_for_test(&mut self, rules: &RuleSet) {
         Self::bomb_list_update(
-            &self.interner, &mut self.substrate, &self.houses,
-            &self.map.resolved_terrain, &mut self.bombs, &mut self.sound_events, rules,
+            &self.interner,
+            &mut self.substrate,
+            &self.houses,
+            &self.map.resolved_terrain,
+            &mut self.bombs,
+            &mut self.sound_events,
+            rules,
         );
     }
 
@@ -1150,16 +1159,15 @@ pub fn bomb_detonate_action(
 }
 
 impl Simulation {
-    /// `BombClass::Detonate @ 0x00438720` outside any damage transaction
-    /// ([`apply_area_damage`]): the fuse, a player's DETONATE event and
-    /// Ares's sale detonation. Returns whether a bridge changed.
+    /// `BombClass::Detonate @ 0x00438720`: the fuse, a player's DETONATE event
+    /// and Ares's sale detonation.
     pub(crate) fn bomb_detonate(
         &mut self,
         carrier: u64,
         rules: &RuleSet,
         overlay_registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    ) {
         let Some(blast) = Self::take_bomb_blast(
             &self.interner,
             &self.session,
@@ -1170,10 +1178,9 @@ impl Simulation {
             carrier,
             rules,
         ) else {
-            return false;
+            return;
         };
-        self.explode_bomb(blast, Some(carrier), rules, overlay_registry, frame_effects)
-            .unwrap_or(false)
+        let _ = self.explode_bomb(blast, Some(carrier), rules, overlay_registry, frame_effects);
     }
 
     /// None means the rules gave this bomb no blast warhead. A real
@@ -1185,7 +1192,7 @@ impl Simulation {
         rules: &RuleSet,
         overlay_registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
-    ) -> Option<bool> {
+    ) -> Option<()> {
         let blast = Self::bomb_blast_at(&self.interner, rules, bomb, location, false);
         self.explode_bomb(blast, None, rules, overlay_registry, effects)
     }
@@ -1197,7 +1204,7 @@ impl Simulation {
         rules: &RuleSet,
         overlay_registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
-    ) -> Option<bool> {
+    ) -> Option<()> {
         let Some(warhead) = blast.warhead(rules) else {
             if let Some(carrier) = carrier {
                 self.sound_events.emit(SimSoundEvent::ObjectSoundDetached {
@@ -1206,6 +1213,23 @@ impl Simulation {
             }
             return None;
         };
+        let event_meta = blast.planter.and_then(|planter| {
+            carrier.and_then(|carrier| {
+                ErrandEffectMeta::capture(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.house_alliances,
+                    &self.fog,
+                    self.map.resolved_terrain.as_ref(),
+                    rules,
+                    planter,
+                    carrier,
+                )
+                .map(|meta| (planter, carrier, meta))
+            })
+        });
         let origin = blast.origin(&mut self.interner, warhead);
         let receipt = apply_area_damage(
             self,
@@ -1218,7 +1242,7 @@ impl Simulation {
             origin,
             frame_effects,
         );
-        let bridge_changed = self.bomb_blast_tail(
+        self.bomb_blast_tail(
             &blast,
             carrier,
             warhead,
@@ -1226,7 +1250,17 @@ impl Simulation {
             receipt.crit_active,
             frame_effects,
         );
-        Some(receipt.bridge_state_changed | bridge_changed)
+        if let Some((planter, carrier, meta)) = event_meta {
+            self.raise_errand_effect_event(
+                rules,
+                frame_effects,
+                vera20k_wasm_ext_abi::triggers::EVENT_BOMB_EXPLODED,
+                planter,
+                carrier,
+                meta,
+            );
+        }
+        Some(())
     }
 
     /// A dying carrier's bomb (`TechnoClass::ReceiveDamage` `0x0070267F`,
@@ -1257,8 +1291,23 @@ impl Simulation {
             });
             return None;
         };
+        let event_meta = blast.planter.and_then(|planter| {
+            ErrandEffectMeta::capture(
+                &self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.houses,
+                &self.house_alliances,
+                &self.fog,
+                self.map.resolved_terrain.as_ref(),
+                rules,
+                planter,
+                carrier,
+            )
+            .map(|meta| (planter, meta))
+        });
         let origin = blast.origin(&mut self.interner, warhead);
-        let (mut effects, crit_active, _area_result) = apply_area_damage_in_run(
+        let (effects, crit_active, _area_result) = apply_area_damage_in_run(
             self,
             run,
             rules,
@@ -1271,7 +1320,7 @@ impl Simulation {
             None,
             pings,
         );
-        effects.bridge_state_changed |= self.bomb_blast_tail(
+        self.bomb_blast_tail(
             &blast,
             Some(carrier),
             warhead,
@@ -1279,6 +1328,16 @@ impl Simulation {
             crit_active,
             run.effects(),
         );
+        if let Some((planter, meta)) = event_meta {
+            self.raise_errand_effect_event(
+                rules,
+                run.effects(),
+                vera20k_wasm_ext_abi::triggers::EVENT_BOMB_EXPLODED,
+                planter,
+                carrier,
+                meta,
+            );
+        }
         Some(effects)
     }
 
@@ -1287,7 +1346,6 @@ impl Simulation {
     /// cell's current land (`0x0043880A..0x00438852`), then a
     /// `BridgeRepairHut=` carrier's bridge (`0x0043896A`/`0x00438982`), then
     /// detach the cue (`0x00438995`, VocHandle405FD0).
-    /// Returns whether a bridge changed.
     fn bomb_blast_tail(
         &mut self,
         blast: &BombBlast,
@@ -1296,7 +1354,7 @@ impl Simulation {
         rules: &RuleSet,
         crit_active: bool,
         frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    ) {
         let land = crate::sim::combat::detonation_anim::land_at(
             self.map.resolved_terrain.as_ref(),
             &self.map.shared_cell_dummy,
@@ -1341,23 +1399,20 @@ impl Simulation {
                 effect,
             );
         }
-        let bridge_changed = if blast.bridge_hut {
+        if blast.bridge_hut {
             let (rx, ry, ..) = crate::sim::combat::projectile_impact_cell(blast.location);
             crate::sim::world::bridge_orchestrator::dispatch_bridge_collapse_from_hut_with_overlay_registry(
                 self,
                 rules,
                 (rx, ry),
                 frame_effects,
-            )
-        } else {
-            false
-        };
+            );
+        }
         if let Some(carrier) = carrier {
             self.sound_events.emit(SimSoundEvent::ObjectSoundDetached {
                 owner: ticking_sound_owner(carrier),
             });
         }
-        bridge_changed
     }
 }
 

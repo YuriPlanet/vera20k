@@ -211,6 +211,17 @@ pub(crate) fn execute_type_select_tap(
     );
 }
 
+fn delete_selected_beacon(match_state: &mut MatchState) {
+    let mode = match_state.session_mode();
+    let effects = crate::app::input::beacon::delete_selected(
+        match_state.match_presentation.beacons_mut(),
+        &match_state.sim_runtime,
+        &mut match_state.session,
+        mode,
+    );
+    match_state.apply_beacon_minimap_effects(effects);
+}
+
 pub(crate) fn handle_hotkey_pressed(
     platform: &mut PlatformState,
     config: &crate::app::config::Config,
@@ -315,6 +326,10 @@ fn handle_hotkey_pressed_inner(
                 settings,
                 command,
             )
+        }
+        // Backspace targets the selected beacon even if a waypoint is highlighted.
+        HotkeyResolution::Fallback(HotkeyFallback::DeleteSelectedBeacon) => {
+            delete_selected_beacon(match_state);
         }
         HotkeyResolution::Fallback(HotkeyFallback::DiplomacyDialog) => {
             let rules_source =
@@ -466,6 +481,12 @@ pub(crate) fn dispatch_retail_hotkey(
     settings: &mut RetailOptionsProfile,
     command: HotkeyCommand,
 ) {
+    if crate::app::input::hotkeys::is_controller_command(command)
+        && !match_state.input.controller_keys()
+        && !match_state.sim_runtime.copilot_active()
+    {
+        return;
+    }
     let mut sounds = UiSounds::default();
     if matches!(
         command,
@@ -974,14 +995,7 @@ pub(crate) fn dispatch_retail_hotkey(
                 &match_state.input,
                 &mut match_state.sim_runtime,
             ) {
-                let mode = match_state.session_mode();
-                let effects = crate::app::input::beacon::delete_selected(
-                    match_state.match_presentation.beacons_mut(),
-                    &match_state.sim_runtime,
-                    &mut match_state.session,
-                    mode,
-                );
-                match_state.apply_beacon_minimap_effects(effects);
+                delete_selected_beacon(match_state);
             }
         }
         HotkeyCommand::ScatterObject => {
@@ -1293,6 +1307,7 @@ pub(crate) fn dispatch_retail_hotkey(
                 match_state.sim_runtime.toggle_copilot(match_state.live_network.as_mut(),
                     || Box::new(WasmCopilot::default()))
             };
+            match_state.refresh_network_controller_keys();
             let message = result.unwrap_or_else(|error| format!("Copilot OFF: {error}"));
             log::info!(target: "copilot", "{message}");
             let mut ctx = match_state.message_ctx(platform, renderer, diag, frontend,
@@ -2029,7 +2044,7 @@ impl crate::app::match_runtime::sim_host::CopilotDriver for WasmCopilot {
             use std::io::Read;
             use crate::sim::ext_modules::player_proxy::{Permissions, PlayerAuthority, Refusal};
             PlayerAuthority::check_offline(sim).map_err(|e| match e {
-                Refusal::AutomationNotAllowed => "Set AutomationAllowed=yes under [VERA] in VERA.INI first".to_owned(),
+                Refusal::AutomationNotAllowed => "Turn on Allow Automation in Options, Extensions first".to_owned(),
                 e => format!("Copilot unavailable: {e:?}"),
             })?;
             // Environment configuration alone never starts a controller.

@@ -472,9 +472,7 @@ mod tests {
                         cloak.set_building_stage_for_test(15);
                     }
                     sim.entities_mut_for_test()
-                        .get_mut(id)
-                        .unwrap()
-                        .set_cloak_for_test(Some(Box::new(cloak)));
+                        .set_cloak_for_test(id, Some(cloak));
                 }
             }
             let mut runtime = crate::sim::runtime::SimRuntime::from_simulation(sim);

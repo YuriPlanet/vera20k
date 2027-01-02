@@ -6,7 +6,7 @@ use super::*;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::MovementZone;
 use crate::sim::movement::locomotor::MovementLayer;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::test_support::ZoneGrid;
 use crate::sim::world::Simulation;
 
 /// Helper: advance a sim by one tick with empty inputs.
@@ -40,7 +40,7 @@ fn assert_zone_grids_equivalent(a: &ZoneGrid, b: &ZoneGrid) {
             let graph_b = hierarchy_b.level(level).unwrap();
             assert_eq!(graph_a.record_slot_count(), graph_b.record_slot_count());
             for slot in 0..graph_a.record_slot_count() {
-                let zone = crate::sim::pathfinding::zone_map::ZoneId::try_from(slot).unwrap();
+                let zone = crate::sim::pathfinding::test_support::ZoneId::try_from(slot).unwrap();
                 assert_eq!(graph_a.record(zone), graph_b.record(zone));
                 assert_eq!(graph_a.edges(zone), graph_b.edges(zone));
             }

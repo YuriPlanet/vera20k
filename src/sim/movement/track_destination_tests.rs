@@ -855,7 +855,8 @@ fn live_drive_target_refresh_resumes_after_owner_warp_ends() {
         hot.status(),
         destination,
         Some(&terrain),
-        0
+        0,
+        crate::sim::entity_store::ParasiteFacts::default(),
     ));
     assert_eq!(
         e.locomotor
@@ -874,7 +875,8 @@ fn live_drive_target_refresh_resumes_after_owner_warp_ends() {
         hot.status(),
         destination,
         Some(&terrain),
-        0
+        0,
+        crate::sim::entity_store::ParasiteFacts::default(),
     ));
     assert_eq!(
         e.locomotor
@@ -1338,7 +1340,8 @@ fn paralyzed_track_move_to_retains_destination_but_foot_publishes_navcom() {
     for (name, family) in [("drive", TrackFamily::Drive), ("ship", TrackFamily::Ship)] {
         let (mut e, hot) = actor(&json!({"family":name}));
         let paralysis = CdTimer::started(100, 30);
-        e.parasite_mut().set_paralysis_for_test(paralysis);
+        let mut parasite = crate::sim::combat::parasite_state::FootParasite::UNLINKED;
+        parasite.set_paralysis_for_test(paralysis);
         let loco = e.locomotor.as_ref().unwrap();
         let original_destination = loco.track_destination(family);
         let original_head = loco.track_head(family);
@@ -1360,6 +1363,7 @@ fn paralyzed_track_move_to_retains_destination_but_foot_publishes_navcom() {
             requested,
             Some(&terrain),
             129,
+            crate::sim::entity_store::ParasiteFacts::from_parasite(&parasite, 129),
         );
         assert_eq!(e.navigation.nav_com(), Some(target), "{name}");
         assert_eq!(e.navigation.nav_com_aux(), None, "{name}");
@@ -1380,7 +1384,14 @@ fn paralyzed_track_move_to_retains_destination_but_foot_publishes_navcom() {
         );
 
         // A zero Move_To is not Stop_Moving. Paralysis precedes its write too.
-        track_move_to(&mut e, hot.status(), ZERO, None, 129);
+        track_move_to(
+            &mut e,
+            hot.status(),
+            ZERO,
+            None,
+            129,
+            crate::sim::entity_store::ParasiteFacts::from_parasite(&parasite, 129),
+        );
         assert_eq!(
             e.locomotor.as_ref().unwrap().track_destination(family),
             original_destination,
@@ -1404,7 +1415,14 @@ fn paralyzed_track_move_to_retains_destination_but_foot_publishes_navcom() {
         );
 
         // Move_To reads the current frame, not timer duration or a cached flag.
-        track_move_to(&mut e, hot.status(), requested, None, 130);
+        track_move_to(
+            &mut e,
+            hot.status(),
+            requested,
+            None,
+            130,
+            crate::sim::entity_store::ParasiteFacts::from_parasite(&parasite, 130),
+        );
         assert_eq!(
             e.locomotor.as_ref().unwrap().track_destination(family),
             Some(requested),
@@ -1416,7 +1434,7 @@ fn paralyzed_track_move_to_retains_destination_but_foot_publishes_navcom() {
             "{name}"
         );
         assert_eq!(
-            e.parasite().paralysis(),
+            parasite.paralysis(),
             paralysis,
             "admission must not rewrite timer: {name}"
         );
@@ -1429,7 +1447,8 @@ fn paralyzed_track_move_to_retains_destination_but_foot_publishes_navcom() {
 fn paralyzed_live_drive_refresh_and_process_reissue_resume_at_timer_expiry() {
     let (mut e, hot) = actor(&json!({"family":"drive", "same_nav":true}));
     let paralysis = CdTimer::started(100, 30);
-    e.parasite_mut().set_paralysis_for_test(paralysis);
+    let mut parasite = crate::sim::combat::parasite_state::FootParasite::UNLINKED;
+    parasite.set_paralysis_for_test(paralysis);
     let before = e
         .locomotor
         .as_ref()
@@ -1448,9 +1467,17 @@ fn paralyzed_live_drive_refresh_and_process_reissue_resume_at_timer_expiry() {
         hot.status(),
         requested,
         None,
-        129
+        129,
+        crate::sim::entity_store::ParasiteFacts::from_parasite(&parasite, 129),
     ));
-    track_move_to(&mut e, hot.status(), requested, None, 129);
+    track_move_to(
+        &mut e,
+        hot.status(),
+        requested,
+        None,
+        129,
+        crate::sim::entity_store::ParasiteFacts::from_parasite(&parasite, 129),
+    );
     assert_eq!(
         e.locomotor
             .as_ref()
@@ -1466,7 +1493,8 @@ fn paralyzed_live_drive_refresh_and_process_reissue_resume_at_timer_expiry() {
         hot.status(),
         requested,
         None,
-        130
+        130,
+        crate::sim::entity_store::ParasiteFacts::from_parasite(&parasite, 130),
     ));
     assert_eq!(
         e.locomotor
@@ -1480,5 +1508,5 @@ fn paralyzed_live_drive_refresh_and_process_reissue_resume_at_timer_expiry() {
         before.unwrap().head_to()
     );
     assert_eq!(e.navigation.nav_com(), Some(NavTargetRef::cell(11, 10)));
-    assert_eq!(e.parasite().paralysis(), paralysis);
+    assert_eq!(parasite.paralysis(), paralysis);
 }

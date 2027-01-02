@@ -77,7 +77,10 @@ pub mod nuke;
 #[cfg(all(test, tests_sim_superweapon))]
 mod nuke_tests;
 pub mod paradrop;
-#[cfg(all(test, tests_sim_superweapon, feature = "phobos"))]
+pub(crate) mod phobos_launch;
+#[cfg(all(test, tests_sim_superweapon))]
+mod phobos_detonate_tests;
+#[cfg(all(test, tests_sim_superweapon))]
 mod phobos_techno_requirements_tests;
 mod protect;
 pub mod psychic_dominator;
@@ -118,7 +121,6 @@ use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::SuperWeaponType;
 use crate::sim::anim_class::spawn_anim_at_world;
-#[cfg(feature = "phobos")]
 use crate::sim::building_upgrades::count_owned_building_upgrades;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
@@ -152,7 +154,8 @@ use crate::sim::world::{SimSoundEvent, Simulation};
 use crate::util::native_x87::{MaskedX87Chop53, MaskedX87Ordering, NativeF32Bits, NativeF64Bits};
 #[cfg(test)]
 pub(crate) use chronosphere::super_placement_anims;
-pub(crate) use targeting::ares_house_relation;
+pub use protect::techno_affected;
+pub use targeting::ares_house_relation;
 #[cfg(any(test, feature = "test-support"))]
 pub use targeting::super_weapon_target_check;
 pub(crate) use two_stage::validate_paid_super_weapon_selections;
@@ -740,6 +743,17 @@ impl SuperWeaponInstance {
         self.is_ready
     }
 
+    /// Kratos `FireSuperManager::RealLaunch`: non-real launches force the
+    /// retained Super charged before the stock Launch consumes it.
+    pub(crate) fn force_charged_for_kratos(
+        &mut self,
+        sw: &crate::rules::superweapon_type::SuperWeaponType,
+        current_frame: u32,
+    ) {
+        self.is_active = true;
+        self.set_charged(sw, current_frame);
+    }
+
     /// Held for low power or by the user ([`Self::suspend`]).
     pub fn is_suspended(&self) -> bool {
         self.is_suspended
@@ -944,6 +958,12 @@ impl SuperWeaponInstance {
     /// the House's one charge.
     pub fn charge_owner(&self) -> Option<u64> {
         self.charge_owner
+    }
+
+    /// How many per-building secondary charges this Super currently tracks
+    /// (VERA's Superweapon Limit); zero in stock games.
+    pub fn building_charge_count(&self) -> usize {
+        self.building_charges.len()
     }
 
     /// Whether a launch from the left support powers bar names its building
@@ -1210,6 +1230,12 @@ impl SuperWeaponInstance {
         self.chrono_cell
     }
 
+    /// Install a fixture source cell for ChronoSourceCell tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_chrono_cell_for_test(&mut self, cell: (u16, u16)) {
+        self.chrono_cell = cell;
+    }
+
     /// `SuperClass+0x68`, the ChronoPlacement anim the Super holds.
     pub(crate) fn placement_anim(&self) -> Option<crate::sim::anim_class::AnimId> {
         self.placement_anim
@@ -1322,6 +1348,17 @@ impl SuperWeaponInstance {
         if !self.is_active {
             return;
         }
+        self.set_charged_unchecked(sw, current_frame);
+    }
+
+    /// Phobos `SW.Next` calls `SuperClass::SetReadiness(true)` on the target
+    /// Super even in non-`RealLaunch` mode, where the instance need not be
+    /// present. Unlike a grant, readiness does not activate the Super.
+    fn set_charged_for_phobos_launch(&mut self, sw: &SuperWeaponType, current_frame: u32) {
+        self.set_charged_unchecked(sw, current_frame);
+    }
+
+    fn set_charged_unchecked(&mut self, sw: &SuperWeaponType, current_frame: u32) {
         self.is_ready = true;
         self.store_charge_timer(CdTimer::started(current_frame as i32, 0));
         self.ready_tick = current_frame as i32;
@@ -2201,6 +2238,13 @@ pub fn superweapon_views_for_owner(
                 || !rules
                     .super_weapon_target_policy(type_id_str)
                     .is_some_and(|policy| policy.auto_fire()),
+            phobos_tab_index: if rules.phobos() {
+                rules
+                    .phobos_super_weapon_metadata(type_id_str)
+                    .map_or(1, |metadata| metadata.tab_index)
+            } else {
+                1
+            },
         });
     }
     views
@@ -2272,6 +2316,39 @@ pub(crate) fn tick_house_superweapon_instances(
     effects: &mut FrameEffects<'_>,
 ) {
     let current_frame = sim.session.binary_frame();
+    if rules.phobos() {
+        // A suspended entry is released when its firing structure dies or no
+        // longer carries the firing state (upstream `Update` drops entries
+        // whose suspender is gone).
+        let stale: Vec<i32> = sim.houses.get(&owner).map_or_else(Vec::new, |house| {
+            house
+                .phobos_suspended_empulse_entries()
+                .iter()
+                .filter_map(|entry| {
+                    let suspender = entry.suspender;
+                    let live = house.base_projection().buildings().iter().any(|&id| {
+                        sim.substrate.entities.get(id).is_some_and(|entity| {
+                            entity
+                                .mission_leaf
+                                .as_building()
+                                .is_some_and(|leaf| leaf.firing_super_weapon() == suspender)
+                        })
+                    });
+                    (!live).then_some(suspender)
+                })
+                .collect()
+        });
+        for suspender in stale {
+            phobos_launch::restore_emp_suspended(
+                &mut sim.houses,
+                &mut sim.super_weapons,
+                &sim.interner,
+                rules,
+                owner,
+                suspender,
+            );
+        }
+    }
     let ares = rules.ares_form();
     let human = ares
         && sim
@@ -2615,7 +2692,7 @@ pub(crate) fn tick_active_superweapon_effects(
     rules: &RuleSet,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     frame_effects: &mut FrameEffects<'_>,
-) -> bool {
+) {
     let frame = sim.session.binary_frame() as i32;
     if sim.session.lighting_mut().step_nuke_flash(frame) {
         // `0x0053A705`; the screen redraw (`0x0053A711`) is presentation.
@@ -2626,7 +2703,7 @@ pub(crate) fn tick_active_superweapon_effects(
             &sim.psychic_dominator,
         );
     }
-    let dominator = psychic_dominator::process(sim, rules, overlay_registry, frame_effects);
+    psychic_dominator::process(sim, rules, overlay_registry, frame_effects);
     let chrono = step_chrono_screen(
         &mut sim.session,
         &mut sim.lighting_sources,
@@ -2634,12 +2711,11 @@ pub(crate) fn tick_active_superweapon_effects(
         &sim.psychic_dominator,
     );
     sim.publish_trigger_effects(chrono);
-    let storm = lightning_storm::process(sim, rules, overlay_registry, frame_effects);
+    lightning_storm::process(sim, rules, overlay_registry, frame_effects);
     if rules.ares_form() {
         unit_delivery::tick(sim, rules, overlay_registry, frame_effects);
         chronosphere::ares_tick_chrono_warps(sim, rules, overlay_registry, frame_effects);
     }
-    dominator || storm
 }
 
 /// The owner's buildings the grant and hold passes scan: on the map, out
@@ -2693,6 +2769,7 @@ fn owned_building_present(
             house
                 .tracking()
                 .active_count(EntityCategory::Structure, building)
+                .saturating_add(house.phobos_limbo_building_count(building))
                 > 0
         })
 }
@@ -2766,11 +2843,24 @@ fn available_with_capture(
     name: &str,
     incoming: Option<&str>,
 ) -> bool {
-    #[cfg(not(feature = "phobos"))]
-    let _ = entities;
-    #[cfg(feature = "phobos")]
-    if !phobos_tech_level_allows(houses, rules, owner, name) {
+    let phobos = rules.phobos();
+    if phobos && !phobos_tech_level_allows(houses, rules, owner, name) {
         return false;
+    }
+    if phobos && !phobos_controller_allows(houses, session, rules, owner, name) {
+        return false;
+    }
+    if phobos
+        && let Some(metadata) = rules.phobos_super_weapon_metadata(name)
+        && metadata.shots >= 0
+    {
+        let count = interner
+            .get(name)
+            .zip(houses.get(&owner))
+            .map_or(0, |(id, house)| house.phobos_shot_count(id));
+        if count >= metadata.shots {
+            return false;
+        }
     }
 
     let present = |id: &str| {
@@ -2813,7 +2903,6 @@ fn available_with_capture(
             .is_some_and(|sw| aux_building_present(sw, present))
     };
 
-    #[cfg(feature = "phobos")]
     let allowed = allowed && phobos_technos_allow(entities, interner, houses, rules, owner, name);
 
     allowed
@@ -2822,25 +2911,42 @@ fn available_with_capture(
 /// `SW.TechLevel`: the owner's current TechLevel must reach the weapon's. The
 /// value is a plain minimum (`-1` is not special); `pHouse->TechLevel <
 /// SW_TechLevel` is the native test.
-#[cfg(feature = "phobos")]
 fn phobos_tech_level_allows(
     houses: &Houses,
     rules: &RuleSet,
     owner: InternedId,
     name: &str,
 ) -> bool {
-    let Some(availability) = rules.phobos_super_weapon_metadata(name) else {
+    let Some(metadata) = rules.phobos_super_weapon_metadata(name) else {
         return true;
     };
     houses
         .get(&owner)
-        .is_some_and(|house| availability.allows_tech_level(house.tech_level()))
+        .is_some_and(|house| metadata.availability.allows_tech_level(house.tech_level()))
+}
+
+/// `SW.AllowPlayer`/`SW.AllowAI`: Phobos reads them as its own controller
+/// gates when Ares does not read the type.
+fn phobos_controller_allows(
+    houses: &Houses,
+    session: &ScenarioSession,
+    rules: &RuleSet,
+    owner: InternedId,
+    name: &str,
+) -> bool {
+    let Some(metadata) = rules.phobos_super_weapon_metadata(name) else {
+        return true;
+    };
+    houses.get(&owner).is_some_and(|house| {
+        metadata
+            .availability
+            .allows_controller(house.is_controlled_by_human(session.rule_policy()))
+    })
 }
 
 /// `SW.AuxTechnos`/`SW.NegTechnos`: owned technos that are present or in
 /// limbo (`HouseExt::CountOwnedPresentAndLimboed`), across every techno
 /// category.
-#[cfg(feature = "phobos")]
 fn phobos_technos_allow(
     entities: &EntityStore,
     interner: &StringInterner,
@@ -2849,10 +2955,14 @@ fn phobos_technos_allow(
     owner: InternedId,
     name: &str,
 ) -> bool {
-    let Some(availability) = rules.phobos_super_weapon_metadata(name) else {
+    if !rules.phobos() {
+        return true;
+    }
+    let Some(metadata) = rules.phobos_super_weapon_metadata(name) else {
         return true;
     };
-    availability
+    metadata
+        .availability
         .allows_technos(|id| owned_techno_present(entities, interner, houses, rules, owner, id))
 }
 
@@ -2860,7 +2970,6 @@ fn phobos_technos_allow(
 /// Read HouseTracking's active plus Phobos limbo counters. Add_Tracking's
 /// owned count also includes unfinished factory products and omits present
 /// Insignificant types, so it cannot supply this predicate.
-#[cfg(feature = "phobos")]
 fn owned_techno_present(
     entities: &EntityStore,
     interner: &StringInterner,
@@ -3042,11 +3151,11 @@ pub fn building_super_charges(
         .collect()
 }
 
-/// A BuildingType's Super definitions: `SuperWeapon=`, `SuperWeapon2=` and,
-/// with Ares, `SuperWeapons=` (`BuildingTypeExt::ExtData::GetSuperWeapons @
-/// 1000D700`), in that order, unfiltered. Only the Ares reader fills the
-/// `SuperWeapons=` list, and that key turns Ares on, so the list is empty in
-/// a game Ares doesn't play in.
+/// A BuildingType's Super definitions: `SuperWeapon=`, `SuperWeapon2=` and
+/// `SuperWeapons=` (`BuildingTypeExt::ExtData::GetSuperWeapons @ 1000D700`),
+/// in that order, unfiltered. Ares fills the list when it plays; Phobos also
+/// reads it without Ares, so a Phobos game without Ares can carry additional
+/// superweapon references here.
 pub(crate) fn type_super_weapons(
     object: &crate::rules::object_type::ObjectType,
 ) -> impl Iterator<Item = &str> {
@@ -3325,6 +3434,30 @@ fn provider_supers(
             }
         }
     }
+    // Phobos LimboDelivery buildings are in House->Buildings without map
+    // objects: they provide the supers of their types, reported online and
+    // charging as the provider pass does for live buildings.
+    if rules.phobos()
+        && let Some(house) = houses.get(&owner)
+    {
+        for building in house.phobos_limbo_buildings() {
+            let Some(name) = interner.try_resolve(building.type_id) else {
+                continue;
+            };
+            let Some(object) =
+                rules.object_in_category(crate::rules::object_type::ObjectCategory::Building, name)
+            else {
+                continue;
+            };
+            for sw_name in type_super_weapons(object) {
+                if let Some(id) = interner.get(sw_name) {
+                    providers.provided.insert(id);
+                    providers.online.insert(id);
+                    providers.charging.insert(id);
+                }
+            }
+        }
+    }
     providers
 }
 
@@ -3536,9 +3669,18 @@ pub(crate) fn step_owned_supers_walk(
                     instance.one_time = false;
                     // The cursor has moved to the destination. Paid selections
                     // already release their animation and notify it below.
-                    if walk.paid_before.is_none_or(|ticket| ticket.source != type_id) {
-                        Simulation::release_super_anim(substrate, super_weapons, walk.owner, type_id);
-                        for sw_type in paired_post_click_destinations(interner, rules, type_id, sw) {
+                    if walk
+                        .paid_before
+                        .is_none_or(|ticket| ticket.source != type_id)
+                    {
+                        Simulation::release_super_anim(
+                            substrate,
+                            super_weapons,
+                            walk.owner,
+                            type_id,
+                        );
+                        for sw_type in paired_post_click_destinations(interner, rules, type_id, sw)
+                        {
                             sounds.emit(SimSoundEvent::SuperWeaponStatusChanged {
                                 owner: walk.owner,
                                 sw_type,
@@ -3888,6 +4030,15 @@ pub(crate) fn spy_grant_super(
 }
 
 impl crate::sim::world::Simulation {
+    /// Initialize a house's superweapon instances from the native constructor.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn construct_house_supers_for_test(&mut self, rules: &RuleSet, owner: InternedId) {
+        construct_house_supers(
+            &mut self.interner, &mut self.native_unique_ids, &mut self.super_weapons,
+            self.session.binary_frame(), rules, owner, false,
+        );
+    }
+
     /// [`trigger_grant_super`] of `type_id` to `owner` in this world.
     #[cfg(any(test, feature = "test-support"))]
     pub fn trigger_grant_super_for_test(

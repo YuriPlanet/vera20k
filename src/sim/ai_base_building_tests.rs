@@ -3092,3 +3092,46 @@ fn gap_requests_leave_spare_money_and_power_and_skip_queued_orders() {
         ));
     }
 }
+
+/// VERA: a base its player may come back to builds no soldiers beside its
+/// first miner, also where that is no `HarvesterUnit=` (Yuri's Slave Miner).
+#[test]
+fn a_held_base_builds_any_first_miner_alone() {
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+        "[General]\nHarvesterUnit=HARV\n[Countries]\n0=YuriCountry\n[YuriCountry]\nSide=Nod\n\
+         [VehicleTypes]\n0=HARV\n1=SMIN\n2=TANK\n\
+         [HARV]\nStrength=1\nOwner=Russians\nResourceGatherer=yes\n\
+         [SMIN]\nStrength=1\nOwner=YuriCountry\nResourceGatherer=yes\n\
+         [TANK]\nStrength=1\nOwner=YuriCountry\n",
+    ))
+    .unwrap();
+    for (held, choice, miners, alone) in [
+        (true, "SMIN", 0, true),
+        (true, "SMIN", 1, false),
+        (true, "TANK", 0, false),
+        (false, "SMIN", 0, false),
+    ] {
+        let mut sim = Simulation::new();
+        crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+        let owner = sim.interner.intern("AIHouse");
+        let country = sim.interner.intern("YuriCountry");
+        let mut house = HouseState::new(owner, 0, Some(country), false, 0, 10);
+        if held {
+            house.seat_stand_in_for_test();
+        }
+        let unit = rules.type_array_index(ObjectCategory::Vehicle, choice);
+        house
+            .ai_unit_choices_mut()
+            .set(UnitChoiceKind::Unit, unit.unwrap());
+        sim.houses.register(house);
+        for _ in 0..miners {
+            sim.spawn_object("SMIN", "AIHouse", 12, 12, 0, &rules)
+                .unwrap();
+        }
+        assert_eq!(
+            super::unit_choice_is_harvester(&sim.interner, &sim.houses, &rules, owner),
+            alone,
+            "{held} {choice} {miners}"
+        );
+    }
+}

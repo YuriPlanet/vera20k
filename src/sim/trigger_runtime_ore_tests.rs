@@ -390,7 +390,7 @@ fn counted_tag_pauses_drivers_preserves_saved_gate_and_reenables_due_timers() {
     restored.restore_after_snapshot_load().unwrap();
     restored.rebuild_caches_after_load(
         test_grid(16, 16, test_flat_cell),
-        crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
+        crate::sim::pathfinding::TerrainSpeedConfig::default(),
         &rules,
     );
     restored

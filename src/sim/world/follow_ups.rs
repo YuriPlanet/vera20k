@@ -21,6 +21,7 @@ use crate::sim::ares_firestorm::ares_immolation_anim;
 use crate::sim::building_art::set_building_stuff_enabled;
 use crate::sim::combat::EntityDamageEvent;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::modifiers::set_body_rot;
 use crate::sim::movement::DestinationTiming;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::slave_manager::reset_live_slaves;
@@ -242,7 +243,7 @@ impl Simulation {
 ///   write, head clear and second Walk stop, which also precede its
 ///   setter's null tail. Neither the deploy nor the self-destruct reads
 ///   them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CallFollowUp {
     /// `ReceiveDamage` of the owner's own Health with `C4Warhead=`, ignoring
     /// defenses ([`Simulation::receive_own_health_c4`]), then the stop's
@@ -690,6 +691,9 @@ pub(crate) enum CallFollowUp {
     /// [`Simulation::release_locomotor`]) Foot's destination admission made
     /// on `id`, which still holds its target, as its last act.
     ReleaseLift { id: u64 },
+    /// Phobos (hook `0x0054DAC4`): the lift of `id` has ended, so its body
+    /// turns at its type's `ROT=` again, through a module `ROTMultiplier`.
+    TypeBodyRot { id: u64 },
     /// The Target setter (vt+0x3C8, [`Simulation::assign_target_represented`])
     /// its callee made on `id` as its last act or before the notes after it,
     /// after the setter's read-only preflight answered the callee
@@ -761,8 +765,9 @@ pub(crate) enum CallFollowUp {
     /// cell (`0x00489B49..0x0048A479`, ApplyDamageToCell `0x00587180`,
     /// DamageOrdinaryWoodBridge `0x0057BAA0`, DestroyBridge_High
     /// `0x0057CCF0`), which the area call makes as its last act once the
-    /// outer gate read `strength` (BridgeStrength). A collapse tells the
-    /// frame's end, as the area call's answer did.
+    /// outer gate read `strength` (BridgeStrength). A collapse publishes
+    /// synchronously and records the bridge change for the tick result, as
+    /// the area call's answer did.
     BridgeDamage {
         event: crate::sim::bridge_state::BridgeDamageEvent,
         strength: i32,
@@ -824,6 +829,14 @@ pub(crate) enum CallFollowUp {
     AbandonTail {
         holder: crate::sim::production::FactoryHolder,
         entity: Option<u64>,
+        owner: InternedId,
+        /// Exact native refund credited by `settle_abandoned` (None when no
+        /// object type was resolvable and no credit happened).
+        refund: Option<i32>,
+        /// Balance still owed when the product was abandoned.
+        balance: i32,
+        /// TechnoType type-ref low ID, -1 when the rules cannot resolve it.
+        product_type: i32,
     },
     /// `HouseClass::Begin_Production @ 0x004FA350` with force
     /// ([`crate::sim::production::enqueue_selected`]) of the type
@@ -945,6 +958,15 @@ pub(crate) enum CallFollowUp {
         target: Option<crate::sim::combat::TargetKind>,
         registry: bool,
     },
+    /// Kratos `RevengeEffect::OnReceiveDamageEnd` (`RevengeEffect.cpp:162`):
+    /// the revenger `shooter` fires its own weapon slot `weapon_index` at the
+    /// revenge target through the direct FireAt visit.
+    KratosRevengeFire {
+        shooter: u64,
+        target: u64,
+        weapon_index: i32,
+        custom_weapon: Option<String>,
+    },
 }
 
 /// A call that ends an object's life, which a callee leaves for its world
@@ -1021,7 +1043,7 @@ impl Teardown {
 /// One damage call a callee leaves for its world caller
 /// ([`CallFollowUp::Damage`]), committed through the same transaction as a
 /// call made with the world: its deaths, explosions, sounds and the
-/// navigation requests the frame's end takes.
+/// navigation notices owners record during commit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DamageNote {
     /// One object's `ReceiveDamage`
@@ -1032,7 +1054,7 @@ pub(crate) enum DamageNote {
     Area {
         impact: crate::sim::projectile::ProjectileCoord,
         damage: i32,
-        affects_tiberium: bool,
+        kind: crate::sim::combat::world_receiver::AreaDamageKind,
         origin: (u64, Option<InternedId>, InternedId),
     },
     /// One receiver of a non-combat area hit, checked live as the area's
@@ -1164,6 +1186,7 @@ impl CallFollowUp {
             | Self::OpenToppedLogic { id }
             | Self::BuildingStuff { id, .. }
             | Self::ReleaseLift { id }
+            | Self::TypeBodyRot { id }
             | Self::NavQueuePop { id }
             | Self::NavListRotate { id, .. }
             | Self::StopDriver { id }
@@ -1178,6 +1201,9 @@ impl CallFollowUp {
             | Self::KillDriver { target: id, .. } => Some((id, None)),
             Self::Teardown(note) => note.acted_on(),
             Self::BuildingHitTail { id, source } => Some((id, Some(source))),
+            Self::KratosRevengeFire {
+                shooter, target, ..
+            } => Some((shooter, Some(target))),
             Self::AircraftDestination { id, target } | Self::Destination { id, target, .. } => {
                 Some((id, target.and_then(NavTargetRef::object_id)))
             }
@@ -1406,6 +1432,9 @@ impl Simulation {
         if !self.substrate.call_follow_ups.is_empty() {
             self.apply_left_call_follow_ups(rules, frame_effects);
         }
+        // A follow-up may run `repair_step` (low-credit sale tail); drain any
+        // exact repair-byte transitions it recorded before returning.
+        self.drain_repair_toggles(rules, frame_effects);
     }
 
     /// [`Self::apply_call_follow_ups`] without the frame's effects, for a
@@ -1629,7 +1658,7 @@ impl Simulation {
                     );
                 }
                 CallFollowUp::Scatter { id, source, flags } => {
-                    match self.scatter(
+                    if let Err(cause) = self.scatter(
                         id,
                         source,
                         flags,
@@ -1637,9 +1666,7 @@ impl Simulation {
                         Some(rules.overlay_registry()),
                         frame_effects,
                     ) {
-                        Ok(true) => self.navigation_requests.bridge_changed(),
-                        Ok(false) => {}
-                        Err(cause) => log::warn!("{id} did not scatter: {cause}"),
+                        log::warn!("{id} did not scatter: {cause}");
                     }
                 }
                 CallFollowUp::ExitBibNeighbours { producer, cell } => {
@@ -1864,6 +1891,15 @@ impl Simulation {
                     );
                 }
                 CallFollowUp::UpdateFactoryQueueTail { owner, category } => {
+                    crate::sim::production::trim_build_limit_group_queues(
+                        &self.substrate.entities,
+                        &self.interner,
+                        &mut self.production,
+                        &self.houses,
+                        rules,
+                        owner,
+                        category,
+                    );
                     crate::sim::production::finish_factory_queue_abandon(
                         &mut self.substrate.call_follow_ups,
                         &self.interner,
@@ -1890,6 +1926,15 @@ impl Simulation {
                     category,
                     construction_order,
                 } => {
+                    crate::sim::production::trim_build_limit_group_queues(
+                        &self.substrate.entities,
+                        &self.interner,
+                        &mut self.production,
+                        &self.houses,
+                        rules,
+                        owner,
+                        category,
+                    );
                     crate::sim::production::finish_house_abandon_note(
                         &mut self.substrate.call_follow_ups,
                         &self.interner,
@@ -2006,6 +2051,17 @@ impl Simulation {
                         enabled,
                         rules,
                     );
+                }
+                CallFollowUp::TypeBodyRot { id } => {
+                    let rot = self
+                        .substrate
+                        .entities
+                        .get(id)
+                        .and_then(|entity| self.object_type(entity.type_ref(), rules))
+                        .map(|object| object.turret_rot);
+                    if let Some(rot) = rot {
+                        set_body_rot(&mut self.substrate.entities, &mut self.ext_modules, id, rot);
+                    }
                 }
                 CallFollowUp::ReleaseLift { id } => {
                     self.release_locomotor(
@@ -2132,15 +2188,13 @@ impl Simulation {
                     self.apply_discovery_follow_up(follow_up, rules, frame_effects);
                 }
                 CallFollowUp::BridgeDamage { event, strength } => {
-                    if super::bridge_orchestrator::dispatch_event(
+                    let _ = super::bridge_orchestrator::dispatch_event(
                         self,
                         &event,
                         strength,
                         rules,
                         frame_effects,
-                    ) {
-                        self.navigation_requests.bridge_changed();
-                    }
+                    );
                 }
                 CallFollowUp::SellBack {
                     id,
@@ -2188,22 +2242,85 @@ impl Simulation {
                         );
                     }
                 }
-                CallFollowUp::AbandonTail { holder, entity } => {
+                CallFollowUp::AbandonTail {
+                    holder,
+                    entity,
+                    owner,
+                    refund,
+                    balance,
+                    product_type,
+                } => {
                     // 4CA0E3..4CA109 brackets the scalar destructor and the
                     // final held=NULL. The factory stays registered and holding
                     // through the nested CanBuild/expiry callbacks; nothing
                     // rewinds a constructor or the RNG here.
+                    use vera20k_wasm_ext_abi::triggers::{
+                        EVENT_FACTORY_PRODUCT_ABANDONED, EVENT_PRODUCTION_CANCELLED,
+                    };
+                    // The exact held product must still be the registry's
+                    // pending limbo object of this owner at its native abandon.
+                    let held = match entity {
+                        Some(raw)
+                            if self.production.factories().pending_abandonment(holder)
+                                    .is_some_and(|p| p.entity_id == Some(raw))
+                                && self.substrate.entities.get(raw).is_some_and(|e| e.owner() == owner)
+                                && self.substrate.entities.status(raw)
+                                    .is_some_and(|st| st.in_limbo() && !st.cell_marked()) => Some(raw),
+                        _ => None,
+                    };
+                    let house_witness = match (holder, held) {
+                        (_, Some(raw))
+                            if self
+                                .production
+                                .factories()
+                                .factory(holder)
+                                .is_some_and(|factory| factory.owner() == owner)
+                                && self
+                                    .trigger_runtime()
+                                    .module_listens(EVENT_FACTORY_PRODUCT_ABANDONED) =>
+                            self.houses.index_of(owner).and_then(|i| u32::try_from(i).ok()).map(|i|(raw,i)),
+                        _ => None,
+                    };
+                    let cancel_witness = match (held, refund, self.houses.index_of(owner)) {
+                        (Some(raw), Some(refund), Some(index))
+                            if product_type >= 0 && balance >= 0
+                                && self.trigger_runtime().module_listens(EVENT_PRODUCTION_CANCELLED) =>
+                            Some((raw, index as u32, refund)),
+                        _ => None,
+                    };
                     let bracket = self.object_placement_scope.open();
-                    if let Some(entity) = entity {
+                    let discarded = if let Some(entity) = entity {
                         let discarded =
                             self.discard_constructed_limbo(entity, rules, frame_effects);
                         debug_assert!(
                             discarded,
                             "AbandonProduction destroys the held limbo object"
                         );
-                    }
+                        discarded
+                    } else { false };
                     self.production.finish_abandon(holder);
                     self.object_placement_scope.close(bracket);
+                    use crate::sim::ext_modules::ModuleEvent;
+                    if let Some((raw, house)) = house_witness
+                        && discarded && !self.substrate.entities.contains(raw) {
+                        self.raise_module_event(rules, frame_effects, ModuleEvent {
+                            house: Some(house),
+                            ..ModuleEvent::new(EVENT_FACTORY_PRODUCT_ABANDONED, raw)
+                        });
+                    }
+                    // Precise native cancel refund: only when refund_abandoned
+                    // actually credited the owner and the exact held serial is
+                    // gone after reconstructing the native abandon bracket.
+                    if let Some((raw, house, refund)) = cancel_witness
+                        && discarded && !self.substrate.entities.contains(raw) {
+                        self.raise_module_event(rules, frame_effects, ModuleEvent {
+                            house: Some(house),
+                            value: i64::from(refund),
+                            value2: i64::from(balance),
+                            id: product_type,
+                            ..ModuleEvent::new(EVENT_PRODUCTION_CANCELLED, raw)
+                        });
+                    }
                 }
                 CallFollowUp::BeginProduction { owner, selection } => {
                     let _ = crate::sim::production::enqueue_selected(
@@ -2452,6 +2569,33 @@ impl Simulation {
                         );
                     }
                 }
+                CallFollowUp::KratosRevengeFire {
+                    shooter,
+                    target,
+                    weapon_index,
+                    custom_weapon,
+                } => {
+                    if let Some(weapon_name) = custom_weapon {
+                        let _ = self.fire_custom_weapon_now(
+                            shooter,
+                            crate::sim::combat::TargetKind::Entity(target),
+                            weapon_name.as_str(),
+                            0,
+                            rules,
+                            Some(rules.overlay_registry()),
+                            frame_effects,
+                        );
+                    } else {
+                        let _ = self.fire_weapon_now(
+                            shooter,
+                            crate::sim::combat::TargetKind::Entity(target),
+                            weapon_index,
+                            rules,
+                            Some(rules.overlay_registry()),
+                            frame_effects,
+                        );
+                    }
+                }
             }
             self.substrate
                 .call_follow_ups
@@ -2540,8 +2684,8 @@ impl Simulation {
         }
     }
 
-    /// Commit one damage call a callee left ([`DamageNote`]). Its frame
-    /// notices reach the frame's end as navigation requests
+    /// Commit one damage call a callee left ([`DamageNote`]). The owners it
+    /// invokes record their frame notices, including `NavigationRequests`
     /// ([`super::damage_consequences::DamageConsequences::commit`]).
     fn commit_damage_note(
         &mut self,
@@ -2557,7 +2701,7 @@ impl Simulation {
             DamageNote::Area {
                 impact,
                 damage,
-                affects_tiberium,
+                kind,
                 origin,
             } => {
                 // The callee named a warhead the rules hold.
@@ -2569,7 +2713,7 @@ impl Simulation {
                         impact,
                         damage,
                         warhead,
-                        affects_tiberium,
+                        kind,
                         origin,
                         frame_effects,
                     );

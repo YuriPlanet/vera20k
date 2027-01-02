@@ -19,6 +19,8 @@ pub enum ShellRoute {
     Replays,
     /// VERA's Mods page (`ui::mods_shell`), reached from the main menu.
     Mods,
+    /// VERA's Mix Mods page (`ui::mix_mods_shell`), reached from Mods.
+    MixMods,
     /// VERA's Get Mods page (`ui::get_mods_shell`), reached from Mods.
     GetMods,
     /// VERA's Play Profiles page (`ui::play_profiles_shell`), reached from Options → Profiles.
@@ -66,6 +68,8 @@ pub enum ScreenPage {
     Replays,
     /// VERA's Mods page.
     Mods,
+    /// VERA's Mix Mods page.
+    MixMods,
     /// VERA's Get Mods page.
     GetMods,
     /// VERA's Play Profiles page.

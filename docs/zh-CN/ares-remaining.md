@@ -42,7 +42,6 @@ lang: zh-CN
 
 | 残留 | 钩子 | 位置 |
 |---|---|---|
-| 飞行航母：生成管理器把飞机对准自己所在单元格 | `0x6B783B` | [ares-techno-hooks.md](ares-techno-hooks.md) |
 | 任意武器槽上的捕获管理器与寄生虫（TechnoClass Init_1），以及寄生虫槽的钩子 | `0x6F407D`, `0x629804`, `0x62A020`, `0x62A7B1` | [ares-techno-hooks.md](ares-techno-hooks.md) |
 | 炮手的时间交换 | `0x74642C`, `0x74653C` | [ares-techno-hooks.md](ares-techno-hooks.md) |
 | 悬停单位 `DeployToLand` 的着陆 | `0x513EAA`, `0x514A21`, `0x514DFE` | [ares-techno-hooks.md](ares-techno-hooks.md) |

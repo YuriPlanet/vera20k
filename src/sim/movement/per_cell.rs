@@ -42,7 +42,7 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::powered_unit::powered_unit_arrival;
 use crate::sim::radio::{self, RadioMessage, RadioPayload};
@@ -213,7 +213,6 @@ fn refresh_arrival_sight(
 
 impl Simulation {
     /// The virtual call: the Unit or Infantry override, else the Foot body.
-    /// Returns whether the Infantry override changed a bridge.
     pub fn per_cell_process(
         &mut self,
         id: u64,
@@ -221,7 +220,7 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
-    ) -> Result<bool, FrameAdvanceError> {
+    ) -> Result<(), FrameAdvanceError> {
         let category = self
             .substrate
             .entities
@@ -238,7 +237,7 @@ impl Simulation {
                     crate::sim::world::per_cell_profile::UNIT,
                 );
                 self.unit_per_cell_process(id, reason, rules, registry, effects);
-                Ok(false)
+                Ok(())
             }
             Some(EntityCategory::Infantry) => {
                 #[cfg(feature = "unit-ai-split")]
@@ -253,9 +252,9 @@ impl Simulation {
                     crate::sim::world::per_cell_profile::FOOT,
                 );
                 self.foot_per_cell_process(id, reason, rules, registry, effects);
-                Ok(false)
+                Ok(())
             }
-            None => Ok(false),
+            None => Ok(()),
         }
     }
 
@@ -665,10 +664,17 @@ impl Simulation {
             else {
                 return;
             };
-            if mission == Some(MissionType::Eaten)
-                && self.foot_per_cell_eaten(id, rules, registry, effects)
-            {
-                return;
+            if mission == Some(MissionType::Eaten) {
+                let eaten = match self.foot_per_cell_eaten(id, rules, registry, effects) {
+                    Ok(eaten) => eaten,
+                    Err(cause) => {
+                        log::error!("unit Eaten per-cell entry {id}: {cause:?}");
+                        return;
+                    }
+                };
+                if eaten {
+                    return;
+                }
             }
             if mission == Some(MissionType::Enter)
                 && self.unit_per_cell_absorber(id, rules, registry, effects)
@@ -1685,7 +1691,7 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
-    ) -> Result<bool, FrameAdvanceError> {
+    ) -> Result<(), FrameAdvanceError> {
         // 0x0051965F: the cell of Location at entry, which the full-cell
         // scatter below reads after every earlier arm.
         let Some((entry_cell, effective_mission, current_mission, mut has_tether)) = self
@@ -1703,7 +1709,7 @@ impl Simulation {
                 )
             })
         else {
-            return Ok(false);
+            return Ok(());
         };
         let entry_cell = Some(entry_cell);
         if rules.ares_form()
@@ -1767,22 +1773,22 @@ impl Simulation {
                     self.dispatch_object_tag_event(id, 48, Some(id), None, context.reborrow());
                     self.uninit_with_context(id, context);
                 }
-                return Ok(outcome.bridge_state_changed);
+                return Ok(());
             }
         }
         let mut special_arm_ran = false;
         if reason == PerCellReason::Arrival && effective_mission == Some(MissionType::Capture) {
             special_arm_ran = true;
             if self.infantry_per_cell_occupy(id, rules, registry, effects)? {
-                return Ok(false);
+                return Ok(());
             }
         }
         if reason == PerCellReason::Arrival
             && (special_arm_ran || effective_mission == Some(MissionType::Eaten))
         {
             special_arm_ran = true;
-            if self.foot_per_cell_eaten(id, rules, registry, effects) {
-                return Ok(false);
+            if self.foot_per_cell_eaten(id, rules, registry, effects)? {
+                return Ok(());
             }
         }
         let entry = if reason == PerCellReason::Arrival
@@ -1803,8 +1809,11 @@ impl Simulation {
                 && (special_arm_ran || effective_mission == Some(MissionType::Enter))
             {
                 special_arm_ran = true;
-                if let Some(changed) = self.infantry_per_cell_enter(id, rules, registry, effects)? {
-                    return Ok(entry.bridge_state_changed || changed);
+                if self
+                    .infantry_per_cell_enter(id, rules, registry, effects)?
+                    .is_some()
+                {
+                    return Ok(());
                 }
             }
             //51A4BF follows the Enter arm and precedes radio8 release.
@@ -1816,9 +1825,8 @@ impl Simulation {
             } else {
                 Default::default()
             };
-            let bridge_state_changed = entry.bridge_state_changed || c4.bridge_state_changed;
             if c4.returns {
-                return Ok(bridge_state_changed);
+                return Ok(());
             }
             if special_arm_ran {
                 has_tether = self
@@ -1913,10 +1921,10 @@ impl Simulation {
             if reason == PerCellReason::Arrival {
                 let blocks_landing = self.substrate.entities.flight_attitude(id).blocks_landing();
                 let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
-                    return Ok(bridge_state_changed);
+                    return Ok(());
                 };
                 if !status.is_object_alive() {
-                    return Ok(bridge_state_changed);
+                    return Ok(());
                 }
                 if super::motion_query::is_moving(entity, blocks_landing) != Some(true)
                     && infantry_arrival_drowns(
@@ -1931,7 +1939,7 @@ impl Simulation {
                     if !self.substrate.call_follow_ups.is_empty() {
                         self.apply_call_follow_ups(rules, effects);
                     }
-                    return Ok(bridge_state_changed);
+                    return Ok(());
                 }
             } else {
                 alive_for_foot = per_cell_owner_alive(&self.substrate.entities, id);
@@ -1939,9 +1947,9 @@ impl Simulation {
             if alive_for_foot {
                 self.foot_per_cell_process(id, reason, rules, registry, effects);
             }
-            return Ok(bridge_state_changed);
+            return Ok(());
         }
-        Ok(entry.bridge_state_changed)
+        Ok(())
     }
 }
 
@@ -2084,7 +2092,7 @@ impl Simulation {
     ///   (`0x0051A3A0..0x0051A485`); any other answer drops his destination,
     ///   queues Guard and scatters him (`0x0051A488..0x0051A4BC`).
     ///
-    /// Answers `Some(bridge changed)` when the arm returned before C4 and
+    /// Answers `Some(())` when the arm returned before C4 and
     /// Foot's tail, `None` when the visit carries on. The Tag event can run
     /// trigger actions; nothing here draws RNG but the refusal's Scatter.
     fn infantry_per_cell_enter(
@@ -2093,7 +2101,7 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
-    ) -> Result<Option<bool>, FrameAdvanceError> {
+    ) -> Result<Option<()>, FrameAdvanceError> {
         use crate::sim::passenger::{BoardingArm, board_passenger};
         use crate::sim::radio::RadioResponse;
         let Some((infantry, hot)) = self.substrate.entities.get_with_hot(id) else {
@@ -2194,7 +2202,7 @@ impl Simulation {
                     && self
                         .ares_enter_tunnel(id, candidate, house, tunnel, rules, registry, effects)
                 {
-                    return Ok(Some(false));
+                    return Ok(Some(()));
                 }
                 return self.infantry_per_cell_enter_refused(id, rules, registry, effects);
             }
@@ -2207,7 +2215,7 @@ impl Simulation {
                 registry,
                 effects,
             );
-            return Ok(Some(false));
+            return Ok(Some(()));
         }
         if (carrier.position.rx(), carrier.position.ry()) != cell
             || !nav_com_is(infantry, candidate)
@@ -2233,7 +2241,7 @@ impl Simulation {
                 registry,
                 effects,
             );
-            return Ok(Some(false));
+            return Ok(Some(()));
         }
         self.infantry_per_cell_enter_refused(id, rules, registry, effects)
     }
@@ -2242,13 +2250,13 @@ impl Simulation {
     /// destination, Guard queued and a Scatter from no coordinate. For this
     /// Scatter Phobos (hook `0x0051D45B`) skips the locomotor's immediate
     /// Process, so he leaves on his next turn.
-    fn infantry_per_cell_enter_refused(
+    pub(crate) fn infantry_per_cell_enter_refused(
         &mut self,
         id: u64,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
-    ) -> Result<Option<bool>, FrameAdvanceError> {
+    ) -> Result<Option<()>, FrameAdvanceError> {
         self.assign_null_destination(id, rules);
         self.apply_call_follow_ups(rules, effects);
         if let Some((entity, mut hot)) = self.substrate.entities.hot_slot_mut(id) {
@@ -2258,22 +2266,21 @@ impl Simulation {
                 MissionId::from_known(MissionType::Guard),
             );
         }
-        let changed = self
-            .infantry_scatter_null(
-                id,
-                super::ScatterFlags::new(true, true),
-                !rules.phobos(),
-                rules,
-                registry,
-                effects,
-            )
-            .map_err(|cause| FrameAdvanceError {
-                tick: self.session.tick(),
-                binary_frame: self.session.binary_frame(),
-                entity_id: id,
-                cause,
-            })?;
-        Ok(Some(changed))
+        self.infantry_scatter_null(
+            id,
+            super::ScatterFlags::new(true, true),
+            !rules.phobos(),
+            rules,
+            registry,
+            effects,
+        )
+        .map_err(|cause| FrameAdvanceError {
+            tick: self.session.tick(),
+            binary_frame: self.session.binary_frame(),
+            entity_id: id,
+            cause,
+        })?;
+        Ok(Some(()))
     }
 
     /// `UnitClass::Per_Cell_Process`'s `UnitAbsorb=` arm
@@ -2449,7 +2456,7 @@ impl Simulation {
     /// The Unit Enter arms' refusal (`0x0073A796..0x0073A7CF`): the NULL
     /// destination (vt+0x480(0, 1)), Guard queued (vt+0x1E8(5, 0)) and a
     /// forced Scatter from no coordinate (vt+0x174(null, 1, 1)).
-    fn unit_per_cell_enter_refused(
+    pub(crate) fn unit_per_cell_enter_refused(
         &mut self,
         id: u64,
         rules: &RuleSet,
@@ -2699,7 +2706,11 @@ impl Simulation {
         let Some((slot, actor)) = self.substrate.entities.get_in_hot_slot(id) else {
             return;
         };
-        let fully_cloaked = actor.cloak().is_some_and(|cloak| cloak.is_fully_cloaked());
+        let fully_cloaked = self
+            .substrate
+            .entities
+            .cloak(id)
+            .is_some_and(|cloak| cloak.is_fully_cloaked());
         let mut has_attack_target = self
             .substrate
             .entities
@@ -2747,6 +2758,8 @@ impl Simulation {
                 &self.interner,
                 &self.terrain_objects,
                 &self.house_alliances,
+                &self.houses,
+                &self.bombs,
                 self.map.resolved_terrain.as_ref(),
                 self.map.overlay_grid.as_ref(),
                 self.session.binary_frame(),
@@ -2821,7 +2834,11 @@ impl Simulation {
         let coord_cell_xy = super::foot_path::coord_cell(position_world_coord(&entity.position));
         let cell = (entity.position.rx(), entity.position.ry());
         let has_temporal = entity.temporal_is_stored();
-        let fully_cloaked = entity.cloak().is_some_and(|c| c.is_fully_cloaked());
+        let fully_cloaked = self
+            .substrate
+            .entities
+            .cloak(id)
+            .is_some_and(|c| c.is_fully_cloaked());
         if let Some(bounds) = self.playfield_bounds()
             && !crate::sim::cell_rect::cell_is_in_playfield_height_aware(
                 (i32::from(coord_cell_xy.0), i32::from(coord_cell_xy.1)),

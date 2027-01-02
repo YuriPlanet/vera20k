@@ -1,6 +1,7 @@
 //! VERA's Get Mods page, opened by Get Mods on the Mods page
 //! ([`crate::ui::mods_shell`]) and shaped like it: the mods of the library,
-//! what the selected one says of itself, and Download and Back
+//! what the selected one says of itself, and Download (Update, or Uninstall
+//! for what is installed) and Back
 //! (docs/en/modding.md).
 //!
 //! The rows belong to `app::mod_library`; this is the page's shape.

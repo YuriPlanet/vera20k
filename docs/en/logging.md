@@ -119,7 +119,30 @@ low-frequency `startup/*`, `lifecycle/*`, `screen/*`, `loading/*`, `save/*` and
 `report.txt`, `hang-<n>.txt`, panic reports and native crash lines include up
 to the newest 16 lines as
 `breadcrumb={"age_ms":...,"label":"...","detail":...}`; signal and exception
-handlers only copy from the fixed buffer without allocating.
+handlers only copy from the fixed buffer without allocating. A fatal wgpu
+uncaptured error adds a `gpu/oom` or `gpu/error` breadcrumb.
+
+A fatal wgpu error before its panic appends a bounded `gpu_memory_snapshot:`
+block to the log and to the panic message (so it reaches `panic-*.txt` and
+the crash dialog): the wgpu error and its source, adapter identity, device
+limits, the wgpu allocator report summary when the backend provides one
+(total allocated and reserved bytes, allocation and block counts, and the
+eight largest allocations), and every HD picture stream's pages, bytes,
+budget, resident/decoding/wanted frame counts and stopped state. `frame`
+is the hook clock when the page/byte counters were published;
+`counts_frame` is the clock of the last periodic summary the frame counts
+come from. An out-of-memory while creating an HD picture page is caught in
+a wgpu `OutOfMemory` error scope: that stream releases its HD pages
+(replacing them with a 1x1 placeholder so atlas page indices stay valid),
+keeps drawing game-pixel pictures, records `gpu/hd_oom_fallback` and does
+not end the game. If placeholder creation fails too, the log says the old
+pages stay bound instead of claiming they were released; the stream still
+stops. A one-time silent in-match message tells the player that high-definition
+picture detail ran out of GPU memory and this session uses game-pixel
+pictures. The per-stream and combined HD picture budgets
+(`VERA_PICTURE_HD_BUDGET_MB`) are documented in
+[picture-model-art.md](picture-model-art.md). A fatal wgpu out-of-memory
+also requests the current-run OS GPU event query.
 
 A hang raises no exception, so the watchdog records it separately. When the
 main loop has no heartbeat for more than 10 seconds (60 seconds while loading,
@@ -194,10 +217,20 @@ subtract `image_bias` from `rip` before passing it to `addr2line` or
 directly with `128 + signal`, so these caught signals do not go through the
 system's default core-dump path.
 
-Outside the Windows native crash window, a fatal error or startup failure shows
-an error dialog with the log and crash directory paths and asks whether to
-export a diagnostics package now; choosing export shows where the package was
-saved. The command-line export below is always available as well.
+On Windows, a fatal error (including a Rust panic) or startup failure uses the
+same self-drawn window layout as the native crash dialog: the first message
+paragraph as the subtitle, the remaining details wrapped in the panel, the crash
+folder row with Copy and Open crash folder when a crash folder exists, Export
+diagnostics and Close buttons, and the Project homepage link. The window keeps
+the same fixed size as the native crash dialog; a message taller than the panel
+scrolls with the mouse wheel, arrow keys, or Page Up/Page Down instead of being
+cut off.
+Choosing export shows the archive path and size in the same window. On other
+platforms, or when
+the Windows window cannot be created, an error dialog shows the log and crash
+directory paths and asks whether to export a diagnostics package now; choosing
+export shows where the package was saved. The command-line export below is
+always available as well.
 
 ## Line format
 
@@ -415,6 +448,12 @@ the debug information separately and strip it from the shipped program:
 | Windows | `vera20k.pdb` | `llvm-symbolizer --obj=vera20k.exe --pdb=vera20k.pdb 0xADDRESS` |
 | macOS | `vera20k.dSYM` | `atos -o vera20k.dSYM/Contents/Resources/DWARF/vera20k -arch arm64 -l LOAD_ADDRESS 0xADDRESS` |
 | Linux | `vera20k.debug` (from `objcopy --only-keep-debug`) | `addr2line -e vera20k.debug -f -C 0xADDRESS` |
+
+On Linux x64 the final pass also sets `-Cstrip=none`, because Cargo would
+otherwise strip the line tables while it links the game. The release build fails
+if that archive has no line tables for the game, or if the shipped program still
+contains any. Linux ARM64 archives give function names without line numbers:
+with line tables, its 16 GB build runner most likely ran out of memory.
 
 The archive is uploaded as the workflow artifact
 `symbols-vera20k-<version>-<platform>-<stamp>-<sha>` and kept for 90 days.

@@ -162,14 +162,17 @@ pub(super) fn step_launch(
             );
             return true;
         }
-        if let Some(building) = substrate.entities.get_mut(id) {
-            building.attach_ares_super_target(
-                AttachedSuper {
-                    owner: walk.owner,
-                    sw_type: walk.sw_type_id,
-                },
-                walk.super_target,
-            );
+        if let Some((building, rare_links)) =
+            substrate.entities.get_mut_with_rare_links(id)
+        {
+            // One hand-out for both writes, as the old `get_mut` did:
+            // the rare-links row through `DerefMut` (the weapon is
+            // `Some`, so storage is needed) and the firing leaf.
+            rare_links.ares_super_weapon = Some(AttachedSuper {
+                owner: walk.owner,
+                sw_type: walk.sw_type_id,
+            });
+            rare_links.ares_super_target = walk.super_target;
             building
                 .mission_leaf
                 .set_building_firing_super_weapon(walk.firing_type);

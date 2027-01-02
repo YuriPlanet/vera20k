@@ -4,12 +4,11 @@ use super::*;
 use crate::map::entities::EntityCategory;
 use crate::sim::command::CommandEnvelope;
 use crate::sim::commander_bridge::{ImpactProfile, IncomingImpact, incoming_impacts};
-use crate::sim::production::can_sell_building;
 
 mod fallout;
 use fallout::Field;
 
-const EVACUATE: u8 = 36;
+pub(super) const EVACUATE: u8 = 36;
 /// Room for the largest foundations, measured from their own cell.
 const MOST_FOUNDATION: i32 = 12;
 type Cell = (u16, u16);
@@ -18,13 +17,26 @@ type Cell = (u16, u16);
 // a firing opportunity if the mover can clear the damaging radius.
 fn time_to_dodge(profile: ImpactProfile, speed: i32, radius: i32, distance: i32) -> bool {
     let (frames, snap) = match profile {
-        ImpactProfile::Falling { frames } => (frames, 0),
+        ImpactProfile::Falling { frames } | ImpactProfile::Rocket { frames } => (frames, 0),
         ImpactProfile::Shell { frames, snap } => (frames, snap),
-        _ => return true,
+        ImpactProfile::Nuclear => return true,
     };
     let step = vera20k_util::util::fixed_math::ra2_speed_to_leptons_per_frame(speed);
     let gap = ((radius - distance).max(0) * 256 + 128).max(snap.saturating_add(1));
     frames.saturating_sub(2).saturating_mul(step) >= gap
+}
+
+/// Whether a hit is worth leaving a fight for: at least an eighth of the
+/// health that is left. Chip damage must not stop an attack.
+fn worth_dodging(damage: i32, hp: i32) -> bool {
+    damage > 0 && damage.saturating_mul(8) >= hp
+}
+
+/// Whether a dodge under way is finished whatever the time left. Shells are
+/// left out: a unit on the move ignores them, so one that still weighs a
+/// shell has already stopped and would have to start again.
+fn finishes_dodge(leaving: bool, profile: ImpactProfile) -> bool {
+    leaving && !matches!(profile, ImpactProfile::Shell { .. })
 }
 
 fn outside(cell: Cell, blasts: &[IncomingImpact<'_>]) -> bool {
@@ -78,6 +90,18 @@ pub(crate) fn prepare<'a>(
 ) -> Response<'a> {
     let mut blasts = incoming_impacts(sim, rules);
     blasts.retain(|b| b.threatens(sim, view.owner));
+    // A unit that has begun to leave a blast finishes it, however little
+    // time or damage is left. Turning back halfway is the worst choice.
+    let leaving = |id| state.orders.get(&id)
+        .is_some_and(|o| o.kind == EVACUATE && view.frame.saturating_sub(o.frame) <= 90);
+    // Forget what even the fastest mover could not leave from the edge of
+    // the blast: most shells land before anyone gets going.
+    if !view.own.iter().any(|u| leaving(u.id)) {
+        let fastest = view.own.iter().filter(|u| !u.kind.building())
+            .filter_map(|u| profiles.get(u.type_id))
+            .filter(|p| !p.flies).map(|p| p.speed).max().unwrap_or(0);
+        blasts.retain(|b| time_to_dodge(b.profile, fastest, b.radius, b.radius));
+    }
     let mut field = Field::new(sim, rules);
     if blasts.is_empty() && field.is_none() {
         return Response::default();
@@ -175,9 +199,26 @@ pub(crate) fn prepare<'a>(
                     {
                         return false;
                     }
-                    return profiles.get(u.type_id).is_some_and(|p|
+                    let going = finishes_dodge(leaving(u.id), b.profile);
+                    if !going && !profiles.get(u.type_id).is_some_and(|p|
                         time_to_dodge(b.profile, p.speed, b.radius, distance_sq(u.cell, b.cell).isqrt()))
-                        && b.forecast(sim, rules, u.id).is_some_and(|d| d > 0);
+                    {
+                        return false;
+                    }
+                    let damage = b.forecast(sim, rules, u.id).unwrap_or(0).max(0);
+                    // Small hits can be lethal together.
+                    incoming_damage = incoming_damage.saturating_add(damage);
+                    let fighting = u.mission == Some(MissionType::Attack) || out_with_attack(state, u.id);
+                    // A field guard must pack up before the missile arrives.
+                    // Other deployed infantry still weigh the incoming damage.
+                    let field_guard = infantry && u.deployed
+                        && matches!(b.profile, ImpactProfile::Rocket { .. })
+                        && super::fields::site(sim, rules, profiles, u.type_id, Some(u.id)).is_some();
+                    return if going || !fighting || field_guard {
+                        damage > 0
+                    } else {
+                        worth_dodging(incoming_damage, u.hp)
+                    };
                 }
                 // Underwater armor can hide the threat in the damage
                 // forecast. Leave the impact area even at full health.
@@ -196,7 +237,7 @@ pub(crate) fn prepare<'a>(
             }
             Command::Stop { entity_id: u.id }
         } else if building {
-            if !can_sell_building(sim, rules, u.id) {
+            if !sim.can_sell_building(rules, u.id) {
                 continue;
             }
             Command::SellBuilding { entity_id: u.id }
@@ -495,6 +536,94 @@ fn only_hostile_airborne_rockets_clear_the_target_before_the_dive() {
 }
 
 #[test]
+fn an_attacker_ignores_scratches_but_a_dodge_once_begun_is_finished() {
+    use crate::sim::components::DriveCoord;
+    use crate::sim::movement::rocket_movement::move_to;
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else { return };
+    let rules = &retail.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 7, 96);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let tank = sim.spawn_object("HTNK", "Russians", 46, 46, 0, rules).unwrap();
+    let missiles = [44, 48].map(|y| sim.spawn_object("CMISL", "Americans", 32, y, 0, rules).unwrap());
+    let speed = |sim: &mut Simulation, id, speed: f64| sim.entities_mut_for_test().get_mut(id).unwrap()
+        .locomotor.as_mut().unwrap().rocket_runtime_mut().unwrap().set_current_speed_for_test(speed);
+    for id in missiles {
+        let r = sim.entities_mut_for_test().get_mut(id).unwrap()
+            .locomotor.as_mut().unwrap().rocket_runtime_mut().unwrap();
+        move_to(r, rules.rocket_block("CMISL").0, DriveCoord {
+            x: 46 * 256 + 128, y: 46 * 256 + 128, z: 0,
+        }, 0);
+        r.set_mission_state_for_test(4); // cruising
+        speed(&mut sim, id, 20.0);
+    }
+    let owner = sim.interner().get("Russians").unwrap();
+    let profiles = Profiles::new(sim.interner(), rules);
+    let mut view = View::read(&sim, rules, &profiles, owner, false, false).unwrap();
+    let begun = |view: &View| {
+        let mut state = ArmyState::default();
+        state.orders.insert(tank, LastOrder {
+            kind: EVACUATE, target: cell_key((39, 46)), frame: view.frame,
+        });
+        state
+    };
+    let dodges = |sim: &Simulation, view: &View, state: &ArmyState|
+        prepare(sim, rules, &profiles, view, state, true).assigned.contains(&tank);
+    let fresh = ArmyState::default();
+
+    sim.set_logic_order_for_test(vec![tank, missiles[0]]);
+    let guard = sim.spawn_object("DESO", "Russians", 46, 45, 0, rules).unwrap();
+    let gi = sim.spawn_object("E1", "Russians", 46, 47, 0, rules).unwrap();
+    sim.entity_mut_for_test(guard).unwrap().mission_leaf
+        .set_infantry_doing_verified(crate::sim::commander_bridge::fixtures::DO_DEPLOYED).unwrap();
+    sim.entity_mut_for_test(gi).unwrap().mission_leaf
+        .set_infantry_doing_verified(crate::sim::commander_bridge::fixtures::DO_DEPLOYED).unwrap();
+    let mut defense = View::read(&sim, rules, &profiles, owner, false, false).unwrap();
+    for id in [guard, gi] {
+        let posted = defense.own.iter_mut().find(|u| u.id == id).unwrap();
+        assert!(posted.deployed);
+        posted.mission = Some(MissionType::Attack);
+        posted.hp = 10000;
+    }
+    let response = prepare(&sim, rules, &profiles, &defense, &fresh, true);
+    assert!(response.trips.iter().any(|(id, order)| *id == guard && order.kind == EVACUATE));
+    let damage = incoming_impacts(&sim, rules)[0].forecast(&sim, rules, gi).unwrap();
+    assert!(damage > 0 && !worth_dodging(damage, 10000));
+    assert!(!response.assigned.contains(&gi), "ordinary deployed infantry keep firing");
+    defense.own.iter_mut().find(|u| u.id == gi).unwrap().hp = damage * 8;
+    assert!(prepare(&sim, rules, &profiles, &defense, &fresh, true).assigned.contains(&gi));
+    let hit = incoming_impacts(&sim, rules)[0].forecast(&sim, rules, tank).unwrap();
+    assert!(hit > 0);
+    let own = view.own.iter_mut().find(|u| u.id == tank).unwrap();
+    (own.hp, own.mission) = (hit * 8 + 1, Some(MissionType::Attack));
+    assert!(!dodges(&sim, &view, &fresh), "one scratch does not stop an attack");
+    assert!(dodges(&sim, &view, &begun(&view)), "a dodge is not broken off");
+    sim.set_logic_order_for_test(vec![tank, missiles[0], missiles[1]]);
+    assert!(dodges(&sim, &view, &fresh), "two scratches count together");
+    sim.set_logic_order_for_test(vec![tank, missiles[0]]);
+    view.own.iter_mut().find(|u| u.id == tank).unwrap().mission = Some(MissionType::Guard);
+    assert!(dodges(&sim, &view, &fresh), "an idle tank has nothing to lose");
+    view.own.iter_mut().find(|u| u.id == tank).unwrap().mission = Some(MissionType::Move);
+    assert!(dodges(&sim, &view, &fresh));
+    let wave = ArmyState { mode: Mode::Advance, wave: vec![tank], ..Default::default() };
+    assert!(!dodges(&sim, &view, &wave), "a scratch does not stop the wave on its way");
+
+    // Fourteen cells in less than three frames: too late to start.
+    speed(&mut sim, missiles[0], 2000.0);
+    assert!(!dodges(&sim, &view, &fresh));
+    assert!(dodges(&sim, &view, &begun(&view)));
+}
+
+#[test]
+fn a_tank_that_has_stopped_does_not_run_from_a_shell_it_cannot_escape() {
+    let shell = ImpactProfile::Shell { frames: 12, snap: 384 };
+    assert!(!finishes_dodge(true, shell));
+    assert!(finishes_dodge(true, ImpactProfile::Rocket { frames: 1 }));
+    assert!(finishes_dodge(true, ImpactProfile::Falling { frames: 1 }));
+    assert!(!finishes_dodge(false, ImpactProfile::Rocket { frames: 1 }));
+}
+
+#[test]
 fn a_fast_scout_can_dodge_a_shell_that_a_heavy_tank_cannot() {
     let shell = ImpactProfile::Shell { frames: 9, snap: 0 };
     assert!(!time_to_dodge(shell, 6, 0, 0));
@@ -503,6 +632,17 @@ fn a_fast_scout_can_dodge_a_shell_that_a_heavy_tank_cannot() {
     assert!(!time_to_dodge(shell, 12, 2, 0));
     assert!(time_to_dodge(ImpactProfile::Falling { frames: 32 }, 6, 1, 0));
     assert!(!time_to_dodge(ImpactProfile::Falling { frames: 4 }, 6, 1, 0));
+    assert!(time_to_dodge(ImpactProfile::Rocket { frames: 60 }, 6, 1, 0));
+    assert!(!time_to_dodge(ImpactProfile::Rocket { frames: 4 }, 6, 1, 0));
+}
+
+#[test]
+fn chip_damage_does_not_call_a_tank_out_of_its_attack() {
+    assert!(!worth_dodging(0, 1));
+    assert!(!worth_dodging(49, 400));
+    assert!(worth_dodging(50, 400));
+    assert!(worth_dodging(49, 100));
+    assert!(worth_dodging(i32::MAX, i32::MAX));
 }
 
 #[test]
@@ -540,7 +680,7 @@ fn a_projectile_gains_and_loses_a_predictable_impact_with_its_flight_profile() {
 }
 
 #[test]
-fn a_vertical_bomb_uses_the_live_ramp_and_only_becomes_terminal_near_impact() {
+fn a_vertical_bomb_uses_the_live_ramp_and_never_calls_for_a_sale() {
     use crate::sim::projectile::{ProjectileCoord, ProjectilePayload, ProjectileTarget, ProjectileTrajectory, ProjectileVelocity};
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else { return };
     let rules = &retail.rules;
@@ -567,7 +707,13 @@ fn a_vertical_bomb_uses_the_live_ramp_and_only_becomes_terminal_near_impact() {
     assert_eq!(far[0].cell, (8,16));
     assert!(!far[0].descending);
     set(&mut sim, 100, -10);
-    assert!(incoming_impacts(&sim, rules)[0].descending);
+    let near = incoming_impacts(&sim, rules);
+    let frames = |b: &IncomingImpact<'_>| match b.profile {
+        ImpactProfile::Falling { frames } => frames,
+        _ => panic!("a bomb falls"),
+    };
+    assert!(frames(&near[0]) < frames(&far[0]));
+    assert!(!near[0].descending, "a sale would not finish before the bomb lands");
 }
 
 // An enemy sphere can use the same 3x3 as its source or as a crush

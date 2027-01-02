@@ -75,13 +75,15 @@ fn apply(
 impl Simulation {
     /// Mobile loaders write authored HP only after successful Unlimbo and reload
     /// live type Strength then. Building44FB67..44FBF9 writes both fields first.
-    /// Keeping this transaction separate also preserves constructor Strength for
-    /// manager creation and admission callbacks of mobile classes.
+    /// Keeping this transaction separate also preserves constructor health
+    /// (type Strength, or Phobos InitialStrength) for manager creation and
+    /// admission callbacks of mobile classes.
     pub(super) fn unlimbo_authored_techno(
         &mut self,
         entity: GameEntity,
         hot: crate::sim::entity_store::HotRow,
         voxel_recoil: Option<Box<VoxelRecoil>>,
+        parasite: crate::sim::combat::parasite_state::FootParasite,
         authored: i32,
         check_infantry_cell: bool,
         terrain: Option<&ResolvedTerrainGrid>,
@@ -102,8 +104,10 @@ impl Simulation {
             entity,
             hot,
             voxel_recoil,
+            parasite,
             rules,
             &mut super::FrameEffects::default(),
+            None,
         );
         // A map infantry row consumes its constructor identity even on a
         // missing cell. Real cells outside the playable area remain legal.

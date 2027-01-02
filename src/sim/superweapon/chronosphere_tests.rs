@@ -566,8 +566,8 @@ fn fix_original_bugs_a_chrono_warp_killed_by_the_iron_curtain_leaves_no_mark() {
         let tank = spawn(&mut sim, &rules, "MTNK", "Americans", SOURCE);
         let victim = spawn(&mut sim, &rules, "HTNK", "Russians", TARGET);
         let frame = sim.session.binary_frame();
-        crate::sim::superweapon::invulnerability::apply_invulnerability(
-            sim.substrate.entities.get_mut(victim).unwrap(),
+        sim.substrate.entities.apply_invulnerability(
+            victim,
             frame,
             10_000,
             crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain,
@@ -831,8 +831,8 @@ fn retail_chrono_update_position_matches_native_rows() {
             }
             if object[5].as_bool().unwrap() {
                 let frame = sim.session.binary_frame();
-                crate::sim::superweapon::invulnerability::apply_invulnerability(
-                    sim.substrate.entities.get_mut(id).unwrap(),
+                sim.substrate.entities.apply_invulnerability(
+                    id,
                     frame,
                     10_000,
                     crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain,
@@ -1068,7 +1068,7 @@ fn edge_playfield_world(
     let terrain = sim.map.resolved_terrain.as_ref().unwrap();
     let grid = crate::sim::pathfinding::PathGrid::from_resolved_terrain(terrain);
     sim.map.zone_grid = Some(
-        crate::sim::pathfinding::zone_map::ZoneGrid::build_with_native_map_context(
+        crate::sim::pathfinding::test_support::ZoneGrid::build_with_native_map_context(
             &grid,
             terrain,
             &[],

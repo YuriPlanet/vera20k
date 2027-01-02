@@ -153,6 +153,30 @@ pub(super) fn time_to_build_inputs(
     }
 }
 
+/// Read-only estimate for one additional contributor to the same native
+/// shared factory slot. Like the AP022 investment survey, both estimates use
+/// the same current rules, power and house multipliers; only count differs.
+pub fn extra_factory_duration(
+    sim: &Simulation, rules: &RuleSet, owner: InternedId, obj: &ObjectType,
+) -> Option<(i32, i32)> {
+    if sim.uses_per_factory_commands(rules, owner) {
+        return None;
+    }
+    let mut inputs = time_to_build_inputs(
+        sim.interner(), sim.houses(), sim.power_states(),
+        sim.production().live_rules(), rules, owner, obj,
+    );
+    if inputs.factory_count == 0 { return None; }
+    let factor = sim.houses().get(&owner)?.module_build_time_factor();
+    let duration = |inputs: &TimeToBuildInputs| {
+        let time = compute_time_to_build(inputs, rules.ares_form(), obj.ares_production(), factor);
+        i32::from(super::factory::build_step_rate(time)) * i32::from(super::PRODUCTION_STEPS)
+    };
+    let before = duration(&inputs);
+    inputs.factory_count = inputs.factory_count.saturating_add(1);
+    Some((before, duration(&inputs)))
+}
+
 /// Compute total build time in frames for `owner` building `obj`, optionally
 /// forcing single-factory speed for independent per-building queues.
 pub(super) fn object_time_to_build_with_speed(

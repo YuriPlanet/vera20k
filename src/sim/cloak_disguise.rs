@@ -178,27 +178,31 @@ use crate::sim::houses::Houses;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::ObjectSubstrate;
 
+/// The class ClearDisguise of object `id` (`DisguiseRuntime::clear`),
+/// with the worn look's end noted for the atlas check. Whether `id` was
+/// disguised.
+pub fn clear_disguise(entities: &mut EntityStore, id: u64) -> bool {
+    let Some(category) = entities.get(id).and_then(|entity| {
+        let disguise = entity.disguise_state()?;
+        disguise.is_disguised().then_some(entity.category())
+    }) else {
+        return false;
+    };
+    // A worn look ends: a new look for the atlas check.
+    entities.note_look(id);
+    if let Some(disguise) = entities
+        .get_mut(id)
+        .and_then(|entity| entity.existing_disguise_mut())
+    {
+        disguise.clear(category);
+    }
+    true
+}
+
 impl crate::sim::world::Simulation {
-    /// The class ClearDisguise of object `id` (`DisguiseRuntime::clear`),
-    /// with the worn look's end noted for the atlas check. Whether `id` was
-    /// disguised.
+    /// Owner delegate for callers outside the simulation crate.
     pub fn clear_disguise(&mut self, id: u64) -> bool {
-        let entities = &mut self.substrate.entities;
-        let Some(category) = entities.get(id).and_then(|entity| {
-            let disguise = entity.disguise_state()?;
-            disguise.is_disguised().then_some(entity.category())
-        }) else {
-            return false;
-        };
-        // A worn look ends: a new look for the atlas check.
-        entities.note_look(id);
-        if let Some(disguise) = entities
-            .get_mut(id)
-            .and_then(|entity| entity.existing_disguise_mut())
-        {
-            disguise.clear(category);
-        }
-        true
+        crate::sim::cloak_disguise::clear_disguise(&mut self.substrate.entities, id)
     }
 
     /// Forced GetDisguise(1): Infantry522640 and Unit7465B0, Steam
@@ -614,7 +618,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_entity_and_store_borrow_the_same_cloak_through_updates_and_removal() {
+    fn cloak_column_holds_updates_and_returns_the_removed_runtime() {
         let (mut sim, rules, _) = crate::sim::world::entry_test_fixture::fixture();
         let id = sim
             .construct_object_limbo_at_height(
@@ -635,7 +639,7 @@ mod tests {
             cloak.set_state_for_test(2);
             cloak.set_depth_for_test(7);
         });
-        let visible = sim.substrate.entities.get(id).unwrap().cloak().unwrap();
+        let visible = sim.substrate.entities.cloak(id).unwrap();
         assert_eq!(visible.state(), 2);
         assert_eq!(visible.depth(), 7);
         assert!(std::ptr::eq(
@@ -643,19 +647,10 @@ mod tests {
             visible
         ));
 
-        sim.substrate
-            .entities
-            .get_mut(id)
-            .unwrap()
-            .install_cloak(None);
+        let removed = sim.substrate.entities.remove_cloak(id).unwrap();
+        assert_eq!((removed.state(), removed.depth()), (2, 7));
         assert!(sim.substrate.entities.cloak(id).is_none());
-        assert!(
-            sim.substrate
-                .entities
-                .get(id)
-                .and_then(|entity| entity.cloak())
-                .is_none()
-        );
+        assert!(sim.substrate.entities.remove_cloak(id).is_none());
     }
 
     #[test]
@@ -683,11 +678,7 @@ mod tests {
             "UnitClass::Unlimbo establishes state 2 on a new runtime"
         );
         assert_eq!(
-            sim.substrate
-                .entities
-                .get(id)
-                .and_then(|entity| entity.cloak())
-                .map(|cloak| cloak.state()),
+            sim.substrate.entities.cloak(id).map(|cloak| cloak.state()),
             Some(2)
         );
     }
@@ -872,7 +863,9 @@ mod tests {
             sim.resolve_type_handles(&rules);
             let local = sim.interner().get(local_house_name).unwrap();
             sim.session.install_current_house(Some(local));
-            let spy = sim.spawn_object("SPY", "Americans", 5, 5, 0, &rules).unwrap();
+            let spy = sim
+                .spawn_object("SPY", "Americans", 5, 5, 0, &rules)
+                .unwrap();
             let target = sim.spawn_object("E1", "Russians", 6, 5, 0, &rules).unwrap();
             // Disguised infantryman with no explicit disguise house (e.g. bare raise).
             sim.entity_mut_for_test(target)

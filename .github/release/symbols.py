@@ -2,9 +2,10 @@
 
 Called at the end of `.github/release/pgo.py`: the shipping build carries line
 tables (`-Cdebuginfo=1`), so Windows leaves a PDB beside the executable, macOS
-leaves a dSYM bundle, and Linux embeds DWARF that `objcopy` moves into a
-separate `.debug` file before the shipped executable is stripped. The symbol
-files are uploaded as separate workflow artifacts and never enter an installer.
+leaves a dSYM bundle, and Linux embeds debug data that `objcopy` copies into a
+separate `.debug` file before the shipped executable is stripped. Linux ARM64
+has function names only (`has_line_tables`). The symbol files are uploaded as
+separate workflow artifacts and never enter an installer.
 """
 
 import argparse
@@ -56,6 +57,15 @@ def debug_format(target):
     if 'linux' in target:
         return 'elf-dwarf'
     raise ValueError(f'no release symbol format for target {target}')
+
+
+def has_line_tables(target):
+    """Whether the final pass builds *target* with line tables.
+
+    Linux ARM64 goes without: with them its 16 GB runner most likely ran out of
+    memory (exit code 137, runs 53041918112 and 53120086894).
+    """
+    return target != 'aarch64-unknown-linux-gnu'
 
 
 def sha256_file(path):
@@ -416,6 +426,57 @@ def _elf_build_id(path):
     raise ValueError(f'{path} has no GNU ELF build-id')
 
 
+def _elf_section(path, name):
+    """Return the contents of a section in a 64-bit little-endian ELF file.
+
+    A section that is absent, or that `objcopy` left without contents, is empty.
+    """
+    path = Path(path)
+    with path.open('rb') as handle:
+        file_size = os.fstat(handle.fileno()).st_size
+        header = _read_at(handle, file_size, 0, 64, f'{path} ELF header')
+        if header[:6] != b'\x7fELF\x02\x01':
+            raise ValueError(f'{path} is not a 64-bit little-endian ELF image')
+        table = _u64(header, 40)
+        entry_size, count, names_index = struct.unpack_from('<HHH', header, 58)
+
+        def section(index):
+            entry = _read_at(
+                handle, file_size, table + index * entry_size, 64, f'{path} ELF section header'
+            )
+            name_offset, section_type = struct.unpack_from('<II', entry)
+            offset, size = struct.unpack_from('<QQ', entry, 24)
+            return name_offset, section_type, offset, size
+
+        def contents(section_type, offset, size):
+            if section_type == 8:  # SHT_NOBITS
+                return b''
+            return _read_at(handle, file_size, offset, size, f'{path} ELF section')
+
+        names = contents(*section(names_index)[1:])
+        wanted = name.encode() + b'\0'
+        for index in range(count):
+            name_offset, *location = section(index)
+            if names.startswith(wanted, name_offset):
+                return contents(*location)
+    return b''
+
+
+def _check_linux_line_tables(target, binary, debug):
+    """Check that line tables are in the archive as expected, never in the game.
+
+    The precompiled standard library brings line tables of its own. The game's
+    are there only if `.debug_str`, which holds the names of the functions and
+    crates they cover, also names a `vera20k` crate.
+    """
+    if _elf_section(binary, '.debug_line'):
+        raise ValueError(f'{binary} still contains line tables')
+    if has_line_tables(target) and not (
+        _elf_section(debug, '.debug_line') and b'vera20k' in _elf_section(debug, '.debug_str')
+    ):
+        raise ValueError(f'{debug} has no line tables for the game')
+
+
 def _identity_json(kind, identity):
     if kind == 'pdb':
         guid, age = identity
@@ -479,11 +540,14 @@ def _symbol_command(kind, symbol_path, binary_name, target):
             'Check the UUID with: dwarfdump --uuid <vera20k> and dwarfdump --uuid '
             f'{symbol_path}'
         )
-    return (
+    commands = (
         'Linux (binutils / llvm-tools; subtract image_bias in signal.txt from rip on PIE builds):\n'
         f'  addr2line -e {symbol_path} -f -C 0xADDRESS\n'
         f'  llvm-symbolizer --obj={symbol_path} 0xADDRESS'
     )
+    if not has_line_tables(target):
+        commands += '\nThis build has no line tables, so these give function names only.'
+    return commands
 
 
 def _copy_dsym(source, destination):
@@ -654,6 +718,8 @@ def verify_symbols(target, binary, symbols_dir):
             actual_identity = _identity_json(kind, binary_identity)
         if entry.get('identity') != actual_identity:
             raise ValueError(f'{path} native debug identity does not match its metadata')
+        if kind == 'elf-dwarf':
+            _check_linux_line_tables(target, binary, path)
     return metadata
 
 

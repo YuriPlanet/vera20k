@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -25,6 +26,80 @@ def install(work, release, program, game_folder, quarantine):
 
 
 class UpdateTestRunTests(unittest.TestCase):
+    def test_linux_stop_waits_for_the_replacement_and_ignores_zombies(self):
+        game = update_test.Game(Path("AppRun"), Path("."), ["AppRun"], None)
+        process = mock.Mock(pid=9876)
+        with (mock.patch.object(subprocess, "Popen", return_value=process) as launch,
+              mock.patch.object(subprocess, "run", side_effect=[
+                  subprocess.CompletedProcess([], 0),
+                  subprocess.CompletedProcess([], 0, "Ss\nZ\n"),
+                  subprocess.CompletedProcess([], 0, "Z\n"),
+              ]) as run, mock.patch.object(time, "sleep") as sleep):
+            game.launch()
+            self.assertTrue(launch.call_args.kwargs["start_new_session"])
+            game.stop_copy()
+            game.stop_copy()  # The run's final cleanup is safe after a successful scenario.
+        self.assertEqual([c.args[0] for c in run.call_args_list], [
+            ["pkill", "-s", "9876"],
+            ["ps", "--sid", "9876", "-o", "stat="],
+            ["ps", "--sid", "9876", "-o", "stat="],
+        ])
+        process.wait.assert_called_once()
+        sleep.assert_called_once()
+
+    @unittest.skipUnless(sys.platform == "linux", "the Linux AppImage uses procps session selection")
+    def test_linux_apprun_and_its_restarted_group_release_the_lock_without_stopping_a_sibling(self):
+        import fcntl
+
+        # The AppImage entry is a symlink. The updater's helper changes
+        # process group before the old game exits and a replacement starts.
+        script = """
+import fcntl, os, sys, time
+from pathlib import Path
+if sys.argv[1] == "restart":
+    if os.fork():
+        os._exit(0)
+    os.setpgrp()
+with open("ra2.lock", "w") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    Path("ready.tmp").write_text(str(os.getpgrp()))
+    Path("ready.tmp").rename("ready")
+    time.sleep(30)
+"""
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            other = base / "vera20k"
+            other.symlink_to(sys.executable)
+            entry = base / "AppRun"
+            entry.symlink_to(other)
+            sibling = subprocess.Popen([str(other), "-c", "import time; time.sleep(30)"])
+            try:
+                for mode in ("launch", "restart"):
+                    with self.subTest(mode=mode):
+                        work = base / mode
+                        work.mkdir()
+                        game = update_test.Game(entry, work, [str(entry), "-c", script, mode], None, cwd=work)
+                        game.launch()
+                        try:
+                            deadline = time.monotonic() + 10
+                            while not (work / "ready").exists() and time.monotonic() < deadline:
+                                time.sleep(0.02)
+                            group = int((work / "ready").read_text())
+                            self.assertEqual(group == game.session.pid, mode == "launch")
+                            if mode == "restart":
+                                game.session.wait(timeout=5)
+                            with (work / "ra2.lock").open() as lock:
+                                with self.assertRaises(BlockingIOError):
+                                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                                game.stop_copy()
+                                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                            self.assertIsNone(sibling.poll())
+                        finally:
+                            game.stop_copy()
+            finally:
+                sibling.terminate()
+                sibling.wait(timeout=5)
+
     def test_require_menu_waits_for_the_updated_versions_menu_after_log_rotation(self):
         with tempfile.TemporaryDirectory() as base:
             base = Path(base)
@@ -182,7 +257,7 @@ class UpdateTestRunTests(unittest.TestCase):
 
 
 class InstallerTests(unittest.TestCase):
-    def test_linux_repack_keeps_bundled_mods_and_supports_older_images_without_them(self):
+    def test_linux_repack_keeps_resources_but_skips_old_bundled_mods(self):
         for bundled in (False, True):
             with self.subTest(bundled=bundled), tempfile.TemporaryDirectory() as base:
                 work = Path(base)
@@ -200,6 +275,9 @@ class InstallerTests(unittest.TestCase):
                         docs.mkdir(parents=True)
                         for name in ("README.txt", "LICENSE-GPL", "THIRD_PARTY_LICENSES.html"):
                             (docs / name).touch()
+                        maps = share / "vera20k/Maps"
+                        maps.mkdir(parents=True)
+                        (maps / "Example.map").write_bytes(b"map")
                         if bundled:
                             mod = share / "vera20k" / archive
                             mod.parent.mkdir(parents=True)
@@ -208,18 +286,17 @@ class InstallerTests(unittest.TestCase):
                 with (mock.patch.object(update_test, "platform", return_value="linux"),
                       mock.patch.object(update_test, "LINUX_IMAGE", image),
                       mock.patch.object(update_test, "run", side_effect=run) as commands):
-                    update_test.install(work, release, program, work / "game", quarantine=False)
+                    installed = update_test.install(work, release, program, work / "game", quarantine=False)
+                    self.assertIsNone(installed.stop)
 
                 package = work / "old-package"
                 commands.assert_called_with("bash", update_test.ROOT / ".github/release/linux/appimage.sh",
                                             package, image)
                 self.assertEqual((package / "vera20k").read_bytes(), b"test program")
-                for name in ("BundledMods", "Maps", "Terrain", "languages"):
+                for name in ("Maps", "Terrain", "languages"):
                     self.assertTrue((package / name).is_dir(), name)
-                if bundled:
-                    self.assertEqual((package / archive).read_bytes(), b"bundled mod")
-                else:
-                    self.assertEqual(list((package / "BundledMods").iterdir()), [])
+                self.assertEqual((package / "Maps/Example.map").read_bytes(), b"map")
+                self.assertFalse((package / "BundledMods").exists())
 
     def test_each_machine_takes_its_own_installer_from_the_manifest(self):
         cases = [("win32", None, "windows"), ("darwin", "arm64", "macos"), ("darwin", "x86_64", "macos-x64"),

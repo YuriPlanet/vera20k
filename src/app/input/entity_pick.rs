@@ -13,7 +13,7 @@ use crate::app::match_runtime::tactical_queries;
 use crate::app::types::{HoverTargetKind, PaintedAnchors, RadarContact, ScreenSpan};
 use crate::map::entities::EntityCategory;
 use crate::render::locomotor_visual::HighTerrainLift;
-use crate::rules::ruleset::RuleSet;
+use crate::rules::ruleset::{BuildingTypeSelectAdmission, RuleSet};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::InternedId;
 use crate::sim::occupancy::CellObjectMember;
@@ -805,10 +805,14 @@ pub fn band_rect_contains_drawn_object(
 /// derive this byte too. Tooltips retain their separately repeated gate.
 pub fn pick_admits_object(
     entity: &crate::sim::game_entity::GameEntity,
+    cloak: Option<&crate::sim::cloak_disguise::CloakRuntime>,
     status: crate::sim::entity_store::HotStatus,
     fog: Option<&FogState>,
     player: Option<InternedId>,
 ) -> bool {
+    if entity.kratos_ae_stats().deselect {
+        return false;
+    }
     if !status.is_object_alive() || status.in_limbo() {
         return false;
     }
@@ -818,7 +822,7 @@ pub fn pick_admits_object(
     //6DA3FF reads retained Techno+41A. Its owner classifies this at
     // InitManagers6F3F43 and ChangeOwner70173B; save/load preserves the byte.
     entity.seldom.discovery.owned_by_current_house()
-        || !entity.cloak().is_some_and(|cloak| cloak.is_fully_cloaked())
+        || !cloak.is_some_and(|cloak| cloak.is_fully_cloaked())
         || fog.senses_object_for_house(player, entity)
 }
 
@@ -1284,13 +1288,26 @@ fn type_select_candidates(
             {
                 return None;
             }
-            let dynamic = selection_dynamic_prefix(entity, entities, rules, interner)
-                && type_is_selectable(type_id, rules);
-            // The ID match's independent building arm (732C61..732C83)
-            // admits UndeploysInto even when the dynamic virtual refuses it.
-            let structure_admission = entity.category().is_structure()
-                && rules.is_some_and(|rules| rules.structure_type_selectable(type_id));
-            (dynamic || structure_admission).then_some(*id)
+            // The native ID match admits a structure through CanBeSelectedNow
+            // (its type query, then the TechnoClass checks) or through the
+            // independent UndeploysInto arm; RA2's ID-only match has neither
+            // check.
+            let admitted = if entity.category().is_structure()
+                && let Some(rules) = rules
+            {
+                match rules.building_type_select_admission(type_id) {
+                    BuildingTypeSelectAdmission::Unconditional => true,
+                    BuildingTypeSelectAdmission::CanBeSelectedNow => {
+                        selection_techno_prefix(entity, entities, Some(rules))
+                            && type_is_selectable(type_id, Some(rules))
+                    }
+                    BuildingTypeSelectAdmission::Refused => false,
+                }
+            } else {
+                selection_dynamic_prefix(entity, entities, rules, interner)
+                    && type_is_selectable(type_id, rules)
+            };
+            admitted.then_some(*id)
         })
         .collect()
 }
@@ -1685,7 +1702,37 @@ fn units_over_buildings(
     covered
 }
 
-/// Shared prefix of Techno6FC030, used by band, TypeSelect and N/M.
+/// Building type query (`0x00465D40`, overridden by Ares `MassSelectable=`)
+/// followed by the shared TechnoClass prefix (`0x006FC030`). Used by band
+/// selection, N/M and the type-select paths that do not take the
+/// `CanBeSelectedNow` or `UndeploysInto` admission arms.
+pub fn selection_dynamic_prefix(
+    entity: &crate::sim::game_entity::GameEntity,
+    entities: &EntityStore,
+    rules: Option<&RuleSet>,
+    interner: Option<&crate::sim::intern::StringInterner>,
+) -> bool {
+    // BuildingClass::CanBeSelectedNow459C00 calls the existing type query
+    // Is1x1WithUndeploy465D40 before the shared Techno6FC030 prefix below.
+    let building = entity.category().is_structure();
+    // Ares 3.0 10013CF0 (hook 0x00459C03): `MassSelectable=` overrides
+    // that answer ([`ObjectType::band_selectable`]).
+    if building
+        && !rules
+            .zip(interner)
+            .and_then(|(rules, interner)| rules.object(interner.resolve(entity.type_ref())))
+            .is_some_and(|object| {
+                object
+                    .band_selectable_in(rules.is_some_and(|rules| rules.general.per_factory_queues))
+            })
+    {
+        return false;
+    }
+    selection_techno_prefix(entity, entities, rules)
+}
+
+/// The TechnoClass checks (`0x006FC030`) after any building type query
+/// (`0x00465D40`), shared by band selection, type selection and N/M.
 /// Its final virtual+138 call belongs to `Simulation::object_is_selectable`.
 /// N/M invokes that owner during its candidate walk; every selection mutation
 /// invokes it at final admission. The older band/type candidate builders lack
@@ -1693,8 +1740,10 @@ fn units_over_buildings(
 /// until their held migration resumes.
 ///
 /// A single click reaches an object through a shorter chain than a band box
-/// does: only the band path asks `CanBeSelectedNow`, which refuses an object
-/// that is enslaved, powered down, linked into a bunker, or radio-docked on a
+/// does: a direct click does not ask `CanBeSelectedNow`, while the band and N/M
+/// candidate paths apply this check to every object and type selection applies
+/// it to native `CanBeSelectedNow` buildings. The check refuses an object that
+/// is enslaved, powered down, linked into a bunker, or radio-docked on a
 /// building. The docked clause is the one players feel — it keeps the miner
 /// unloading on the refinery pad out of a box dragged across the base, while a
 /// direct click on that same miner still selects it.
@@ -1732,31 +1781,20 @@ fn units_over_buildings(
 /// (`0x0049C3F0`) asks the object's selectability (vt+0x130, `0x005D54B0`
 /// for a Unit) and then selects it (`0x006C91C0`), neither with a docked
 /// test, so a tank parked on a Service Depot joins a box selection.
-pub fn selection_dynamic_prefix(
+fn selection_techno_prefix(
     entity: &crate::sim::game_entity::GameEntity,
     entities: &EntityStore,
     rules: Option<&RuleSet>,
-    interner: Option<&crate::sim::intern::StringInterner>,
 ) -> bool {
-    // BuildingClass::CanBeSelectedNow459C00 calls the existing type query
-    // Is1x1WithUndeploy465D40 before the shared Techno6FC030 prefix below.
-    let building = entity.category().is_structure();
-    // Ares 3.0 10013CF0 (hook 0x00459C03): `MassSelectable=` overrides
-    // that answer ([`ObjectType::band_selectable`]).
-    if building
-        && !rules
-            .zip(interner)
-            .and_then(|(rules, interner)| rules.object(interner.resolve(entity.type_ref())))
-            .is_some_and(|object| {
-                object
-                    .band_selectable_in(rules.is_some_and(|rules| rules.general.per_factory_queues))
-            })
-    {
+    // Kratos Deselect (`TechnoClass::Select` hook `OnSelect_Deselect`): an
+    // active `Select.Disable` refuses every selection admission.
+    if entity.kratos_ae_stats().deselect {
         return false;
     }
     if entity.seldom.slave.owner().is_some() || entities.is_offline(entity.stable_id()) {
         return false;
     }
+    let building = entity.category().is_structure();
     let bunker_linked = if building {
         entity.bunker.occupant().is_some()
     } else {
@@ -1917,7 +1955,7 @@ pub fn pick_object_at_point<'a>(
         let distance = pick_distance_sq(sx - world_x, sy - world_y) as i32;
         if distance < PICK_DISTANCE_THRESHOLD as i32
             && best.is_none_or(|(_, best_distance)| distance < best_distance)
-            && pick_admits_object(entity, status, fog, player)
+            && pick_admits_object(entity, entities.cloak(stable_id), status, fog, player)
             && !source.conceals(entity)
             && !source.invisible_in_game_building(entity)
         {
@@ -1943,7 +1981,8 @@ pub fn pick_object_at_point<'a>(
             CellObjectMember::Entity(id) => entities
                 .get_with_status(id)
                 .filter(|(entity, status)| {
-                    pick_admits_object(entity, *status, fog, player) && !source.conceals(entity)
+                    pick_admits_object(entity, entities.cloak(id), *status, fog, player)
+                        && !source.conceals(entity)
                 })
                 .map(|_| CellObjectMember::Entity(id)),
             terrain => Some(terrain),
@@ -1957,7 +1996,8 @@ pub fn pick_object_at_point<'a>(
         CellObjectMember::Entity(id) => {
             let entity = entities.get(id)?;
             (entity.seldom.discovery.owned_by_current_house()
-                || !source.type_invisible(entity) && !faded_out_unsensed(entity, fog, player))
+                || !source.type_invisible(entity)
+                    && !faded_out_unsensed(entity, entities.cloak(id), fog, player))
             .then_some(picked)
         }
         CellObjectMember::Terrain(_) => Some(picked),
@@ -1972,11 +2012,12 @@ pub fn pick_object_at_point<'a>(
 /// test on the object it returns.
 fn faded_out_unsensed(
     entity: &crate::sim::game_entity::GameEntity,
+    cloak: Option<&crate::sim::cloak_disguise::CloakRuntime>,
     fog: Option<&FogState>,
     player: Option<InternedId>,
 ) -> bool {
     entity.category().is_structure()
-        && entity.building_cloak_stage() == 15
+        && entity.building_cloak_stage(cloak) == 15
         && fog
             .zip(player)
             .is_some_and(|(fog, player)| !fog.senses_object_for_house(player, entity))
@@ -2658,8 +2699,11 @@ mod tests {
         let width = 32u16;
         let height = 32u16;
         sim.install_resolved_terrain_for_new_map(test_flat_ground_grid(width));
-        let bounds =
-            PlayfieldBounds::from_raw_local_size(i32::from(width), i32::from(height), [2, 2, 12, 12]);
+        let bounds = PlayfieldBounds::from_raw_local_size(
+            i32::from(width),
+            i32::from(height),
+            [2, 2, 12, 12],
+        );
         sim.set_playfield_bounds_for_test(Some(bounds));
 
         let local = sim.intern("Americans");
@@ -2691,9 +2735,9 @@ mod tests {
                 );
                 if !origin_in
                     && inner_in
-                    && edge_origins.iter().all(|&(ox, oy)| {
-                        x.abs_diff(ox) >= 3 || y.abs_diff(oy) >= 3
-                    })
+                    && edge_origins
+                        .iter()
+                        .all(|&(ox, oy)| x.abs_diff(ox) >= 3 || y.abs_diff(oy) >= 3)
                 {
                     edge_origins.push((x, y));
                 }

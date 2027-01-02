@@ -1245,6 +1245,45 @@ fn a_returning_hornet_lands_facing_as_its_carrier_does_with_phobos() {
     }
 }
 
+#[test]
+fn an_airborne_carrier_recovers_and_relaunches_its_single_aircraft() {
+    let text = spawner_rules_text()
+        .replace("SpawnsNumber=3", "SpawnsNumber=1")
+        .replace("SpawnReloadRate=150", "SpawnReloadRate=50")
+        .replace(
+            "Name=Hornet\n",
+            "Name=Hornet\nLandable=yes\nFlightLevel=825\nROT=15\n",
+        );
+    let (mut sim, mut rules, carrier, target) = carrier_scene(&text);
+    rules.set_ares_for_test(true);
+    let mut launched = false;
+    let mut returned = false;
+    let mut rearmed = false;
+    for _ in 0..1500 {
+        // Hold the parent above a flat cell without relying on a particular
+        // flight controller, attack command or set of carrier art.
+        sim.substrate
+            .entities
+            .get_mut(carrier)
+            .unwrap()
+            .position
+            .set_exact_z_leptons_for_test(Some(750));
+        sim.substrate.update_spawn_manager(carrier, |manager| {
+            manager.set_target(Some(TargetKind::Entity(target)));
+        });
+        sim.advance_tick(&[], Some(&rules), None, None, 67);
+        let slot = sim.substrate.spawn_manager(carrier).unwrap().slots()[0];
+        match slot.state() {
+            SpawnSlotState::Attacking if rearmed => return,
+            SpawnSlotState::Attacking => launched = true,
+            SpawnSlotState::Reloading if launched => returned = true,
+            SpawnSlotState::ReadyDocked if returned => rearmed = true,
+            _ => {}
+        }
+    }
+    panic!("no second attack: launched={launched} returned={returned} rearmed={rearmed}");
+}
+
 /// A carrier's aircraft deleted with Health left frees its slot when it leaves
 /// storage. The slot used to keep the missing id: the next recall steered it
 /// and stopped the game, the wing never left Returning, and a save naming it

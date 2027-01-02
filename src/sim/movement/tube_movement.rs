@@ -38,7 +38,7 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::teams::TeamRoster;
@@ -378,10 +378,9 @@ pub(super) fn enter_walk_or_hover_tube(
     // Unconditional, including `entered() == None` on a `u8::MAX` byte:
     // clearing a prior row is the point, and the setter's peek keeps
     // an already-`None` row wake-free. Borrow dropped first.
-    substrate.entities.set_low_bridge_tube_state(
-        id,
-        LowBridgeTubeMovementState::entered(tube_id, target),
-    );
+    substrate
+        .entities
+        .set_low_bridge_tube_state(id, LowBridgeTubeMovementState::entered(tube_id, target));
     Ok(TubeEntry::Entered)
 }
 
@@ -707,7 +706,6 @@ fn infantry_tube_exit_admission(
 #[derive(Debug, Default)]
 pub(crate) struct TubeObjectTurn {
     pub(crate) movement: MovementTickStats,
-    pub(crate) bridge_state_changed: bool,
     /// The exit ran `Per_Cell_Process(2)`.
     pub(crate) per_cell_ran: bool,
 }
@@ -768,7 +766,7 @@ impl Simulation {
         let exit = 'exit: {
             let admitted = match step {
                 TubeTurn::Inactive => return Ok(turn),
-                TubeTurn::Moved => break 'exit Ok(false),
+                TubeTurn::Moved => break 'exit Ok(()),
                 TubeTurn::UnitExit => {
                     break 'exit self.unit_tube_exit(id, rules, registry, effects);
                 }
@@ -804,8 +802,7 @@ impl Simulation {
             // and each copy tested as the loop reaches it (Unit `0x00735E74..0x00735F62`,
             // Infantry `0x0051B7E6..0x0051B8F4`). A Scatter error ends the exit there. Then the
             // object's speed becomes 0 (Unit `0x00735F6A`, Infantry `0x0051B8FC`) and it stays
-            // in the tube, to try again on its next turn. The exit answers whether an Infantry
-            // Scatter's immediate Process changed bridge state.
+            // in the tube, to try again on its next turn.
             let occupants = self
                 .substrate
                 .entities
@@ -816,7 +813,6 @@ impl Simulation {
                         .get(actor.position.rx(), actor.position.ry())
                 })
                 .map_or_else(Vec::new, |cell| cell.snapshot_layer(MovementLayer::Ground));
-            let mut bridge_state_changed = false;
             for blocker in occupants {
                 if self
                     .substrate
@@ -824,7 +820,7 @@ impl Simulation {
                     .get(blocker)
                     .is_some_and(tube_exit_scatters)
                 {
-                    match self.scatter(
+                    if let Err(cause) = self.scatter(
                         blocker,
                         None,
                         ScatterFlags::new(true, true),
@@ -832,16 +828,15 @@ impl Simulation {
                         registry,
                         effects,
                     ) {
-                        Ok(changed) => bridge_state_changed |= changed,
-                        Err(cause) => break 'exit Err(cause),
+                        break 'exit Err(cause);
                     }
                 }
             }
             stop_blocked_mover(&mut self.substrate.entities, id);
-            Ok(bridge_state_changed)
+            Ok(())
         };
         turn.movement.movers_total = 1;
-        turn.bridge_state_changed = exit.map_err(|cause| {
+        exit.map_err(|cause| {
             FrameAdvanceError::new(self.session.tick(), self.session.binary_frame(), id, cause)
         })?;
         // Only a completed exit leaves the tube, and each runs its
@@ -883,7 +878,7 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
-    ) -> Result<bool, String> {
+    ) -> Result<(), String> {
         let terrain = self
             .map
             .resolved_terrain
@@ -915,9 +910,7 @@ impl Simulation {
             let on_bridge = status.on_bridge();
             actor.position.store_cell_level(level, on_bridge);
         }
-        self.substrate
-            .entities
-            .set_low_bridge_tube_state(id, None);
+        self.substrate.entities.set_low_bridge_tube_state(id, None);
         self.foot_mark_put(id, rules, registry);
         let navcom_names_cell = self.substrate.entities.get(id).is_some_and(|actor| {
             matches!(actor.navigation.nav_com(), Some(NavTargetRef::Cell { rx, ry }) if (rx, ry) == at)
@@ -935,8 +928,7 @@ impl Simulation {
         if let Some(actor) = self.substrate.entities.get_mut(id) {
             actor.seldom.runtime_bridge_transition.latch();
         }
-        let bridge_state_changed = self
-            .per_cell_process(id, PerCellReason::Arrival, rules, registry, effects)
+        self.per_cell_process(id, PerCellReason::Arrival, rules, registry, effects)
             .map_err(|error| error.cause)?;
         if let Some(actor) = self.substrate.entities.get_mut(id) {
             actor.foot_speed.set_speed_fraction(SIM_ONE);
@@ -949,7 +941,7 @@ impl Simulation {
                 self.session.binary_frame(),
             );
         }
-        Ok(bridge_state_changed)
+        Ok(())
     }
 
     /// `InfantryClass` TubeMovement's exit (`0x0051B798..0x0051BAA8`), once
@@ -975,9 +967,6 @@ impl Simulation {
     /// The Walk head the entry stored at the exit Cell's centre
     /// ([`enter_walk_or_hover_tube`]) is what Force_Immediate_Destination(null)
     /// releases: FindSubCellDest clears that spot's raw bit (`0x0075C2A0`).
-    ///
-    /// Answers whether its Scatter's immediate Process or Per_Cell_Process
-    /// changed bridge state.
     fn infantry_tube_exit(
         &mut self,
         id: u64,
@@ -985,7 +974,7 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
-    ) -> Result<bool, String> {
+    ) -> Result<(), String> {
         let AdmittedTubeExit { location, at } = admitted;
         let out = Self::place_infantry_in_ground_cell(
             &self.interner,
@@ -1091,9 +1080,8 @@ impl Simulation {
         let navcom_names_cell = self.substrate.entities.get(id).is_some_and(|actor| {
             matches!(actor.navigation.nav_com(), Some(NavTargetRef::Cell { rx, ry }) if (rx, ry) == at)
         });
-        let mut bridge_state_changed = false;
         if navcom_names_cell {
-            bridge_state_changed = self.scatter(
+            self.scatter(
                 id,
                 None,
                 ScatterFlags::new(true, true),
@@ -1107,13 +1095,10 @@ impl Simulation {
         if let Some(actor) = self.substrate.entities.get_mut(id) {
             actor.seldom.runtime_bridge_transition.latch();
         }
-        self.substrate
-            .entities
-            .set_low_bridge_tube_state(id, None);
-        bridge_state_changed |= self
-            .per_cell_process(id, PerCellReason::Arrival, rules, registry, effects)
+        self.substrate.entities.set_low_bridge_tube_state(id, None);
+        self.per_cell_process(id, PerCellReason::Arrival, rules, registry, effects)
             .map_err(|error| error.cause)?;
-        Ok(bridge_state_changed)
+        Ok(())
     }
 }
 
@@ -1331,13 +1316,10 @@ mod tests {
         walk.set_step_head(Some(DriveCoord::cell(2, 0, 0)));
         entity.locomotor = Some(walk);
         sim.substrate.entities.insert_pair((entity, hot));
-        sim.substrate
-            .entities
-            .set_low_bridge_tube_state(1, Some(LowBridgeTubeMovementState::for_test(
-                TubeId(0),
-                2,
-                spot,
-            )));
+        sim.substrate.entities.set_low_bridge_tube_state(
+            1,
+            Some(LowBridgeTubeMovementState::for_test(TubeId(0), 2, spot)),
+        );
         let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
         status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
         status
@@ -1363,7 +1345,11 @@ mod tests {
     fn infantry_leaves_a_tube_at_the_floor_of_its_spot() {
         let (mut sim, rules) = infantry_at_tube_end();
         sim.set_playfield_bounds_for_test(Some(crate::sim::arena_fixture::OPEN_PLAYFIELD));
-        let (rider, rider_status) = sim.substrate.entities.get_mut_with_status_for_test(1).unwrap();
+        let (rider, rider_status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(1)
+            .unwrap();
         rider_status.set_in_playfield_for_test(false);
         rider
             .navigation
@@ -1783,13 +1769,14 @@ mod tests {
                 crate::sim::components::FootPathQueue::for_test(vec![8, 2], 1, Some((0, 0))),
             );
         }
-        sim.substrate
-            .entities
-            .set_low_bridge_tube_state(1, Some(LowBridgeTubeMovementState::for_test(
+        sim.substrate.entities.set_low_bridge_tube_state(
+            1,
+            Some(LowBridgeTubeMovementState::for_test(
                 TubeId(0),
                 2,
                 DriveCoord::cell(2, 0, 0),
-            )));
+            )),
+        );
         assert!(!sim.substrate.entities.status(1).unwrap().cell_marked());
         assert_eq!(vehicle_bits(&sim.substrate.raw_cell_occupation, 2), 0);
         (sim, rules)
@@ -1845,23 +1832,21 @@ mod tests {
             vehicle.foot_speed.set_speed_fraction(SIM_ONE);
         }
         // Reach the last target on this turn, then retry from rest.
-        sim.substrate
-            .entities
-            .set_low_bridge_tube_state(1, Some(LowBridgeTubeMovementState::for_test(
+        sim.substrate.entities.set_low_bridge_tube_state(
+            1,
+            Some(LowBridgeTubeMovementState::for_test(
                 TubeId(0),
                 1,
                 DriveCoord::cell(2, 0, 0),
-            )));
+            )),
+        );
         for _ in 0..3 {
             let turn = sim
                 .tube_object_turn(1, &rules, None, &mut FrameEffects::default())
                 .unwrap();
             assert!(!turn.per_cell_ran);
             let (vehicle, status) = sim.substrate.entities.get_with_status(1).unwrap();
-            assert_eq!(
-                sim.substrate.entities.active_tube(1).unwrap().cursor(),
-                2
-            );
+            assert_eq!(sim.substrate.entities.active_tube(1).unwrap().cursor(), 2);
             assert_eq!(vehicle.foot_speed.applied_fraction(), SIM_ZERO);
             assert!(!status.cell_marked());
             assert_eq!(vehicle_bits(&sim.substrate.raw_cell_occupation, 2), 0);

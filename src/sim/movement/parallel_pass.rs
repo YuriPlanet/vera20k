@@ -47,8 +47,8 @@ use crate::sim::occupancy::{
 };
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::TerrainSpeedConfig;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::world::EntryReadContext;
 use crate::sim::world::entity_object_type;
 #[cfg(all(test, tests_sim_combat_d_z))]
@@ -713,17 +713,17 @@ pub(crate) fn apply_post_move_batch(
 // Per-entity pure movement classification
 // ---------------------------------------------------------------------------
 
-fn compute_one_mover(view: &ParallelMoveView<'_>, candidate: MoveCandidate, in_file: bool) -> Decision {
+fn compute_one_mover(
+    view: &ParallelMoveView<'_>,
+    candidate: MoveCandidate,
+    in_file: bool,
+) -> Decision {
     // Its Foot AI ended before the movement.
     if !candidate.admitted() {
         return Decision::Ordered(MovePlan::NotAdmitted);
     }
     let non_pure = |plan| {
-        if in_file {
-            MovePlan::Deferred
-        } else {
-            plan
-        }
+        if in_file { MovePlan::Deferred } else { plan }
     };
     let id = candidate.id;
     let Some((slot, entity)) = view.entry.entities.get_at_slot(candidate.slot, id) else {
@@ -764,7 +764,8 @@ fn compute_one_mover(view: &ParallelMoveView<'_>, candidate: MoveCandidate, in_f
     // Both extensions freeze the same movement budget, including hull turns.
     if (view.entry.rules.kratos() || view.entry.rules.phobos())
         && entity_object_type(view.entry.interner, entity, view.entry.rules).is_some_and(|object| {
-            (view.entry.rules.kratos() && object.kratos_freeze().frozen())
+            (view.entry.rules.kratos()
+                && (object.kratos_freeze().frozen() || entity.kratos_ae_frozen()))
                 || view.entry.rules.fixed_vehicle_for(object)
         })
     {
@@ -837,7 +838,7 @@ fn can_pure_cross_cell(
     status.cell_marked()
         && !status.in_limbo()
         && entity.seldom.tether.partner().is_none()
-        && !(view.entry.rules.ares_form() && entity.parasite().eater().is_some())
+        && !(view.entry.rules.ares_form() && view.entry.entities.parasite(id).eater().is_some())
         && !entity
             .passenger_role()
             .cargo()
@@ -908,17 +909,13 @@ fn unit_turn_complete_per_cell_is_noop(
     let Some(list) = view.entry.occupancy.get(at.0, at.1) else {
         return true;
     };
-    let mut others = list
-        .iter_layer(layer)
-        .filter(|occ| occ.entity_id != id);
+    let mut others = list.iter_layer(layer).filter(|occ| occ.entity_id != id);
     let Some(first) = others.next() else {
         return true;
     };
     let facts = view.entry.entities.mover_facts_at(slot);
-    let capability = super::bump_crush::CrushCapability::new(
-        facts.regular_crusher(),
-        facts.omni_crusher(),
-    );
+    let capability =
+        super::bump_crush::CrushCapability::new(facts.regular_crusher(), facts.omni_crusher());
     if !capability.can_crush_units() {
         return true;
     }
@@ -965,9 +962,7 @@ fn peek_unredirected_batched_route<'a>(
     {
         return None;
     }
-    if entity.category().is_unit()
-        && view.entry.entities.foot_occupation_enabled_at(slot)
-    {
+    if entity.category().is_unit() && view.entry.entities.foot_occupation_enabled_at(slot) {
         // Under Ares, `foot_mark_put` updates `ares_alt_occupation` on active
         // Units; defer just those Units so their raw-unmark history stays exact.
         if view.entry.rules.ares_form() {
@@ -1192,7 +1187,6 @@ fn compute_walk(
             entity,
             entity.foot_speed.native_applied_fraction(),
             adjusted_speed,
-            speed_limit,
             prone_crawls,
             prone_multiplier,
         )
@@ -1469,7 +1463,7 @@ fn compute_track(
     let head = entity.navigation.path_replay().first_direction();
     if !moving && head.is_none() {
         if let Some(target) = entity.navigation.nav_com() {
-            if entity.parasite().is_paralyzed(frame)
+            if view.entry.entities.parasite_at(slot).is_paralyzed(frame)
                 || super::locomotor_owner::owner_is_warping(entity, status)
             {
                 return tail(TrackStop::Idle);
@@ -1479,7 +1473,10 @@ fn compute_track(
                     let Some(terrain) = view.entry.terrain else {
                         return MovePlan::Deferred;
                     };
-                    if terrain.native_fixed_cell_index(rx as i16, ry as i16).is_none() {
+                    if terrain
+                        .native_fixed_cell_index(rx as i16, ry as i16)
+                        .is_none()
+                    {
                         return MovePlan::Deferred;
                     }
                     let cells = NativeCellQuery::canonical(terrain);
@@ -1558,7 +1555,7 @@ fn compute_track(
         return tail(TrackStop::Waiting(None));
     };
     if super::locomotor_owner::owner_is_warping(entity, status)
-        || entity.parasite().is_paralyzed(frame)
+        || view.entry.entities.parasite_at(slot).is_paralyzed(frame)
         || view.spawn_managers.get(id).is_some_and(|manager| {
             crate::sim::spawn_manager::count_launched_missiles(
                 manager,
@@ -2236,7 +2233,8 @@ fn compute_track_fresh_accept(
     // Bugs, `parasite_follows_set_location`) move with `foot_set_location`.
     if cell.0 < 0
         || cell.1 < 0
-        || (view.entry.rules.parasite_follows_set_location() && entity.parasite().eater().is_some())
+        || (view.entry.rules.parasite_follows_set_location()
+            && view.entry.entities.parasite(id).eater().is_some())
         || entity
             .passenger_role()
             .cargo()
@@ -2482,7 +2480,10 @@ fn compute_track_fresh_accept(
                     // Second-stage code 2 retries the exact same first cell with
                     // `force_single = true`, taking the 1-cell straight track.
                     if install_batched_path
-                        && matches!(entity.navigation.nav_com(), Some(NavTargetRef::Object { .. }))
+                        && matches!(
+                            entity.navigation.nav_com(),
+                            Some(NavTargetRef::Object { .. })
+                        )
                     {
                         return MovePlan::Deferred;
                     }
@@ -2668,7 +2669,8 @@ fn compute_active_track(
 ) -> Decision {
     // OpenTopped riders and parasites (Ares form or Fix Original Gameplay
     // Bugs, `parasite_follows_set_location`) move with `foot_set_location`.
-    if (view.entry.rules.parasite_follows_set_location() && entity.parasite().eater().is_some())
+    if (view.entry.rules.parasite_follows_set_location()
+        && view.entry.entities.parasite(id).eater().is_some())
         || entity
             .passenger_role()
             .cargo()

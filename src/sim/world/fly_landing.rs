@@ -23,7 +23,7 @@ use crate::sim::movement::{air_movement, ground_pose, locomotor::MovementLayer};
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
@@ -965,7 +965,7 @@ impl crate::sim::world::ObjectSubstrate {
             .is_some_and(|(entity, status)| {
                 !entity.category().is_structure()
                     && !status.in_limbo()
-                    && entity.air_tracker_cell() != (0, 0)
+                    && self.entities.air_tracker_cell(id) != (0, 0)
             })
         {
             self.aircraft_tracker_remove(id);
@@ -1201,7 +1201,7 @@ mod tests {
                 "{input}"
             );
             assert_eq!(
-                e.air_spatial_bucket().is_some(),
+                sim.substrate.entities.air_spatial_bucket(1).is_some(),
                 expected["state"]["air_members"] == 1,
                 "{input}"
             );
@@ -1675,7 +1675,7 @@ mod tests {
                 row["input"]
             );
             assert_eq!(
-                u64::from(e.air_spatial_bucket().is_some()),
+                u64::from(sim.substrate.entities.air_spatial_bucket(1).is_some()),
                 after["air_members"].as_u64().unwrap(),
                 "{}",
                 row["input"]
@@ -1738,7 +1738,7 @@ mod tests {
         )
         .unwrap();
         let e = sim.substrate.entities.get(1).unwrap();
-        assert!(e.air_spatial_bucket().is_some());
+        assert!(sim.substrate.entities.air_spatial_bucket(1).is_some());
         assert!(
             e.locomotor
                 .as_ref()
@@ -1779,7 +1779,7 @@ mod tests {
         }
         let e = sim.substrate.entities.get(1).unwrap();
         assert_eq!(e.position.exact_z_leptons(), Some(0));
-        assert_eq!(e.air_spatial_bucket(), None);
+        assert_eq!(sim.substrate.entities.air_spatial_bucket(1), None);
         assert!(
             !e.locomotor
                 .as_ref()

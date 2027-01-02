@@ -238,27 +238,6 @@ impl GameEntity {
         legacy_spawn_wire::seed(self.stable_id, manager);
     }
 
-    pub fn take_cloak_for_test(&mut self) -> Option<Box<CloakRuntime>> {
-        let _ = self.note_names();
-        self.attachments.as_mut()?.cloak.take()
-    }
-
-    pub fn set_cloak_for_test(&mut self, cloak: Option<Box<CloakRuntime>>) {
-        self.install_cloak(cloak);
-    }
-
-    pub fn cloak_mut_for_test(&mut self) -> Option<&mut CloakRuntime> {
-        let _ = self.note_names();
-        self.attachments.as_mut()?.cloak.as_deref_mut()
-    }
-
-    pub fn cloak_or_insert_for_test(&mut self, current_frame: i32) -> &mut CloakRuntime {
-        let _ = self.note_names();
-        self.attachments_mut()
-            .cloak
-            .get_or_insert_with(|| Box::new(CloakRuntime::new(current_frame)))
-    }
-
     /// Install a fixture's model kind.
     pub fn set_is_voxel_for_test(&mut self, is_voxel: bool) {
         self.is_voxel = is_voxel;
@@ -313,11 +292,6 @@ impl GameEntity {
 
     pub fn set_stable_id_for_test(&mut self, stable_id: u64) {
         self.stable_id = stable_id;
-    }
-
-    /// Supply the building crew producer's retained marker in a UI fixture.
-    pub fn mark_nominal_survivor_for_test(&mut self) {
-        self.mark_nominal_survivor();
     }
 
     pub fn set_native_unique_id_for_test(&mut self, native_unique_id: i32) {
