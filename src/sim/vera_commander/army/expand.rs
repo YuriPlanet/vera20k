@@ -742,6 +742,30 @@ pub(super) enum OreRoute {
     Ferry { home: Reach, hover: Reach, through_walls: Option<Reach> },
 }
 
+// A mobile weapon can cover the field before there is any enemy
+// building to mark it. Do the same survey for a paid MCV and the
+// mainland bid competing with its ferry. Recheck when the guard moves.
+fn contested_field(sim: &Simulation, rules: &RuleSet, view: &View, field: (u16,u16), yard: &ObjectType) -> bool {
+    let vehicle = yard.undeploys_into.as_deref().and_then(|id|rules.object(id));
+    let armor = crate::rules::armor::armor_index(&vehicle.unwrap_or(yard).armor).index();
+    view.contacts().any(|e| {
+        if !e.kind.fights() || e.hp <= 0 { return false; }
+        let d = distance_sq(field,e.cell);
+        let Some(actor) = sim.entities().get(e.id) else { return false };
+        let Some(ty) = sim.interner().object_type(e.type_id,rules) else { return false };
+        (0..2).any(|slot| {
+            let Some(w) = crate::sim::combat::combat_weapon::weapon_for_index(
+                ty, actor.veterancy.rank(), slot,
+            ).and_then(|r| r.weapon(rules)) else { return false };
+            !w.never_use && w.damage > 0 && w.range_leptons > 0
+                && d <= ((w.range_leptons / 256).min(64) + 4).pow(2)
+                && rules.weapon_projectile(w).is_some_and(|p| p.ag)
+                && rules.weapon_warhead(w).is_some_and(|wh| !wh.mind_control
+                    && wh.verses_f64.get(armor).is_some_and(|&v|v>0.0))
+        })
+    })
+}
+
 // Once the craft leaves, the MCV's own land component identifies a
 // landing. A mainland yard or rival across the water still cannot serve it.
 fn ground_route(sim: &Simulation, view: &View, profiles: &Profiles, reach: Option<Reach>) -> OreRoute {
@@ -847,7 +871,8 @@ pub(super) fn expansion_ore_site(
                 && (matches!(route, OreRoute::Land(_))
                     || (!obj.lost && reach.is_some_and(|r| reaches(sim, r, obj.cell, 3))))
         });
-        if enemy_near {
+        if enemy_near || (matches!(route, OreRoute::Land(_))
+            && contested_field(sim, rules, view, ore_cell, building_ty)) {
             continue;
         }
         let home_d = distance_sq(ore_cell, view.base_center);

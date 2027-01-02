@@ -41,7 +41,7 @@ pub(super) fn arcs(view: &View, profiles: &Profiles, flier: &Profile) -> Vec<((u
 // A wing can replace a wounded front rank before it has to break contact.
 // Only direct, sustained fire counts. A returning bomber, an aircraft
 // spawned by a ship and a deployed artillery weapon cannot cover the gap.
-fn sustained(p: &Profile, unlimited: bool) -> bool {
+pub(super) fn sustained(p: &Profile, unlimited: bool) -> bool {
     unlimited
         && p.flies
         && !p.airport_bound
@@ -311,6 +311,44 @@ pub(super) fn cover(
 ) {
     if fliers.is_empty() {
         return;
+    }
+    // Help a fighting submarine line from a clear angle. The wing's
+    // earlier loss estimate already released affordable attacks on
+    // active air defenses. Do not send the rest through overlapping fire.
+    let line: Vec<_> = view.army().filter(|s| !s.docked && s.kind == Kind::Naval
+        && profiles.get(s.type_id).is_some_and(|p| p.underwater && !p.organic && p.hits_ships))
+        .collect();
+    if !line.is_empty() {
+        for &u in fliers {
+            if !u.airborne || u.docked || u.in_team || u.passengers != 0 || orders.held(u.id) { continue; }
+            let Some(p) = profiles.get(u.type_id) else {continue};
+            if !p.hits_ships || !sim.interner().object_type(u.type_id,rules).is_some_and(|ty|
+                sustained(p, ty.ammo <= 0 && !ty.spawned && !ty.missile_spawn)) { continue; }
+            let guns = arcs(view, profiles, p);
+            let live = sim.entities().attack_target_of(u.id).and_then(|t|t.object_id());
+            let choice = view.contacts().filter_map(|e| {
+                let d = distance_sq(u.cell,e.cell);
+                if e.invulnerable || d > 24 * 24 || !orders.needs_fire(e)
+                    || !line.iter().any(|s|distance_sq(s.cell,e.cell)<=14*14) { return None; }
+                let q = profiles.get(e.type_id)?;
+                if !(e.kind == Kind::Naval || q.flies) || p.rate_vs(q)<=0
+                    || sim.entities().cloak(e.id).is_some_and(|c| c.state()!=0)
+                    || crate::sim::commander_bridge::strike_sheltered(sim,rules,e.id) { return None; }
+                let w = strikes::selected_weapon(sim,rules,u,e)?;
+                if w.never_use || w.drain_weapon || w.damage<=0 || w.range_leptons<=0
+                    || rules.weapon_projectile(w).is_none_or(|shot| if q.flies {!shot.aa} else {!shot.ag}) {return None;}
+                let r = (w.range_leptons/256).clamp(1,64);
+                let ready = tactics::can_fire_now(sim,rules,u.id,e.id);
+                if !ready && d <= r*r {return None;}
+                let at = if ready {u.cell} else {strikes::approach_cell(u.cell,e.cell,r)};
+                if guns.iter().any(|&(c,range)| distance_to_way_sq(c,u.cell,at)<=range*range) {return None;}
+                Some(((!(q.flies || q.hits_air()), live!=Some(e.id), !ready, d, e.id), e, at))
+            }).min_by_key(|a|a.0);
+            if let Some(((_,_,move_first,..),e,at))=choice {
+                if move_first {orders.move_to_exact(state,u,at);} else {orders.attack(state,&[u],e);}
+                orders.hold(u.id);
+            }
+        }
     }
     let ships: Vec<_> = raiders(view, profiles).collect();
     if ships.is_empty() {

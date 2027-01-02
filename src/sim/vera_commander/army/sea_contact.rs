@@ -646,3 +646,177 @@ fn fleet_roles_follow_the_live_weapons_and_recent_contacts() {
         assert!(!orders.held(view.own[0].id));
     }
 }
+
+// Take a shore shot before a march or an ordinary ground target can
+// occupy the weapon. The existing lift planner owns an active beam.
+pub(super) fn bank(
+    sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles,
+    state: &mut ArmyState, orders: &mut Orders<'_>, walkers: &[&Own],
+) {
+    use crate::sim::combat::{TargetKind, fire_error::FireError};
+    let ships: Vec<_> = view.contacts().filter(|e| e.kind == Kind::Naval
+        && e.hp > 0 && !e.invulnerable
+        && sim.entities().cloak(e.id).is_none_or(|c| c.state() == 0))
+        .collect();
+    if ships.is_empty() { return; }
+    let mut taken = BTreeSet::new();
+    let mut posts = BTreeSet::new();
+    for &u in walkers {
+        if u.docked || u.in_team || u.deploy_transitioning || u.airborne || orders.held(u.id) { continue; }
+        let Some(actor) = sim.entities().get(u.id) else { continue };
+        if actor.lift().target().is_some() { continue; }
+        let Some(gun) = profiles.get(u.type_id) else { continue };
+        if !gun.hits_ships || gun.ground_range <= 0 { continue; }
+        let current = sim.entities().attack_target_of(u.id).and_then(|t| t.object_id());
+        let choice = ships.iter().copied().filter_map(|e| {
+            let d = distance_sq(u.cell,e.cell);
+            if d > (gun.ground_range.min(64)+16).pow(2) || taken.contains(&e.id) { return None; }
+            let hull = profiles.get(e.type_id)?;
+            let w = selected_weapon(sim,rules,u,e)?;
+            let wh = rules.weapon_warhead(w)?;
+            if w.never_use || w.range_leptons <= 0 || wh.verses_f64[hull.armor] <= 0.0
+                || !(wh.mind_control || wh.is_locomotor)
+                || (wh.is_locomotor && (hull.organic || sim.entities().get(e.id)?.lift().source().is_some()))
+                || (wh.mind_control && (hull.immune_psionics || actor.capture_manager().is_some_and(|m|
+                    m.is_full(sim.capture_effective_count(u.id, rules).unwrap_or_else(||m.count()))
+                    || m.infinite() && m.count() >= m.max_control().max(1)))) {
+                return None;
+            }
+            let err = sim.selected_weapon_fire_error(rules,u.id,TargetKind::Entity(e.id),true);
+            let ready = matches!(err, FireError::Ok | FireError::Facing | FireError::Rotating
+                | FireError::Rearm | FireError::Moving) && tactics::can_fire_now(sim,rules,u.id,e.id);
+            if !ready && (err != FireError::Range || u.deployed || state.wave.contains(&u.id)
+                || current.is_some() || !view.own.iter().any(|b| b.kind.building()
+                    && distance_sq(b.cell,e.cell) <= 26*26)) { return None; }
+            Some(((!ready, current != Some(e.id), !counterbattery::threatens(e,view,profiles),
+                -hull.cost.max(0), d, e.id), e, (w.range_leptons / 256).clamp(1, 24)))
+        }).min_by_key(|q| q.0);
+        let Some(((approach,..),e,range)) = choice else { continue };
+        if approach {
+            let Some(reach) = reach_of(sim,profiles,u) else {continue};
+            let Some(at) = strikes::firing_water(u.cell,e.cell,range,|c| {
+                distance_sq(u.cell,c) <= 16*16 && reaches(sim,reach,c,0)
+                    && !posts.contains(&c) && !orders.blocks_ground_cell(c,u.kind==Kind::Infantry)
+                    && !view.contacts().any(|threat| profiles.get(threat.type_id).is_some_and(|q|
+                        q.rate_vs(gun)>0 && distance_to_way_sq(threat.cell,u.cell,c)
+                            <= q.damaging_range[gun.armor].clamp(0,64).pow(2)))
+            }) else {continue};
+            orders.move_to_exact(state,u,at);
+            posts.insert(at);
+        } else {
+            orders.attack(state,&[u],e);
+        }
+        orders.hold(u.id);
+        taken.insert(e.id);
+    }
+}
+
+// Suppress a reachable anti-air ship for a nearby wing. Never chase
+// it through another ship's fire, interrupt rescue or outrank self-defense.
+pub(super) fn suppress(
+    sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles,
+    state: &mut ArmyState, orders: &mut Orders<'_>, fleet: &[&Own], fliers: &[&Own],
+) {
+    let wing: Vec<_> = fliers.iter().copied().filter_map(|u| {
+        let p=profiles.get(u.type_id)?;
+        let ty=sim.interner().object_type(u.type_id,rules)?;
+        (u.airborne && !u.docked && air_screen::sustained(p, ty.ammo <= 0) && p.hits_ships
+            && !ty.spawned && !ty.missile_spawn).then_some((u,p))
+    }).collect();
+    if wing.is_empty() {return;}
+    for &s in fleet {
+        let Some(hull) = profiles.get(s.type_id) else {continue};
+        if !hull.underwater || hull.organic || !free_ship(orders,s) || evading(state,s,view.frame)
+            || sim.entities().parasite(s.id).eater().is_some() {continue;}
+        let engaged=sim.entities().attack_target_of(s.id).and_then(|t|t.object_id());
+        let mut threatened=false;
+        let mut target=None;
+        for e in view.contacts().filter(|e| distance_sq(e.cell,s.cell)<=24*24) {
+            let Some(p)=profiles.get(e.type_id) else {continue};
+            if p.rate_vs(hull)>0 && tactics::can_fire_now(sim,rules,e.id,s.id) {
+                threatened=true;
+                break;
+            }
+            if e.kind!=Kind::Naval || e.invulnerable || !p.hits_air() || !orders.needs_fire(e)
+                || !wing.iter().any(|(u,f)|p.rate_vs(f)>0 && distance_sq(u.cell,e.cell)<=(p.air_range.clamp(1,64)+10).pow(2))
+                || !tactics::can_fire_now(sim,rules,s.id,e.id)
+                || !selected_weapon(sim,rules,s,e).is_some_and(|w|w.damage>0 && !w.never_use && !w.spawner)
+            {continue;}
+            let key=(engaged!=Some(e.id), e.hp, distance_sq(e.cell,s.cell),e.id);
+            if target.is_none_or(|(old,_)| key<old){target=Some((key,e));}
+        }
+        if !threatened && let Some((_,e))=target {
+            if !clear_shot(sim,rules,view,profiles,state,orders,s,e){orders.attack(state,&[s],e);}
+            orders.hold(s.id);
+        }
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn shore_specialists_take_a_legal_ship_and_leave_an_immune_or_hidden_hull() {
+    use super::tests::{engineer_at,huts_view};
+    let Some(retail)=crate::rules::retail_ini_fixture::retail_battle_rules() else {return};
+    let rules=&retail.rules;
+    for (name,kind) in [("TELE",Kind::Vehicle),("YURI",Kind::Infantry)] {
+        let mut sim=crate::sim::arena_fixture::rival_arena_with_size(rules,7,96);
+        sim.intern_rule_type_ids(rules);
+        sim.resolve_type_handles(rules);
+        crate::sim::arena_fixture::flood(&mut sim,rules,96,(48..70).flat_map(|x|(30..65).map(move|y|(x,y))));
+        let id=sim.spawn_object(name,"Russians",46,46,0,rules).unwrap();
+        let ship=sim.spawn_object("DEST","Americans",50,46,0,rules).unwrap();
+        let key=|name:&str|sim.interner().get(name).unwrap();
+        let actor=Own{type_id:key(name),kind,mission:Some(MissionType::AreaGuard),..engineer_at(id,(46,46))};
+        let mut view=huts_view(1000,vec![actor.clone()],vec![]);
+        view.owner=key("Russians");
+        view.seen.push(Seen{id:ship,type_id:key("DEST"),kind:Kind::Naval,owner:key("Americans"),
+            hp:500,cell:(50,46),cargo:vec![],invulnerable:false,on_bridge:false});
+        let profiles=Profiles::new(sim.interner(),rules);
+        let check=|sim:&Simulation, v:&View|{
+            let mut orders=Orders::new(v.owner,0,v.frame);
+            let mut state=ArmyState::default();
+            bank(sim,rules,v,&profiles,&mut state,&mut orders,&[&actor]);
+            state.orders.get(&id).map(|o|(o.kind,o.target))
+        };
+        assert_eq!(check(&sim,&view),Some((ATTACK,ship)),"{name}");
+        view.seen[0].invulnerable=true;
+        assert_eq!(check(&sim,&view),None);
+        view.seen[0].invulnerable=false;
+        sim.entities_mut_for_test().install_cloak_record(ship,crate::sim::cloak_disguise::CloakRuntime::new(0));
+        sim.entities_mut_for_test().install_cloak_state(ship,1,true);
+        assert_eq!(check(&sim,&view),None);
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn an_escort_shot_needs_a_wing_and_must_not_ignore_a_live_torpedo_threat() {
+    use super::tests::{engineer_at, huts_view};
+    let Some(retail)=crate::rules::retail_ini_fixture::retail_battle_rules() else {return};
+    let rules=&retail.rules;
+    let mut sim=crate::sim::arena_fixture::rival_water_arena(rules,7,96);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let id=sim.spawn_object("BSUB","Russians",48,50,0,rules).unwrap();
+    let aa=sim.spawn_object("AEGIS","Americans",52,50,0,rules).unwrap();
+    let rival=sim.spawn_object("SUB","Americans",48,54,0,rules).unwrap();
+    let key=|name:&str|sim.interner().get(name).unwrap();
+    let ship=Own{type_id:key("BSUB"),kind:Kind::Naval,hp:400,..engineer_at(id,(48,50))};
+    let flier=Own{type_id:key("DISK"),kind:Kind::Air,airborne:true,hp:300,..engineer_at(500,(40,50))};
+    let mut view=huts_view(1000,vec![ship.clone(),flier.clone()],vec![]);
+    view.owner=key("Russians");
+    let enemy=|id,name,cell| Seen{id,type_id:key(name),kind:Kind::Naval,owner:key("Americans"),
+            hp:500,cell,cargo:vec![],invulnerable:false,on_bridge:false};
+    view.seen.push(enemy(aa,"AEGIS",(52,50)));
+    let ps=Profiles::new(sim.interner(),rules);
+    let check=|v:&View, wing:&[&Own]|{
+        let mut orders=Orders::new(v.owner,0,v.frame);
+        let mut state=ArmyState::default();
+        suppress(&sim,rules,v,&ps,&mut state,&mut orders,&[&ship],wing);
+        state.orders.get(&id).map(|o|(o.kind,o.target))
+    };
+    assert_eq!(check(&view,&[]),None);
+    assert_eq!(check(&view,&[&flier]),Some((ATTACK,aa)));
+    view.seen.push(enemy(rival,"SUB",(48,54)));
+    assert_eq!(check(&view,&[&flier]),None);
+}

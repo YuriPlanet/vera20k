@@ -1613,6 +1613,8 @@ pub(crate) fn think_keeping(
         // Reserve a clear rescue shot before unrelated fleet pressure
         // or escort assignments can pull its owner out of reach.
         sonar::direct(sim, rules, view, profiles, state, orders, &mut naval, true);
+        sea_contact::bank(sim, rules, view, profiles, state, orders, &walkers);
+        sea_contact::suppress(sim, rules, view, profiles, state, orders, &naval, &fliers);
         sea_contact::close_on_launcher(sim, rules, view, profiles, state, orders, &naval);
         sea_contact::support(sim, rules, view, profiles, state, orders, &naval);
         sea_contact::local_exchange(sim, rules, view, profiles, state, orders, &naval);
