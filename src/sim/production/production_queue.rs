@@ -30,7 +30,7 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::production::ProductionState;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
@@ -407,7 +407,7 @@ fn match_clone_original(entities:&EntityStore,interner:&StringInterner,session:&
         || factory.progress()!=PRODUCTION_STEPS || factory.balance()!=0
         || factory.object()?.entity_id!=Some(product) {return None;}
     let (entity,status)=entities.get_with_status(product)?;
-    if entity.owner()!=owner || !status.in_limbo() || entity.production_start_price()<=0 {return None;}
+    if entity.owner()!=owner || !status.in_limbo() || entities.production_start_price(product)<=0 {return None;}
     let obj=entity_object_type(interner,entity,rules)?;
     let category=production_category_for_object(obj);
     if factory.category()!=category || !match_clone_class_admits(rules,obj) {return None;}
@@ -489,7 +489,7 @@ fn match_clone_trace_airfield(sim:&Simulation,rules:&RuleSet,id:u64,stage:&str) 
         if let Some((_,status))=sim.substrate.entities.get_with_status(e.stable_id()) {
             let p=crate::sim::movement::ground_pose::object_get_coords(e,status.on_bridge(),sim.map.resolved_terrain.as_ref());
             eprintln!("R26-B2b2-C1 gate aircraft: id={} free={} alive={} limbo={} xyz=({},{},{}) owner_match={} reciprocal={}",
-                e.stable_id(),e.is_match_free_clone(),status.is_object_alive(),status.in_limbo(),p.x,p.y,p.z,
+                e.stable_id(),sim.substrate.entities.is_match_free_clone(e.stable_id()),status.is_object_alive(),status.in_limbo(),p.x,p.y,p.z,
                 e.owner()==building.owner(),e.has_live_contact_with(id));
         }
     }
@@ -575,7 +575,7 @@ fn deliver_match_mobile_clones(
             }
             continue;
         };
-        if let Some(entity)=sim.substrate.entities.get_mut(copy) {entity.record_match_free_clone();}
+        sim.substrate.entities.record_match_free_clone(copy);
         if !match_clone_owner_admits(&sim.interner,&sim.session,&sim.houses,rules,owner) || !free(sim) {
             #[cfg(any(test, feature = "test-support"))]
             if category==ProductionCategory::Aircraft {
@@ -660,11 +660,12 @@ fn exit_produced_object_inner(
     if npatch_holds_unfinished_factory(&sim.substrate.entities, &sim.interner, rules, producer_id) {
         return BuildingExit::TryLater;
     }
+    // Non-waking column read, captured before the hand-out below.
+    let match_free_copy = rules.match_cheat().is_some_and(|p|p.any_mobile_clones())
+        && sim.substrate.entities.is_match_free_clone(stable_id);
     let Some((entity, status)) = sim.substrate.entities.get_mut_with_status(stable_id) else {
         return BuildingExit::Failed;
     };
-    let match_free_copy = rules.match_cheat().is_some_and(|p|p.any_mobile_clones())
-        && entity.is_match_free_clone();
     // Exit443C81 sets Techno+3D5 before RTTI, admission or Unlimbo.
     status.in_playfield_mut().enter();
     let product_type_id = entity.type_ref();

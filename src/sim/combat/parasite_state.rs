@@ -212,6 +212,7 @@ struct Links {
     eater: Option<u64>,
     launch_lock: u32,
     limbo_reselect: bool,
+    limbo_selected: bool,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -222,6 +223,8 @@ struct FootParasiteWire<T> {
     launch_lock: u32,
     paralysis: CdTimer,
     limbo_reselect: bool,
+    #[serde(default)]
+    limbo_selected: bool,
 }
 
 impl serde::Serialize for FootParasite {
@@ -232,6 +235,7 @@ impl serde::Serialize for FootParasite {
             launch_lock: self.launch_lock(),
             paralysis: self.paralysis,
             limbo_reselect: self.limbo_reselect(),
+            limbo_selected: self.limbo_selected(),
         }
         .serialize(serializer)
     }
@@ -242,7 +246,8 @@ impl From<FootParasiteWire<ParasiteState>> for FootParasite {
         let linked = record.class.is_some()
             || record.eater.is_some()
             || record.launch_lock != 0
-            || record.limbo_reselect;
+            || record.limbo_reselect
+            || record.limbo_selected;
         Self {
             paralysis: record.paralysis,
             links: linked.then(|| {
@@ -251,6 +256,7 @@ impl From<FootParasiteWire<ParasiteState>> for FootParasite {
                     eater: record.eater,
                     launch_lock: record.launch_lock,
                     limbo_reselect: record.limbo_reselect,
+                    limbo_selected: record.limbo_selected,
                 })
             }),
         }
@@ -325,6 +331,22 @@ impl FootParasite {
     pub fn clear_limbo_reselect(&mut self) {
         if let Some(links) = self.links.as_mut() {
             links.limbo_reselect = false;
+        }
+    }
+
+    /// Phobos `UnlimboDetonate.KeepSelected` hidden `TechnoExt::IsSelected`
+    /// while the limbo launcher is in flight (the `LimboLaunchers` memo).
+    pub fn limbo_selected(&self) -> bool {
+        self.links
+            .as_ref()
+            .is_some_and(|links| links.limbo_selected)
+    }
+
+    pub fn set_limbo_selected(&mut self, selected: bool) {
+        if selected {
+            self.links.get_or_insert_default().limbo_selected = true;
+        } else if let Some(links) = self.links.as_mut() {
+            links.limbo_selected = false;
         }
     }
 

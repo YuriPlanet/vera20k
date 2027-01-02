@@ -765,8 +765,9 @@ pub(crate) enum CallFollowUp {
     /// cell (`0x00489B49..0x0048A479`, ApplyDamageToCell `0x00587180`,
     /// DamageOrdinaryWoodBridge `0x0057BAA0`, DestroyBridge_High
     /// `0x0057CCF0`), which the area call makes as its last act once the
-    /// outer gate read `strength` (BridgeStrength). A collapse tells the
-    /// frame's end, as the area call's answer did.
+    /// outer gate read `strength` (BridgeStrength). A collapse publishes
+    /// synchronously and records the bridge change for the tick result, as
+    /// the area call's answer did.
     BridgeDamage {
         event: crate::sim::bridge_state::BridgeDamageEvent,
         strength: i32,
@@ -1042,7 +1043,7 @@ impl Teardown {
 /// One damage call a callee leaves for its world caller
 /// ([`CallFollowUp::Damage`]), committed through the same transaction as a
 /// call made with the world: its deaths, explosions, sounds and the
-/// navigation requests the frame's end takes.
+/// navigation notices owners record during commit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DamageNote {
     /// One object's `ReceiveDamage`
@@ -1053,7 +1054,7 @@ pub(crate) enum DamageNote {
     Area {
         impact: crate::sim::projectile::ProjectileCoord,
         damage: i32,
-        affects_tiberium: bool,
+        kind: crate::sim::combat::world_receiver::AreaDamageKind,
         origin: (u64, Option<InternedId>, InternedId),
     },
     /// One receiver of a non-combat area hit, checked live as the area's
@@ -1657,7 +1658,7 @@ impl Simulation {
                     );
                 }
                 CallFollowUp::Scatter { id, source, flags } => {
-                    match self.scatter(
+                    if let Err(cause) = self.scatter(
                         id,
                         source,
                         flags,
@@ -1665,9 +1666,7 @@ impl Simulation {
                         Some(rules.overlay_registry()),
                         frame_effects,
                     ) {
-                        Ok(true) => self.navigation_requests.bridge_changed(),
-                        Ok(false) => {}
-                        Err(cause) => log::warn!("{id} did not scatter: {cause}"),
+                        log::warn!("{id} did not scatter: {cause}");
                     }
                 }
                 CallFollowUp::ExitBibNeighbours { producer, cell } => {
@@ -2189,15 +2188,13 @@ impl Simulation {
                     self.apply_discovery_follow_up(follow_up, rules, frame_effects);
                 }
                 CallFollowUp::BridgeDamage { event, strength } => {
-                    if super::bridge_orchestrator::dispatch_event(
+                    let _ = super::bridge_orchestrator::dispatch_event(
                         self,
                         &event,
                         strength,
                         rules,
                         frame_effects,
-                    ) {
-                        self.navigation_requests.bridge_changed();
-                    }
+                    );
                 }
                 CallFollowUp::SellBack {
                     id,
@@ -2687,8 +2684,8 @@ impl Simulation {
         }
     }
 
-    /// Commit one damage call a callee left ([`DamageNote`]). Its frame
-    /// notices reach the frame's end as navigation requests
+    /// Commit one damage call a callee left ([`DamageNote`]). The owners it
+    /// invokes record their frame notices, including `NavigationRequests`
     /// ([`super::damage_consequences::DamageConsequences::commit`]).
     fn commit_damage_note(
         &mut self,
@@ -2704,7 +2701,7 @@ impl Simulation {
             DamageNote::Area {
                 impact,
                 damage,
-                affects_tiberium,
+                kind,
                 origin,
             } => {
                 // The callee named a warhead the rules hold.
@@ -2716,7 +2713,7 @@ impl Simulation {
                         impact,
                         damage,
                         warhead,
-                        affects_tiberium,
+                        kind,
                         origin,
                         frame_effects,
                     );

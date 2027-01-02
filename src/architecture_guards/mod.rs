@@ -782,7 +782,10 @@ fn engine_per_client_reads_have_pinned_callers() {
                 ("sim/world/object_sight.rs", 4),
                 ("sim/world/object_turn.rs", 1),
                 ("sim/world/planning.rs", 2),
-                ("sim/world/shroud_refresh.rs", 13),
+                // Phobos warhead CreateGap and Reveal (Detonate.cpp:51..80,
+                // 156..199) select the local player's shroud map: per-client
+                // shroud state, outside the shared simulation hash.
+                ("sim/world/shroud_refresh.rs", 15),
                 ("sim/world/sim_combat_commit.rs", 1),
                 ("sim/world/sim_frame_upkeep.rs", 1),
                 ("sim/world/sim_house_ownership.rs", 3),
@@ -963,6 +966,10 @@ fn engine_per_client_reads_have_pinned_callers() {
                 ("sim/combat/parasite.rs", 1),
                 // Survivors of a selected unit are selected in its place.
                 ("sim/combat/receiver_death.rs", 1),
+                // Phobos UnlimboDetonate.KeepSelected records whether the
+                // limbo launcher was selected on this client; the selection
+                // memo is per-client and outside the shared hash.
+                ("sim/combat/world_fire.rs", 1),
                 ("sim/combat/world_receiver/entity_phases.rs", 1),
                 // The column's own readers and its save record.
                 ("sim/entity_store/components.rs", 2),
@@ -1144,8 +1151,8 @@ fn allocating_attachment_handouts_have_pinned_callers() {
                 // The attachment owner and the sim-world writers it serves.
                 ("sim/game_entity/attachments.rs", 7),
                 ("sim/game_entity/emp_entity.rs", 4),
-                ("sim/game_entity/fixtures.rs", 3),
-                ("sim/game_entity_state.rs", 4),
+                ("sim/game_entity/fixtures.rs", 2),
+                ("sim/game_entity_state.rs", 3),
                 // Ares EMP (`game_entity::emp`): every use writes Techno+504
                 // or the held sparkle after deciding to change it.
                 ("sim/game_entity/emp.rs", 6),
@@ -1655,6 +1662,156 @@ fn parasite_is_owned_only_by_the_entity_store_column() {
                 "fn parasite_facts_at(",
                 "fn with_entity_and_parasite(",
                 "fn hot_slot_with_parasite_mut(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
+/// Production start price lives only in the `Columns` column
+/// (`sim/entity_store/production_start_price.rs`). `Seldom` no longer
+/// carries it; its serialized position is a
+/// `save_order::ProductionStartPriceSlot` placeholder, and no other
+/// production file defines a production-start-price accessor or writer:
+/// readers and writers go through the store. `walks.rs`
+/// `LiveSlot::production_start_price` is a delegate to the column.
+#[test]
+fn production_start_price_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if file.rel.as_str() == "sim/game_entity_state.rs" {
+            assert!(
+                !production.contains("\n    production_start_price:"),
+                "{} still carries a plain Seldom.production_start_price field",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        // `walks.rs` `LiveSlot::production_start_price` is a delegate, and
+        // `save_order.rs` keeps only the wire slot for the column.
+        if file.rel.as_str() != "sim/entity_store/production_start_price.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "sim/game_entity/save_order.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn production_start_price(",
+                "fn production_start_price_at(",
+                "fn is_match_free_clone(",
+                "fn is_match_free_clone_at(",
+                "fn set_production_start_price(",
+                "fn record_match_free_clone(",
+                "fn record_production_start_price(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
+/// Cloak state lives only in the `Columns` column
+/// (`sim/entity_store/cloak.rs`). `GameEntity` and `Attachments` no
+/// longer carry a cloak field, and no other production file defines a
+/// cloak accessor or writer: readers and writers go through the store.
+/// `sim/game_entity/wire.rs` keeps only the serialized wire field.
+#[test]
+fn cloak_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if matches!(
+            file.rel.as_str(),
+            "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
+        ) {
+            assert!(
+                !production.contains("\n    cloak:"),
+                "{} still carries a cloak field",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        if file.rel.as_str() != "sim/entity_store/cloak.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn cloak(",
+                "fn cloak_at(",
+                "fn cloak_mut(",
+                "fn install_cloak(",
+                "fn install_cloak_record(",
+                "fn install_cloak_state(",
+                "fn update_cloak(",
+                "fn remove_cloak(",
+                "fn set_cloak_for_test(",
+                "fn cloak_or_insert_for_test(",
+                "fn take_cloak_for_test(",
+                "fn cloak_mut_for_test(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
+/// Nominal-survivor identity lives only in the `Columns` column
+/// (`sim/entity_store/nominal_survivor.rs`). `Seldom` no longer
+/// carries it — only the `wire_nominal_survivor` slot, which preserves
+/// the wire name, type and position — and no other production file
+/// defines a nominal-survivor accessor: readers and writers go through
+/// the store. `walks.rs` `LiveSlot::nominal_survivor` is a delegate to
+/// the column, `crew_survival.rs` is the store writer's caller, and
+/// `save_order.rs` / `wire.rs` carry only the wire slot.
+#[test]
+fn nominal_survivor_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if matches!(
+            file.rel.as_str(),
+            "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
+        ) {
+            assert!(
+                !production.contains("\n    nominal_survivor:")
+                    && !production.contains(".nominal_survivor")
+                    && !production.contains("fn is_nominal_survivor(")
+                    && !production.contains("fn mark_nominal_survivor("),
+                "{} still references Seldom.nominal_survivor",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        // `walks.rs` `LiveSlot::nominal_survivor` is a delegate, and
+        // `crew_survival.rs` calls the store writer; the wire slot in
+        // `save_order.rs` / `wire.rs` is the only wire representation.
+        if file.rel.as_str() != "sim/entity_store/nominal_survivor.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "sim/crew_survival.rs"
+            && file.rel.as_str() != "sim/game_entity/save_order.rs"
+            && file.rel.as_str() != "sim/game_entity/wire.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn nominal_survivor(",
+                "fn nominal_survivor_at(",
+                "fn mark_nominal_survivor(",
+                "fn set_nominal_survivor_for_test(",
             ] {
                 assert!(
                     !production.contains(accessor),

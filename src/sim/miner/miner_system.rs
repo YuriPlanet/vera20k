@@ -50,7 +50,7 @@ use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::production::ProductionState;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
@@ -2723,12 +2723,8 @@ pub(crate) fn counts_as_purifier(
 ///
 /// Native (`0x0073E3D5..0x0073E408`) reads the refinery owner's raw
 /// `House+0x1EC` human byte. The stock campaign disables the virtual bonus
-/// and skirmish enables it. A Brutal VERA commander on player rules skips
-/// retail `AIVirtualPurifiers=` and instead adds `[VeraAIBrain]
-/// VirtualPurifiers=` (1 by default) to the real purifiers its house owns,
-/// unless it plays a player's House in their place (`stand_in`).
-/// A bot seat's house (RFC 0001 6j) counts its real purifiers alone, as a
-/// player's does.
+/// and skirmish enables it for Original AI. VERA and bot seats on player
+/// rules count only the Ore Purifiers they own.
 pub(crate) fn effective_purifier_count(
     entities: &EntityStore,
     interner: &StringInterner,
@@ -2763,14 +2759,12 @@ pub(crate) fn effective_purifier_count(
         return real;
     }
     if house.commander_uses_player_rules(policy) {
-        if house.stand_in().is_some() {
-            return real;
+        // Before player harvests, recorded VERA games paid for one extra
+        // purifier. Keep those deposits reproducible, including stand-ins.
+        if !policy.vera_player_harvest() && house.stand_in().is_none() {
+            return real.saturating_add(1);
         }
-        let virtual_count = house
-            .ai_rules(rules)
-            .vera_brain_tuning()
-            .map_or(0, |tuning| tuning.virtual_purifiers.max(0));
-        return real.saturating_add(virtual_count);
+        return real;
     }
     let table = rules.general.ai_virtual_purifiers;
     let virtual_count = table[house.difficulty().table_index()];

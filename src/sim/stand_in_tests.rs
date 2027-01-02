@@ -406,8 +406,7 @@ fn the_computer_repairs_the_buildings_it_finds() {
     );
 }
 
-/// VERA AI has an ore purifier's bonus for free as an opponent. The base it
-/// plays for a player earns what theirs did.
+/// Stand-ins keep player income even in recordings where opponents earned more.
 #[test]
 fn a_taken_over_base_gets_no_free_ore() {
     let rules = rules();
@@ -431,7 +430,18 @@ fn a_taken_over_base_gets_no_free_ore() {
     let mut opponent = sim.clone();
     let house = opponent.houses.get_mut(&ann).unwrap();
     house.forget_stand_in_for_test();
+    assert_eq!(purifiers(&opponent), 0);
+
+    let live = opponent.state_hash();
+    let playback = opponent.action_world_hash();
+    let recorded = sim.session.rule_policy().with_vera_player_harvest(false);
+    for game in [&mut sim, &mut opponent] {
+        game.install_session_admission(ScenarioGameMode::Skirmish, None, recorded);
+    }
+    assert_eq!(purifiers(&sim), 0);
     assert_eq!(purifiers(&opponent), 1);
+    assert_ne!(opponent.state_hash(), live);
+    assert_ne!(opponent.action_world_hash(), playback);
 }
 
 /// What a base lost under its player says nothing of how it fares now: the

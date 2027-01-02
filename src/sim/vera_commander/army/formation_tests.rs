@@ -588,7 +588,12 @@ fn next_gen_relief_follows_the_column_over_a_long_detour() {
     let mut units: Vec<_> = (0..12).map(|id| engineer_at(id, (40, 50))).collect();
     let at = |units: &[Own], target, enabled| {
         let group: Vec<_> = units.iter().collect();
-        column_center(&group, (130, 50), target, enabled).unwrap()
+        let state = ArmyState {
+            step: (130, 50),
+            target_cell: target,
+            ..Default::default()
+        };
+        column_center(&group, &state, enabled).unwrap()
     };
     units[0].cell = (125, 50);
     assert_eq!(at(&units, (160, 50), true), (40, 50));
@@ -599,6 +604,29 @@ fn next_gen_relief_follows_the_column_over_a_long_detour() {
     // A turn that has taken the main body closer to the new target
     // cannot be reversed by a detachment on the old waypoint.
     assert_ne!(at(&units, (30, 50), true), (126, 50));
+
+    let state = ArmyState {
+        step: (130, 50),
+        target_cell: (30, 50),
+        route: vec![(130, 50), (130, 10)],
+        ..Default::default()
+    };
+    let split = |units: &[Own]| {
+        let group: Vec<_> = units.iter().collect();
+        column_center(&group, &state, true).unwrap()
+    };
+    // The two groups are far enough apart that no one stands in the middle.
+    assert_eq!(split(&units), (126, 50));
+    // A real main body at the middle still takes precedence.
+    for unit in &mut units[3..6] {
+        unit.cell = (60, 50);
+    }
+    assert_eq!(split(&units), (60, 50));
+    // Two scouts at the turn cannot lead even if the middle is empty.
+    for unit in &mut units[2..8] {
+        unit.cell = (10, 50);
+    }
+    assert_eq!(split(&units[..8]), (38, 50));
 }
 
 #[test]

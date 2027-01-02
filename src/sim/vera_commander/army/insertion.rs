@@ -21,7 +21,7 @@ fn capture_value(sim: &Simulation, rules: &RuleSet, v: &View, p: &Profiles, e: &
     let Some(ty) = sim.interner().object_type(e.type_id, rules) else { return 0 };
     let Some(us) = sim.houses().get(&v.owner) else { return 0 };
     let Some(them) = sim.houses().get(&e.owner) else { return 0 };
-    let sellable = !ty.unsellable && crate::sim::production::can_sell_building(sim, rules, e.id);
+    let sellable = !ty.unsellable && sim.can_sell_building(rules, e.id);
     let refund = |house| if sellable {
         i64::from(crate::sim::production::prospective_refund(rules, ty, house, sim.session().rule_policy()))
     } else { 0 };
@@ -2348,7 +2348,6 @@ fn raid_sale_requires_a_new_engineer_capture_and_a_legal_sale() {
     use crate::rules::vera_ai::AiProfile;
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
     use crate::sim::house_state::HouseDifficulty;
-    use crate::sim::production::can_sell_building;
     use crate::sim::world::{FrameEffects, TickLane};
     let mut rules = RuleSet::from_ini(&clear_ground_ini(
         "[Countries]\n0=Americans\n1=Russians\n[Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
@@ -2518,7 +2517,7 @@ fn raid_sale_requires_a_new_engineer_capture_and_a_legal_sale() {
             .has_been_captured
             .is_set()
     );
-    assert!(can_sell_building(&gift, &rules, plant));
+    assert!(gift.can_sell_building(&rules, plant));
     assert!(step(&gift, &mut other, frame + 30).is_empty());
 
     // Let the real entry record the capture. Drive the decisions here so
@@ -2581,7 +2580,7 @@ fn raid_sale_requires_a_new_engineer_capture_and_a_legal_sale() {
         vera20k_wasm_ext_abi::Status::Ok,
     );
     let mut delegated_state = state.clone();
-    assert!(can_sell_building(&delegated, &rules, plant));
+    assert!(delegated.can_sell_building(&rules, plant));
     assert!(step(&delegated, &mut delegated_state, frame + 240).is_empty());
     assert!(delegated_state.insertions.is_empty());
     assert!(!delegated_state.strategy.expecting_refund);

@@ -74,6 +74,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Spawner-Stromausfall und Raketenziel](phobos-spawner-controls.md) (`Powered.KillSpawns` und `MissileSpawnAttackCell`)
 - [Unterdrückung von Turm- und Rohr-Rückstoß](phobos-turret-recoil.md) (`TurretRecoil.Suppress` an einer Waffe)
 - [Sprengkopf-Blitzregeln und Kampflicht](phobos-warhead-combat-light.md) (`[AudioVisual] CombatLightDetailLevel`/`CombatLightDetailLevel.CheckColored` und pro Sprengkopf `CombatLightDetailLevel`, `CombatLightDetailLevel.CheckColored`, `CombatLightChance` und `CLIsBlack`)
+- [Automatisches Feuer auf die eigene Position und Rachewaffen](phobos-autofire-revenge.md) (`AutoTargetOwnPosition`/`.Self`, `RevengeWeapon`, `SuppressRevengeWeapons`)
 - [Dropship-Beladung](phobos-dropship-loadout.md) (`[Basic] DropshipLoadout.*`, Aktion 901)
 
 <a id="supported-extensions"></a>
@@ -104,6 +105,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Custom radiation types](phobos-custom-radiation.md)
 - Eine Einheit, die bereits abstürzt oder sinkt, tut das auch in dem Frame weiter, in dem ein direkter Strahlungstreffer ihr die letzte Gesundheit nimmt (Hook `0x4D7431`)
 - [Shields](phobos-shields.md) (Schadensabsorption, Schildleiste, Schildtönung, Bruch, Respawn und Selbstheilung)
+- [Benutzerdefinierte TechnoType-Tönung](phobos-techno-tint.md) (`Tint.Color`, `Tint.Intensity` und `Tint.VisibleToHouses` an einem TechnoType)
 - [Custom ore spawners](phobos-ore-spawners.md)
 - [Animiertes Gelände und Zerstörungseffekte](phobos-terrain-animation.md) (`IsAnimated` für Nicht-Spawner, `AnimationLength`, `DestroyAnim` und `DestroySound`)
 - [Radarfarbe und Kunstpalette von Geländeobjekten](phobos-terrain-radar-palette.md) (`MinimapColor` und eine ART-`Palette`)
@@ -220,6 +222,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [FireOnce-Reset, Ladegeschwindigkeit des Ladeturms und Auswurf von Flugzeugpassagieren](phobos-fireonce-charge-kick.md) (`FireOnce.ResetSequence`, `ChargeTurret.Delays` und `KickOutPassengers` mit `[General] AircraftWeapon.KickOutPassengers`)
 - [Verzögerte automatische Angriffe auf ferngesteuerte Einheiten](phobos-mind-control-threat-delay.md) (`[General]` und pro Warhead `MindControl.ThreatDelay`)
 - [Gedankenkontroll-Verstärkungen, benutzerdefinierte Überlast und Umwandlungs-Reset](phobos-mind-control.md) (`MindControlRangeLimit`, `MindControlSize`, `MindControl.IgnoreSize`, `MindControlLink.VisibleToHouse`, `MultiMindControl.ReleaseVictim`, Warhead `MindControl.Anim`, `Overload.*` und `Convert.ResetMindControl`)
+- [Warhead: Entfernen, Töten, Parasiten und Flächenkontrolle](phobos-warhead-removal.md) (`RemoveDisguise`, `RemoveMindControl` mit stillen Globals, `CanKill`, `RemoveParasite` mit Allow/Disallow und `CellSpread.Cylinder`)
 - [Nonprovocative-Warheads](phobos-nonprovocative-warheads.md) (`[Warhead] Nonprovocative`)
 - Flugabwehr auf Brücken: Eine Einheit auf einer hohen Brücke kann Flugzeuge über derselben Brücke beschießen. Das Original verweigert den Schuss
 - [Berserk auf Verbündete](phobos-allow-berzerk-on-allies.md) (`[CombatDamage] AllowBerzerkOnAllies`)
@@ -229,6 +232,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Animationspaletten und Beleuchtung](phobos-anim-palette.md) (`AltPalette` Besitzer-/Standardschema, `NO_REMAP` und Nebelschicht, Vorrang des Zellzeichners, `AltPalette.ApplyLighting=`, `[AudioVisual] AnimRemapDefaultColorScheme=`/`AnimRemapUseInvokerFallback=`, Gebäudeslots und `TheaterPalette=`)
 - [Tiled-Animationsabstand und -ausrichtung](phobos-tiled-anim.md) (`Tiled.Interval=`, `Tiled.AlignToCenter=` und der Tiled-`CustomPalette=`-Palettenhook)
 - [Transparenz getarnter Anhänge und Keyframes](phobos-cloaked-translucency.md) (`Translucency.Cloaked=`, Keyframes für `Translucency`/`Translucency.Cloaked`, verzögerte `Absolute=`-Auflösung, Gebäudeslot-Frames und Interpolation)
+- [Automatisches Feuer auf die eigene Position und Rachewaffen](phobos-autofire-revenge.md) (`AutoTargetOwnPosition=`, `AutoTargetOwnPosition.Self=`, `RevengeWeapon=`, `RevengeWeapon.AffectsHouse=` und `SuppressRevengeWeapons*=`)
 - [Transportpassagiere, offene Feuerluken und geteilte Munition](phobos-transport-passengers.md) (`PassengerDeletion.*`, Overrides für `OpenTopped.*`/`OpenTransport.*`, `Ammo.Shared*`, `Passengers.SyncOwner*` und `ReloadInTransport`)
 - [Ein Ivan im Transporter behält seine Bomben](ares-ivan-bomb-abductor.md) (wer einsteigt, bekommt die Abschüsse weiter gutgeschrieben; kein Schlüssel)
 

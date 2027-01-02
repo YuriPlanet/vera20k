@@ -238,6 +238,25 @@ impl ObjectType {
             // Constructor empty; only the ordered Process owner reads it.
             dead_bodies: Vec::new(),
             not_human: category == ObjectCategory::Infantry && section.read_bool("NotHuman", false),
+            suppress_kill_weapons: phobos_read(|| section.read_bool("SuppressKillWeapons", false)),
+            suppress_kill_weapon_types: phobos_read(|| {
+                section
+                    .read_list("SuppressKillWeapons.Types", 2048)
+                    .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+                    .unwrap_or_default()
+            }),
+            penetrates_transport_level: phobos_read(|| {
+                section.read_phobos_nullable_int("PenetratesTransport.Level", None)
+            }),
+            penetrates_transport_pass_through_multiplier: phobos_read(|| {
+                section.read_phobos_double("PenetratesTransport.PassThroughMultiplier", 1.0)
+            }),
+            penetrates_transport_fatal_rate_multiplier: phobos_read(|| {
+                section.read_phobos_double("PenetratesTransport.FatalRateMultiplier", 1.0)
+            }),
+            penetrates_transport_damage_multiplier: phobos_read(|| {
+                section.read_phobos_double("PenetratesTransport.DamageMultiplier", 1.0)
+            }),
             strength,
             // Phobos `TechnoTypeExt::InitialStrength` (`Body.cpp:807..809`), a
             // nullable integer clamped to `1..=Strength` when authored.
@@ -794,6 +813,24 @@ impl ObjectType {
             // Constructor default; the ordered retained TechnoType reader
             // accumulates these keys over every reached pass.
             phobos_insignia: crate::rules::insignia_type::PhobosInsignia::default(),
+            // Phobos `TechnoTypeExt::Tint` (`TintTypeClass::LoadFromINIFile`):
+            // Valueable reads retain the previous value on absent/invalid
+            // text; the values stay stored while Phobos is off.
+            phobos_tint: phobos_read(|| {
+                let defaults = super::PhobosTechnoTint::default();
+                let color = section.read_phobos_color("Tint.Color", defaults.color);
+                let intensity = section.read_phobos_double("Tint.Intensity", defaults.intensity);
+                let visible_to_houses = crate::rules::phobos_shields::read_affected_house(
+                    section,
+                    "Tint.VisibleToHouses",
+                    defaults.visible_to_houses,
+                );
+                super::PhobosTechnoTint {
+                    color,
+                    intensity,
+                    visible_to_houses,
+                }
+            }),
             ares_insignia: crate::rules::insignia_type::AresInsignia::default(),
             phobos_falling_down_damage: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_double("FallingDownDamage", None)
@@ -1972,14 +2009,16 @@ impl ObjectType {
                     section,
                     &crate::rules::kratos_attach_effect::KratosAeAssign::default(),
                 );
-                crate::rules::kratos_attach_effect::KratosAeAssign::read_groups(
-                    section, &assign,
-                )
+                crate::rules::kratos_attach_effect::KratosAeAssign::read_groups(section, &assign)
             }),
             weapon_count: 0,
             multi_weapon: false,
             multi_weapon_select_count: 2,
             multi_weapon_is_secondary: Vec::new(),
+            auto_target_own_position: false,
+            auto_target_own_position_self: false,
+            revenge_weapon: None,
+            revenge_weapon_affects_house: crate::rules::phobos_shields::AffectedHouse::ALL,
             phobos_weapon_selection: Default::default(),
             naval_targeting: section.read_int("NavalTargeting", 0),
             land_targeting: section.read_int("LandTargeting", 0),

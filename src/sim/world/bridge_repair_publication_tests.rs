@@ -480,15 +480,14 @@ fn hut_queries_pending_uninit_and_active_tube_exit_before_other_gates() {
         .set_object_alive_for_test(false);
     status.lifecycle_mut_for_test().set_in_limbo_for_test(true);
     e.locomotor.as_mut().unwrap().set_step_head(Some(head));
-    assert!(
-        !sim.scatter_building_infantry(
-            hut,
-            &rules,
-            Some(&registry),
-            &mut crate::sim::world::FrameEffects::default()
-        )
-        .unwrap()
-    );
+    sim.scatter_building_infantry(
+        hut,
+        &rules,
+        Some(&registry),
+        &mut crate::sim::world::FrameEffects::default(),
+    )
+    .unwrap();
+    assert!(!sim.navigation_requests_bridges_for_test());
     let dummy = sim
         .map
         .resolved_terrain
@@ -511,16 +510,14 @@ fn hut_queries_pending_uninit_and_active_tube_exit_before_other_gates() {
         let e = sim.substrate.entities.get_mut(id).unwrap();
         e.locomotor = None;
     }
-    sim.substrate
-        .entities
-        .set_low_bridge_tube_state(
-            id,
-            Some(LowBridgeTubeMovementState::for_test(
-                TubeId(0),
-                0,
-                DriveCoord::cell(7, 8, 999),
-            )),
-        );
+    sim.substrate.entities.set_low_bridge_tube_state(
+        id,
+        Some(LowBridgeTubeMovementState::for_test(
+            TubeId(0),
+            0,
+            DriveCoord::cell(7, 8, 999),
+        )),
+    );
     let coord = foot_navigation_coordinate(
         &sim.substrate.entities,
         sim.map.resolved_terrain.as_ref(),
@@ -690,7 +687,7 @@ fn repair_queries_unrelated_rocketeer_after_move_and_snapshot_restore() {
             &mut restored.metallic_debris,
             &mut restored.terrain_speed_config,
             map_terrain,
-            crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
+            crate::sim::pathfinding::TerrainSpeedConfig::default(),
             &rules,
         );
         restored
@@ -1272,10 +1269,9 @@ fn floating_ordinary_bridge_middle_collapses_kills_units_and_opens_water_passage
     let repair_eng = sim
         .spawn_object("ENGINEER", "Americans", 12, 14, 0, &rules)
         .expect("spawn repair engineer at west hut");
-    assert!(
-        repair_from_engineer(&mut sim, &rules, repair_eng, &mut effects)
-            .expect("engineer repairs collapsed ordinary bridge")
-    );
+    repair_from_engineer(&mut sim, &rules, repair_eng, &mut effects)
+        .expect("engineer repairs collapsed ordinary bridge");
+    assert!(sim.navigation_requests_bridges_for_test());
 
     // Every span cell (x=13..=19, y=15..=17) is restored to Road/GROUND, and
     // shore ramps return to healthy (92/94).
@@ -1382,7 +1378,7 @@ fn floating_ordinary_bridge_middle_collapses_kills_units_and_opens_water_passage
 #[test]
 fn collapse_detached_bridges_no_keeps_retail_floating_middle_and_alters_config_hash() {
     use crate::map::resolved_terrain::zone_class;
-    use crate::sim::pathfinding::passability::LandType;
+    use crate::sim::pathfinding::LandType;
 
     let mut base_extra = String::from(
         "[OverlayTypes]\n74=O74\n75=O75\n76=O76\n77=O77\n80=O80\n81=O81\n82=O82\n92=O92\n93=O93\n94=O94\n95=O95\n100=O100\n",
@@ -1482,7 +1478,7 @@ fn collapse_detached_bridges_no_keeps_retail_floating_middle_and_alters_config_h
 fn a_repaired_deck_joins_its_banks_when_a_ford_already_does() {
     use crate::rules::locomotor_type::MovementZone;
     use crate::sim::movement::locomotor::MovementLayer;
-    use crate::sim::pathfinding::zone_map::ZoneGrid;
+    use crate::sim::pathfinding::zone::ZoneGrid;
     use crate::sim::world::entry_test_fixture::{FORD_BRIDGE_ROW, broken_bridge_beside_a_ford};
     use crate::util::save_codec;
 
@@ -1502,9 +1498,7 @@ fn a_repaired_deck_joins_its_banks_when_a_ford_already_does() {
         "the ford joins the banks"
     );
 
-    assert!(
-        repair_from_engineer(&mut sim, &rules, engineer, &mut FrameEffects::default()).unwrap()
-    );
+    repair_from_engineer(&mut sim, &rules, engineer, &mut FrameEffects::default()).unwrap();
     assert!(sim.rebuild_dynamic_navigation(&rules));
 
     let live = sim.map.zone_grid.as_ref().unwrap();

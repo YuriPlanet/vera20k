@@ -78,13 +78,15 @@ multiplayer rules digest.
   and the attack-move bare target writes (`0x4DF3D3`, `0x4DF46A`, `0x4DF4A5`).
   `rules/ruleset/config_hash/later_parts.rs` folds non-default values into the
   multiplayer digest, and snapshot history migrates older saves with zeroed
-  accumulator/flag and `0xFFFFFFFF` last target id.
+  accumulator/flag and `0xFFFFFFFF` last target id. Ground `Cell` targets have
+  no AbstractClass `UniqueID` in VERA, so their key is a bit-31-tagged cell
+  identity (a real cell's resolved index, or one shared dummy-cell key); the
+  same cell therefore does not reset again, while another cell or loss of
+  target does.
 
 ## Residuals
 
-- Ground-targeted `Cell` orders have map coordinates rather than an
-  AbstractClass `UniqueID`; VERA currently treats them as "no target" for
-  `RateDown.Reset`, so assigning a cell target takes the reset branch.
-- The save stores the last reset target id as VERA's stable native unique id;
-  old saves start with `0xFFFFFFFF`, so the first post-load `RateDown.Reset`
-  assignment resets as with a fresh native object.
+- The save stores the last reset target id as VERA's stable native unique id
+  for objects (or the tagged cell key for ground `Cell` targets); old saves
+  start with `0xFFFFFFFF`, so the first post-load `RateDown.Reset` assignment
+  resets as with a fresh native object.

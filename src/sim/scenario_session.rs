@@ -1609,14 +1609,14 @@ impl ScenarioSession {
     }
 
     pub fn has_stock_rule_policy(&self) -> bool {
-        // Both generations of the Brutal commander and of bot seats can play
-        // a stock session.
+        // Recorded economies from earlier builds are also stock.
         self.rule_policy
             == self
                 .game_mode
                 .stock_rule_policy(self.multiplayer_mode_class)
                 .with_vera_commander_player_rules(self.rule_policy.vera_commander_player_rules())
                 .with_bot_seat_player_economy(self.rule_policy.bot_seat_player_economy())
+                .with_vera_player_harvest(self.rule_policy.vera_player_harvest())
     }
 
     pub fn install_network_timing(&mut self, max_ahead_frames: i32) {
@@ -2011,7 +2011,8 @@ impl ScenarioSession {
                     .with_vera_commander_player_rules(
                         self.rule_policy.vera_commander_player_rules(),
                     )
-                    .with_bot_seat_player_economy(self.rule_policy.bot_seat_player_economy());
+                    .with_bot_seat_player_economy(self.rule_policy.bot_seat_player_economy())
+                    .with_vera_player_harvest(self.rule_policy.vera_player_harvest());
             }
         }
         self.observers = observers;

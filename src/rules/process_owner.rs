@@ -814,8 +814,8 @@ impl NativeRulesProcessOwner {
     pub(crate) fn project_rules(
         &self,
         processed: &ProcessedRulesLayers,
-    ) -> Result<RuleSet, RulesError> {
-        let mut rules = RuleSet::from_processed_rules(processed)?;
+    ) -> Result<Box<RuleSet>, RulesError> {
+        let mut rules = RuleSet::boxed_from_processed_rules(processed)?;
         if let Some(colors) = &self.sources.player_colors {
             rules.apply_player_colors(colors);
         }
@@ -1056,22 +1056,24 @@ impl NativeRulesProcessOwner {
         Ok(Some((name, constructor)))
     }
 
+    /// A game reads its Rules one way, the way it says by shipping `ares.mix`
+    /// or not (`AssetManager::ships_ares`): Rules read the other way are
+    /// another game's.
+    pub fn check_saved_ares(&self, processed: &ProcessedRulesLayers) -> Result<(), RulesError> {
+        let saved_with_ares = processed.native_registry_state().reads_ares_way();
+        if saved_with_ares != self.reads_ares_way() {
+            return Err(RulesError::SavedAresMismatch { saved_with_ares });
+        }
+        Ok(())
+    }
+
     /// Prepare the compatibility projection without mutating process authority.
     /// The shared app loader subsequently binds current ART/theater assets.
     pub fn project_saved_scenario_rules(
         &self,
         processed: &ProcessedRulesLayers,
     ) -> Result<RuleSet, RulesError> {
-        // A game reads its Rules one way, the way it says by shipping
-        // `ares.mix` or not (`AssetManager::ships_ares`): Rules read the other
-        // way are another game's.
-        if processed.native_registry_state().reads_ares_way() != self.sources.ships_ares {
-            return Err(RulesError::InvalidSavedState(if self.sources.ships_ares {
-                "saved Rules are from a game without Ares, and the game now open ships ares.mix"
-            } else {
-                "saved Rules are from a game with Ares (ares.mix), which the game now open is not"
-            }));
-        }
+        self.check_saved_ares(processed)?;
         processed.validate_saved_state()?;
         let mut rules = self.project_rules(processed)?;
         rules.match_cheat=processed.saved_match_cheat()?;
@@ -1082,7 +1084,7 @@ impl NativeRulesProcessOwner {
             return Err(RulesError::InvalidSavedState("match income profile does not support Ares storage"));
         }
         self.bind_type_audio_references(&mut rules, processed);
-        Ok(rules)
+        Ok(*rules)
     }
 
     /// Commit the validated saved registry, replacing the outgoing authority.
@@ -1586,25 +1588,38 @@ impl NativeRulesProcessOwner {
         let (post_reset_events, post_reset_super_count) = processed.take_constructor_events();
         self.registry = Some(NativeRulesRegistryOwner::Scenario(Box::new(processed)));
 
-        Ok((
+        let receipt = NativeScenarioRulesReceipt {
+            campaign_countries,
+            pre_reset: NativeRulesPhaseReceipt {
+                events: pre_reset_events,
+                allocated_super_weapon_type_count: pre_reset_super_count,
+            },
+            post_reset: NativeRulesPhaseReceipt {
+                events: post_reset_events,
+                allocated_super_weapon_type_count: post_reset_super_count,
+            },
+        };
+        Ok(self.finished_load(rules, processed_ini, receipt, after_map_result))
+    }
+
+    /// The finished load, put together outside the frame that lies below the
+    /// deepest calls of the rules projection.
+    fn finished_load<T>(
+        &self,
+        rules: Box<RuleSet>,
+        processed_ini: IniFile,
+        receipt: NativeScenarioRulesReceipt,
+        after_map_result: Option<T>,
+    ) -> (NativeScenarioRulesLoad, Option<T>) {
+        (
             NativeScenarioRulesLoad {
-                rules,
+                rules: *rules,
                 processed_ini,
                 fixed_art_ini: self.sources.fixed_art.clone(),
-                receipt: NativeScenarioRulesReceipt {
-                    campaign_countries,
-                    pre_reset: NativeRulesPhaseReceipt {
-                        events: pre_reset_events,
-                        allocated_super_weapon_type_count: pre_reset_super_count,
-                    },
-                    post_reset: NativeRulesPhaseReceipt {
-                        events: post_reset_events,
-                        allocated_super_weapon_type_count: post_reset_super_count,
-                    },
-                },
+                receipt,
             },
             after_map_result,
-        ))
+        )
     }
 
     fn read_langrule_for_process(&self) -> NativeLangRuleRead {

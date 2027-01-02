@@ -70,7 +70,7 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
@@ -100,7 +100,6 @@ use std::sync::Arc;
 pub(crate) struct HoverProcessOutcome {
     /// Per_Cell_Process(2) ran (0x005146CA or 0x00515A1C).
     pub(crate) per_cell_ran: bool,
-    pub(crate) bridge_state_changed: bool,
 }
 
 /// The `HoverLocomotionClass` object behind the Foot's Locomotor (`+0x674`).
@@ -868,7 +867,7 @@ impl Simulation {
                     rules.ares_form(),
                 );
             }
-            out.bridge_state_changed |= self.per_cell_process(
+            self.per_cell_process(
                 id,
                 super::super::PerCellReason::Arrival,
                 rules,
@@ -2234,7 +2233,7 @@ impl Simulation {
         match code {
             0 => {
                 //515A1C: Per_Cell_Process(2), then the claim and the shift.
-                out.bridge_state_changed |= self.per_cell_process(
+                self.per_cell_process(
                     id,
                     super::super::PerCellReason::Arrival,
                     rules,

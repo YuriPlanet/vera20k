@@ -92,7 +92,7 @@ use crate::sim::movement::{ground_pose, target_cell_coord};
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
@@ -1326,8 +1326,7 @@ pub(crate) fn prepare_limbo_launch(
         super::TargetKind::Cell(..) => None,
     };
     let target_entity = target_id.and_then(|id| entities.get(id));
-    let target_infantry =
-        target_entity.is_some_and(|target| target.category().is_infantry());
+    let target_infantry = target_entity.is_some_and(|target| target.category().is_infantry());
     // 0x006FF763..0x006FF79C: ReselectIfLimboed memo for a selected firer
     // of a human player's house (IsHumanPlayer 0x0050B6F0, 0x006FF786)
     // jumping an Infantry target.
@@ -1336,10 +1335,7 @@ pub(crate) fn prepare_limbo_launch(
         && house_is_human_player(session, houses, entity.owner())
         && target_infantry;
     if reselect {
-        entities
-            .parasite_mut(firer)
-            .unwrap()
-            .mark_limbo_reselect();
+        entities.parasite_mut(firer).unwrap().mark_limbo_reselect();
     }
     // 0x006FF7A3..0x006FF7E9: a RejoinTeamIfLimboed= Foot jumping an
     // Infantry target remembers its team (+0x434) before the firer's
@@ -1378,15 +1374,12 @@ pub(crate) fn finish_limbo_launch(
     // 0x006FF809..0x006FF81F: lock a Foot target for 20 frames.
     if parasite
         && let Some(target_id) = target_id
-        && substrate
-            .entities
-            .get(target_id)
-            .is_some_and(|target| {
-                matches!(
-                    target.category(),
-                    EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
-                )
-            })
+        && substrate.entities.get(target_id).is_some_and(|target| {
+            matches!(
+                target.category(),
+                EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
+            )
+        })
         && let Some(parasite) = substrate.entities.parasite_mut(target_id)
     {
         parasite.arm_launch_lock(frame);
@@ -1882,11 +1875,7 @@ pub(crate) fn foot_parasite_expiry(
     // 0x004D998C..0x004D99A4: an expiring eater that is dead drops the
     // link (the scenario-ended arm has no represented state).
     if eater == expired && health == 0 {
-        entities.expire_parasite_eater(
-            listener,
-            frame,
-            rules.ends_paralysis_with_dead_squid(),
-        );
+        entities.expire_parasite_eater(listener, frame, rules.ends_paralysis_with_dead_squid());
     }
     Some(FootParasiteExpiry {
         // 0x004D99AA..0x004D99C6: forward to a live eater's ParasiteClass.
@@ -1919,10 +1908,8 @@ pub(crate) fn foot_damage_parasite_prefix(
     rules: &RuleSet,
 ) -> Option<ParasiteHit> {
     let eater = entities.parasite(event.target_id).eater()?;
-    if interner
-        .warhead_type(event.warhead_ref, rules)
-        .is_some_and(|warhead| warhead.sonic)
-    {
+    let warhead = interner.warhead_type(event.warhead_ref, rules);
+    if warhead.is_some_and(|warhead| warhead.sonic) {
         return Some(ParasiteHit::Sonic { eater });
     }
     let raw_damage = event.damage;
@@ -1936,8 +1923,30 @@ pub(crate) fn foot_damage_parasite_prefix(
     {
         state.suppress(frame, raw_damage.wrapping_mul(2).wrapping_sub(threshold));
     }
-    if raw_damage >= 0 {
+    // Phobos `FootClass_ReceiveDamage_RemoveParasite` (hook `0x4D73DE`):
+    // `RemoveParasite.Get(*damage < 0)` decides whether this hit releases the
+    // parasite; Allow/Disallow filter the parasite's own type name.
+    let remove_parasite = warhead
+        .and_then(|warhead| warhead.remove_parasite)
+        .unwrap_or(raw_damage < 0);
+    if !remove_parasite {
         return None;
+    }
+    if let Some(warhead) = warhead {
+        let parasite_name = entities
+            .get(eater)
+            .map(|entity| interner.resolve(entity.type_ref()).to_ascii_uppercase());
+        let listed = |names: &[String]| {
+            parasite_name
+                .as_deref()
+                .is_some_and(|name| names.iter().any(|listed| listed == name))
+        };
+        if listed(&warhead.remove_parasite_disallow)
+            || (!warhead.remove_parasite_allow.is_empty()
+                && !listed(&warhead.remove_parasite_allow))
+        {
+            return None;
+        }
     }
     parasite_force_release(
         entities,

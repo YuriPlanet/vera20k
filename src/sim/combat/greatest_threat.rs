@@ -137,7 +137,7 @@ use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::occupancy::{CellObjectMember, OccupancyGrid};
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::{ProjectileCoord, cell_ref_target_coord};
 use crate::sim::rng::SimRng;
@@ -438,6 +438,7 @@ pub(crate) fn calculate_threat_score_prepared(
     // A: the scorer's selected weapon against the candidate.
     let candidate_as_target = techno_target_facts(
         candidate,
+        entities.cloak(candidate.stable_id()),
         candidate_status,
         pair.candidate_type,
         terrain,
@@ -490,7 +491,7 @@ pub(crate) fn calculate_threat_score_prepared(
 /// [`calculate_threat_score`]'s per-candidate fallback.
 #[allow(clippy::too_many_arguments)]
 fn scanner_threat_target_facts<'a>(
-    entities: &EntityStore,
+    entities: &'a EntityStore,
     scanner: &'a GameEntity,
     scanner_status: crate::sim::entity_store::HotStatus,
     scanner_obj: &'a ObjectType,
@@ -501,6 +502,7 @@ fn scanner_threat_target_facts<'a>(
 ) -> TargetFacts<'a> {
     let facts = techno_target_facts(
         scanner,
+        entities.cloak(scanner.stable_id()),
         scanner_status,
         scanner_obj,
         terrain,
@@ -582,6 +584,7 @@ fn threat_score(
             None => {
                 let mut facts = techno_target_facts(
                     scorer,
+                    entities.cloak(scorer.stable_id()),
                     scorer_status,
                     scorer_type,
                     terrain,
@@ -2673,6 +2676,7 @@ fn phobos_greatest_threat(
         let target_kind = Some(super::TargetKind::Entity(candidate.stable_id()));
         let candidate_facts = techno_target_facts(
             candidate,
+            ctx.entities.cloak(candidate.stable_id()),
             candidate_status,
             candidate_obj,
             ctx.terrain,
@@ -2782,8 +2786,9 @@ fn phobos_greatest_threat(
         }
         // `CloakState == Cloaked` unless the scanner's house has a sensor on
         // the candidate cell.
-        if candidate
-            .cloak()
+        if ctx
+            .entities
+            .cloak(candidate.stable_id())
             .is_some_and(|cloak| cloak.is_fully_cloaked())
         {
             let coords = object_get_coords(candidate, candidate_status.on_bridge(), ctx.terrain);
@@ -2803,8 +2808,9 @@ fn phobos_greatest_threat(
             // `Mission_Attack.cpp` 569–583: a cloaked submarine is skipped by
             // `Underwater_Never` (0) and `Naval_None` (6) scanners.
             if candidate_obj.underwater
-                && candidate
-                    .cloak()
+                && ctx
+                    .entities
+                    .cloak(candidate.stable_id())
                     .is_some_and(|cloak| cloak.is_fully_cloaked())
                 && matches!(ctx.attacker_obj.naval_targeting, 0 | 6)
             {
@@ -2941,8 +2947,9 @@ fn phobos_move_greatest_threat(ctx: &ScanContext<'_>, state: &mut ScanState) -> 
         }
         // `CloakState == Cloaked` unless the scanning house has a sensor on
         // the candidate cell.
-        if candidate
-            .cloak()
+        if ctx
+            .entities
+            .cloak(candidate.stable_id())
             .is_some_and(|cloak| cloak.is_fully_cloaked())
         {
             let coords = object_get_coords(candidate, candidate_status.on_bridge(), ctx.terrain);
@@ -2961,8 +2968,9 @@ fn phobos_move_greatest_threat(ctx: &ScanContext<'_>, state: &mut ScanState) -> 
         // pre-mask checks.
         if candidate_obj.naval {
             if candidate_obj.underwater
-                && candidate
-                    .cloak()
+                && ctx
+                    .entities
+                    .cloak(candidate.stable_id())
                     .is_some_and(|cloak| cloak.is_fully_cloaked())
                 && matches!(ctx.attacker_obj.naval_targeting, 0 | 6)
             {
@@ -4384,6 +4392,7 @@ fn select_candidate_weapon<'a>(
         {
             let check_facts = techno_target_facts(
                 candidate,
+                ctx.entities.cloak(candidate.stable_id()),
                 candidate_status,
                 candidate_obj,
                 ctx.terrain,
@@ -4434,6 +4443,7 @@ fn select_candidate_weapon<'a>(
         let scanner_facts = &ctx.scanner_facts;
         let candidate_facts = techno_target_facts(
             candidate,
+            ctx.entities.cloak(candidate.stable_id()),
             candidate_status,
             candidate_obj,
             ctx.terrain,
@@ -4675,23 +4685,20 @@ fn admit_weapon_and_state_gates(
 
     // G7 — cloak gate: a fully cloaked candidate is illegal unless the
     // attacker's house holds a sensor on the candidate's center cell or owns it.
-    if candidate.has_attachments()
-        && crate::sim::cloak_disguise::cloak_rejects_candidate(
-            candidate
-                .cloak()
-                .is_some_and(|cloak| cloak.is_fully_cloaked()),
-            ctx.fog.is_some_and(|fog_state| {
-                let coords =
-                    object_get_coords(candidate, candidate_status.on_bridge(), ctx.terrain);
-                fog_state.has_sensor_for_house(
-                    ctx.attacker.owner,
-                    lepton_to_cell(coords.x) as u16,
-                    lepton_to_cell(coords.y) as u16,
-                )
-            }),
-            candidate.owner() == ctx.attacker.owner,
-        )
-    {
+    if crate::sim::cloak_disguise::cloak_rejects_candidate(
+        ctx.entities
+            .cloak(candidate.stable_id())
+            .is_some_and(|cloak| cloak.is_fully_cloaked()),
+        ctx.fog.is_some_and(|fog_state| {
+            let coords = object_get_coords(candidate, candidate_status.on_bridge(), ctx.terrain);
+            fog_state.has_sensor_for_house(
+                ctx.attacker.owner,
+                lepton_to_cell(coords.x) as u16,
+                lepton_to_cell(coords.y) as u16,
+            )
+        }),
+        candidate.owner() == ctx.attacker.owner,
+    ) {
         return None;
     }
 

@@ -579,10 +579,9 @@ fn a_berserk_object_calms_down_when_its_time_runs_out() {
             hot.attack_target_mut()
                 .set_for_test(Some(TargetKind::Entity(2)));
         }
-        sim.substrate.entities.set_berserk_for_test(
-            1,
-            crate::sim::combat::BerserkState::for_test(true, 2),
-        );
+        sim.substrate
+            .entities
+            .set_berserk_for_test(1, crate::sim::combat::BerserkState::for_test(true, 2));
         let step = |sim: &mut Simulation| {
             berserk_step(
                 &mut sim.substrate.entities,
@@ -660,10 +659,9 @@ fn a_module_driven_berserk_object_calms_down_into_guard() {
             let fixture = fixture_with_current(&hot.mission(), MissionType::Move);
             hot.mission_mut().apply_test_fixture(fixture);
         }
-        sim.substrate.entities.set_berserk_for_test(
-            1,
-            crate::sim::combat::BerserkState::for_test(true, 1),
-        );
+        sim.substrate
+            .entities
+            .set_berserk_for_test(1, crate::sim::combat::BerserkState::for_test(true, 1));
         berserk_step(
             &mut sim.substrate.entities,
             &mut sim.substrate.call_follow_ups,

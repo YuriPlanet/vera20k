@@ -47,6 +47,15 @@ impl RuleSet {
     /// [`Self::kratos`], [`Self::npatch`]) also count the keys only these
     /// readers read.
     pub fn from_processed_rules(processed: &ProcessedRulesLayers) -> Result<Self, RulesError> {
+        Self::boxed_from_processed_rules(processed).map(|rules| *rules)
+    }
+
+    /// [`Self::from_processed_rules`], boxed as soon as the rules are put
+    /// together, for loads with deep frames of their own. Unoptimized, each step
+    /// that hands them up by value keeps several whole copies in its frame.
+    pub(crate) fn boxed_from_processed_rules(
+        processed: &ProcessedRulesLayers,
+    ) -> Result<Box<Self>, RulesError> {
         let _ares_way = crate::rules::ares_switch::read_ares_way(
             processed.native_registry_state().reads_ares_way(),
         );
@@ -143,10 +152,13 @@ impl RuleSet {
                 object.subterranean_speed = None;
                 object.build_limit_group = Default::default();
             }
-            // `Jumpjet*=` warhead overrides only apply while Phobos is on;
-            // with the switch off the target's own Jumpjet block stands.
+            // `Jumpjet*=` warhead overrides and `SuppressRevengeWeapons*`
+            // only apply while Phobos is on; with the switch off the target's
+            // own Jumpjet block stands and no warhead suppresses revenge fire.
             for warhead in &mut rules.warhead_types {
                 warhead.jumpjet_override = Default::default();
+                warhead.suppress_revenge_weapons = false;
+                warhead.suppress_revenge_weapon_types.clear();
             }
         }
         rules.reads_ares_way = processed.native_registry_state().reads_ares_way();
@@ -260,7 +272,7 @@ impl RuleSet {
             .filter(|&handle| self.object_by_handle(handle).id == id)
     }
 
-    fn project(processed: &ProcessedRulesLayers) -> Result<Self, RulesError> {
+    fn project(processed: &ProcessedRulesLayers) -> Result<Box<Self>, RulesError> {
         processed.validate_saved_state()?;
         let mut rules = Self::from_projected_ini(
             processed,
@@ -1650,7 +1662,7 @@ impl RuleSet {
     fn from_projected_ini(
         processed: &ProcessedRulesLayers,
         country_side_registry: ProjectedCountrySideRegistry,
-    ) -> Result<Self, RulesError> {
+    ) -> Result<Box<Self>, RulesError> {
         let ini = processed.ini();
         let production: ProductionRules = ProductionRules::from_ini(ini);
         let mut general: GeneralRules = GeneralRules::from_ini(ini);
@@ -1967,7 +1979,8 @@ impl RuleSet {
         );
         let (weapons, weapon_types) = parse_weapon_types(processed, ini);
         let (warheads, mut warhead_types) = parse_warhead_types(ini, &kratos_damage_text_globals);
-        let (projectiles, projectile_types) = parse_projectile_types(ini, &weapon_types);
+        let (projectiles, projectile_types, default_projectile, default_projectile_fallback) =
+            parse_projectile_types(ini, &weapon_types);
         let (ares_super_weapon_metadata, super_weapons, super_weapon_order) =
             parse_superweapon_types(ini, processed, general.psychic_reveal_radius);
         // Parse [CombatDamage] defaults (particle-system fallbacks).
@@ -2115,7 +2128,7 @@ impl RuleSet {
             &mut combat_damage,
             &mut warhead_types,
         );
-        let mut rules = RuleSet {
+        let mut rules = Box::new(RuleSet {
             object_list,
             object_index,
             serial: next_rule_set_serial(),
@@ -2131,6 +2144,8 @@ impl RuleSet {
             warhead_types,
             projectiles,
             projectile_types,
+            default_projectile,
+            default_projectile_fallback,
             countries,
             country_ids: country_side_registry.country_ids,
             country_indices: country_side_registry.country_indices,
@@ -2303,7 +2318,7 @@ impl RuleSet {
             // The boundary-sensitive RulesLayerStack hash.
             source_ini_hash: processed.content_hash(),
             match_cheat: None,
-        };
+        });
         rules.rebuild_animation_sequences();
         rules.bind_dropship_sides();
         Ok(rules)
@@ -2517,7 +2532,12 @@ fn parse_warhead_types(
 fn parse_projectile_types(
     ini: &IniFile,
     weapon_types: &[WeaponType],
-) -> (LookupMap<String, ProjectileHandle>, Vec<ProjectileType>) {
+) -> (
+    LookupMap<String, ProjectileHandle>,
+    Vec<ProjectileType>,
+    Option<ProjectileHandle>,
+    ProjectileType,
+) {
     // Step 4: Collect projectile IDs referenced by weapons and parse them.
     let mut projectiles: LookupMap<String, ProjectileHandle> = LookupMap::default();
     let mut projectile_types: Vec<ProjectileType> = Vec::new();
@@ -2548,7 +2568,21 @@ fn parse_projectile_types(
         }
     }
 
-    (projectiles, projectile_types)
+    // Phobos `BulletTypeExt::GetDefaultBulletType`: only the registered
+    // `<none>` bullet type carries its INI section; otherwise the fresh
+    // constructor-default type is used without reading any section.
+    let default_projectile = projectile_types
+        .iter()
+        .position(|projectile| projectile.id.eq_ignore_ascii_case("<none>"))
+        .map(|index| ProjectileHandle(index as u32));
+    let default_projectile_fallback = ProjectileType::constructor_default("<none>");
+
+    (
+        projectiles,
+        projectile_types,
+        default_projectile,
+        default_projectile_fallback,
+    )
 }
 
 fn parse_superweapon_types(
@@ -3598,5 +3632,27 @@ mod deezire_compat {
             4,
             "no registered entry dropped or duplicated"
         );
+    }
+
+    #[test]
+    fn default_projectile_reads_only_a_registered_none_bullet_type() {
+        let ini =
+            IniFile::from_str("[<none>]\nCluster=2\nClusterScatter.Min=0\nClusterScatter.Max=0\n");
+        let weapon_ini = IniFile::from_str("[GUN]\nDamage=0\n");
+        let mut weapon = WeaponType::from_ini_section("GUN", weapon_ini.section("GUN").unwrap());
+        weapon.projectile = Some("<none>".to_string());
+        let (projectiles, types, default, fallback) =
+            parse_projectile_types(&ini, std::slice::from_ref(&weapon));
+        assert_eq!(types.len(), 1);
+        assert_eq!(types[0].id, "<none>");
+        assert_eq!(types[0].cluster, 2);
+        assert_eq!(default, projectiles.get("<none>").copied());
+        assert_eq!(fallback.cluster, 1);
+
+        let ignored = IniFile::from_str("[NONE]\nCluster=3\n[<none>]\nCluster=4\n");
+        let (_, types, default, fallback) = parse_projectile_types(&ignored, &[]);
+        assert!(types.is_empty());
+        assert!(default.is_none());
+        assert_eq!(fallback.cluster, 1);
     }
 }

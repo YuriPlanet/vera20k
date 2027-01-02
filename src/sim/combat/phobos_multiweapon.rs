@@ -926,6 +926,7 @@ mod tests {
                 health: None,
                 veterancy: 0,
                 driver_killed: false,
+                bunker_linked: false,
             };
             assert_eq!(facts.is_in_air(), expected, "z={z} marked={marked}");
             assert_eq!(facts.is_high_flying(), expected, "z={z} marked={marked}");

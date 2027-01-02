@@ -81,7 +81,7 @@ use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
@@ -1009,9 +1009,8 @@ fn epilogue(
 /// drained slot, paid to the unload building's owner (`vt+0x3C`): the
 /// slot's amount, then the purifier bonus
 /// `P × PurifierBonus × amount` when it is above zero, where P counts the
-/// owner's purifiers plus `AIVirtualPurifiers[difficulty]` for a computer
-/// house outside the campaign (`0x0073E3D5..0x0073E408`) — or `[VeraAIBrain]
-/// VirtualPurifiers=` for a Brutal VERA commander (`effective_purifier_count`).
+/// owner's purifiers and any Original AI difficulty bonus. The recorded
+/// economy is resolved by `effective_purifier_count`.
 /// A slave's deposit pays its master the same way (`0x00522D71..0x00522E36`).
 ///
 /// A `Weeder=` unloader takes the other arm (`0x0073E474`): `GiveWeed` adds

@@ -230,11 +230,11 @@ pub(crate) fn attach_effect_armor_multiplier(
     multiplier
 }
 
-/// Phobos' `Unkillable` arm of the ReceiveDamage wrapper:
+/// Phobos' `Unkillable` and `CanKill` arm of the ReceiveDamage wrapper:
 /// `MapClass::GetTotalDamage(input, WH, target armor, distance)` reaching
 /// the target's health leaves `Health` and `EstimatedHealth` at 1 and the
-/// receiver packet at 0. `WarheadTypeExt::CanKill` is not ported, so only
-/// the effect's flag opens the arm. Returns whether it applied.
+/// receiver packet at 0 when the target is `Unkillable` or the warhead has
+/// `CanKill=no`. Returns whether it applied.
 pub(crate) fn apply_unkillable_clamp(
     entities: &mut EntityStore,
     interner: &StringInterner,
@@ -254,12 +254,15 @@ pub(crate) fn apply_unkillable_clamp(
     };
     let target_health = target_core.health().current();
     // With the Wasm module `Unkillable` modifiers composed on.
-    if !target.effect_unkillable() || target_health <= 0 || input == 0 {
+    if target_health <= 0 || input == 0 {
         return false;
     }
     let Some(warhead) = interner.warhead_type(event.warhead_ref, rules) else {
         return false;
     };
+    if !target.effect_unkillable() && warhead.can_kill {
+        return false;
+    }
     let Some(object) = interner.object_type(target.type_ref(), rules) else {
         return false;
     };
@@ -865,10 +868,12 @@ fn reflections<'r>(
 }
 
 /// Phobos `TechnoExt::ApplyRevengeWeapon` (`src/Ext/Techno/WeaponHelpers.cpp:254`):
-/// once a victim dies from a sourced hit, every active effect carrying
-/// `RevengeWeapon` fires that weapon at the attacker, under the effect's
-/// house gate and invoker ownership.
-pub(crate) fn attach_effect_revenge_detonations(
+/// once a victim dies from a sourced hit, the victim type's own
+/// `RevengeWeapon=` fires first, then every active effect carrying
+/// `RevengeWeapon`, all at the attacker under their house gate and invoker
+/// ownership. A killer warhead with `SuppressRevengeWeapons=` filters the
+/// revenge weapons (all when its `.Types=` list is empty).
+pub(crate) fn revenge_weapon_detonations(
     entities: &EntityStore,
     interner: &mut StringInterner,
     houses: &Houses,
@@ -876,6 +881,7 @@ pub(crate) fn attach_effect_revenge_detonations(
     terrain: Option<&ResolvedTerrainGrid>,
     victim_id: u64,
     attacker_id: u64,
+    warhead: Option<&crate::rules::warhead_type::WarheadType>,
     rules: &crate::rules::ruleset::RuleSet,
 ) -> Vec<crate::sim::projectile::ProjectileDetonation> {
     if !rules.phobos() {
@@ -889,25 +895,49 @@ pub(crate) fn attach_effect_revenge_detonations(
     };
     let victim_owner = victim.owner();
     let attacker_owner = attacker.owner();
-    let table = rules.attach_effect_types().types();
     let mut shots = Vec::new();
-    for (instance, effect) in victim.phobos_attach_effects().active_effects(table) {
-        if effect.revenge_weapon.is_none() {
-            continue;
-        }
-        let Some(shot) = instance.revenge_weapon_shot(effect, victim_id, victim_owner) else {
-            continue;
-        };
-        if !affects_house(
-            effect.revenge_weapon_affects_house,
-            shot.house,
+    if let Some(object) = crate::sim::world::entity_object_type(interner, victim, rules)
+        && let Some(weapon) = object.revenge_weapon_name(true)
+        && !warhead.is_some_and(|warhead| warhead.suppresses_revenge_weapon(weapon))
+        && affects_house(
+            object.revenge_weapon_affects_house,
+            Some(victim_owner),
             attacker_owner,
             houses,
             alliances,
             interner,
-        ) {
+        )
+    {
+        shots.push(AttachEffectWeaponShot {
+            weapon: weapon.to_owned(),
+            invoker: Some(victim_id),
+            house: Some(victim_owner),
+        });
+    }
+    let table = rules.attach_effect_types().types();
+    for (instance, effect) in victim.phobos_attach_effects().active_effects(table) {
+        let Some(weapon) = effect.revenge_weapon.as_deref() else {
+            continue;
+        };
+        if warhead.is_some_and(|warhead| warhead.suppresses_revenge_weapon(weapon)) {
             continue;
         }
+        let Some(shot) = instance
+            .revenge_weapon_shots(effect, victim_id, victim_owner, entities)
+            .into_iter()
+            .find(|shot| {
+                affects_house(
+                    effect.revenge_weapon_affects_house,
+                    shot.house,
+                    attacker_owner,
+                    houses,
+                    alliances,
+                    interner,
+                )
+            })
+        else {
+            continue;
+        };
         shots.push(shot);
     }
     shots
@@ -964,6 +994,7 @@ pub(crate) fn attach_effect_death_detonations(
             ExpireWeaponCondition::DEATH,
             dead_id,
             owner_house,
+            entities,
         ) {
             shots.push(shot);
         }
@@ -1048,6 +1079,7 @@ fn remove_attach_effect_type(
             owner_house,
             active_count,
             ignore_cumulative_count_check,
+            &substrate.entities,
         ) {
             shots.push(shot);
         }

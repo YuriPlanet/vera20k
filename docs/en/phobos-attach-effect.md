@@ -70,7 +70,10 @@ LaserTrail.Type=                    ; reserved; no LaserTrail owner yet
 ExpireWeapon=                       ; WeaponType fired when the effect ends;
                                     ; ExpireWeapon.TriggerOn=expire/remove/
                                     ; death/discard (comma-separated flags)
+ExpireWeapon.UseInvokerAsOwner=no   ; live invoker's current owner, else InvokerHouse
 RevengeWeapon=                      ; WeaponType fired back at a damaging firer
+RevengeWeapon.AffectsHouse=         ; owner/allies/enemies/neutral flags
+RevengeWeapon.UseInvokerAsOwner=no  ; live invoker owner first, then InvokerHouse
 ReflectDamage=yes/no                ; reflect a hit back at its firer
 ReflectDamage.Warhead=              ; the reflected warhead
 ReflectDamage.Override=             ; fixed damage instead of the mirror

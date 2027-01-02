@@ -387,7 +387,6 @@ jobs:
           cp "dist/pgo-optimized/${{ matrix.program }}" VERA.INI.example LICENSE-GPL \
             dist/THIRD_PARTY_LICENSES.html "dist/$name/"
           cp data/Maps/Arctic_Circle_16_Ice_Passages.map "dist/$name/Maps/"
-          python tools/bullion_vault/package.py "dist/$name/BundledMods/VERA20kExtended.zip"
           cp data/Terrain/vera_ice.mix data/Terrain/vera_ice_tiles.ini "dist/$name/Terrain/"
           python - "dist/$name/${{ matrix.program }}" <<'PYTHON'
           from pathlib import Path
@@ -561,8 +560,10 @@ jobs:
               throw "setup did not install the release's $path"
             }
           }
-          python tools/bullion_vault/package.py --check (Join-Path $app 'BundledMods\VERA20kExtended.zip')
-          if ($LASTEXITCODE -ne 0) { throw 'setup installed an incorrect VERA20k Extended archive' }
+          $bundles = Join-Path $app 'BundledMods'
+          if (Test-Path $bundles) { throw 'setup installed bundled mods' }
+          $personalMod = Join-Path $app 'Mods\VERA20kExtended'
+          if (Test-Path $personalMod) { throw 'setup installed VERA20k Extended' }
           $mapFile = 'Arctic_Circle_16_Ice_Passages.map'
           $map = Join-Path $app "Maps\$mapFile"
           $receipt = Join-Path $app 'Maps\.Arctic_Circle_16_Ice_Passages.installed'
@@ -594,18 +595,22 @@ jobs:
           $tileIni = Join-Path $app 'Terrain\vera_ice_tiles.ini'
           Set-Content $tileIni 'A terrain definition from an earlier release.'
           Set-Content $map 'player edits'
-          $personalMod = Join-Path $app 'Mods\VERA20kExtended'
           New-Item -ItemType Directory -Path $personalMod -Force | Out-Null
           $personalIni = Join-Path $personalMod 'mod.ini'
           Set-Content $personalIni 'player edits'
-          Set-Content (Join-Path $app 'BundledMods\VERA20kExtended.zip') 'old archive'
+          # Retire only the previous installer's archive on upgrade.
+          New-Item -ItemType Directory -Path $bundles | Out-Null
+          $legacyArchive = Join-Path $bundles 'VERA20kExtended.zip'
+          $otherArchive = Join-Path $bundles 'Other.zip'
+          Set-Content $legacyArchive 'old archive'
+          Set-Content $otherArchive 'keep me'
           $second = New-Game $yuri
           $code = Install $second
           if ($code -ne 0) { Get-Content $log; throw "upgrade failed with exit code $code" }
           if ((Get-Content $map) -ne 'player edits') { throw 'upgrade overwrote an edited map' }
           if ((Get-Content $personalIni) -ne 'player edits') { throw 'upgrade overwrote an edited mod' }
-          python tools/bullion_vault/package.py --check (Join-Path $app 'BundledMods\VERA20kExtended.zip')
-          if ($LASTEXITCODE -ne 0) { throw 'upgrade left the old VERA20k Extended archive in place' }
+          if (Test-Path $legacyArchive) { throw 'upgrade kept the old VERA20k Extended archive' }
+          if ((Get-Content $otherArchive) -ne 'keep me') { throw 'upgrade changed an unrelated archive' }
           if ((Get-FileHash $tileIni).Hash -ne (Get-FileHash 'data\Terrain\vera_ice_tiles.ini').Hash) {
             throw 'upgrade left the previous terrain definition in place'
           }
@@ -635,7 +640,7 @@ jobs:
           if ((Get-Content $personalIni) -ne 'player edits') { throw 'uninstall removed an edited mod' }
           if (Test-Path (Join-Path $app 'languages')) { throw 'uninstall left the languages behind' }
           if (Test-Path (Join-Path $app 'Terrain')) { throw 'uninstall left the release terrain behind' }
-          if (Test-Path (Join-Path $app 'BundledMods')) { throw 'uninstall left the bundled mod archive behind' }
+          if ((Get-Content $otherArchive) -ne 'keep me') { throw 'uninstall changed an unrelated archive' }
           if (-not (Test-Path (Join-Path $app 'VERA.INI'))) { throw 'uninstall removed VERA.INI' }
 
           # With nothing from before, setup finds the game: in a Steam library
@@ -736,7 +741,7 @@ jobs:
           test -f "$mount/.DS_Store"
           map=Arctic_Circle_16_Ice_Passages.map
           cmp "data/Maps/$map" "$app/Contents/Resources/Maps/$map"
-          python tools/bullion_vault/package.py --check "$app/Contents/Resources/BundledMods/VERA20kExtended.zip"
+          test ! -e "$app/Contents/Resources/BundledMods"
           for file in vera_ice.mix vera_ice_tiles.ini; do
             cmp "data/Terrain/$file" "$app/Contents/Resources/Terrain/$file"
           done
@@ -804,7 +809,7 @@ jobs:
             || { echo "the program needs $glibc, newer than Ubuntu 22.04's 2.35" >&2; exit 1; }
           map=Arctic_Circle_16_Ice_Passages.map
           cmp "data/Maps/$map" "$root/usr/share/vera20k/Maps/$map"
-          python tools/bullion_vault/package.py --check "$root/usr/share/vera20k/BundledMods/VERA20kExtended.zip"
+          test ! -e "$root/usr/share/vera20k/BundledMods"
           for file in vera_ice.mix vera_ice_tiles.ini; do
             cmp "data/Terrain/$file" "$root/usr/share/vera20k/Terrain/$file"
           done

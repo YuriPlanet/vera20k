@@ -29,6 +29,11 @@ pub struct MindControlLink {
     /// retaliation; 0 when no delay is pending.
     #[serde(default)]
     controlled_threat_frame: i32,
+    /// Phobos `TechnoClass+0x2C1` `MindControlledByAUnit`: set by a
+    /// `ChangeOwner.SetAsMindControl=yes` warhead. Distinct from the native
+    /// controller (`+0x2C0`) and Dominator permanent bit (`+0x2C4`).
+    #[serde(default)]
+    unit_mind_controlled: bool,
 }
 
 /// The world hash folds the controller and ring as it always has, and the
@@ -49,10 +54,23 @@ impl std::hash::Hash for MindControlLink {
             b"phobos-mind-control-threat-delay-v1".hash(hasher);
             self.controlled_threat_frame.hash(hasher);
         }
+        if self.unit_mind_controlled {
+            b"phobos-change-owner-mind-control-v1".hash(hasher);
+        }
     }
 }
 
 impl MindControlLink {
+    /// Marks a warhead `ChangeOwner.SetAsMindControl=yes` transfer.
+    pub fn mark_unit_mind_controlled(&mut self) {
+        self.unit_mind_controlled = true;
+    }
+
+    /// Phobos `TechnoClass+0x2C1` `MindControlledByAUnit`.
+    pub fn unit_mind_controlled(&self) -> bool {
+        self.unit_mind_controlled
+    }
+
     /// The controller takes the object over (`+0x2E8`) and stamps the threat
     /// frame its capture reads.
     pub fn capture(&mut self, controller: u64, threat_frame: i32) {

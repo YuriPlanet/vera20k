@@ -81,14 +81,16 @@ in den Mehrspieler-Regelskürzel ein.
   `0x4DF4A5`).
   `rules/ruleset/config_hash/later_parts.rs` nimmt Nicht-Standardwerte in das
   Mehrspieler-Kürzel auf; die Snapshot-Historie ergänzt alte Spielstände mit
-  Akkumulator 0, Flag false und Ziel-ID `0xFFFFFFFF`.
+  Akkumulator 0, Flag false und Ziel-ID `0xFFFFFFFF`. Boden-`Cell`-Ziele haben
+  in VERA keine AbstractClass-`UniqueID` und verwenden deshalb einen
+  Zellschlüssel mit gesetztem Bit 31 (der aufgelöste Index einer echten Zelle
+  oder ein gemeinsamer Dummy-Zellschlüssel). Dieselbe Zelle setzt daher nicht
+  erneut zurück, eine andere Zelle oder ein Zielverlust schon.
 
 ## Abweichungen
 
-- Auf den Boden gerichtete `Cell`-Befehle tragen Kartenkoordinaten statt einer
-  AbstractClass-`UniqueID`; VERA behandelt sie für `RateDown.Reset` derzeit wie
-  „kein Ziel“, sodass ein Zellziel den Reset-Zweig auslöst.
-- Der Spielstand speichert die letzte Ziel-ID als VERAs stabile native
-  eindeutige ID; alte Spielstände beginnen bei `0xFFFFFFFF`, sodass die erste
+- Der Spielstand speichert die letzte Ziel-ID bei Objektzielen als VERAs stabile
+  native eindeutige ID (bei Boden-`Cell`-Zielen als markierten Zellschlüssel);
+  alte Spielstände beginnen bei `0xFFFFFFFF`, sodass die erste
   `RateDown.Reset`-Zielsetzung nach dem Laden wie bei einem frischen nativen
   Objekt zurücksetzt.

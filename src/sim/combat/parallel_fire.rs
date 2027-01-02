@@ -852,6 +852,7 @@ impl PairReads<'_> {
         let owned = crate::sim::world::shared_owned_by_current_house(self.session, target);
         ![false, true].into_iter().any(|sensed| {
             target.visual_character(
+                self.entities.cloak(target.stable_id()),
                 obj.cloaking_stages(self.rules.general.cloaking_stages),
                 invisible,
                 owned,

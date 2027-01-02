@@ -45,8 +45,6 @@ def signed_fixture(data):
 
 def package_fixture(package):
     (package / signing.LANGUAGES).mkdir(parents=True)
-    (package / "BundledMods").mkdir()
-    (package / "BundledMods/VERA20kExtended.zip").write_bytes(b"mod")
     (package / "Maps").mkdir()
     (package / "Maps/Arctic_Circle_16_Ice_Passages.map").write_bytes(b"ice crossings")
     (package / "Terrain").mkdir()
@@ -170,6 +168,15 @@ class WindowsSigningTests(unittest.TestCase):
             self.assertEqual({path: path.read_bytes() for path in staging.rglob("*") if path.is_file()},
                              original_bytes)
 
+    def test_package_rejects_the_old_extended_bundle(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            package = Path(temporary) / "package"
+            package_fixture(package)
+            (package / "BundledMods").mkdir()
+            (package / "BundledMods/VERA20kExtended.zip").write_bytes(b"old archive")
+            with self.assertRaisesRegex(RuntimeError, "Unexpected files"):
+                signing.package_files(package, signing.PACKAGE_FILES)
+
     def test_the_map_terrain_and_languages_are_checked_like_the_other_package_files(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -184,11 +191,6 @@ class WindowsSigningTests(unittest.TestCase):
                 signing.prepare(package, staging, "0.2.5", "20261102-120000", "vera20k-check", "ISCC")
             signed = root / "signed"
             shutil.copytree(staging, signed)
-            mod = signed / "BundledMods/VERA20kExtended.zip"
-            mod.write_bytes(b"changed")
-            with self.assertRaisesRegex(RuntimeError, "changed the package contents: BundledMods/VERA20kExtended.zip"):
-                signing.check_payload(signed, staging)
-            mod.write_bytes(b"mod")
             tile_file = signed / "Terrain/vera_ice.mix"
             tile_file.write_bytes(b"changed")
             with self.assertRaisesRegex(RuntimeError, "changed the package contents: Terrain/vera_ice.mix"):

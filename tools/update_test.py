@@ -182,13 +182,35 @@ class Game:
     program: Path
     data: Path
     start: list[str]
-    stop: list[str]
+    stop: list[str] | None
     cwd: Path | None = None
     env: dict[str, str] = field(default_factory=dict)
     # Left behind only while an update is unfinished.
     staging: Path | None = None
     started_ns: int = field(init=False, default=0)
     original_hash: str | None = field(init=False, default=None)
+    session: subprocess.Popen | None = field(init=False, default=None)
+
+    def launch(self) -> None:
+        # An AppImage can run as AppRun. Its restart helper starts a new
+        # process group, but stays in the same session as the test launch.
+        env = dict(os.environ, **self.env)
+        if self.stop is None:
+            self.session = subprocess.Popen(self.start, cwd=self.cwd, env=env, start_new_session=True)
+            return
+        # A Windows setup and the game it restarts must not inherit the
+        # step's output. Otherwise the step can hang past its timeout.
+        detached = ({"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+                    if platform() == "windows" else {})
+        subprocess.Popen(self.start, cwd=self.cwd, env=env, **detached)
+
+    def stop_copy(self) -> None:
+        if self.stop is not None:
+            subprocess.run(self.stop, capture_output=True)
+            time.sleep(2)
+        elif self.session is not None:
+            stop_linux_session(self.session)
+            self.session = None
 
     @property
     def log(self) -> Path:
@@ -210,6 +232,27 @@ class Game:
                 if path.is_file():
                     kept[path.relative_to(self.data).as_posix()] = sha256(path)
         return kept
+
+
+def stop_linux_session(leader: subprocess.Popen) -> None:
+    """Stop just this AppImage and its replacement, including after the original exits."""
+    sid = str(leader.pid)
+    result = subprocess.run(["pkill", "-s", sid], capture_output=True)
+    if result.returncode not in (0, 1):  # No matches if the game already exited.
+        result.check_returncode()
+    leader.wait(timeout=15)
+    # The replacement can still hold logs/ra2.lock. A zombie has no open
+    # files and may wait for a different parent to reap it.
+    deadline = time.monotonic() + 15
+    while True:
+        status = subprocess.run(["ps", "--sid", sid, "-o", "stat="], capture_output=True, text=True)
+        if status.returncode not in (0, 1):
+            status.check_returncode()
+        if all(state.startswith("Z") for state in status.stdout.split()):
+            return
+        if time.monotonic() >= deadline:
+            raise SystemExit(f"AppImage test session {sid} still running after shutdown")
+        time.sleep(0.1)
 
 
 def remove_installed() -> None:
@@ -314,9 +357,8 @@ def install(work: Path, release: Path, program: Path, game_folder: Path, quarant
     shutil.copy(program, package / "vera20k")
     for name in ("README.txt", "LICENSE-GPL", "THIRD_PARTY_LICENSES.html"):
         shutil.copyfile(extracted / "squashfs-root/usr/share/doc/vera20k" / name, package / name)
-    # The current packager needs all four directories. Older images may
-    # predate bundled mods or have resources embedded in the program.
-    for name in ("BundledMods", "languages", "Maps", "Terrain"):
+    # Older images may have resources embedded in the program.
+    for name in ("languages", "Maps", "Terrain"):
         folder = extracted / "squashfs-root/usr/share/vera20k" / name
         if folder.is_dir():
             shutil.copytree(folder, package / name)
@@ -324,7 +366,7 @@ def install(work: Path, release: Path, program: Path, game_folder: Path, quarant
             (package / name).mkdir()
     LINUX_IMAGE.parent.mkdir(parents=True, exist_ok=True)
     run("bash", ROOT / ".github/release/linux/appimage.sh", package, LINUX_IMAGE)
-    return Game(LINUX_IMAGE, data, [str(LINUX_IMAGE)], ["pkill", "-x", "vera20k"])
+    return Game(LINUX_IMAGE, data, [str(LINUX_IMAGE)], None)
 
 
 def log_mark(log: Path) -> tuple[bytes, int]:
@@ -371,12 +413,7 @@ def play(game: Game, scenario: str, version: str, attended: bool, require_menu: 
     mark = log_mark(game.log)
     started = time.monotonic()
     game.started_ns = time.time_ns()
-    # On Windows the game would hand the step's output to the setup it starts
-    # and the game that setup restarts, and the step can wait for whichever of
-    # them still holds it, past its own timeout, however the test ended.
-    detached = ({"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
-                if platform() == "windows" else {})
-    subprocess.Popen(game.start, cwd=game.cwd, env=dict(os.environ, **game.env), **detached)
+    game.launch()
     failed = r"Updater: (check failed|updating to \S+ failed|cannot \w+)[^\n]*"
     if scenario == "update":
         if attended:
@@ -414,8 +451,7 @@ def play(game: Game, scenario: str, version: str, attended: bool, require_menu: 
     if scenario != "update":
         # Long enough for an update that was not refused to have replaced it.
         time.sleep(10)
-    subprocess.run(game.stop, capture_output=True)
-    time.sleep(2)
+    game.stop_copy()
     after = sha256(game.program)
     if scenario == "update":
         if after == before:
@@ -575,8 +611,7 @@ def command_run(args) -> None:
                 server.shutdown()
                 if game:
                     # A scenario that failed leaves the game running.
-                    subprocess.run(game.stop, capture_output=True)
-                    time.sleep(2)
+                    game.stop_copy()
                 remove_installed()
     print(f"update test passed: {', '.join(args.scenario)}")
 

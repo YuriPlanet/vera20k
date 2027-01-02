@@ -38,7 +38,7 @@ use scenario_resources::{SavedScenarioResources, SavedScenarioResourcesRef};
 
 use crate::rules::compatibility::RulesCompatibility;
 use crate::sim::intern::InternedId;
-use crate::sim::pathfinding::zone_hierarchy::{ZONE_PRECHECK_LEVELS, ZoneLevelGraph};
+use crate::sim::pathfinding::zone::{ZONE_PRECHECK_LEVELS, ZoneLevelGraph};
 #[cfg(any(test, feature = "test-support"))]
 pub use crate::sim::snapshot_restore::adopt_manager_caches_for_test;
 use crate::sim::snapshot_restore::{
@@ -550,6 +550,8 @@ pub enum SnapshotError {
     MapMismatch { expected: u64, found: u64 },
     #[error("rules hash {found:#018x} does not match active rules {expected:#018x}")]
     RulesMismatch { expected: u64, found: u64 },
+    #[error("fixed ARTMD differs from the saved game")]
+    ArtMismatch,
     #[cfg(any(test, feature = "test-support"))]
     #[error("snapshot map name {found:?} does not match active map {expected:?}")]
     MapNameMismatch { expected: String, found: String },
@@ -786,7 +788,7 @@ impl GameSnapshot {
         rules: &crate::rules::ruleset::RuleSet,
         overlay_registry: &crate::rules::overlay_types::OverlayTypeRegistry,
         terrain: crate::map::resolved_terrain::ResolvedTerrainGrid,
-        speed: crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig,
+        speed: crate::sim::pathfinding::TerrainSpeedConfig,
     ) -> Result<Simulation, SnapshotRestoreError> {
         self.validate_match_cheat_digest(rules)?;
         self.validate_match_cheat_seat(rules)?;
@@ -850,7 +852,7 @@ impl GameSnapshot {
         process: crate::sim::world::SnapshotProcessState<'_>,
         rules: &crate::rules::ruleset::RuleSet,
         terrain_template: crate::map::resolved_terrain::ResolvedTerrainGrid,
-        terrain_speed_config: crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig,
+        terrain_speed_config: crate::sim::pathfinding::TerrainSpeedConfig,
         cells: PlayerSaveCells<'_, '_>,
     ) -> Result<(Simulation, SnapshotMapRestoreOutput), SnapshotRestoreError> {
         self.validate_match_cheat_digest(rules)?;
@@ -870,7 +872,7 @@ impl GameSnapshot {
         process: crate::sim::world::SnapshotProcessState<'_>,
         rules: &crate::rules::ruleset::RuleSet,
         terrain_template: crate::map::resolved_terrain::ResolvedTerrainGrid,
-        terrain_speed_config: crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig,
+        terrain_speed_config: crate::sim::pathfinding::TerrainSpeedConfig,
         cells: PlayerSaveCells<'_, '_>,
     ) -> Result<(Simulation, SnapshotMapRestoreOutput), SnapshotRestoreError> {
         self.validate_match_cheat_seat(rules)?;

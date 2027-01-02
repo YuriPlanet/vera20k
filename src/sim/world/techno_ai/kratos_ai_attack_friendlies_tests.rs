@@ -169,9 +169,17 @@ fn a_negative_weapon_average_does_not_authorize_friendly_fire() {
         let entities = &sim.substrate.entities;
         let unit = entities.get(1).unwrap();
         let damage = crate::sim::combat::combat_weapon::weapon_damage_value(
-            unit, obj, entities, &rules, &sim.interner,
+            unit,
+            obj,
+            entities,
+            &rules,
+            &sim.interner,
         );
         assert!(damage < 0, "{kind} must exercise the misleading average");
-        assert_eq!(check_target(None, false, Some((kind, 0)), true), None, "{kind}");
+        assert_eq!(
+            check_target(None, false, Some((kind, 0)), true),
+            None,
+            "{kind}"
+        );
     }
 }

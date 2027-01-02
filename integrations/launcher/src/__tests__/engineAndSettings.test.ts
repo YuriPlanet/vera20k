@@ -333,6 +333,7 @@ describe('Engine lifecycle, Settings, Updates, Deep Links & Discord RPC', () => 
     expect(mocks.runVeraProbe).not.toHaveBeenCalled();
     finish({ version: '0.5.3:abc123' });
     await booting;
+    await app.enterFullLauncherFromChooser();
     expect(app.state.engine).toMatchObject({ veraBin, ra2Dir, ra2Valid: true });
     expect(mocks.saveConfig).toHaveBeenLastCalledWith(expect.objectContaining({ veraBin, ra2Dir }));
     expect(document.querySelector('.home-ready')).not.toBeNull();

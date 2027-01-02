@@ -558,6 +558,7 @@ fn sight(view: &ClientView<'_>, entity: &GameEntity, status: HotStatus) -> Sight
         sim.resolved_terrain(),
         rules,
         entity,
+        sim.entities().cloak(entity.stable_id()),
         status,
     ) {
         return Sight::Unseen;

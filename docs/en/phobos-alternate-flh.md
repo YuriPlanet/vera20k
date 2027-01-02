@@ -78,8 +78,7 @@ controls it. With Phobos off, VERA keeps the stock transform.
 The stock reader fills `AlternateFLH0` through `AlternateFLH4` for every type;
 each missing entry defaults to the first weapon's FLH, not zero: `Weapon1FLH`
 when `TurretCount` is above zero, else `PrimaryFireFLH`. Phobos'
-`MultiWeapon=yes` makes it `Weapon1FLH` for any type; VERA has not ported
-`MultiWeapon` yet ([guard range](phobos-guard-range.md)). Phobos reads those
+`MultiWeapon=yes` makes it `Weapon1FLH` for any type ([MultiWeapon](phobos-multiweapon.md)). Phobos reads those
 five keys again into a list of its own, with its own number parser, which also
 accepts `$`-prefixed and `h`-suffixed numbers and a space before a comma. It
 then keeps reading `AlternateFLH5`, `AlternateFLH6` and up, and the first of

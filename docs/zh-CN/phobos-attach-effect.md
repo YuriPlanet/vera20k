@@ -70,7 +70,10 @@ LaserTrail.Type=                    ; 保留；尚无 LaserTrail 所有者
 ExpireWeapon=                       ; 效果结束时发射的 WeaponType；
                                     ; ExpireWeapon.TriggerOn=expire/remove/
                                     ; death/discard（逗号分隔标志）
+ExpireWeapon.UseInvokerAsOwner=no   ; 活 invoker 的当前所有者，否则回退 InvokerHouse
 RevengeWeapon=                      ; 对造成伤害的开火者反击的 WeaponType
+RevengeWeapon.AffectsHouse=         ; 所有者/盟友/敌人/中立标志
+RevengeWeapon.UseInvokerAsOwner=no  ; 先判活 invoker 当前所有者，再回退 InvokerHouse
 ReflectDamage=yes/no                ; 把命中反射回开火者
 ReflectDamage.Warhead=              ; 反射时使用的弹头
 ReflectDamage.Override=             ; 固定伤害，而不是镜像
