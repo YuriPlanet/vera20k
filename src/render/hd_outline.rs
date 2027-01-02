@@ -274,6 +274,11 @@ impl<'a> Reference<'a> {
         std::array::from_fn(|c| f32::from(self.rgba[at + c]))
     }
 
+    /// How much of the owner's hue `colour` has.
+    fn hue_of(&self, colour: [f32; 3]) -> f32 {
+        (0..3).map(|c| colour[c] * self.hue[c]).sum()
+    }
+
     fn peak(&self, index: u8) -> f32 {
         self.colour(index).into_iter().fold(5.1, f32::max)
     }
@@ -471,6 +476,38 @@ const EMISSIVE: std::ops::RangeInclusive<u8> = 240..=254;
 /// texels matching the reference red ramp are assigned house-colour indices.
 const HOUSE_REACH_4X: i32 = 3;
 
+/// How far (in 1x pixels) a 4x texel's colour may come from. A smooth 4x
+/// outline lays a figure's edge over the 1x pixels beside it, and those can
+/// have any colour: the original infantry has a dark blue rim.
+const COLOUR_REACH_4X: usize = 2;
+
+/// How much of the owner's hue the most coloured of the other pixels within
+/// [`COLOUR_REACH_4X`] of each 1x pixel has; the lowest `f32` without any.
+fn hue_around(indices: &[u8], [width, height]: [usize; 2], reference: &Reference) -> Vec<f32> {
+    let own: Vec<f32> = indices
+        .iter()
+        .map(|&index| {
+            if index == 0 || HOUSE.contains(&index) || EMISSIVE.contains(&index) {
+                f32::MIN
+            } else {
+                reference.hue_of(reference.colour(index))
+            }
+        })
+        .collect();
+    (0..width * height)
+        .map(|at| {
+            let (x, y) = (at % width, at / width);
+            (y.saturating_sub(COLOUR_REACH_4X)..(y + COLOUR_REACH_4X + 1).min(height))
+                .flat_map(|y| {
+                    &own[y * width + x.saturating_sub(COLOUR_REACH_4X)
+                        ..y * width + (x + COLOUR_REACH_4X + 1).min(width)]
+                })
+                .copied()
+                .fold(f32::MIN, f32::max)
+        })
+        .collect()
+}
+
 /// Compose a 4x SHP frame (`art`, `4*w x 4*h` RGBA in `reference`'s palette)
 /// onto a 4x HD page, keeping the 4x picture's own smooth alpha silhouette and
 /// assigning crisp per-4x-texel house-colour and palette indices.
@@ -516,6 +553,12 @@ pub fn compose_4x(indices: &[u8], size: [u32; 2], art: &[u8], reference: &[u8]) 
         .filter(|i| !(reference.owned && HOUSE.contains(i)) && !EMISSIVE.contains(i))
         .map(|i| (i, reference.colour(i)))
         .collect();
+
+    let hue_around = if frame_has_house {
+        hue_around(indices, [width, height], &reference)
+    } else {
+        Vec::new()
+    };
 
     let max_diff = |a: [f32; 3], b: [f32; 3]| -> f32 {
         (0..3).map(|c| (a[c] - b[c]).abs()).fold(0.0, f32::max)
@@ -592,11 +635,10 @@ pub fn compose_4x(indices: &[u8], size: [u32; 2], art: &[u8], reference: &[u8]) 
                     nearest_safe(colour)
                 };
                 if frame_has_house && near_house[py * width + px] {
-                    let entry = reference.colour(chosen);
-                    let bleed = (0..3)
-                        .map(|c| (colour[c] - entry[c]) * reference.hue[c])
-                        .sum::<f32>()
-                        - BLEED;
+                    let around = reference
+                        .hue_of(reference.colour(chosen))
+                        .max(hue_around[py * width + px]);
+                    let bleed = reference.hue_of(colour) - around - BLEED;
                     if bleed > 0.0 {
                         for c in 0..3 {
                             colour[c] = (colour[c] - bleed * reference.hue[c]).clamp(0.0, 255.0);
@@ -867,5 +909,36 @@ mod tests {
         let packed = frame.pack_scaled(size, 4, 2);
         assert_eq!(packed.len(), 20 * 12 * 5);
         assert_eq!(packed[0], 0);
+    }
+
+    #[test]
+    fn compose_4x_keeps_a_warm_colour_over_the_cool_rim_beside_it() {
+        let mut reference = reference();
+        reference[9 * 4..9 * 4 + 4].copy_from_slice(&[230, 170, 60, 255]);
+        let yellow = [220u8, 165, 60];
+        // The red of the owner's ramp, and a yellow picture over all the rest.
+        let art: Vec<u8> = (0..4 * 20)
+            .flat_map(|at| {
+                let [r, g, b] = if at % 20 < 4 { [190, 0, 0] } else { yellow };
+                [r, g, b, 255]
+            })
+            .collect();
+        // The stored colour of the texel in the middle of the 1x pixel `x`.
+        let shown = |indices: [u8; 5], x: usize| {
+            let frame = compose_4x(&indices, [5, 1], &art, &reference);
+            let at = 20 + x * 4 + 1;
+            let entry = usize::from(frame.indices[at]) * 4;
+            std::array::from_fn::<i32, 3, _>(|c| {
+                i32::from(reference[entry + c]) + 2 * (i32::from(frame.texels[at * 4 + c]) - 128)
+            })
+        };
+        let close = |a: [i32; 3]| (0..3).all(|c| (a[c] - i32::from(yellow[c])).abs() <= 2);
+        // A blue rim pixel next to a yellow one keeps the picture's yellow.
+        assert!(close(shown([20, 5, 9, 9, 9], 1)));
+        // With only blue pixels round it the yellow is the red's bleed.
+        let cut = shown([20, 5, 5, 5, 5], 1);
+        assert!(cut[0] < i32::from(yellow[0]) - 40, "{cut:?}");
+        // A pixel too far from the yellow one is cut as well.
+        assert!(!close(shown([20, 5, 5, 5, 9], 1)));
     }
 }
