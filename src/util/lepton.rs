@@ -332,6 +332,53 @@ pub fn absolute_leptons_to_screen(
     (screen_x as f32, screen_y as f32)
 }
 
+/// Continuous floating-point screen projection of an exact signed XYZ world
+/// lepton coordinate, matching [`absolute_leptons_to_screen`] without per-tick
+/// integer pixel truncation. Presentation only: used by inter-tick unit motion
+/// smoothing so units moving less than a few pixels per tick advance at steady
+/// velocity instead of pausing or double-stepping across integer boundaries.
+pub fn absolute_leptons_to_screen_continuous(
+    world_x_leptons: i32,
+    world_y_leptons: i32,
+    world_z_leptons: i32,
+) -> (f32, f32) {
+    let wx = f64::from(world_x_leptons);
+    let wy = f64::from(world_y_leptons);
+    let sx = (wx - wy) * (30.0 / 256.0);
+    let lift = if world_z_leptons == 0 {
+        0.0
+    } else {
+        let z = f64::from(world_z_leptons);
+        // Retail `AdjustForZ` matches exact 15 px per 104-lepton terrain level
+        // across levels 0..=14 (0..=1456 leptons). Keeping that exact slope on
+        // 0..=1456 keeps every flat terrain level on an exact integer Y row so
+        // isometric diagonal quantization stays phase-locked; above 1456, ease
+        // smoothly at `AdjustForZ`'s scale to stay within 0.5 px at all heights.
+        const LEVEL_14_LEPTONS: f64 = 14.0 * GROUND_LEVEL_HEIGHT_LEPTONS as f64;
+        const ADJUST_FOR_Z_K: f64 = f64::from_bits(0x3FC2_5E53_7434_4960);
+        if z <= LEVEL_14_LEPTONS {
+            z * (15.0 / f64::from(GROUND_LEVEL_HEIGHT_LEPTONS))
+        } else {
+            210.0 + (z - LEVEL_14_LEPTONS) * ADJUST_FOR_Z_K
+        }
+    };
+    let sy = (wx + wy) * (15.0 / 256.0) + f64::from(WORLD_ROW_BIAS_PX) - lift;
+    (sx as f32, sy as f32)
+}
+
+/// Continuous floating-point twin of [`lepton_to_screen_exact_z`].
+pub fn lepton_to_screen_exact_z_continuous(
+    rx: u16,
+    ry: u16,
+    sub_x: SimFixed,
+    sub_y: SimFixed,
+    world_z_leptons: i32,
+) -> (f32, f32) {
+    let world_x = absolute_lepton_axis(rx, sub_x);
+    let world_y = absolute_lepton_axis(ry, sub_y);
+    absolute_leptons_to_screen_continuous(world_x, world_y, world_z_leptons)
+}
+
 /// Compose a native signed CellStruct word and subcell offset before chopping
 /// fractional leptons. This is the shared inverse for packed cell packets;
 /// the original absolute coordinate remains authoritative when one is retained.
@@ -516,5 +563,23 @@ mod tests {
         // numerator from 7.5 to 7 before VERA's common +15 row bias.
         let (sx, sy) = absolute_leptons_to_screen(128, 0, 0);
         assert_eq!((sx, sy), (15.0, 22.0));
+    }
+
+    #[test]
+    fn continuous_projection_matches_cell_centers_across_ground_levels() {
+        for level in 0..=14 {
+            let z = level * GROUND_LEVEL_HEIGHT_LEPTONS;
+            let (nx, ny) = absolute_leptons_to_screen(10 * 256 + 128, 12 * 256 + 128, z);
+            let (cx, cy) = absolute_leptons_to_screen_continuous(10 * 256 + 128, 12 * 256 + 128, z);
+            assert!(
+                (cx - nx).abs() < 1e-4 && (cy - ny).abs() < 1e-4,
+                "level {level}: native=({nx},{ny}) vs continuous=({cx},{cy})"
+            );
+        }
+        // Sub-cell movement varies continuously without per-pixel stepping.
+        let (x0, y0) = absolute_leptons_to_screen_continuous(2560, 2560, 0);
+        let (x1, y1) = absolute_leptons_to_screen_continuous(2564, 2560, 0);
+        assert!((x1 - x0 - 4.0 * 30.0 / 256.0).abs() < 1e-4);
+        assert!((y1 - y0 - 4.0 * 15.0 / 256.0).abs() < 1e-4);
     }
 }

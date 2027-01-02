@@ -83,6 +83,44 @@ pub fn screen_picture_interval(
     }
 }
 
+/// Same as [`screen_picture_interval`], plus a VSync early-wake lead when a
+/// high-refresh display is divided down to an integer multiple of refreshes
+/// near [`PICTURE_INTERVAL`] (for example every 2nd refresh on a 120 Hz screen
+/// when high refresh in battle is off). Anchoring the next wake to
+/// `acquire_done + interval - lead` keeps exact steady frame pacing without
+/// alternating 1-refresh and 2-refresh beats or extra GPU load.
+pub fn screen_picture_cadence(
+    profile: &RetailOptionsProfile,
+    scrolling: bool,
+    draw_work: Duration,
+    monitor_rate: impl FnOnce() -> Option<u32>,
+) -> (Duration, Duration) {
+    if profile.high_refresh_rate_in_battle() || (profile.vsync() && scrolling) {
+        return (
+            screen_picture_interval(profile, scrolling, draw_work, monitor_rate),
+            Duration::ZERO,
+        );
+    }
+    if !profile.vsync() {
+        return (PICTURE_INTERVAL, Duration::ZERO);
+    }
+    let Some(millihertz) = monitor_rate().filter(|rate| (30_000..=1_000_000).contains(rate)) else {
+        return (PICTURE_INTERVAL, Duration::ZERO);
+    };
+    let refresh = Duration::from_nanos(1_000_000_000_000 / u64::from(millihertz));
+    let div = ((PICTURE_INTERVAL.as_nanos() + refresh.as_nanos() / 2) / refresh.as_nanos()).max(1)
+        as u32;
+    let target = refresh.saturating_mul(div);
+    if draw_work > target / 2 {
+        return (PICTURE_INTERVAL, Duration::ZERO);
+    }
+    if div == 1 {
+        (refresh - refresh / 16, Duration::ZERO)
+    } else {
+        (target, refresh / 4)
+    }
+}
+
 /// The same on a menu or lobby page, about 33 draws a second. The pages' own
 /// timers step every 30 ms (`ui::shell::slide::WAVE_TICK_MS`,
 /// `ui::shell::static_reveal::KIND1_TIMER_INTERVAL`), so every step still gets
@@ -344,11 +382,28 @@ impl RedrawGate {
         started: Instant,
         limits: DrawLimits,
     ) {
+        self.record_presented_with_lead(still, started, limits, Duration::ZERO);
+    }
+
+    /// Record a present whose next wake uses `vsync_lead` before an exact
+    /// multi-refresh VSync grid step (`started` should be post-`acquire_frame`
+    /// when `vsync_lead > 0`).
+    pub fn record_presented_with_lead(
+        &mut self,
+        still: Option<StillFrame>,
+        started: Instant,
+        limits: DrawLimits,
+        vsync_lead: Duration,
+    ) {
         self.input_since_present = false;
         self.pointer_since_present = false;
         self.redraw_held = false;
         self.presented = still;
-        let picture_due = next_picture_due(self.last_draw, started, limits);
+        let picture_due = if !vsync_lead.is_zero() {
+            started + limits.picture.saturating_sub(vsync_lead)
+        } else {
+            next_picture_due(self.last_draw, started, limits)
+        };
         self.last_draw = Some(LastDraw {
             started,
             limits,
@@ -711,5 +766,33 @@ mod tests {
             screen_picture_interval(&profile, false, Duration::from_millis(18), || Some(30_000)),
             Duration::from_nanos(1_000_000_000 / 30),
         );
+    }
+
+    #[test]
+    fn vsync_cadence_locks_120hz_to_steady_two_refresh_steps() {
+        let profile = RetailOptionsProfile::default();
+        let refresh = Duration::from_nanos(1_000_000_000_000 / 120_000);
+        let (interval, lead) =
+            screen_picture_cadence(&profile, false, Duration::from_millis(2), || Some(120_000));
+        assert_eq!(interval, refresh * 2);
+        assert_eq!(lead, refresh / 4);
+
+        let mut gate = RedrawGate::default();
+        let limits = DrawLimits {
+            picture: interval,
+            pointer: None,
+        };
+        let mut t = Instant::now();
+        for _ in 0..20 {
+            gate.record_presented_with_lead(None, t, limits, lead);
+            // Still blocked at 1 refresh (8.33 ms) so it cannot alternate 1/2 refreshes.
+            assert_eq!(gate.next_pass(t + refresh), NextPass::Probe);
+            // Ready slightly before 2 refreshes so VSync lands cleanly on every 2nd refresh.
+            assert_eq!(
+                gate.next_pass(t + interval - lead),
+                NextPass::Draw
+            );
+            t += interval;
+        }
     }
 }

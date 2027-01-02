@@ -170,7 +170,16 @@ fn a_ships_rolled_hull_and_turret_turn_together_and_grapple_snaps() {
     grabbed.parasite_infested = true;
     motion.begin_draw(14, Some(0.), 1.5);
     let grapple = VehicleGeometry::read(&grabbed, band, 14, None, None, Some(&motion), || true);
-    assert_eq!(grapple.pose, grabbed.pose);
+    motion.begin_draw(14, Some(1.), 1.5);
+    let settled = VehicleGeometry::read(&grabbed, band, 14, None, None, Some(&motion), || true);
+    assert_eq!(grapple.pose, settled.pose);
+    assert_eq!(
+        crate::app::presentation::render_pose::RenderPose {
+            screen: grabbed.pose.screen,
+            ..grapple.pose
+        },
+        grabbed.pose
+    );
 }
 
 #[test]

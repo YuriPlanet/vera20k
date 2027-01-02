@@ -105,7 +105,8 @@ fn a_smoothed_tank_takes_its_cliff_depth_from_the_cell_it_is_drawn_in() {
         assert!(geometry.sample.is_some(), "smoothed at {fraction}");
         assert_eq!(geometry.depth_xyz, [drawn_x, 640, 0], "at {fraction}");
         // The depth point projects onto the drawn body: 30 and 15 pixels per
-        // 256 leptons, as `project_absolute_lepton_xy` before its chop.
+        // 256 leptons, within half a physical target pixel (`0.5 / zoom`) of
+        // the target-pixel quantized anchor at zoom 2.
         let [dx, dy] = [geometry.depth_xyz[0] - 384, geometry.depth_xyz[1] - 640];
         let under_body = [
             clear.pose.screen[0] + (dx - dy) as f32 * 30.0 / 256.0,
@@ -113,7 +114,7 @@ fn a_smoothed_tank_takes_its_cliff_depth_from_the_cell_it_is_drawn_in() {
         ];
         for axis in 0..2 {
             assert!(
-                (geometry.pose.screen[axis] - under_body[axis]).abs() < 1e-3,
+                (geometry.pose.screen[axis] - under_body[axis]).abs() <= 0.25 + 1e-3,
                 "drawn anchor {:?} vs depth point {under_body:?} at {fraction}",
                 geometry.pose.screen
             );

@@ -65,6 +65,8 @@ fn filter_frame_art() -> bool {
     return abs(camera.zoom - integral) > 1.0 - SPRITE_ZOOM_EXACT_MIN;
 }
 
+const FX_SUBPIXEL: u32 = 512u;
+
 // Frame strips already share one aligned origin. Preserve the spacing
 // between their pieces through the entire zoom range.
 fn vertex_impl(
@@ -83,16 +85,18 @@ fn vertex_impl(
     );
 
     let local: vec2f = quad_pos[idx];
+    let subpixel: bool = (instance.fx_flags & FX_SUBPIXEL) != 0u;
     // Keep the source-to-screen scale exact. Padding a quad while keeping its
     // UV range stretches every sprite independently, distorting pixel spacing
     // and misaligning neighboring terrain texels. Nearest sampling needs no
     // extra coverage; shared world boundaries project to the same screen edge.
     // Corners snap to whole world pixels, then scale by the zoom, so each
     // world pixel is one zoom-sized block (docs/en/zoom-one-pass.md); at zoom 1
-    // this is the plain rounding to target pixels.
+    // this is the plain rounding to target pixels. Smoothed units with
+    // FX_SUBPIXEL keep their target-pixel quantized anchor at zoom > 1.
     let world_rel: vec2f = instance.position + sprite_affine(local * instance.size, instance.affine) - camera.camera_pos;
     var pixel_pos: vec2f = select(
-        world_block_corner(world_rel),
+        world_sprite_corner(world_rel, subpixel),
         world_rel * camera.zoom + camera.subpixel_offset,
         on_frame,
     );
@@ -119,7 +123,7 @@ fn vertex_impl(
     output.frame_width = instance.size.x;
     output.tint = instance.tint_alpha.rgb;
     output.alpha = instance.tint_alpha.a;
-    output.fx_flags = instance.fx_flags;
+    output.fx_flags = instance.fx_flags & ~FX_SUBPIXEL;
     output.fx_params = instance.fx_params;
     output.palette_light = instance.palette_light;
     output.source_palette = instance.source_palette;

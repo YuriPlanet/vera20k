@@ -1180,12 +1180,10 @@ pub(super) fn build_world_instances(
                 if status.is_empty() {
                     return None;
                 }
+                let unit_motion = match_state.match_presentation.effects().unit_motion();
                 status.shift_owner(
-                    match_state
-                        .match_presentation
-                        .effects()
-                        .unit_motion()
-                        .offset(entity.stable_id()),
+                    unit_motion.offset(entity.stable_id()),
+                    unit_motion.has_subpixel(entity.stable_id()),
                 );
                 Some(status)
             })

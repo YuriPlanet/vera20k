@@ -1486,6 +1486,7 @@ impl LocalFramePacer {
         wall_ms: u64,
         ticks: u32,
     ) {
+        let prev_motion = self.motion_frame;
         let interval = if sequenced {
             self.online
                 .as_ref()
@@ -1516,29 +1517,44 @@ impl LocalFramePacer {
                             duration: elapsed.min(4 * FRAME_BUCKET),
                         });
                     }
-                    Some(MotionInterval {
-                        start: now.checked_sub(elapsed)?,
-                        duration,
-                    })
+                    let raw_start = now.checked_sub(elapsed)?;
+                    // `wall_ms` is integer milliseconds, so subtracting it from
+                    // `now` introduces up to ±1 ms of phase jitter between
+                    // consecutive ticks. Chain directly from the previous tick's
+                    // exact deadline whenever steady-state cadence holds.
+                    let start = prev_motion
+                        .filter(|(previous, _)| *previous == native_frame)
+                        .map(|(_, old)| old.start + old.duration)
+                        .filter(|&chained| {
+                            let diff = chained
+                                .checked_duration_since(raw_start)
+                                .or_else(|| raw_start.checked_duration_since(chained))
+                                .unwrap_or(Duration::MAX);
+                            diff <= Duration::from_millis(2)
+                        })
+                        .unwrap_or(raw_start);
+                    Some(MotionInterval { start, duration })
                 })
         };
         // Once sampled, consecutive ticks at this speed keep their visual
-        // timeline. Slow draws suppress repeats; a fluctuating cost mustn't
-        // alternate between this pose and one a full tick ahead. The 90 TPS
-        // preset alternates between intervals differing by one millisecond.
+        // timeline. Keep interpolation active even when ticks are as fast as
+        // or faster than the display interval (e.g. 62.5 TPS or 90 TPS on a
+        // 60 Hz screen) so fractional VSync phases stay smooth without beat
+        // judder; `RedrawGate` separately checks `repeat_fits` before adding
+        // extra in-between redraws. Slow draws still suppress smoothing.
         self.motion_frame = interval
             .map(|span| MotionInterval {
                 duration: span.duration.saturating_mul(ticks),
                 ..span
             })
             .filter(|span| {
-                let continuous = self.motion_frame.is_some_and(|(previous, old)| {
+                let continuous = prev_motion.is_some_and(|(previous, old)| {
                     previous == native_frame
                         && old.duration.abs_diff(span.duration) <= Duration::from_millis(1)
                 });
-                self.debug_speed == 1
-                    && !span.duration.is_zero()
-                    && (continuous || span.repeat_fits(picture_interval, self.draw_work()))
+                let work_fits = !picture_interval.is_zero()
+                    && self.draw_work() <= (picture_interval / 2).max(span.duration / 3);
+                self.debug_speed == 1 && !span.duration.is_zero() && (continuous || work_fits)
             })
             .map(|span| (native_frame.wrapping_add(1), span));
     }
@@ -1731,6 +1747,33 @@ mod tests {
         assert_eq!(pacer.motion_interval(4).unwrap().fraction(now), 1.0);
         pacer.commit_motion_frame(4, 0, None, false, FRAME_BUCKET, now, 120, 1);
         assert!(pacer.motion_interval(5).is_none());
+    }
+
+    #[test]
+    fn fast_timed_speeds_keep_motion_active_and_chain_without_ms_jitter() {
+        let start = Instant::now();
+        let mut pacer = LocalFramePacer::new();
+        pacer.record_admitted_frame(0);
+        // GameSpeed 1 (16 ms = 62.5 TPS) still produces a smooth interval when
+        // draw work fits.
+        pacer.commit_motion_frame(1, 1, None, false, FRAME_BUCKET, start + Duration::from_millis(2), 2, 1);
+        let first = pacer.motion_interval(2).expect("fast timed speed interpolates");
+        assert_eq!(first.duration, FRAME_BUCKET);
+        // Next tick arriving with ±1 ms wall_clock_ms rounding chains directly
+        // from the prior deadline rather than jumping by a millisecond.
+        pacer.record_admitted_frame(16);
+        pacer.commit_motion_frame(
+            2,
+            1,
+            None,
+            false,
+            FRAME_BUCKET,
+            start + Duration::from_millis(18) + Duration::from_micros(600),
+            19,
+            1,
+        );
+        let second = pacer.motion_interval(3).expect("chained interval");
+        assert_eq!(second.start, first.start + first.duration);
     }
 
     fn push_receipt(at: Instant, frame: u32) -> SequencedTiming {

@@ -289,6 +289,7 @@ impl App {
         simulation_allowed: bool,
         catch_up_allowed: bool,
         wait_for_tick: bool,
+        prefer_inline_lightweight: bool,
     ) -> RuntimeServiceResult {
         // A spawn test switch counts what the pass costs this thread.
         let cost = state.external_launch.cost_span();
@@ -298,6 +299,7 @@ impl App {
             simulation_allowed,
             catch_up_allowed,
             wait_for_tick,
+            prefer_inline_lightweight,
         );
         state
             .external_launch
@@ -311,6 +313,7 @@ impl App {
         simulation_allowed: bool,
         catch_up_allowed: bool,
         wait_for_tick: bool,
+        prefer_inline_lightweight: bool,
     ) -> RuntimeServiceResult {
         if state.persistence.pending_load.is_some() {
             return RuntimeServiceResult::default();
@@ -427,8 +430,13 @@ impl App {
                 )
             });
             let fast_catch_up_pass = watcher_catching_up && attempts > 0;
-            let pass =
-                Self::service_match_runtime_once(state, run, simulation_allowed, fast_catch_up_pass);
+            let pass = Self::service_match_runtime_once(
+                state,
+                run,
+                simulation_allowed,
+                fast_catch_up_pass,
+                prefer_inline_lightweight,
+            );
             result.main_tick_admitted |= pass.main_tick_admitted;
             result.screen_shake_offset = pass.screen_shake_offset;
             result.quit_requested |= pass.quit_requested;
@@ -665,6 +673,7 @@ impl App {
         run: &dyn crate::app::RunHost,
         simulation_allowed: bool,
         fast_catch_up_pass: bool,
+        prefer_inline_lightweight: bool,
     ) -> RuntimeServiceResult {
         // A tick the simulation thread ran since the last pass ends here,
         // before anything in this pass reads or routes its result.
@@ -1087,7 +1096,7 @@ impl App {
                     &state.strings, &mut state.audio, &state.settings,
                 );
                 main_tick_admitted =
-                    sim_tick_driver::advance_in_game_runtime(state, scenario_now_ms, false);
+                    sim_tick_driver::advance_in_game_runtime(state, scenario_now_ms, false, false);
             }
             return RuntimeServiceResult {
                 main_tick_admitted,
@@ -1386,7 +1395,8 @@ impl App {
                 scenario_now_ms,
                 None,
             );
-            main_tick_admitted = sim_tick_driver::advance_in_game_runtime(state, scenario_now_ms, false);
+            main_tick_admitted =
+                sim_tick_driver::advance_in_game_runtime(state, scenario_now_ms, false, false);
             if !Self::house_outcome_wait_pending(&state.match_state.sim_runtime)
                 && !crate::app::match_runtime::network_failure::pending(
                     state.frontend.chrome.screen(),
@@ -1665,8 +1675,12 @@ impl App {
                     ..Default::default()
                 };
             }
-            main_tick_admitted =
-                sim_tick_driver::advance_in_game_runtime(state, now_ms, main_tick_pumps_audio);
+            main_tick_admitted = sim_tick_driver::advance_in_game_runtime(
+                state,
+                now_ms,
+                main_tick_pumps_audio,
+                prefer_inline_lightweight,
+            );
             if Self::house_outcome_wait_pending(&state.match_state.sim_runtime)
                 || crate::app::match_runtime::network_failure::pending(
                     state.frontend.chrome.screen(),
@@ -2471,12 +2485,13 @@ impl App {
         let catch_up_allowed = !shell_capture
             .as_deref()
             .is_some_and(|capture| capture.observes_every_frame());
-        let runtime_pass = Self::service_match_runtime(
+        let mut runtime_pass = Self::service_match_runtime(
             state,
             run,
             hidden_run.is_none() && !shell_capture_owns_simulation,
             catch_up_allowed,
             shell_capture.is_some() || hidden_run.is_some(),
+            false,
         );
         if runtime_pass.quit_requested {
             return Ok(FrameRenderOutcome::Unavailable);
@@ -2604,14 +2619,14 @@ impl App {
         // A changed picture is drawn in this same pass, so each drawn frame
         // still follows exactly one match service. The picture is judged by
         // the clock before the draw (`redraw_gate::PictureClock`).
-        let picture_clock = crate::app::match_runtime::redraw_gate::PictureClock::now();
-        let (motion_frame, motion_clock) = unit_draw_clock(
+        let mut picture_clock = crate::app::match_runtime::redraw_gate::PictureClock::now();
+        let (mut motion_frame, mut motion_clock) = unit_draw_clock(
             &state.platform,
             &state.match_state,
             state.settings.render_interpolation(),
             focus_frozen || shell_capture.is_some() || hidden_run.is_some(),
         );
-        let verdict = (pass == FramePass::Probe).then(|| {
+        let mut verdict = (pass == FramePass::Probe).then(|| {
             let phase = motion_clock.map(|span| span.fraction(picture_clock.at));
             let repeat_fits = motion_clock.is_some_and(|span| {
                 span.repeat_fits(
@@ -2835,7 +2850,129 @@ impl App {
             );
             return Ok(FrameRenderOutcome::Unavailable);
         };
-        let screen_wait = Instant::now().saturating_duration_since(acquire_started);
+        let acquire_done = Instant::now();
+        let screen_wait = acquire_done.saturating_duration_since(acquire_started);
+        // VSync (`acquire_frame`) can block for nearly a full display refresh.
+        // If a simulation tick came due (or a lent worker tick finished) while
+        // waiting for the surface, advance it now before drawing so unit motion
+        // does not clamp at `fraction = 1.0`, hold still for a refresh, and
+        // lurch forward on the next one.
+        let post_acquire_due = !unchanged
+            && !focus_frozen
+            && hidden_run.is_none()
+            && shell_capture.is_none()
+            && !shell_capture_owns_simulation
+            && *state.frontend.chrome.screen() == GameScreen::InGame
+            && state.settings.render_interpolation()
+            && !state.match_state.paused()
+            && !state.match_state.menus.is_open()
+            && !state.match_state.control.frame_stopped()
+            && state.match_state.scenario_exit.is_none()
+            && state.match_state.scenario_outcome.is_none()
+            && !Self::house_outcome_wait_pending(&state.match_state.sim_runtime)
+            && !state
+                .match_state
+                .sim_runtime
+                .runtime()
+                .is_some_and(|rt| rt.simulation.session().scenario_paused())
+            && (!state.match_state.match_diagnostics.is_replay_playback()
+                || state.match_state.match_diagnostics.playback_can_advance())
+            && {
+                let lent_ready = state.match_state.sim_runtime.is_lent()
+                    && state.match_state.sim_runtime.pass_may_run(false);
+                let local_due = !state.match_state.sim_runtime.is_lent()
+                    && state
+                        .match_state
+                        .live_network
+                        .as_ref()
+                        .is_none_or(|live| !live.uses_sequenced_lockstep())
+                    && {
+                        let (game_speed, network_fps) =
+                            crate::app::match_runtime::sim_tick::local_pacing_inputs(
+                                &state.match_state.sim_runtime,
+                                state.match_state.live_network.as_ref(),
+                                state
+                                    .match_state
+                                    .match_presentation
+                                    .in_game_options()
+                                    .game_speed as i32,
+                            );
+                        (game_speed != 0 || network_fps.is_some())
+                            && state.platform.frame_pacer.should_admit(
+                                crate::app::match_runtime::frame_pacer::wall_clock_ms(),
+                                game_speed,
+                                network_fps,
+                                false,
+                            )
+                    };
+                let online_due = !state.match_state.sim_runtime.is_lent()
+                    && motion_clock.is_some_and(|span| span.fraction(Instant::now()) >= 1.0)
+                    && state
+                        .match_state
+                        .live_network
+                        .as_ref()
+                        .filter(|live| {
+                            live.uses_sequenced_lockstep() && !live.has_terminal_network_error()
+                        })
+                        .zip(state.match_state.sim_runtime.runtime())
+                        .is_some_and(|(live, rt)| {
+                            live.committed_frontier() >= rt.simulation.session().binary_frame()
+                        });
+                lent_ready || local_due || online_due
+            };
+        if post_acquire_due {
+            let catchup = Self::service_match_runtime(
+                state,
+                run,
+                true,
+                catch_up_allowed,
+                false,
+                true,
+            );
+            if catchup.quit_requested {
+                return Ok(FrameRenderOutcome::Unavailable);
+            }
+            runtime_pass.main_tick_admitted |= catchup.main_tick_admitted;
+            if catchup.main_tick_admitted {
+                runtime_pass.screen_shake_offset = catchup.screen_shake_offset;
+                if verdict == Some(ProbeVerdict::DrawMotion) {
+                    verdict = Some(ProbeVerdict::Draw);
+                }
+            }
+            runtime_pass.completed_frames += catchup.completed_frames;
+            runtime_pass.last_frame_completed |= catchup.last_frame_completed;
+            runtime_pass.watcher_burst_finished |= catchup.watcher_burst_finished;
+            let showing_verdict = state
+                .match_state
+                .scenario_exit
+                .as_ref()
+                .is_some_and(|exit| exit.holding_banner())
+                || crate::app::commander_feedback::verdict_is_waiting_for_clip(
+                    &state.match_state.match_presentation,
+                );
+            if Self::house_outcome_wait_pending(&state.match_state.sim_runtime)
+                || (*state.frontend.chrome.screen() == GameScreen::InGame
+                    && state.match_state.scenario_exit.is_some()
+                    && Self::local_outcome_exit_ready(&state.match_state)
+                    && !showing_verdict)
+            {
+                return Ok(FrameRenderOutcome::Unavailable);
+            }
+            crate::app::presentation::entity_atlases::publish_entity_atlas_growth(
+                &state.renderer,
+                &state.match_state.sim_runtime,
+                &mut state.match_state.match_presentation,
+                &state.process_assets,
+                false,
+            );
+            picture_clock = crate::app::match_runtime::redraw_gate::PictureClock::now();
+            (motion_frame, motion_clock) = unit_draw_clock(
+                &state.platform,
+                &state.match_state,
+                state.settings.render_interpolation(),
+                false,
+            );
+        }
         let view: wgpu::TextureView = output.texture.create_view(&Default::default());
         let mut encoder: wgpu::CommandEncoder =
             state
@@ -3913,10 +4050,12 @@ impl App {
             GameScreen::InGame => {
                 // Sample after acquiring the surface: VSync may have waited
                 // nearly a refresh since the probe judged the picture.
+                let effective_zoom = state.match_state.input.zoom_level()
+                    * state.renderer.frame_scale(state.frontend.chrome.screen());
                 state.match_state.match_presentation.effects_mut().unit_motion_mut().begin_draw(
                     motion_frame,
                     motion_clock.map(|span| span.fraction(Instant::now())),
-                    state.match_state.input.zoom_level(),
+                    effective_zoom,
                 );
                 //53B460 copies the already-composed surface, before this
                 //frame's world replaces it. The effect owns the retained copy.
@@ -4785,7 +4924,7 @@ impl App {
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
         );
-        let limits = crate::app::redraw_policy::draw_limits(
+        let (limits, vsync_lead) = crate::app::redraw_policy::draw_limits(
             &state.platform,
             &state.renderer,
             &state.shell_art,
@@ -4798,10 +4937,15 @@ impl App {
             &state.saved_games,
             status_step,
         );
+        let gate_started = if state.settings.vsync() && battlefield {
+            acquire_done
+        } else {
+            draw_started
+        };
         state
             .platform
             .redraw_gate
-            .record_presented(still, draw_started, limits);
+            .record_presented_with_lead(still, gate_started, limits, vsync_lead);
         if let Some(readback) = pending_gate_audit {
             let pixels = readback.finish(
                 state.renderer.gpu.device(),

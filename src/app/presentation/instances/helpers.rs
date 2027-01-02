@@ -590,17 +590,18 @@ pub(super) fn soft_edge(
         return None;
     };
     let state = &body.draw_state;
+    let subpixel = state.fx_flags & crate::render::draw_state::FX_SUBPIXEL;
     if render_z != RenderZPolicy::ReadWrite
         || body.alpha != 1.0
         || state.native_selector_bits() != 0
-        || state.fx_flags != 0
+        || state.fx_flags & !crate::render::draw_state::FX_SUBPIXEL != 0
         || state.fx_params[0] != 1.0
         || !atlas.is_hd_page(page)
     {
         return None;
     }
     let mut edge = *body;
-    edge.draw_state.fx_flags = crate::render::draw_state::FX_EDGE;
+    edge.draw_state.fx_flags = crate::render::draw_state::FX_EDGE | subpixel;
     Some(edge)
 }
 
