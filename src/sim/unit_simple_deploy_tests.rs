@@ -1042,3 +1042,47 @@ fn deploying_anim_index_uses_floor_power_of_two_direction_slots() {
     assert!(super::deploying_anim_index(20, 0) < 16);
     assert!(super::deploying_anim_index(40, 0) < 32);
 }
+
+/// Phobos `0x7010C1` checks `BunkerLinkedItem` before
+/// `UnitExt::HasAmmoToDeploy`, so an occupant may leave a tank bunker even
+/// when its remaining ammo is outside `Ammo.DeployUnlockMinimumAmount=..
+/// MaximumAmount=`.
+#[test]
+fn bunkered_unit_skips_the_ammo_deploy_lock() {
+    let ini = IniFile::from_str(
+        "[InfantryTypes]\n[AircraftTypes]\n[BuildingTypes]\n\
+         [VehicleTypes]\n0=TANK\n\
+         [TANK]\nStrength=300\nSpeed=6\nIsSimpleDeployer=yes\n\
+         Ammo=5\nInitialAmmo=0\nAmmo.DeployUnlockMinimumAmount=1\n\
+         Locomotor={92612C46-F71F-11d1-AC9F-006008055BB5}\n\
+         SpeedType=Hover\nMovementZone=Fly\n\
+         [Unload]\nRate=0.016\n[Guard]\nRate=0.1\n[Clear]\nBuildable=yes\n",
+    );
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &IniFile::from_str("")).unwrap();
+    assert!(rules.phobos());
+    let mut sim = Simulation::with_seed(0);
+    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+    let id = sim
+        .spawn_object("TANK", "Russians", 10, 10, 0, &rules)
+        .unwrap();
+    assert_eq!(
+        sim.substrate.entities.get(id).unwrap().ammo().unwrap().current(),
+        0
+    );
+    assert!(
+        !sim.can_deploy_slash_unload(id, &rules),
+        "outside a bunker the ammo lock refuses deployment"
+    );
+    sim.substrate
+        .entities
+        .get_mut(id)
+        .unwrap()
+        .bunker
+        .set_bunker_link_for_test(
+            crate::sim::docking::bunker_link::BunkerLink::Installed(999),
+        );
+    assert!(
+        sim.can_deploy_slash_unload(id, &rules),
+        "a tank-bunker occupant skips the ammo deploy lock"
+    );
+}

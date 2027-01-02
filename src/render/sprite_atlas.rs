@@ -3332,7 +3332,12 @@ fn insert_new_object_keys(
                                 Some(rules),
                                 art,
                                 ShpImageKind::Object,
-                            );
+                            )
+                            .map(|mut source| {
+                                source.draw_offsets =
+                                    separate_turret_draw_offsets(art, type_str);
+                                source
+                            });
                             sources.insert((ShpImageKind::Object, synthetic.clone()), source);
                         }
                         if let Some(source) = sources
@@ -4338,6 +4343,14 @@ fn find_shp_source(
         name: found_name.to_string(),
         draw_offsets: art_draw_offsets(art, type_id, kind),
     })
+}
+
+/// A separate `<Image>tur.SHP` shares the unit's ART draw offsets. The
+/// synthetic `{IMAGE}tur` type has no ART entry, so its source must inherit
+/// `XDrawOffset`/`YDrawOffset` from the drawn unit type or the turret and its
+/// shadow shift relative to the body.
+fn separate_turret_draw_offsets(art: Option<&ArtRegistry>, type_id: &str) -> (i32, i32) {
+    art_draw_offsets(art, type_id, ShpImageKind::Object)
 }
 
 /// The art XDrawOffset/YDrawOffset a type's `kind` image is drawn at.

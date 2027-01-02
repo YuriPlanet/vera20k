@@ -1864,9 +1864,10 @@ pub(crate) fn embedded_shp_shadow_piece(
 /// A separate `<Image>tur.shp` carries turret shadows only when the file has
 /// the full 64-frame layout: frames 0..31 are the turret and 32..63 its
 /// shadows. A 32-frame file never has its turret frames treated as a shadow
-/// half.
+/// half. Files with more frames keep the first 64-frame layout the atlas
+/// admits.
 fn separate_turret_shadow_frames(count: u16) -> Option<u16> {
-    (count >= 64).then_some(count)
+    (count >= 64).then_some(64)
 }
 
 /// The second-half frame `body + frames / 2` of the body's SHP, drawn
@@ -3739,6 +3740,11 @@ mod tests {
         assert_eq!(super::separate_turret_shadow_frames(32), None);
         assert_eq!(super::separate_turret_shadow_frames(63), None);
         assert_eq!(super::separate_turret_shadow_frames(64), Some(64));
+        assert_eq!(
+            super::separate_turret_shadow_frames(66),
+            Some(64),
+            "frames past the admitted 64-frame layout do not move the shadow half"
+        );
     }
 
     /// `0x0073CCF4` draws the frame four steps past the heading's bucket and

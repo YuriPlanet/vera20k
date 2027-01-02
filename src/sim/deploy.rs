@@ -472,6 +472,7 @@ pub fn can_deploy_slash_unload(
                 return false;
             }
             if rules.phobos()
+                && !bunkered
                 && !unit_has_ammo_to_deploy(
                     object,
                     entity.ammo().map_or(-1, |ammo| ammo.current()),
