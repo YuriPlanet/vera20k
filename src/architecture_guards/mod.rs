@@ -534,6 +534,8 @@ fn engine_platform_and_process_reads_have_pinned_files() {
         (
             "clock",
             &[
+                // Desktop movie decoding bounds local pipe waits only.
+                "assets/movie_media/h264/process.rs",
                 // Saved-seed names, map cache ages, network transport and
                 // logs. Crash reports, event queries, diagnostic exports
                 // and the watchdog's stall clock never feed simulation state.
@@ -586,6 +588,8 @@ fn engine_platform_and_process_reads_have_pinned_files() {
             "environment",
             &[
                 // Tool and settings paths, and the log filter.
+                // PATH locates the optional H.264 movie tools for playback only.
+                "assets/movie_media/h264/process.rs",
                 "assets/xcc_database.rs",
                 "sim/parity_digest.rs",
                 "util/config.rs",

@@ -33,6 +33,11 @@ pub fn is_link(metadata: &std::fs::Metadata) -> bool {
     metadata.file_type().is_symlink()
 }
 
+/// Scratch storage for readers that need independent file positions.
+/// Each reopen starts at the beginning, unlike a cloned file handle.
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub use tempfile::NamedTempFile;
+
 /// An anonymous scratch file for tools. Closing the handle releases its storage.
 pub fn temporary_file() -> std::io::Result<std::fs::File> {
     #[cfg(target_os = "wasi")]

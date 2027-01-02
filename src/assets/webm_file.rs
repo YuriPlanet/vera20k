@@ -36,16 +36,7 @@ pub const OPUS_SAMPLE_RATE: u32 = 48_000;
 /// (any case) gives way to `.webm`, any other name gains it.
 /// `A00_F00E.BIK` → `A00_F00E.webm`, `A01_P01E` → `A01_P01E.webm`.
 pub fn replacement_name(name: &str) -> String {
-    let stem = name
-        .len()
-        .checked_sub(4)
-        .filter(|&dot| {
-            name.get(dot..)
-                .is_some_and(|extension| extension.eq_ignore_ascii_case(".bik"))
-        })
-        .and_then(|dot| name.get(..dot))
-        .unwrap_or(name);
-    format!("{stem}.webm")
+    crate::assets::movie_media::Replacement::Webm.name(name)
 }
 
 const ID_EBML: u32 = 0x1A45_DFA3;

@@ -112,7 +112,7 @@ core INI files into a fresh mod folder for you, so you don't need any extra tool
 | | Original game (`gamemd.exe`) | VERA20k |
 | --- | --- | --- |
 | Platforms | Windows | Windows, macOS, Linux, Android, and Web (browser) |
-| Game files | MIX, INI, SHP, VXL, CSF, BIK, maps | Same retail files in the same search order, plus PNG/APNG/WebP pictures, `.glb` 3D models, `.opus` audio, `.webm` movies, `strings.ini`, `veraui.ini`, and Wasm modules |
+| Game files | MIX, INI, SHP, VXL, CSF, BIK, maps | Same retail files in the same search order, plus PNG/APNG/WebP pictures, `.glb` 3D models, `.opus` audio, `.webm` and `.mp4` movies, `strings.ini`, `veraui.ini`, and Wasm modules |
 | DLL mods and exe patches | Run inside `gamemd.exe` | Cannot run (VERA20k implements supported extension keys natively and runs sandboxed Wasm modules) |
 | Map size (`Width + Height`) | Up to 512 | Up to 1024 (with waypoints `0`–`18277`, `A`–`ZZZ`) |
 | Players | 8 | Up to 120 in offline Skirmish and random maps; up to 30 in LAN or online matches |
@@ -126,7 +126,7 @@ core INI files into a fresh mod folder for you, so you don't need any extra tool
 - Change costs, health, damage, speed, AI, game modes, and text.
 - Add new units, buildings, weapons, superweapons, and commander personalities.
 - Replace art, sounds, music, and movies using either original formats (`.shp`, `.vxl`,
-  `.wav`, `.aud`, `.bik`) or modern ones (PNG/APNG/WebP, `.glb` 3D models, `.opus`, `.webm`).
+  `.wav`, `.aud`, `.bik`) or modern ones (PNG/APNG/WebP, `.glb` 3D models, `.opus`, `.webm`, `.mp4`).
 - Build larger maps with up to 120 starting positions (up to 120 offline, up to 30 in LAN
   and online matches) and multi-stage custom campaign series (`campaigns/<series>/campaign.ini`).
 - Customize the match HUD layout (`veraui.ini`), battlefield status overlays (`[VeraStatus]`),
@@ -255,7 +255,7 @@ folder — so any mod made to drop into a YR install works from its own folder h
 | `strings.ini`, `strings.<language>.ini` | Overrides individual game texts without replacing `ra2md.csf`. Client-only. See [Changing the game's text](#changing-the-games-text). |
 | `veraui.ini` | Custom match HUD layout and `[VeraStatus]` unit overlays. Client-only. See [interface layout](interface-layout.md). |
 | `veraprofile.json` | Legacy [Play Profile](play-profiles.md). The game ignores this file when loading a mod. |
-| Modern media (`.png`/`.webp`, `.glb`, `.opus`, `.webm`) | Replaces classic sprites, models, audio, and fullscreen/radar movies. See [Art, 3D models, audio, movies, and UI](#art-3d-models-audio-movies-and-ui). |
+| Modern media (`.png`/`.webp`, `.glb`, `.opus`, `.webm`, `.mp4`) | Replaces classic sprites, models, audio, and fullscreen/radar movies. See [Art, 3D models, audio, movies, and UI](#art-3d-models-audio-movies-and-ui). |
 | `hd_art/pack/` | Client-only 2x/4x HD battlefield and sidebar art pack. See [HD art](hd-art.md). |
 | `widescreen/` | Widescreen menu, loading, and score screen PNGs. See [widescreen pictures](widescreen.md). |
 | Loose maps (`.yrm`, `.mpr`) | Listed in Skirmish while the mod is active. (Loose `.map` files in a mod folder aren't auto-listed unless named in a `.pkt` or external client catalog; see [Add a map](#add-a-map).) |
@@ -421,9 +421,9 @@ You can replace any asset in its original format, or use VERA20k's modern format
   any sound effect, voice, EVA line, taunt (`Taunts\*.opus`), or music track — even without
   `audio.bag` or `THEME.MIX` ([Opus sounds and music](opus-audio.md)). Players can also add
   custom background music in `<VERA20k>/musics/` ([custom music](opus-audio.md#custom-music)).
-- **WebM movies & subtitles:** `<name>.webm` (AV1 8-bit 4:2:0 + optional Opus) replaces
-  `<name>.bik` for fullscreen movies (intro, briefings, sneak peeks) and radar clips (browser
-  builds fall back to Bink; [WebM movies](webm-movies.md)). Main-menu background loops still
+- **[Movies](webm-movies.md) and subtitles.** For fullscreen movies and radar clips,
+  VERA tries `<name>.webm` (AV1/Opus), then `<name>.mp4` (H.264/AAC on Windows, macOS
+  and Linux with FFmpeg), then `<name>.bik`. Browsers play only Bink. Main-menu loops still
   require Bink (`ra2ts_l.bik` or `ra2ts_s.bik`, loose or in a mod MIX; VERA tries the slot
   for the current window size first, falls back to the other size, and requires width and
   height within a factor of two so brief wide launcher banners are skipped). Movie subtitles
@@ -891,7 +891,7 @@ Multiplayer matches check compatibility before starting so every player stays in
 | --- | --- |
 | **Must match** | VERA20k version & build, map, effective gameplay INIs (shared by the host on LAN, pinned to the official release in VERA Online rooms, or matched locally in direct `-SPAWN`/campaigns), active extensions (**Ares**, **Phobos**, **NPatch**, **Kratos**, **RA2 Mode**), `mod.ini` loading declarations, theater INIs & terrain tiles (when using a mod), and every mod file not listed as client-only below (including `.mix` archives, `.wav`/`.aud`/`.opus` audio, `.pal` palettes, `.glb` models, `rules.wasm`, and `ui.wasm`). |
 | **Host decides** *(need not match locally)* | **Terrain Deformation**, **Superweapon Limit**, **Building Production Queue**, **No Harvester Auto-Attack**, **Upgrade Crate Limit**, **Extra Upgrade Crates**, **Unit Rebalance**, **Dropships**, `WasmBudget`, and Wasm client automation. *Direct `-SPAWN` launches always play without the Building Production Queue and Dropships.* |
-| **Client-only** *(ignored in mod comparison)* | Top-level `mod.ini` (display metadata only — keep loading declarations identical!), `veraui.ini`, `mod-files.txt`, `strings.ini`, `strings.<language>.ini`, top-level `hd_art/` folder, OS junk files (`.hidden`, `Thumbs.db`, `desktop.ini`, `__MACOSX`), and ASCII-named presentation/doc files anywhere in the mod: text (`.csf`), fonts (`.fnt`), movies (`.bik`, `.webm`, `.vqa`), screen pictures (`.pcx`, `.png`, `.webp`, `.jpg`, `.jpeg`, `.bmp`, `.gif`, `.ico`, `mouse.sha`), and docs (`.txt`, `.md`, `.pdf`, `.rtf`, `.htm`, `.html`, `.url`, `.log`). |
+| **Client-only** *(ignored in mod comparison)* | Top-level `mod.ini` (display metadata only — keep loading declarations identical!), `veraui.ini`, `mod-files.txt`, `strings.ini`, `strings.<language>.ini`, top-level `hd_art/` folder, OS junk files (`.hidden`, `Thumbs.db`, `desktop.ini`, `__MACOSX`), and ASCII-named presentation/doc files anywhere in the mod: text (`.csf`), fonts (`.fnt`), movies (`.bik`, `.webm`, `.mp4`, `.vqa`), screen pictures (`.pcx`, `.png`, `.webp`, `.jpg`, `.jpeg`, `.bmp`, `.gif`, `.ico`, `mouse.sha`), and docs (`.txt`, `.md`, `.pdf`, `.rtf`, `.htm`, `.html`, `.url`, `.log`). |
 
 Important multiplayer details:
 
@@ -1023,7 +1023,7 @@ tell us on [Discord](https://discord.gg/kmjRUn5m5F) or
 - [HD art](hd-art.md): client-only 2x/4x `hd_art/pack/` art packs.
 - [Widescreen pictures](widescreen.md): `widescreen/` and No-mod widescreen PNGs.
 - [Opus sounds and music](opus-audio.md): `.opus` replacements and `<VERA20k>/musics/`.
-- [WebM movies](webm-movies.md) and [movie subtitles](movie-subtitles.md): `.webm` video replacements and subtitle outlines.
+- [WebM and MP4 movies](webm-movies.md) and [movie subtitles](movie-subtitles.md) cover video replacements and subtitle outlines.
 - [Interface layout](interface-layout.md), [sample `veraui.ini`](../examples/veraui.ini), and [status templates](wasm-modules/status-templates.md): match HUD and `[VeraStatus]` overlays.
 - [Lobby player colours](skirmish-colors.md), [end-game screens](ini-end-game-screens.md), [SHP building turrets](ini-shp-turret-anims.md), and [translating](../../src/i18n/README.md).
 

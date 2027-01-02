@@ -1,11 +1,11 @@
-"""Convert the game's Bink movies to AV1 + Opus `.webm` replacements.
+"""Convert the game's Bink movies to AV1/Opus WebM or H.264/AAC MP4.
 
 Reads the movie archives of a Yuri's Revenge folder (movmd03.mix, and Red
 Alert 2's MOVIES01.MIX and MOVIES02.MIX) without changing them, names every
-Bink entry, encodes each to `<NAME>.webm` (docs/en/webm-movies.md), and writes
-a replacement archive of the same name for each: the same entries, every
-`<NAME>.BIK` replaced by `<NAME>.webm`, anything else copied as it is. Drop
-the archives into the game folder in place of the originals.
+Bink entry and writes a new archive of the same name under --out. Each
+`<NAME>.BIK` becomes `<NAME>.webm` or `<NAME>.mp4` (docs/en/webm-movies.md).
+All other entries are copied unchanged. Keep the original archives for
+platforms without the selected decoder.
 
 Archives, not loose files: Yuri's Revenge and Red Alert 2 ship different
 movies under the same names (S01_F00E.BIK is a different film in movmd03.mix
@@ -18,13 +18,14 @@ radar movie pattern, 13.5 million names) and every word in the game's
 executables plus `.BIK` (RENEGADE, EMPRTRLR, WESTLOGO); KEY.INI names the
 archives' key file. An entry no candidate matches is listed and kept as it is.
 
-Encoding: SVT-AV1 `-preset 4 -crf 30`, Opus 96 kbit/s, through ffmpeg
-(libsvtav1 and libopus). Each distinct Bink file is encoded once, into a
-cache named by its SHA-256 under `<out>/cache/`, so a run that stops resumes.
-Every encode is checked: the `.webm` must hold as many video frames as the
-Bink header says.
+By default ffmpeg uses SVT-AV1 `-preset 4 -crf 30` and Opus at 96 kbit/s.
+With --format mp4 it uses libx264 `-preset medium -crf 20` and AAC at
+128 kbit/s. Each distinct Bink file is encoded once per format and settings.
+The cache under `<out>/cache/` lets a stopped run resume. Each encode must
+hold as many video frames as the Bink header says.
 
     python3 -m tools.movies_webm --game-dir DIR --out DIR --jobs 3
+    python3 -m tools.movies_webm --game-dir DIR --out DIR --format mp4
     python3 -m tools.movies_webm --game-dir DIR --out DIR --names-only  # no encode
 
 It reads only the game folder it is given and writes only under --out.
@@ -52,12 +53,14 @@ from tools.mix_reader import MixArchive, crc_engine, mix_id, write_mix
 
 ARCHIVES = ("movmd03.mix", "MOVIES01.MIX", "MOVIES02.MIX")
 EXTRA_NAMES = ("KEY.INI",)
+X264_PRESETS = ("ultrafast", "superfast", "veryfast", "faster", "fast", "medium",
+                "slow", "slower", "veryslow", "placebo")
 
 
-def replacement_name(bink_name: str) -> str:
-    """`A00_F00E.BIK` -> `A00_F00E.webm` (assets::webm_file::replacement_name)."""
+def replacement_name(bink_name: str, fmt: str = "webm") -> str:
+    """Match the engine's replacement lookup for a Bink name or a bare stem."""
     stem = bink_name[:-4] if bink_name.lower().endswith(".bik") else bink_name
-    return f"{stem}.webm"
+    return f"{stem}.{fmt}"
 
 
 def find_file(folder: Path, name: str) -> Path | None:
@@ -136,7 +139,7 @@ class Movie:
         return hashlib.sha256(self.data).hexdigest()
 
 
-def webm_video_frames(path: Path) -> int:
+def video_frames(path: Path) -> int:
     result = subprocess.run(
         ["ffprobe", "-v", "error", "-select_streams", "v:0", "-count_packets",
          "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", str(path)],
@@ -144,26 +147,35 @@ def webm_video_frames(path: Path) -> int:
     return int(result.stdout.strip())
 
 
-def encode(movie: Movie, cache: Path, preset: int, crf: int, audio_rate: str) -> Path:
+def encode(movie: Movie, cache: Path, preset: int | str, crf: int, audio_rate: str,
+           fmt: str = "webm") -> Path:
+    mp4 = fmt == "mp4"
     rate_tag = re.sub(r"[^A-Za-z0-9_-]", "_", audio_rate)
-    target = cache / f"{movie.digest[:24]}_p{preset}_c{crf}_{rate_tag}.webm"
+    target = cache / f"{movie.digest[:24]}_p{preset}_c{crf}_{rate_tag}.{fmt}"
     if target.exists():
         return target
     with tempfile.TemporaryDirectory(dir=cache) as work:
         source = Path(work) / "in.bik"
         source.write_bytes(movie.data)
-        output = Path(work) / "out.webm"
+        output = Path(work) / f"out.{fmt}"
         command = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(source),
-                   "-map", "0:v:0", "-c:v", "libsvtav1", "-preset", str(preset),
-                   "-crf", str(crf), "-pix_fmt", "yuv420p", "-fps_mode", "passthrough",
-                   "-svtav1-params", "lp=4"]
+                   "-map", "0:v:0", "-c:v", "libx264" if mp4 else "libsvtav1",
+                   "-preset", str(preset), "-crf", str(crf), "-pix_fmt", "yuv420p",
+                   "-fps_mode", "passthrough"]
+        if mp4:
+            # A full-range BIKk otherwise produces yuvj420p even with -pix_fmt yuv420p.
+            command += ["-vf", "scale=out_range=tv", "-color_range", "tv", "-movflags", "+faststart"]
+        else:
+            command += ["-svtav1-params", "lp=4"]
         if movie.audio_tracks:
-            command += ["-map", "0:a:0", "-c:a", "libopus", "-b:a", audio_rate]
-        command += ["-f", "webm", str(output)]
+            command += ["-map", "0:a:0", "-c:a", "aac" if mp4 else "libopus", "-b:a", audio_rate]
+            if mp4:
+                command += ["-ar", "48000"]
+        command += ["-f", fmt, str(output)]
         result = subprocess.run(command, capture_output=True, text=True)
         if result.returncode != 0:
             raise RuntimeError(f"ffmpeg failed for {movie.name}: {result.stderr[-2000:]}")
-        frames = webm_video_frames(output)
+        frames = video_frames(output)
         if frames != movie.frames:
             raise RuntimeError(f"{movie.name}: {frames} video frames, Bink has {movie.frames}")
         os.replace(output, target)
@@ -175,12 +187,29 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--game-dir", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--jobs", type=int, default=3)
-    parser.add_argument("--preset", type=int, default=4)
-    parser.add_argument("--crf", type=int, default=30)
-    parser.add_argument("--audio-bitrate", default="96k")
+    parser.add_argument("--format", choices=("webm", "mp4"), default="webm",
+                        help="WebM (AV1/Opus, default) or MP4 (H.264/AAC)")
+    parser.add_argument("--preset", help="SVT-AV1 integer (4) or x264 preset name (medium)")
+    parser.add_argument("--crf", type=int, help="default 30 for WebM, 20 for MP4")
+    parser.add_argument("--audio-bitrate", help="default 96k for WebM, 128k for MP4")
     parser.add_argument("--names-only", action="store_true",
                         help="resolve and list names, encode nothing")
     args = parser.parse_args(argv)
+    if not args.names_only:
+        out = args.out.resolve()
+        if out.is_dir() and args.game_dir.is_dir() and out.samefile(args.game_dir):
+            parser.error("--out must be separate from --game-dir to preserve the original MIX files")
+    if args.format == "mp4":
+        preset = args.preset or "medium"
+        if preset not in X264_PRESETS:
+            parser.error(f"MP4 --preset must be one of {', '.join(X264_PRESETS)}")
+    else:
+        try:
+            preset = int(args.preset) if args.preset is not None else 4
+        except ValueError:
+            parser.error("WebM --preset must be an integer")
+    crf = args.crf if args.crf is not None else (20 if args.format == "mp4" else 30)
+    audio_rate = args.audio_bitrate or ("128k" if args.format == "mp4" else "96k")
 
     for tool in ("ffmpeg", "ffprobe"):
         if not args.names_only and shutil.which(tool) is None:
@@ -230,8 +259,7 @@ def main(argv: list[str] | None = None) -> int:
     encoded: dict[str, Path] = {}
     failures = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        futures = {pool.submit(encode, movie, cache, args.preset, args.crf,
-                               args.audio_bitrate): digest
+        futures = {pool.submit(encode, movie, cache, preset, crf, audio_rate, args.format): digest
                    for digest, movie in sorted(distinct.items(),
                                                key=lambda item: -len(item[1].data))}
         for done, future in enumerate(concurrent.futures.as_completed(futures), 1):
@@ -247,13 +275,13 @@ def main(argv: list[str] | None = None) -> int:
     if failures:
         return 1
 
-    summary = {"archives": {}, "bink_entries": len(binks), "distinct_binks": len(distinct),
-               "unmatched": unmatched}
+    summary = {"format": args.format, "archives": {}, "bink_entries": len(binks),
+               "distinct_binks": len(distinct), "unmatched": unmatched}
     for archive_name, movies in archives.items():
         entries = []
         for movie in movies:
             if movie.is_bink and movie.name and movie.name.endswith(".BIK"):
-                entries.append((mix_id(replacement_name(movie.name)),
+                entries.append((mix_id(replacement_name(movie.name, args.format)),
                                 encoded[movie.digest].read_bytes()))
             else:
                 entries.append((movie.entry_id, movie.data))

@@ -165,14 +165,13 @@ fn play_movie(
     audio.set_movie_audio_held(true, wall_ms);
     audio.set_movie_sounds_suspended(true, wall_ms);
     let voice_volume = (settings.voice_volume()).clamp(0.0, 1.0);
-    let subtitles = crate::app::movie_subtitles::cues_for_movie(process_assets.manager(), stem)
-        .and_then(|cues| {
-            crate::app::movie_subtitles::SubtitleTrack::new(
-                cues,
-                surface.fps_num(),
-                surface.fps_den(),
-            )
-        });
+    let subtitles = crate::app::movie_subtitles::SubtitleTrack::for_movie(
+        process_assets.manager(),
+        stem,
+        surface.media().extension(),
+        surface.fps_num(),
+        surface.fps_den(),
+    );
     let activity = return_to.activity(platform, match_state.session_mode());
     let movie = FullscreenMovie::new(
         surface,

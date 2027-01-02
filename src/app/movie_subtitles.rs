@@ -168,7 +168,11 @@ impl Lines<'_> {
 
 /// `movie`'s cues at descending priority: the interface language, the
 /// selected mod, the installation, then VERA's built-in English table.
-pub fn cues_for_movie(assets: Option<&AssetManager>, movie: &str) -> Option<Vec<Subtitle>> {
+fn cues_for_movie(
+    assets: Option<&AssetManager>,
+    movie: &str,
+    extension: &str,
+) -> Option<Vec<Subtitle>> {
     let (mod_file, game_file) = match assets {
         Some(assets) => (
             source_subtitle_file(assets, true),
@@ -176,7 +180,10 @@ pub fn cues_for_movie(assets: Option<&AssetManager>, movie: &str) -> Option<Vec<
         ),
         None => (None, None),
     };
-    let retail_movie = !assets.is_some_and(|assets| mod_brings_movie(assets, movie));
+    // Only consult the file that opened. A skipped replacement in the mod
+    // must not hide the installation's lines or cause another file read.
+    let retail_movie =
+        !assets.is_some_and(|assets| assets.mod_supplies(&format!("{movie}.{extension}")));
     cues_from(
         crate::i18n::subtitle_file().as_deref(),
         mod_file,
@@ -184,14 +191,6 @@ pub fn cues_for_movie(assets: Option<&AssetManager>, movie: &str) -> Option<Vec<
         retail_movie.then(crate::i18n::builtin_english_subtitles),
         movie,
     )
-}
-
-/// Whether the selected mod supplies `movie` itself, as Bink or as its WebM
-/// replacement: a mod can reuse a retail name for a movie with other lines.
-fn mod_brings_movie(assets: &AssetManager, movie: &str) -> bool {
-    [format!("{movie}.bik"), format!("{movie}.webm")]
-        .iter()
-        .any(|file| assets.mod_supplies(file))
 }
 
 /// The sources in priority order: the interface language's own cues, the
@@ -368,20 +367,42 @@ pub struct SubtitleTrack {
     cues: Vec<Subtitle>,
     next: usize,
     shown: Option<usize>,
-    /// BinkMovie_Open's `60 / (FrameRate / FrameRateDiv)` (+0x24).
-    ticks_per_frame: u32,
+    /// Subtitle ticks per picture, expressed as a ratio.
+    ticks_per_frame: (u64, u32),
 }
 
 impl SubtitleTrack {
+    /// Resolve both the cues and the clock for the file that actually opened.
+    pub fn for_movie(
+        assets: Option<&AssetManager>,
+        movie: &str,
+        extension: &str,
+        fps_num: u32,
+        fps_den: u32,
+    ) -> Option<Self> {
+        let cues = cues_for_movie(assets, movie, extension)?;
+        Self::new(cues, fps_num, fps_den, extension)
+    }
+
     /// RESIDUAL: a movie slower than one frame per second makes gamemd divide
     /// by zero there; VERA shows no subtitles for it.
-    pub fn new(cues: Vec<Subtitle>, fps_num: u32, fps_den: u32) -> Option<Self> {
-        let fps = fps_num.checked_div(fps_den)?;
+    fn new(cues: Vec<Subtitle>, fps_num: u32, fps_den: u32, extension: &str) -> Option<Self> {
+        if fps_den == 0 || fps_num < fps_den {
+            return None;
+        }
+        let ticks_per_frame = if extension == "mp4" {
+            // Only round after scaling the absolute frame number. Rounding
+            // each frame would stop the clock entirely above 60 fps.
+            (60 * u64::from(fps_den), fps_num)
+        } else {
+            // Preserve BinkMovie_Open's integer clock (+0x24) for Bink and WebM.
+            (u64::from(60 / (fps_num / fps_den)), 1)
+        };
         Some(Self {
             cues,
             next: 0,
             shown: None,
-            ticks_per_frame: 60u32.checked_div(fps)?,
+            ticks_per_frame,
         })
     }
 
@@ -392,7 +413,8 @@ impl SubtitleTrack {
 
     /// `0x006C9C96`: radar movies deliver every due cue to their HUD callback.
     pub fn advance_with(&mut self, frame: u32, mut on_cue: impl FnMut(&Subtitle)) {
-        let now = frame.wrapping_mul(self.ticks_per_frame);
+        let (num, den) = self.ticks_per_frame;
+        let now = (u128::from(frame) * u128::from(num) / u128::from(den)) as u32;
         while self.cues.get(self.next).is_some_and(|cue| cue.time <= now) {
             self.shown = Some(self.next);
             self.next += 1;
@@ -632,15 +654,25 @@ mod tests {
         let game = SubtitleRoot::new("game-movies");
         let mod_root = SubtitleRoot::new("mod-movies");
         game.write("A00_F00E.BIK", "retail");
-        let cues = || {
+        let cues = |extension: &str| {
             let assets =
                 AssetManager::from_loose_roots_with_mod_for_test(game.path(), mod_root.path());
-            cues_for_movie(Some(&assets), "A00_F00E")
+            cues_for_movie(Some(&assets), "A00_F00E", extension)
         };
-        assert!(cues().is_some(), "the installation's movie keeps its lines");
-        for own in ["A00_F00E.BIK", "a00_f00e.webm"] {
+        assert!(
+            cues("bik").is_some(),
+            "the installation's movie keeps its lines"
+        );
+        for (own, extension) in [
+            ("A00_F00E.BIK", "bik"),
+            ("a00_f00e.webm", "webm"),
+            ("a00_f00e.Mp4", "mp4"),
+        ] {
             mod_root.write(own, "mod");
-            assert!(cues().is_none(), "{own}");
+            assert!(cues(extension).is_none(), "{own}");
+            if extension != "bik" {
+                assert!(cues("bik").is_some(), "fallback after skipping {own}");
+            }
             std::fs::remove_file(mod_root.path().join(own)).unwrap();
         }
         crate::util::ra2_launch::clear_override();
@@ -671,7 +703,7 @@ mod tests {
     #[test]
     fn cues_for_movie_reaches_builtin_english_per_edition() {
         let first = || {
-            cues_for_movie(None, "A00_F00E").unwrap()[0]
+            cues_for_movie(None, "A00_F00E", "bik").unwrap()[0]
                 .text
                 .clone()
                 .unwrap()
@@ -711,6 +743,26 @@ mod tests {
     }
 
     #[test]
+    fn mp4_cues_follow_fractional_and_high_frame_rates() {
+        for (fps_num, fps_den, frame, time) in [
+            (24, 1, 24, 60),
+            (30000, 1001, 3000, 6006),
+            (120, 1, 120, 60),
+        ] {
+            let cue = Subtitle {
+                time,
+                duration: 1,
+                ..Subtitle::default()
+            };
+            let mut track = SubtitleTrack::new(vec![cue], fps_num, fps_den, "mp4").unwrap();
+            track.advance(frame - 1);
+            assert!(track.shown().is_none());
+            track.advance(frame);
+            assert!(track.shown().is_some());
+        }
+    }
+
+    #[test]
     fn the_shown_cue_follows_bink_frame_time() {
         let cue = |time, duration| Subtitle {
             time,
@@ -719,7 +771,7 @@ mod tests {
         };
         // 15 fps: four ticks per frame.
         let mut track =
-            SubtitleTrack::new(vec![cue(8, 8), cue(8, 100), cue(40, 4)], 15, 1).unwrap();
+            SubtitleTrack::new(vec![cue(8, 8), cue(8, 100), cue(40, 4)], 15, 1, "bik").unwrap();
         track.advance(1);
         assert!(track.shown().is_none());
         // Both cues due at tick 8 are drawn in turn; the later one stays.
@@ -744,6 +796,7 @@ mod tests {
             vec![cue(0, "first"), cue(8, "second"), cue(8, "third")],
             15,
             1,
+            "bik",
         )
         .unwrap();
         let mut delivered = Vec::new();
@@ -764,7 +817,8 @@ mod tests {
         let bytes = file("BeginMovie RADAR\n<Time=00:00:00:00, Text=\"test\">\nEndMovie");
         for _ in 0..2 {
             let mut track =
-                SubtitleTrack::new(movie_subtitles(&bytes, "RADAR").unwrap(), 15, 1).unwrap();
+                SubtitleTrack::new(movie_subtitles(&bytes, "RADAR").unwrap(), 15, 1, "bik")
+                    .unwrap();
             let mut delivered = 0;
             track.advance_with(1, |_| delivered += 1);
             track.advance_with(2, |_| delivered += 1);

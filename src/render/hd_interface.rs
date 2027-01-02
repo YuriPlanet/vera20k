@@ -25,8 +25,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use super::batch::BatchRenderer;
 use super::hd_art::{frame_hash, pack_subdir, read_at_once};
 use super::hd_loader::HdLoader;
-use crate::assets::movie_media::MovieMedia;
-use crate::assets::webm_file::WebmMovie;
+use crate::assets::movie_media::{MovieMedia, REPLACEMENTS};
 
 /// The pack's folders of interface pictures, the sidebar's last (its frame
 /// pieces surround the in-game menus too), and their size over the originals'.
@@ -320,8 +319,8 @@ fn picture_path(hash: u64) -> Option<PathBuf> {
 
 /// The pack's file `interface/<hash>.<extension>` for the game's file `bytes`,
 /// the hash being `hd_art::frame_hash` of 0, 0 and the file.
-fn copy_of(bytes: &[u8], extension: &str) -> Option<(PathBuf, Vec<u8>)> {
-    let name = format!("{:016x}.{extension}", frame_hash(0, 0, bytes));
+fn copy_of(hash: u64, extension: &str) -> Option<(PathBuf, Vec<u8>)> {
+    let name = format!("{hash:016x}.{extension}");
     let path = pack_subdir(FOLDERS[0])?.join(name);
     let path = if extension == "png" {
         super::hd_loader::resolve(&path)?
@@ -338,18 +337,21 @@ fn copy_of(bytes: &[u8], extension: &str) -> Option<(PathBuf, Vec<u8>)> {
 /// frames in order, a whole number of times its canvas
 /// (`render::interface_picture`). None without one.
 pub fn picture_of(bytes: &[u8]) -> Option<Vec<u8>> {
-    Some(copy_of(bytes, "png")?.1)
+    Some(copy_of(frame_hash(0, 0, bytes), "png")?.1)
 }
 
 /// The pack's HD copy of the menu movie whose file is `bytes`: the same
 /// pictures at the same rate, larger (docs/en/webm-movies.md has the format).
 /// None without one.
 pub fn movie(bytes: &[u8]) -> Option<MovieMedia> {
-    let (path, file) = copy_of(bytes, "webm")?;
-    WebmMovie::parse(Arc::from(file))
-        .inspect_err(|err| log::warn!("HD art: skipping {}: {err}", path.display()))
-        .ok()
-        .map(MovieMedia::Webm)
+    let hash = frame_hash(0, 0, bytes);
+    REPLACEMENTS.iter().find_map(|format| {
+        let (path, file) = copy_of(hash, format.extension())?;
+        format
+            .open(&file)
+            .inspect_err(|err| log::warn!("HD art: skipping {}: {err}", path.display()))
+            .ok()
+    })
 }
 
 /// Write `picture` and its line of the manifest to `dump`, unless the pack has

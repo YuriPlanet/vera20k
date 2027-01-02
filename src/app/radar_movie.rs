@@ -17,7 +17,7 @@ use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::match_runtime::session::SessionMode;
 use crate::app::movie_playback::{MovieActivity, MoviePlayback};
-use crate::app::movie_subtitles::{self, SubtitleTrack};
+use crate::app::movie_subtitles::SubtitleTrack;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::presentation::world::{
@@ -106,23 +106,35 @@ pub fn sync_activity(
     presentation: &mut MatchPresentationState,
 ) {
     let activity = activity(platform, session, menu_open);
-    if let Some(player) = presentation.radar_mut().radar_movies_mut().playing.as_mut() {
+    if let Some(player) = presentation
+        .radar_mut()
+        .radar_movies_mut()
+        .head
+        .as_mut()
+        .and_then(|head| head.playing.as_mut())
+    {
         player.set_activity(activity);
     }
 }
 
 struct QueuedMovie {
+    stem: String,
+    pause_simulation: bool,
+}
+
+struct MovieHead {
     surface: Option<BinkMovieSurface>,
+    playing: Option<MoviePlayback>,
     subtitles: Option<SubtitleTrack>,
     pause_simulation: bool,
 }
 
-/// Match-scoped media resources. VecDeque preserves the native FIFO without
-/// the old vector's capacity limit/growth policy affecting admission.
+/// Only the FIFO head owns a decoder, its temporary media and a GPU surface.
+/// VecDeque keeps repeated requests in order without limiting admission.
 #[derive(Default)]
 pub struct RadarMovies {
-    queue: VecDeque<QueuedMovie>,
-    playing: Option<MoviePlayback>,
+    head: Option<Box<MovieHead>>,
+    waiting: VecDeque<QueuedMovie>,
     /// This FIFO's actual684060 credit, independent of other pause callers.
     scenario_hold: bool,
 }
@@ -144,18 +156,52 @@ impl RadarMovies {
         })
     }
 
-    fn finish_playing(&mut self) -> (bool, Option<ScenarioPauseInput>) {
-        self.playing = None;
-        self.queue.pop_front();
-        let has_next = !self.queue.is_empty();
-        //657BFA..657C37 keeps the finishing clip's pause through a queued
-        //transition. The next head draw decides whether that credit changes.
-        let service = if has_next {
-            None
+    fn has_pending(&self) -> bool {
+        self.head.is_some() || !self.waiting.is_empty()
+    }
+
+    fn enqueue(
+        &mut self,
+        stem: &str,
+        pause_simulation: bool,
+        open: impl FnOnce(&str, bool) -> Option<MovieHead>,
+    ) -> bool {
+        if !self.has_pending() {
+            self.head = open(stem, pause_simulation).map(Box::new);
+            return self.head.is_some();
+        }
+        self.waiting.push_back(QueuedMovie {
+            stem: stem.to_owned(),
+            pause_simulation,
+        });
+        true
+    }
+
+    /// Try at most one waiting clip per pass. If it fails and other clips
+    /// remain, leave the housing and pause intact until the next pass.
+    fn finish_playing(
+        &mut self,
+        open: impl FnOnce(&str, bool) -> Option<MovieHead>,
+    ) -> Option<(bool, Option<ScenarioPauseInput>)> {
+        // Release both decoders before starting another.
+        self.head = None;
+        if let Some(request) = self.waiting.pop_front() {
+            self.head = open(&request.stem, request.pause_simulation).map(Box::new);
+        }
+        if self.head.is_some() {
+            //657BFA..657C37 keeps the finishing clip's pause through a queued
+            //transition. The next head draw decides whether that credit changes.
+            Some((true, None))
+        } else if self.waiting.is_empty() {
+            Some((false, self.set_scenario_pause(false)))
         } else {
-            self.set_scenario_pause(false)
-        };
-        (has_next, service)
+            None
+        }
+    }
+
+    fn clear_for_load(&mut self) {
+        self.head = None;
+        self.waiting.clear();
     }
 }
 
@@ -198,13 +244,13 @@ pub fn enqueue(
 }
 
 /// The tail of [`enqueue`], for a caller that already knows the clip's file
-/// name: resolve the media, resolve the cues, append to the FIFO. Everything
+/// name: append to the FIFO and open its head. Everything
 /// after admission — the IncomingTransmission prelude, the housing, the movie
 /// audio, the HUD cue rows and the closing — is [`service`]'s, so a clip added
 /// here plays exactly the way a campaign transmission does.
 ///
-/// Returns whether the clip was admitted. `false` means it is missing or
-/// undecodable; the caller decides what to do with the failed request.
+/// The first clip must open immediately so commander feedback can skip a
+/// broken clip before announcing it. Later clips only need a catalog entry.
 pub(crate) fn enqueue_file(
     presentation: &mut MatchPresentationState,
     process_assets: &ProcessAssets,
@@ -212,14 +258,34 @@ pub(crate) fn enqueue_file(
     stem: &str,
     pause_simulation: bool,
 ) -> bool {
+    let movies = presentation.radar_mut().radar_movies_mut();
+    if movies.has_pending()
+        && !process_assets
+            .manager()
+            .is_some_and(|assets| movie_media::movie_installed(assets, &format!("{stem}.BIK")))
+    {
+        log::info!("Radar movie {stem}.BIK is not installed");
+        return false;
+    }
+    movies.enqueue(stem, pause_simulation, |stem, pause| {
+        open_head(process_assets, renderer, stem, pause)
+    })
+}
+
+fn open_head(
+    process_assets: &ProcessAssets,
+    renderer: &RendererState,
+    stem: &str,
+    pause_simulation: bool,
+) -> Option<MovieHead> {
     let file_name = format!("{stem}.BIK");
-    // `<stem>.webm` plays in its place when installed (docs/en/webm-movies.md).
+    // Prefer WebM, then MP4, when playable (docs/en/webm-movies.md).
     let Some(media) = process_assets
         .manager()
         .and_then(|assets| movie_media::open_movie(assets, &file_name))
     else {
         log::info!("Radar movie {file_name} is not installed");
-        return false;
+        return None;
     };
     match media.and_then(|(media, source)| {
         BinkMovieSurface::from_media(
@@ -233,22 +299,27 @@ pub(crate) fn enqueue_file(
     }) {
         Ok(surface) => {
             // BinkMovie_Open 0x00432750 resolves cues when the clip is admitted.
-            let subtitles = movie_subtitles::cues_for_movie(process_assets.manager(), stem)
-                .and_then(|cues| SubtitleTrack::new(cues, surface.fps_num(), surface.fps_den()));
+            let subtitles = SubtitleTrack::for_movie(
+                process_assets.manager(),
+                stem,
+                surface.media().extension(),
+                surface.fps_num(),
+                surface.fps_den(),
+            );
             log::info!(
                 "Radar movie admitted: {file_name}, source={}, pause={pause_simulation}",
                 surface.source_archive()
             );
-            presentation.radar_mut().radar_movies_mut().queue.push_back(QueuedMovie {
+            Some(MovieHead {
                 surface: Some(surface),
+                playing: None,
                 subtitles,
                 pause_simulation,
-            });
-            true
+            })
         }
         Err(error) => {
             log::warn!("Radar movie {file_name} decode unavailable: {error}");
-            false
+            None
         }
     }
 }
@@ -257,7 +328,7 @@ pub(crate) fn enqueue_file(
 /// running. A caller that adds its own clips waits for this to clear so it
 /// never stacks behind a transmission.
 pub fn has_pending(presentation: &MatchPresentationState) -> bool {
-    !presentation.radar().radar_movies().queue.is_empty()
+    presentation.radar().radar_movies().has_pending()
 }
 
 /// Reconcile117's pause with an open modal. The existing clock is idempotent;
@@ -303,7 +374,7 @@ pub fn service(
             wall_ms,
         );
     }
-    if match_state.match_presentation.radar_mut().radar_movies_mut().queue.is_empty() {
+    if !has_pending(match_state.match_presentation) {
         wind_down_retired(
             platform,
             renderer,
@@ -320,7 +391,7 @@ pub fn service(
         );
         return;
     }
-    play_head(
+    let completed = play_head(
         platform,
         renderer,
         diag,
@@ -334,6 +405,72 @@ pub fn service(
         settings,
         wall_ms,
     );
+    if !completed {
+        return;
+    }
+    let movies = match_state.match_presentation.radar_mut().radar_movies_mut();
+    if let Some((has_next, service)) =
+        movies.finish_playing(|stem, pause| open_head(process_assets, renderer, stem, pause))
+    {
+        match_state
+            .match_presentation
+            .radar_mut()
+            .radar_anim_mut()
+            .expect("radar retirement")
+            .finish_movie(has_next);
+        if has_next {
+            //657BB9..657BE1: EndLooping, MovieOn, phase4 frame25.
+            play_radar_sound_loop(
+                audio,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    match_state.sim_runtime.rules(),
+                ),
+                process_assets,
+                true,
+            );
+        }
+        if let Some(input) = service {
+            match_state.apply_pause_service(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                process_assets,
+                strings,
+                audio,
+                settings,
+                input,
+            );
+        }
+        if !has_next {
+            //657C2C..657C5B: ResumeAfterMovie, EndLooping, MovieOff.
+            audio.retire_movie_audio(wall_ms);
+            play_radar_sound_loop(
+                audio,
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    match_state.sim_runtime.rules(),
+                ),
+                process_assets,
+                false,
+            );
+            set_detail_floor(
+                match_state.as_view(),
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    shell_rules,
+                    match_state.sim_runtime.rules(),
+                ),
+                false,
+            );
+            reconcile_pause_clock(frontend.screen, match_state, wall_ms);
+        }
+    }
 }
 
 /// Whether `RadarClass::AI @ 0x00653850` (vt+0x28) runs this pass. It runs
@@ -460,7 +597,7 @@ fn radar_ai(
     process_assets: &ProcessAssets,
     wall_ms: u64,
 ) {
-    let queued = !match_state.match_presentation.radar_mut().radar_movies_mut().queue.is_empty();
+    let queued = has_pending(match_state.match_presentation);
     let prelude = match_state
         .match_presentation
         .radar_mut().radar_anim_mut()
@@ -580,7 +717,8 @@ pub fn resume_eva_outside_prelude(audio: &mut AppAudioRuntime) {
     }
 }
 
-/// Draw and step the FIFO head once Radar has opened for it.
+/// Draw and step the FIFO head once Radar has opened for it. Return true
+/// when the FIFO can attempt its next clip.
 fn play_head(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -594,21 +732,20 @@ fn play_head(
     audio: &mut AppAudioRuntime,
     settings: &RetailOptionsProfile,
     wall_ms: u64,
-) {
-    let ready = match_state
-        .match_presentation
-        .radar().radar_anim()
-        .is_some_and(|radar| radar.movie_ready_to_draw());
-    if !ready {
-        return;
+) -> bool {
+    let radar = match_state.match_presentation.radar();
+    if !radar
+        .radar_anim()
+        .is_some_and(|radar| radar.movie_ready_to_draw())
+    {
+        return false;
     }
-    let pause = match_state
-        .match_presentation
-        .radar_mut().radar_movies_mut()
-        .queue
-        .front()
-        .expect("nonempty admitted FIFO")
-        .pause_simulation;
+    platform.window.request_redraw();
+    let Some(head) = radar.radar_movies().head.as_ref() else {
+        // A failed open left more requests for this pass.
+        return true;
+    };
+    let pause = head.pause_simulation;
     match_state
         .match_presentation
         .radar_mut().radar_anim_mut()
@@ -640,27 +777,6 @@ fn play_head(
         match_state.session_mode(),
         match_state.flags.menu_open,
     );
-    if match_state
-        .match_presentation
-        .radar_mut().radar_movies_mut()
-        .playing
-        .is_none()
-    {
-        let surface = match_state
-            .match_presentation
-            .radar_mut().radar_movies_mut()
-            .queue
-            .front_mut()
-            .expect("FIFO head")
-            .surface
-            .take()
-            .expect("unstarted head owns video");
-        // Radar's 0x005BF360 callback posts HUD rows instead of a movie overlay.
-        // Its cue cursor stays with the FIFO head and advances only while active.
-        let playback =
-            MoviePlayback::new(surface, audio.movie_mixer(), voice_volume, None, activity);
-        match_state.match_presentation.radar_mut().radar_movies_mut().playing = Some(playback);
-    }
     let movie_origin = match_state
         .match_presentation
         .sidebar_layout_spec()
@@ -669,10 +785,13 @@ fn play_head(
         .match_presentation
         .radar_mut()
         .paint_radar_movie_parts_mut();
-    let playback = radar_movies
-        .playing
-        .as_mut()
-        .expect("started head");
+    let head = radar_movies.head.as_deref_mut().expect("FIFO head");
+    let playback = head.playing.get_or_insert_with(|| {
+        let surface = head.surface.take().expect("unstarted head owns video");
+        // Radar's 0x005BF360 callback posts HUD rows instead of a movie overlay.
+        // Its cue cursor stays with the FIFO head and advances only while active.
+        MoviePlayback::new(surface, audio.movie_mixer(), voice_volume, None, activity)
+    });
     // Both pauses are separate from scenario pause and the audio service gate.
     playback.set_activity(activity);
     playback.set_voice_volume(voice_volume);
@@ -694,12 +813,7 @@ fn play_head(
         );
     let mut due = Vec::new();
     if activity.runs()
-        && let Some(subtitles) = match_state
-            .match_presentation
-            .radar_mut().radar_movies_mut()
-            .queue
-            .front_mut()
-            .and_then(|movie| movie.subtitles.as_mut())
+        && let Some(subtitles) = head.subtitles.as_mut()
     {
         subtitles.advance_with(movie_frame, |cue| {
             if let Some(text) = cue.text.as_ref() {
@@ -729,67 +843,7 @@ fn play_head(
             sounds,
         );
     }
-    if completed {
-        let (has_next, service) = match_state.match_presentation.radar_mut().radar_movies_mut().finish_playing();
-        match_state
-            .match_presentation
-            .radar_mut().radar_anim_mut()
-            .expect("radar retirement")
-            .finish_movie(has_next);
-        if has_next {
-            //657BB9..657BE1: EndLooping, MovieOn, phase4 frame25.
-            play_radar_sound_loop(
-                audio,
-                crate::app::shell_rules::active_rules(
-                    rules_source,
-                    shell_rules,
-                    match_state.sim_runtime.rules(),
-                ),
-                process_assets,
-                true,
-            );
-        }
-        if let Some(input) = service {
-            match_state.apply_pause_service(
-                platform,
-                renderer,
-                diag,
-                frontend,
-                rules_source,
-                shell_rules,
-                process_assets,
-                strings,
-                audio,
-                settings,
-                input,
-            );
-        }
-        if !has_next {
-            //657C2C..657C5B: ResumeAfterMovie, EndLooping, MovieOff.
-            audio.retire_movie_audio(wall_ms);
-            play_radar_sound_loop(
-                audio,
-                crate::app::shell_rules::active_rules(
-                    rules_source,
-                    shell_rules,
-                    match_state.sim_runtime.rules(),
-                ),
-                process_assets,
-                false,
-            );
-            set_detail_floor(
-                match_state.as_view(),
-                crate::app::shell_rules::active_rules(
-                    rules_source,
-                    shell_rules,
-                    match_state.sim_runtime.rules(),
-                ),
-                false,
-            );
-            reconcile_pause_clock(frontend.screen, match_state, wall_ms);
-        }
-    }
-    platform.window.request_redraw();
+    completed
 }
 
 /// The detail floor a radar movie sets: `PlayRadarMovie` stage 2 calls
@@ -833,9 +887,7 @@ pub fn retire_for_load(
     audio: &mut AppAudioRuntime,
     wall_ms: u64,
 ) {
-    let movies = presentation.radar_mut().radar_movies_mut();
-    movies.queue.clear();
-    movies.playing = None;
+    presentation.radar_mut().radar_movies_mut().clear_for_load();
     audio.retire_movie_audio(wall_ms);
 }
 
@@ -1019,6 +1071,67 @@ mod tests {
         sfx.stop_all();
     }
 
+    fn test_head(stem: &str, pause_simulation: bool) -> Option<MovieHead> {
+        (stem != "broken").then_some(MovieHead {
+            surface: None,
+            playing: None,
+            subtitles: None,
+            pause_simulation,
+        })
+    }
+
+    #[test]
+    fn only_the_head_opens_and_broken_clips_never_take_a_pause() {
+        let mut movies = RadarMovies::default();
+        assert!(!movies.enqueue("broken", true, test_head));
+        assert!(movies.head.is_none());
+        assert!(movies.enqueue("first", true, test_head));
+        for stem in ["broken", "next", "broken"] {
+            assert!(movies.enqueue(stem, stem == "next", |_, _| panic!("opened a waiting clip")));
+        }
+        assert_eq!(
+            movies.set_scenario_pause(true),
+            Some(ScenarioPauseInput::Pause)
+        );
+        assert_eq!(movies.finish_playing(test_head), None);
+        assert!(movies.has_pending());
+        assert!(movies.head.is_none());
+        assert!(movies.scenario_hold());
+        assert_eq!(movies.finish_playing(test_head), Some((true, None)));
+        assert!(movies.scenario_hold());
+        assert!(movies.head.as_ref().unwrap().pause_simulation);
+        assert_eq!(movies.set_scenario_pause(true), None);
+        assert_eq!(
+            movies.finish_playing(test_head),
+            Some((false, Some(ScenarioPauseInput::Resume)))
+        );
+        assert!(movies.head.is_none());
+        assert!(!movies.scenario_hold());
+    }
+
+    #[test]
+    fn cancelling_for_load_discards_waiting_clips_and_preserves_the_hold_for_wind_down() {
+        let mut movies = RadarMovies::default();
+        assert!(movies.enqueue("first", true, test_head));
+        assert_eq!(
+            movies.set_scenario_pause(true),
+            Some(ScenarioPauseInput::Pause)
+        );
+        for _ in 0..100 {
+            assert!(movies.enqueue("repeat", false, |_, _| panic!("opened a waiting clip")));
+        }
+        movies.clear_for_load();
+        movies.clear_for_load();
+        assert!(movies.head.is_none());
+        assert!(movies.waiting.is_empty());
+        assert!(movies.scenario_hold());
+        assert_eq!(
+            movies.set_scenario_pause(false),
+            Some(ScenarioPauseInput::Resume)
+        );
+        assert_eq!(movies.set_scenario_pause(false), None);
+    }
+
     #[test]
     fn pause_holds_follow_native_queued_movie_transitions() {
         let controls = crate::test_fixture::json("tools/scenario_pause.json");
@@ -1037,23 +1150,15 @@ mod tests {
                 rules_hash: 0,
             });
             let mut movies = RadarMovies::default();
-            movies.queue.extend(
-                row["clips"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|pause| QueuedMovie {
-                        surface: None,
-                        subtitles: None,
-                        pause_simulation: pause.as_bool().unwrap(),
-                    }),
-            );
+            for pause in row["clips"].as_array().unwrap() {
+                assert!(movies.enqueue("clip", pause.as_bool().unwrap(), test_head));
+            }
             for step in row["steps"].as_array().unwrap() {
                 let input = match step["operation"].as_str().unwrap() {
                     "draw" => {
-                        movies.set_scenario_pause(movies.queue.front().unwrap().pause_simulation)
+                        movies.set_scenario_pause(movies.head.as_ref().unwrap().pause_simulation)
                     }
-                    "finish" => movies.finish_playing().1,
+                    "finish" => movies.finish_playing(test_head).unwrap().1,
                     _ => unreachable!(),
                 };
                 let effects: Vec<TriggerEffect> = input.map_or_else(Vec::new, |input| {

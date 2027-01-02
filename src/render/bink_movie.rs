@@ -1,5 +1,5 @@
-//! Movie surface for shell playback: a Bink movie, or its AV1 `.webm`
-//! replacement (docs/en/webm-movies.md), behind one clock and texture.
+//! Movie surface for shell playback: Bink, AV1/WebM and H.264/MP4
+//! (docs/en/webm-movies.md) share one clock and texture.
 
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
@@ -8,7 +8,10 @@ use std::time::Duration;
 use crate::assets::av1_decode::Av1Decoder;
 use crate::assets::bink_decode::{BinkDecoder, BinkFrame, ColorRange};
 use crate::assets::bink_file::BinkFile;
+use crate::assets::error::AssetError;
 use crate::assets::movie_media::MovieMedia;
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+use crate::assets::movie_media::h264::H264Decoder;
 use crate::render::batch::{BatchRenderer, BatchTexture};
 use crate::render::gpu::GpuContext;
 use crate::render::movie_backdrop::MovieBackdrop;
@@ -23,20 +26,50 @@ pub enum BinkMovieStep {
 enum VideoDecoder {
     Bink(BinkDecoder),
     Av1(Av1Decoder),
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    H264(H264Decoder),
 }
 
 impl VideoDecoder {
-    fn new(media: &MovieMedia) -> Result<Self, crate::assets::error::AssetError> {
+    fn new(media: &MovieMedia) -> Result<Self, AssetError> {
         Ok(match media {
             MovieMedia::Bink(file) => Self::Bink(BinkDecoder::new(&file.header)?),
             MovieMedia::Webm(movie) => Self::Av1(Av1Decoder::new(movie.width, movie.height)?),
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            MovieMedia::Mp4(movie) => Self::H264(H264Decoder::new(movie)?),
         })
     }
 
-    fn decode(&mut self, packet: &[u8]) -> Result<(), crate::assets::error::AssetError> {
-        match self {
-            Self::Bink(decoder) => decoder.decode_frame(packet).map(|_| ()),
-            Self::Av1(decoder) => decoder.decode_frame(packet).map(|_| ()),
+    /// Decode the next picture in display order. False keeps the previous
+    /// picture in this slot when a single packet was rejected.
+    fn decode(&mut self, media: &MovieMedia, index: usize) -> Result<bool, AssetError> {
+        let decoded = match (self, media) {
+            (Self::Bink(decoder), MovieMedia::Bink(file)) => {
+                decoder.decode_frame(file.video_packet(index)?)
+            }
+            (Self::Av1(decoder), MovieMedia::Webm(movie)) => {
+                decoder.decode_frame(movie.video_packet(index)?)
+            }
+            // FFmpeg reorders B-frames. A broken stream has no next packet
+            // we can independently resume at.
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            (Self::H264(decoder), MovieMedia::Mp4(_)) => return decoder.next_frame().map(|_| true),
+            _ => {
+                return Err(AssetError::ParseError {
+                    format: "movie".to_owned(),
+                    detail: "video decoder does not match the movie".to_owned(),
+                });
+            }
+        };
+        match decoded {
+            Ok(_) => Ok(true),
+            Err(err) if index == 0 => Err(err),
+            // Two retail clips contain a single rejected picture. Keep
+            // their last good reference and advance audio and subtitles.
+            Err(err) => {
+                log::warn!("Skipping movie video frame {index}: {err}");
+                Ok(false)
+            }
         }
     }
 
@@ -45,14 +78,19 @@ impl VideoDecoder {
         match self {
             Self::Bink(decoder) => &decoder.cur,
             Self::Av1(decoder) => &decoder.cur,
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            Self::H264(decoder) => &decoder.cur,
         }
     }
 
-    fn flush(&mut self) {
+    fn flush(&mut self, _media: &MovieMedia) -> Result<(), AssetError> {
         match self {
             Self::Bink(decoder) => decoder.flush(),
             Self::Av1(decoder) => decoder.flush(),
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            Self::H264(_) => *self = Self::new(_media)?,
         }
+        Ok(())
     }
 }
 
@@ -83,11 +121,18 @@ impl PicturesAhead {
             let mut next = 1;
             loop {
                 if next >= media.frame_count() {
-                    decoder.flush();
+                    if let Err(err) = decoder.flush(&media) {
+                        log::warn!("Cannot restart menu movie: {err}");
+                        return;
+                    }
                     next = 0;
                 }
-                let packet = media.video_packet(next);
-                if let Err(err) = packet.and_then(|packet| decoder.decode(packet)) {
+                if let Err(err) = decoder.decode(&media, next) {
+                    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+                    if matches!(decoder, VideoDecoder::H264(_)) {
+                        log::warn!("Stopping menu movie at frame {next}: {err}");
+                        return;
+                    }
                     log::warn!("Skipping movie video frame {next}: {err}");
                 }
                 next += 1;
@@ -151,7 +196,7 @@ impl BinkMovieSurface {
         source_archive: String,
         looping: bool,
         filter: wgpu::FilterMode,
-    ) -> Result<Self, crate::assets::error::AssetError> {
+    ) -> Result<Self, AssetError> {
         let media = MovieMedia::Bink(BinkFile::parse(bytes)?);
         Self::from_media(gpu, batch, media, source_archive, looping, filter)
     }
@@ -164,10 +209,11 @@ impl BinkMovieSurface {
         source_archive: String,
         looping: bool,
         filter: wgpu::FilterMode,
-    ) -> Result<Self, crate::assets::error::AssetError> {
+    ) -> Result<Self, AssetError> {
         if !crate::render::gpu::texture_fits(gpu.device(), [media.width(), media.height()]) {
-            return Err(crate::assets::error::AssetError::WebmMovieError {
-                reason: format!(
+            return Err(AssetError::ParseError {
+                format: "movie".to_owned(),
+                detail: format!(
                     "movie {}x{} exceeds GPU texture limit",
                     media.width(),
                     media.height()
@@ -175,7 +221,7 @@ impl BinkMovieSurface {
             });
         }
         let mut decoder = VideoDecoder::new(&media)?;
-        decoder.decode(media.video_packet(0)?)?;
+        decoder.decode(&media, 0)?;
         let rgba = frame_to_rgba(decoder.current());
         let (texture, batch_texture) = batch.create_updatable_texture(
             gpu.device(),
@@ -278,7 +324,7 @@ impl BinkMovieSurface {
         &mut self,
         gpu: &GpuContext,
         elapsed_secs: f64,
-    ) -> Result<BinkMovieStep, crate::assets::error::AssetError> {
+    ) -> Result<BinkMovieStep, AssetError> {
         self.step_with_sound(gpu, elapsed_secs, MovieSoundTiming::Silent)
     }
 
@@ -287,7 +333,7 @@ impl BinkMovieSurface {
         gpu: &GpuContext,
         elapsed_secs: f64,
         sound: MovieSoundTiming,
-    ) -> Result<BinkMovieStep, crate::assets::error::AssetError> {
+    ) -> Result<BinkMovieStep, AssetError> {
         let elapsed = Duration::try_from_secs_f64(elapsed_secs).unwrap_or_default();
         let due = self.clock.frames_due(
             elapsed,
@@ -304,7 +350,7 @@ impl BinkMovieSurface {
         &mut self,
         gpu: &GpuContext,
         due: usize,
-    ) -> Result<BinkMovieStep, crate::assets::error::AssetError> {
+    ) -> Result<BinkMovieStep, AssetError> {
         let decoder = match &mut self.pictures {
             Pictures::Here(decoder) => decoder,
             Pictures::Ahead(ahead) => {
@@ -326,8 +372,8 @@ impl BinkMovieSurface {
         for i in 0..due {
             if self.current_frame >= self.media.frame_count() {
                 if self.looping {
-                    decoder.flush();
-                    decoder.decode(self.media.video_packet(0)?)?;
+                    decoder.flush(&self.media)?;
+                    decoder.decode(&self.media, 0)?;
                     self.current_frame = 1;
                     self.clock = BinkFrameClock::default();
                     changed = true;
@@ -340,13 +386,7 @@ impl BinkMovieSurface {
                 }
                 break;
             }
-            let pkt = self.media.video_packet(self.current_frame)?;
-            match decoder.decode(pkt) {
-                Ok(_) => changed = true,
-                // Two retail clips contain a single rejected picture. The decoder
-                // keeps its last good reference; audio and subtitles keep this slot.
-                Err(err) => log::warn!("Skipping movie video frame {}: {err}", self.current_frame),
-            }
+            changed |= decoder.decode(&self.media, self.current_frame)?;
             self.current_frame += 1;
         }
         if changed {
@@ -505,6 +545,71 @@ fn yuv_to_rgb_jpeg(y: i32, u: i32, v: i32) -> (u8, u8, u8) {
 #[cfg(all(test, tests_render_a_r))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_decoder_can_move_to_the_menu_thread_and_share_its_media() {
+        fn send<T: Send>() {}
+        fn shared<T: Send + Sync>() {}
+        send::<VideoDecoder>();
+        shared::<MovieMedia>();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn check_menu_loop(media: MovieMedia) {
+        let mut decoder = VideoDecoder::new(&media).unwrap();
+        assert!(decoder.decode(&media, 0).unwrap());
+        let first = frame_to_rgba(decoder.current());
+        let count = media.frame_count();
+        let ahead = PicturesAhead::start(Arc::new(media), decoder).unwrap();
+        let picture = || ahead.ready.recv_timeout(Duration::from_secs(10)).unwrap();
+        for decoded in 2..=count {
+            assert_eq!(picture().decoded, decoded);
+        }
+        let restart = picture();
+        assert_eq!(restart.decoded, 1);
+        assert_eq!(restart.rgba, first);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn webm_menu_loop_restarts_after_the_last_picture() {
+        let bytes = crate::test_fixture::bytes("tests/fixtures/webm/solid_sine.webm");
+        let movie = crate::assets::webm_file::WebmMovie::parse(Arc::from(bytes)).unwrap();
+        check_menu_loop(MovieMedia::Webm(movie));
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[test]
+    #[ignore = "requires ffmpeg and ffprobe with the fd protocol"]
+    fn mp4_menu_loop_restarts_after_the_last_picture() {
+        let bytes = crate::test_fixture::bytes("tests/fixtures/h264/solid_sine.mp4");
+        check_menu_loop(MovieMedia::Mp4(
+            crate::assets::movie_media::h264::Mp4Movie::open(bytes).unwrap(),
+        ));
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[test]
+    #[ignore = "requires ffmpeg and ffprobe with the fd protocol"]
+    fn a_short_mp4_stops_the_background_decoder() {
+        let bytes = crate::test_fixture::bytes("tests/fixtures/h264/solid_sine.mp4");
+        let mut movie = crate::assets::movie_media::h264::Mp4Movie::open(bytes).unwrap();
+        let count = movie.frame_count;
+        // The stream ends one picture earlier than the container claims.
+        movie.frame_count += 1;
+        let media = MovieMedia::Mp4(movie);
+        let mut decoder = VideoDecoder::new(&media).unwrap();
+        assert!(decoder.decode(&media, 0).unwrap());
+        let ahead = PicturesAhead::start(Arc::new(media), decoder).unwrap();
+        let picture = || ahead.ready.recv_timeout(Duration::from_secs(10));
+        for decoded in 2..=count {
+            assert_eq!(picture().unwrap().decoded, decoded);
+        }
+        assert!(matches!(
+            picture(),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+        ));
+    }
 
     #[test]
     fn mpeg_black_and_white() {

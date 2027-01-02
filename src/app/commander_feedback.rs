@@ -1262,8 +1262,8 @@ fn contacts(
     spotted
 }
 
-/// Whether `<video>.BIK` or its `.webm` replacement is installed. Catalog
-/// presence only: the payload is read when the clip actually starts.
+/// Whether `<video>.BIK` or a WebM or MP4 replacement is installed.
+/// The payload is read when the clip actually starts.
 fn clip_installed(process_assets: &ProcessAssets, video: &str) -> bool {
     let file_name = format!("{video}.BIK");
     process_assets
