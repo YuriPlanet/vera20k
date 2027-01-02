@@ -41,10 +41,12 @@ Ammo.AutoConvertMaximumAmount=-1   ; Valueable<int>，负数表示无上限
   之后运行，门控为 `rules.phobos()` 且类别不是 Structure。
 - `health_in_threshold` 通过 `Health::compare_ratio` 的掩码 x87 序关系实现
   原生阈值比较。
-- 规则摘要部分 `phobos-convert-auto-v1` 覆盖全部 6 个键，并在 Phobos 生效
-  时折叠偏离默认值的类型值。
+- 规则摘要部分 `phobos-convert-auto-v1` 覆盖全部 8 个键（下面 6 个加上
+  [所属方变化目标](phobos-convert-owner.md)），并在 Phobos 生效时折叠偏离
+  默认值的类型值。
 - 规则与运行时回归测试位于 `rules::phobos_convert_tests` 与
-  `sim::game_entity::type_conversion::auto_tests`。
+  `sim::game_entity::type_conversion::auto_tests`；所属方变化测试位于
+  `sim::game_entity::type_conversion::owner_tests`。
 
 ## 残留差异
 

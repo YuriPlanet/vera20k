@@ -1532,6 +1532,12 @@ impl Simulation {
             stable_id,
             new_owner,
         );
+        // `0x7015C9`'s Foot arm runs before the caller's tracking work: a
+        // human<->computer change converts the Foot through the old type's
+        // keys and fixes its mission, with the old owner still installed.
+        if rules.phobos() {
+            self.phobos_convert_on_owner_change(stable_id, new_owner, rules, effects);
+        }
         phobos_tracking_change_owner(
             &self.substrate.entities,
             &self.substrate.phobos_limbo_control,

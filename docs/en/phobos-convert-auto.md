@@ -45,11 +45,13 @@ Ammo.AutoConvertMaximumAmount=-1   ; Valueable<int>, negative means unbounded
   gated on `rules.phobos()` and non-Structure categories.
 - `health_in_threshold` implements the native threshold comparison through
   `Health::compare_ratio`'s masked x87 ordering.
-- Digest part `phobos-convert-auto-v1` names all six keys and folds per-type
+- Digest part `phobos-convert-auto-v1` names all eight keys (the six below
+  plus the [owner-change targets](phobos-convert-owner.md)) and folds per-type
   values differing from their defaults when Phobos plays.
 - Rules and runtime regression tests live in
   `rules::phobos_convert_tests` and
-  `sim::game_entity::type_conversion::auto_tests`.
+  `sim::game_entity::type_conversion::auto_tests`; the owner-change tests live
+  in `sim::game_entity::type_conversion::owner_tests`.
 
 ## Residuals
 

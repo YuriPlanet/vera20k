@@ -245,6 +245,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Beförderungsanimationen und beförderte Spawns](phobos-promote.md) (`[General]`/`[AudioVisual]`/`[TechnoType]` `Promote.*`)
 - [Passagierbehandlung beim Fahrertod](phobos-driver-killed.md) (`[CombatDamage]`/`[TechnoType]` `DriverKilled.*`)
 - [Automatische Gesundheits- und Munitionsumwandlung](phobos-convert-auto.md) (`[TechnoType]` `Convert.Health.*`, `Ammo.AutoConvert*`)
+- [Besitzerwechsel-Umwandlung](phobos-convert-owner.md) (`[TechnoType]` `Convert.HumanToComputer`, `Convert.ComputerToHuman`)
 
 <a id="reference-only"></a>
 ## Nur zur Referenz

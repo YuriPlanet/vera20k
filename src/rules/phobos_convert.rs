@@ -1,16 +1,24 @@
-//! Phobos `Convert.Health*` and `Ammo.AutoConvert*` TechnoType keys: a Foot
-//! converts to another type when its health ratio or its instance ammo enters
-//! a configured band.
+//! Phobos `Convert.Health*`, `Convert.HumanToComputer`, `Convert.ComputerToHuman`
+//! and `Ammo.AutoConvert*` TechnoType keys: a Foot converts to another type
+//! when its health ratio or its instance ammo enters a configured band, or
+//! when its owner changes between a human and a computer house.
 //!
-//! Readers: `Ext/TechnoType/Body.cpp:1193-1197` (`Convert.Health`,
+//! Readers: `Ext/TechnoType/Body.cpp:1015-1016` (`Convert.HumanToComputer`,
+//! `Convert.ComputerToHuman`), `:1193-1197` (`Convert.Health`,
 //! `Convert.Health.AbovePercent`, `Convert.Health.BelowPercent`, with the
 //! `Above > Below` swap at `:1197`) and `:1155` with `Body.h:794-795`
 //! (`Ammo.AutoConvertType`, `Ammo.AutoConvertMinimumAmount`,
 //! `Ammo.AutoConvertMaximumAmount`). Consumers:
-//! `FootExt::AmmoAutoConvertActions` (`Ext/Foot/Body.cpp:888-909`) and
-//! `FootExt::HealthAutoConvertActions` (`Ext/Foot/Body.cpp:909-927`), from the
-//! `FootClass_AI` tail (`Ext/Techno/Hooks.cpp:42-47`), through
-//! `TechnoExt::IsHealthInThreshold` (`Ext/Techno/Body.cpp:752-759`).
+//! `TechnoClass_Captured_UpdateTracking @ 0x7015C9`'s Foot arm
+//! (`Ext/House/Hooks.cpp:203-300`), `FootExt::AmmoAutoConvertActions`
+//! (`Ext/Foot/Body.cpp:888-909`) and `FootExt::HealthAutoConvertActions`
+//! (`Ext/Foot/Body.cpp:909-927`), the latter two from the `FootClass_AI` tail
+//! (`Ext/Techno/Hooks.cpp:42-47`), through `TechnoExt::IsHealthInThreshold`
+//! (`Ext/Techno/Body.cpp:752-759`).
+//!
+//! - `Convert.HumanToComputer=` awaits an owner change from a human house to
+//!   a computer house; `Convert.ComputerToHuman=` awaits the reverse. Both are
+//!   `Nullable<TechnoTypeClass*>`: absent or `none` disables the conversion.
 //!
 //! - `Convert.Health=` is `Nullable<TechnoTypeClass*>`: absent or `none`
 //!   disables the health arm. The bounds default to `-1.0`; both negative
@@ -24,9 +32,16 @@
 
 use crate::rules::ini_parser::IniSection;
 
-/// The `Convert.Health*` and `Ammo.AutoConvert*` values of one TechnoType.
+/// The `Convert.*` owner-change/health and `Ammo.AutoConvert*` values of one
+/// TechnoType.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PhobosConvert {
+    /// `Convert.HumanToComputer=`: the type a Foot converts to when its owner
+    /// changes from a human house to a computer house; absent or `none`
+    /// disables.
+    pub human_to_computer: Option<String>,
+    /// `Convert.ComputerToHuman=`: the same for a computer-to-human change.
+    pub computer_to_human: Option<String>,
     /// `Convert.Health=`: the type to convert to; absent or `none` disables.
     pub health: Option<String>,
     /// `Convert.Health.AbovePercent=`: the exclusive lower bound of the
@@ -46,6 +61,8 @@ pub struct PhobosConvert {
 impl Default for PhobosConvert {
     fn default() -> Self {
         Self {
+            human_to_computer: None,
+            computer_to_human: None,
             health: None,
             above_percent: -1.0,
             below_percent: -1.0,
@@ -65,6 +82,14 @@ impl PhobosConvert {
             std::mem::swap(&mut above_percent, &mut below_percent);
         }
         Self {
+            human_to_computer: section
+                .read_type_name("Convert.HumanToComputer", 0x800)
+                .filter(|name| !name.eq_ignore_ascii_case("none"))
+                .map(str::to_owned),
+            computer_to_human: section
+                .read_type_name("Convert.ComputerToHuman", 0x800)
+                .filter(|name| !name.eq_ignore_ascii_case("none"))
+                .map(str::to_owned),
             // `Nullable<TechnoTypeClass*>`: a plain Find read, `none` clears.
             health: section
                 .read_type_name("Convert.Health", 0x800)

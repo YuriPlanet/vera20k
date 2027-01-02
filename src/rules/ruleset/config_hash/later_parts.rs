@@ -388,16 +388,15 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
     DigestPart {
         tag: "phobos-driver-killed-v1",
         under: 0x89A5_B05D,
-        keys: &[
-            "DriverKilled.KeptPassengers",
-            "DriverKilled.KillPassengers",
-        ],
+        keys: &["DriverKilled.KeptPassengers", "DriverKilled.KillPassengers"],
         fold: fold_phobos_driver_killed,
     },
     DigestPart {
         tag: "phobos-convert-auto-v1",
         under: 0x89A5_B05D,
         keys: &[
+            "Convert.HumanToComputer",
+            "Convert.ComputerToHuman",
             "Convert.Health",
             "Convert.Health.AbovePercent",
             "Convert.Health.BelowPercent",
@@ -409,14 +408,16 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
     },
 ];
 
-/// Phobos `Convert.Health*` and `Ammo.AutoConvert*`: per-type conversion
-/// targets and bands, folded when Phobos plays and any value differs from its
-/// default.
+/// Phobos `Convert.HumanToComputer`, `Convert.ComputerToHuman`,
+/// `Convert.Health*` and `Ammo.AutoConvert*`: per-type conversion targets and
+/// bands, folded when Phobos plays and any value differs from its default.
 fn fold_phobos_convert_auto(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
     if !rules.phobos() {
         return;
     }
     let default_value = (
+        None::<String>,
+        None::<String>,
         None::<String>,
         (-1.0_f64).to_bits(),
         (-1.0_f64).to_bits(),
@@ -424,12 +425,24 @@ fn fold_phobos_convert_auto(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
         -1,
         -1,
     );
-    let mut types: Vec<(String, Option<String>, u64, u64, Option<String>, i32, i32)> = rules
+    let mut types: Vec<(
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        u64,
+        u64,
+        Option<String>,
+        i32,
+        i32,
+    )> = rules
         .object_list
         .iter()
         .filter_map(|object| {
             let convert = &object.phobos_convert;
             let value = (
+                convert.human_to_computer.clone(),
+                convert.computer_to_human.clone(),
                 convert.health.clone(),
                 convert.above_percent.to_bits(),
                 convert.below_percent.to_bits(),
@@ -446,6 +459,8 @@ fn fold_phobos_convert_auto(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
                     value.3,
                     value.4,
                     value.5,
+                    value.6,
+                    value.7,
                 )
             })
         })
@@ -587,9 +602,7 @@ fn fold_phobos_berzerk_mission(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
     if !rules.phobos() {
         return;
     }
-    if rules.phobos_globals.berzerk_mission
-        != crate::rules::mission_data::MissionType::Hunt
-    {
+    if rules.phobos_globals.berzerk_mission != crate::rules::mission_data::MissionType::Hunt {
         rules.phobos_globals.berzerk_mission.hash(hasher);
     }
 }

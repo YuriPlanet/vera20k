@@ -14,7 +14,9 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::modifiers::set_body_rot;
 use crate::sim::game_entity::attach_effect::reset_self_attach_effect_for_type_change;
 use crate::sim::house_tracking::HouseTracking;
+use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
+use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::jumpjet_movement::jumpjet_move_to;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::{FacingClass, ground_pose};
@@ -578,6 +580,145 @@ impl Simulation {
         }
     }
 
+    /// Phobos `TechnoClass_Captured_UpdateTracking @ 0x7015C9`'s Foot arm
+    /// (`Ext/House/Hooks.cpp:203-300`): on a human<->computer owner change,
+    /// convert through the old type's `Convert.HumanToComputer` /
+    /// `Convert.ComputerToHuman`, then run the mission fix when the old
+    /// owner was computer-controlled. The caller invokes this before the
+    /// house swap, with the old owner still installed.
+    pub(crate) fn phobos_convert_on_owner_change(
+        &mut self,
+        id: u64,
+        new_owner: InternedId,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        let Some(entity) = self.substrate.entities.get(id) else {
+            return;
+        };
+        if entity.category() == EntityCategory::Structure {
+            return;
+        }
+        let old_owner = entity.owner();
+        let policy = self.session.rule_policy();
+        let old_human = self
+            .houses
+            .get(&old_owner)
+            .is_some_and(|house| house.is_controlled_by_human(policy));
+        let new_human = self
+            .houses
+            .get(&new_owner)
+            .is_some_and(|house| house.is_controlled_by_human(policy));
+        if old_human == new_human {
+            return;
+        }
+        let Some(object) = entity_object_type(&self.interner, entity, rules) else {
+            return;
+        };
+        let target_name = if old_human {
+            object.phobos_convert.human_to_computer.clone()
+        } else {
+            object.phobos_convert.computer_to_human.clone()
+        };
+        // The mission fix reads the OLD type's fields, as native passes the
+        // pre-conversion `pType` (`Ext/House/Hooks.cpp:291`).
+        let old_resource_gatherer = object.resource_gatherer;
+        let old_default_to_guard_area = object.default_to_guard_area;
+        if let Some(name) = target_name
+            && let Some(target) = rules.object(&name)
+        {
+            let target = DeliveryType {
+                category: target.category,
+                id: target.id.clone(),
+            };
+            self.convert_techno_type(id, &target, rules, effects);
+        }
+        if !old_human {
+            self.phobos_change_owner_mission_fix(
+                id,
+                old_resource_gatherer,
+                old_default_to_guard_area,
+                rules,
+                effects,
+            );
+        }
+    }
+
+    /// Phobos `TechnoExt::ChangeOwnerMissionFix`
+    /// (`Ext/Techno/Body.Internal.cpp:234-260`): clear the `+0x68F`/`+0x690`
+    /// entry seeks, then unless the Foot still has a radio link or the old
+    /// type gathers resources or sits on Harvest/Sleep/Harmless/Repair,
+    /// override it to Guard, mark the next scan to drop its target and queue
+    /// `AreaGuard`/`Guard` with the immediate flag.
+    ///
+    /// RESIDUAL: native also clears `ShouldScanForTarget` and
+    /// `ShouldGarrisonStructure`; VERA has no owner for either byte.
+    fn phobos_change_owner_mission_fix(
+        &mut self,
+        id: u64,
+        old_resource_gatherer: bool,
+        old_default_to_guard_area: bool,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        let Some(has_links) = self
+            .substrate
+            .entities
+            .get(id)
+            .map(|entity| entity.seldom.radio_contacts.iter_live().next().is_some())
+        else {
+            return;
+        };
+        let mission = self
+            .substrate
+            .entities
+            .mission(id)
+            .and_then(|mission| mission.effective().known());
+        if let Some(entity) = self.substrate.entities.get_mut(id) {
+            entity.seldom.building_entry.clear_mission_fix_seeks();
+        }
+        if has_links || old_resource_gatherer {
+            return;
+        }
+        if matches!(
+            mission,
+            Some(
+                MissionType::Harvest
+                    | MissionType::Sleep
+                    | MissionType::Harmless
+                    | MissionType::Repair
+            )
+        ) {
+            return;
+        }
+        let now = self.session.binary_frame();
+        let _ = self.mission_override_represented(
+            id,
+            crate::sim::mission::authority::OverridePacket {
+                mission: MissionId::from_known(MissionType::Guard),
+                combat_target: None,
+                destination: None,
+            },
+            rules,
+            effects,
+        );
+        if let Some(scan) = self.substrate.entities.passive_scan_mut(id) {
+            scan.ares_lose_target_now();
+        }
+        let guard = if old_default_to_guard_area {
+            MissionType::AreaGuard
+        } else {
+            MissionType::Guard
+        };
+        let _ = self.mission_queue_exact(
+            id,
+            MissionId::from_known(guard),
+            1,
+            now,
+            &crate::sim::mission::authority::LiveReadyInputProvider { rules },
+        );
+    }
+
     /// Phobos `FootExt::AmmoAutoConvertActions` (`Ext/Foot/Body.cpp:888-909`),
     /// called from the `FootClass_AI` tail before the health-band arm: with
     /// `Ammo.AutoConvertType` set and a non-empty band, a Foot whose type has
@@ -701,3 +842,7 @@ fn health_in_threshold(
 #[cfg(all(test, tests_sim_c_g))]
 #[path = "type_conversion_auto_tests.rs"]
 mod auto_tests;
+
+#[cfg(all(test, tests_sim_c_g))]
+#[path = "type_conversion_owner_tests.rs"]
+mod owner_tests;

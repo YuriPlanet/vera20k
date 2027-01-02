@@ -47,10 +47,12 @@ Ammo.AutoConvertMaximumAmount=-1   ; Valueable<int>, negativ bedeutet unbegrenzt
   gegated durch `rules.phobos()` und Nicht-Structure-Kategorien.
 - `health_in_threshold` implementiert den nativen Schwellenvergleich über die
   maskierte x87-Ordnung von `Health::compare_ratio`.
-- Der Digest-Teil `phobos-convert-auto-v1` nennt alle sechs Schlüssel und
+- Der Digest-Teil `phobos-convert-auto-v1` nennt alle acht Schlüssel (die
+  sechs hier plus die [Besitzerwechsel-Ziele](phobos-convert-owner.md)) und
   faltet vom Standard abweichende Typwerte, wenn Phobos aktiv ist.
 - Regel- und Laufzeittests liegen in `rules::phobos_convert_tests` und
-  `sim::game_entity::type_conversion::auto_tests`.
+  `sim::game_entity::type_conversion::auto_tests`; die Besitzerwechsel-Tests
+  liegen in `sim::game_entity::type_conversion::owner_tests`.
 
 ## Restunterschiede
 

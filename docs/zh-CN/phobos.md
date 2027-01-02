@@ -235,6 +235,7 @@ lang: zh-CN
 - [晋升动画与乘员晋升](phobos-promote.md)（`[General]`/`[AudioVisual]`/`[TechnoType]` `Promote.*`）
 - [驾驶员被杀时的乘客处理](phobos-driver-killed.md)（`[CombatDamage]`/`[TechnoType]` `DriverKilled.*`）
 - [血量与弹药自动转换](phobos-convert-auto.md)（`[TechnoType]` `Convert.Health.*`、`Ammo.AutoConvert*`）
+- [所属方变化转换](phobos-convert-owner.md)（`[TechnoType]` `Convert.HumanToComputer`、`Convert.ComputerToHuman`）
 
 <a id="reference-only"></a>
 ## 仅供参考
