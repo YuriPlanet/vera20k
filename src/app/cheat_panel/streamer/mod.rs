@@ -5,10 +5,13 @@ pub use audience::Rematch;
 mod dashboard;
 mod feed;
 mod layout;
+mod likes;
 mod modes;
+mod picker;
+mod presets;
 pub(super) use modes::Guide;
 pub use modes::{Effect, Mode, Page};
-mod presets;
+pub use picker::Source;
 
 use super::{
     CheatPanelAction, CheatPanelData, CheatPanelState, SpawnCatalogEntry, SpawnFilter,
@@ -76,6 +79,12 @@ pub enum Button {
     Pause,
     Resume,
     UseLast,
+    Browse(Source),
+    Pick(usize),
+    Turn(i8),
+    Back,
+    ClearSearch,
+    Likes,
     Row(usize),
     Scroll(i8),
     New,
@@ -93,6 +102,8 @@ pub enum Button {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Field {
     Gift,
+    Threshold,
+    Cooldown,
     Unit,
     Count,
 }
@@ -100,7 +111,9 @@ pub enum Field {
 impl Field {
     pub(super) fn next(self) -> Self {
         match self {
-            Self::Gift => Self::Unit,
+            Self::Gift => Self::Threshold,
+            Self::Threshold => Self::Cooldown,
+            Self::Cooldown => Self::Unit,
             Self::Unit => Self::Count,
             Self::Count => Self::Gift,
         }
@@ -111,6 +124,9 @@ impl Field {
 pub(super) struct Edit {
     pub effect: Effect,
     pub gift: String,
+    pub likes: bool,
+    pub threshold: String,
+    pub cooldown: String,
     pub unit: String,
     pub count: String,
     pub player: usize,
@@ -123,6 +139,9 @@ impl Edit {
     fn from_preset(p: &Preset) -> Self {
         Self {
             gift: p.gift.clone(),
+            likes: p.likes.is_some(),
+            threshold: p.likes.map(|l| l.every.to_string()).unwrap_or_default(),
+            cooldown: p.likes.map(|l| l.cooldown.to_string()).unwrap_or_default(),
             effect: p.effect,
             unit: p.unit.clone(),
             count: p.count.to_string(),
@@ -134,7 +153,8 @@ impl Edit {
 
     pub fn visible(&self, field: Field) -> bool {
         match field {
-            Field::Gift => true,
+            Field::Gift => !self.likes,
+            Field::Threshold | Field::Cooldown => self.likes,
             Field::Unit => self.effect == Effect::Units,
             Field::Count => matches!(self.effect, Effect::Units | Effect::Credits),
         }
@@ -158,6 +178,8 @@ impl Edit {
     pub fn field(&mut self, field: Field) -> &mut String {
         match field {
             Field::Gift => &mut self.gift,
+            Field::Threshold => &mut self.threshold,
+            Field::Cooldown => &mut self.cooldown,
             Field::Unit => {
                 self.exact_unit = false;
                 &mut self.unit
@@ -258,7 +280,8 @@ pub(super) struct Streamer {
     feed: Option<feed::Feed>,
     pub connected: bool,
     pub paused: bool,
-    pub last_gift: Option<String>,
+    pub recent_gifts: VecDeque<picker::Choice>,
+    likes: likes::Meter,
     pub dropped: u32,
     pending: VecDeque<(Instant, Spawn)>,
     next_spawn: Option<Instant>,
@@ -369,7 +392,20 @@ impl Streamer {
             }
             _ => (String::new(), 1),
         };
+        let likes = if e.likes {
+            let rule = likes::LikeRule {
+                every: e.threshold.parse().unwrap_or(0),
+                cooldown: e.cooldown.parse().unwrap_or(0),
+            };
+            if !rule.valid() {
+                return Err("VERA:StreamBadLikes");
+            }
+            Some(rule)
+        } else {
+            None
+        };
         let preset = Preset {
+            likes,
             effect: e.effect,
             gift: e.gift.trim().to_owned(),
             unit,
@@ -396,7 +432,7 @@ impl Streamer {
             Some(self.players.get(p.player - 1)?.clone())
         };
         Some(Spawn {
-            gift: p.gift.clone(),
+            gift: self.trigger_label(p),
             player: p.player,
             test: false,
             rival: None,
@@ -466,10 +502,12 @@ impl Streamer {
     }
 
     fn flush(&mut self, paused: bool) {
+        self.clear_like_queue();
         self.pending.clear();
         self.next_spawn = None;
         if let Some(feed) = &self.feed {
             let mut inbox = feed.lock().unwrap_or_else(|e| e.into_inner());
+            inbox.track_likes = self.like_rule().is_some();
             inbox.transition(paused, self.mode == Mode::Audience);
             self.starting = !paused;
         }
@@ -481,6 +519,7 @@ impl Streamer {
             self.dashboard.dismiss();
         }
         self.live = false;
+        self.likes = likes::Meter::default();
         self.recent = 0;
         self.paused = false;
         self.dashboard.feedback = None;
@@ -552,7 +591,7 @@ impl Streamer {
                 inbox.connected,
                 inbox.closed,
                 !muted && !inbox.accepting(),
-                std::mem::take(&mut inbox.events),
+                inbox.drain(),
                 std::mem::take(&mut inbox.dropped),
             )
         };
@@ -588,6 +627,7 @@ impl Streamer {
         }
         self.connected = connected;
         if muted || starting {
+            self.clear_like_queue();
             changed |= !self.pending.is_empty();
             self.pending.clear();
             self.next_spawn = None;
@@ -604,6 +644,10 @@ impl Streamer {
         }
         for event in events {
             let (gift, viewer) = match event {
+                feed::Event::Likes { count, received } => {
+                    self.add_likes(count, received, now);
+                    continue;
+                }
                 feed::Event::Team {
                     viewer,
                     seat,
@@ -622,7 +666,7 @@ impl Streamer {
                 }
                 feed::Event::Gift(gift, viewer) => (gift, viewer),
             };
-            self.last_gift = Some(gift.label());
+            self.remember_gift(&gift);
             // An explicit ID wins over a name if both refer to the same gift.
             let Some(rule) = self
                 .active_rows()
@@ -646,6 +690,7 @@ impl Streamer {
                 self.notice(gift.label(), tr("VERA:StreamNoPlayer"), false);
             }
         }
+        let mut delivery = None;
         while self.next_spawn.is_none_or(|deadline| now >= deadline)
             && let Some((_, order)) = self.pending.pop_front()
         {
@@ -656,9 +701,15 @@ impl Streamer {
                 continue;
             }
             self.next_spawn = Some(now + GAP);
-            return (true, Some(order));
+            delivery = Some(order);
+            break;
         }
-        (changed, None)
+        if self.like_waiting() {
+            let likes = self.poll_likes(now);
+            changed |= !self.like_waiting();
+            delivery = delivery.or(likes);
+        }
+        (changed || delivery.is_some(), delivery)
     }
 }
 
@@ -698,6 +749,7 @@ impl CheatPanelData {
         stream.dashboard.feedback = None;
         match button {
             Button::Tab(page) => {
+                stream.dashboard.dismiss();
                 stream.page = page;
                 stream.dashboard.browse_page = 0;
             }
@@ -731,7 +783,7 @@ impl CheatPanelData {
                     stream.guide.preview = false;
                     stream.guide.next = None;
                     stream.guide.index = 0;
-                    stream.last_gift = None;
+                    stream.likes = likes::Meter::default();
                     stream.dropped = 0;
                 }
             }
@@ -748,11 +800,26 @@ impl CheatPanelData {
             Button::Pause | Button::Resume if stream.connected => {
                 stream.set_paused(button == Button::Pause);
             }
-            Button::UseLast => {
-                if let Some(name) = &stream.last_gift {
-                    stream.edit.gift.clone_from(name);
+            Button::UseLast if stream.visible(button) => {
+                if let Some(choice) = stream.recent_gifts.front().cloned() {
+                    stream.choose_gift(choice);
                 }
             }
+            Button::ClearSearch => {
+                if let Some(picker) = &mut stream.dashboard.picker {
+                    picker.query.clear();
+                    picker.filter();
+                }
+            }
+            Button::Browse(source) if stream.editing() => stream.browse(source),
+            Button::Pick(slot) if stream.editing() => stream.pick_gift(slot),
+            Button::Back => stream.dashboard.dismiss(),
+            Button::Turn(d) => {
+                if let Some(picker) = &mut stream.dashboard.picker {
+                    picker.turn(d);
+                }
+            }
+            Button::Likes if stream.editing() && !stream.edit.likes => stream.edit_likes(),
             Button::Row(i) => stream.select(Some(i)),
             Button::Scroll(d) => stream.scroll(d),
             Button::New => {

@@ -138,16 +138,40 @@ The game remembers your last mode across matches and restarts. Switching
 modes leaves your custom rules intact. Each new match starts with interactions
 off, except for automatic rematches in a live Audience War series.
 
-**Custom** uses the presets in `StreamerGifts.json` beside `VERA.INI`.
-To change them, stop interactions and choose **Customize**. Select a row
-or **+ New**, enter a gift name or `#ID`, and use the top arrows to choose
-an effect. A numeric ID takes priority over a matching name. **Use last**
-fills in the latest gift. Choose a player and, for map effects, a base or
-waypoint. Check destinations on each map. An unavailable player is never
-replaced by another. **Save preset** selects Custom. To share a row use
-**Copy**. The recipient can **Paste** it and review it before saving.
+### Find a gift or reward screen taps
 
-**Test effect** makes a real change without a gift. Tests and live changes
+Choose **Stop → Customize** to change rules. Select an existing row or
+**+ New** to type a gift name or `#ID`. A numeric ID takes priority over a
+matching name. You can also choose a trigger with these buttons.
+
+- **Find gift** searches a local list by name or numeric ID. Try `Rose`,
+  `#5655` for Rose, or `5879` for Doughnut. The list shows reference coin prices.
+  Prices and available gifts can vary. For gifts outside the list, enter
+  the name or `#ID` directly.
+- **Recent gifts** shows the last 30 distinct gifts received while
+  interactions were live in this match, including gifts without a rule.
+  Click a row to open its preset or start a new one. **Use last** does
+  the same for the newest gift. The picker uses the ID when available.
+  Your existing rules stay unchanged until you save.
+- **Screen taps** sets one shared likes goal for Custom mode. The draft
+  starts at one Rhino tank per 100 likes with a five-second cooldown.
+  Choose 1–999999 likes and 1–300 seconds. All viewers contribute.
+  The compact window shows progress from the likes reported by TikFinity.
+
+Use the top arrows to choose the effect. Select a player and, for map
+effects, a base or waypoint. Check destinations on each map. An unavailable
+player is never replaced by another. **Save preset** selects **Custom**
+and saves to `StreamerGifts.json` beside `VERA.INI`. To share a row use
+**Copy**. The recipient can **Paste** it and review it before saving.
+Return to **Play** and press **Start interactions** to use the new rules.
+
+Gifts take priority over tap rewards. Extra likes carry toward the next
+goal. One earned reward can wait during cooldown and further completed
+goals count as skipped. Pausing clears the waiting reward and ignores new
+likes, keeping partial progress. Stopping or losing the connection resets
+progress.
+
+**Test effect** makes a real change without a gift or likes. Tests and live changes
 end replay recording for this match. Credits are capped at 5,000 per
 group. A shield protects nearby, unprotected friendly machines and
 buildings for 150 game frames under standard rules. It leaves infantry

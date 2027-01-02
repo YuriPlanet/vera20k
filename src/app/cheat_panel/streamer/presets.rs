@@ -1,6 +1,6 @@
 //! Only preset definitions are persistent. Player zero is local, the remaining
 //! numbers select opponents in match order. House names never leave the match.
-use super::{Effect, valid_name};
+use super::{Effect, likes::LikeRule, valid_name};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -13,6 +13,9 @@ const MAX_FILE: u64 = 64 * 1024;
 #[serde(deny_unknown_fields)]
 pub(in crate::app::cheat_panel) struct Preset {
     pub gift: String,
+    // An empty gift key belongs exclusively to the optional likes rule.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub likes: Option<LikeRule>,
     #[serde(default, skip_serializing_if = "Effect::is_units")]
     pub effect: Effect,
     pub unit: String,
@@ -23,12 +26,17 @@ pub(in crate::app::cheat_panel) struct Preset {
 
 impl Preset {
     pub fn valid(&self) -> bool {
-        valid_name(&self.gift)
-            && self.gift.trim() == self.gift
-            && self
-                .gift
-                .strip_prefix('#')
-                .is_none_or(|n| n.parse::<u64>().is_ok_and(|v| v > 0 && v.to_string() == n))
+        let trigger_ok = if let Some(likes) = self.likes {
+            self.gift.is_empty() && likes.valid()
+        } else {
+            valid_name(&self.gift)
+                && self.gift.trim() == self.gift
+                && self
+                    .gift
+                    .strip_prefix('#')
+                    .is_none_or(|n| n.parse::<u64>().is_ok_and(|v| v > 0 && v.to_string() == n))
+        };
+        trigger_ok
             && self.valid_reward()
             && self.player < 256
             && self
@@ -62,6 +70,7 @@ pub(super) fn starter_set() -> Vec<Preset> {
     .into_iter()
     .map(|(gift, unit, count, player)| Preset {
         gift: gift.to_owned(),
+        likes: None,
         unit: unit.to_owned(),
         effect: Effect::Units,
         count,
