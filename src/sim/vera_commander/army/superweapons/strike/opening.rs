@@ -35,13 +35,20 @@ pub(super) fn committed(sim: &Simulation, owner: InternedId, weapon: &ObjectType
     })
 }
 
-fn remainder(online: bool, balance: Option<i32>, price: i32) -> i32 {
-    if online {
-        0
-    } else {
-        balance.unwrap_or(price).max(0)
+// A paid building waiting for placement still owns the next slot. Once
+// placed, the same slot is accounted for by the active count instead.
+fn remainder(required: i32, online: i32, balance: Option<i32>, price: i32) -> i32 {
+    let missing = required.saturating_sub(online);
+    if missing <= 0 {
+        return 0;
     }
+    balance
+        .unwrap_or(price)
+        .max(0)
+        .saturating_add(price.saturating_mul(missing - 1))
 }
+
+const OPENING_PLANTS: i32 = 3;
 
 // Estimate the same unpaid bill for the sender and for its partner.
 // Recheck the remaining balance, even while the building is in production.
@@ -57,12 +64,13 @@ pub(super) fn reserve(
     };
     let masks =
         CountryBuildMasks::for_country(rules, sim.interner().resolve(house.house_type_id()));
-    let owing = |list: &[String]| {
+    let owing = |list: &[String], required| {
         let has = |id| list.iter().any(|name| sim.interner().get(name) == Some(id));
         let online = list
             .iter()
             .filter_map(|name| sim.interner().get(name))
-            .any(|id| house.tracking().active_count(EntityCategory::Structure, id) > 0);
+            .map(|id| house.tracking().active_count(EntityCategory::Structure, id))
+            .fold(0i32, i32::saturating_add);
         let balance = sim
             .production()
             .factories()
@@ -74,15 +82,21 @@ pub(super) fn reserve(
             .iter()
             .filter_map(|name| rules.object(name))
             .find(|ty| candidate_allowed(ty, masks, house.side_index(), true, rules))
-            .map_or(0, |ty| sim.cost_of(owner, ty, rules));
-        remainder(online, balance, price)
+            .map_or(0, |ty| sim.cost_of(owner, ty, rules).max(0));
+        (remainder(required, online, balance, price), price)
     };
-    // Allow another launcher's worth for power and a cash cushion.
-    sim.cost_of(owner, launcher, rules)
-        .max(1)
-        .saturating_mul(2)
-        .saturating_add(owing(&rules.build_radar_types))
-        .saturating_add(owing(&rules.build_tech_types))
+    // The opening already budgets for power. Only the part of the
+    // allowance beyond those extra plants is a standing cash cushion.
+    let launcher = sim.cost_of(owner, launcher, rules).max(1);
+    let (power, plant) = owing(&rules.build_power_types, OPENING_PLANTS);
+    let cushion = launcher
+        .saturating_sub(plant.saturating_mul(OPENING_PLANTS - 1))
+        .max(0);
+    launcher
+        .saturating_add(cushion)
+        .saturating_add(power)
+        .saturating_add(owing(&rules.build_radar_types, 1).0)
+        .saturating_add(owing(&rules.build_tech_types, 1).0)
         .saturating_add(payload)
 }
 
@@ -91,10 +105,30 @@ pub(super) fn reserve(
 fn building_installments_do_not_raise_the_cash_threshold() {
     let price = 2000;
     for paid in [0, 500, 1750, 2000] {
-        assert_eq!(price, paid + remainder(false, Some(price - paid), price));
+        assert_eq!(price, paid + remainder(1, 0, Some(price - paid), price));
     }
-    assert_eq!(remainder(true, None, price), 0);
-    assert_eq!(remainder(false, None, price), price);
+    assert_eq!(remainder(1, 1, None, price), 0);
+    assert_eq!(remainder(1, 0, None, price), price);
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn extra_power_payments_reduce_the_unpaid_opening_cost() {
+    let cost = 800;
+    for (placed, paid) in [
+        (1, 0),
+        (1, 320),
+        (1, 800),
+        (2, 0),
+        (2, 700),
+        (2, 800),
+        (3, 0),
+    ] {
+        let left = remainder(OPENING_PLANTS, placed, Some(cost - paid), cost);
+        assert_eq!(left + paid + placed * cost, OPENING_PLANTS * cost);
+    }
+    assert_eq!(remainder(OPENING_PLANTS, 2, None, cost), cost);
+    assert_eq!(remainder(OPENING_PLANTS, 4, None, cost), 0);
 }
 
 pub(super) fn race(
@@ -142,7 +176,7 @@ pub(super) fn race(
             .find(|ty| allowed(ty))
             .map_or(0, |ty| i64::from(cost(ty)))
     };
-    let setup = item(&rules.build_power_types) * 3
+    let setup = item(&rules.build_power_types) * i64::from(OPENING_PLANTS)
         + item(&rules.build_barracks_types)
         + item(&rules.build_refinery_types)
         + item(&rules.build_weapons_types)
@@ -333,6 +367,11 @@ fn surplus_can_fund_independent_lines_without_blocking_priority_orders() {
     optional_orders(&sim, &rules, owner, &mut priority, 11000, 10000, None);
     assert!(priority.unit.is_empty() && priority.infantry.is_empty());
     assert_eq!(priority.naval, base.naval);
+    let mut recovery = base.clone();
+    recovery.reserve = 11500;
+    optional_orders(&sim, &rules, owner, &mut recovery, 12000, 10000, None);
+    assert_eq!(recovery.infantry, base.infantry);
+    assert!(recovery.unit.is_empty() && recovery.aircraft.is_empty() && recovery.naval.is_empty());
     let mut emergency = base;
     emergency.lead[1] = 1;
     optional_orders(&sim, &rules, owner, &mut emergency, 5500, 10000, None);
