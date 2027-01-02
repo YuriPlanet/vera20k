@@ -521,16 +521,65 @@ pub fn fire_coordinate(
         // keeps turret space for a building or a `Turret=yes` mobile type and
         // uses hull space for a turretless one; stock keeps its old transform.
         let use_elite = snap.veterancy >= crate::sim::combat::veterancy::RANK_ELITE_U16;
-        let burst_override = if rules.phobos() {
-            obj.burst_flh(weapon_index, use_elite, burst_index)
+        let record_flh = record.map_or_else(Flh::default, |record| record.flh);
+        let (flh, burst_flh_override) = if rules.phobos() && snap.category.is_infantry() {
+            let (deployed, crawling) = entities
+                .get(snap.stable_id)
+                .map(|entity| {
+                    (
+                        entity.is_deployed(),
+                        entity
+                            .infantry
+                            .as_ref()
+                            .is_some_and(|infantry| infantry.is_prone()),
+                    )
+                })
+                .unwrap_or((false, false));
+            let state_selected = obj.infantry_state_bursts_present() && (deployed || crawling);
+            let state_burst = state_selected
+                .then(|| {
+                    obj.infantry_state_burst_flh(
+                        weapon_index,
+                        use_elite,
+                        burst_index,
+                        deployed,
+                        crawling,
+                    )
+                })
+                .flatten();
+            if state_selected {
+                if let Some(flh) = state_burst {
+                    (flh, true)
+                } else if let Some(flh) = obj.infantry_state_flh(weapon_index, deployed, crawling) {
+                    // Phobos' GetSimpleFLH fallback stays inside the outer
+                    // `if (!found)` block, so it still receives the burst
+                    // parity mirror.
+                    (flh, false)
+                } else {
+                    (record_flh, false)
+                }
+            } else {
+                let burst_override = obj.burst_flh(weapon_index, use_elite, burst_index);
+                if let Some(flh) = burst_override {
+                    (flh, true)
+                } else if let Some(flh) = obj.infantry_state_flh(weapon_index, deployed, crawling) {
+                    (flh, false)
+                } else {
+                    (record_flh, false)
+                }
+            }
         } else {
-            None
+            let burst_override = if rules.phobos() {
+                obj.burst_flh(weapon_index, use_elite, burst_index)
+            } else {
+                None
+            };
+            let flh = burst_override.unwrap_or(record_flh);
+            (flh, burst_override.is_some())
         };
-        let flh =
-            burst_override.unwrap_or_else(|| record.map_or_else(Flh::default, |record| record.flh));
         (
             flh,
-            burst_override.is_some(),
+            burst_flh_override,
             flh_turret_space(rules, obj, snap.category, true),
         )
     };

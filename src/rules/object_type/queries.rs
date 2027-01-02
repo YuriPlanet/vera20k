@@ -2,6 +2,7 @@
 //! render and UI read from a parsed type (weapons, voices and sounds, pips,
 //! factory roles, extension keys), plus the projections `RuleSet` stamps in.
 
+use crate::rules::flh::Flh;
 use crate::rules::ini_parser::ini_value::PartialIntPair;
 use crate::rules::ini_parser::{IniSection, is_native_none_type_name};
 use crate::rules::locomotor_type::LocomotorKind;
@@ -361,6 +362,118 @@ impl ObjectType {
     /// Phobos UnitType `BurstPerTurret=`.
     pub fn burst_per_turret(&self) -> i32 {
         self.weapon_offsets.burst_per_turret()
+    }
+
+    pub fn fire_up(&self) -> i32 {
+        self.weapon_offsets.fire_up()
+    }
+
+    pub fn fire_up_reset_in_retarget(&self) -> bool {
+        self.weapon_offsets.fire_up_reset_in_retarget()
+    }
+
+    pub fn barrel_over_turret(&self) -> Option<bool> {
+        self.weapon_offsets.barrel_over_turret()
+    }
+
+    pub fn barrel_offset(&self) -> i32 {
+        self.weapon_offsets.barrel_offset()
+    }
+
+    pub fn extra_barrel_count(&self) -> i32 {
+        self.weapon_offsets.extra_barrel_count()
+    }
+
+    pub fn extra_barrel_offset(&self, index: usize) -> i32 {
+        self.weapon_offsets.extra_barrel_offset(index)
+    }
+
+    pub fn extra_barrel_offsets(&self) -> &[(usize, i32)] {
+        self.weapon_offsets.extra_barrel_offsets()
+    }
+
+    pub fn ammo_auto_deploy_min(&self) -> i32 {
+        self.ammo_auto_deploy_min
+    }
+
+    pub fn ammo_auto_deploy_max(&self) -> i32 {
+        self.ammo_auto_deploy_max
+    }
+
+    pub fn ammo_deploy_unlock_min(&self) -> i32 {
+        self.ammo_deploy_unlock_min
+    }
+
+    pub fn ammo_deploy_unlock_max(&self) -> i32 {
+        self.ammo_deploy_unlock_max
+    }
+
+    pub fn amphibious_enter(&self) -> Option<bool> {
+        self.amphibious_enter
+    }
+
+    pub fn amphibious_unload(&self) -> Option<bool> {
+        self.amphibious_unload
+    }
+
+    pub fn image_condition_yellow(&self) -> Option<&str> {
+        self.image_condition_yellow.as_deref()
+    }
+
+    pub fn image_condition_red(&self) -> Option<&str> {
+        self.image_condition_red.as_deref()
+    }
+
+    pub fn water_image_condition_yellow(&self) -> Option<&str> {
+        self.water_image_condition_yellow.as_deref()
+    }
+
+    pub fn water_image_condition_red(&self) -> Option<&str> {
+        self.water_image_condition_red.as_deref()
+    }
+
+    pub fn jumpjet_tilt(&self) -> Option<bool> {
+        self.jumpjet_tilt
+    }
+
+    pub fn jumpjet_tilt_forward_accel_factor(&self) -> Option<f64> {
+        self.jumpjet_tilt_forward_accel_factor
+    }
+
+    pub fn jumpjet_tilt_forward_speed_factor(&self) -> Option<f64> {
+        self.jumpjet_tilt_forward_speed_factor
+    }
+
+    pub fn jumpjet_tilt_sideways_rotation_factor(&self) -> Option<f64> {
+        self.jumpjet_tilt_sideways_rotation_factor
+    }
+
+    pub fn jumpjet_tilt_sideways_speed_factor(&self) -> Option<f64> {
+        self.jumpjet_tilt_sideways_speed_factor
+    }
+
+    pub fn turret_response(&self) -> Option<bool> {
+        self.turret_response
+    }
+
+    pub fn deploy_skip_passenger_unload(&self) -> bool {
+        self.deploy_skip_passenger_unload
+    }
+
+    pub fn deploy_no_passenger(&self) -> bool {
+        self.deploy_no_passenger
+    }
+
+    pub fn deploy_no_tiberium(&self) -> bool {
+        self.deploy_no_tiberium
+    }
+
+    pub fn hover_drownable(&self) -> Option<bool> {
+        self.hover_drownable
+    }
+
+    pub fn default_mirage_disguises(&self) -> Option<&[String]> {
+        self.default_mirage_disguises.as_deref()
     }
 
     /// Phobos `MultiWeapon=`: active when `phobos` is on, `MultiWeapon=yes`,
@@ -1656,6 +1769,102 @@ impl ObjectType {
         self.secondary_fire_sequence_land_only
     }
 
+    /// Phobos ART `OnlyUseLandSequences=` for this infantry image.
+    pub const fn only_use_land_sequences(&self) -> Option<bool> {
+        self.only_use_land_sequences
+    }
+
+    /// Phobos `InfantryTypeExt::GetSimpleFLH`: the prone/deployed muzzle
+    /// coordinate for weapon slot 0 or 1, preferring deployed over crawling.
+    pub fn infantry_state_flh(&self, weapon_index: i32, deployed: bool, crawling: bool) -> Option<Flh> {
+        let flh = if deployed {
+            match weapon_index {
+                0 => self.deployed_primary_fire_flh,
+                1 => self.deployed_secondary_fire_flh,
+                _ => None,
+            }
+        } else if crawling {
+            match weapon_index {
+                0 => self.prone_primary_fire_flh,
+                1 => self.prone_secondary_fire_flh,
+                _ => None,
+            }
+        } else {
+            None
+        }?;
+        Some(Flh::from(flh))
+    }
+
+    /// Phobos `TechnoExt::GetBurstFLH`'s Prone/Deployed tables. A state table
+    /// replaces the regular `Burst.FLH` table for that posture even when empty.
+    pub fn infantry_state_bursts_present(&self) -> bool {
+        self.weapon_offsets.infantry_state_bursts_present()
+    }
+
+    pub fn prone_primary_fire_flh_raw(&self) -> Option<[i32; 3]> {
+        self.weapon_offsets.prone_primary_fire_flh()
+    }
+
+    pub fn prone_secondary_fire_flh_raw(&self) -> Option<[i32; 3]> {
+        self.weapon_offsets.prone_secondary_fire_flh()
+    }
+
+    pub fn deployed_primary_fire_flh_raw(&self) -> Option<[i32; 3]> {
+        self.weapon_offsets.deployed_primary_fire_flh()
+    }
+
+    pub fn deployed_secondary_fire_flh_raw(&self) -> Option<[i32; 3]> {
+        self.weapon_offsets.deployed_secondary_fire_flh()
+    }
+
+    pub fn infantry_state_burst_flh(
+        &self,
+        weapon_index: i32,
+        use_elite: bool,
+        burst_index: i32,
+        deployed: bool,
+        crawling: bool,
+    ) -> Option<Flh> {
+        self.weapon_offsets.infantry_state_burst_flh(
+            weapon_index,
+            use_elite,
+            burst_index,
+            deployed,
+            crawling,
+        )
+    }
+
+    pub fn infantry_state_burst_entries(
+        &self,
+    ) -> (
+        &[(usize, usize, [i32; 3])],
+        &[(usize, usize, [i32; 3])],
+        &[(usize, usize, [i32; 3])],
+        &[(usize, usize, [i32; 3])],
+    ) {
+        self.weapon_offsets.infantry_state_burst_entries()
+    }
+
+    pub fn slaved_owner_when_master_killed(&self) -> crate::rules::object_type::SlaveChangeOwnerType {
+        self.slaved_owner_when_master_killed
+    }
+
+    pub fn slaved_free_sound(&self) -> Option<&str> {
+        self.slaved_free_sound.as_deref()
+    }
+
+    pub fn not_human_random_death_sequence(&self) -> Option<bool> {
+        self.not_human_random_death_sequence
+    }
+
+    pub fn convert_deploy(&self) -> Option<&str> {
+        self.convert_deploy.as_deref()
+    }
+
+    pub fn convert_undeploy(&self) -> Option<&str> {
+        self.convert_undeploy.as_deref()
+    }
+
     /// Phobos `UnitTypeExt::DamagedSpeed`, unset when the key is absent.
     #[inline]
     pub(crate) const fn damaged_speed(&self) -> Option<NativeF64Bits> {
@@ -1979,6 +2188,11 @@ impl ObjectType {
     pub(crate) fn project_infantry_art(&mut self, art: InfantryArt) {
         self.crawls = art.crawls;
         self.secondary_fire_sequence_land_only = art.secondary_fire_sequence_land_only;
+        self.only_use_land_sequences = art.only_use_land_sequences;
+        self.prone_primary_fire_flh = art.prone_primary_fire_flh;
+        self.prone_secondary_fire_flh = art.prone_secondary_fire_flh;
+        self.deployed_primary_fire_flh = art.deployed_primary_fire_flh;
+        self.deployed_secondary_fire_flh = art.deployed_secondary_fire_flh;
         [
             self.fire_up_frame,
             self.fire_prone_frame,

@@ -1694,6 +1694,44 @@ const HISTORY: &[Writer] = &[
             ],
         )],
     },
+    // Phobos infantry/vehicle extensions: prone/deployed fire offsets and
+    // burst tables, stateful vehicle ART and multi-barrel fields.
+    Writer {
+        layout: 0x8813_113D,
+        after: &[0x89A5_B05D],
+        adds: &[
+            Fields(
+                "InfantryArt",
+                &[
+                    "only_use_land_sequences",
+                    "prone_primary_fire_flh",
+                    "prone_secondary_fire_flh",
+                    "deployed_primary_fire_flh",
+                    "deployed_secondary_fire_flh",
+                ],
+            ),
+            Fields(
+                "WeaponOffsets",
+                &[
+                    "prone_primary_fire_flh",
+                    "prone_secondary_fire_flh",
+                    "deployed_primary_fire_flh",
+                    "deployed_secondary_fire_flh",
+                    "prone_burst_flhs",
+                    "elite_prone_burst_flhs",
+                    "deployed_burst_flhs",
+                    "elite_deployed_burst_flhs",
+                    "infantry_state_bursts_present",
+                    "fire_up",
+                    "fire_up_reset_in_retarget",
+                    "barrel_over_turret",
+                    "barrel_offset",
+                    "extra_barrel_count",
+                    "extra_barrel_offsets",
+                ],
+            ),
+        ],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

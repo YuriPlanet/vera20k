@@ -193,7 +193,17 @@ impl crate::sim::world::Simulation {
                 .entities
                 .get_mut(id)
                 .is_some_and(|entity| entity.take_on_parachuted());
-        if let Some((health, type_ref, rx, ry, emp_remaining, is_infantry, is_unit, source)) = self
+        if let Some((
+            health,
+            type_ref,
+            rx,
+            ry,
+            emp_remaining,
+            is_infantry,
+            is_unit,
+            source,
+            locomotor_powered,
+        )) = self
             .substrate
             .entities
             .get_with_core(id)
@@ -213,6 +223,9 @@ impl crate::sim::world::Simulation {
                     e.infantry.is_some(),
                     e.category().is_unit(),
                     crate::sim::movement::foot_coordinate::current_coordinate(e),
+                    e.locomotor
+                        .as_ref()
+                        .is_some_and(|loco| loco.is_powered()),
                 )
             })
         {
@@ -223,6 +236,10 @@ impl crate::sim::world::Simulation {
                 .object_type(type_ref, rules)
                 .filter(|_| rules.phobos());
             let custom = object_type.is_some();
+            let hover_drownable = object_type
+                .as_ref()
+                .is_some_and(|object| rules.hover_drownable_for(object));
+            let speed_type = object_type.as_ref().map(|object| object.speed_type);
             let object_type = object_type.map(|object_type| {
                 (
                     object_type.speed_type,
@@ -245,11 +262,22 @@ impl crate::sim::world::Simulation {
             });
             let in_water = landing_cell.is_some_and(|cell| cell.in_water);
             let blocked = landing_cell.is_some_and(|cell| cell.blocked);
+            // Phobos `HoverDrownable`: a Hover unit dropped as a bomb into
+            // water clears IsABomb immediately; it drowns when the type/global
+            // switch is on and otherwise survives, without the landing tail.
+            let hover_shutdown = rules.phobos()
+                && is_unit
+                && !locomotor_powered
+                && speed_type
+                    == Some(crate::rules::locomotor_type::SpeedType::Hover)
+                && in_water;
             let mut skip_cleanup = false;
             let damage = if let Some((_, _, land_ratio, water_ratio, allow_emp, strength)) =
                 object_type
             {
-                if blocked {
+                if hover_shutdown {
+                    if hover_drownable { health } else { 0 }
+                } else if blocked {
                     // A landing cell the unit cannot enter is a crash death,
                     // even for an `OnParachuted` type-change fall. Phobos
                     // returns before `IsABomb=false` and the landing cleanup.
@@ -299,6 +327,12 @@ impl crate::sim::world::Simulation {
                     },
                 );
                 self.commit_direct_damage_receiver(rules, registry, hit, effects);
+            }
+            if hover_shutdown {
+                if let Some(entity) = self.substrate.entities.get_mut(id) {
+                    entity.clear_dropped_as_bomb();
+                }
+                return Ok(landed);
             }
             if skip_cleanup {
                 // Hooks.cpp returns to `SkipGameCode` right after the crash or

@@ -148,6 +148,11 @@ pub struct ObjectRecord {
     pub(crate) selected: bool,
     /// The answers of `GameEntity`'s own queries.
     answers: Answers,
+    /// Frozen travels of Phobos extra turret/barrel recoil components
+    /// (`VoxelRecoilExtras`), captured beside `pose.recoil` when the type has
+    /// them. `None` for an ordinary unit.
+    pub(crate) recoil_extra:
+        Option<Box<crate::sim::game_entity::voxel_recoil_state::VoxelRecoilExtras>>,
     /// [`RenderPose::read`] at the committed binary frame.
     pub(crate) pose: RenderPose,
     /// PrimaryFacing (`+0x388`) at the committed binary frame as an SHP
@@ -183,6 +188,10 @@ pub(crate) struct ObjectDetails {
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub(crate) upgrades: [u16; crate::sim::crates::UPGRADE_KINDS],
     pub(crate) motion: Option<Motion>,
+    /// `IsAttackedByLocomotor`: the unit's locomotor is held by another
+    /// object (Magnetron lift, temporal warp, etc.). Phobos `JumpjetTilt=`
+    /// disables its speed/acceleration tilt in this state.
+    pub(crate) attacked_by_locomotor: bool,
     pub(crate) cloak: Option<Cloak>,
     pub(crate) spawn_manager: Option<SpawnManager>,
     pub(crate) invulnerability:
@@ -262,6 +271,9 @@ impl ObjectDetails {
         }
         if let Some(motion) = Motion::read(entity, at) {
             details.motion = Some(motion);
+        }
+        if entity.lift().swap_active() {
+            details.attacked_by_locomotor = true;
         }
         if entity.category().is_aircraft()
             && let Some(id) = sim.carryall_drawn_cargo(entity.stable_id(), at.rules)
@@ -495,6 +507,15 @@ pub(crate) enum Motion {
         key_bits: Option<u32>,
     },
     Tunnel(crate::sim::movement::tunnel_movement::TunnelRuntime),
+    /// Phobos `JumpjetTilt=`: airborne flight state sampled for the draw
+    /// matrix.
+    Jumpjet {
+        speed: f64,
+        accel: f32,
+        rotating: bool,
+        rotation_delta: f32,
+        grounded: bool,
+    },
 }
 
 impl Motion {
@@ -518,6 +539,31 @@ impl Motion {
                 })
             }
             LocomotorKind::Tunnel => Some(Self::Tunnel(*locomotor.tunnel_runtime()?)),
+            LocomotorKind::Jumpjet => {
+                let jumpjet = locomotor.jumpjet_runtime()?;
+                let flight = jumpjet.flight();
+                let params = jumpjet.params();
+                let facing = flight.facing();
+                let rotating = facing.is_rotating(at.binary_frame);
+                let rotation_delta = if rotating {
+                    i16::from_ne_bytes(
+                        facing
+                            .destination()
+                            .wrapping_sub(facing.current(at.binary_frame))
+                            .to_ne_bytes(),
+                    ) as f32
+                } else {
+                    0.0
+                };
+                Some(Self::Jumpjet {
+                    speed: jumpjet.current_speed(),
+                    accel: f32::from_bits(params.accel_bits()),
+                    rotating,
+                    rotation_delta,
+                    grounded: jumpjet.phase()
+                        == crate::sim::movement::jumpjet_movement::jumpjet_flight::STATE_GROUND,
+                })
+            }
             _ => None,
         }
     }
@@ -1061,6 +1107,7 @@ impl ObjectRecord {
                     at.binary_frame,
                 )
             },
+            recoil_extra: at.sim.entities().voxel_recoil_extras(entity.stable_id()),
             pose,
             shp_body_facing: if at.rules.ares() {
                 hot.body_facing().current_ares(at.binary_frame)

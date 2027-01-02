@@ -203,6 +203,10 @@ enum PoseTiltKey {
         angles: [u32; 3],
     },
     Jumpjet([u32; 2]),
+    JumpjetPhobos {
+        sideways: u8,
+        forwards: u8,
+    },
     Rocket(u32),
     Ground {
         angles: [u32; 2],
@@ -217,6 +221,15 @@ enum PoseTiltKey {
         body_offset: [i32; 2],
         parts: ShadowPartsKey,
     },
+    /// Phobos `JumpjetTilt=` shadow: raw angle rotations invalidate native's
+    /// key each draw, so the rotated stencil is frame-local. `masked` tells
+    /// the empty-parts placeholder apart from an unmasked high-flight shadow.
+    ShadowTilt {
+        tilt: [u32; 2],
+        body_offset: [i32; 2],
+        masked: bool,
+        parts: ShadowPartsKey,
+    },
 }
 
 type ShadowPartKey = (bool, usize, [u32; 2], [u32; 2], [i32; 2]);
@@ -224,10 +237,7 @@ type ShadowPartKey = (bool, usize, [u32; 2], [u32; 2], [i32; 2]);
 /// Up to 3 unit parts (hull, turret, barrel) stay inline with zero heap allocation.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum ShadowPartsKey {
-    Inline {
-        len: u8,
-        items: [ShadowPartKey; 3],
-    },
+    Inline { len: u8, items: [ShadowPartKey; 3] },
     Spill(Vec<ShadowPartKey>),
 }
 
@@ -300,6 +310,11 @@ impl From<PoseTilt> for PoseTiltKey {
                 angles: angles.map(f32::to_bits),
             },
             PoseTilt::Jumpjet(angles) => Self::Jumpjet(angles.map(f32::to_bits)),
+            PoseTilt::JumpjetPhobos { angles, extra } => {
+                let [sideways, forwards] =
+                    crate::render::vxl_raster::jumpjet_tilt_faces(angles, extra);
+                Self::JumpjetPhobos { sideways, forwards }
+            }
             PoseTilt::Rocket(pitch) => Self::Rocket(pitch.to_bits()),
             PoseTilt::Ground(pose) => Self::Ground {
                 angles: pose.angles.map(f32::to_bits),
@@ -533,6 +548,57 @@ impl VxlPoseFrameCache {
             sprite.width as i32,
             sprite.height as i32,
         ]);
+        let entry = place_sprite(&mut self.pages, sprite, bounds, PageKind::Frame)?;
+        self.unit_poses
+            .entry(key.clone())
+            .or_default()
+            .insert(pose_key, entry);
+        Some(entry)
+    }
+
+    /// Phobos `JumpjetTilt=` shadow: render the rotated stencil for this frame
+    /// and optionally mask it with the current body parts.
+    pub fn render_tilted_unit_shadow(
+        &mut self,
+        source: UnitImages<'_>,
+        atlas: &crate::render::unit_atlas::UnitAtlas,
+        key: &UnitSpriteKey,
+        tilt: [f32; 2],
+        body_offset: [i32; 2],
+        parts: Option<Vec<UnitShadowPart>>,
+    ) -> Option<UnitSpriteEntry> {
+        let masked = parts.is_some();
+        let parts = parts.unwrap_or_default();
+        let (parts_key, _) = ShadowPartsKey::from_parts(parts.iter().copied());
+        let pose_key = (
+            PoseTiltKey::ShadowTilt {
+                tilt: tilt.map(f32::to_bits),
+                body_offset,
+                masked,
+                parts: parts_key,
+            },
+            false,
+        );
+        if let Some(entry) = self
+            .unit_poses
+            .get(key)
+            .and_then(|poses| poses.get(&pose_key))
+        {
+            return Some(*entry);
+        }
+        let model = source.model(key)?;
+        let (template, bounds, center) = model.render_shadow_pose(key, tilt, self.hd)?;
+        let sprite = if masked {
+            crate::render::unit_atlas::masked_shadow_sprite(
+                template,
+                center,
+                body_offset,
+                self.hd,
+                |body| self.stamp_shadow_parts(atlas, parts.iter().copied(), body),
+            )?
+        } else {
+            template
+        };
         let entry = place_sprite(&mut self.pages, sprite, bounds, PageKind::Frame)?;
         self.unit_poses
             .entry(key.clone())
@@ -785,10 +851,7 @@ impl VxlPoseFrameCache {
             [sprite.offset_x, sprite.offset_y],
             bounds,
         );
-        Some((
-            place_sprite(&mut self.pages, sprite, bounds, kind)?,
-            bytes,
-        ))
+        Some((place_sprite(&mut self.pages, sprite, bounds, kind)?, bytes))
     }
 
     /// Rasterize one `VoxelAnimClass` piece's body and ground shadow at its
@@ -959,9 +1022,7 @@ impl VxlPoseFrameCache {
                         });
                     }
                 }
-                if has_unwritten
-                    && let Some([x0, y0, x1, y1]) = bounds
-                {
+                if has_unwritten && let Some([x0, y0, x1, y1]) = bounds {
                     let bw = (x1 - x0) as usize;
                     let bh = (y1 - y0) as usize;
                     let len = bw * bh;
@@ -1042,7 +1103,11 @@ impl VxlPoseFrameCache {
         let vpl = self.vpl.as_ref().and_then(Option::as_deref);
         self.gpu
             .encode(device, queue, encoder, [PAGE_SIZE; 2], &passes, vpl);
-        for page in self.pages.iter_mut().filter(|page| page.kind != PageKind::Frame) {
+        for page in self
+            .pages
+            .iter_mut()
+            .filter(|page| page.kind != PageKind::Frame)
+        {
             page.dirty = false;
         }
     }
@@ -1855,7 +1920,7 @@ mod tests {
         // With pitch zero, the crash arm's X(roll)-then-Y(0) matrix equals
         // normal Y(0)-then-X(roll), but they remain distinct pose identities.
         let crash = cache
-.render(
+            .render(
                 source,
                 &key,
                 PoseTilt::Fly {
@@ -1870,7 +1935,7 @@ mod tests {
 
         let pitch = 20.0_f32.to_radians();
         let pitched_normal = cache
-.render(
+            .render(
                 source,
                 &key,
                 PoseTilt::FlyNormal {
@@ -2048,7 +2113,10 @@ mod tests {
         assert_eq!(cache.pages[first.page].kind, PageKind::StableShadow);
         let expected_texels = cache.texels(first);
         assert!(expected_texels.iter().any(|&p| p == 0), "body masks shadow");
-        assert!(expected_texels.iter().any(|&p| p != 0), "unmasked shadow remains");
+        assert!(
+            expected_texels.iter().any(|&p| p != 0),
+            "unmasked shadow remains"
+        );
 
         // Across begin_frame(), stable masked shadow survives with zero re-allocation.
         cache.begin_frame();

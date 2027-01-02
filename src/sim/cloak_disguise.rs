@@ -568,19 +568,23 @@ pub(crate) fn update_unit_disguise(
             state.clear_unit();
         }
         DisguiseStep::Pick => {
-            //Native has no empty-vector guard and reaches an invalid slot.
-            //Stop this unsupported input explicitly; do not invent a tree
-            //or silently spend a different Scenario draw. Retail has4.
-            let last = rules
-                .general
-                .default_mirage_disguises
-                .len()
-                .checked_sub(1)
-                .ok_or_else(|| {
+            let disguise_name = {
+                let pool = substrate
+                    .entities
+                    .get(id)
+                    .and_then(|entity| interner.object_type(entity.type_ref(), rules))
+                    .map(|object| rules.default_mirage_disguises_for(object))
+                    .unwrap_or(rules.general.default_mirage_disguises.as_slice());
+                //Native has no empty-vector guard and reaches an invalid slot.
+                //Stop this unsupported input explicitly; do not invent a tree
+                //or silently spend a different Scenario draw. Retail has4.
+                let last = pool.len().checked_sub(1).ok_or_else(|| {
                     "UpdateDisguise7468C0: DefaultMirageDisguises is empty".to_owned()
                 })?;
-            let picked = rng.next_range_i32_inclusive(0, last as i32) as usize;
-            let disguise_type = interner.intern(&rules.general.default_mirage_disguises[picked]);
+                let picked = rng.next_range_i32_inclusive(0, last as i32) as usize;
+                pool[picked].clone()
+            };
+            let disguise_type = interner.intern(&disguise_name);
             substrate.entities.note_look(id);
             substrate
                 .entities

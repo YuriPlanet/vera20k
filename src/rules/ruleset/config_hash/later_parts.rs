@@ -318,6 +318,60 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
         ],
         fold: fold_phobos_autofire_revenge,
     },
+    DigestPart {
+        tag: "phobos-infantry-vehicle-extensions-v1",
+        under: 0x8813_113D,
+        keys: &[
+            "OnlyUseLandSequences",
+            "NotHuman.RandomDeathSequence",
+            "PronePrimaryFireFLH",
+            "ProneSecondaryFireFLH",
+            "DeployedPrimaryFireFLH",
+            "DeployedSecondaryFireFLH",
+            "ProneWeapon1FLH",
+            "ProneWeapon2FLH",
+            "DeployedWeapon1FLH",
+            "DeployedWeapon2FLH",
+            "Slaved.OwnerWhenMasterKilled",
+            "SlavesFreeSound",
+            "Convert.Deploy",
+            "Convert.Undeploy",
+            "AmphibiousEnter",
+            "AmphibiousUnload",
+            "Ammo.AutoDeployMinimumAmount",
+            "Ammo.AutoDeployMaximumAmount",
+            "Ammo.DeployUnlockMinimumAmount",
+            "Ammo.DeployUnlockMaximumAmount",
+            "Image.ConditionYellow",
+            "Image.ConditionRed",
+            "WaterImage.ConditionYellow",
+            "WaterImage.ConditionRed",
+            "JumpjetTilt",
+            "JumpjetTilt.ForwardAccelFactor",
+            "JumpjetTilt.ForwardSpeedFactor",
+            "JumpjetTilt.SidewaysRotationFactor",
+            "JumpjetTilt.SidewaysSpeedFactor",
+            "TurretResponse",
+            "FireUp",
+            "FireUp.ResetInRetarget",
+            "Deploy.SkipPassengerUnload",
+            "Deploy.NoPassenger",
+            "Deploy.NoTiberium",
+            "HoverDrownable",
+            "DefaultMirageDisguises",
+            "ExtraBarrelCount",
+            "BarrelOffset",
+            "ExtraBarrelOffset",
+            "BarrelOverTurret",
+        ],
+        fold: fold_phobos_infantry_vehicle_extensions,
+    },
+    DigestPart {
+        tag: "phobos-weapon-burst-sequence-v1",
+        under: 0x8813_113D,
+        keys: &["Burst.Delays", "Burst.FireWithinSequence"],
+        fold: fold_phobos_weapon_burst_sequence,
+    },
 ];
 
 /// Older rules with ordinary turrets can have allocated but empty voice
@@ -865,6 +919,210 @@ fn fold_phobos_autofire_revenge(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
     if !warheads.is_empty() {
         b"phobos-autofire-revenge-warhead".hash(hasher);
         warheads.hash(hasher);
+    }
+}
+
+fn fold_phobos_infantry_vehicle_extensions(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let general = (
+        rules.general.only_use_land_sequences,
+        rules.general.not_human_random_death_sequence,
+        rules.general.amphibious_enter,
+        rules.general.amphibious_unload,
+        rules.general.jumpjet_tilt,
+        rules.general.jumpjet_tilt_forward_accel_factor.to_bits(),
+        rules.general.jumpjet_tilt_forward_speed_factor.to_bits(),
+        rules.general.jumpjet_tilt_sideways_rotation_factor.to_bits(),
+        rules.general.jumpjet_tilt_sideways_speed_factor.to_bits(),
+        rules.general.hover_drownable,
+    );
+    let general_default = (
+        false,
+        false,
+        false,
+        false,
+        false,
+        1.0_f64.to_bits(),
+        1.0_f64.to_bits(),
+        1.0_f64.to_bits(),
+        1.0_f64.to_bits(),
+        true,
+    );
+    if general != general_default {
+        b"phobos-infantry-vehicle-general".hash(hasher);
+        general.hash(hasher);
+    }
+    let mut objects: Vec<&crate::rules::object_type::ObjectType> = Vec::new();
+    for object in &rules.object_list {
+        let simple = (
+            object.prone_primary_fire_flh_raw(),
+            object.prone_secondary_fire_flh_raw(),
+            object.deployed_primary_fire_flh_raw(),
+            object.deployed_secondary_fire_flh_raw(),
+        );
+        let (prone_burst, elite_prone_burst, deployed_burst, elite_deployed_burst) =
+            object.infantry_state_burst_entries();
+        let has_infantry = object.only_use_land_sequences().is_some()
+            || simple != (None, None, None, None)
+            || !prone_burst.is_empty()
+            || !elite_prone_burst.is_empty()
+            || !deployed_burst.is_empty()
+            || !elite_deployed_burst.is_empty()
+            || object.slaved_owner_when_master_killed()
+                != crate::rules::object_type::SlaveChangeOwnerType::Killer
+            || object.slaved_free_sound().is_some()
+            || object.not_human_random_death_sequence().is_some()
+            || object.convert_deploy().is_some()
+            || object.convert_undeploy().is_some();
+        let has_vehicle = object.ammo_auto_deploy_min() != -1
+            || object.ammo_auto_deploy_max() != -1
+            || object.ammo_deploy_unlock_min() != -1
+            || object.ammo_deploy_unlock_max() != -1
+            || object.amphibious_enter().is_some()
+            || object.amphibious_unload().is_some()
+            || object.image_condition_yellow().is_some()
+            || object.image_condition_red().is_some()
+            || object.water_image_condition_yellow().is_some()
+            || object.water_image_condition_red().is_some()
+            || object.jumpjet_tilt().is_some()
+            || object.jumpjet_tilt_forward_accel_factor().is_some()
+            || object.jumpjet_tilt_forward_speed_factor().is_some()
+            || object.jumpjet_tilt_sideways_rotation_factor().is_some()
+            || object.jumpjet_tilt_sideways_speed_factor().is_some()
+            || object.turret_response().is_some()
+            || object.deploy_skip_passenger_unload()
+            || object.deploy_no_passenger()
+            || object.deploy_no_tiberium()
+            || object.hover_drownable().is_some()
+            || object.default_mirage_disguises().is_some()
+            || object.fire_up() != -1
+            || !object.fire_up_reset_in_retarget()
+            || object.barrel_over_turret().is_some()
+            || object.barrel_offset() != 0
+            || object.extra_barrel_count() != 0
+            || !object.extra_barrel_offsets().is_empty();
+        if has_infantry || has_vehicle {
+            objects.push(object);
+        }
+    }
+    objects.sort_by(|a, b| a.id.to_ascii_uppercase().cmp(&b.id.to_ascii_uppercase()));
+    if objects.is_empty() {
+        return;
+    }
+    b"phobos-infantry-vehicle-objects".hash(hasher);
+    objects.len().hash(hasher);
+    for object in objects {
+        object.id.to_ascii_uppercase().hash(hasher);
+        object.category.hash(hasher);
+        object.only_use_land_sequences().hash(hasher);
+        object.prone_primary_fire_flh_raw().hash(hasher);
+        object.prone_secondary_fire_flh_raw().hash(hasher);
+        object.deployed_primary_fire_flh_raw().hash(hasher);
+        object.deployed_secondary_fire_flh_raw().hash(hasher);
+        object.infantry_state_bursts_present().hash(hasher);
+        let (a, b, c, d) = object.infantry_state_burst_entries();
+        a.hash(hasher);
+        b.hash(hasher);
+        c.hash(hasher);
+        d.hash(hasher);
+        object.slaved_owner_when_master_killed().hash(hasher);
+        object
+            .slaved_free_sound()
+            .map(str::to_ascii_uppercase)
+            .hash(hasher);
+        object.not_human_random_death_sequence().hash(hasher);
+        object
+            .convert_deploy()
+            .map(str::to_ascii_uppercase)
+            .hash(hasher);
+        object
+            .convert_undeploy()
+            .map(str::to_ascii_uppercase)
+            .hash(hasher);
+        object.ammo_auto_deploy_min().hash(hasher);
+        object.ammo_auto_deploy_max().hash(hasher);
+        object.ammo_deploy_unlock_min().hash(hasher);
+        object.ammo_deploy_unlock_max().hash(hasher);
+        object.amphibious_enter().hash(hasher);
+        object.amphibious_unload().hash(hasher);
+        object
+            .image_condition_yellow()
+            .map(str::to_ascii_uppercase)
+            .hash(hasher);
+        object
+            .image_condition_red()
+            .map(str::to_ascii_uppercase)
+            .hash(hasher);
+        object
+            .water_image_condition_yellow()
+            .map(str::to_ascii_uppercase)
+            .hash(hasher);
+        object
+            .water_image_condition_red()
+            .map(str::to_ascii_uppercase)
+            .hash(hasher);
+        object.jumpjet_tilt().hash(hasher);
+        object
+            .jumpjet_tilt_forward_accel_factor()
+            .map(f64::to_bits)
+            .hash(hasher);
+        object
+            .jumpjet_tilt_forward_speed_factor()
+            .map(f64::to_bits)
+            .hash(hasher);
+        object
+            .jumpjet_tilt_sideways_rotation_factor()
+            .map(f64::to_bits)
+            .hash(hasher);
+        object
+            .jumpjet_tilt_sideways_speed_factor()
+            .map(f64::to_bits)
+            .hash(hasher);
+        object.turret_response().hash(hasher);
+        object.deploy_skip_passenger_unload().hash(hasher);
+        object.deploy_no_passenger().hash(hasher);
+        object.deploy_no_tiberium().hash(hasher);
+        object.hover_drownable().hash(hasher);
+        object
+            .default_mirage_disguises()
+            .map(|names| names.iter().map(|name| name.to_ascii_uppercase()).collect::<Vec<_>>())
+            .hash(hasher);
+        object.fire_up().hash(hasher);
+        object.fire_up_reset_in_retarget().hash(hasher);
+        object.barrel_over_turret().hash(hasher);
+        object.barrel_offset().hash(hasher);
+        object.extra_barrel_count().hash(hasher);
+        object.extra_barrel_offsets().hash(hasher);
+    }
+}
+
+/// Phobos weapon `Burst.Delays=` and `Burst.FireWithinSequence=`: both
+/// change how many shots a weapon gets and when, so a match with different
+/// values must not start together.
+fn fold_phobos_weapon_burst_sequence(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let entries = RuleSet::by_upper_id(
+        rules
+            .weapon_entries()
+            .filter(|(_, weapon)| {
+                weapon.phobos_burst_fire_within_sequence || !weapon.phobos_burst_delays.is_empty()
+            })
+            .map(|(id, weapon)| {
+                (
+                    id,
+                    (
+                        weapon.phobos_burst_fire_within_sequence,
+                        &weapon.phobos_burst_delays,
+                    ),
+                )
+            }),
+    );
+    if !entries.is_empty() {
+        entries.hash(hasher);
     }
 }
 

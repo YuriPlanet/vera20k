@@ -54,7 +54,9 @@ fn a_smoothed_tank_takes_its_cliff_depth_from_the_cell_it_is_drawn_in() {
     let band = EntityDrawBand::Ground;
     let mut tank = GameEntity::test_default(1, "MTNK", "Americans", 2, 2);
     let mut status = crate::sim::entity_store::HotStatus::default();
-    status.lifecycle_mut_for_test().set_object_alive_for_test(true);
+    status
+        .lifecycle_mut_for_test()
+        .set_object_alive_for_test(true);
     status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
     tank.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
     tank.position.put_location(centre_of(2, 2));
@@ -145,7 +147,9 @@ fn a_smoothed_tank_tilts_and_lays_its_shadow_where_it_is_drawn() {
     let band = EntityDrawBand::Ground;
     let mut tank = GameEntity::test_default(1, "MTNK", "Americans", 1, 2);
     let mut status = crate::sim::entity_store::HotStatus::default();
-    status.lifecycle_mut_for_test().set_object_alive_for_test(true);
+    status
+        .lifecycle_mut_for_test()
+        .set_object_alive_for_test(true);
     status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
     tank.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
     let id = tank.stable_id();
@@ -233,7 +237,9 @@ fn a_smoothed_tank_is_lit_by_the_cell_it_is_drawn_in() {
     let band = EntityDrawBand::Ground;
     let mut tank = GameEntity::test_default(1, "MTNK", "Americans", 2, 2);
     let mut status = crate::sim::entity_store::HotStatus::default();
-    status.lifecycle_mut_for_test().set_object_alive_for_test(true);
+    status
+        .lifecycle_mut_for_test()
+        .set_object_alive_for_test(true);
     status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
     tank.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
     tank.position.put_location(centre_of(2, 2));

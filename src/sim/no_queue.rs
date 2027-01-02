@@ -340,15 +340,16 @@ impl Simulation {
         {
             return false;
         }
-        if entity_on_water_cell(&self.substrate.entities, &self.map, transport_id) {
-            // `AmphibiousEnter` is not ported in VERA; its default is false.
-            return false;
-        }
         let Some(transport_object) =
             object_type_of(&self.substrate.entities, &self.interner, transport_id, rules)
         else {
             return false;
         };
+        if entity_on_water_cell(&self.substrate.entities, &self.map, transport_id)
+            && !rules.amphibious_enter_for(transport_object)
+        {
+            return false;
+        }
         let by_size = transport_object.phobos_passengers_by_size;
         let max_size = transport_object.passengers as i32;
         let size_limit = transport_object.size_limit as i32;

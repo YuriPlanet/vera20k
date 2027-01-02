@@ -399,6 +399,16 @@ pub struct WeaponType {
     /// frames replacing the `IsChargeTurret=` rearm timer; a zero or negative
     /// entry leaves the rearm interval in place. Only a Phobos game honors it.
     pub phobos_charge_turret_delays: Vec<i32>,
+    /// Phobos `Burst.Delays=` (`Ext/WeaponType/Body.cpp:121`,
+    /// `ValueableVector<int>` default empty): mid-burst rearm delays of
+    /// `GetBurstDelay(burstIndex)` (`Ext/Techno/Hooks.Firing.cpp:1209-1226`);
+    /// indices past the list reuse its last entry. Only a Phobos game honors it.
+    pub phobos_burst_delays: Vec<i32>,
+    /// Phobos `Burst.FireWithinSequence=` (`Ext/WeaponType/Body.cpp:122`,
+    /// `Valueable<bool>` default false): fire the burst's shots inside one
+    /// firing animation at `fireUp + cumulative delay`
+    /// (`Ext/Unit/Hooks.Firing.cpp:58-101`). Only a Phobos game honors it.
+    pub phobos_burst_fire_within_sequence: bool,
     /// Phobos `KickOutPassengers=` (`Ext/WeaponType/Body.cpp:193`,
     /// `Nullable<bool>`): whether an aircraft firing this weapon drops a
     /// passenger first; `None` inherits
@@ -573,6 +583,29 @@ impl WeaponType {
     /// honors `no`.
     pub const fn fire_once_reset_sequence(&self, phobos: bool) -> bool {
         !phobos || self.phobos_fire_once_reset_sequence
+    }
+
+    /// Phobos `WeaponTypeExt::GetBurstDelay(burstIndex)`
+    /// (`Ext/WeaponType/Body.h` / `Body.cpp`): `0` for index 0, the
+    /// `burstIndex - 1` entry of `Burst.Delays=` otherwise, reusing the last
+    /// entry past the list, or `-1` when the list is empty.
+    pub fn burst_delay(&self, burst_index: i32) -> i32 {
+        if burst_index == 0 {
+            return 0;
+        }
+        if burst_index < 0 {
+            return -1;
+        }
+        self.phobos_burst_delays
+            .get((burst_index - 1) as usize)
+            .or_else(|| self.phobos_burst_delays.last())
+            .copied()
+            .unwrap_or(-1)
+    }
+
+    /// Phobos `Burst.FireWithinSequence=`: off for a game without Phobos.
+    pub fn burst_fire_within_sequence(&self, phobos: bool) -> bool {
+        phobos && self.phobos_burst_fire_within_sequence
     }
 
     /// Phobos `ChargeTurret.Delays=`: empty unless Phobos is on.
@@ -833,6 +866,14 @@ impl WeaponType {
                 section
                     .read_phobos_int_list("ChargeTurret.Delays")
                     .unwrap_or_default()
+            }),
+            phobos_burst_delays: crate::rules::phobos_switch::phobos_read(|| {
+                section
+                    .read_phobos_int_list("Burst.Delays")
+                    .unwrap_or_default()
+            }),
+            phobos_burst_fire_within_sequence: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_bool("Burst.FireWithinSequence", false)
             }),
             phobos_kick_out_passengers: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_bool("KickOutPassengers", None)

@@ -696,6 +696,12 @@ impl Simulation {
         )?;
         RepresentedConcreteMissionEffects::new(rules, frame_effects.reborrow())
             .apply_target(self, &prepared, requested);
+        crate::sim::combat::fire_up::reset_on_retarget(
+            &mut self.substrate.entities,
+            rules,
+            &self.interner,
+            receiver,
+        );
         Ok(())
     }
 

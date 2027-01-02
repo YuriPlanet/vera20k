@@ -1307,3 +1307,17 @@ fn an_unarmed_mover_in_the_reach_block_drops_its_target_and_walks_toward_it() {
         "the destination lies in the mover's zone (rx {rx})"
     );
 }
+
+/// Phobos `Ext/Unit/Hooks.Unload.cpp:38-46,73-86`: a harvester with a radio
+/// link or active unload stays on the harvester arm; `Deploy.NoTiberium`
+/// keeps a loaded one there too, while an empty or unlocked one can deploy.
+#[test]
+fn phobos_harvester_unload_branch_covers_links_unload_and_deploy_no_tiberium() {
+    use super::mission_handlers::phobos_harvester_unload_branch as branch;
+    assert!(branch(true, false, false, false), "radio link");
+    assert!(branch(false, true, false, false), "active unload");
+    assert!(branch(false, false, true, true), "loaded Deploy.NoTiberium");
+    assert!(!branch(false, false, true, false), "empty Deploy.NoTiberium");
+    assert!(!branch(false, false, false, true), "loaded without the key");
+    assert!(!branch(false, false, false, false), "plain deployer");
+}

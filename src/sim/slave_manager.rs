@@ -2787,6 +2787,22 @@ impl Simulation {
             else {
                 continue;
             };
+            let Some((type_ref, current_owner)) = self
+                .substrate
+                .entities
+                .get(slave)
+                .map(|entity| (entity.type_ref(), entity.owner()))
+            else {
+                continue;
+            };
+            let owner_choice = if rules.phobos() {
+                self.interner
+                    .object_type(type_ref, rules)
+                    .map(|object| object.slaved_owner_when_master_killed())
+                    .unwrap_or_default()
+            } else {
+                crate::rules::object_type::SlaveChangeOwnerType::Killer
+            };
             let Some((entity, status)) = self.substrate.entities.get_mut_with_status(slave) else {
                 continue;
             };
@@ -2795,13 +2811,33 @@ impl Simulation {
                 self.slave_dies_inside(slave, killer, rules, frame_effects);
                 continue;
             }
-            let Some(new_house) = new_house else {
+            let target_house = match owner_choice {
+                crate::rules::object_type::SlaveChangeOwnerType::Suicide => {
+                    slave_dies_unfreed(
+                        &self.substrate.entities,
+                        &mut self.substrate.call_follow_ups,
+                        &mut self.interner,
+                        slave,
+                        rules,
+                        true,
+                    );
+                    self.apply_call_follow_ups(rules, frame_effects);
+                    continue;
+                }
+                crate::rules::object_type::SlaveChangeOwnerType::Master => Some(current_owner),
+                crate::rules::object_type::SlaveChangeOwnerType::Neutral => {
+                    self.houses.find_neutral(&self.interner).or(new_house)
+                }
+                crate::rules::object_type::SlaveChangeOwnerType::Killer => new_house,
+            };
+            let Some(new_house) = target_house else {
                 slave_dies_unfreed(
                     &self.substrate.entities,
                     &mut self.substrate.call_follow_ups,
                     &mut self.interner,
                     slave,
                     rules,
+                    false,
                 );
                 self.apply_call_follow_ups(rules, frame_effects);
                 continue;
@@ -2861,14 +2897,40 @@ impl Simulation {
             self.apply_call_follow_ups(rules, frame_effects);
             first_freed.get_or_insert(slave);
         }
-        if let (Some(slave), Some(sound)) =
-            (first_freed, rules.general.slaves_free_sound.as_deref())
+        if let Some(slave) = first_freed
             && let Some(entity) = self.substrate.entities.get(slave)
         {
-            self.sound_events.emit(SimSoundEvent::voc_at(
-                rules.sound_name(sound),
-                &entity.position,
-            ));
+            let type_ref = entity.type_ref();
+            let type_sound = if rules.phobos() {
+                self.interner
+                    .object_type(type_ref, rules)
+                    .and_then(|object| object.slaved_free_sound())
+                    .map(|name| {
+                        if name.eq_ignore_ascii_case("none")
+                            || name.eq_ignore_ascii_case("<none>")
+                        {
+                            None
+                        } else {
+                            Some(rules.sound_name(name).to_owned())
+                        }
+                    })
+            } else {
+                None
+            };
+            let sound = match type_sound {
+                Some(type_sound) => type_sound,
+                None => rules
+                    .general
+                    .slaves_free_sound
+                    .as_deref()
+                    .map(|name| rules.sound_name(name).to_owned()),
+            };
+            if let Some(sound) = sound {
+                self.sound_events.emit(SimSoundEvent::voc_at(
+                    sound,
+                    &entity.position,
+                ));
+            }
         }
         // 6B0C67 clears the manager's owner only after callbacks and sound.
         self.substrate.take_slave_manager_record(master)
@@ -3055,6 +3117,7 @@ fn slave_dies_unfreed(
     interner: &mut StringInterner,
     slave: u64,
     rules: &RuleSet,
+    ignore_defenses: bool,
 ) {
     let Some(health) = entities.health(slave).map(|health| health.current()) else {
         return;
@@ -3068,7 +3131,7 @@ fn slave_dies_unfreed(
         None,
         c4,
         crate::sim::combat::ReceiverCallFlags {
-            ignore_defenses: false,
+            ignore_defenses,
             arg6: false,
         },
     );

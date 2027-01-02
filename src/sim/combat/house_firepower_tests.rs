@@ -588,6 +588,7 @@ fn world_fire_stamps_phobos_firepower_multiplier_only_when_phobos_is_enabled() {
                 target_coords,
                 target_type_ref,
                 is_garrison: false,
+                force_full_rearm: false,
             },
             frame,
             &mut out,

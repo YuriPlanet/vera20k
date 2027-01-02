@@ -39,10 +39,8 @@ use crate::sim::world::CallFollowUp;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
-use crate::sim::world::WorldMap;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
-use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::lifecycle::shorten_passive_scan_timer;
 use crate::sim::world::{SimSoundEvent, Simulation};
 
@@ -168,7 +166,13 @@ pub fn unit_fires_on_deploy(
         && interner
             .object_type(entity.type_ref(), rules)
             .is_some_and(|object| {
-                object.passengers < 1 && object.deploy_fire && !object.is_simple_deployer
+                let skip_passengers = rules.phobos()
+                    && (object.deploy_skip_passenger_unload()
+                        || (object.deploy_no_passenger()
+                            && entity.passenger_role().passenger_count() <= 0));
+                object.deploy_fire
+                    && !object.is_simple_deployer
+                    && (object.passengers < 1 || skip_passengers)
             })
 }
 
@@ -316,7 +320,7 @@ impl Simulation {
     /// its running `DeathFrames=` counter. Aircraft EMP remains outside the
     /// ordinary live ground-victim chain.
     pub fn can_deploy_slash_unload(&self, id: u64, rules: &RuleSet) -> bool {
-        can_deploy_slash_unload(
+        let allowed = can_deploy_slash_unload(
             &self.substrate.occupancy,
             &self.substrate.entities,
             &self.interner,
@@ -328,7 +332,28 @@ impl Simulation {
             self.session.binary_frame(),
             id,
             rules,
-        )
+        );
+        if !allowed || !rules.phobos() {
+            return allowed;
+        }
+        // Phobos `Deploy.NoTiberium`: a miner carrying ore cannot deploy.
+        let carrying_ore = self
+            .substrate
+            .miners
+            .get(id)
+            .is_some_and(|miner| miner.cargo().iter().any(|bale| bale.value > 0));
+        if !carrying_ore {
+            return true;
+        }
+        let Some(entity) = self.substrate.entities.get(id) else {
+            return allowed;
+        };
+        let Some(object) = self.interner.object_type(entity.type_ref(), rules) else {
+            return allowed;
+        };
+        !(entity.category().is_unit()
+            && (object.harvester || object.weeder)
+            && object.deploy_no_tiberium())
     }
 }
 
@@ -434,6 +459,14 @@ pub fn can_deploy_slash_unload(
             {
                 return false;
             }
+            if rules.phobos()
+                && !unit_has_ammo_to_deploy(
+                    object,
+                    entity.ammo().map_or(-1, |ammo| ammo.current()),
+                )
+            {
+                return false;
+            }
             if object.passengers <= 0 {
                 // Phobos `SimpleDeployerAllowedToDeploy` (UnitExt/Body.cpp
                 // 255-272): the cell's `LandType` must not be in
@@ -528,7 +561,8 @@ pub fn can_deploy_slash_unload(
                     || (houses
                         .get(&entity.owner())
                         .is_some_and(|house| house.is_human())
-                        && cell(own).land_type == LandType::Water.as_index())
+                        && cell(own).land_type == LandType::Water.as_index()
+                        && !rules.amphibious_unload_for(object))
                 {
                     return false;
                 }
@@ -816,79 +850,61 @@ pub(crate) fn infantry_request_deploy(
 /// Answers whether the infantry deployed (27) rather than undeployed (31),
 /// for the caller's Wasm module `Deployed` event
 /// ([`ModuleEvent::deployed`](crate::sim::ext_modules::ModuleEvent::deployed)).
+impl Simulation {
 pub(crate) fn infantry_deploy_completion(
-    playfield_bounds: Option<PlayfieldBounds>,
-    playfield_size_height: Option<i32>,
-    substrate: &mut ObjectSubstrate,
-    interner: &mut StringInterner,
-    terrain_objects: &TerrainObjectStore,
-    session: &ScenarioSession,
-    debug_tools: &DebugTools,
-    object_placement_scope: &ObjectPlacementScope,
-    rng: &mut SimRng,
-    fog: &FogState,
-    alliances: &HouseAlliances,
-    lifecycle_test_events: &mut LifecycleTestEvents,
-    sounds: &mut FrameChannel<SimSoundEvent>,
-    teams: &dyn TeamRoster,
-    houses: &Houses,
-    map: &WorldMap,
-    ares_firestorm: &FirestormHouses,
-    triggers: &TriggerRuntime,
+    &mut self,
     id: u64,
     completed_doing: i32,
     rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
 ) -> Result<bool, String> {
     let next = match completed_doing {
         27 => 28,
         31 => 0,
         other => return Err(format!("deployment completion received Doing{other}")),
     };
-    let answer = infantry_do_action(
-        playfield_bounds,
-        playfield_size_height,
-        object_placement_scope.depth(),
-        substrate,
-        interner,
-        terrain_objects,
-        session,
-        debug_tools,
-        rng,
-        fog,
-        alliances,
-        lifecycle_test_events,
-        sounds,
-        teams,
-        houses,
-        map.zone_grid.as_ref(),
-        &map.path_grid,
-        &map.resolved_terrain,
-        &map.shared_cell_dummy,
-        map.overlay_grid.as_ref(),
-        ares_firestorm,
-        triggers,
-        id,
-        next,
-        true,
-        rules,
-    );
+    let answer = self.infantry_do_action(id, next, true, rules);
     // Sim-scale deviation (notes wait for the world caller): what the
     // receiver leaves (a zero-health re-entry's notes, a Wasm
     // `DeployAllowed` deploy) applies after this body, where gamemd runs it
     // before 0x00520B3B: the crush flag, the scan timer and the `Deployed`
     // event come first.
     answer?;
+    // Phobos 0x520B3E/0x520B99: after the Deployed/Ready receiver completes,
+    // convert to the configured type before the remaining completion reads
+    // re-read the actor type.
+    if rules.phobos() {
+        let target_name = self
+            .substrate
+            .entities
+            .get(id)
+            .and_then(|actor| self.interner.object_type(actor.type_ref(), rules))
+            .and_then(|object| {
+                if completed_doing == 27 {
+                    object.convert_deploy()
+                } else {
+                    object.convert_undeploy()
+                }
+            })
+            .map(str::to_owned);
+        if let Some(target_name) = target_name {
+            let _ = self.convert_infantry_deploy_target(id, &target_name, rules, effects);
+        }
+    }
     //520B3B/520B9A re-read the type AFTER the concrete action receiver.
-    let actor = substrate
+    let actor = self
+        .substrate
         .entities
         .get(id)
         .ok_or("deployment completion receiver retired")?;
-    let crushable = interner
+    let crushable = self
+        .interner
         .object_type(actor.type_ref(), rules)
         .ok_or("deployment completion requires the Infantry type")?
         .deployed_crushable;
     if !crushable {
-        let actor = substrate
+        let actor = self
+            .substrate
             .entities
             .get_mut(id)
             .expect("same deployment completion receiver");
@@ -900,14 +916,44 @@ pub(crate) fn infantry_deploy_completion(
     }
     if completed_doing == 27 {
         shorten_passive_scan_timer(
-            &mut substrate.entities,
-            object_placement_scope.depth(),
-            rng,
-            session.binary_frame(),
+            &mut self.substrate.entities,
+            self.object_placement_scope.depth(),
+            &mut self.scenario_rng,
+            self.session.binary_frame(),
             id,
         );
     }
     Ok(completed_doing == 27)
+}
+
+fn convert_infantry_deploy_target(
+    &mut self,
+    id: u64,
+    target_id: &str,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) -> bool {
+    let target = crate::rules::superweapon_type::DeliveryType {
+        category: crate::rules::object_type::ObjectCategory::Infantry,
+        id: target_id.to_owned(),
+    };
+    self.convert_techno_type(id, &target, rules, effects)
+}
+}
+
+/// Phobos `UnitExt::HasAmmoToDeploy`: the current ammo must lie within the
+/// configured `Ammo.DeployUnlockMinimumAmount=..MaximumAmount=` range. Both
+/// negative disables the check.
+pub(crate) fn unit_has_ammo_to_deploy(
+    object: &crate::rules::object_type::ObjectType,
+    ammo: i32,
+) -> bool {
+    let min = object.ammo_deploy_unlock_min();
+    let max = object.ammo_deploy_unlock_max();
+    if min < 0 && max < 0 {
+        return true;
+    }
+    (min < 0 || ammo >= min) && (max < 0 || ammo <= max)
 }
 
 impl Simulation {
@@ -963,6 +1009,27 @@ impl Simulation {
         } else if !crate::sim::ext_modules::deploy_allowed_ask(&self.trigger_runtime, id)
             .is_some_and(|ask| self.decide(rules, ask).refuses())
         {
+            let deploy_sequence_empty = rules
+                .animation_sequence_in_category(
+                    crate::rules::object_type::ObjectCategory::Infantry,
+                    &object.id,
+                )
+                .and_then(|set| {
+                    set.infantry_action(crate::sim::movement::infantry_action::DO_DEPLOY)
+                })
+                .map_or(true, |record| record.frames_per_facing == 0);
+            let convert_target = if rules.phobos() && object.deployer {
+                object.convert_deploy().map(str::to_owned)
+            } else {
+                None
+            };
+            if let (true, Some(target)) = (deploy_sequence_empty, convert_target) {
+                // Phobos 0x51F738: a Deployer with Convert.Deploy and an empty
+                // Deploy sequence converts immediately instead of waiting for
+                // a sequence that never plays, then finishes the mission.
+                let _ = self.convert_infantry_deploy_target(id, &target, rules, effects);
+                delay = 1;
+            } else {
             // The forced Do_Action(Deploy 0x1B), once the Wasm module
             // `DeployAllowed` (veto, `ext_modules::control`) allows it:
             // Mission_Unload holds the world and asks first.
@@ -1022,6 +1089,7 @@ impl Simulation {
             }
             if object.undeploy_delay > -1 {
                 delay = object.undeploy_delay;
+            }
             }
         }
         self.substrate

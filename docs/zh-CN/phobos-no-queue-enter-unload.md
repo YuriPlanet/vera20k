@@ -82,9 +82,8 @@ Phobos 开启时，普通卸载（未启用 `NoQueueUpToUnload`）也使用 `0x7
 离开音效。
 
 已知残差：VERA 没有 `FrozenStill`、`SetSpeedPercentage(0)` 和
-`ResetLocomotor` 的等价字段，因此登车乘客的持久速度不会清零；
-`AmphibiousEnter`/`AmphibiousUnload` 尚未移植，按 false 处理，因此水面上的
-`CanUnloadNow` 为 false，两条卸载分支都会按水面处理。成功快速登车后，VERA
+`ResetLocomotor` 的等价字段，因此登车乘客的持久速度不会清零。
+成功快速登车后，VERA
 会直接结束该对象本帧的 post-move 尾段，避免对刚进入 Limbo 的对象执行边缘
 音效、散开、背负和武器尾段；Phobos 会返回原版 Foot 尾段。
 `[General] Phobos=no` 或玩家端 Phobos 关闭时保持原版行为。

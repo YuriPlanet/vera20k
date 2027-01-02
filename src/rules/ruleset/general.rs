@@ -2390,6 +2390,33 @@ pub struct GeneralRules {
     /// true, an infantryman in water plays `WetAttack` for his secondary
     /// weapon instead of the land `SecondaryFire`/`SecondaryProne` sequences.
     pub secondary_fire_sequence_land_only: bool,
+    /// Phobos `[General] OnlyUseLandSequences` (`RulesExt`, default false):
+    /// fallback for an infantry image's ART key. While true, water actions
+    /// keep their land sequence instead of remapping.
+    pub only_use_land_sequences: bool,
+    /// Phobos `[General] NotHuman.RandomDeathSequence` (`RulesExt`, default
+    /// false): fallback for an InfantryType's nullable key. While true, a
+    /// `NotHuman=yes` death draws Die1..Die5.
+    pub not_human_random_death_sequence: bool,
+    /// Phobos `[General] AmphibiousEnter=` (default false): global fallback
+    /// for `[VehicleType] AmphibiousEnter=`.
+    pub amphibious_enter: bool,
+    /// Phobos `[General] AmphibiousUnload=` (default false): global fallback
+    /// for `[VehicleType] AmphibiousUnload=`.
+    pub amphibious_unload: bool,
+    /// Phobos `[AudioVisual] JumpjetTilt=` (default false).
+    pub jumpjet_tilt: bool,
+    /// Phobos `[AudioVisual] JumpjetTilt.ForwardAccelFactor=` (default 1.0).
+    pub jumpjet_tilt_forward_accel_factor: f64,
+    /// Phobos `[AudioVisual] JumpjetTilt.ForwardSpeedFactor=` (default 1.0).
+    pub jumpjet_tilt_forward_speed_factor: f64,
+    /// Phobos `[AudioVisual] JumpjetTilt.SidewaysRotationFactor=` (default 1.0).
+    pub jumpjet_tilt_sideways_rotation_factor: f64,
+    /// Phobos `[AudioVisual] JumpjetTilt.SidewaysSpeedFactor=` (default 1.0).
+    pub jumpjet_tilt_sideways_speed_factor: f64,
+    /// Phobos `[General] HoverDrownable=` (default true): fallback for
+    /// `[VehicleType] HoverDrownable=`.
+    pub hover_drownable: bool,
     /// Phobos `[General] AllowDamageOnSelf` (`RulesExt`, default false): the
     /// fallback for a warhead's `Nullable<bool>` when the warhead section
     /// leaves it unset. The key is read in every build through the Phobos
@@ -3263,6 +3290,16 @@ impl Default for GeneralRules {
             ai_auto_deploy_frame_delay: Vec::new(),
             infantry_auto_deploy: false,
             secondary_fire_sequence_land_only: true,
+            only_use_land_sequences: false,
+            not_human_random_death_sequence: false,
+            amphibious_enter: false,
+            amphibious_unload: false,
+            jumpjet_tilt: false,
+            jumpjet_tilt_forward_accel_factor: 1.0,
+            jumpjet_tilt_forward_speed_factor: 1.0,
+            jumpjet_tilt_sideways_rotation_factor: 1.0,
+            jumpjet_tilt_sideways_speed_factor: 1.0,
+            hover_drownable: true,
             allow_damage_on_self: false,
             decloak_damaged_targets: true,
             shake_is_local: false,

@@ -630,7 +630,10 @@ so it sorts, shades and shadows by the same rules:
   `VoxelIndex=` mesh node, or its shared part) at rest, through its bounce
   matrix, as its VXL section's bottom-face stencil is (VoxelAnim DrawIt
   `0x00749CBE`), at the floor point and Z argument the VXL shadow takes
-  (`0x00749C0E..0x00749C60`, `0x00749D2A`).
+  (`0x00749C0E..0x00749C60`, `0x00749D2A`). A Phobos multi-turret or
+  multi-barrel `Model=` unit flattens the same extra turret/barrel copies as
+  its body draw (`ModelUnitCopy`) into the unit shadow mask, sharing the base
+  part's bottom plane and extents.
 - **Model space.** glTF +Y is up, +Z forward, +X left. The model draws with
   +Z along the voxel hull's X, X along its Y and +Y along its Z, scaled so
   the `body` length is `ModelSize=` leptons in voxel units (one voxel is one

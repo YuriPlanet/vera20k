@@ -1240,6 +1240,19 @@ impl GeneralRules {
             general.read_double("BuildupTime", f64::from_bits(0x3FA9_9999_9999_999A));
         self.slave_miner_short_scan = general.read_range("SlaveMinerShortScan", 0x500);
         self.slave_miner_slave_scan = general.read_range("SlaveMinerSlaveScan", 0x1000);
+        self.jumpjet_tilt = phobos_read(|| audio_visual.read_bool("JumpjetTilt", false));
+        self.jumpjet_tilt_forward_accel_factor = phobos_read(|| {
+            audio_visual.read_double("JumpjetTilt.ForwardAccelFactor", 1.0)
+        });
+        self.jumpjet_tilt_forward_speed_factor = phobos_read(|| {
+            audio_visual.read_double("JumpjetTilt.ForwardSpeedFactor", 1.0)
+        });
+        self.jumpjet_tilt_sideways_rotation_factor = phobos_read(|| {
+            audio_visual.read_double("JumpjetTilt.SidewaysRotationFactor", 1.0)
+        });
+        self.jumpjet_tilt_sideways_speed_factor = phobos_read(|| {
+            audio_visual.read_double("JumpjetTilt.SidewaysSpeedFactor", 1.0)
+        });
     }
 
     fn read_general_ai_and_gameplay_fields(&mut self, general: &IniSection, defaults: &Self) {
@@ -1457,6 +1470,13 @@ impl GeneralRules {
     ) {
         self.secondary_fire_sequence_land_only =
             phobos_read(|| general.read_bool("SecondaryFireSequenceLandOnly", true));
+        self.only_use_land_sequences =
+            phobos_read(|| general.read_bool("OnlyUseLandSequences", false));
+        self.not_human_random_death_sequence =
+            phobos_read(|| general.read_bool("NotHuman.RandomDeathSequence", false));
+        self.amphibious_enter = phobos_read(|| general.read_bool("AmphibiousEnter", false));
+        self.amphibious_unload = phobos_read(|| general.read_bool("AmphibiousUnload", false));
+        self.hover_drownable = phobos_read(|| general.read_bool("HoverDrownable", true));
         self.allow_damage_on_self = crate::rules::phobos_switch::phobos_read(|| {
             general.read_bool("AllowDamageOnSelf", false)
         });

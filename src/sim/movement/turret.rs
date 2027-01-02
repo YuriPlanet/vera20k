@@ -411,11 +411,12 @@ fn facing_update_with_hot(
             // bunker or deployed-simple-deployer test (YR 0x00736B2F..
             // 0x00736B7C) and no +0x6AD test (YR 0x00736BB1), so an idle
             // turret turns back on the first frame its target is gone.
-            let idle_return_allowed = rules.ra2()
+            let idle_return_allowed = (rules.ra2()
                 || (dwell_elapsed
                     && !bunkered
                     && !deployed_simple_deployer
-                    && !lifted_with_destination);
+                    && !lifted_with_destination))
+                && turret_response_allows(obj, entity, terrain, rules);
             if idle_return_allowed {
                 let hull = body_facing.current(binary_frame);
                 let native = || {
@@ -456,6 +457,41 @@ pub(crate) fn turret_spin_destination(current: u16) -> u16 {
     u16::from(crate::util::direction_tables::round_facing16_to_8(current))
         .wrapping_add(8)
         .wrapping_shl(8)
+}
+
+/// Phobos `UnitClass_RotationAI_TurretResponse` (hook `0x00736B60`): when the
+/// vehicle loses its target, `TurretResponse=false` keeps the turret where it
+/// points; unset keeps the native "cannot move" condition (`Speed=0` or a
+/// `MovementRestrictedTo` mismatch). Explicit `TurretResponse=true` overrides
+/// that condition and lets the turret return to the hull.
+fn turret_response_allows(
+    obj: Option<&crate::rules::object_type::ObjectType>,
+    entity: &GameEntity,
+    terrain: Option<&ResolvedTerrainGrid>,
+    rules: &RuleSet,
+) -> bool {
+    if !rules.phobos() {
+        return true;
+    }
+    if let Some(explicit) = obj.and_then(|obj| obj.turret_response()) {
+        return explicit;
+    }
+    let Some(obj) = obj else {
+        return true;
+    };
+    if entity.driver_killed() || obj.speed == 0 {
+        return false;
+    }
+    let Some(restricted) = obj.movement_restricted_to else {
+        return true;
+    };
+    let Some(land_type) = terrain
+        .and_then(|terrain| terrain.cell(entity.position.rx(), entity.position.ry()))
+        .map(|cell| cell.land_type)
+    else {
+        return true;
+    };
+    restricted.as_index() == land_type
 }
 
 /// The `+5` the idle-return comparison adds to `GuardAreaTargetingDelay`

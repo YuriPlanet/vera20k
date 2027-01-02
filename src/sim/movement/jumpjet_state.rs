@@ -107,6 +107,11 @@ impl JumpjetRuntime {
         self.flight
     }
 
+    /// Current flight speed (`JumpjetLocomotionClass+0x70`) as binary64.
+    pub fn current_speed(&self) -> f64 {
+        f64::from_bits(self.flight.current_speed_bits())
+    }
+
     pub fn landing_latched(&self) -> bool {
         self.landing_latched
     }

@@ -75,6 +75,48 @@ pub struct WeaponOffsets {
     /// sorted by `(weapon_index, burst_index)`.
     #[serde(default)]
     elite_burst_flhs: Vec<(usize, usize, [i32; 3])>,
+    /// Phobos `InfantryTypeExt::Prone*FireFLH` and `Deployed*FireFLH`.
+    #[serde(default)]
+    prone_primary_fire_flh: Option<[i32; 3]>,
+    #[serde(default)]
+    prone_secondary_fire_flh: Option<[i32; 3]>,
+    #[serde(default)]
+    deployed_primary_fire_flh: Option<[i32; 3]>,
+    #[serde(default)]
+    deployed_secondary_fire_flh: Option<[i32; 3]>,
+    /// Phobos `ParseBurstFLHs` with the `Prone` / `Deployed` prefixes.
+    #[serde(default)]
+    prone_burst_flhs: Vec<(usize, usize, [i32; 3])>,
+    #[serde(default)]
+    elite_prone_burst_flhs: Vec<(usize, usize, [i32; 3])>,
+    #[serde(default)]
+    deployed_burst_flhs: Vec<(usize, usize, [i32; 3])>,
+    #[serde(default)]
+    elite_deployed_burst_flhs: Vec<(usize, usize, [i32; 3])>,
+    /// Phobos `ParseBurstFLHs` resizes the Prone/Deployed tables to the
+    /// infantryman's weapon count on every call, so once loaded a non-empty
+    /// state table replaces the regular `Burst.FLH` table even with no keys.
+    #[serde(default)]
+    infantry_state_bursts_present: bool,
+    /// Phobos UnitType ART `FireUp=`: frames of firing animation a turretless
+    /// SHP vehicle plays before firing. Default -1 (disabled).
+    #[serde(default)]
+    fire_up: Option<i32>,
+    /// Phobos UnitType ART `FireUp.ResetInRetarget=`, default true.
+    #[serde(default)]
+    fire_up_reset_in_retarget: Option<bool>,
+    /// Phobos UnitType ART `BarrelOverTurret=` (nullable, default false-ish).
+    #[serde(default)]
+    barrel_over_turret: Option<bool>,
+    /// Phobos UnitType ART `BarrelOffset=`: primary barrel lateral offset.
+    #[serde(default)]
+    barrel_offset: i32,
+    /// Phobos UnitType ART `ExtraBarrelCount=`.
+    #[serde(default)]
+    extra_barrel_count: i32,
+    /// Phobos extra barrel lateral offsets `ExtraBarrelOffsetN=`, sparse.
+    #[serde(default)]
+    extra_barrel_offsets: Vec<(usize, i32)>,
 }
 
 impl WeaponOffsets {
@@ -215,6 +257,57 @@ impl WeaponOffsets {
     /// `BurstPerTurret=`. This is UnitType ART, so the pass calls it only for
     /// the Vehicle family; the keys stay off other families as in Phobos.
     pub(crate) fn read_unit_multi_turret(&mut self, art: &IniSection) {
+        self.fire_up = crate::rules::phobos_switch::phobos_read(|| {
+            art.read_phobos_nullable_int("FireUp", self.fire_up)
+        });
+        self.fire_up_reset_in_retarget = Some(crate::rules::phobos_switch::phobos_read(|| {
+            art.read_phobos_bool(
+                "FireUp.ResetInRetarget",
+                self.fire_up_reset_in_retarget.unwrap_or(true),
+            )
+        }));
+        self.barrel_over_turret = crate::rules::phobos_switch::phobos_read(|| {
+            art.read_phobos_nullable_bool("BarrelOverTurret", self.barrel_over_turret)
+        });
+        self.barrel_offset = crate::rules::phobos_switch::phobos_read(|| {
+            art.read_phobos_int("BarrelOffset", self.barrel_offset)
+        });
+        self.extra_barrel_count = crate::rules::phobos_switch::phobos_read(|| {
+            art.read_phobos_int("ExtraBarrelCount", self.extra_barrel_count)
+        });
+        self.extra_barrel_count = self.extra_barrel_count.max(0);
+        self.extra_barrel_offsets.clear();
+        if self.extra_barrel_count > 0 {
+            let count = self.extra_barrel_count as usize;
+            for key in art.keys() {
+                let Some(suffix) = key
+                    .get(.."ExtraBarrelOffset".len())
+                    .filter(|prefix| prefix.eq_ignore_ascii_case("ExtraBarrelOffset"))
+                    .and_then(|_| key.get("ExtraBarrelOffset".len()..))
+                else {
+                    continue;
+                };
+                let Ok(index) = suffix.parse::<usize>() else {
+                    continue;
+                };
+                if index.to_string() != suffix || index >= count {
+                    continue;
+                }
+                let offset = crate::rules::phobos_switch::phobos_read(|| {
+                    art.read_phobos_int(key, 0)
+                });
+                if offset == 0 {
+                    continue;
+                }
+                match self
+                    .extra_barrel_offsets
+                    .binary_search_by_key(&index, |&(slot, _)| slot)
+                {
+                    Ok(slot) => self.extra_barrel_offsets[slot].1 = offset,
+                    Err(slot) => self.extra_barrel_offsets.insert(slot, (index, offset)),
+                }
+            }
+        }
         self.extra_turret_count = crate::rules::phobos_switch::phobos_read(|| {
             art.read_phobos_int("ExtraTurretCount", self.extra_turret_count)
         });
@@ -453,24 +546,196 @@ impl WeaponOffsets {
         (&self.burst_flhs, &self.elite_burst_flhs)
     }
 
-    /// Phobos `TechnoTypeExt::ParseBurstFLHs`: reads `(Elite)Weapon%dFLH.BurstN`
+    pub(crate) fn read_infantry_state_flhs(
+        &mut self,
+        art: &IniSection,
+        multi_weapon: bool,
+        turret_count: i32,
+        weapon_count: i32,
+    ) {
+        for (key, target) in [
+            ("PronePrimaryFireFLH", &mut self.prone_primary_fire_flh),
+            ("ProneSecondaryFireFLH", &mut self.prone_secondary_fire_flh),
+            ("DeployedPrimaryFireFLH", &mut self.deployed_primary_fire_flh),
+            (
+                "DeployedSecondaryFireFLH",
+                &mut self.deployed_secondary_fire_flh,
+            ),
+        ] {
+            *target = crate::rules::phobos_switch::phobos_read(|| {
+                art.read_phobos_nullable_coord3(key, *target)
+            });
+        }
+        let uses_numbered = multi_weapon || (turret_count > 0 && weapon_count > 0);
+        let numbered_count = if uses_numbered {
+            usize::try_from(weapon_count).unwrap_or(0)
+        } else {
+            0
+        };
+        self.infantry_state_bursts_present = if uses_numbered {
+            weapon_count > 0
+        } else {
+            true
+        };
+        Self::read_burst_flhs_for(
+            art,
+            uses_numbered,
+            numbered_count,
+            "Prone",
+            &mut self.prone_burst_flhs,
+            &mut self.elite_prone_burst_flhs,
+        );
+        Self::read_burst_flhs_for(
+            art,
+            uses_numbered,
+            numbered_count,
+            "Deployed",
+            &mut self.deployed_burst_flhs,
+            &mut self.elite_deployed_burst_flhs,
+        );
+    }
+
+    pub fn prone_primary_fire_flh(&self) -> Option<[i32; 3]> {
+        self.prone_primary_fire_flh
+    }
+
+    pub fn prone_secondary_fire_flh(&self) -> Option<[i32; 3]> {
+        self.prone_secondary_fire_flh
+    }
+
+    pub fn deployed_primary_fire_flh(&self) -> Option<[i32; 3]> {
+        self.deployed_primary_fire_flh
+    }
+
+    pub fn deployed_secondary_fire_flh(&self) -> Option<[i32; 3]> {
+        self.deployed_secondary_fire_flh
+    }
+
+    pub fn infantry_state_bursts_present(&self) -> bool {
+        self.infantry_state_bursts_present
+    }
+
+    pub fn fire_up(&self) -> i32 {
+        self.fire_up.unwrap_or(-1)
+    }
+
+    pub fn fire_up_reset_in_retarget(&self) -> bool {
+        self.fire_up_reset_in_retarget.unwrap_or(true)
+    }
+
+    pub fn barrel_over_turret(&self) -> Option<bool> {
+        self.barrel_over_turret
+    }
+
+    pub fn barrel_offset(&self) -> i32 {
+        self.barrel_offset
+    }
+
+    pub fn extra_barrel_count(&self) -> i32 {
+        self.extra_barrel_count
+    }
+
+    pub fn extra_barrel_offset(&self, index: usize) -> i32 {
+        self.extra_barrel_offsets
+            .binary_search_by_key(&index, |&(slot, _)| slot)
+            .ok()
+            .map(|slot| self.extra_barrel_offsets[slot].1)
+            .unwrap_or(0)
+    }
+
+    pub fn extra_barrel_offsets(&self) -> &[(usize, i32)] {
+        &self.extra_barrel_offsets
+    }
+
+    /// Phobos `TechnoExt::GetBurstFLH` state arm: when the Prone/Deployed
+    /// table is selected, a missing entry does not fall back to the regular
+    /// table or to the other posture's table.
+    pub fn infantry_state_burst_flh(
+        &self,
+        weapon_index: i32,
+        use_elite: bool,
+        burst_index: i32,
+        deployed: bool,
+        crawling: bool,
+    ) -> Option<Flh> {
+        if !self.infantry_state_bursts_present {
+            return None;
+        }
+        let (base_entries, elite_entries) = if deployed {
+            (
+                &self.deployed_burst_flhs,
+                &self.elite_deployed_burst_flhs,
+            )
+        } else if crawling {
+            (&self.prone_burst_flhs, &self.elite_prone_burst_flhs)
+        } else {
+            return None;
+        };
+        let weapon_slot = usize::try_from(weapon_index).ok()?;
+        let burst = usize::try_from(burst_index).ok()?;
+        let lookup = |entries: &[(usize, usize, [i32; 3])]| {
+            entries
+                .binary_search_by_key(&(weapon_slot, burst), |&(w, b, _)| (w, b))
+                .ok()
+                .map(|idx| Flh::from(entries[idx].2))
+        };
+        // `ParseBurstFLHs` copies a base entry into the elite table when the
+        // Elite key is absent.
+        if use_elite {
+            lookup(elite_entries).or_else(|| lookup(base_entries))
+        } else {
+            lookup(base_entries)
+        }
+    }
+
+    pub fn infantry_state_burst_entries(
+        &self,
+    ) -> (
+        &[(usize, usize, [i32; 3])],
+        &[(usize, usize, [i32; 3])],
+        &[(usize, usize, [i32; 3])],
+        &[(usize, usize, [i32; 3])],
+    ) {
+        (
+            &self.prone_burst_flhs,
+            &self.elite_prone_burst_flhs,
+            &self.deployed_burst_flhs,
+            &self.elite_deployed_burst_flhs,
+        )
+    }
+
+    /// Phobos `ParseBurstFLHs`: reads `(Elite)Weapon%dFLH.BurstN`
     /// when `uses_numbered` (`MultiWeapon || (TurretCount > 0 && WeaponCount > 0)`),
     /// otherwise `(Elite)PrimaryFireFLH.BurstN` / `(Elite)SecondaryFireFLH.BurstN`.
     fn read_burst_flhs(&mut self, art: &IniSection, uses_numbered: bool, numbered_count: usize) {
+        Self::read_burst_flhs_for(
+            art,
+            uses_numbered,
+            numbered_count,
+            "",
+            &mut self.burst_flhs,
+            &mut self.elite_burst_flhs,
+        );
+    }
+
+    fn read_burst_flhs_for(
+        art: &IniSection,
+        uses_numbered: bool,
+        numbered_count: usize,
+        prefix: &str,
+        base_table: &mut Vec<(usize, usize, [i32; 3])>,
+        elite_table: &mut Vec<(usize, usize, [i32; 3])>,
+    ) {
         let mut parsed: Vec<(bool, usize, usize, String)> = Vec::new();
         for key in art.keys() {
             if let Some((elite, weapon_slot, burst_index)) =
-                parse_burst_flh_key(key, uses_numbered, numbered_count)
+                parse_burst_flh_key(key, uses_numbered, numbered_count, prefix)
             {
                 parsed.push((elite, weapon_slot, burst_index, key.to_owned()));
             }
         }
         for (elite, weapon_slot, burst_index, key) in parsed {
-            let table = if elite {
-                &mut self.elite_burst_flhs
-            } else {
-                &mut self.burst_flhs
-            };
+            let table = if elite { &mut *elite_table } else { &mut *base_table };
             let pos = table.binary_search_by_key(&(weapon_slot, burst_index), |&(w, b, _)| (w, b));
             let existing = pos.ok().map(|idx| table[idx].2);
             let value = crate::rules::phobos_switch::phobos_read(|| {
@@ -507,6 +772,7 @@ fn parse_burst_flh_key(
     key: &str,
     uses_numbered: bool,
     numbered_count: usize,
+    state_prefix: &str,
 ) -> Option<(bool, usize, usize)> {
     if !key.is_ascii() {
         return None;
@@ -529,6 +795,15 @@ fn parse_burst_flh_key(
         (true, &prefix[5..])
     } else {
         (false, prefix)
+    };
+    let rest = if state_prefix.is_empty() {
+        rest
+    } else if rest.len() >= state_prefix.len()
+        && rest[..state_prefix.len()].eq_ignore_ascii_case(state_prefix)
+    {
+        &rest[state_prefix.len()..]
+    } else {
+        return None;
     };
     if uses_numbered {
         if rest.len() <= 9
@@ -934,7 +1209,7 @@ mod tests {
         assert!(!obj.multi_weapon);
         assert_eq!(obj.primary(), Some("W1"));
         assert_eq!(obj.burst_flh(0, false, 0), None);
-        assert!(parse_burst_flh_key("Weapon1FLH.Burst4294967296", true, 2).is_none());
+        assert!(parse_burst_flh_key("Weapon1FLH.Burst4294967296", true, 2, "").is_none());
     }
 
     #[test]

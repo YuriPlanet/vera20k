@@ -117,8 +117,23 @@ pub(super) enum GunPictures {
     NoneNeeded,
     /// The model has gun VXL parts whose HD picture is missing or not loaded.
     Missing,
-    /// The model has gun VXL parts and their HD picture is ready.
+    /// The model has gun VXL parts and their combined HD picture is ready.
     Ready(usize),
+    /// Phobos multi-barrel layout needs the turret and barrel as separate HD
+    /// pictures so each can be shifted, ordered and recoiled on its own.
+    Parts { turret: usize, barrel: usize },
+}
+
+/// The HD picture of a turreted unit's gun: the pack's combined turret and
+/// barrel picture, or the separate ones when Phobos multi-barrel layout needs
+/// them.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum GunPicture {
+    Whole(ShpSpriteEntry),
+    Parts {
+        turret: ShpSpriteEntry,
+        barrel: ShpSpriteEntry,
+    },
 }
 
 /// The pictures of `voxel`'s turret and barrel: the indexed ones of a type
@@ -126,10 +141,16 @@ pub(super) enum GunPictures {
 /// and a barrel (such as `HTK`, Flak Track) draws its combined turret+barrel
 /// picture at the offset turret pivot rather than reproducing the native
 /// pitched-barrel pivot drift (`vxl_raster::barrel_pivot_screen_offset`).
+///
+/// `split_required` is Phobos `ExtraBarrelCount`, `BarrelOffset` or
+/// `BarrelOverTurret`: the combined picture must then not stand in for the
+/// gun. Only the pack's own picture of the turret and of the barrel, when it
+/// has both, can draw that layout in HD.
 pub(super) fn gun_pictures(
     hd: &HdVoxels,
     voxel: &LoadedVoxelModel,
     index: Option<i32>,
+    split_required: bool,
 ) -> GunPictures {
     let (turret, barrel) = match index {
         Some(index) => match usize::try_from(index) {
@@ -146,10 +167,15 @@ pub(super) fn gun_pictures(
         };
     };
     let turret = image_name(turret);
-    let barrel = match barrel {
-        Some(barrel) => image_name(barrel),
-        None => SmolStr::default(),
-    };
+    let barrel = barrel.map(image_name);
+    if split_required && let Some(barrel) = barrel.clone() {
+        let own = |image: &SmolStr| hd.model([image.clone(), SmolStr::default()]);
+        if let (Some(turret), Some(barrel)) = (own(&turret), own(&barrel)) {
+            return GunPictures::Parts { turret, barrel };
+        }
+        return GunPictures::Missing;
+    }
+    let barrel = barrel.unwrap_or_default();
     match hd.model([turret, barrel]) {
         Some(id) => GunPictures::Ready(id),
         None => GunPictures::Missing,
@@ -209,15 +235,26 @@ pub(super) fn building_gun_pictures(
 pub(super) fn turret_pictures(
     body: Option<ShpSpriteEntry>,
     guns: GunPictures,
-    gun_entry: impl FnOnce(usize) -> Option<ShpSpriteEntry>,
-) -> Option<(ShpSpriteEntry, Option<ShpSpriteEntry>)> {
+    gun_entry: impl Fn(usize) -> Option<ShpSpriteEntry>,
+) -> Option<(ShpSpriteEntry, Option<GunPicture>)> {
     match guns {
         GunPictures::NoneNeeded => Some((body?, None)),
         GunPictures::Missing => None,
         GunPictures::Ready(gun) => {
             // Asked for with the body, not after it.
             let gun = gun_entry(gun);
-            Some((body?, Some(gun?)))
+            Some((body?, Some(GunPicture::Whole(gun?))))
+        }
+        GunPictures::Parts { turret, barrel } => {
+            let turret = gun_entry(turret);
+            let barrel = gun_entry(barrel);
+            Some((
+                body?,
+                Some(GunPicture::Parts {
+                    turret: turret?,
+                    barrel: barrel?,
+                }),
+            ))
         }
     }
 }
@@ -767,11 +804,15 @@ Turret=no
         };
         let body = sample(1);
         let gun = sample(2);
+        let barrel = sample(3);
 
         // Body-only `Turret=yes` model (such as `SCHP`): body picture draws alone.
         let drawn = turret_pictures(Some(body), GunPictures::NoneNeeded, |_| unreachable!());
         assert_eq!(
-            drawn.map(|(b, g)| (b.page, g.map(|g| g.page))),
+            drawn.map(|(b, g)| (b.page, g.map(|g| match g {
+                GunPicture::Whole(g) => g.page,
+                GunPicture::Parts { .. } => unreachable!(),
+            }))),
             Some((1, None))
         );
 
@@ -785,9 +826,47 @@ Turret=no
             Some(gun)
         });
         assert_eq!(
-            both.map(|(b, g)| (b.page, g.map(|g| g.page))),
+            both.map(|(b, g)| (b.page, g.map(|g| match g {
+                GunPicture::Whole(g) => g.page,
+                GunPicture::Parts { .. } => unreachable!(),
+            }))),
             Some((1, Some(2)))
         );
+
+        // Phobos multi-barrel layout only accepts the pack's separate turret and barrel pictures.
+        assert!(
+            turret_pictures(
+                Some(body),
+                GunPictures::Parts {
+                    turret: 7,
+                    barrel: 8,
+                },
+                |id| if id == 7 { Some(gun) } else { None },
+            )
+            .is_none()
+        );
+        let parts = turret_pictures(
+            Some(body),
+            GunPictures::Parts {
+                turret: 7,
+                barrel: 8,
+            },
+            |id| match id {
+                7 => Some(gun),
+                8 => Some(barrel),
+                other => panic!("unexpected picture {other}"),
+            },
+        );
+        assert!(matches!(
+            parts,
+            Some((
+                b,
+                Some(GunPicture::Parts {
+                    turret: t,
+                    barrel: r,
+                })
+            )) if b.page == 1 && t.page == 2 && r.page == 3
+        ));
 
         // Missing body picture always falls back to voxels.
         assert!(turret_pictures(None, GunPictures::NoneNeeded, |_| Some(gun)).is_none());

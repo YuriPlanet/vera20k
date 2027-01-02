@@ -71,9 +71,24 @@ use std::sync::Arc;
 pub enum InfantryDeathSequence {
     Die1,
     Die2,
+    Die3,
+    Die4,
+    Die5,
 }
 
 impl InfantryDeathSequence {
+    /// Die1..Die5 (`DoType` 11..15), the range a `NotHuman=yes` random
+    /// death sequence selects from.
+    pub(crate) fn from_die_number(die: i32) -> Option<Self> {
+        match die {
+            1 => Some(Self::Die1),
+            2 => Some(Self::Die2),
+            3 => Some(Self::Die3),
+            4 => Some(Self::Die4),
+            5 => Some(Self::Die5),
+            _ => None,
+        }
+    }
     /// The sequence arms of the InfDeath table (`0x00518D58`, dispatched on
     /// `InfDeath - 1` over 0..9 unsigned at `0x005185C8`): 1 plays Die1 and
     /// 2 Die2 (`Do_Action(11/12, 1, 0)`, `0x005185DF`, `0x0051863F`), with
@@ -93,6 +108,9 @@ impl InfantryDeathSequence {
         match self {
             Self::Die1 => SequenceKind::Die1,
             Self::Die2 => SequenceKind::Die2,
+            Self::Die3 => SequenceKind::Die3,
+            Self::Die4 => SequenceKind::Die4,
+            Self::Die5 => SequenceKind::Die5,
         }
     }
 }
@@ -744,6 +762,10 @@ impl Simulation {
             rules,
         );
         let entity_owner = entity.owner();
+        let not_human_random = self
+            .interner
+            .object_type(entity.type_ref(), rules)
+            .is_some_and(|object| rules.not_human_random_death_sequence_for(object));
         let ares_anim = if rules.ares() {
             inf_death_anim.filter(|_| {
                 matches!(arm, InfantryDeathArm::Table(_))
@@ -800,6 +822,13 @@ impl Simulation {
                 }
             }
             InfantryDeathArm::NotHuman => {
+                let sequence = if not_human_random {
+                    let die = self.scenario_rng.next_range_i32_inclusive(11, 15);
+                    InfantryDeathSequence::from_die_number(die - 10)
+                        .unwrap_or(InfantryDeathSequence::Die1)
+                } else {
+                    InfantryDeathSequence::Die1
+                };
                 begin_infantry_death_sequence(
                     self.playfield_bounds(),
                     self.playfield_size_height(),
@@ -824,7 +853,7 @@ impl Simulation {
                     &self.ares_firestorm,
                     &self.trigger_runtime,
                     id,
-                    InfantryDeathSequence::Die1,
+                    sequence,
                     rules,
                 );
                 self.apply_call_follow_ups(rules, effects);

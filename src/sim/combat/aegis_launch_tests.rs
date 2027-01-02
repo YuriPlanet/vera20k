@@ -152,6 +152,7 @@ impl AegisScene {
             ),
             target_type_ref: target.type_ref(),
             is_garrison: false,
+            force_full_rearm: false,
         };
         let mut emitted = CombatEmit::default();
         let id = world_fire::emit_admitted_fire(
@@ -574,6 +575,7 @@ fn alternate_single_burst_unit_sides_mirrors_lateral_flh_and_preserves_zero_late
                 ),
                 target_type_ref: target_entity.type_ref(),
                 is_garrison: false,
+                force_full_rearm: false,
             };
             let mut emitted = CombatEmit::default();
             let id = world_fire::emit_admitted_fire(

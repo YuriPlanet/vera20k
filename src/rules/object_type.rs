@@ -264,6 +264,21 @@ impl PipScale {
     }
 }
 
+/// Phobos `Slaved.OwnerWhenMasterKilled` choices for a slave whose master dies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum SlaveChangeOwnerType {
+    Suicide,
+    Master,
+    Killer,
+    Neutral,
+}
+
+impl Default for SlaveChangeOwnerType {
+    fn default() -> Self {
+        Self::Killer
+    }
+}
+
 /// InfantryType+DFC/E00 state, retained by the process-resident type.
 /// Constructors5236BD/5236C7 set1/7; admitted InfantryRead5240D1..524125
 /// unconditionally invokes the shared ReadPip for both current defaults.
@@ -306,6 +321,16 @@ pub(crate) struct InfantryArt {
     /// pass without it keeps what an earlier pass read.
     #[serde(default)]
     secondary_fire_sequence_land_only: Option<bool>,
+    #[serde(default)]
+    only_use_land_sequences: Option<bool>,
+    #[serde(default)]
+    prone_primary_fire_flh: Option<[i32; 3]>,
+    #[serde(default)]
+    prone_secondary_fire_flh: Option<[i32; 3]>,
+    #[serde(default)]
+    deployed_primary_fire_flh: Option<[i32; 3]>,
+    #[serde(default)]
+    deployed_secondary_fire_flh: Option<[i32; 3]>,
 }
 
 impl Default for InfantryArt {
@@ -314,6 +339,11 @@ impl Default for InfantryArt {
             crawls: true,
             discharge_frames: [0; 4],
             secondary_fire_sequence_land_only: None,
+            only_use_land_sequences: None,
+            prone_primary_fire_flh: None,
+            prone_secondary_fire_flh: None,
+            deployed_primary_fire_flh: None,
+            deployed_secondary_fire_flh: None,
         }
     }
 }
@@ -329,6 +359,22 @@ impl InfantryArt {
                 self.secondary_fire_sequence_land_only,
             )
         });
+        self.only_use_land_sequences = crate::rules::phobos_switch::phobos_read(|| {
+            section.read_phobos_nullable_bool("OnlyUseLandSequences", self.only_use_land_sequences)
+        });
+        for (key, target) in [
+            ("PronePrimaryFireFLH", &mut self.prone_primary_fire_flh),
+            ("ProneSecondaryFireFLH", &mut self.prone_secondary_fire_flh),
+            ("DeployedPrimaryFireFLH", &mut self.deployed_primary_fire_flh),
+            (
+                "DeployedSecondaryFireFLH",
+                &mut self.deployed_secondary_fire_flh,
+            ),
+        ] {
+            *target = crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_coord3(key, *target)
+            });
+        }
     }
 }
 
@@ -2378,6 +2424,45 @@ pub struct ObjectType {
     /// Phobos `Ammo.AddOnDeploy` (UnitTypeExt only): signed rounds added by a
     /// completed simple-deploy deploy or undeploy. Constructor default0.
     pub ammo_add_on_deploy: i32,
+    /// Phobos `Ammo.AutoDeployMinimumAmount=` / `MaximumAmount=`: ammo range
+    /// in which the vehicle queues an automatic deploy. Negative disables.
+    pub(crate) ammo_auto_deploy_min: i32,
+    pub(crate) ammo_auto_deploy_max: i32,
+    /// Phobos `Ammo.DeployUnlockMinimumAmount=` / `MaximumAmount=`: ammo
+    /// range in which the vehicle may keep/enter deployed state. Negative
+    /// disables the check.
+    pub(crate) ammo_deploy_unlock_min: i32,
+    pub(crate) ammo_deploy_unlock_max: i32,
+    /// Phobos TechnoType `AmphibiousEnter=` / `AmphibiousUnload=`: per-type
+    /// override, falling back to `[General]`.
+    pub(crate) amphibious_enter: Option<bool>,
+    pub(crate) amphibious_unload: Option<bool>,
+    /// Phobos TechnoType `Image.ConditionYellow=` / `Image.ConditionRed=`.
+    pub(crate) image_condition_yellow: Option<String>,
+    pub(crate) image_condition_red: Option<String>,
+    /// Phobos UnitType `WaterImage.ConditionYellow=` / `ConditionRed=`.
+    pub(crate) water_image_condition_yellow: Option<String>,
+    pub(crate) water_image_condition_red: Option<String>,
+    /// Phobos UnitType `JumpjetTilt*=` overrides; none defers to
+    /// `[AudioVisual]`.
+    pub(crate) jumpjet_tilt: Option<bool>,
+    pub(crate) jumpjet_tilt_forward_accel_factor: Option<f64>,
+    pub(crate) jumpjet_tilt_forward_speed_factor: Option<f64>,
+    pub(crate) jumpjet_tilt_sideways_rotation_factor: Option<f64>,
+    pub(crate) jumpjet_tilt_sideways_speed_factor: Option<f64>,
+    /// Phobos UnitType `TurretResponse=`: when the vehicle loses its target,
+    /// whether the turret returns to the hull heading. Unset uses the native
+    /// `Speed=0` / immobile rule.
+    pub(crate) turret_response: Option<bool>,
+    /// Phobos UnitType deploy-carrier switches.
+    pub(crate) deploy_skip_passenger_unload: bool,
+    pub(crate) deploy_no_passenger: bool,
+    pub(crate) deploy_no_tiberium: bool,
+    /// Phobos UnitType `HoverDrownable=`: fallback `[General]`, default yes.
+    pub(crate) hover_drownable: Option<bool>,
+    /// Phobos UnitType `DefaultMirageDisguises=` terrain list. `Some` replaces
+    /// `[General] DefaultMirageDisguises=` for this vehicle.
+    pub(crate) default_mirage_disguises: Option<Vec<String>>,
     /// TechnoType+698, raw signed frames. Constructor711122 seeds0;
     /// ReadINI71486A..71487E retains the current value as ReadInt's default.
     pub reload: i32,
@@ -2452,6 +2537,28 @@ pub struct ObjectType {
     /// the Image section ([`InfantryArt`]). Unset defers to the `[General]`
     /// value, which defaults true.
     pub(crate) secondary_fire_sequence_land_only: Option<bool>,
+    /// Phobos `InfantryTypeExt::OnlyUseLandSequences`: ART key from the
+    /// Image section. Unset defers to `[General] OnlyUseLandSequences`.
+    pub(crate) only_use_land_sequences: Option<bool>,
+    /// Phobos `InfantryTypeExt::Prone*FireFLH` / `Deployed*FireFLH` ART
+    /// overrides for an infantryman's prone and deployed muzzle positions.
+    pub(crate) prone_primary_fire_flh: Option<[i32; 3]>,
+    pub(crate) prone_secondary_fire_flh: Option<[i32; 3]>,
+    pub(crate) deployed_primary_fire_flh: Option<[i32; 3]>,
+    pub(crate) deployed_secondary_fire_flh: Option<[i32; 3]>,
+    /// Phobos `InfantryTypeExt::Slaved.OwnerWhenMasterKilled`: what happens to
+    /// this slave when its master dies. Defaults to `Killer`.
+    pub slaved_owner_when_master_killed: crate::rules::object_type::SlaveChangeOwnerType,
+    /// Phobos `InfantryTypeExt::SlavesFreeSound`: this slave type's own free
+    /// cue, falling back to `[AudioVisual] SlavesFreeSound`.
+    pub slaved_free_sound: Option<String>,
+    /// Phobos `InfantryTypeExt::NotHuman.RandomDeathSequence`: nullable ART
+    /// choice for Die1..Die5; unset defers to `[General]`.
+    pub(crate) not_human_random_death_sequence: Option<bool>,
+    /// Phobos `TechnoTypeExt::Convert_Deploy` / `Convert_Undeploy`: the
+    /// InfantryType this deployer becomes after its Deploy/Undeploy sequence.
+    pub(crate) convert_deploy: Option<String>,
+    pub(crate) convert_undeploy: Option<String>,
     /// Phobos `InfantryTypeExt::ProneSpeed`: the prone movement multiplier for
     /// this type. Unset defers to the `[General]` value `Crawls=` selects.
     pub(crate) prone_speed: Option<f64>,

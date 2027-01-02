@@ -661,6 +661,24 @@ fn can_enter_transport_in_query(
             cells,
         );
     }
+    // Phobos `AmphibiousEnter`: without the transport type's key (or the
+    // `[General]` fallback), a vehicle on water cannot be boarded. A
+    // transport on a bridge rejects boarding as well (`CanEnterNow`).
+    if transport.category().is_unit() && rules.phobos() {
+        if transport_status.on_bridge() {
+            return false;
+        }
+        if terrain.is_some_and(|terrain| {
+            terrain
+                .cell(transport.position.rx(), transport.position.ry())
+                .is_some_and(|cell| {
+                    cell.land_type == crate::rules::terrain_rules::LandType::Water.as_index()
+                })
+        }) && !rules.amphibious_enter_for(transport_obj)
+        {
+            return false;
+        }
+    }
     // The receiver asks its own alliance too (Building 0x0043C2D0, Unit
     // 0x00737430). A Grinder answers ROGER but carries no one.
     transport_obj.passengers > 0

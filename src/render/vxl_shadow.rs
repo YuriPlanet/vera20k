@@ -88,6 +88,22 @@ pub fn render_sections_with_hd(
     scale: f32,
     hd: bool,
 ) -> Option<VxlSprite> {
+    render_sections_with_hd_tilt(vxl, hva, params, sections, scale, hd, None)
+}
+
+/// Phobos `JumpjetTilt=` shadow hook (`Hooks.MatrixOp.cpp:690-790`): rotates
+/// the shadow matrix by the raw computed `[sideways, forwards]` radians, without
+/// the body hook's `DirStruct` quantisation. The hook only enters this branch
+/// while native tilt is below 0.005; the caller supplies that computed angle.
+pub fn render_sections_with_hd_tilt(
+    vxl: &VxlFile,
+    hva: Option<&HvaFile>,
+    params: &VxlRenderParams,
+    sections: &[ShadowSection],
+    scale: f32,
+    hd: bool,
+    tilt: Option<[f32; 2]>,
+) -> Option<VxlSprite> {
     if !raster_gate(params) {
         return None;
     }
@@ -102,6 +118,7 @@ pub fn render_sections_with_hd(
             params,
             section.index,
             section.frame.or(Some(params.frame)),
+            tilt,
         ) else {
             continue;
         };
@@ -189,14 +206,23 @@ fn draw_matrix(
     params: &VxlRenderParams,
     shadow_index: i32,
     frame: Option<u32>,
+    tilt: Option<[f32; 2]>,
 ) -> Option<super::Mat4> {
     let limb_index = usize::try_from(shadow_index).ok()?;
     vxl.limbs.get(limb_index)?;
-    let draw = super::voxel_draw_rotation_for_state(
+    let mut draw = super::voxel_draw_rotation_for_state(
         params.slope_type,
         None,
         super::voxel_facing_step(params.facing),
     );
+    if let Some([sideways, forwards]) = tilt
+        && (f64::from(sideways.abs()) >= 0.005 || f64::from(forwards.abs()) >= 0.005)
+    {
+        let (sin, cos) = crate::util::voxel_pose::voxel_table_rotation(sideways);
+        draw = crate::util::native_affine::rotate_x(draw, sin, cos);
+        let (sin, cos) = crate::util::voxel_pose::voxel_table_rotation(forwards);
+        draw = crate::util::native_affine::rotate_y(draw, sin, cos);
+    }
     if let Some(hva) = hva {
         let mut raw = *hva.get_transform(frame.unwrap_or(0), limb_index as u32)?;
         // The native HVA loader scales every section's translation by the
@@ -219,10 +245,23 @@ pub fn center(
     index: i32,
     scale: f32,
 ) -> Option<[f32; 2]> {
+    center_with_tilt(vxl, hva, params, index, scale, None)
+}
+
+/// [`center`] under the same optional raw shadow tilt as
+/// [`render_sections_with_hd_tilt`].
+pub fn center_with_tilt(
+    vxl: &VxlFile,
+    hva: Option<&HvaFile>,
+    params: &VxlRenderParams,
+    index: i32,
+    scale: f32,
+    tilt: Option<[f32; 2]>,
+) -> Option<[f32; 2]> {
     if !supported(vxl, params) {
         return None;
     }
-    let matrix = draw_matrix(vxl, hva, params, index, None)?;
+    let matrix = draw_matrix(vxl, hva, params, index, None, tilt)?;
     let limb = vxl.limbs.get(usize::try_from(index).ok()?)?;
     let (_, lo, hi) = projected_quad(matrix, limb.bounds, scale)?;
     center_of_bounds(lo, hi)

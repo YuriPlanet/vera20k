@@ -26,6 +26,7 @@ impl Columns {
         self.cloaks.reserve(additional);
         self.damage_fires.reserve(additional);
         self.voxel_recoil.reserve(additional);
+        self.voxel_recoil_extras.reserve(additional);
         self.rocking.reserve(additional);
         self.berserk.reserve(additional);
         self.low_bridge_tube_state.reserve(additional);
@@ -53,10 +54,13 @@ impl Columns {
         berserk: BerserkState,
         low_bridge_tube_state: Option<Box<LowBridgeTubeMovementState>>,
         gattling: Sparse<crate::sim::combat::gattling_state::GattlingState>,
-        kratos_aircraft_attitude:
-            Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
+        kratos_aircraft_attitude: Option<
+            Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>,
+        >,
         rare_links: Sparse<crate::sim::game_entity_state::RareEntityLinks>,
-        invulnerability: Option<crate::sim::superweapon::invulnerability_state::InvulnerabilityState>,
+        invulnerability: Option<
+            crate::sim::superweapon::invulnerability_state::InvulnerabilityState,
+        >,
         foot_air: Option<Box<crate::sim::game_entity::foot_air_state::FootAirState>>,
         parasite: crate::sim::combat::parasite_state::FootParasite,
         production_start_price: i32,
@@ -79,9 +83,7 @@ impl Columns {
             let old_foot_air = self.foot_air[i]
                 .as_deref()
                 .copied()
-                .unwrap_or_else(|| {
-                    crate::sim::game_entity::foot_air_state::FootAirState::new(id)
-                });
+                .unwrap_or_else(|| crate::sim::game_entity::foot_air_state::FootAirState::new(id));
             self.indexes.remove(id, old, old_foot_air, old_grapple_anim);
         }
         let foot_air_value = foot_air
@@ -101,6 +103,7 @@ impl Columns {
         self.cloaks.write(edit, cloak);
         edit.write(&mut self.damage_fires, damage_fires);
         edit.write(&mut self.voxel_recoil, voxel_recoil);
+        edit.write(&mut self.voxel_recoil_extras, None);
         edit.write(&mut self.rocking, rocking);
         edit.write(&mut self.berserk, berserk);
         edit.write(&mut self.low_bridge_tube_state, low_bridge_tube_state);
@@ -139,7 +142,9 @@ impl EntityStore {
         mut entity: GameEntity,
         hot: HotRow,
         voxel_recoil: Option<Box<VoxelRecoil>>,
-        invulnerability: Option<crate::sim::superweapon::invulnerability_state::InvulnerabilityState>,
+        invulnerability: Option<
+            crate::sim::superweapon::invulnerability_state::InvulnerabilityState,
+        >,
         parasite: crate::sim::combat::parasite_state::FootParasite,
     ) -> u64 {
         let id = entity.stable_id();
@@ -188,12 +193,9 @@ impl EntityStore {
             .take()
             .expect("a live slot has an entity");
         cols.cloaks.clear(slot);
-        let foot_air = cols.foot_air[slot]
-            .as_deref()
-            .copied()
-            .unwrap_or_else(|| {
-                crate::sim::game_entity::foot_air_state::FootAirState::new(stable_id)
-            });
+        let foot_air = cols.foot_air[slot].as_deref().copied().unwrap_or_else(|| {
+            crate::sim::game_entity::foot_air_state::FootAirState::new(stable_id)
+        });
         let grapple_anim = cols.parasite[slot]
             .class()
             .and_then(|class| class.grapple_anim());
@@ -207,6 +209,7 @@ impl EntityStore {
         // Reset the recoil box before any compaction can shift the hole, so
         // a deferred hole never resurrects a stored recoil.
         let _ = std::mem::replace(&mut cols.voxel_recoil[slot], None);
+        let _ = std::mem::replace(&mut cols.voxel_recoil_extras[slot], None);
         // Reset rocking before any compaction can shift the hole, so a
         // deferred hole never resurrects a stored rocking state.
         let _ = std::mem::replace(&mut cols.rocking[slot], None);
@@ -266,10 +269,10 @@ impl EntityStore {
             cols.cloaks.move_row(src, dest);
             cols.damage_fires[dest] = std::mem::take(&mut cols.damage_fires[src]);
             cols.voxel_recoil[dest] = std::mem::take(&mut cols.voxel_recoil[src]);
+            cols.voxel_recoil_extras[dest] = std::mem::take(&mut cols.voxel_recoil_extras[src]);
             cols.rocking[dest] = std::mem::take(&mut cols.rocking[src]);
             cols.berserk[dest] = std::mem::take(&mut cols.berserk[src]);
-            cols.low_bridge_tube_state[dest] =
-                std::mem::take(&mut cols.low_bridge_tube_state[src]);
+            cols.low_bridge_tube_state[dest] = std::mem::take(&mut cols.low_bridge_tube_state[src]);
             cols.gattling[dest] = std::mem::take(&mut cols.gattling[src]);
             cols.kratos_aircraft_attitude[dest] =
                 std::mem::take(&mut cols.kratos_aircraft_attitude[src]);
@@ -290,6 +293,7 @@ impl EntityStore {
         cols.cloaks.truncate(kept);
         cols.damage_fires.truncate(kept);
         cols.voxel_recoil.truncate(kept);
+        cols.voxel_recoil_extras.truncate(kept);
         cols.rocking.truncate(kept);
         cols.berserk.truncate(kept);
         cols.low_bridge_tube_state.truncate(kept);

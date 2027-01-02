@@ -1569,8 +1569,9 @@ fn clear_failed_eject_discovery(
     Simulation::techno_clear_discovery_on_conceal(session, substrate, houses, failed);
 }
 
-/// Whether the transport sits on a water cell. `CanUnloadNow` is false there
-/// because `AmphibiousUnload` is not ported.
+/// Whether the transport sits on a water cell. Without `AmphibiousUnload`
+/// the unload paths treat water as blocking; the callers combine this with
+/// `transport_allows_water_unload`.
 fn transport_on_water(entities: &EntityStore, map: &WorldMap, id: u64) -> bool {
     map.resolved_terrain
         .as_ref()
@@ -1579,6 +1580,19 @@ fn transport_on_water(entities: &EntityStore, map: &WorldMap, id: u64) -> bool {
             terrain.cell(entity.position.rx(), entity.position.ry())
         })
         .is_some_and(|cell| cell.land_type == LandType::Water.as_index())
+}
+
+/// Phobos `AmphibiousUnload`: whether this unit may unload while on water.
+fn transport_allows_water_unload(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    id: u64,
+) -> bool {
+    entities
+        .get(id)
+        .and_then(|entity| interner.object_type(entity.type_ref(), rules))
+        .is_some_and(|object| rules.amphibious_unload_for(object))
 }
 
 /// Run the common `0x73DC9C` failure tail: `Undiscover` the restored
@@ -1629,7 +1643,15 @@ fn unit_phobos_unload(
                 .entities
                 .get(id)
                 .is_some_and(|entity| entity.passenger_role().passenger_count() > 0);
-            if has_passenger && transport_on_water(&sim.substrate.entities, &sim.map, id) {
+            if has_passenger
+                && transport_on_water(&sim.substrate.entities, &sim.map, id)
+                && !transport_allows_water_unload(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    rules,
+                    id,
+                )
+            {
                 if let Some(mission) = sim.substrate.entities.mission_mut(id) {
                     mission.set_handler_state(STATE_PICK_EXIT);
                 }
@@ -1687,7 +1709,14 @@ fn unit_no_queue_unload(
             );
             return unload_epilogue(&mut sim.scenario_rng, &sim.substrate, rules, id);
         }
-        if transport_on_water(&sim.substrate.entities, &sim.map, id) {
+        if transport_on_water(&sim.substrate.entities, &sim.map, id)
+            && !transport_allows_water_unload(
+                &sim.substrate.entities,
+                &sim.interner,
+                rules,
+                id,
+            )
+        {
             play_leave_transport_sound(
                 &sim.substrate.entities,
                 &sim.interner,
@@ -1735,7 +1764,13 @@ pub(crate) fn unit_mission_unload(
                 .as_ref()
                 .and_then(|terrain| terrain.cell(entity.position.rx(), entity.position.ry()))
                 .is_some_and(|cell| cell.land_type == LandType::Water.as_index());
-            if entity.navigation.nav_com().is_none() && on_water {
+            if entity.navigation.nav_com().is_none()
+                && on_water
+                && !sim
+                    .interner
+                    .object_type(entity.type_ref(), rules)
+                    .is_some_and(|object| rules.amphibious_unload_for(object))
+            {
                 // `PUSH 0x2` at `0x0073D790`: the search runs for speed-type
                 // index 2 — Wheel in the native `SpeedType` order (Foot 0,
                 // Track 1, Wheel 2, Hover 3, ...), a land-only type — not for

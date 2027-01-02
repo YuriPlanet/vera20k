@@ -174,6 +174,7 @@ fn live_shot<'r>(
         target_coords,
         target_type_ref,
         is_garrison: false,
+        force_full_rearm: false,
     });
     Some(LiveShot {
         burst,

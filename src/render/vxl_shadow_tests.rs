@@ -154,6 +154,73 @@ fn native_aircraft_shadow_half_viewer_selected_section_and_slope() {
     assert!(render(&vxl, Some(&hva), &Default::default(), 4, true).is_none());
 }
 
+#[test]
+fn phobos_jumpjet_tilt_rotates_shadow_past_the_native_gate() {
+    let fixture: Value = serde_json::from_str(crate::test_fixture::text(
+        "tools/voxel_oracle/shadow_fixtures.json",
+    ))
+    .unwrap();
+    let vxl = VxlFile::from_bytes(&bytes(fixture["vxl"].as_str().unwrap())).unwrap();
+    let hva = HvaFile::from_bytes(&bytes(fixture["hva"].as_str().unwrap())).unwrap();
+    let params = VxlRenderParams::default();
+    let render_with = |tilt| {
+        render_sections_with_hd_tilt(
+            &vxl,
+            Some(&hva),
+            &params,
+            &[ShadowSection::single(0)],
+            1.0,
+            false,
+            tilt,
+        )
+        .unwrap()
+    };
+    let base = render_with(None);
+    let below_gate = render_with(Some([0.004, -0.004]));
+    assert_eq!(
+        (
+            below_gate.width,
+            below_gate.height,
+            below_gate.offset_x,
+            below_gate.offset_y
+        ),
+        (base.width, base.height, base.offset_x, base.offset_y),
+        "native hook ignores both angles below 0.005"
+    );
+    assert_eq!(
+        below_gate.palette_indices, base.palette_indices,
+        "native hook ignores both angles below 0.005"
+    );
+    let tilt = [0.12, 0.2];
+    let tilted = render_with(Some(tilt));
+    assert!(
+        tilted.width != base.width
+            || tilted.height != base.height
+            || tilted.offset_x != base.offset_x
+            || tilted.offset_y != base.offset_y
+            || tilted.palette_indices != base.palette_indices,
+        "Phobos shadow tilt must change the stencil"
+    );
+    let expected = {
+        let matrix = draw_matrix(&vxl, Some(&hva), &params, 0, Some(0), None).unwrap();
+        let (sin, cos) = crate::util::voxel_pose::voxel_table_rotation(tilt[0]);
+        let matrix = crate::util::native_affine::rotate_x(matrix, sin, cos);
+        let (sin, cos) = crate::util::voxel_pose::voxel_table_rotation(tilt[1]);
+        crate::util::native_affine::rotate_y(matrix, sin, cos)
+    };
+    let actual = draw_matrix(&vxl, Some(&hva), &params, 0, Some(0), Some(tilt)).unwrap();
+    for column in 0..4 {
+        for row in 0..4 {
+            assert!(
+                (actual.col(column)[row] - expected.col(column)[row]).abs() < 1e-6,
+                "column {column} row {row}: {} vs {}",
+                actual.col(column)[row],
+                expected.col(column)[row]
+            );
+        }
+    }
+}
+
 fn unit_shadow_params(caller: &Value) -> VxlRenderParams {
     VxlRenderParams {
         facing: super::super::voxel_facing_step_u16(

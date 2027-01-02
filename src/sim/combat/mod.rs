@@ -56,6 +56,7 @@ pub mod fire_coord;
 pub mod phobos_multiweapon;
 pub use vera20k_sim_combat_core::sim::combat::fire_error;
 pub mod fire_error_world;
+pub(crate) mod fire_up;
 mod fire_plan;
 pub mod gattling;
 pub(crate) mod greatest_threat;

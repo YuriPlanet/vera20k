@@ -1668,7 +1668,7 @@ impl SpriteAtlas {
             max_dim,
             |[width, height]| {
                 let size = [width, height].map(|side| GROWTH_PAGE_SIZE.max(side).min(max_dim));
-let page = first_new + sizes.len();
+                let page = first_new + sizes.len();
                 sizes.push(size);
                 (page, size)
             },
@@ -1930,9 +1930,7 @@ fn drop_pod_object_pairs(
     };
     entities
         .values()
-        .filter(|entity| {
-            entity.category().is_infantry() && entity.ares_drop_pod().is_some()
-        })
+        .filter(|entity| entity.category().is_infantry() && entity.ares_drop_pod().is_some())
         .filter_map(|entity| {
             let image = drop_pod_image(rules, interner.resolve(entity.type_ref()))?;
             let color = house_colors
@@ -3267,6 +3265,61 @@ fn insert_new_object_keys(
                 // to the selected body frame. Infantry51958A calls this same
                 // Techno draw; retain its companions too, including nonempty
                 // mod masks (many retail infantry shadows are empty).
+                // Phobos `<Image>tur.shp` independent SHP turret: the turret
+                // frames live in a separate file and start at frame 0. Admit
+                // its 32 facing frames under a synthetic uppercase type name
+                // with the unit palette, so the normal atlas path can cache it.
+                if category.is_unit()
+                    && let Some(rules) = rules.filter(|rules| rules.phobos())
+                {
+                    let turreted = rules
+                        .animation_sequence_in_category(
+                            crate::rules::object_type::ObjectCategory::Vehicle,
+                            type_str,
+                        )
+                        .and_then(|set| set.shp_vehicle_turret())
+                        .is_some();
+                    if turreted {
+                        let rules_image = rules
+                            .object(type_str)
+                            .map(|object| object.image.clone())
+                            .unwrap_or_else(|| type_str.to_string());
+                        let image = art
+                            .map(|art| art.resolve_effective_image_id(type_str, &rules_image))
+                            .unwrap_or(rules_image)
+                            .to_ascii_uppercase();
+                        let synthetic = format!("{image}tur");
+                        if !sources.contains_key(&(ShpImageKind::Object, synthetic.clone())) {
+                            let file = format!("{image}tur.SHP");
+                            let source = load_shp_source(
+                                asset_manager,
+                                &synthetic,
+                                Some(&file),
+                                theater_ext,
+                                theater_name,
+                                Some(rules),
+                                art,
+                                ShpImageKind::Object,
+                            );
+                            sources.insert((ShpImageKind::Object, synthetic.clone()), source);
+                        }
+                        if let Some(source) = sources
+                            .get(&(ShpImageKind::Object, synthetic.clone()))
+                            .and_then(|source| source.as_ref())
+                        {
+                            let count = source.shp.frames.len().min(64) as u16;
+                            for frame in 0..count {
+                                needed.insert(ShpSpriteKey {
+                                    palette_context: ShpPaletteContext::SelectedScheme,
+                                    type_id: synthetic.as_str().into(),
+                                    facing: 0,
+                                    frame,
+                                    house_color: *color_idx,
+                                });
+                            }
+                        }
+                    }
+                }
                 needed.extend(
                     body_keys
                         .into_iter()

@@ -575,8 +575,14 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
         // type's image replaces GetImage, after DrawIt's SHP/VXL dispatch and
         // over a disguise. A null image skips the draw (`0x0073CE00`); the
         // atlas miss below does the same.
-        let type_name = if entity.category().is_unit() {
+        let water_type = if entity.category().is_unit() {
             super::units::water_image_type(entity, sim.interner(), rules, cells.as_ref())
+        } else {
+            None
+        };
+        let type_name = if entity.category().is_unit() {
+            super::units::condition_image_type(entity, sim.interner(), rules, cells.as_ref())
+                .or(water_type)
                 .map_or(type_name, std::borrow::Cow::Borrowed)
         } else {
             type_name
@@ -861,9 +867,7 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
             atlas.warm_type(type_str);
         }
         // Mission Unload's war-factory art ([`factory_unload_art`]).
-        let unload_art = (entity.category().is_structure()
-            && !is_building_up
-            && !is_building_down)
+        let unload_art = (entity.category().is_structure() && !is_building_up && !is_building_down)
             .then(|| rules.zip(art_entry))
             .flatten()
             .and_then(|(rules, art)| factory_unload_art(sim, rules, entity, art, type_str));
@@ -1034,10 +1038,11 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
             } else if entity.category().is_structure() {
                 lift_px
             } else {
-                placement.as_ref().map_or(
-                    lift_px + i32::from(entity.ion_blast_lift_pixels()),
-                    |p| p.lift_px,
-                )
+                placement
+                    .as_ref()
+                    .map_or(lift_px + i32::from(entity.ion_blast_lift_pixels()), |p| {
+                        p.lift_px
+                    })
             }
         });
         let selected_palette_light = || {
@@ -1139,8 +1144,7 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
         // ordinary sprites walk gradient 2. Infantry (`InfantryClass Draw_It`, flags 0x2E00) walks
         // entry 2 from `Get_Z_Adjust - 2`, whose base term also cancels the
         // lift, and never writes.
-        let (z_adjust, z_gradient, zshape_origin) = if entity.category().is_structure()
-        {
+        let (z_adjust, z_gradient, zshape_origin) = if entity.category().is_structure() {
             let normal_z_adjust: i32 = match &door_body {
                 Some((_, _, z_adjust, _)) => *z_adjust,
                 None => structure_entry.map_or(0, |a| a.normal_z_adjust),
@@ -1349,6 +1353,26 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
             } else {
                 None
             };
+            // Phobos `<Image>tur.shp`: the synthetic atlas key for the
+            // separate turret, shared by its shadow and turret draws.
+            let separate_turret_key = rules.filter(|rules| rules.phobos()).and_then(|rules| {
+                let drawn_type = body_key.type_id.as_str();
+                let rules_image = rules
+                    .object(drawn_type)
+                    .map(|object| object.image.clone())
+                    .unwrap_or_else(|| drawn_type.to_string());
+                let image = rules
+                    .art()
+                    .resolve_effective_image_id(drawn_type, &rules_image)
+                    .to_ascii_uppercase();
+                Some(ShpSpriteKey {
+                    palette_context: crate::render::sprite_atlas::ShpPaletteContext::SelectedScheme,
+                    type_id: format!("{image}tur").into(),
+                    frame: shp_turret_frame(0, render_pose.turret),
+                    facing: 0,
+                    house_color: body_key.house_color,
+                })
+            });
             // Ares draws an admitted SHP Unit's shadow before its body; the
             // outer `Some` is the skip flag, set even when no frame draws.
             let ares_shadow = (ares_unit
@@ -1390,6 +1414,33 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
                 }
                 _ => ares_shadow.flatten(),
             };
+            // The separate turret file's second half holds its 32 shadow
+            // frames. Draw that shadow at the same body point as the stock
+            // turreted-unit shadow when the file provides a complete half.
+            let separate_turret_shadow =
+                if entity.category().is_unit() && !ares_unit && turret_start.is_some() {
+                    separate_turret_key.as_ref().and_then(|key| {
+                        let count = atlas.object_shp_frame_count(key.type_id.as_str())?;
+                        let count = separate_turret_shadow_frames(count)?;
+                        shp_shadow_half(
+                            atlas,
+                            key,
+                            count,
+                            instance,
+                            [sx, sy - carried_shadow_raise(entity)],
+                            super::foot_depth::unit_z_adjust(
+                                depth_world,
+                                entity,
+                                true,
+                                placement.as_ref().map(|p| p.coord),
+                            )
+                            .wrapping_sub(2) as f32,
+                            parent_policy,
+                        )
+                    })
+                } else {
+                    None
+                };
             // A `Turret=yes` SHP Unit (`+0xCA1`, gate `0x0073C725`) draws its
             // turret from the same SHP after the body (`0x0073CD08`), at the
             // body's draw point; no `TurretOffset` applies. That draw goes
@@ -1404,10 +1455,16 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
             // only a type that a later rules pass turns `Voxel=no` reaches
             // it; VERA draws none there.
             let turret = turret_start.and_then(|start_frame| {
-                let turret_key = ShpSpriteKey {
-                    frame: shp_turret_frame(start_frame, render_pose.turret),
-                    ..body_key.clone()
-                };
+                // Phobos `<Image>tur.shp`: when the separate turret file was
+                // loaded into the atlas (under the synthetic uppercase image
+                // name + "tur" with the unit palette), draw it from frame 0.
+                let turret_key = separate_turret_key
+                    .clone()
+                    .filter(|key| atlas.get(key).is_some())
+                    .unwrap_or_else(|| ShpSpriteKey {
+                        frame: shp_turret_frame(start_frame, render_pose.turret),
+                        ..body_key.clone()
+                    });
                 let turret_entry = atlas.get(&turret_key)?;
                 let turret_instance = SpriteInstance {
                     affine: [0.0; 4],
@@ -1448,6 +1505,9 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
             }
             pieces.clear();
             pieces.extend(shadow);
+            if let Some(separate_shadow) = separate_turret_shadow {
+                pieces.push(separate_shadow);
+            }
             pieces.push(ObjectPieceInstance {
                 target,
                 render_z: parent_policy.render_z,
@@ -1783,6 +1843,14 @@ pub(crate) fn embedded_shp_shadow_piece(
         lifted_z_adjust(lift_px, -4),
         policy,
     )
+}
+
+/// A separate `<Image>tur.shp` carries turret shadows only when the file has
+/// the full 64-frame layout: frames 0..31 are the turret and 32..63 its
+/// shadows. A 32-frame file never has its turret frames treated as a shadow
+/// half.
+fn separate_turret_shadow_frames(count: u16) -> Option<u16> {
+    (count >= 64).then_some(count)
 }
 
 /// The second-half frame `body + frames / 2` of the body's SHP, drawn
@@ -3235,12 +3303,7 @@ fn emit_unit_terrain_body(
     let cell = (cell.0 as u16, cell.1 as u16);
     // Techno7060CC..70610A uses Cell+34 and the common/ground light+10C.
     let unit_lift_px = placement.map_or_else(
-        || {
-            crate::render::locomotor_visual::screen_lift_px(
-                entity,
-                input.frame.high_terrain_lift(),
-            )
-        },
+        || crate::render::locomotor_visual::screen_lift_px(entity, input.frame.high_terrain_lift()),
         |p| p.lift_px,
     );
     let palette_light = if smooth_lighting
@@ -3250,8 +3313,7 @@ fn emit_unit_terrain_body(
             Some(&runtime.resources.rules),
             false,
             false,
-        )
-    {
+        ) {
         crate::render::palette_light::PaletteLight::cell_smooth(
             grid,
             cell,
@@ -3424,9 +3486,14 @@ impl<'r> ShpUnitLayout<'r> {
         cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
     ) -> Self {
         use crate::rules::object_type::ObjectCategory;
-        let layout = interner
-            .and_then(|interner| super::units::water_image_type(entity, interner, rules, cells))
-            .and_then(|water| rules?.animation_sequence_in_category(ObjectCategory::Vehicle, water))
+        let water = interner
+            .and_then(|interner| super::units::water_image_type(entity, interner, rules, cells));
+        let condition = interner.and_then(|interner| {
+            super::units::condition_image_type(entity, interner, rules, cells)
+        });
+        let layout = condition
+            .or(water)
+            .and_then(|name| rules?.animation_sequence_in_category(ObjectCategory::Vehicle, name))
             .unwrap_or(actual);
         let actual_type = rules.zip(interner).and_then(|(rules, interner)| {
             interner.object_type_in_category(entity.type_ref(), ObjectCategory::Vehicle, rules)
@@ -3609,6 +3676,13 @@ fn drop_pod_air_image_key(
 
 #[cfg(all(test, tests_app_presentation_instances))]
 mod tests {
+    #[test]
+    fn separate_turret_file_needs_a_full_shadow_half_for_its_shadow() {
+        assert_eq!(super::separate_turret_shadow_frames(32), None);
+        assert_eq!(super::separate_turret_shadow_frames(63), None);
+        assert_eq!(super::separate_turret_shadow_frames(64), Some(64));
+    }
+
     /// `0x0073CCF4` draws the frame four steps past the heading's bucket and
     /// wraps inside the ring.
     #[test]
