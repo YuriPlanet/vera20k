@@ -1823,6 +1823,50 @@ fn nominal_survivor_is_owned_only_by_the_entity_store_column() {
     }
 }
 
+/// The patrol post lives only in the `Columns` column
+/// (`sim/entity_store/patrol_post.rs`). `Seldom` carries only the
+/// `wire_patrol_post` slot preserving the released save position,
+/// and no other production file defines a patrol-post accessor:
+/// readers and writers go through the store. `walks.rs`
+/// `LiveSlot::patrol_post` is a delegate to the column, and
+/// `sim/world/foot_patrol_state.rs` keeps the pure state's own
+/// field accessors; the store module is their only production
+/// caller for the column.
+#[test]
+fn patrol_post_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        // This guard's own test name contains the scanned substrings.
+        // `walks.rs` `LiveSlot::patrol_post` is a delegate, the
+        // `wire_patrol_post` slot in `game_entity_state.rs` preserves
+        // the released save position, and `foot_patrol_state.rs`
+        // owns the pure state's accessors.
+        if file.rel.as_str() != "sim/entity_store/patrol_post.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "sim/game_entity_state.rs"
+            && file.rel.as_str() != "sim/world/foot_patrol_state.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn patrol_post(",
+                "fn patrol_post_at(",
+                "fn take_patrol_post(",
+                "fn leave_patrol_post(",
+                "fn get_mut_with_mission_and_patrol_post(",
+                "fn set_patrol_post_for_test(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
 /// Occurrences of `ident` as a whole identifier.
 fn count_identifier(text: &str, ident: &str) -> usize {
     let bytes = text.as_bytes();

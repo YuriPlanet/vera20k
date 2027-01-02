@@ -161,13 +161,7 @@ pub(super) fn mission_patrol(
                     rules,
                 )
                 .expect("Patrol post requires its navigation cell");
-                sim.substrate
-                    .entities
-                    .get_mut(id)
-                    .unwrap()
-                    .seldom
-                    .patrol_post
-                    .take_post(post);
+                sim.substrate.entities.take_patrol_post(id, post);
                 if cell_bridge(sim.map.resolved_terrain.as_ref(), post)
                     && !should_bridge(
                         &sim.substrate.entities,
@@ -196,23 +190,11 @@ pub(super) fn mission_patrol(
                         post,
                         rules,
                     ) else {
-                        sim.substrate
-                            .entities
-                            .get_mut(id)
-                            .unwrap()
-                            .seldom
-                            .patrol_post
-                            .leave_post();
+                        sim.substrate.entities.leave_patrol_post(id);
                         return 60;
                     };
                     post = found;
-                    sim.substrate
-                        .entities
-                        .get_mut(id)
-                        .unwrap()
-                        .seldom
-                        .patrol_post
-                        .take_post(post);
+                    sim.substrate.entities.take_patrol_post(id, post);
                 }
                 let actor = sim.substrate.entities.get(id).unwrap();
                 if actor.archive_target().is_none() {
@@ -312,10 +294,13 @@ pub(super) fn mission_patrol(
                             rules,
                             &mut ctx.effects,
                         );
-                        let (actor, mission) =
-                            sim.substrate.entities.get_mut_with_mission(id).unwrap();
+                        let (actor, mission, post) =
+                            sim.substrate
+                                .entities
+                                .get_mut_with_mission_and_patrol_post(id)
+                                .unwrap();
                         actor.set_archive_target(None);
-                        actor.seldom.patrol_post.leave_post();
+                        post.leave_post();
                         mission.set_handler_state(0);
                         return 45;
                     }
@@ -597,9 +582,13 @@ pub(super) fn mission_patrol(
                     rules,
                     &mut ctx.effects,
                 );
-                let (actor, mission) = sim.substrate.entities.get_mut_with_mission(id).unwrap();
+                let (actor, mission, post) = sim
+                    .substrate
+                    .entities
+                    .get_mut_with_mission_and_patrol_post(id)
+                    .unwrap();
                 actor.set_archive_target(None);
-                actor.seldom.patrol_post.leave_post();
+                post.leave_post();
                 mission.set_handler_state(0);
             }
         }
@@ -624,10 +613,7 @@ pub(super) fn mission_patrol(
 
 fn post_of(entities: &EntityStore, id: u64) -> NativeCellIdentity {
     entities
-        .get(id)
-        .unwrap()
-        .seldom
-        .patrol_post
+        .patrol_post(id)
         .cell()
         .expect("Patrol states1/2 require the retained post")
 }

@@ -846,8 +846,10 @@ pub struct Seldom {
     distributed_fire: Sparse<distributed_fire::DistributedFireState>,
 
     /// Foot+5DC, retained across mission changes and swizzled by native Load.
-    #[serde(default)]
-    pub patrol_post: crate::sim::world::foot_patrol_state::PatrolPost,
+    /// The EntityStore patrol-post column owns the value; this slot
+    /// preserves the released save position.
+    #[serde(default, rename = "patrol_post")]
+    wire_patrol_post: save_order::PatrolPostSlot,
     /// The drop's and the Chrono Warp's kill credit (Techno `+0x427`,
     /// `+0x428`, `+0x42C`), a [`DropCredit`] that `locomotor_lift` owns.
     ///

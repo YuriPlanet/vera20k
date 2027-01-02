@@ -147,6 +147,8 @@ pub(super) struct SleepCheck {
         Option<vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>,
     /// The object's parasite column value the turn must leave.
     expected_parasite: vera20k_sim_world::sim::combat::parasite_state::FootParasite,
+    /// The object's patrol-post column value the turn must leave.
+    expected_patrol_post: vera20k_sim_world::sim::world::foot_patrol_state::PatrolPost,
     /// The object's production start price column value the turn must leave.
     expected_production_start_price: i32,
     /// The object's nominal-survivor column value the turn must leave.
@@ -501,6 +503,7 @@ impl Simulation {
                 .entities
                 .kratos_aircraft_attitude(id),
             expected_parasite: self.substrate.entities.parasite(id).clone(),
+            expected_patrol_post: self.substrate.entities.patrol_post(id),
             expected_production_start_price: self
                 .substrate
                 .entities
@@ -577,6 +580,7 @@ pub(super) fn finish_sleep_check(
         check.expected_invulnerability.as_ref(),
         check.expected_foot_air.as_ref(),
         &check.expected_parasite,
+        check.expected_patrol_post,
         check.expected_production_start_price,
         check.expected_nominal_survivor,
     );
@@ -599,6 +603,7 @@ pub(super) fn finish_sleep_check(
         store.invulnerability_slot_at(slot).as_ref(),
         store.foot_air_slot_at(slot).as_deref(),
         store.parasite_at(slot),
+        store.patrol_post_at(slot),
         store.production_start_price_at(slot),
         store.nominal_survivor_at(slot),
     );

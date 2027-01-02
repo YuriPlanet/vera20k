@@ -39,6 +39,7 @@ fn live_column_digests_match_individual_reads_with_holes_and_live_mission_clocks
                 store.invulnerability(id),
                 &store.foot_air_value(id),
                 store.parasite(id),
+                store.patrol_post(id),
                 store.production_start_price(id),
                 store.nominal_survivor(id),
                 &sim.substrate.slave_managers,

@@ -54,6 +54,7 @@ mod invulnerability;
 mod kratos_aircraft_attitude;
 mod layout;
 mod parasite;
+mod patrol_post;
 mod production_start_price;
 mod rare_links;
 mod low_bridge_tube;
@@ -230,6 +231,11 @@ struct Columns {
     /// `insert` installs `UNLINKED` and a load transfers the wire's
     /// value by move.
     parasite: Vec<crate::sim::combat::parasite_state::FootParasite>,
+    /// Foot+5DC patrol post, slot-aligned with `slots.ids()`. A dense
+    /// value column: the default (no post) is a real value. `insert`
+    /// installs the default and a load transfers the wire's value
+    /// by move.
+    patrol_post: Vec<crate::sim::world::foot_patrol_state::PatrolPost>,
     /// Production start price (Techno+300), slot-aligned with
     /// `slots.ids()`. A dense value column: `0` is a real value,
     /// distinct from the reserved `i32::MIN` free-clone marker.

@@ -35,6 +35,7 @@ impl Columns {
         self.invulnerability.reserve(additional);
         self.foot_air.reserve(additional);
         self.parasite.reserve(additional);
+        self.patrol_post.reserve(additional);
         self.production_start_price.reserve(additional);
         self.nominal_survivor.reserve(additional);
     }
@@ -59,6 +60,7 @@ impl Columns {
         invulnerability: Option<crate::sim::superweapon::invulnerability_state::InvulnerabilityState>,
         foot_air: Option<Box<crate::sim::game_entity::foot_air_state::FootAirState>>,
         parasite: crate::sim::combat::parasite_state::FootParasite,
+        patrol_post: crate::sim::world::foot_patrol_state::PatrolPost,
         production_start_price: i32,
         nominal_survivor: bool,
     ) -> (usize, bool) {
@@ -110,6 +112,7 @@ impl Columns {
         edit.write(&mut self.invulnerability, invulnerability);
         edit.write(&mut self.foot_air, foot_air);
         edit.write(&mut self.parasite, parasite);
+        edit.write(&mut self.patrol_post, patrol_post);
         edit.write(&mut self.production_start_price, production_start_price);
         edit.write(&mut self.nominal_survivor, nominal_survivor);
         edit.write(&mut self.entities, Some(entity));
@@ -167,6 +170,7 @@ impl EntityStore {
             invulnerability,
             None,
             parasite,
+            crate::sim::world::foot_patrol_state::PatrolPost::default(),
             0,
             false,
         );
@@ -234,6 +238,9 @@ impl EntityStore {
         // Reset parasite before any compaction can shift the hole, so a
         // deferred hole never resurrects a stored parasite state.
         cols.parasite[slot] = crate::sim::combat::parasite_state::FootParasite::UNLINKED;
+        // Reset patrol post before any compaction can shift the hole,
+        // so a deferred hole never resurrects a stored post.
+        cols.patrol_post[slot] = crate::sim::world::foot_patrol_state::PatrolPost::default();
         // Reset production start price before any compaction can shift
         // the hole, so a deferred hole never resurrects a stored price.
         cols.production_start_price[slot] = 0;
@@ -277,6 +284,7 @@ impl EntityStore {
             cols.invulnerability[dest] = std::mem::take(&mut cols.invulnerability[src]);
             cols.foot_air[dest] = std::mem::take(&mut cols.foot_air[src]);
             cols.parasite[dest] = std::mem::take(&mut cols.parasite[src]);
+            cols.patrol_post[dest] = std::mem::take(&mut cols.patrol_post[src]);
             cols.production_start_price[dest] = cols.production_start_price[src];
             cols.nominal_survivor[dest] = std::mem::take(&mut cols.nominal_survivor[src]);
         });
@@ -299,6 +307,7 @@ impl EntityStore {
         cols.invulnerability.truncate(kept);
         cols.foot_air.truncate(kept);
         cols.parasite.truncate(kept);
+        cols.patrol_post.truncate(kept);
         cols.production_start_price.truncate(kept);
         cols.nominal_survivor.truncate(kept);
     }
@@ -332,6 +341,7 @@ impl serde::Serialize for EntityStore {
                     self.invulnerability_slot_at(slot).as_ref(),
                     self.foot_air_slot_at(slot).as_deref(),
                     self.parasite_at(slot),
+                    self.patrol_post_at(slot),
                     self.production_start_price_at(slot),
                     self.nominal_survivor_at(slot),
                 ),
@@ -362,6 +372,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 invulnerability,
                 foot_air,
                 parasite,
+                patrol_post,
                 production_start_price,
                 nominal_survivor,
             ) = wire.into_parts();
@@ -381,6 +392,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 invulnerability,
                 foot_air,
                 parasite,
+                patrol_post,
                 production_start_price,
                 nominal_survivor,
             );

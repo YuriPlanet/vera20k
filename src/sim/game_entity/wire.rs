@@ -153,6 +153,7 @@ impl<'a> GameEntityWireRef<'a> {
         invulnerability: Option<&'a InvulnerabilityState>,
         foot_air: Option<&'a crate::sim::game_entity::foot_air_state::FootAirState>,
         parasite: &'a crate::sim::combat::parasite_state::FootParasite,
+        patrol_post: crate::sim::world::foot_patrol_state::PatrolPost,
         production_start_price: i32,
         nominal_survivor: bool,
     ) -> Self {
@@ -242,6 +243,7 @@ impl<'a> GameEntityWireRef<'a> {
                 &entity.seldom,
                 hot.rearm_timer(),
                 hot.is_selected(),
+                patrol_post,
                 production_start_price,
                 nominal_survivor,
             ),
@@ -443,11 +445,12 @@ impl GameEntityWire {
         Option<InvulnerabilityState>,
         Option<Box<crate::sim::game_entity::foot_air_state::FootAirState>>,
         crate::sim::combat::parasite_state::FootParasite,
+        crate::sim::world::foot_patrol_state::PatrolPost,
         i32,
         bool,
     ) {
-        let production_start_price = self.seldom.3;
-        let nominal_survivor = self.seldom.4;
+        let production_start_price = self.seldom.4;
+        let nominal_survivor = self.seldom.5;
         let mut locomotor = self.locomotor;
         let cloak = self.cloak;
         let warped = self.being_warped_out.unwrap_or_else(|| {
@@ -579,6 +582,7 @@ impl GameEntityWire {
             self.invulnerability,
             foot_air,
             self.parasite,
+            self.seldom.3,
             production_start_price,
             nominal_survivor,
         )
@@ -613,6 +617,7 @@ mod tests {
                 None,
                 None,
                 parasite,
+                crate::sim::world::foot_patrol_state::PatrolPost::default(),
                 production_start_price,
                 nominal_survivor,
             ))
@@ -639,6 +644,7 @@ mod tests {
                 _,
                 _,
                 loaded_parasite,
+                _,
                 loaded_production_start_price,
                 loaded_nominal_survivor,
             ) = restored.into_parts();
@@ -713,6 +719,7 @@ mod tests {
                 None,
                 None,
                 &crate::sim::combat::parasite_state::FootParasite::UNLINKED,
+                crate::sim::world::foot_patrol_state::PatrolPost::default(),
                 0,
                 false,
             ))

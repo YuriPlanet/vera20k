@@ -813,6 +813,7 @@ mod tests {
                     .foot_air_slot_at(sim.substrate.entities.slot_of(GATE).unwrap())
                     .as_deref(),
                 sim.substrate.entities.parasite(GATE),
+                sim.substrate.entities.patrol_post(GATE),
                 sim.substrate.entities.production_start_price(GATE),
                 sim.substrate.entities.nominal_survivor(GATE),
             );

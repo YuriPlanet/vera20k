@@ -148,6 +148,12 @@ impl<'a> LiveSlot<'a> {
         self.store.parasite_at(self.slot)
     }
 
+    /// The object's patrol post.
+    #[inline]
+    pub fn patrol_post(&self) -> crate::sim::world::foot_patrol_state::PatrolPost {
+        self.store.patrol_post_at(self.slot)
+    }
+
     /// The object's production start price (Techno+300).
     #[inline]
     pub fn production_start_price(&self) -> i32 {
@@ -158,6 +164,7 @@ impl<'a> LiveSlot<'a> {
     #[inline]
     pub fn nominal_survivor(&self) -> bool {
         self.store.nominal_survivor_at(self.slot)
+    }
     }
 }
 

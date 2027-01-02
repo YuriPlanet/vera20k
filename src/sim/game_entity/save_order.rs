@@ -10,6 +10,7 @@
 
 use super::Seldom;
 use crate::sim::combat::{rof::RearmTimer, state::LastFireFrame};
+use crate::sim::world::foot_patrol_state::PatrolPost;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::cell::Cell;
 
@@ -38,6 +39,7 @@ pub fn read_early_columns<T>(read: impl FnOnce() -> T) -> T {
 struct Columns {
     rearm: RearmTimer,
     selected: bool,
+    patrol_post: PatrolPost,
     production_start_price: i32,
     nominal_survivor: bool,
 }
@@ -94,6 +96,29 @@ impl<'de> Deserialize<'de> for RearmSlot {
 }
 
 #[derive(Clone, Debug, Default)]
+pub(super) struct PatrolPostSlot;
+
+impl Serialize for PatrolPostSlot {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        COLUMNS
+            .get()
+            .unwrap_or_default()
+            .patrol_post
+            .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for PatrolPostSlot {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        // Deserialize `PatrolPost` directly: `deserialize_struct`
+        // under the slot's name would change the traced layout.
+        let post = PatrolPost::deserialize(deserializer)?;
+        read_column(|row| row.patrol_post = post);
+        Ok(Self)
+    }
+}
+
+#[derive(Clone, Debug, Default)]
 pub(super) struct ProductionStartPriceSlot;
 
 impl Serialize for ProductionStartPriceSlot {
@@ -139,21 +164,36 @@ impl<'de> Deserialize<'de> for NominalSurvivorSlot {
     }
 }
 
-pub(super) struct SavedCold<'a>(pub &'a Seldom, pub RearmTimer, pub bool, pub i32, pub bool);
+pub(super) struct SavedCold<'a>(
+    pub &'a Seldom,
+    pub RearmTimer,
+    pub bool,
+    pub PatrolPost,
+    pub i32,
+    pub bool,
+);
 
 impl Serialize for SavedCold<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let columns = Columns {
             rearm: self.1,
             selected: self.2,
-            production_start_price: self.3,
-            nominal_survivor: self.4,
+            patrol_post: self.3,
+            production_start_price: self.4,
+            nominal_survivor: self.5,
         };
         COLUMNS.with(|cell| scoped(cell, Some(columns), || self.0.serialize(serializer)))
     }
 }
 
-pub(super) struct LoadedCold(pub Box<Seldom>, pub RearmTimer, pub bool, pub i32, pub bool);
+pub(super) struct LoadedCold(
+    pub Box<Seldom>,
+    pub RearmTimer,
+    pub bool,
+    pub PatrolPost,
+    pub i32,
+    pub bool,
+);
 
 impl<'de> Deserialize<'de> for LoadedCold {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -165,6 +205,7 @@ impl<'de> Deserialize<'de> for LoadedCold {
                     cold,
                     row.rearm,
                     row.selected,
+                    row.patrol_post,
                     row.production_start_price,
                     row.nominal_survivor,
                 ))

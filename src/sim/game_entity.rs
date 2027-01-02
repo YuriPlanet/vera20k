@@ -524,6 +524,7 @@ mod mission_shadow_tests {
             None,
             None,
             &crate::sim::combat::parasite_state::FootParasite::UNLINKED,
+            crate::sim::world::foot_patrol_state::PatrolPost::default(),
             0,
             false,
         );

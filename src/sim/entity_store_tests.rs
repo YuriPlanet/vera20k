@@ -415,6 +415,8 @@ fn saved_form_is_the_ordered_map_form() {
                     store.foot_air(id),
                     // This store never installed parasite state.
                     store.parasite(id),
+                    // This store never installed a patrol post.
+                    store.patrol_post(id),
                     // This store never installed a production start price.
                     store.production_start_price(id),
                     // This store never marked a nominal survivor.
@@ -4052,4 +4054,145 @@ fn rare_links_validate_ares_compatibility_rejects_rare_only_loads() {
         Err("attached superweapons require a game Ares plays in")
     );
     assert!(store.validate_ares_compatibility(true).is_ok());
+}
+
+#[test]
+fn patrol_post_insert_defaults_middle_insert_and_remove_deferred_compaction() {
+    use crate::map::cell_index::NativeCellIdentity;
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(5));
+    assert_eq!(store.patrol_post(1).cell(), None);
+    assert_eq!(store.patrol_post(5).cell(), None);
+    assert_eq!(store.patrol_post(42).cell(), None);
+
+    store.take_patrol_post(1, NativeCellIdentity::Real(11));
+    assert_eq!(store.patrol_post(1).cell(), Some(NativeCellIdentity::Real(11)));
+
+    // Middle-row insert keeps the column aligned and installs the default.
+    store.insert(make_entity(3));
+    assert_eq!(store.slot_ids(), [1, 3, 5]);
+    assert_eq!(store.patrol_post(1).cell(), Some(NativeCellIdentity::Real(11)));
+    assert_eq!(store.patrol_post(3).cell(), None);
+    let slot = store.slot_of(3).unwrap();
+    assert_eq!(store.patrol_post_at(slot).cell(), None);
+    let live = store.live_slot(slot.index()).unwrap();
+    assert_eq!(live.id(), 3);
+    assert_eq!(live.patrol_post().cell(), None);
+
+    store.take_patrol_post(5, NativeCellIdentity::Dummy);
+    store.insert(make_entity(5));
+    assert_eq!(store.patrol_post(5).cell(), None, "replace resets to default");
+    assert_eq!(store.patrol_post(1).cell(), Some(NativeCellIdentity::Real(11)));
+
+    store.set_defer_compaction(true);
+    assert!(store.remove(1).is_some());
+    assert_eq!(
+        store.patrol_post(1).cell(),
+        None,
+        "hole reset before compaction"
+    );
+    store.set_defer_compaction(false);
+    store.compact();
+    assert_eq!(store.slot_ids(), [3, 5]);
+    assert_eq!(store.patrol_post(3).cell(), None);
+    assert_eq!(store.patrol_post(5).cell(), None);
+}
+
+#[test]
+fn patrol_post_writes_wake_ungated_and_reads_do_not() {
+    use crate::map::cell_index::NativeCellIdentity;
+    let mut store = store_of([1, 2]);
+    store.sleep_until(1, 50, 0);
+    store.sleep_until(2, 50, 0);
+    let hand_outs = store.hand_outs();
+    let slot = store.slot_of(1).unwrap();
+    assert_eq!(store.patrol_post(1).cell(), None);
+    assert_eq!(store.patrol_post_at(slot).cell(), None);
+    assert_eq!(store.patrol_post(42).cell(), None);
+    assert_eq!(store.hand_outs(), hand_outs, "reads hand nothing out");
+    assert_eq!(store.sleeps_until(1), Some((50, 0)), "reads never wake");
+
+    store.take_patrol_post(1, NativeCellIdentity::Real(42));
+    assert_eq!(store.hand_outs(), hand_outs + 1, "take wakes");
+    assert!(store.sleeps_until(1).is_none());
+    assert_eq!(store.patrol_post(1).cell(), Some(NativeCellIdentity::Real(42)));
+
+    // Writing the stored value still wakes, like the old `get_mut` hand-out.
+    store.sleep_until(1, 50, 0);
+    let hand_outs = store.hand_outs();
+    store.take_patrol_post(1, NativeCellIdentity::Real(42));
+    assert_eq!(store.hand_outs(), hand_outs + 1, "same-value take wakes");
+
+    store.leave_patrol_post(1);
+    assert_eq!(store.hand_outs(), hand_outs + 1, "leave wakes");
+    assert_eq!(store.patrol_post(1).cell(), None);
+    store.leave_patrol_post(1);
+    assert_eq!(
+        store.hand_outs(),
+        hand_outs + 2,
+        "leave on an unwritten row wakes"
+    );
+
+    // Absent ids are no-ops either way.
+    store.take_patrol_post(42, NativeCellIdentity::Real(1));
+    store.leave_patrol_post(42);
+    assert_eq!(store.hand_outs(), hand_outs + 2, "absent ids do nothing");
+    assert!(!store.contains(42));
+}
+
+#[test]
+fn patrol_post_triple_hand_out_wakes_once_for_all_three_writes() {
+    use crate::map::cell_index::NativeCellIdentity;
+    use crate::sim::combat::TargetKind;
+    let mut store = store_of([1]);
+    store.take_patrol_post(1, NativeCellIdentity::Real(7));
+    store.sleep_until(1, 50, 0);
+    let hand_outs = store.hand_outs();
+    {
+        let (actor, mission, post) =
+            store.get_mut_with_mission_and_patrol_post(1).expect("live id hands out");
+        actor.set_archive_target(Some(TargetKind::Cell(15, 15)));
+        assert_eq!(actor.archive_target(), Some(TargetKind::Cell(15, 15)));
+        actor.set_archive_target(None);
+        post.leave_post();
+        mission.set_handler_state(0);
+        assert_eq!(actor.archive_target(), None);
+        assert_eq!(post.cell(), None);
+        assert_eq!(mission.handler_state(), 0);
+    }
+    assert_eq!(
+        store.hand_outs(),
+        hand_outs + 1,
+        "one wake for all three writes"
+    );
+    assert!(store.sleeps_until(1).is_none());
+    assert_eq!(store.patrol_post(1).cell(), None);
+    assert!(store
+        .get_mut_with_mission_and_patrol_post(42)
+        .is_none());
+    assert_eq!(store.hand_outs(), hand_outs + 1, "absent id does not wake");
+}
+
+#[test]
+fn patrol_post_round_trips_none_real_and_dummy_without_attachments() {
+    use crate::map::cell_index::NativeCellIdentity;
+    let mut store = store_of([1, 2, 3]);
+    store.take_patrol_post(2, NativeCellIdentity::Real(99));
+    store.take_patrol_post(3, NativeCellIdentity::Dummy);
+    let bytes = save(&store);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    assert_eq!(restored.patrol_post(1).cell(), None);
+    assert_eq!(
+        restored.patrol_post(2).cell(),
+        Some(NativeCellIdentity::Real(99))
+    );
+    assert_eq!(restored.patrol_post(3).cell(), Some(NativeCellIdentity::Dummy));
+    for id in [1, 2, 3] {
+        assert!(
+            !restored.get(id).unwrap().has_attachments(),
+            "id {id}: a patrol-post-only load installs no Attachments"
+        );
+    }
+    assert_eq!(save(&restored), bytes);
 }
