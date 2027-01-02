@@ -129,7 +129,7 @@ pub(super) fn target_fields(
 /// A NavCom destination as a module reference.
 pub(super) fn destination_ref(destination: NavTargetRef) -> i64 {
     match destination {
-        NavTargetRef::Cell { rx, ry } => cell_ref(rx, ry),
+        NavTargetRef::Cell { rx, ry } | NavTargetRef::Deck { rx, ry, .. } => cell_ref(rx, ry),
         NavTargetRef::Object { id } => id as i64,
     }
 }
@@ -218,7 +218,7 @@ pub(crate) fn destination_set_ask(
     }
     let native_ref = destination_ref(native);
     let (other, cell) = match native {
-        NavTargetRef::Cell { rx, ry } => (0, Some((rx, ry))),
+        NavTargetRef::Cell { rx, ry } | NavTargetRef::Deck { rx, ry, .. } => (0, Some((rx, ry))),
         NavTargetRef::Object { id } => target_fields(entities, Some(TargetKind::Entity(id))),
     };
     let event = ModuleEvent {
@@ -306,7 +306,9 @@ pub(crate) fn target_changed_answer(
     )
     .map(|replacement| {
         replacement.map(|replacement| match replacement {
-            NavTargetRef::Cell { rx, ry } => TargetKind::Cell(rx, ry),
+            NavTargetRef::Cell { rx, ry } | NavTargetRef::Deck { rx, ry, .. } => {
+                TargetKind::Cell(rx, ry)
+            }
             NavTargetRef::Object { id } => TargetKind::Entity(id),
         })
     })

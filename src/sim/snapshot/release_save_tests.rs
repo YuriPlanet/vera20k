@@ -245,6 +245,104 @@ fn each_layout_named_save_resumes_and_saves_again() {
     assert!(failed.is_empty(), "these frozen saves failed: {failed:?}");
 }
 
+/// The bridge and takeover writers both used tag 55. Decode it with the
+/// source layout and rewrite it in place, even inside a list of commands.
+#[test]
+fn deck_moves_and_player_takeover_keep_their_own_saved_tags() {
+    use crate::sim::command::{Command, HouseController};
+    use crate::sim::snapshot::migration::previous_layout;
+    use crate::util::save_codec;
+
+    let deck = Command::MoveToDeck {
+        entity_id: 17,
+        target_rx: 32,
+        target_ry: 31,
+        level: 12,
+    };
+    let takeover = Command::HandOver {
+        house_index: 2,
+        controller: HouseController::Computer { level: 1 },
+    };
+    let presence = Command::Presence {
+        here: true,
+        reached: 105,
+    };
+    let main = previous_layout(0xFC30_B5E1).unwrap();
+    let current = save_codec::serialize(&deck).unwrap();
+    assert_eq!(&current[..4], &57u32.to_le_bytes());
+    for (tag, order) in [(55u32, takeover), (56, presence)] {
+        let bytes = save_codec::serialize(&order).unwrap();
+        assert_eq!(&bytes[..4], &tag.to_le_bytes());
+        let (read, rest) =
+            save_codec::deserialize_previous::<Command>(&bytes, main, &mut Vec::new()).unwrap();
+        assert!(rest.is_empty());
+        assert_eq!(read, order);
+    }
+    assert!(save_codec::deserialize_previous::<Command>(&current, main, &mut Vec::new()).is_err());
+    for layout in [0xB09A_885D, 0xCB16_8B2F] {
+        let old = previous_layout(layout).unwrap();
+        let orders = vec![Command::Cheer, deck.clone(), Command::Cheer];
+        let mut bytes = save_codec::serialize_previous(&orders, &old).unwrap();
+        // A vector length, then the four-byte first command.
+        assert_eq!(&bytes[12..16], &55u32.to_le_bytes());
+        let mut edits = Vec::new();
+        let (read, rest) = save_codec::deserialize_previous_with_removals::<Vec<Command>>(
+            &bytes,
+            old,
+            &mut Vec::new(),
+            &mut Vec::new(),
+            &mut edits,
+        )
+        .unwrap();
+        assert!(rest.is_empty());
+        assert_eq!(read, orders);
+        assert_eq!(edits.len(), 1);
+        for edit in edits {
+            bytes[edit.offset..edit.offset + edit.span].copy_from_slice(&edit.replacement);
+        }
+        assert_eq!(bytes, save_codec::serialize(&orders).unwrap());
+        for tag in [56u32, 57] {
+            bytes[12..16].copy_from_slice(&tag.to_le_bytes());
+            assert!(
+                save_codec::deserialize_previous::<Vec<Command>>(&bytes, old, &mut Vec::new())
+                    .is_err()
+            );
+        }
+    }
+}
+
+/// The branches froze the same skirmish. Check both the complete wire
+/// descriptions and the converted world, including the two early writers.
+#[test]
+fn crossing_bridge_and_main_saves_converge() {
+    use crate::sim::snapshot::migration::{CURRENT, migrate_named, previous_layout};
+    use crate::util::save_codec;
+    crate::test_fixture::on_game_stack(|| {
+        let name = "8D35983E";
+        let frozen = frozen_saves::decoded(name);
+        let expected = if GameSnapshot::read_preamble(&frozen).unwrap().layout == CURRENT {
+            // A version bump alone need not change the layout. As with a
+            // conversion, use the current build label on the frozen world.
+            let (mut header, world) = GameSnapshot::read_stored_header(&frozen).unwrap();
+            header.build_version = crate::util::version::GAME_VERSION.to_owned();
+            let mut expected = save_codec::serialize(&header).unwrap();
+            expected.extend_from_slice(world);
+            expected
+        } else {
+            migrate_named(frozen, name).unwrap()
+        };
+        for layout in [0xA1E9_AC75, 0xB09A_885D, 0xCB16_8B2F, 0xFC30_B5E1] {
+            let previous = previous_layout(layout).unwrap();
+            let description =
+                save_codec::layout::describe_previous::<GameSnapshot>(&previous).unwrap();
+            assert_eq!(super::layout_id(&description), layout);
+            let source = frozen_saves::decoded(&format!("{layout:08X}"));
+            let converted = migrate_named(source, name).unwrap();
+            assert!(converted == expected, "conversion from {layout:08X}");
+        }
+    });
+}
+
 #[test]
 fn an_older_layout_save_loads_directly_without_manual_conversion() {
     crate::test_fixture::on_game_stack(|| {

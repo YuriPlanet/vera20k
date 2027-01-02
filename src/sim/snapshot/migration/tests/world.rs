@@ -512,6 +512,8 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
         // constructor defaults, a House with no computer in a player's place,
         // no player sign and Computer Takeover off, and the one-byte `None`
         // tag for the absent saved LaserTrail payload.
+        // The terrain has no explicit spans and the occupation grid has
+        // no elevated cells. This fixture has no live bridge runtime.
         let loadouts = crate::sim::dropship_loadout::DropshipLoadouts::default();
         assert_eq!(
             bytes.len(),
@@ -549,8 +551,17 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
                 + NONE_OPTION.len()
                 + 4
                 + NONE_OPTION.len()
+                + NONE_OPTION.len()
+                + EMPTY_MAP.len()
         );
-        GameSnapshot::load_with_resources(&bytes).unwrap();
+        let restored = GameSnapshot::load_with_resources(&bytes).unwrap();
+        assert!(restored.sim.bridge_state().is_none());
+        assert!(
+            restored
+                .sim
+                .resolved_terrain()
+                .is_none_or(|t| t.bridge_spans().is_none())
+        );
     });
 }
 

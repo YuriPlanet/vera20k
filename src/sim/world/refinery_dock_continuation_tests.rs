@@ -40,6 +40,7 @@ fn nav(s: &Scene, v: &Value) -> Option<NavTargetRef> {
 fn nav_name(s: &Scene, v: Option<NavTargetRef>) -> Value {
     match v {
         None => Value::Null,
+        Some(NavTargetRef::Deck { .. }) => panic!("unexpected deck in native fixture"),
         Some(NavTargetRef::Cell { rx, ry }) => json!([rx, ry]),
         Some(NavTargetRef::Object { id }) => s.name(id),
     }

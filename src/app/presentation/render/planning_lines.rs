@@ -357,7 +357,12 @@ pub(super) fn project(coord: DriveCoord, view: TacticalViewport) -> [i32; 2] {
     ]
 }
 
-fn emit_rect(out: &mut Vec<SurfaceStroke>, rect: [i32; 4], rgb: [u8; 3], view: TacticalViewport) {
+pub(super) fn emit_rect(
+    out: &mut Vec<SurfaceStroke>,
+    rect: [i32; 4],
+    rgb: [u8; 3],
+    view: TacticalViewport,
+) {
     let rect = crate::util::rect::clip_rect(rect, view.clip);
     push_rect(out, rect, RGB565.pack_rgb8(rgb), view);
 }

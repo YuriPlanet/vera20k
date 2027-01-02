@@ -277,7 +277,20 @@ pub(crate) fn damage_at_waypoint(
             frame_effects: frame_effects.reborrow(),
         };
         for _ in 0..4 {
-            if drivers.apply_damage_to_cell(cell) {
+            // Waypoints carry no height. Stop after breaking the topmost
+            // standing row so repeated hits cannot cascade to the lower span.
+            if let Some(broken) = super::elevated_bridges::hit(
+                drivers.sim,
+                rules,
+                (cell.0 as u16, cell.1 as u16),
+                None,
+                &mut drivers.frame_effects,
+            ) {
+                drivers.collapsed |= broken;
+                if broken {
+                    break;
+                }
+            } else if drivers.apply_damage_to_cell(cell) {
                 break;
             }
         }
@@ -351,6 +364,9 @@ pub fn dispatch_bridge_collapse_from_hut_with_overlay_registry(
     hut_center: (u16, u16),
     frame_effects: &mut FrameEffects<'_>,
 ) {
+    if super::elevated_bridges::hut(sim, rules, hut_center, false, frame_effects).is_some() {
+        return;
+    }
     let scan: Vec<(u16, u16)> = hut_destroy_5x5_scan(hut_center).collect();
     let family = choose_hut_bridge_family(
         sim.map.resolved_terrain.as_ref(),

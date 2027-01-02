@@ -53,6 +53,7 @@ use std::sync::{
 
 mod allocated_order;
 mod bridge_flags;
+mod layered;
 #[cfg(any(test, feature = "test-support"))]
 pub mod build;
 #[cfg(not(any(test, feature = "test-support")))]
@@ -944,6 +945,7 @@ impl TrackRecalcClean {
 
 #[derive(Debug, Clone)]
 pub struct ResolvedTerrainGrid {
+    bridge_spans: Option<Arc<crate::map::bridge_spans::BridgeSpans>>,
     width: u16,
     height: u16,
     /// Immutable projection of the scenario's TerrainRules speed rows. Real
@@ -1498,6 +1500,7 @@ impl ResolvedTerrainGrid {
         Self {
             width,
             height,
+            bridge_spans: None,
             level_span: LevelSpan::of_terrain(&cells),
             cells: terrain_cells::TerrainCells::new(cells),
             land_speed_costs: land_speed_cost_profiles(None),
@@ -2153,6 +2156,10 @@ impl ResolvedTerrainGrid {
 }
 
 impl crate::map::terrain::TacticalCellLookup for ResolvedTerrainGrid {
+    fn bridge_spans(&self) -> Option<&crate::map::bridge_spans::BridgeSpans> {
+        ResolvedTerrainGrid::bridge_spans(self)
+    }
+
     fn max_cell_level(&self) -> i8 {
         self.level_span().max
     }

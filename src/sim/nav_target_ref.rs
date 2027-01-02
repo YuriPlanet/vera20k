@@ -32,11 +32,28 @@ pub enum NavTargetRef {
     /// An `ObjectClass*`, by stable ID: a Techno in the entity store or a
     /// Terrain object.
     Object { id: u64 },
+    /// Explicit bridge destinations survive suspension, re-paths and saves.
+    Deck { rx: u16, ry: u16, level: i16 },
 }
 
 impl NavTargetRef {
     pub fn cell(rx: u16, ry: u16) -> Self {
         Self::Cell { rx, ry }
+    }
+
+    pub fn deck_level_at(self, cell: (u16, u16)) -> Option<i16> {
+        match self {
+            Self::Deck { rx, ry, level } if cell == (rx, ry) => Some(level),
+            _ => None,
+        }
+    }
+
+    pub fn reached_cell(self, cell: (u16, u16), level: i16, on_bridge: bool) -> bool {
+        match self {
+            Self::Cell { rx, ry } => cell == (rx, ry),
+            Self::Deck { .. } => on_bridge && self.deck_level_at(cell) == Some(level),
+            Self::Object { .. } => false,
+        }
     }
 
     pub fn object(id: u64) -> Self {
@@ -64,7 +81,7 @@ impl NavTargetRef {
     pub const fn object_id(self) -> Option<u64> {
         match self {
             Self::Object { id } => Some(id),
-            Self::Cell { .. } => None,
+            Self::Cell { .. } | Self::Deck { .. } => None,
         }
     }
 }
@@ -81,7 +98,7 @@ impl From<crate::sim::combat::TargetKind> for NavTargetRef {
 impl From<NavTargetRef> for crate::sim::combat::TargetKind {
     fn from(target: NavTargetRef) -> Self {
         match target {
-            NavTargetRef::Cell { rx, ry } => Self::Cell(rx, ry),
+            NavTargetRef::Cell { rx, ry } | NavTargetRef::Deck { rx, ry, .. } => Self::Cell(rx, ry),
             NavTargetRef::Object { id } => Self::Entity(id),
         }
     }

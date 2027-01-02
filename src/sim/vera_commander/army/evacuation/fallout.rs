@@ -44,7 +44,7 @@ impl<'a> Field<'a> {
 
     pub(super) fn navigation(&self, id: u64) -> Option<Cell> {
         match self.sim.entities().get(id)?.navigation.nav_com()? {
-            NavTargetRef::Cell { rx, ry } => Some((rx, ry)),
+            NavTargetRef::Cell { rx, ry } | NavTargetRef::Deck { rx, ry, .. } => Some((rx, ry)),
             NavTargetRef::Object { id } => self.object(id),
         }
     }

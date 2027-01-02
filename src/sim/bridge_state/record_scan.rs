@@ -74,7 +74,34 @@ pub(super) fn compute_bridge_endpoints(
             }
         }
     }
+    if let Some(spans) = terrain.bridge_spans() {
+        let ends: std::collections::BTreeSet<_> = spans
+            .spans()
+            .flat_map(|(_, s)| {
+                [
+                    (s.approach(false), s.approach(true)),
+                    (s.approach(true), s.approach(false)),
+                ]
+            })
+            .collect();
+        records.retain(|r| {
+            r.bridge_kind != BridgeRecordKind::High || !ends.contains(&(r.endpoint_a, r.endpoint_b))
+        });
+        append_spans(&mut records, spans);
+    }
     records
+}
+
+pub(super) fn append_spans(
+    records: &mut Vec<BridgeEndpointRecord>,
+    spans: &crate::map::bridge_spans::BridgeSpans,
+) {
+    records.extend(spans.spans().map(|(id, span)| BridgeEndpointRecord {
+        endpoint_a: span.approach(false),
+        endpoint_b: span.approach(true),
+        active: !spans.broken(id),
+        bridge_kind: BridgeRecordKind::High,
+    }));
 }
 
 fn is_tube(terrain: &ResolvedTerrainGrid, cell: &ResolvedTerrainCell) -> bool {

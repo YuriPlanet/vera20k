@@ -1367,7 +1367,7 @@ impl Simulation {
             NavTargetRef::Object { id } => {
                 crate::sim::radio::as_techno(&self.substrate.entities, id)
             }
-            NavTargetRef::Cell { .. } => None,
+            NavTargetRef::Cell { .. } | NavTargetRef::Deck { .. } => None,
         };
         // 741AD1..741B22: a transport (`Passengers=` above 0) whose first
         // contact is an infantryman, one walking aboard, breaks that contact
@@ -1856,7 +1856,7 @@ impl Simulation {
         // 7424B1..7424F0 casts the requested receiver to CellClass. A Foot
         // or Building target is not a Cell even when it stands on a dock.
         let requested_cell = match requested {
-            NavTargetRef::Cell { rx, ry } => Some((rx, ry)),
+            NavTargetRef::Cell { rx, ry } | NavTargetRef::Deck { rx, ry, .. } => Some((rx, ry)),
             _ => None,
         };
         let skip_move_to = teleporter

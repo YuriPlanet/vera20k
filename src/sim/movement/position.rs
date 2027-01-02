@@ -94,6 +94,16 @@ impl Position {
         path_grid: Option<&PathGrid>,
     ) {
         let world_xy = position_world_xy(self);
+        if on_bridge
+            && let Some(spans) = terrain.and_then(|t| t.bridge_spans())
+            && let Some(deck) = spans.at_level((self.rx, self.ry), i16::from(self.z))
+        {
+            self.put_z(
+                (i32::from(deck.level) * crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS)
+                    .wrapping_add(height),
+            );
+            return;
+        }
         if on_bridge && let Some(deck) = corrected_deck_z_at_xy(world_xy, terrain) {
             self.put_z(deck.wrapping_add(height));
             return;

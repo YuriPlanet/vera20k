@@ -455,6 +455,13 @@ fn find_cursor_feedback_kind(
             CursorFeedbackKind::GuardArea
         });
     }
+    if let Some((_, available)) = input.bridge_preview(sim, sandbox_full_visibility, targets) {
+        return Some(if available {
+            CursorFeedbackKind::Move
+        } else {
+            CursorFeedbackKind::Invalid
+        });
+    }
     // PlanMgr63AC41 selects native action0 over a planning node.
     if crate::app::input::planning_mode::node_at_cursor(
         platform,

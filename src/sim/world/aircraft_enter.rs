@@ -85,7 +85,7 @@ impl EnterHost for WorldEnter<'_> {
     fn nav_com(&mut self) -> EnterNav {
         match self.entity().navigation.nav_com() {
             None => EnterNav::None,
-            Some(NavTargetRef::Cell { .. }) => EnterNav::Other,
+            Some(NavTargetRef::Cell { .. } | NavTargetRef::Deck { .. }) => EnterNav::Other,
             Some(NavTargetRef::Object { id }) => {
                 if self
                     .sim
