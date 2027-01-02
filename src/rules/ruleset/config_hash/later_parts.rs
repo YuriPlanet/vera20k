@@ -418,6 +418,12 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
         keys: &["IsVoiceCreatedGlobal", "VoiceCreated"],
         fold: fold_phobos_voice_created,
     },
+    DigestPart {
+        tag: "phobos-drop-crate-v1",
+        under: 0x89A5_B05D,
+        keys: &["DropCrate"],
+        fold: fold_phobos_drop_crate,
+    },
 ];
 
 /// Phobos `VoiceCreated` and `[AudioVisual] IsVoiceCreatedGlobal`: the
@@ -442,6 +448,28 @@ fn fold_phobos_voice_created(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
     types.sort();
     if is_global || !types.is_empty() {
         (is_global, types).hash(hasher);
+    }
+}
+
+/// Phobos `DropCrate`: per-type fixed `[Powerups]` slot dropped on death,
+/// folded when Phobos plays and any type sets the key.
+fn fold_phobos_drop_crate(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let mut types: Vec<(String, usize)> = rules
+        .object_list
+        .iter()
+        .filter_map(|object| {
+            object
+                .phobos_techno_extras
+                .drop_crate
+                .map(|slot| (object.id.to_ascii_uppercase(), slot))
+        })
+        .collect();
+    types.sort();
+    if !types.is_empty() {
+        types.hash(hasher);
     }
 }
 

@@ -1,4 +1,5 @@
-//! Phobos `VoiceCreated` (`Ext/TechnoType/Body.cpp:853`) and
+//! Phobos `VoiceCreated` (`Ext/TechnoType/Body.cpp:853`),
+//! `DropCrate` (`Ext/TechnoType/Body.cpp:1446`) and
 //! `[AudioVisual] IsVoiceCreatedGlobal` (`Ext/Rules/Body.cpp:306`) readers and
 //! rules-digest controls.
 
@@ -150,6 +151,79 @@ fn the_phobos_master_switch_off_clears_voice_created_and_global() {
             .unwrap()
             .phobos_techno_extras
             .voice_created,
+        None
+    );
+}
+
+/// `detail::read<Powerup>` (`Utilities/TemplateDef.h:648-676`) is an exact
+/// scan of the fixed `[Powerups]` table: an unknown name is a parse failure,
+/// and the match is case-insensitive.
+#[test]
+fn drop_crate_resolves_a_powerup_slot_and_rejects_unknown_names() {
+    let drop_crate = |value: &str| {
+        let text = format!(
+            "[General]\nPhobos=yes\n[VehicleTypes]\n0=GIFT\n[GIFT]\nStrength=1\nDropCrate={value}\n"
+        );
+        RuleSet::from_ini(&IniFile::from_str(&text))
+            .unwrap()
+            .object("GIFT")
+            .unwrap()
+            .phobos_techno_extras
+            .drop_crate
+    };
+    assert_eq!(drop_crate("money"), Some(0));
+    assert_eq!(drop_crate("HealBase"), Some(2));
+    assert_eq!(drop_crate("Pod"), Some(18));
+    assert_eq!(drop_crate("Bogus"), None);
+}
+
+#[test]
+fn drop_crate_alone_turns_phobos_on_and_names_the_digest_values() {
+    let read = |keys: &str| {
+        let text = format!("[VehicleTypes]\n0=GIFT\n[GIFT]\nStrength=1\n{keys}\n");
+        RuleSet::from_ini(&IniFile::from_str(&text)).unwrap()
+    };
+    let plain = read("");
+    let money = read("DropCrate=Money");
+    let heal = read("DropCrate=HealBase");
+    assert!(!plain.phobos());
+    assert!(money.phobos(), "the Phobos key enables Phobos on its own");
+    assert_eq!(
+        money
+            .object("GIFT")
+            .unwrap()
+            .phobos_techno_extras
+            .drop_crate,
+        Some(0)
+    );
+    assert_eq!(
+        heal.object("GIFT").unwrap().phobos_techno_extras.drop_crate,
+        Some(2)
+    );
+    assert_ne!(
+        money.simulation_config_hash(),
+        heal.simulation_config_hash(),
+        "a different powerup slot enters the rules digest"
+    );
+    assert_ne!(
+        money.simulation_config_hash(),
+        plain.simulation_config_hash()
+    );
+}
+
+#[test]
+fn the_phobos_master_switch_off_clears_drop_crate() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=no\n[VehicleTypes]\n0=GIFT\n[GIFT]\nStrength=1\nDropCrate=Money\n",
+    ))
+    .unwrap();
+    assert!(!rules.phobos());
+    assert_eq!(
+        rules
+            .object("GIFT")
+            .unwrap()
+            .phobos_techno_extras
+            .drop_crate,
         None
     );
 }

@@ -238,6 +238,7 @@ lang: zh-CN
 - [所属方变化转换](phobos-convert-owner.md)（`[TechnoType]` `Convert.HumanToComputer`、`Convert.ComputerToHuman`）
 - [出售 EVA 语音](phobos-eva-sold.md)（`[TechnoType]` `EVA.Sold`）
 - [单位创建语音](phobos-voice-created.md)（`[TechnoType]` `VoiceCreated`，`[AudioVisual] IsVoiceCreatedGlobal`）
+- [死亡时掉落箱子](phobos-drop-crate.md)（`[TechnoType]` `DropCrate`）
 
 <a id="reference-only"></a>
 ## 仅供参考

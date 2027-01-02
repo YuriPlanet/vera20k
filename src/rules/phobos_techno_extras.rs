@@ -6,6 +6,7 @@
 //!
 //! ```ini
 //! VoiceCreated=      ; NullableIdx<VocClass>, unset     :853
+//! DropCrate=         ; Nullable<Powerup>, unset          :1446
 //! ```
 //!
 //! `VoiceCreated=` is a `NullableIdx<VocClass>` natively, so Phobos converts
@@ -14,10 +15,15 @@
 //! so the name is kept and resolved at use — the same deferred-lookup DRIFT
 //! `[CrateRules] HealCrateSound=` records.
 //!
+//! `DropCrate=` is a `Nullable<Powerup>`: `detail::read<Powerup>`
+//! (`Utilities/TemplateDef.h:648-676`) scans the fixed `[Powerups]` name table
+//! case-insensitively, and an unknown name is a parse failure leaving it unset.
+//!
 //! ## Dependency rules
 //! - Part of rules/ — no dependency on sim/, render/, ui/, etc.
 
 use crate::rules::ini_parser::IniSection;
+use crate::rules::powerups::POWERUP_NAMES;
 
 /// The `TechnoTypeExt` keys owned here.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -25,6 +31,9 @@ pub struct PhobosTechnoExtras {
     /// `VoiceCreated=` (`:853`), `NullableIdx`: the voice an object plays when
     /// a factory produces it (`Ext/House/Hooks.UnitFromFactory.cpp:7-24`).
     pub voice_created: Option<String>,
+    /// `DropCrate=` (`:1446`), `Nullable<Powerup>`: the fixed `[Powerups]`
+    /// slot a dying object leaves as a crate (`Ext/Techno/Hooks.cpp:667-686`).
+    pub drop_crate: Option<usize>,
 }
 
 impl PhobosTechnoExtras {
@@ -33,6 +42,11 @@ impl PhobosTechnoExtras {
         Self {
             voice_created: section
                 .read_phobos_nullable_with("VoiceCreated", None, |raw| Some(raw.to_owned())),
+            drop_crate: section.read_name("DropCrate", 2048).and_then(|raw| {
+                POWERUP_NAMES
+                    .iter()
+                    .position(|name| name.eq_ignore_ascii_case(raw))
+            }),
         }
     }
 }
