@@ -45,7 +45,9 @@ The keys and defaults follow the Phobos superweapon documentation.
   `Detonate.Weapon` goes through weapon detonation (including projectile/weapon presentation and warhead
   effects), and `Detonate.AtFirer` prefers the firing building's coordinates. With no firing building it
   detonates at `(0,0)`, matching current Phobos source's `CoordStruct::Empty`; the older Chinese
-  documentation saying "no release without a firer" disagrees with that source.
+  documentation saying "no release without a firer" disagrees with that source. An unknown
+  `Detonate.Weapon` resolves to null and falls through to `Detonate.Warhead` (`Detonate.Warhead.Full`
+  selects the full warhead detonation or `DamageArea`).
 - `ConvertN.From`, `ConvertN.To`, `ConvertN.AffectsHouse` and `Convert.ResetValues` convert infantry,
   vehicles and aircraft. The default house mask is `owner` (the Chinese doc's `team` is a stale translation;
   current Phobos source and English docs both use `owner`). Cargo inside transports and building occupants

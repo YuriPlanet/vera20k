@@ -754,7 +754,8 @@ pub fn construct_terrain_objects_with_rules(
             // 71D0E2..71D12B clears only the selected Cell's literal overlay
             // identity/data fields, without DestroyOverlay, Recalc or RNG.
             let before = match source {
-                crate::sim::occupancy::RawCellKey::Real(x, y) => {
+                crate::sim::occupancy::RawCellKey::Real(x, y)
+                | crate::sim::occupancy::RawCellKey::Deck(x, y, _) => {
                     sim.map.overlay_grid.as_ref().map(|grid| {
                         let source = grid.cell(x, y);
                         (source.overlay_id.map_or(-1, i32::from), source.overlay_data)
@@ -781,7 +782,8 @@ pub fn construct_terrain_objects_with_rules(
                 );
                 if after != before {
                     match source {
-                        crate::sim::occupancy::RawCellKey::Real(x, y) => sim
+                        crate::sim::occupancy::RawCellKey::Real(x, y)
+                        | crate::sim::occupancy::RawCellKey::Deck(x, y, _) => sim
                             .map
                             .overlay_grid
                             .as_mut()

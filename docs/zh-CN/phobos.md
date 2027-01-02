@@ -196,6 +196,7 @@ lang: zh-CN
 - [Semantic locomotor aliases](phobos-locomotor-aliases.md)（`Locomotor=Drive` 和带括号的 CLSID 旁边的朋友）
 - [Airstrike target eligibility](phobos-airstrike-targets.md)（每个TechnoType`AllowAirstrike`，每个弹头`AirstrikeTargets`，以及非建筑物的物体目标）
 - [AlternateFLH 空间选择](phobos-alternate-flh.md)（`AlternateFLH5` 及以后的 Phobos 端口列表、`AlternateFLH.OnTurret` 与 `AlternateFLH.ApplyVehicle`、Unit `ExtraTurretCount`/`ExtraTurretOffsetN`/`BurstPerTurret`，以及嵌套开顶运输递归）
+- [步兵趴下/部署开火 FLH](phobos-infantry-flh.md)（趴下/部署简单 FLH 键与每发连射行，以及 `GetSimpleFLH` 与 `LaserRT` 规则）
 - [建筑提供的自愈](phobos-self-heal.md)（上限、玩家控制/盟友共享、`SelfHealGainType` 和自定义 `Pips.SelfHeal.*` 帧/偏移）
 - [按所属方雷达隐形](phobos-radar-invisible-to-house.md)（`RadarInvisibleToHouse` 把原版 `RadarInvisible` 的隐藏像素限制到指定的所属方组合）
 - [建筑的初始朝向](phobos-building-start-facing.md)（全局 `BuildingStartFacing`/`BuildingStartFacing.Random`，按建筑类型 `StartFacing`/`StartFacing.Random`）
@@ -259,6 +260,7 @@ Phobos 由 **Belonit** (Gluk-v48) 和 **Kerbiter** (Metadorius) 于 2020 年创�
 - 展示位置预览 - **Otamaa**、**Belonit**。
 - 侧边栏 GDI/NOD 位置 - **Belonit**。
 - 步兵自动部署 - **TaranDahl**。
+- 步兵趴下/部署开火 FLH（`Ext/InfantryType/Body.cpp` 与 `Ext/Infantry/Body.cpp`）- **Phobos Developers**。
 - 飞摆开关 (`FlyNoWobbles`) - **Noble_Fish**。
 - 运输机装载（未合并的 PR 2270）- **FS-21**。
 - 居中暂停菜单背景 - **Starkku**。

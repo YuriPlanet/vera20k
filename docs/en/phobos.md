@@ -202,6 +202,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Semantic locomotor aliases](phobos-locomotor-aliases.md) (`Locomotor=Drive` and friends beside the braced CLSIDs)
 - [Airstrike target eligibility](phobos-airstrike-targets.md) (`AllowAirstrike` per TechnoType, `AirstrikeTargets` per warhead, and object targets for non-buildings)
 - [Alternate fire FLH](phobos-alternate-flh.md) (Phobos' port list with `AlternateFLH5` and up, `AlternateFLH.OnTurret`/`ApplyVehicle`, Unit `ExtraTurretCount`/`ExtraTurretOffsetN`/`BurstPerTurret`, and nested open-topped passengers)
+- [Infantry prone/deployed firing FLH](phobos-infantry-flh.md) (prone/deployed simple FLH keys and per-burst rows, with `GetSimpleFLH` and `LaserRT` rules)
 - [Building-provided self-heal](phobos-self-heal.md) (caps, player-control/ally sharing, `SelfHealGainType` and custom `Pips.SelfHeal.*` frames/offsets)
 - [Radar invisibility by house](phobos-radar-invisible-to-house.md) (`RadarInvisibleToHouse` limits stock `RadarInvisible`'s hidden pixels to chosen house buckets)
 - [Building start facing](phobos-building-start-facing.md) (`BuildingStartFacing`/`BuildingStartFacing.Random` globally and `StartFacing`/`StartFacing.Random` per building type)
@@ -281,6 +282,7 @@ The features ported here originate with:
 - Placement preview - **Otamaa**, **Belonit**.
 - Sidebar GDI/NOD positions - **Belonit**.
 - Infantry auto deploy - **TaranDahl**.
+- Infantry prone/deployed firing FLH (`Ext/InfantryType/Body.cpp` and `Ext/Infantry/Body.cpp`) - **Phobos Developers**.
 - Fly wobble switch (`FlyNoWobbles`) - **Noble_Fish**.
 - Dropship loadout (unmerged PR 2270) - **FS-21**.
 - Centred pause-menu background - **Starkku**.

@@ -55,6 +55,34 @@ fn a_turn_finds_its_own_object_without_the_id_index() {
     );
 }
 
+/// A unit without a cloak needs only the entity lookup in each step.
+/// The two steps run on opposite sides of the spawn manager's turn.
+#[test]
+fn idle_cloak_checks_reuse_the_entity_slot() {
+    use crate::sim::world::FrameEffects;
+    use crate::sim::world::techno_ai_cloak::{cloak_field_ai_step, tick_stock_cloak_producer};
+
+    let (mut sim, rules, tank, _) = scene();
+    let (producer, _) = lookups_during(&mut sim, |sim| {
+        tick_stock_cloak_producer(sim, tank, &rules, None, &mut FrameEffects::default());
+    });
+    let (field, _) = lookups_during(&mut sim, |sim| {
+        cloak_field_ai_step(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.session,
+            &sim.fog,
+            &mut sim.lifecycle_outputs,
+            &sim.houses,
+            tank,
+            None,
+        );
+    });
+    assert!(producer <= 1, "idle cloak producer took {producer} lookups");
+    assert!(field <= 1, "idle cloak field check took {field} lookups");
+    assert!(sim.substrate.entities.cloak(tank).is_none());
+}
+
 /// Walk and Mech have no Drive/Ship slope state, so their Process must not
 /// take the sampler's second entity lookup.
 #[test]

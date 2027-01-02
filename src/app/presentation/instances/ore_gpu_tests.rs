@@ -434,6 +434,7 @@ impl Probe {
                     batch,
                     pool.get("cell-shadow-native"),
                     &shadow_instances,
+                    0,
                     Some(atlas.texture.for_shadow()),
                 );
             }

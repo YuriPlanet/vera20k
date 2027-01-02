@@ -754,7 +754,7 @@ fn cross_past_a_deck_blocker(blocker_type: &str, batched: bool) {
     }
     assert_eq!(
         last.cell, span.approach_b,
-        "the crosser stopped short of its destination behind the parked tank"
+        "replanning must carry the tank past the parked friend to the far bank"
     );
     println!(
         "T2-03: {rebuilds_while_on_deck} on-deck repath(s), 0 Ground-layered frames on stamped \

@@ -129,6 +129,7 @@ mod tests {
             removed_fields: &[("GameEntity", &["bomb", "miner", "slave_manager"])],
             widened_fields: &[],
             absent_variants: &[],
+            shifted_variants: &[],
         };
         let slave_type = crate::sim::intern::test_intern("SLAV");
         seed(7, SlaveManager::new(slave_type, [None; 1], 0, 0, 0));

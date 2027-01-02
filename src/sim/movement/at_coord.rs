@@ -69,12 +69,20 @@ impl AtCoordQuery {
     }
 
     pub fn matches(self, probe: DriveCoord) -> bool {
+        self.matches_with(|point| matches_coord(point, probe))
+    }
+
+    /// Explicit deck reservations are keyed by exact Z. The native one-level
+    /// tolerance would include a ground mover just beneath the deck.
+    pub fn matches_deck(self, probe: DriveCoord) -> bool {
+        self.matches_with(|point| point.z == probe.z && matches_coord(point, probe))
+    }
+
+    fn matches_with(self, matches: impl Fn(DriveCoord) -> bool) -> bool {
         if self.reject_null_head && self.head == NULL_COORD {
             return false;
         }
-        self.handoff
-            .is_some_and(|point| matches_coord(point, probe))
-            || matches_coord(self.head, probe)
+        self.handoff.is_some_and(&matches) || matches(self.head)
     }
 
     /// The native signed cell words of the handoff and the head.

@@ -336,16 +336,8 @@ fn stop_clears_an_attacking_balloons_destination() {
     }
 }
 
-/// Two Kirovs bombing one 2x2 building head for its centre, the corner its
-/// four cells share. The first holds the air there; each time the second
-/// arrives it turns off to a random neighbour of the cell it came in over
-/// (`0x0054C31E`), so it never crosses to a cell beyond the far side.
-#[test]
-fn a_second_kirov_over_a_building_turns_off_on_the_side_it_came_from() {
-    use crate::sim::command::{Command, CommandEnvelope};
-    use crate::sim::movement::ground_pose::position_world_coord;
-
-    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+fn bombing_rules(foundation: &str) -> RuleSet {
+    RuleSet::from_ini_with_fixed_art_for_test(
         &crate::sim::arena_fixture::clear_ground_ini(
             "[VehicleTypes]\n0=KIROV\n[BuildingTypes]\n0=PLANT\n\
              [KIROV]\nStrength=2000\nArmor=medium\nSight=8\nSpeed=5\nPrimary=Drop\n\
@@ -354,40 +346,62 @@ fn a_second_kirov_over_a_building_turns_off_on_the_side_it_came_from() {
              JumpjetHeight=750\nJumpjetNoWobbles=yes\n\
              Locomotor={92612C46-F71F-11d1-AC9F-006008055BB5}\n\
              [PLANT]\nStrength=30000\nArmor=wood\n\
-             [Drop]\nDamage=1\nROF=50\nRange=1.5\nCellRangefinding=yes\nOmniFire=yes\n\
+             [Drop]\nDamage=10\nROF=50\nRange=1.5\nCellRangefinding=yes\nOmniFire=yes\n\
              Speed=20\nProjectile=Bomb\nWarhead=HE\n\
              [Bomb]\nArm=10\nAcceleration=1\nVertical=yes\nDetonationAltitude=20000\n\
-             [HE]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+             [HE]\nCellSpread=2\nPercentAtMax=.5\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
         ),
-        &IniFile::from_str("[PLANT]\nFoundation=2x2\n[KIROV]\n"),
+        &IniFile::from_str(&format!("[PLANT]\nFoundation={foundation}\n[KIROV]\n")),
     )
-    .unwrap();
+    .unwrap()
+}
+
+fn attack_plant<const N: usize>(
+    rules: &RuleSet,
+    seed: u64,
+    starts: [(u16, u16); N],
+) -> (Simulation, u64, [u64; N]) {
+    use crate::sim::command::{Command, CommandEnvelope};
+    let mut sim = crate::sim::arena_fixture::rival_arena(rules, seed);
+    crate::sim::world::intern_rule_type_ids(&mut sim.interner, rules);
+    sim.resolve_type_handles(rules);
+    sim.set_input_delay_ticks(0);
+    sim.session.set_binary_frame_for_test(1);
+    let plant = sim
+        .spawn_object("PLANT", "Russians", 16, 16, 0, rules)
+        .unwrap();
+    let owner = sim.interner.intern("Americans");
+    let bombers = starts.map(|(x, y)| {
+        let id = sim
+            .spawn_object("KIROV", "Americans", x, y, 64, rules)
+            .unwrap();
+        let tick = sim.session.tick() + 1;
+        sim.queue_command(CommandEnvelope::new(
+            owner,
+            tick,
+            Command::Attack {
+                attacker_id: id,
+                target_id: plant,
+            },
+        ));
+        id
+    });
+
+    (sim, plant, bombers)
+}
+
+/// With original pathfinding, a second Kirov heading for a 2x2 building
+/// turns off to a random neighbour of the cell it came in over, before
+/// the final snap onto the corner the four foundation cells share.
+#[test]
+fn a_second_kirov_over_a_building_turns_off_on_the_side_it_came_from() {
+    use crate::sim::movement::ground_pose::position_world_coord;
+
+    let mut rules = bombing_rules("2x2");
+    rules.general.astar_corridor = false;
     const CORNER: (i32, i32) = (17 * 256, 17 * 256);
     for seed in 0..8 {
-        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, seed);
-        crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
-        sim.resolve_type_handles(&rules);
-        sim.set_input_delay_ticks(0);
-        sim.session.set_binary_frame_for_test(1);
-        let plant = sim
-            .spawn_object("PLANT", "Russians", 16, 16, 0, &rules)
-            .unwrap();
-        let owner = sim.interner.intern("Americans");
-        let [first, second] = [(13, 14), (11, 13)].map(|(x, y)| {
-            let id = sim
-                .spawn_object("KIROV", "Americans", x, y, 64, &rules)
-                .unwrap();
-            let tick = sim.session.tick() + 1;
-            sim.queue_command(CommandEnvelope::new(
-                owner,
-                tick,
-                Command::Attack {
-                    attacker_id: id,
-                    target_id: plant,
-                },
-            ));
-            id
-        });
+        let (mut sim, _, [first, second]) = attack_plant(&rules, seed, [(13, 14), (11, 13)]);
         let at = |sim: &Simulation, id| {
             let coord = position_world_coord(&sim.substrate.entities.get(id).unwrap().position);
             (coord.x, coord.y)
@@ -427,5 +441,74 @@ fn a_second_kirov_over_a_building_turns_off_on_the_side_it_came_from() {
             turned_off += 1;
         }
         assert!(turned_off >= 1, "seed {seed}: {turned_off}");
+    }
+}
+
+/// The first bomber claims the centre. The others need their own stable
+/// drop points, including when only splash can reach a one-cell building.
+#[test]
+fn kirovs_hold_distinct_positions_and_keep_bombing_a_shared_building() {
+    use crate::sim::movement::ground_pose::position_world_xy;
+
+    for foundation in ["4x4", "5x3", "2x2", "1x1"] {
+        let rules = bombing_rules(foundation);
+        assert!(rules.general.astar_corridor);
+        let (mut sim, plant, bombers) = attack_plant(&rules, 1, [(13, 14), (11, 13), (20, 12)]);
+        let mut held = None;
+        let mut drops = [const { std::collections::BTreeSet::new() }; 3];
+        let mut health_before = None;
+        for frame in 0..900 {
+            let commands = sim.take_due_commands();
+            let grid = crate::sim::world::path_grid_snapshot(&sim.map.path_grid);
+            sim.advance_tick(&commands, Some(&rules), grid.as_deref(), None, 33);
+            if frame < 700 {
+                continue;
+            }
+            let entities = &sim.substrate.entities;
+            health_before.get_or_insert(entities.health(plant).unwrap().current());
+            let positions = bombers.map(|id| {
+                assert_eq!(
+                    entities.attack_target_of(id),
+                    Some(TargetKind::Entity(plant))
+                );
+                let at = position_world_xy(&entities.get(id).unwrap().position);
+                let (x, y) = ((at[0] / 256) as u16, (at[1] / 256) as u16);
+                assert_eq!(
+                    sim.substrate.air_slots.holder(x, y),
+                    Some(id),
+                    "{foundation} frame {frame}"
+                );
+                if foundation != "1x1" {
+                    assert_eq!(
+                        sim.substrate.occupancy.first_building_on_layer(
+                            x,
+                            y,
+                            MovementLayer::Ground
+                        ),
+                        Some(plant)
+                    );
+                }
+                at
+            });
+            assert_eq!(
+                *held.get_or_insert(positions),
+                positions,
+                "{foundation} frame {frame}"
+            );
+            for (&shot, bomb) in sim.projectiles.iter() {
+                if let Some(i) = bombers.iter().position(|&id| id == bomb.source_id()) {
+                    drops[i].insert(shot);
+                }
+            }
+        }
+        assert!(
+            drops.iter().all(|shots| shots.len() >= 2),
+            "{foundation}: {drops:?}"
+        );
+        let health = sim.substrate.entities.health(plant).unwrap().current();
+        assert!(
+            health > 0 && health < health_before.unwrap(),
+            "{foundation}: {health}"
+        );
     }
 }

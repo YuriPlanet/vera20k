@@ -1,0 +1,61 @@
+{
+  "schema_version": "vera20k.map-observation-expectations.v1",
+  "assertions": [
+    {
+      "name": "Wooden deck selected above the gap",
+      "subject": {"actor": {"type_id": "MTNK", "cell": [32, 20], "owner": "VERA-OBSERVER"}},
+      "at_step": 5,
+      "field": "nav",
+      "op": "eq",
+      "value": {"Deck": {"rx": 32, "ry": 32, "level": 12}}
+    },
+    {
+      "name": "Upper tank stays parked throughout repair and lower crossing",
+      "subject": {"actor": {"type_id": "MTNK", "cell": [32, 20], "owner": "VERA-OBSERVER"}},
+      "always": {"from_step": 165, "through_step": 415},
+      "field": "physical_leptons",
+      "op": "eq",
+      "value": [8320, 8320, 1248]
+    },
+    {
+      "name": "Engineer has left play after entering the lower hut",
+      "subject": {"actor": {"type_id": "ENGINEER", "cell": [19, 29], "owner": "VERA-OBSERVER"}},
+      "at_step": 230,
+      "field": "present",
+      "op": "eq",
+      "value": false
+    },
+    {
+      "name": "Repaired concrete deck selected below the parked tank",
+      "subject": {"actor": {"type_id": "MTNK", "cell": [20, 32], "owner": "VERA-OBSERVER"}},
+      "at_step": 245,
+      "field": "nav",
+      "op": "eq",
+      "value": {"Deck": {"rx": 32, "ry": 32, "level": 4}}
+    },
+    {
+      "name": "Lower tank parks at the same XY on the concrete deck",
+      "subject": {"actor": {"type_id": "MTNK", "cell": [20, 32], "owner": "VERA-OBSERVER"}},
+      "always": {"from_step": 380, "through_step": 415},
+      "field": "physical_leptons",
+      "op": "eq",
+      "value": [8320, 8320, 416]
+    },
+    {
+      "name": "Upper tank on bridge",
+      "subject": {"actor": {"type_id": "MTNK", "cell": [32, 20], "owner": "VERA-OBSERVER"}},
+      "at_step": 415,
+      "field": "on_bridge",
+      "op": "eq",
+      "value": true
+    },
+    {
+      "name": "Lower tank on bridge",
+      "subject": {"actor": {"type_id": "MTNK", "cell": [20, 32], "owner": "VERA-OBSERVER"}},
+      "at_step": 415,
+      "field": "on_bridge",
+      "op": "eq",
+      "value": true
+    }
+  ]
+}

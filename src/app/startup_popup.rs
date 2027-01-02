@@ -184,22 +184,44 @@ impl StartupPopup {
     }
 }
 
+/// A queued restart needs the normal frame loop to finish quitting. Other
+/// than the updater, only user input or a resize can wake the recovery window.
+fn recovery_flow(
+    has_error: bool,
+    quitting: bool,
+    next_update: Option<Instant>,
+) -> Option<ControlFlow> {
+    (has_error && !quitting)
+        .then_some(next_update.map_or(ControlFlow::Wait, ControlFlow::WaitUntil))
+}
+
 /// Open, draw or close the recovery window for the current startup error.
 /// Returns true while the dialog owns the event loop's presentation, so the
 /// hidden game window is not rendered underneath it.
 pub(crate) fn drive(state: &mut AppState, event_loop: &ActiveEventLoop) -> bool {
-    let wanted = state.frontend.main_menu.shell_error().is_some();
-    if !wanted {
+    if state.startup_popup.fallback {
+        return false;
+    }
+    // The modal returns before the normal updater poll. Its worker sends
+    // results over a channel, which cannot wake a sleeping window by itself.
+    let has_error = state.frontend.main_menu.shell_error().is_some();
+    let next_update = if has_error {
+        App::poll_updater(state)
+    } else {
+        None
+    };
+    let Some(flow) = recovery_flow(
+        has_error,
+        state.frontend.quit_cascade.is_some(),
+        next_update,
+    ) else {
         if state.startup_popup.active() {
             state.startup_popup.close();
             state.platform.window.set_visible(true);
             state.platform.window.request_redraw();
         }
         return false;
-    }
-    if state.startup_popup.fallback {
-        return false;
-    }
+    };
     if !state.startup_popup.active() && !open(state, event_loop) {
         mark_fallback(&mut state.startup_popup, &state.platform.window);
         return false;
@@ -211,9 +233,7 @@ pub(crate) fn drive(state: &mut AppState, event_loop: &ActiveEventLoop) -> bool 
         mark_fallback(&mut state.startup_popup, &state.platform.window);
         return false;
     }
-    // The game window is hidden and nothing animates here; wait for input or
-    // a resize instead of spinning the event loop.
-    event_loop.set_control_flow(ControlFlow::Wait);
+    event_loop.set_control_flow(flow);
     true
 }
 
@@ -937,6 +957,19 @@ pub(crate) fn handle_window_event(
 #[cfg(all(test, tests_app))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recovery_keeps_the_updater_deadline_and_yields_to_the_restart() {
+        let deadline = Instant::now() + Duration::from_millis(100);
+        assert_eq!(recovery_flow(false, false, Some(deadline)), None);
+        assert_eq!(recovery_flow(true, false, None), Some(ControlFlow::Wait));
+        assert_eq!(
+            recovery_flow(true, false, Some(deadline)),
+            Some(ControlFlow::WaitUntil(deadline))
+        );
+        assert_eq!(recovery_flow(true, true, None), None);
+        assert_eq!(recovery_flow(true, true, Some(deadline)), None);
+    }
 
     fn drag(direction: ResizeDirection, origin: (i32, i32), size: (u32, u32)) -> ResizeDrag {
         let local = (2.0, 2.0);

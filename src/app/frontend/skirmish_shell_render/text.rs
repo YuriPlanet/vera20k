@@ -16,10 +16,12 @@ use crate::ui::shell::static_reveal::StaticPaint;
 use crate::ui::skirmish_shell::{
     COMBO_FACE_H, COMBO_TEXT_LEFT_INSET, ChooseMapModalLayout, RandomMapSetupLayout, RectPx,
     SkirmishAiRowType, SkirmishCheckboxId, SkirmishComboId, SkirmishComboItem,
-    SkirmishCountryChoice, SkirmishShellLayout, combo_text_rect, random_map_setup_dropdown_rect,
+    SkirmishCountryChoice, SkirmishShellLayout, combo_text_rect,
 };
 
-use super::gui_paint::{ButtonArt, CellRow, FrameArt, GuiStyle, HostRows, paint_gui_with};
+use super::gui_paint::{
+    ButtonArt, CellRow, FrameArt, GuiStyle, HostRows, paint_gui_into, paint_gui_with,
+};
 use super::{
     COMBODROPWIN_TEXT_TRUNCATION_SCROLLBAR_RESERVE_PX, SHELL_CONTROL_TEXT_DEPTH,
     SHELL_DISABLED_TEXT_RGB_FROM_PACKED_0000009F, SHELL_LABEL_TEXT_RGB,
@@ -540,6 +542,32 @@ pub fn random_map_paint(
     layout: &RandomMapSetupLayout,
     sliding: bool,
 ) -> Option<HudPaint> {
+    random_map_paint_with_atlas(
+        ime,
+        bit_font,
+        shell_art,
+        shell,
+        dialogs,
+        rules,
+        strings,
+        Some(atlas),
+        layout,
+        sliding,
+    )
+}
+
+fn random_map_paint_with_atlas(
+    ime: &ImeState,
+    bit_font: &BitFont,
+    shell_art: &ShellArt,
+    shell: &mut SkirmishShellState,
+    dialogs: &mut DialogController,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    strings: &Strings,
+    atlas: Option<&crate::render::skirmish_shell_chrome::SkirmishShellChromeAtlas>,
+    layout: &RandomMapSetupLayout,
+    sliding: bool,
+) -> Option<HudPaint> {
     use crate::ui::skirmish_shell::random_map_page;
     use crate::ui::skirmish_shell::{RandomMapSetupControl as C, SetupCombo};
     // DrawFill (0x00643470) uses the DarkRed scheme for the dialog outline.
@@ -605,7 +633,7 @@ pub fn random_map_paint(
             return None;
         }
         let outline = progress_outline;
-        Some(match atlas.random_map_progress {
+        Some(match atlas.and_then(|atlas| atlas.random_map_progress) {
             Some(shape) => FrameArt::RandomMapProgress {
                 shape,
                 outline,
@@ -632,8 +660,18 @@ pub fn random_map_paint(
         frame_of: Some(&frame_of),
         ..Default::default()
     };
+    let (open, _) = random_map_page::view(dialogs, modal);
+    let list = open.map(|combo| {
+        crate::ui::skirmish_shell::random_map_setup_dropdown_rect(
+            layout,
+            combo.row(),
+            modal.combo_items(combo).len(),
+        )
+    });
     let gui = dialogs.gui();
-    let mut paint = paint_gui_with(
+    let mut paint = HudPaint::default();
+    paint_gui_into(
+        &mut paint,
         ime,
         bit_font,
         shell_art,
@@ -644,37 +682,9 @@ pub fn random_map_paint(
         gui,
         root,
         layout.scale,
-        &[],
+        list.as_slice(),
         style,
     );
-    // The open list never covered Ares' Urban Areas caption: it still paints
-    // over a list that reaches it.
-    let (open, _) = random_map_page::view(dialogs, modal);
-    let list = open.map(|combo| {
-        random_map_setup_dropdown_rect(layout, combo.row(), modal.combo_items(combo).len())
-    });
-    if let Some(urban) = gui.find_id(root, random_map_page::URBAN_CAPTION.into())
-        && gui
-            .tree()
-            .screen_rect(urban)
-            .is_ok_and(|r| text_covered_by_overlay(r, list.as_slice()))
-    {
-        let over = paint_gui_with(
-            ime,
-            bit_font,
-            shell_art,
-            dialogs,
-            rules,
-            strings,
-            atlas,
-            gui,
-            urban,
-            layout.scale,
-            &[],
-            style,
-        );
-        paint.popup_texts.extend(over.texts);
-    }
     paint.texts.extend(super::paint_map_dialog_statics(
         bit_font,
         &statics,
@@ -1282,6 +1292,7 @@ pub fn choose_map_prompt_labels(
 #[cfg(all(test, tests_app_frontend_render))]
 mod tests {
     use super::*;
+    use crate::ui::skirmish_shell::random_map_setup_dropdown_rect;
 
     /// `0x105` hides a text an open list touches; that is exact only while
     /// every list ends in the gap between rows.
@@ -1324,6 +1335,118 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn open_random_map_list_hides_ares_urban_areas_caption_without_popup_repaint() {
+        use crate::ui::skirmish_shell::random_map_page;
+        use crate::ui::skirmish_shell::{RandomMapSetupModalState, SETUP_COMBO_ROWS};
+
+        let font = crate::render::bit_font::tests::make_vector_test_font();
+        let layout = crate::ui::skirmish_shell::compute_random_map_setup_layout(800, 600);
+        let mut modal = RandomMapSetupModalState::open(
+            crate::map::rmg::RmgOptions {
+                seed: 0x1234,
+                ..Default::default()
+            },
+            None,
+            false,
+        );
+        modal.ares = true;
+        let urban_rect =
+            crate::ui::skirmish_shell::checkbox_text_rect(layout.rect(5000), layout.scale);
+        let combo = SETUP_COMBO_ROWS
+            .into_iter()
+            .find(|&combo| {
+                let list = random_map_setup_dropdown_rect(
+                    &layout,
+                    combo.row(),
+                    modal.combo_items(combo).len(),
+                );
+                text_covered_by_overlay(urban_rect, &[list])
+            })
+            .expect("at least one Ares random-map list covers the Urban Areas caption");
+        let hits_urban = |draw: &ShellTextDraw| {
+            let x = urban_rect.x as f32;
+            let y = urban_rect.y as f32;
+            let r = (urban_rect.x + urban_rect.w) as f32;
+            let b = (urban_rect.y + urban_rect.h) as f32;
+            draw.instances.iter().any(|glyph| {
+                glyph.position[0] >= x
+                    && glyph.position[0] < r
+                    && glyph.position[1] >= y
+                    && glyph.position[1] < b
+            })
+        };
+
+        let mut shell = SkirmishShellState::default();
+        shell.set_random_map_setup_modal(Some(modal));
+        let mut dialogs = DialogController::default();
+        let ime = ImeState::default();
+        let shell_art = ShellArt::default();
+        let strings = Strings::new(None);
+
+        // With no list open, the Ares Urban Areas caption is painted normally.
+        let closed = random_map_paint_with_atlas(
+            &ime,
+            &font,
+            &shell_art,
+            &mut shell,
+            &mut dialogs,
+            None,
+            &strings,
+            None,
+            &layout,
+            false,
+        )
+        .expect("random map dialog paints");
+        assert!(
+            closed.texts.iter().any(hits_urban),
+            "expected Urban Areas caption to paint when no list is open"
+        );
+
+        // Open the overlapping combo list through the page's pointer handler.
+        let face = layout.control_rects[combo.row()];
+        let modal = shell.random_map_setup_modal_mut().unwrap();
+        let _ = random_map_page::pointer(
+            &mut dialogs,
+            modal,
+            &layout,
+            crate::ui::skirmish_shell::page::Pointer::Down,
+            face.x + face.w - 4,
+            face.y + 4,
+        );
+        let _ = random_map_page::pointer(
+            &mut dialogs,
+            modal,
+            &layout,
+            crate::ui::skirmish_shell::page::Pointer::Up,
+            face.x + face.w - 4,
+            face.y + 4,
+        );
+        assert_eq!(random_map_page::view(&dialogs, modal).0, Some(combo));
+
+        let open = random_map_paint_with_atlas(
+            &ime,
+            &font,
+            &shell_art,
+            &mut shell,
+            &mut dialogs,
+            None,
+            &strings,
+            None,
+            &layout,
+            false,
+        )
+        .expect("random map dialog paints with open list");
+        assert!(
+            !open.texts.iter().any(hits_urban),
+            "Urban Areas caption must be hidden under an open list"
+        );
+        assert!(
+            !open.popup_texts.iter().any(hits_urban),
+            "Urban Areas caption must not be repainted into popup_texts over an open list"
+        );
     }
 
     #[test]

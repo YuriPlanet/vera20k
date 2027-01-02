@@ -41,7 +41,8 @@ support:
   `Detonate.Warhead.Full` 使用完整的武器/弹头引爆路径落点结算：`Detonate.Weapon` 走武器引爆
   （含弹道/武器专属表现与弹头效果），`Detonate.AtFirer` 优先取发射建筑坐标，没有发射建筑时按
   当前 Phobos 源码的 `CoordStruct::Empty` 在 `(0,0)` 结算。旧中文文档写的“没有发射者则不会
-  释放”与当前 Phobos 源码不一致。
+  释放”与当前 Phobos 源码不一致。无法解析的 `Detonate.Weapon` 按空武器处理并回退到
+  `Detonate.Warhead`（`Detonate.Warhead.Full` 决定走完整弹头引爆还是 `DamageArea`）。
 - `ConvertN.From`、`ConvertN.To`、`ConvertN.AffectsHouse`、`Convert.ResetValues` 转换步兵、载具和
   飞行器；默认所属方掩码为 `owner`（旧中文文档的 `team` 是滞后翻译，当前 Phobos 源码与英文文档
   均为 `owner`）。已放置的运输工具载员、建筑驻军（`InfantryAbsorb`/`UnitAbsorb` 等容器中的
