@@ -517,8 +517,7 @@ pub(super) fn deploy_key_commands_filtered(
         .next()
         .and_then(|id| sim.entities().get(id));
     if let Some(building) = first.filter(|entity| {
-        entity.category().is_structure()
-            && entity.passenger_role().occupants().count() > 0
+        entity.category().is_structure() && entity.passenger_role().occupants().count() > 0
     }) {
         return deploy_key_command_with(sim, &control, rules, building.stable_id(), local_owner)
             .into_iter()
@@ -561,16 +560,19 @@ pub(super) fn deploy_key_commands_filtered(
 }
 
 /// Phobos `LowDeployPriority=` (`Ext/TechnoType/Body.cpp:767`): whether the
-/// type asks the deploy key to skip it among higher-priority objects. Unknown
-/// types do not participate.
+/// type asks the deploy key to skip it among higher-priority objects. An
+/// existing object whose type is missing from the rules keeps the native
+/// default `no`.
 fn low_deploy_priority(
     sim: &crate::sim::world::Simulation,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     id: u64,
 ) -> Option<bool> {
     let entity = sim.entities().get(id)?;
-    let object = sim.interner().object_type(entity.type_ref(), rules?)?;
-    Some(object.phobos_low_deploy_priority)
+    let priority = rules
+        .and_then(|rules| sim.interner().object_type(entity.type_ref(), rules))
+        .is_some_and(|object| object.phobos_low_deploy_priority);
+    Some(priority)
 }
 
 /// The deploy walk's deployer state: a `Deployer=` infantryman

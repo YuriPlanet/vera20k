@@ -28,8 +28,9 @@ Convert.ComputerToHuman=      ; Nullable<TechnoTypeClass*>; fehlt/none deaktivie
   `TechnoExt::ChangeOwnerMissionFix` (`Ext/Techno/Body.Internal.cpp:234-260`),
   unabhängig davon, ob ein gültiges Umwandlungsziel installiert wurde. Sie
   liest `ResourceGatherer` und `DefaultToGuardArea` des alten Typs und löscht
-  die Gebäudezugang-Suchlatchs `+0x68F` und `+0x690`, während `+0x691` erhalten
-  bleibt. Danach überspringt sie die Überschreibung, wenn der Foot noch eine
+  das `ShouldScanForTarget`-Byte (`Foot+0x68A`) sowie die
+  Gebäudezugang-Suchlatchs `+0x68F`, `+0x690` und `ShouldGarrisonStructure`
+  (`+0x691`), vor jedem frühen Rücksprung. Danach überspringt sie die Überschreibung, wenn der Foot noch eine
   aktive Funkverbindung hat, der alte Typ `ResourceGatherer=yes` setzt oder die
   aktuelle Mission Harvest, Sleep, Harmless oder Repair ist. Andernfalls
   überschreibt sie die Mission auf Guard, markiert den nächsten Scan zum
@@ -49,20 +50,10 @@ Convert.ComputerToHuman=      ; Nullable<TechnoTypeClass*>; fehlt/none deaktivie
   aufgerufen, sodass der alte Besitzer beim Lesen der alten Typschlüssel und
   -flags noch installiert ist.
 - `BuildingEntryLatches::clear_mission_fix_seeks` in
-  `sim::building_entry_state` löscht die beiden Suchlatchs und lässt den
-  Latch für den nächstgelegenen begehbaren Eingang unverändert.
+  `sim::building_entry_state` löscht `+0x68F`, `+0x690` und `+0x691`;
+  `FootPathRuntime::clear_scold_latch` (`sim::components`) löscht das
+  `+0x68A`-Byte, das Phobos `ShouldScanForTarget` nennt.
 - Der Digest-Teil `phobos-convert-auto-v1` nennt beide Schlüssel und faltet vom
   Standard abweichende Typziele, wenn Phobos aktiv ist.
 - Regel- und Laufzeittests liegen in `rules::phobos_convert_tests` und
   `sim::game_entity::type_conversion::owner_tests`.
-
-## Restunterschiede
-
-- **Nicht portierte Missionskorrektur-Bytes.** Das native
-  `ChangeOwnerMissionFix` löscht außerdem `ShouldScanForTarget` und
-  `ShouldGarrisonStructure`. VERA hat für keines der beiden Bytes einen
-  Besitzer, daher werden nur `+0x68F` und `+0x690` gelöscht. Auslöser: jeder
-  Besitzerwechsel von Computer zu Mensch, der die Missionskorrektur erreicht.
-  Wirkung: Die beiden Flags behalten ihre alten Werte. Häufigkeit: einmal pro
-  solchem Besitzerwechsel. Folge-Risiko: Zielsuche oder Gebäudebesetzung können
-  veralteten Zustand halten, bis diese Flags einen Besitzer erhalten.

@@ -41,11 +41,6 @@ object, or of low-priority objects only, is never filtered.
   only low-priority objects while the selection holds a non-low-priority one.
 - Digest part `phobos-low-deploy-priority-v1` names `LowDeployPriority`.
 
-## Residuals
-
-- The native hook tests the raw `CurrentObjects` array, including objects the
-  deploy walk would refuse; VERA applies the filter to the same ordered
-  selection before dropping anything, so those objects still count as non-low
-  priority.
-- A techno whose type is unknown to the rules does not participate, which is
-  the deploy walk's existing admission behavior.
+- The raw ordered selection counts every selected object, including objects
+  the deploy walk would refuse, and an existing object whose type is missing
+  from the rules keeps the native default `no`.

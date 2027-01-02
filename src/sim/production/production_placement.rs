@@ -44,23 +44,23 @@ use crate::sim::world::cell_objects;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::gated::LifecycleTestEvents;
-use crate::sim::world::owner_is_human;
+use crate::sim::world::house_is_human_player;
 use crate::sim::world::terrain_cell_level;
 
 /// Phobos `Ext/House/Hooks.UnitFromFactory.cpp:15-23`: a factory's completed
 /// object speaks its `VoiceCreated=`, latched on the object through
 /// `QueueVoice` when `[AudioVisual] IsVoiceCreatedGlobal=` is yes and played
 /// positionally (`VocClass::PlayAt`) otherwise. Both arms sit inside the same
-/// current-player gate as the `EVA_UnitReady` line
-/// (`owner_is_human`, the same approximation of
-/// `IsControlledByCurrentPlayer` the EVA line uses).
+/// `HouseClass::IsControlledByCurrentPlayer @ 0x0050B6F0` gate as the
+/// `EVA_UnitReady` line (`house_is_human_player`: `PlayerPtr` in a skirmish,
+/// human or `PlayerControl` in a campaign).
 pub(super) fn emit_voice_created(
     sim: &mut Simulation,
     rules: &RuleSet,
     owner_id: InternedId,
     entity_id: u64,
 ) {
-    if !rules.phobos() || !owner_is_human(&sim.session, &sim.houses, owner_id) {
+    if !rules.phobos() || !house_is_human_player(&sim.session, &sim.houses, owner_id) {
         return;
     }
     let Some(voice) = sim
@@ -68,7 +68,14 @@ pub(super) fn emit_voice_created(
         .entities
         .get(entity_id)
         .and_then(|entity| entity_object_type(&sim.interner, entity, rules))
-        .and_then(|object| object.phobos_techno_extras.voice_created.clone())
+        .and_then(|object| {
+            object
+                .phobos_techno_extras
+                .voice_created
+                .as_ref()
+                .and_then(Option::as_ref)
+                .cloned()
+        })
     else {
         return;
     };
@@ -665,7 +672,7 @@ pub fn place_production_with_overlays<'k>(
             // then4FB600..FB622 truncates XY into packed CellStruct words.
             // Source: factory_infantry_output native notification controls;
             // a fallback GI can occupy14,15 while radar6 names15,15.
-            if owner_is_human(&sim.session, &sim.houses, owner_id)
+            if house_is_human_player(&sim.session, &sim.houses, owner_id)
                 && let Some((factory_entity, factory_status)) =
                     sim.substrate.entities.get_with_status(producer)
             {
@@ -695,7 +702,13 @@ pub fn place_production_with_overlays<'k>(
                 receiver,
                 effects,
             );
-            super::production_queue::finish_match_clone(sim,rules,clone_ticket,overlay_registry,effects);
+            super::production_queue::finish_match_clone(
+                sim,
+                rules,
+                clone_ticket,
+                overlay_registry,
+                effects,
+            );
         } else if is_building {
             // House4FB5BA returns immediately for a refused building
             // exit (RTTI6). The completed product stays paid and held;
@@ -748,12 +761,13 @@ pub fn place_production_with_overlays<'k>(
     ) else {
         // Same resolution as the missing completed product above: nothing is
         // held to retry, so the matching pending foundation must drop its cells.
-        sim.lifecycle_outputs
-            .emit(crate::sim::world::LifecycleOutput::BuildingPlacementRefused {
+        sim.lifecycle_outputs.emit(
+            crate::sim::world::LifecycleOutput::BuildingPlacementRefused {
                 owner: owner_id,
                 category,
                 cell: (rx, ry),
-            });
+            },
+        );
         return Err(CommandRefusal::NotReady);
     };
     // Original PLACE4FB1DA keeps Object::FindFactory(0,0)'s yard through
@@ -773,12 +787,13 @@ pub fn place_production_with_overlays<'k>(
             building_id,
             owner_id,
         ) {
-            sim.lifecycle_outputs
-                .emit(crate::sim::world::LifecycleOutput::BuildingPlacementRefused {
+            sim.lifecycle_outputs.emit(
+                crate::sim::world::LifecycleOutput::BuildingPlacementRefused {
                     owner: owner_id,
                     category,
                     cell: (rx, ry),
-                });
+                },
+            );
             return Err(CommandRefusal::CannotPlace);
         }
         building_id
@@ -802,12 +817,13 @@ pub fn place_production_with_overlays<'k>(
             // when no active Construction Yard exists (e.g. yard selling or lost).
             // Drop the matching saved pending foundation while leaving the held
             // product and any unrelated active cursor untouched.
-            sim.lifecycle_outputs
-                .emit(crate::sim::world::LifecycleOutput::BuildingPlacementRefused {
+            sim.lifecycle_outputs.emit(
+                crate::sim::world::LifecycleOutput::BuildingPlacementRefused {
                     owner: owner_id,
                     category,
                     cell: (rx, ry),
-                });
+                },
+            );
             return Err(CommandRefusal::CannotPlace);
         };
         yard
@@ -1255,15 +1271,7 @@ fn evaluate_resolved_building_placement(
     // ordinary foundation query. Actual upgrade Unlimbo also returns before
     // Techno/Object clear-to-build, through the same installation predicate.
     let upgrade_host = obj.zip(interner.get(owner)).is_some_and(|(obj, owner)| {
-        accepts_upgrade_at(
-            occupancy,
-            entities,
-            interner,
-            rules,
-            owner,
-            obj,
-            (rx, ry),
-        )
+        accepts_upgrade_at(occupancy, entities, interner, rules, owner, obj, (rx, ry))
     });
     let in_build_area = cheat
         || upgrade_host
@@ -1537,10 +1545,7 @@ pub fn build_area_origin_cells_from_providers(
     if obj.adjacent < 0 || map_width == 0 || map_height == 0 {
         return Vec::new();
     }
-    let map_max = (
-        i32::from(map_width) - 1,
-        i32::from(map_height) - 1,
-    );
+    let map_max = (i32::from(map_width) - 1, i32::from(map_height) - 1);
     let dimensions = obj.foundation.dimensions();
     let mut origins = std::collections::BTreeSet::new();
     for &cell in provider_cells {
@@ -1590,28 +1595,21 @@ pub(crate) fn player_build_area_admits(
     let (Ok(x), Ok(y)) = (u16::try_from(cell.0), u16::try_from(cell.1)) else {
         return false;
     };
-    accepts_upgrade_at(
-        occupancy,
-        entities,
-        interner,
-        rules,
-        owner,
-        obj,
-        (x, y),
-    ) || is_within_build_area(
-        occupancy,
-        entities,
-        interner,
-        session,
-        debug_tools,
-        alliances,
-        houses,
-        rules,
-        interner.resolve(owner),
-        obj,
-        x,
-        y,
-    )
+    accepts_upgrade_at(occupancy, entities, interner, rules, owner, obj, (x, y))
+        || is_within_build_area(
+            occupancy,
+            entities,
+            interner,
+            session,
+            debug_tools,
+            alliances,
+            houses,
+            rules,
+            interner.resolve(owner),
+            obj,
+            x,
+            y,
+        )
 }
 
 fn accepts_upgrade_at(
@@ -1624,9 +1622,9 @@ fn accepts_upgrade_at(
     cell: (u16, u16),
 ) -> bool {
     obj.building_upgrade().host().is_some()
-        && building_upgrade_host_at(occupancy, entities, cell, true).is_some_and(
-            |host| can_install_building_upgrade(entities, interner, host, obj, owner, rules),
-        )
+        && building_upgrade_host_at(occupancy, entities, cell, true).is_some_and(|host| {
+            can_install_building_upgrade(entities, interner, host, obj, owner, rules)
+        })
 }
 
 /// Kratos `BaseNormalData` non-building provider decision. The type's
@@ -1960,8 +1958,8 @@ pub fn is_within_build_area(
         if category.is_structure() && !own && !build_off_ally {
             continue;
         }
-        let allied = !own
-            && is_allied_with(alliances.as_map(), interner.resolve(slot.owner()), owner);
+        let allied =
+            !own && is_allied_with(alliances.as_map(), interner.resolve(slot.owner()), owner);
         if !own && !allied {
             continue;
         }

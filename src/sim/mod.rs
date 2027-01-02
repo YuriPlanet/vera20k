@@ -230,6 +230,7 @@ pub(crate) mod auto_death;
 pub(crate) mod no_queue;
 pub mod phobos_drop_crate;
 pub mod phobos_no_rearm;
+pub mod phobos_tiberium_eater;
 pub mod parity_digest;
 pub mod passenger;
 pub(crate) mod passenger_deletion;

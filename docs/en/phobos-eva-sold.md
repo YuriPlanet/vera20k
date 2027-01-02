@@ -59,11 +59,11 @@ EVA.Sold=      ; NullableIdx<VoxClass>, a [DialogList] identity
   `sim::production::production_sell::unit_sale_tests`, and
   `app::match_runtime::sound_dispatch::tests`.
 
-## Residuals
+## Test and tool projection
 
-- **Direct `RuleSet::from_ini` projections.** A test or tool that builds a
-  `RuleSet` from an INI without the process owner's
-  `bind_type_audio_references` pass keeps the authored `EVA.Sold` name
-  without catalog canonicalization or unknown-name rejection. Production
-  loads always run the binder; tests that check unknown names call it
-  directly.
+- **Direct `RuleSet::from_ini` callers.** A test or tool that builds a
+  `RuleSet` directly from an INI without calling the
+  `bind_type_audio_references` pass keeps the authored `EVA.Sold` name without
+  catalog canonicalization or unknown-name rejection. Production loads always
+  run the binder, and tests that check unknown names call it directly; this is
+  an API boundary of the standalone builder, not a gameplay path.

@@ -28,8 +28,9 @@ Convert.ComputerToHuman=      ; Nullable<TechnoTypeClass*>; absent or none disab
   `TechnoExt::ChangeOwnerMissionFix` (`Ext/Techno/Body.Internal.cpp:234-260`),
   whether or not a valid conversion target was installed. It reads the old
   type's `ResourceGatherer` and `DefaultToGuardArea` fields and clears the
-  building-entry seek latches `+0x68F` and `+0x690` while preserving `+0x691`.
-  It then skips the override when the Foot still has a live radio link, when
+  `ShouldScanForTarget` byte (`Foot+0x68A`) plus the building-entry seek
+  latches `+0x68F`, `+0x690` and `ShouldGarrisonStructure` (`+0x691`), before
+  any early return. It then skips the override when the Foot still has a live radio link, when
   the old type sets `ResourceGatherer=yes`, or when its current mission is
   Harvest, Sleep, Harmless or Repair. Otherwise it overrides the mission to
   Guard, marks the next scan to drop its target, and queues `AreaGuard` when
@@ -50,19 +51,10 @@ Convert.ComputerToHuman=      ; Nullable<TechnoTypeClass*>; absent or none disab
   automatic-death owner check and before the house-tracking update, so the old
   owner is still installed when the old type's keys and flags are read.
 - `BuildingEntryLatches::clear_mission_fix_seeks` in
-  `sim::building_entry_state` clears the two seek latches and leaves the
-  nearest-occupiable seek latch untouched.
+  `sim::building_entry_state` clears `+0x68F`, `+0x690` and `+0x691`;
+  `FootPathRuntime::clear_scold_latch` (`sim::components`) clears the `+0x68A`
+  byte that Phobos calls `ShouldScanForTarget`.
 - Digest part `phobos-convert-auto-v1` names both keys and folds per-type
   targets differing from their defaults when Phobos plays.
 - Rules and runtime regression tests live in `rules::phobos_convert_tests` and
   `sim::game_entity::type_conversion::owner_tests`.
-
-## Residuals
-
-- **Unported mission-fix bytes.** Native `ChangeOwnerMissionFix` also clears
-  `ShouldScanForTarget` and `ShouldGarrisonStructure`. VERA has no owner for
-  either byte, so only `+0x68F` and `+0x690` are cleared. Trigger: any
-  computer-to-human owner change that reaches the mission fix. Effect: the two
-  flags keep their previous values. Frequency: once per such owner change.
-  Downstream risk: target scanning or structure-garrison entry can keep stale
-  state until those flags gain an owner.

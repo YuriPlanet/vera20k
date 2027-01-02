@@ -242,6 +242,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Driver-killed passenger handling](phobos-driver-killed.md) (`[CombatDamage]`/`[TechnoType]` `DriverKilled.*`)
 - [Health and ammo auto-conversion](phobos-convert-auto.md) (`[TechnoType]` `Convert.Health.*`, `Ammo.AutoConvert*`)
 - [Owner-change conversion](phobos-convert-owner.md) (`[TechnoType]` `Convert.HumanToComputer`, `Convert.ComputerToHuman`)
+- [Tiberium eater](phobos-tiberium-eater.md) (`[TechnoType]` `TiberiumEater.*`)
 - [Sold EVA cue](phobos-eva-sold.md) (`[TechnoType]` `EVA.Sold`)
 - [Sound on unit creation](phobos-voice-created.md) (`[TechnoType]` `VoiceCreated`, `[AudioVisual] IsVoiceCreatedGlobal`)
 - [Drop a crate on death](phobos-drop-crate.md) (`[TechnoType]` `DropCrate`)

@@ -96,6 +96,44 @@ fn a_computer_to_human_change_converts_and_fixes_the_mission() {
     );
 }
 
+/// `ChangeOwnerMissionFix` clears `ShouldScanForTarget` and all three
+/// building-entry latches before its `ResourceGatherer` / link / mission
+/// early returns.
+#[test]
+fn an_owner_change_clears_the_four_foot_latches_on_early_return() {
+    let rules = rules();
+    let mut sim = world(&rules);
+    let miner = sim
+        .spawn_object("MINER", "Russians", 10, 10, 0, &rules)
+        .expect("MINER spawns");
+    {
+        let entity = sim.substrate.entities.get_mut(miner).unwrap();
+        entity.seldom.building_entry.seek_absorber(true);
+        entity.seldom.building_entry.seek_occupiable(true);
+        entity
+            .seldom
+            .building_entry
+            .set_nearest_occupiable_seek(true);
+        entity
+            .navigation
+            .path_runtime_mut()
+            .set_scold_latch_for_test(1);
+    }
+    let human = owner(&sim, "Americans");
+    sim.change_owner_with_rules(miner, human, &rules, None, &mut FrameEffects::empty());
+    let entity = sim.substrate.entities.get(miner).unwrap();
+    assert!(!entity.seldom.building_entry.seeking());
+    assert!(!entity.seldom.building_entry.should_enter_absorber());
+    assert!(!entity.seldom.building_entry.should_enter_occupiable());
+    assert!(
+        !entity
+            .seldom
+            .building_entry
+            .should_enter_nearest_occupiable()
+    );
+    assert_eq!(entity.navigation.path_runtime().scold_latch_raw(), 0);
+}
+
 /// The mission fix returns early for a `ResourceGatherer=` old type: the
 /// conversion still happens, but no AreaGuard is queued.
 #[test]

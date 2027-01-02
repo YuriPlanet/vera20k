@@ -8,7 +8,7 @@ use crate::rules::phobos_globals::PhobosGlobals;
 use crate::rules::ruleset::RuleSet;
 
 #[test]
-fn voice_created_reads_named_and_treats_blank_or_none_as_unset() {
+fn voice_created_reads_named_none_and_treats_a_blank_key_as_absent() {
     let ini = IniFile::from_str(
         "[General]\nPhobos=yes\n[VehicleTypes]\n0=ABSENT\n1=BLANK\n2=NAMED\n3=UNSET\n\
          [ABSENT]\nStrength=1\n[BLANK]\nVoiceCreated=\n\
@@ -31,7 +31,7 @@ fn voice_created_reads_named_and_treats_blank_or_none_as_unset() {
             .phobos_techno_extras
             .voice_created,
         None,
-        "the text parser drops `VoiceCreated=`, which is inaudible like unset"
+        "the text parser drops `VoiceCreated=`, so a blank key is absent"
     );
     assert_eq!(
         rules
@@ -39,7 +39,8 @@ fn voice_created_reads_named_and_treats_blank_or_none_as_unset() {
             .unwrap()
             .phobos_techno_extras
             .voice_created,
-        None
+        Some(None),
+        "the none sentinel also stores native -1"
     );
     assert_eq!(
         rules
@@ -47,7 +48,7 @@ fn voice_created_reads_named_and_treats_blank_or_none_as_unset() {
             .unwrap()
             .phobos_techno_extras
             .voice_created,
-        Some("VoiceUnitCreated".to_owned())
+        Some(Some("VoiceUnitCreated".to_owned()))
     );
 }
 
@@ -78,7 +79,7 @@ fn voice_created_alone_turns_phobos_on_and_names_the_digest_values() {
             .unwrap()
             .phobos_techno_extras
             .voice_created,
-        Some("VoiceUnitCreated".to_owned())
+        Some(Some("VoiceUnitCreated".to_owned()))
     );
 
     let other = RuleSet::from_ini(&IniFile::from_str(
@@ -224,6 +225,67 @@ fn the_phobos_master_switch_off_clears_drop_crate() {
             .unwrap()
             .phobos_techno_extras
             .drop_crate,
+        None
+    );
+}
+
+#[test]
+fn voice_created_binds_names_against_the_fixed_sound_catalog() {
+    let ini = IniFile::from_str(
+        "[SoundList]\n0=VoiceUnitCreated\n1=VoiceOtherCreated\n\
+         [General]\nPhobos=yes\n[VehicleTypes]\n0=NAMED\n1=UNKNOWN\n\
+         2=EXPLICIT_NONE\n3=BLANK\n4=PLAIN\n\
+         [NAMED]\nVoiceCreated=voiceunitcreated\n\
+         [UNKNOWN]\nVoiceCreated=VoiceNotInCatalog\n\
+         [EXPLICIT_NONE]\nVoiceCreated=none\n\
+         [BLANK]\nVoiceCreated=\n\
+         [PLAIN]\nStrength=1\n",
+    );
+    let sounds = crate::rules::sound_ini::SoundRegistry::from_ini(&ini);
+    let mut rules = RuleSet::from_ini(&ini).unwrap();
+    rules.bind_type_sound_references(&ini, &sounds);
+    assert_eq!(
+        rules
+            .object("NAMED")
+            .unwrap()
+            .phobos_techno_extras
+            .voice_created,
+        Some(Some("VoiceUnitCreated".to_owned())),
+        "the binder stores the catalog's spelling"
+    );
+    assert_eq!(
+        rules
+            .object("UNKNOWN")
+            .unwrap()
+            .phobos_techno_extras
+            .voice_created,
+        None,
+        "an unknown name is a parse failure and leaves the field unset"
+    );
+    assert_eq!(
+        rules
+            .object("EXPLICIT_NONE")
+            .unwrap()
+            .phobos_techno_extras
+            .voice_created,
+        Some(None),
+        "none stores native -1"
+    );
+    assert_eq!(
+        rules
+            .object("BLANK")
+            .unwrap()
+            .phobos_techno_extras
+            .voice_created,
+        None,
+        "the text parser drops `VoiceCreated=`, so a blank key is absent"
+    );
+    assert_eq!(
+        rules
+            .object("PLAIN")
+            .unwrap()
+            .phobos_techno_extras
+            .voice_created,
         None
     );
 }

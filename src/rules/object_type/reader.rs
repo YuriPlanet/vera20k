@@ -929,6 +929,7 @@ impl ObjectType {
             phobos_techno_extras: phobos_read(|| {
                 crate::rules::phobos_techno_extras::PhobosTechnoExtras::from_section(section)
             }),
+            phobos_tiberium_eater: None,
             phobos_invulnerability: crate::rules::phobos_switch::phobos_read(|| {
                 crate::rules::invulnerability_rules::PhobosInvulnerability::parse(section)
             }),

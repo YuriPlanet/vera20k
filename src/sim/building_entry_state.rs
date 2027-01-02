@@ -35,11 +35,13 @@ impl BuildingEntryLatches {
     }
 
     /// Phobos `ChangeOwnerMissionFix` (`Ext/Techno/Body.Internal.cpp:234-260`)
-    /// clears `+0x68F` and `+0x690`; the `+0x691` nearest-occupiable seek
-    /// stays set.
+    /// clears `+0x68F`, `+0x690` and `+0x691` (`ShouldGarrisonStructure`) on
+    /// every converted Foot, before the link, ResourceGatherer and mission
+    /// early returns.
     pub fn clear_mission_fix_seeks(&mut self) {
         self.should_enter_absorber = false;
         self.should_enter_occupiable = false;
+        self.should_enter_nearest_occupiable = false;
     }
 
     /// `+0x690`, which the heads test after `+0x68F`.

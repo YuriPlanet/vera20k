@@ -49,13 +49,15 @@ pub(crate) fn player_factory_holder_admits(
     building_id: u64,
     owner_id: InternedId,
 ) -> bool {
-    entities.get_with_hot(building_id).is_some_and(|(entity, hot)| {
-        entity.category().is_structure()
-            && entity.owner() == owner_id
-            && !hot.status().in_limbo()
-            && hot.status().is_object_alive()
-            && !is_entity_selling(hot.mission())
-    })
+    entities
+        .get_with_hot(building_id)
+        .is_some_and(|(entity, hot)| {
+            entity.category().is_structure()
+                && entity.owner() == owner_id
+                && !hot.status().in_limbo()
+                && hot.status().is_object_alive()
+                && !is_entity_selling(hot.mission())
+        })
 }
 
 use super::CancelOutcome;
@@ -466,10 +468,11 @@ fn pull(
             index += 1;
             continue;
         }
-        let Some(obj) =
-            sim.interner
-                .object_type_in_category(demand.type_id(), category.object_category(), rules)
-        else {
+        let Some(obj) = sim.interner.object_type_in_category(
+            demand.type_id(),
+            category.object_category(),
+            rules,
+        ) else {
             sim.production.demand_mut().remove(index);
             continue;
         };
@@ -776,8 +779,7 @@ pub(super) fn promote_or_remove_holder(
     let FactoryHolder::PlayerBuilding(building_id, category) = holder else {
         return;
     };
-    let still_alive =
-        player_factory_holder_admits(&sim.substrate.entities, building_id, owner_id);
+    let still_alive = player_factory_holder_admits(&sim.substrate.entities, building_id, owner_id);
     if !still_alive
         || sim
             .production
@@ -965,13 +967,9 @@ pub(crate) fn deliver_completed_per_factory_mobiles(
                 owner_id,
                 built,
             );
-            sim.raise_module_event(
-                rules,
-                effects,
-                ModuleEvent::birth(entity_id, receiver),
-            );
+            sim.raise_module_event(rules, effects, ModuleEvent::birth(entity_id, receiver));
             promote_or_remove_holder(sim, rules, owner_id, holder, effects);
-            finish_match_clone(sim,rules,clone_ticket,overlay_registry,effects);
+            finish_match_clone(sim, rules, clone_ticket, overlay_registry, effects);
         } else if exit == BuildingExit::Failed {
             // A terminal exit failure, as stock's PLACE tail treats one
             // (`production_placement`): the product is abandoned and refunded.
@@ -1503,9 +1501,9 @@ mod tests {
 
     #[test]
     fn waiting_orders_hash_only_when_present_and_survive_a_save() {
+        use super::super::demand::DemandQueue;
         use std::collections::hash_map::DefaultHasher;
         use std::hash::Hasher;
-        use super::super::demand::DemandQueue;
         let digest = |queue: &DemandQueue| {
             let mut hasher = DefaultHasher::new();
             queue.hash_state(&mut hasher);
@@ -1704,9 +1702,7 @@ mod tests {
 
     #[test]
     fn per_factory_abandonment_emits_facts_for_player_building_holder() {
-        use crate::sim::production::lifecycle_events_tests::{
-            begin_capture, captured, listen_for,
-        };
+        use crate::sim::production::lifecycle_events_tests::{begin_capture, captured, listen_for};
         use vera20k_wasm_ext_abi::triggers::{
             EVENT_FACTORY_PRODUCT_ABANDONED, EVENT_PRODUCTION_CANCELLED,
         };
@@ -1726,7 +1722,10 @@ mod tests {
             .and_then(|object| object.entity_id)
             .expect("held limbo product");
         let balance = factory.balance();
-        assert!(balance > 0 && balance < 700, "partial build balance={balance}");
+        assert!(
+            balance > 0 && balance < 700,
+            "partial build balance={balance}"
+        );
         listen_for(
             &mut sim,
             &[EVENT_FACTORY_PRODUCT_ABANDONED, EVENT_PRODUCTION_CANCELLED],
@@ -1767,38 +1766,22 @@ mod tests {
         order(&mut sim, &rules, owner, "GAPOWR", &[]).expect("power plant");
         advance(&mut sim, &rules, 800);
         let powr = sim.intern("GAPOWR");
-        let held =
-            super::super::ready_building_entity_for_owner(&sim, &rules, owner, powr)
-                .expect("completed building in independent yard");
+        let held = super::super::ready_building_entity_for_owner(&sim, &rules, owner, powr)
+            .expect("completed building in independent yard");
         assert_eq!(
-            sim.module_held_product(
-                owner,
-                ProductionCategory::Building,
-                Some(powr),
-                true
-            ),
+            sim.module_held_product(owner, ProductionCategory::Building, Some(powr), true),
             Some(held),
             "module product witness names the PlayerBuilding-held building"
         );
         sim.substrate
-            .mission_assign_exact(
-                1,
-                MissionId::from_known(MissionType::Selling),
-                0,
-            )
+            .mission_assign_exact(1, MissionId::from_known(MissionType::Selling), 0)
             .unwrap();
         assert!(
-            super::super::ready_building_entity_for_owner(&sim, &rules, owner, powr)
-                .is_none(),
+            super::super::ready_building_entity_for_owner(&sim, &rules, owner, powr).is_none(),
             "a selling yard no longer offers its held building"
         );
         assert_eq!(
-            sim.module_held_product(
-                owner,
-                ProductionCategory::Building,
-                Some(powr),
-                true
-            ),
+            sim.module_held_product(owner, ProductionCategory::Building, Some(powr), true),
             None
         );
         let powr_obj = rules.object("GAPOWR").unwrap();
@@ -1854,22 +1837,12 @@ mod tests {
             .and_then(|object| object.entity_id)
             .expect("completed product entity");
         assert_eq!(
-            sim.module_held_product(
-                owner,
-                ProductionCategory::Building,
-                Some(powr),
-                true
-            ),
+            sim.module_held_product(owner, ProductionCategory::Building, Some(powr), true),
             Some(id),
             "a non-empty queue behind a ready building does not hide the product"
         );
         assert_eq!(
-            sim.module_held_product(
-                owner,
-                ProductionCategory::Building,
-                Some(powr),
-                false
-            ),
+            sim.module_held_product(owner, ProductionCategory::Building, Some(powr), false),
             None,
             "an in-progress witness still requires an empty queue"
         );
@@ -1888,20 +1861,18 @@ mod tests {
         let record = sim
             .encode_place_building_record(owner, powr, (6, 12), &rules)
             .expect("place record");
-        let envelope =
-            CommandEnvelope::synchronized(record, u64::MAX);
-        let (executed, spawned) = sim.apply_due_commands(
-            &[envelope],
-            &rules,
-            1,
-            &mut FrameEffects::default(),
-        );
+        let envelope = CommandEnvelope::synchronized(record, u64::MAX);
+        let (executed, spawned) =
+            sim.apply_due_commands(&[envelope], &rules, 1, &mut FrameEffects::default());
         assert_eq!(
             (executed, spawned),
             (1, true),
             "a per-factory PlaceRecord must report the placed building as a spawn"
         );
-        let (placed, status) = sim.entities().get_with_status(held).expect("placed building");
+        let (placed, status) = sim
+            .entities()
+            .get_with_status(held)
+            .expect("placed building");
         assert!(!status.in_limbo());
         assert_eq!((placed.position.rx(), placed.position.ry()), (6, 12));
         assert_eq!(placed.owner(), owner);
@@ -1922,7 +1893,7 @@ mod tests {
                 .object_mut_for_test("MTNK")
                 .expect("fixture MTNK")
                 .phobos_techno_extras
-                .voice_created = voice.map(str::to_owned);
+                .voice_created = voice.map(|name| Some(name.to_owned()));
             place_building(&mut sim, &rules, 1, "GACNST", (6, 6));
             place_building(&mut sim, &rules, 2, "GAWEAP", (10, 10));
             order(&mut sim, &rules, owner, "MTNK", &[]).expect("tank order");

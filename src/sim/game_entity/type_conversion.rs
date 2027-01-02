@@ -645,14 +645,15 @@ impl Simulation {
     }
 
     /// Phobos `TechnoExt::ChangeOwnerMissionFix`
-    /// (`Ext/Techno/Body.Internal.cpp:234-260`): clear the `+0x68F`/`+0x690`
-    /// entry seeks, then unless the Foot still has a radio link or the old
-    /// type gathers resources or sits on Harvest/Sleep/Harmless/Repair,
-    /// override it to Guard, mark the next scan to drop its target and queue
-    /// `AreaGuard`/`Guard` with the immediate flag.
+    /// (`Ext/Techno/Body.Internal.cpp:234-260`): clear `ShouldScanForTarget`
+    /// (Foot `+0x68A`, [`FootPathRuntime::scold_latch_raw`]) and the
+    /// `+0x68F`/`+0x690`/`+0x691` entry seeks, then unless the Foot still has
+    /// a radio link or the old type gathers resources or sits on
+    /// Harvest/Sleep/Harmless/Repair, override it to Guard, mark the next
+    /// scan to drop its target and queue `AreaGuard`/`Guard` with the
+    /// immediate flag.
     ///
-    /// RESIDUAL: native also clears `ShouldScanForTarget` and
-    /// `ShouldGarrisonStructure`; VERA has no owner for either byte.
+    /// [`FootPathRuntime::scold_latch_raw`]: crate::sim::components::FootPathRuntime::scold_latch_raw
     fn phobos_change_owner_mission_fix(
         &mut self,
         id: u64,
@@ -676,6 +677,7 @@ impl Simulation {
             .and_then(|mission| mission.effective().known());
         if let Some(entity) = self.substrate.entities.get_mut(id) {
             entity.seldom.building_entry.clear_mission_fix_seeks();
+            entity.navigation.path_runtime_mut().clear_scold_latch();
         }
         if has_links || old_resource_gatherer {
             return;

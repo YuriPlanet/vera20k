@@ -1694,6 +1694,17 @@ const HISTORY: &[Writer] = &[
             ],
         )],
     },
+    // Phobos TiberiumEater: the retained per-type reader state and each
+    // foot object's eat countdown. Older saves read no type config and an
+    // unstarted TimerStruct.
+    Writer {
+        layout: 0xB5A1_0EB6,
+        after: &[0x89A5_B05D],
+        adds: &[
+            Fields("ProcessedType", &["phobos_tiberium_eater"]),
+            Filled("Seldom", "tiberium_eater_timer", UNSTARTED_TIMER),
+        ],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

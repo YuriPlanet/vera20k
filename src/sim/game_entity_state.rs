@@ -3,8 +3,8 @@
 use crate::map::entities::EntityCategory;
 use crate::sim::ammo_state::TechnoAmmo;
 use crate::sim::cloak_disguise_state::{CloakRuntime, DisguiseRuntime, StealthAbility};
-use crate::sim::combat::state::BaseDefenseResponseState;
 use crate::sim::combat::Health;
+use crate::sim::combat::state::BaseDefenseResponseState;
 use crate::sim::components::{NavigationState, Position};
 use crate::sim::entity_store::HotStatus;
 use crate::sim::intern::InternedId;
@@ -1104,6 +1104,11 @@ pub struct Seldom {
     /// `Param3` names; read only while `phobos_drop_crate == 1`.
     #[serde(default = "drop_crate_instance_default")]
     pub phobos_drop_crate_type: i32,
+    /// Phobos `FootExt::TiberiumEater_Timer` (`Ext/Foot/Body.h`, started by
+    /// `FootExt::UpdateTiberiumEater` after a successful eat): default is
+    /// `TimerStruct`'s unstarted state (`StartTime -1`, `TimeLeft 0`).
+    #[serde(default)]
+    pub tiberium_eater_timer: crate::sim::timer::CdTimer,
 }
 
 /// The constructor's initial value for the Phobos `DropCrate` instance
@@ -1336,6 +1341,16 @@ impl GameEntity {
 
     pub fn passenger_deletion_timer_mut(&mut self) -> &mut crate::sim::timer::CdTimer {
         &mut self.seldom.passenger_deletion_timer
+    }
+
+    /// Phobos `FootExt::TiberiumEater_Timer`; default is the unstarted
+    /// `TimerStruct` (`in_progress` false, serialized as `UNSTARTED_TIMER`).
+    pub fn tiberium_eater_timer(&self) -> crate::sim::timer::CdTimer {
+        self.seldom.tiberium_eater_timer
+    }
+
+    pub fn tiberium_eater_timer_mut(&mut self) -> &mut crate::sim::timer::CdTimer {
+        &mut self.seldom.tiberium_eater_timer
     }
 
     /// Phobos `TechnoExt::CanCloakDuringRearm`, set by the weapon that last
@@ -2250,7 +2265,6 @@ impl GameEntity {
         assert_eq!(self.category, EntityCategory::Unit);
         self.seldom.is_unit_follower = is_follower;
     }
-
 }
 
 impl GameEntity {
@@ -2476,13 +2490,10 @@ impl GameEntity {
     /// [`EntityStore`](crate::sim::entity_store::EntityStore) parasite column
     /// and is registered from that column, not here.
     pub fn held_anims(&self) -> impl Iterator<Item = u64> + '_ {
-        [
-            self.parachute_animation(),
-            self.emp_sparkle(),
-        ]
-        .into_iter()
-        .flatten()
-        .chain(self.attached_effect_anims())
+        [self.parachute_animation(), self.emp_sparkle()]
+            .into_iter()
+            .flatten()
+            .chain(self.attached_effect_anims())
     }
 
     /// Retail gamemd.exe TechnoClass::Detach710410, then
@@ -2847,8 +2858,7 @@ impl GameEntity {
     }
 
     pub fn building_power_health_sample(&self) -> Option<i32> {
-        (self.category.is_structure())
-            .then_some(self.building.building_power_health_sample.get())
+        (self.category.is_structure()).then_some(self.building.building_power_health_sample.get())
     }
 
     pub fn hash_building_health_sample(&self, hasher: &mut impl std::hash::Hasher) {

@@ -44,11 +44,13 @@ DriverKilled.KillPassengers=           ; Nullable<bool>, fällt auf [CombatDamag
   Standard abweicht.
 - Regressionstests liegen in `sim::vehicle_theft::driver_kill::tests`.
 
-## Restunterschiede
+## Ares-Hook-Grenze
 
-- **Ares-Fahrerwechselkörper.** Die Passagierschlüssel wirken nur über den
-  Fahrerwechselpfad (`ares_replace_driver`), der zur Ares-`KillDriver`-Kette
-  gehört; ein natives Spiel ohne diese Kette erreicht den Passagierdurchlauf
-  nicht. Auslöser: Phobos-Schlüssel gesetzt, während die
-  Ares-Fahrerwechselkette inaktiv ist; Wirkung: Die Schlüssel bleiben ohne
-  Wirkung, bis ein Fahrerwechsel läuft.
+- **Ares-Fahrerwechselkette.** Phobos hängt `ApplyKillDriver` nur ein, während
+  es die Adresse von `KillDriver` aus Ares 3.0/3.0p1 ersetzt
+  (`Misc/Hooks.Ares.cpp:486-487,622-623`); auch natives Phobos ohne diese
+  Ares-Kette erreicht den Passagierdurchlauf nicht. VERA20K bildet das ab,
+  indem es die Schlüssel innerhalb von `ares_replace_driver` anwendet, dem
+  Ares-Fahrerwechselpfad. Bei `[Phobos] Phobos=no` werden die Schlüssel auch
+  bei einem Fahrerwechsel ignoriert; mit aktivem Phobos und ohne
+  Fahrerwechsel bleiben sie ruhend.

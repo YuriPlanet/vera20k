@@ -41,10 +41,12 @@ DriverKilled.KillPassengers=           ; Nullable<bool>, falls back to [CombatDa
   and per-type values when Phobos plays and a value differs from its default.
 - Regression tests live in `sim::vehicle_theft::driver_kill::tests`.
 
-## Residuals
+## Ares hook boundary
 
-- **Ares driver-change body.** The passenger keys only take effect through the
-  driver-change path (`ares_replace_driver`), which belongs to the Ares
-  `KillDriver` chain; a stock game without that chain does not reach the
-  passenger pass. Trigger: Phobos keys set with the Ares driver-change chain
-  inactive. Impact: the keys have no effect until a driver change runs.
+- **Ares driver-change chain.** Phobos installs `ApplyKillDriver` only while it
+  replaces the Ares 3.0/3.0p1 `KillDriver` address
+  (`Misc/Hooks.Ares.cpp:486-487,622-623`); native Phobos without that Ares
+  chain does not reach the passenger pass either. VERA20K mirrors this by
+  applying the keys inside `ares_replace_driver`, the Ares driver-change path.
+  A driver change with `[Phobos] Phobos=no` ignores the keys; with Phobos on
+  and no driver change they stay dormant.

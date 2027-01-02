@@ -156,6 +156,7 @@ impl RuleSet {
                 // plays; with the switch off the stock line stays.
                 object.phobos_eva_sold = None;
                 object.phobos_techno_extras = Default::default();
+                object.phobos_tiberium_eater = None;
             }
             // `Jumpjet*=` warhead overrides and `SuppressRevengeWeapons*`
             // only apply while Phobos is on; with the switch off the target's
@@ -525,6 +526,12 @@ impl RuleSet {
             }
             if let Some(handle) = self.object_category_index.get(category, name) {
                 self.object_list[handle.0 as usize].initial_strength = state.initial_strength();
+            }
+        }
+        for (category, name, state) in processed.techno_phobos_tiberium_eater_states() {
+            if let Some(handle) = self.object_category_index.get(category, name) {
+                self.object_list[handle.0 as usize].phobos_tiberium_eater =
+                    state.current().cloned();
             }
         }
         for (category, name, retained) in processed.techno_combat_states() {
@@ -1517,6 +1524,13 @@ impl RuleSet {
                 // ReadSequenceData (`0x0052403F`) resolves each pair through
                 // VocClass::FindByName (`0x007514D0`, first _strcmpi match).
                 object.bind_sequence_sounds(sounds);
+            }
+            if phobos {
+                // Phobos `TechnoTypeExt::VoiceCreated` (`Ext/TechnoType/Body.cpp:853`):
+                // a nullable `VocClass` index resolved against SOUNDMD after the
+                // type readers ran, replaying every projected rules pass.
+                object.phobos_techno_extras.voice_created =
+                    sounds.read_phobos_nullable_reference(section, "VoiceCreated");
             }
         }
         self.rebuild_sound_names();

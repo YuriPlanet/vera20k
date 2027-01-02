@@ -21,8 +21,9 @@ Convert.ComputerToHuman=      ; Nullable<TechnoTypeClass*>，缺省或 none 关�
 - **任务修正。** 电脑到人类的变更随后运行
   `TechnoExt::ChangeOwnerMissionFix`（`Ext/Techno/Body.Internal.cpp:234-260`），
   无论是否成功装入转换目标。它读取旧类型的 `ResourceGatherer` 与
-  `DefaultToGuardArea`，清除建筑进入寻找锁存 `+0x68F` 与 `+0x690`，保留
-  `+0x691`。当该 Foot 仍有活动无线电连接、旧类型设置了 `ResourceGatherer=yes`，
+  `DefaultToGuardArea`，并在任何提前返回之前清除 `ShouldScanForTarget` 字节
+  （`Foot+0x68A`）以及建筑进入寻找锁存 `+0x68F`、`+0x690` 与
+  `ShouldGarrisonStructure`（`+0x691`）。当该 Foot 仍有活动无线电连接、旧类型设置了 `ResourceGatherer=yes`，
   或当前任务为 Harvest、Sleep、Harmless、Repair 时跳过任务覆盖。否则将任务
   覆盖为 Guard，标记下次扫描丢失目标，并在旧类型设置 `DefaultToGuardArea=yes`
   时排队 `AreaGuard`，否则排队 `Guard`，均带立即标志。
@@ -39,17 +40,10 @@ Convert.ComputerToHuman=      ; Nullable<TechnoTypeClass*>，缺省或 none 关�
   所属方检查之后、所属方跟踪更新之前调用，因此读取旧类型键和标志时旧所属方
   仍然有效。
 - `sim::building_entry_state` 中的
-  `BuildingEntryLatches::clear_mission_fix_seeks` 清除这两个寻找锁存，并保留
-  最近可进入建筑寻找锁存。
+  `BuildingEntryLatches::clear_mission_fix_seeks` 清除 `+0x68F`、`+0x690` 与
+  `+0x691`；`sim::components` 中的 `FootPathRuntime::clear_scold_latch` 清除
+  Phobos 称为 `ShouldScanForTarget` 的 `+0x68A` 字节。
 - 规则摘要部分 `phobos-convert-auto-v1` 覆盖两个键，并在 Phobos 生效时折叠
   偏离默认值的类型目标。
 - 规则与运行时回归测试位于 `rules::phobos_convert_tests` 与
   `sim::game_entity::type_conversion::owner_tests`。
-
-## 残留差异
-
-- **任务修正中尚未移植的字节。** 原生 `ChangeOwnerMissionFix` 还会清除
-  `ShouldScanForTarget` 与 `ShouldGarrisonStructure`。VERA 中这两个字节都没有
-  所有者，因此只清除 `+0x68F` 与 `+0x690`。触发条件：任何进入任务修正的
-  电脑到人类所属方变更。影响：两个标志保留旧值。频率：每次此类所属方变更
-  一次。下游风险：在它们拥有所有者之前，目标扫描或进驻建筑可能保留陈旧状态。

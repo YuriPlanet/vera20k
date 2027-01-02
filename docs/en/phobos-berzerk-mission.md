@@ -18,8 +18,10 @@ The stock block queues Hunt at `0x701DAE` (`push 0; push 0xF; call
 vt+0x1E8`). Phobos replaces those six bytes (`Ext/Techno/Hooks.ReceiveDamage.cpp:543-553`,
 returns `0x701DBA`) with `SetDestination(NULL, false)` — vt+0x480 mode 0, which
 clears NavCom and keeps NavQueue — followed by
-`QueueMission(BerzerkMission, false)`. The target itself is cleared by the
-preceding `vt+0x3C8(0)` at `0x701DA0`, which stock and Phobos both run.
+`QueueMission(BerzerkMission, false)`. `MissionClass::Queue_Mission @ 0x005B35E0`
+stores the queue entry and returns without commencing it when
+`commence_now=0`, as VERA's deferred queue does. The target itself is cleared
+by the preceding `vt+0x3C8(0)` at `0x701DA0`, which stock and Phobos both run.
 
 ## Where VERA20K owns it
 
@@ -30,8 +32,3 @@ preceding `vt+0x3C8(0)` at `0x701DA0`, which stock and Phobos both run.
 - Digest part `phobos-berzerk-mission-v1` folds a non-default mission while
   Phobos plays.
 - Tests live in `sim::combat::combat_tests::damage_response_tests`.
-
-## Residuals
-
-- `QueueMission(BerzerkMission, false)` is not commenced in the same frame;
-  the receiver keeps the existing deferred-queue semantics.

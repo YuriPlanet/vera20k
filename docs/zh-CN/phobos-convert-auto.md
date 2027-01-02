@@ -1,8 +1,10 @@
 # 血量与弹药自动转换 (`Convert.Health.*`、`Ammo.AutoConvert*`)
 
 Phobos 允许步兵（Foot）在血量比例或当前弹药量进入设定区间时转换为另一个
-TechnoType。两个分支都从 `FootClass_AI` 尾部运行
-（`Ext/Techno/Hooks.cpp:42-47`，钩子 `0x4DA54E`），并共用原地类型转换所有者。
+TechnoType。`FootClass_AI` 尾部（`Ext/Techno/Hooks.cpp:42-47`，钩子
+`0x4DA54E`）依次在时间序章运行 `UpdateWarpInDelay`、在壳后运行
+`UpdateTiberiumEater`（[吞噬泰伯利亚](phobos-tiberium-eater.md)），再运行
+下面两个转换分支；两个分支共用原地类型转换所有者。
 
 ```ini
 [SOMETECHNO]
@@ -39,6 +41,9 @@ Ammo.AutoConvertMaximumAmount=-1   ; Valueable<int>，负数表示无上限
   `Simulation::phobos_health_auto_convert` 在
   `Simulation::object_ai_visit_one_with_effects` 中于 `techno_ai_shell`
   之后运行，门控为 `rules.phobos()` 且类别不是 Structure。
+- `sim::phobos_tiberium_eater` 中的
+  `Simulation::phobos_update_tiberium_eater` 在同一尾部、两个转换调用之前
+  运行；`UpdateWarpInDelay` 在 `sim::temporal` 序章中运行。
 - `health_in_threshold` 通过 `Health::compare_ratio` 的掩码 x87 序关系实现
   原生阈值比较。
 - 规则摘要部分 `phobos-convert-auto-v1` 覆盖全部 8 个键（下面 6 个加上
@@ -47,10 +52,3 @@ Ammo.AutoConvertMaximumAmount=-1   ; Valueable<int>，负数表示无上限
 - 规则与运行时回归测试位于 `rules::phobos_convert_tests` 与
   `sim::game_entity::type_conversion::auto_tests`；所属方变化测试位于
   `sim::game_entity::type_conversion::owner_tests`。
-
-## 残留差异
-
-- **`FootClass_AI` 尾部的其他分支。** 本分支尚未移植 `UpdateTiberiumEater`
-  与 `UpdateWarpInDelay`；两个转换分支彼此位于原生尾部顺序。触发条件：类型
-  同时配置了这两个未移植分支；影响：在它们被移植前无影响；移植后原生顺序为
-  Tiberium Eater、弹药自动转换、血量自动转换、折跃入场延迟。

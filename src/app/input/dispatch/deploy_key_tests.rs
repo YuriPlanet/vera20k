@@ -261,9 +261,10 @@ fn the_deploy_key_skips_an_object_neither_controllable_nor_active() {
 #[test]
 fn the_deploy_key_drops_a_low_priority_techno_beside_a_higher_one() {
     let rules = RuleSet::from_ini(&IniFile::from_str(
-        "[General]\nPhobos=yes\n[VehicleTypes]\n0=LOWPRI\n1=HIGHPRI\n\
+        "[General]\nPhobos=yes\n[VehicleTypes]\n0=LOWPRI\n1=HIGHPRI\n2=PLAIN\n\
          [LOWPRI]\nIsSimpleDeployer=yes\nLowDeployPriority=yes\n\
-         [HIGHPRI]\nIsSimpleDeployer=yes\n",
+         [HIGHPRI]\nIsSimpleDeployer=yes\n\
+         [PLAIN]\nStrength=100\n",
     ))
     .expect("deploy key rules");
     let mut sim = player_sim();
@@ -271,7 +272,12 @@ fn the_deploy_key_drops_a_low_priority_techno_beside_a_higher_one() {
         sim.spawn_object_limbo_at_height(type_id, "Americans", rx, 10, 0, 0, &rules)
             .expect("the deploy key fixture builds")
     };
-    let (low, high, other_low) = (spawn("LOWPRI", 10), spawn("HIGHPRI", 11), spawn("LOWPRI", 12));
+    let (low, high, other_low, plain) = (
+        spawn("LOWPRI", 10),
+        spawn("HIGHPRI", 11),
+        spawn("LOWPRI", 12),
+        spawn("PLAIN", 13),
+    );
     let owner = sim.session().current_house();
     let filtered = |selection: &[u64], on: bool| {
         deploy_key_commands_filtered(&sim, Some(&rules), selection, owner, on)
@@ -297,6 +303,10 @@ fn the_deploy_key_drops_a_low_priority_techno_beside_a_higher_one() {
             },
         ]
     );
+    // The raw selected object counts even when the deploy walk refuses it:
+    // PLAIN neither deploys nor sets LowDeployPriority, so LOWPRI is dropped
+    // and PLAIN emits no command.
+    assert!(filtered(&[low, plain], true).is_empty());
 }
 
 #[test]

@@ -246,6 +246,10 @@ mod phobos_superweapon_switch_tests;
 pub mod phobos_sw_sidebar;
 pub mod phobos_switch;
 #[cfg(all(test, tests_rules_o_z))]
+#[path = "phobos_tiberium_eater_tests.rs"]
+mod phobos_tiberium_eater_tests;
+pub mod phobos_tiberium_eater;
+#[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_targeting_delay_tests.rs"]
 mod phobos_targeting_delay_tests;
 #[cfg(all(test, tests_rules_o_z))]

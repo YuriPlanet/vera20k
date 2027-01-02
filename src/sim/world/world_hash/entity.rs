@@ -97,13 +97,17 @@ pub(super) fn hash_entity(
     damage_fires: &vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires,
     rocking: Option<&crate::sim::rocking::RockingState>,
     berserk: vera20k_sim_world::sim::combat::BerserkState,
-    low_bridge_tube_state: Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
+    low_bridge_tube_state: Option<
+        vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState,
+    >,
     gattling: &vera20k_sim_world::sim::combat::gattling_state::GattlingState,
     kratos_aircraft_attitude: Option<
-        vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude
+        vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude,
     >,
     rare_links: &vera20k_sim_world::sim::game_entity_state::RareEntityLinks,
-    invulnerability: Option<vera20k_sim_world::sim::superweapon::invulnerability_state::InvulnerabilityState>,
+    invulnerability: Option<
+        vera20k_sim_world::sim::superweapon::invulnerability_state::InvulnerabilityState,
+    >,
     foot_air: &vera20k_sim_world::sim::game_entity::foot_air_state::FootAirState,
     parasite: &vera20k_sim_world::sim::combat::parasite_state::FootParasite,
     production_start_price: i32,
@@ -282,6 +286,12 @@ pub(super) fn hash_entity(
         b"phobos-passenger-deletion-timer-v1".hash(hasher);
         entity.passenger_deletion_timer().hash(hasher);
     }
+    // Phobos `FootExt::TiberiumEater_Timer`: a running countdown gates the
+    // next eat and is advanced by paused-timer frames; default adds no bytes.
+    if entity.tiberium_eater_timer() != Default::default() {
+        b"phobos-tiberium-eater-timer-v1".hash(hasher);
+        entity.tiberium_eater_timer().hash(hasher);
+    }
     // Phobos `TechnoExt::CanCloakDuringRearm`: true lets a cloaked firer
     // re-dive while the last weapon's rearm timer runs. False adds no bytes.
     if entity.can_cloak_during_rearm() {
@@ -422,9 +432,7 @@ pub(super) fn hash_entity(
     if !entity.building_art.stuff_enabled() {
         b"building-stuff-disabled-v1".hash(hasher);
     }
-    if entity.category().is_structure()
-        && !entity.building_online()
-    {
+    if entity.category().is_structure() && !entity.building_online() {
         b"building-online-latch-off-v1".hash(hasher);
     }
     if entity.building.building_online.is_derelict() {
@@ -441,9 +449,7 @@ pub(super) fn hash_entity(
     }
     // Native Building ComputeCRC4542E0 includes the retained +53C value,
     // not merely the -1 loss gate. Keep the constructor-zero stream stable.
-    if entity.category().is_structure()
-        && entity.building_loss_index() != 0
-    {
+    if entity.category().is_structure() && entity.building_loss_index() != 0 {
         b"building-loss-index-v1".hash(hasher);
         entity.building_loss_index().hash(hasher);
     }
@@ -1048,9 +1054,7 @@ pub(super) fn hash_entity(
     // preserving unrelated replay controls. A nonzero signed +69C still
     // contributes even when pointer expiry has emptied the vector.
     let occupants = role.occupants();
-    if entity.category().is_structure()
-        && (!occupants.is_empty() || occupants.fire_index() != 0)
-    {
+    if entity.category().is_structure() && (!occupants.is_empty() || occupants.fire_index() != 0) {
         b"building-occupants-694-69c".hash(hasher);
         occupants.count().hash(hasher);
         occupants.ids().hash(hasher);

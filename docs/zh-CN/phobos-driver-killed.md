@@ -39,9 +39,11 @@ DriverKilled.KillPassengers=           ; Nullable<bool>，回退到 [CombatDamag
   偏离默认值时折叠全局与各类型值。
 - 回归测试位于 `sim::vehicle_theft::driver_kill::tests`。
 
-## 残留差异
+## Ares 钩子边界
 
-- **Ares 驾驶员更换链路。** 乘客键只在驾驶员更换路径
-  （`ares_replace_driver`）中生效，该路径属于 Ares `KillDriver` 链路；没有
-  该链路的原生游戏不会走到乘客处理。触发条件：设置了 Phobos 键但 Ares
-  驾驶员更换链路未激活；影响：在发生驾驶员更换前这些键不产生效果。
+- **Ares 驾驶员更换链路。** Phobos 仅在替换 Ares 3.0/3.0p1 的 `KillDriver`
+  地址时挂入 `ApplyKillDriver`（`Misc/Hooks.Ares.cpp:486-487,622-623`）；
+  没有这条 Ares 链路的原生 Phobos 同样不会走到乘客处理。VERA20K 因此在
+  Ares 驾驶员更换路径 `ares_replace_driver` 内应用这些键：`[Phobos] Phobos=no`
+  时即使发生驾驶员更换也会忽略它们；Phobos 开启但没有驾驶员更换时它们保持
+  休眠。

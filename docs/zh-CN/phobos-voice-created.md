@@ -17,6 +17,13 @@ EVA“单位就绪”提示的全局开关。
 读取 `IsVoiceCreatedGlobal=`（`Ext/Rules/Body.cpp:306`，构造函数
 `Ext/Rules/Body.h:738`）。
 
+`PhobosTechnoExtras::voice_created` 保存 `Option<Option<String>>`：`None`
+未设置，`Some(None)` 为原生 `-1`（存在的空值、`none` 或 `<none>`），
+`Some(Some(name))` 为已解析的音效 id。类型读取器运行后，
+`RuleSet::bind_type_sound_references` 通过
+`SoundRegistry::read_phobos_nullable_reference` 在固定音效目录中解析名称，
+重放所有投影规则遍；未知名称保留上一遍的状态。
+
 ## 行为
 
 两处钩子位于 `HouseClass::UnitFromFactory`（`Ext/House/Hooks.UnitFromFactory.cpp`）：
@@ -40,16 +47,19 @@ if (pThisTechno->Owner->IsControlledByCurrentPlayer() && pThisTechnoType->VoiceC
   `VoiceCreated=`，也会抑制原版 `EVA_UnitReady`；雷达接受仍先执行。
 - **产出对象语音。** 开关开启时，人类所属方的产出对象会在自身上排队
   `VoiceCreated=`（锁定语音）；开关关闭时则在对象位置按所属方播放定位语音。
-- **本地人类所属方。** 只有人类控制的所属方才播放语音（生产钩子处的
-  `IsControlledByCurrentPlayer`）；电脑所属方保持静音。
-- **空值键。** `VoiceCreated=` 为空时视为未设置；与原生可空字段的“无语音”值
-  一样不可听，并关闭语音分支。
+- **本地当前玩家。** 只有所属方通过生产钩子处的
+  `HouseClass::IsControlledByCurrentPlayer @ 0x0050B6F0` 时才播放语音：在遭遇战或
+  联机模式中只有本地当前玩家的所属方满足；战役模式接受 `IsHumanPlayer` 或
+  `PlayerControl`。电脑所属方和其他人类所属方保持静音。
+- **空值或显式静音。** 存在的空 `VoiceCreated=`、`none` 或 `<none>` 保存原生
+  `-1`（`Some(None)`）；`isset()` 为真，但 `QueueVoice(-1)` 与 `PlayAt(-1)`
+  都不可听。VERA 对 `Some(None)` 不发出声音事件，听感结果相同。
 
 VERA 将钩子拆分到模拟层和应用层：
 
 - `sim::production::production_placement::emit_voice_created` 在与
-  `EVA_UnitReady` 请求相同的 `owner_is_human` 门控下发出语音：
-  `QueueVoice` 分支发出 `SimSoundEvent::UnitVoiceRequested`，否则发出
+  `EVA_UnitReady` 请求相同的 `house_is_human_player` 门控（`0x0050B6F0`）下发出
+  语音：`QueueVoice` 分支发出 `SimSoundEvent::UnitVoiceRequested`，否则发出
   `SimSoundEvent::VocAt`（定位 `VocClass::PlayAt`）。两个移动产出所有方都会调用
   它：`place_production_with_overlays` 与按工厂交付路径
   （`sim::production::per_factory`）。
@@ -61,8 +71,10 @@ VERA 将钩子拆分到模拟层和应用层：
 
 ## VERA20K 中的归属
 
-- `src/rules/phobos_techno_extras.rs`：`PhobosTechnoExtras::from_section` 读取
-  `VoiceCreated=`。
+- `src/rules/phobos_techno_extras.rs`：`PhobosTechnoExtras::from_section`
+  把 `VoiceCreated=` 读取为原始拼写/存在状态；`src/rules/sound_ini.rs`
+  （`read_phobos_nullable_reference`）与 `src/rules/ruleset/loading.rs`
+  （`bind_type_sound_references`）在类型读取器运行后按固定音效目录解析它。
 - `src/rules/object_type.rs` 与 `src/rules/object_type/reader.rs`：
   `ObjectType::phobos_techno_extras` 保存类型值；加载时 `!phobos` 分支清空它。
 - `src/rules/phobos_globals.rs`：`PhobosGlobals::is_voice_created_global` 读取
@@ -73,23 +85,11 @@ VERA 将钩子拆分到模拟层和应用层：
 - `src/app/match_runtime/sound_dispatch.rs`：`UnitComplete` 抑制与
   `UnitVoiceRequested` 转发。
 
-## 残留差异
-
-- **解析期 Vox 解析。** 原生在读取时将名称转换为 Vox 索引
-  （`NullableIdx<Lookuper>::Read`，`Utilities/TemplateDef.h:1878-1895`）；VERA
-  在规则解析期没有 Vox 注册表，因此保留**名称**并在使用时解析——与
-  `[CrateRules] HealCrateSound=` 记录的延迟查找 DRIFT 相同。
-- **`IsControlledByCurrentPlayer` 与 `IsHumanPlayer`。** 原生第二个钩子使用控制者
-  检查；VERA 使用与 EVA 语音相同的 `owner_is_human` 门控。两者只在被心灵控制的
-  工厂所属方上有差异。
-- **空 `VoiceCreated=`。** 原生将可空字段设为索引 `-1`（显式的“无语音”）；VERA
-  将空读取视为未设置。两者均不可听，仅 `isset()` 判断不同，而没有声音可播放时
-  没有实际影响。
-
 ## 测试
 
-- `src/rules/phobos_techno_extras_tests.rs`——读取、开关、摘要与主开关关闭控制。
+- `src/rules/phobos_techno_extras_tests.rs`——读取、空值/显式 `none` 状态、
+  目录绑定、开关、摘要与主开关关闭控制。
 - `sim::production::placement_tests`——移动 `Place_Production` 产出语音的两条全局
-  分支、未设置键和所属方门控。
+  分支、未设置键和当前玩家门控。
 - `sim::production::per_factory::tests`——按工厂交付路径产出语音。
 - `app::match_runtime::sound_dispatch::tests`——`EVA_UnitReady` 抑制与雷达顺序。

@@ -22,9 +22,9 @@ Promote.EliteAnimation=                 ; ValueableVector<AnimTypeClass*>
 | 地址 | 钩子 | 行为 |
 | --- | --- | --- |
 | `0x6FA07A` | `TechnoClass_AI_PromoteAnim` | 替换晋升块中的 `GetRemainingLevel` 调用并从 `0x6FA07F` 继续，因此每次采样到等级变化都会运行——在原生音效和精英闪光分支之前（`Ext/Techno/Hooks.cpp:158-170`）。 |
-| `0x6B7282` | `SpawnManagerClass_AI_PromoteSpawns` | 在更新计时器重置之后、槽位遍历之前：当母体类型的 `Promote.IncludeSpawns.Get([General])` 为真时，每个经验低于母体的槽位子单位执行 `Veterancy.Add(owner - child)`（`Ext/Techno/Hooks.Misc.cpp:216-238`）。 |
+| `0x6B7282` | `SpawnManagerClass_AI_PromoteSpawns` | 在更新计时器重置之后、槽位遍历之前：当母体类型的 `Promote.IncludeSpawns.Get([General])` 为真时，每个经验低于母体的槽位子单位执行 `Veterancy.Add(owner - child)`（`Ext/Techno/Hooks.Misc.cpp:256-278`）。 |
 
-`TechnoExt::ShowPromoteAnim`（`Ext/Techno/Body.Visuals.cpp:863-874`）选择对应
+`TechnoExt::ShowPromoteAnim`（`Ext/Techno/Body.Visuals.cpp:842-852`）选择对应
 等级的列表——类型自身列表非空时用它，否则用该等级的 `[AudioVisual]` 列表——
 并在能解析到已声明的动画类型（`[Animations]` 列表）名称的条目中随机播放一个
 `AnimExt::CreateRandomAnim`，以该对象为 owner-object、其所属方为 owner。
@@ -45,10 +45,12 @@ Promote.EliteAnimation=                 ; ValueableVector<AnimTypeClass*>
   `RuleSet::phobos_promote_globals` 持有。`ObjectType` 保存三个类型字段
   `phobos_promote_include_spawns`、`phobos_promote_veteran_animation` 和
   `phobos_promote_elite_animation`。
-- `sim::world::techno_ai::common_body::veterancy_promotion_step` 是等级跨越
-  的归属点；`show_promote_anim` 解析类型/全局等级列表，使用
+- `sim::world::techno_ai::common_body::veterancy_promotion_step` 是原版等级
+  跨越的归属点；`show_promote_anim` 解析类型/全局等级列表，使用
   `anim_class::pick_random_anim_type` 抽取已解析名称，并通过
   `Simulation::spawn_owned_anim` 在 `object_get_coords` 处生成动画。
+  Ares 的 `Simulation::update_ares_veterancy` 在采样到等级跨越时调用同一个
+  `show_promote_anim`，对应 `Misc/Hooks.Ares.cpp:75-80, 531, 667` 的替换。
 - `sim::spawn_manager_state::ai` 在重置更新计时器后调用
   `SpawnHost::promote_spawned_ranks`；`WorldSpawn` 基于管理器槽位和
   `Veterancy::promote_toward` 实现它。
@@ -67,12 +69,3 @@ Promote.EliteAnimation=                 ; ValueableVector<AnimTypeClass*>
   `Valueable`；类型 `no` 可以覆盖全局 `yes`。
 - 乘员提升只在管理器的 AI 节奏上运行（经过计时门之后），并非每帧运行；它作用
   于所有持有单位的槽位，不区分槽位状态。
-
-## 残留差异
-
-- **`GetCenterCoords` 中心高度。** 动画生成在 `GetCoords`
-  （`object_get_coords`）而不是原生的中心高度点。触发条件：任何晋升动画；
-  影响：少量 Z 偏移；仅视觉。
-- **Ares 构建。** 此处记录的 Phobos 钩子是非 Ares 分支；Ares 接管晋升步骤
-  （`Simulation::update_ares_veterancy`），所以 Ares 生效的游戏不会执行该动画
-  钩子。触发条件：启用 Ares 且设置了这些键；影响：不播放晋升动画；仅视觉。

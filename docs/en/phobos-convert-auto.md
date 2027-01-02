@@ -1,9 +1,11 @@
 # Health and ammo auto-conversion (`Convert.Health.*`, `Ammo.AutoConvert*`)
 
 Phobos lets a Foot change into another TechnoType when its health ratio or
-instance ammo enters a configured band. Both arms run from the `FootClass_AI`
-tail (`Ext/Techno/Hooks.cpp:42-47`, hook `0x4DA54E`) and use the shared
-in-place type-conversion owner.
+instance ammo enters a configured band. The `FootClass_AI` tail
+(`Ext/Techno/Hooks.cpp:42-47`, hook `0x4DA54E`) runs `UpdateWarpInDelay` in the
+temporal prologue, then `UpdateTiberiumEater`
+([Tiberium eater](phobos-tiberium-eater.md)), then the two conversion arms
+below; both arms use the shared in-place type-conversion owner.
 
 ```ini
 [SOMETECHNO]
@@ -43,6 +45,9 @@ Ammo.AutoConvertMaximumAmount=-1   ; Valueable<int>, negative means unbounded
   `sim::game_entity::type_conversion` run from
   `Simulation::object_ai_visit_one_with_effects` after `techno_ai_shell`,
   gated on `rules.phobos()` and non-Structure categories.
+- `Simulation::phobos_update_tiberium_eater` in `sim::phobos_tiberium_eater`
+  runs from the same tail before both conversion calls; `UpdateWarpInDelay`
+  runs from the `sim::temporal` prologue.
 - `health_in_threshold` implements the native threshold comparison through
   `Health::compare_ratio`'s masked x87 ordering.
 - Digest part `phobos-convert-auto-v1` names all eight keys (the six below
@@ -52,12 +57,3 @@ Ammo.AutoConvertMaximumAmount=-1   ; Valueable<int>, negative means unbounded
   `rules::phobos_convert_tests` and
   `sim::game_entity::type_conversion::auto_tests`; the owner-change tests live
   in `sim::game_entity::type_conversion::owner_tests`.
-
-## Residuals
-
-- **Other `FootClass_AI` tail arms.** `UpdateTiberiumEater` and
-  `UpdateWarpInDelay` are not yet ported on this branch; the two conversion
-  arms are placed at the native tail position relative to each other. Trigger:
-  a type that also configures those unported arms. Impact: none until those
-  arms are ported; when they are, the native order is Tiberium Eater, Ammo
-  AutoConvert, Health AutoConvert, Warp-In Delay.

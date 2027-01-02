@@ -44,11 +44,6 @@ nie gefiltert.
   priorisiertes enthält.
 - Der Digest-Teil `phobos-low-deploy-priority-v1` nennt `LowDeployPriority`.
 
-## Restpunkte
-
-- Der native Hook prüft das rohe `CurrentObjects`-Array, einschließlich
-  Objekten, die der Einsatzlauf ablehnen würde; VERA wendet den Filter auf
-  dieselbe geordnete Auswahl an, bevor etwas entfernt wird, daher zählen
-  diese Objekte weiterhin als nicht niedrig priorisiert.
-- Ein Techno mit unbekanntem Regeltyp nimmt nicht teil; das entspricht dem
-  bestehenden Zulassungsverhalten des Einsatzlaufs.
+- Die rohe geordnete Auswahl zählt jedes ausgewählte Objekt, einschließlich
+  Objekten, die der Einsatzlauf ablehnen würde; ein vorhandenes Objekt, dessen
+  Typ in den Regeln fehlt, behält den nativen Standard `no`.

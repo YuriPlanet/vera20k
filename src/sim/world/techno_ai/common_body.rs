@@ -159,7 +159,7 @@ fn veterancy_promotion_step(
 /// list replaces the `[AudioVisual]` fallback of its tier; the veteran list
 /// plays only at `Rank::Veteran`, the elite list is the `else` arm for every
 /// other tier (including demotions and an empty veteran list).
-fn show_promote_anim(
+pub(crate) fn show_promote_anim(
     sim: &mut Simulation,
     rules: &RuleSet,
     id: u64,

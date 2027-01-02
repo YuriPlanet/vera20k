@@ -30,7 +30,4 @@ LowDeployPriority=yes
 - `app::input::dispatch::unit_orders::deploy_key_commands_filtered`：在原生准入与已部署/未部署过滤之后，仅当选择中存在非低优先级对象时丢弃低优先级对象。
 - 规则摘要部分 `phobos-low-deploy-priority-v1` 覆盖 `LowDeployPriority`。
 
-## 残留
-
-- 原生挂钩检查原始 `CurrentObjects` 数组（包括部署遍历会拒绝的对象）；VERA 在丢弃任何对象前对同一有序选择应用过滤，因此这些对象仍会被视为非低优先级。
-- 规则未知类型的单位不参与，这与部署遍历现有准入行为一致。
+- 原始有序选择会统计每个选中对象，包括部署遍历会拒绝的对象；存在于世界中但规则缺少其类型的对象按原生默认 `no` 处理。

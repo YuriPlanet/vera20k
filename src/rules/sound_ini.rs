@@ -622,6 +622,20 @@ impl SoundRegistry {
         })
     }
 
+    /// Phobos `NullableIdx<VocClass>::Read` (`Utilities/TemplateDef.h:1922`):
+    /// registered names resolve to the fixed catalog id, `none`/`<none>` and
+    /// blank values store native `-1` (`Some(None)`), and missing or unknown
+    /// names retain the previous pass's state.
+    pub(crate) fn read_phobos_nullable_reference(
+        &self,
+        section: Option<&IniSection>,
+        key: &str,
+    ) -> Option<Option<String>> {
+        section?.read_phobos_nullable_index_presence(key, None, |name| {
+            self.resolve_nullable_reference(name)
+        })
+    }
+
     /// Ares NullableIdx<Voc>1000E9D0: ReadString2048, FindIndex7514D0
     /// through1000D520, then none only if lookup failed. A registered name
     /// spelled `none` is still a cue. Unset and explicit -1 stay distinct.

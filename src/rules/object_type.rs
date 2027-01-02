@@ -1602,6 +1602,10 @@ pub struct ObjectType {
     /// Phobos `TechnoTypeExt` keys owned by
     /// [`crate::rules::phobos_techno_extras::PhobosTechnoExtras`].
     pub phobos_techno_extras: crate::rules::phobos_techno_extras::PhobosTechnoExtras,
+    /// Phobos `TechnoTypeExt::TiberiumEaterType`: retained across Rules passes
+    /// from `TiberiumEater.TransDelay` by the type reader and published here
+    /// only while Phobos plays.
+    pub phobos_tiberium_eater: Option<crate::rules::phobos_tiberium_eater::PhobosTiberiumEaterType>,
 
     // -- Phobos custom Chrono/Teleport settings --
     /// Phobos `TechnoTypeExt::WarpOut` (`ValueableVector<AnimTypeClass*>`):

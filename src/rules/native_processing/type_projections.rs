@@ -1496,6 +1496,33 @@ impl ProcessedRulesLayers {
             })
     }
 
+    pub(crate) fn techno_phobos_tiberium_eater_states(
+        &self,
+    ) -> impl Iterator<
+        Item = (
+            ObjectCategory,
+            &str,
+            &crate::rules::phobos_tiberium_eater::PhobosTiberiumEaterState,
+        ),
+    > {
+        self.native_type_construction_trace
+            .registry_state()
+            .families
+            .iter()
+            .filter_map(|(family, members)| {
+                family.object_category().map(|category| (category, members))
+            })
+            .flat_map(|(category, members)| {
+                members.iter().map(move |member| {
+                    (
+                        category,
+                        member.native_stored_id.as_str(),
+                        &member.phobos_tiberium_eater,
+                    )
+                })
+            })
+    }
+
     pub(crate) fn super_weapon_techno_states(
         &self,
     ) -> impl Iterator<

@@ -2,8 +2,10 @@
 
 Phobos erlaubt einem Foot-Typ, in einen anderen TechnoType umzuwandeln, wenn
 sein Gesundheitsverhältnis oder seine Instanzmunition in ein konfiguriertes
-Band eintritt. Beide Zweige laufen am Ende von `FootClass_AI`
-(`Ext/Techno/Hooks.cpp:42-47`, Hook `0x4DA54E`) und nutzen denselben
+Band eintritt. Am Ende von `FootClass_AI` (`Ext/Techno/Hooks.cpp:42-47`, Hook
+`0x4DA54E`) läuft zuerst `UpdateWarpInDelay` im Zeitprolog, dann
+`UpdateTiberiumEater` ([Tiberiumfresser](phobos-tiberium-eater.md)) und danach
+die beiden Umwandlungszweige unten; beide Zweige nutzen denselben
 In-Place-Typumwandlungsbesitzer.
 
 ```ini
@@ -45,6 +47,9 @@ Ammo.AutoConvertMaximumAmount=-1   ; Valueable<int>, negativ bedeutet unbegrenzt
   `sim::game_entity::type_conversion` laufen in
   `Simulation::object_ai_visit_one_with_effects` nach `techno_ai_shell`,
   gegated durch `rules.phobos()` und Nicht-Structure-Kategorien.
+- `Simulation::phobos_update_tiberium_eater` in `sim::phobos_tiberium_eater`
+  läuft am selben Ende vor beiden Umwandlungsaufrufen; `UpdateWarpInDelay`
+  läuft im `sim::temporal`-Prolog.
 - `health_in_threshold` implementiert den nativen Schwellenvergleich über die
   maskierte x87-Ordnung von `Health::compare_ratio`.
 - Der Digest-Teil `phobos-convert-auto-v1` nennt alle acht Schlüssel (die
@@ -53,12 +58,3 @@ Ammo.AutoConvertMaximumAmount=-1   ; Valueable<int>, negativ bedeutet unbegrenzt
 - Regel- und Laufzeittests liegen in `rules::phobos_convert_tests` und
   `sim::game_entity::type_conversion::auto_tests`; die Besitzerwechsel-Tests
   liegen in `sim::game_entity::type_conversion::owner_tests`.
-
-## Restunterschiede
-
-- **Weitere Zweige am Ende von `FootClass_AI`.** `UpdateTiberiumEater` und
-  `UpdateWarpInDelay` sind in diesem Zweig noch nicht portiert; die beiden
-  Umwandlungszweige stehen in ihrer nativen relativen Reihenfolge. Auslöser:
-  ein Typ, der auch die unportierten Zweige konfiguriert; Wirkung: keine, bis
-  diese portiert sind; danach lautet die native Reihenfolge Tiberium Eater,
-  Munitions-AutoConvert, Gesundheits-AutoConvert, Warp-In-Verzögerung.

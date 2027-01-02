@@ -176,6 +176,7 @@ impl GameEntity {
                 phobos_last_weapon_type: None,
                 phobos_drop_crate: -1,
                 phobos_drop_crate_type: -1,
+                tiberium_eater_timer: Default::default(),
             }),
         };
         (entity, hot)

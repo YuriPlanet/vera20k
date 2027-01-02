@@ -50,9 +50,9 @@ EVA.Sold=      ; NullableIdx<VoxClass>，[DialogList] 中的事件名
   `sim::production::production_sell::unit_sale_tests` 与
   `app::match_runtime::sound_dispatch::tests`。
 
-## 残留差异
+## 测试与工具投影
 
-- **直接 `RuleSet::from_ini` 投影。** 测试或工具若直接从 INI 构建 `RuleSet`
-  而不经过进程所有者的 `bind_type_audio_references` 步骤，会保留作者填写的
-  `EVA.Sold` 名称，而不做目录规范化或未知名称剔除。正式加载始终运行绑定；
-  检查未知名称的测试会显式调用它。
+- **直接调用 `RuleSet::from_ini`。** 测试或工具若直接从 INI 构建 `RuleSet`
+  而未调用 `bind_type_audio_references` 步骤，会保留作者填写的 `EVA.Sold`
+  名称，而不做目录规范化或未知名称剔除。正式加载始终运行绑定，检查未知名称
+  的测试会显式调用它；这是独立构建器的 API 边界，不是游戏内路径。

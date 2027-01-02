@@ -23,9 +23,9 @@ Promote.EliteAnimation=                 ; ValueableVector<AnimTypeClass*>
 | Address | Hook | Behavior |
 | --- | --- | --- |
 | `0x6FA07A` | `TechnoClass_AI_PromoteAnim` | Replaces the promotion block's `GetRemainingLevel` call and resumes at `0x6FA07F`, so it runs on every sampled rank change — before the stock sound and elite-flash arms (`Ext/Techno/Hooks.cpp:158-170`). |
-| `0x6B7282` | `SpawnManagerClass_AI_PromoteSpawns` | After the update-timer restart and before the slot walk: with the owner type's `Promote.IncludeSpawns.Get([General])`, every slot child below the owner's Veterancy takes `Veterancy.Add(owner - child)` (`Ext/Techno/Hooks.Misc.cpp:216-238`). |
+| `0x6B7282` | `SpawnManagerClass_AI_PromoteSpawns` | After the update-timer restart and before the slot walk: with the owner type's `Promote.IncludeSpawns.Get([General])`, every slot child below the owner's Veterancy takes `Veterancy.Add(owner - child)` (`Ext/Techno/Hooks.Misc.cpp:256-278`). |
 
-`TechnoExt::ShowPromoteAnim` (`Ext/Techno/Body.Visuals.cpp:863-874`) picks the
+`TechnoExt::ShowPromoteAnim` (`Ext/Techno/Body.Visuals.cpp:842-852`) picks the
 tier's list — the type's own list when non-empty, otherwise that tier's
 `[AudioVisual]` list — and plays one `AnimExt::CreateRandomAnim` entry over
 the names that resolve to a declared animation type (`[Animations]` list), with
@@ -52,9 +52,12 @@ sound/flash path.
   per-type fields `phobos_promote_include_spawns`,
   `phobos_promote_veteran_animation` and `phobos_promote_elite_animation`.
 - `sim::world::techno_ai::common_body::veterancy_promotion_step` is the
-  rank-crossing owner; `show_promote_anim` resolves the type/global tier,
-  picks a resolved name with `anim_class::pick_random_anim_type`, and spawns
-  through `Simulation::spawn_owned_anim` at `object_get_coords`.
+  stock rank-crossing owner; `show_promote_anim` resolves the type/global
+  tier, picks a resolved name with `anim_class::pick_random_anim_type`, and
+  spawns through `Simulation::spawn_owned_anim` at `object_get_coords`.
+  `Simulation::update_ares_veterancy` calls the same `show_promote_anim` on a
+  sampled Ares rank crossing, matching the replacements at
+  `Misc/Hooks.Ares.cpp:75-80, 531, 667`.
 - `sim::spawn_manager_state::ai` calls `SpawnHost::promote_spawned_ranks`
   after the update-timer restart; `WorldSpawn` implements it over the
   manager's slots and `Veterancy::promote_toward`.
@@ -75,13 +78,3 @@ sound/flash path.
   with no unset state; a type `no` overrides a global `yes`.
 - The spawn lift runs on the manager's AI cadence (after its gate), not every
   frame, and applies to every slot that holds a unit regardless of its state.
-
-## Residuals
-
-- **`GetCenterCoords` centre height.** The anim is placed at `GetCoords`
-  (`object_get_coords`) instead of the native centre-height point. Trigger:
-  any promote animation. Impact: a small Z offset; visual-only.
-- **Ares build.** The Phobos hook documented here is the non-Ares arm; Ares
-  owns the promotion step (`Simulation::update_ares_veterancy`), so a game
-  with Ares active does not take this animation hook. Trigger: Ares games with
-  the keys set. Impact: no promote animation; visual-only.

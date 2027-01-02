@@ -424,6 +424,30 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
         keys: &["DropCrate"],
         fold: fold_phobos_drop_crate,
     },
+    DigestPart {
+        tag: "phobos-tiberium-eater-v1",
+        under: 0xB5A1_0EB6,
+        keys: &[
+            "TiberiumEater.TransDelay",
+            "TiberiumEater.CashMultiplier",
+            "TiberiumEater.AmountPerCell",
+            "TiberiumEater.Cell0",
+            "TiberiumEater.Cell1",
+            "TiberiumEater.Cell2",
+            "TiberiumEater.Cell3",
+            "TiberiumEater.Display",
+            "TiberiumEater.Display.Houses",
+            "TiberiumEater.Display.Offset",
+            "TiberiumEater.Anims",
+            "TiberiumEater.Anims.Tiberium0",
+            "TiberiumEater.Anims.Tiberium1",
+            "TiberiumEater.Anims.Tiberium2",
+            "TiberiumEater.Anims.Tiberium3",
+            "TiberiumEater.AnimMove",
+            "TiberiumEater.UnderEMP",
+        ],
+        fold: fold_phobos_tiberium_eater,
+    },
 ];
 
 /// Phobos `VoiceCreated` and `[AudioVisual] IsVoiceCreatedGlobal`: the
@@ -434,7 +458,7 @@ fn fold_phobos_voice_created(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
         return;
     }
     let is_global = rules.phobos_globals.is_voice_created_global;
-    let mut types: Vec<(String, String)> = rules
+    let mut types: Vec<(String, Option<String>)> = rules
         .object_list
         .iter()
         .filter_map(|object| {
@@ -468,6 +492,32 @@ fn fold_phobos_drop_crate(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
         })
         .collect();
     types.sort();
+    if !types.is_empty() {
+        types.hash(hasher);
+    }
+}
+
+/// Phobos `TiberiumEater` (`TechnoTypeExt::TiberiumEaterType`): the per-type
+/// cell offsets, value multiplier, display settings and animations, folded
+/// when Phobos plays and any type carries the optional type object.
+fn fold_phobos_tiberium_eater(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let mut types: Vec<(
+        String,
+        &crate::rules::phobos_tiberium_eater::PhobosTiberiumEaterType,
+    )> = rules
+        .object_list
+        .iter()
+        .filter_map(|object| {
+            object
+                .phobos_tiberium_eater
+                .as_ref()
+                .map(|eater| (object.id.to_ascii_uppercase(), eater))
+        })
+        .collect();
+    types.sort_by(|left, right| left.0.cmp(&right.0));
     if !types.is_empty() {
         types.hash(hasher);
     }
