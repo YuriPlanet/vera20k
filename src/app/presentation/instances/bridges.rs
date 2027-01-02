@@ -761,6 +761,7 @@ mod tests {
             offset_y: 0.,
             draw_point_offset: [0; 2],
             extended: false,
+            page: 0,
         });
         let names = BTreeMap::from([(24, "BRIDGE1".to_string()), (238, "BRIDGE4".to_string())]);
         let mut t = test_grid(32, 32, test_flat_cell);
