@@ -1322,22 +1322,6 @@ impl RuleSet {
                 curley_shuffle_values.hash(&mut hasher);
             }
         }
-        // Ammo.AddOnDeploy changes a Vehicle's ammo on a completed simple
-        // deploy or undeploy; hash only authored non-zero values so a Phobos
-        // game without the key keeps its earlier digest.
-        let deploy_ammo: BTreeMap<String, i32> = self
-            .object_list
-            .iter()
-            .filter(|object| {
-                object.category == crate::rules::object_type::ObjectCategory::Vehicle
-                    && object.ammo_add_on_deploy != 0
-            })
-            .map(|object| (object.id.to_ascii_uppercase(), object.ammo_add_on_deploy))
-            .collect();
-        if self.phobos && !deploy_ammo.is_empty() {
-            b"phobos-ammo-add-on-deploy-v1".hash(&mut hasher);
-            deploy_ammo.hash(&mut hasher);
-        }
         // Phobos `FootExt::CannotMove`: `Speed=0` makes a Vehicle stationary.
         // Only a Phobos game reaches the behaviour, so a stock game keeps its
         // earlier digest even when a retail type happens to have Speed 0.

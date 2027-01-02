@@ -36,17 +36,25 @@ deaktiviert, wenn Phobos nicht aktiv ist.
 ## Fahrzeuge
 
 - `AmphibiousEnter=` / `AmphibiousUnload=` (Typwert, Fallback `[General]`,
-  Standard `false`) erlauben Ein-/Aussteigen auf Wasser; beim Entladen auf
-  Wasser fährt das Fahrzeug nicht mehr zum Ufer zurück.
+  Standard `false`) erlauben Ein-/Aussteigen auf Wasser. Mit `AmphibiousUnload`
+  prüft das Entladen die Bodenkosten der Transportzelle für den `SpeedType` des
+  ersten Passagiers; kann dieser die aktuelle Zelle nicht durchqueren, sucht das
+  Fahrzeug mit dessen `SpeedType` und `MovementZone` eine passierbare Zelle, und
+  jeder weitere Passagier wird erneut geprüft. Eine erfolglose Ufersuche nimmt
+  den Kann-nicht-entladen-Ausgang, statt eine leere Zelle zuzuweisen.
 - `Ammo.AutoDeployMinimumAmount=`, `Ammo.AutoDeployMaximumAmount=`,
   `Ammo.DeployUnlockMinimumAmount=`, `Ammo.DeployUnlockMaximumAmount=`
   (Standard `-1`, deaktiviert) begrenzen automatisches Entfalten und die
   Entfaltungszulassung nach Munition. Die Fahrzeug-KI stellt `Unload` danach
-  ein bzw. ab.
+  ein bzw. ab; beim Abbruch der Landung eines luftgebundenen einfachen
+  Deployers wird der Jumpjet wieder auf `Ascending` gesetzt.
 - `Ammo.AddOnDeploy=` bleibt die bestehende Munitionsänderung beim Entfalten.
 - `Image.ConditionYellow=` / `Image.ConditionRed=` sowie
   `WaterImage.ConditionYellow=` / `WaterImage.ConditionRed=` benennen die
-  Typen für beschädigte bzw. Wasser-beschädigte Bilder.
+  Typen für beschädigte bzw. Wasser-beschädigte Bilder. Nur registrierte
+  Vehicle-Typen werden angenommen, und der Wechsel setzt voraus, dass der lokale
+  Spieler die echte Einheit klar sieht; hat ein SHP-Ziel kein geladenes Bild,
+  bleibt das vorherige Bild erhalten.
 - `JumpjetTilt=` und `JumpjetTilt.ForwardAccelFactor=`,
   `JumpjetTilt.ForwardSpeedFactor=`, `JumpjetTilt.SidewaysRotationFactor=`,
   `JumpjetTilt.SidewaysSpeedFactor=` fallen auf `[AudioVisual]` zurück
@@ -63,9 +71,11 @@ deaktiviert, wenn Phobos nicht aktiv ist.
   die Schattenmaske samt Rumpfmaske und HD-Abdeckung fuer diesen Winkel neu
   aufgebaut. Darunter bleibt der ungekippte statische Schatten erhalten.
 - `TurretResponse=` steuert die Rückstellung des Turms zum Rumpf ohne Ziel.
-  Ungesetzt gilt die native Bedingung (`Speed=0` oder
-  `MovementRestrictedTo`-Abweichung verhindert die Rückstellung); `true`
-  überschreibt sie, `false` verhindert die Rückstellung.
+  Ungesetzt gilt Phobos' `FootExt::CannotMove`: `Speed=0`, ein getöteter Fahrer
+  oder eine `MovementRestrictedTo`-Abweichung verhindert die Rückstellung,
+  während ein `LocomotorSource`-Lift und eine `Tunnel`-Zelle ohne Jumpjet die
+  Rückstellung erlauben und eine Brücke über Water/Beach wie `Road` verglichen
+  wird; `true` überschreibt dies, `false` verhindert die Rückstellung.
 - `FireUp=` / `FireUp.ResetInRetarget=` (ART, Standard `-1`, `true`) steuern
   die Feuerschussanimation turmloser SHP-Fahrzeuge: Der native Feuerschuss-
   Zähler läuft vor dem Schuss und wartet auf die `FireUp`-Bildnummer. Eine
@@ -80,7 +90,7 @@ deaktiviert, wenn Phobos nicht aktiv ist.
   Passagierzweig; leer faehrt es weiterhin aus.
 - `HoverDrownable=` (Typwert, Fallback `[General]`, Standard `true`) bestimmt,
   ob ein lahmgelegtes Hover-Fahrzeug auf Wasser sinkt.
-- `DefaultMirageDisguises=` ersetzt die Tarnungsliste dieses Fahrzeugs.
+- `DefaultMirageDisguises=` ersetzt die Tarnungsliste dieses Fahrzeugs. Unbekannte Geländenamen werden vor der Scenario-Ziehung verworfen; enthält die Liste kein gültiges Gelände, bleibt die Einheit ungetarnt und es wird kein RNG gezogen.
 - `ExtraTurretCount=`, `ExtraTurretOffsetN=`, `BurstPerTurret=` steuern die
   Mehrfachturm-Schussgeometrie und -darstellung. Jeder zusaetzliche Turm- und
   Laufplatz hat eine eigene Rueckstosskomponente (`Ext/Unit/Body.cpp:423-460`):

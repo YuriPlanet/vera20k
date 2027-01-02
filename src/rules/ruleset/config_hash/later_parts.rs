@@ -342,6 +342,7 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
             "Ammo.AutoDeployMaximumAmount",
             "Ammo.DeployUnlockMinimumAmount",
             "Ammo.DeployUnlockMaximumAmount",
+            "Ammo.AddOnDeploy",
             "Image.ConditionYellow",
             "Image.ConditionRed",
             "WaterImage.ConditionYellow",
@@ -934,7 +935,10 @@ fn fold_phobos_infantry_vehicle_extensions(rules: &RuleSet, hasher: &mut PartHas
         rules.general.jumpjet_tilt,
         rules.general.jumpjet_tilt_forward_accel_factor.to_bits(),
         rules.general.jumpjet_tilt_forward_speed_factor.to_bits(),
-        rules.general.jumpjet_tilt_sideways_rotation_factor.to_bits(),
+        rules
+            .general
+            .jumpjet_tilt_sideways_rotation_factor
+            .to_bits(),
         rules.general.jumpjet_tilt_sideways_speed_factor.to_bits(),
         rules.general.hover_drownable,
     );
@@ -980,6 +984,7 @@ fn fold_phobos_infantry_vehicle_extensions(rules: &RuleSet, hasher: &mut PartHas
             || object.ammo_auto_deploy_max() != -1
             || object.ammo_deploy_unlock_min() != -1
             || object.ammo_deploy_unlock_max() != -1
+            || object.ammo_add_on_deploy != 0
             || object.amphibious_enter().is_some()
             || object.amphibious_unload().is_some()
             || object.image_condition_yellow().is_some()
@@ -1045,6 +1050,7 @@ fn fold_phobos_infantry_vehicle_extensions(rules: &RuleSet, hasher: &mut PartHas
         object.ammo_auto_deploy_max().hash(hasher);
         object.ammo_deploy_unlock_min().hash(hasher);
         object.ammo_deploy_unlock_max().hash(hasher);
+        object.ammo_add_on_deploy.hash(hasher);
         object.amphibious_enter().hash(hasher);
         object.amphibious_unload().hash(hasher);
         object
@@ -1087,7 +1093,12 @@ fn fold_phobos_infantry_vehicle_extensions(rules: &RuleSet, hasher: &mut PartHas
         object.hover_drownable().hash(hasher);
         object
             .default_mirage_disguises()
-            .map(|names| names.iter().map(|name| name.to_ascii_uppercase()).collect::<Vec<_>>())
+            .map(|names| {
+                names
+                    .iter()
+                    .map(|name| name.to_ascii_uppercase())
+                    .collect::<Vec<_>>()
+            })
             .hash(hasher);
         object.fire_up().hash(hasher);
         object.fire_up_reset_in_retarget().hash(hasher);

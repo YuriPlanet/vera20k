@@ -581,7 +581,17 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
             None
         };
         let type_name = if entity.category().is_unit() {
-            super::units::condition_image_type(entity, sim.interner(), rules, cells.as_ref())
+            let condition = super::units::condition_image_type(
+                entity,
+                sim.interner(),
+                rules,
+                cells.as_ref(),
+                sim.session().binary_frame(),
+            );
+            // Phobos SHP hook keeps the previous image when the custom
+            // type has no loaded SHP (`GetImage() == null`).
+            let condition = loaded_condition_shp_type(condition, atlas);
+            condition
                 .or(water_type)
                 .map_or(type_name, std::borrow::Cow::Borrowed)
         } else {
@@ -712,6 +722,8 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
                 entity,
                 render_pose.body,
                 cells.as_ref(),
+                sim.session().binary_frame(),
+                input.atlas,
             ) {
                 emit_unit_terrain_body(
                     input,
@@ -832,6 +844,8 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
                         entity,
                         render_pose.body,
                         cells.as_ref(),
+                        sim.session().binary_frame(),
+                        Some(atlas),
                     ) else {
                         return;
                     };
@@ -1347,6 +1361,8 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
                             Some(sim.interner()),
                             entity,
                             cells.as_ref(),
+                            sim.session().binary_frame(),
+                            Some(atlas),
                         )
                         .turret_start_frame()
                     })
@@ -3441,13 +3457,17 @@ pub fn resolve_object_shp_frame(
     // The pose's body is `render_pose::body_draw_facing` at the frame's
     // committed binary frame.
     let facing = entity.pose.body;
+    let runtime = match_state.sim_runtime.presentation();
+    let binary_frame = runtime.map_or(0, |runtime| runtime.simulation.session().binary_frame());
     resolve_object_shp_frame_with_facing(
-        match_state.sim_runtime.presentation(),
+        runtime,
         rules,
         type_id,
         entity,
         facing,
         cells,
+        binary_frame,
+        match_state.match_presentation.atlases().sprite_atlas(),
     )
     .map(|(frame, _)| frame)
 }
@@ -3484,13 +3504,18 @@ impl<'r> ShpUnitLayout<'r> {
         interner: Option<&crate::sim::intern::StringInterner>,
         entity: &crate::app::presentation::frame::ObjectRecord,
         cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
+        binary_frame: u32,
+        atlas: Option<&crate::render::sprite_atlas::SpriteAtlas>,
     ) -> Self {
         use crate::rules::object_type::ObjectCategory;
         let water = interner
             .and_then(|interner| super::units::water_image_type(entity, interner, rules, cells));
-        let condition = interner.and_then(|interner| {
-            super::units::condition_image_type(entity, interner, rules, cells)
-        });
+        let condition = loaded_condition_shp_type(
+            interner.and_then(|interner| {
+                super::units::condition_image_type(entity, interner, rules, cells, binary_frame)
+            }),
+            atlas,
+        );
         let layout = condition
             .or(water)
             .and_then(|name| rules?.animation_sequence_in_category(ObjectCategory::Vehicle, name))
@@ -3574,6 +3599,8 @@ fn resolve_object_shp_frame_with_facing(
     entity: &crate::app::presentation::frame::ObjectRecord,
     facing: u16,
     cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
+    binary_frame: u32,
+    atlas: Option<&crate::render::sprite_atlas::SpriteAtlas>,
 ) -> Option<(u16, u16)> {
     let interner = runtime.map(|runtime| runtime.simulation.interner());
     let type_id = if entity.category().is_unit() {
@@ -3603,7 +3630,7 @@ fn resolve_object_shp_frame_with_facing(
         // A retained signed/wide native layout can be outside the atlas frame
         // representation. Do not replace that failure with an infantry-facing
         // fallback, which would draw an unrelated valid frame.
-        return ShpUnitLayout::of(actual, rules, interner, entity, cells)
+        return ShpUnitLayout::of(actual, rules, interner, entity, cells, binary_frame, atlas)
             .body_frame(entity)
             .map(|frame| (frame, entity.shp_body_facing));
     }
@@ -3674,8 +3701,39 @@ fn drop_pod_air_image_key(
     }
 }
 
+/// Phobos SHP hook: a custom condition image only replaces the body when the
+/// atlas actually loaded frames for it; otherwise `GetImage()` is null and the
+/// previous body/WaterImage stays.
+fn loaded_condition_shp_type<'a>(
+    condition: Option<&'a str>,
+    atlas: Option<&crate::render::sprite_atlas::SpriteAtlas>,
+) -> Option<&'a str> {
+    condition.filter(|name| atlas.is_none_or(|atlas| atlas.object_shp_frame_count(name).is_some()))
+}
+
 #[cfg(all(test, tests_app_presentation_instances))]
 mod tests {
+    #[test]
+    fn missing_condition_shp_keeps_the_previous_image() {
+        let mut atlas =
+            crate::render::sprite_atlas::SpriteAtlas::from_test_entries(Default::default());
+        atlas.set_object_shp_frame_count_for_test("ALT", 32);
+        assert_eq!(
+            super::loaded_condition_shp_type(Some("ALT"), Some(&atlas)),
+            Some("ALT")
+        );
+        assert_eq!(
+            super::loaded_condition_shp_type(Some("MISSING"), Some(&atlas)),
+            None,
+            "an unloaded custom type falls back to the previous body"
+        );
+        assert_eq!(
+            super::loaded_condition_shp_type(Some("MISSING"), None),
+            Some("MISSING"),
+            "no atlas (screen-pick/tests) does not filter the type name"
+        );
+    }
+
     #[test]
     fn separate_turret_file_needs_a_full_shadow_half_for_its_shadow() {
         assert_eq!(super::separate_turret_shadow_frames(32), None);
@@ -3737,6 +3795,8 @@ mod tests {
                 Some(&interner),
                 &record,
                 None,
+                0,
+                None,
             );
             (
                 rules.ares(),
@@ -3789,6 +3849,8 @@ mod tests {
                 Some(&interner),
                 &record,
                 None,
+                0,
+                None,
             )
             .body_frame(&record)
         };
@@ -3835,6 +3897,8 @@ mod tests {
             Some(&rules),
             Some(&interner),
             &record,
+            None,
+            0,
             None,
         );
         assert_eq!(

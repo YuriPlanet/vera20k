@@ -48,8 +48,8 @@ use crate::sim::passenger::{
     DepartureFailure, DepartureRoute, depart_cargo_head, exit_cell_position,
     release_unloading_passenger,
 };
-use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::LandType;
+use crate::sim::pathfinding::PathGrid;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::teams::TeamRoster;
@@ -183,6 +183,7 @@ fn octant_cell_open(
     resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     cell: (u16, u16),
     transport_owner: crate::sim::intern::InternedId,
+    speed_type: SpeedType,
 ) -> bool {
     let Some(terrain) = resolved_terrain else {
         return false;
@@ -191,7 +192,7 @@ fn octant_cell_open(
     let native = cells.lookup((cell.0 as i16, cell.1 as i16));
     if terrain
         .land_speed_costs(cells.land_type(native))
-        .cost_for_speed_type(SpeedType::Foot)
+        .cost_for_speed_type(speed_type)
         .is_some_and(|cost| cost.is_zero())
     {
         return false;
@@ -235,6 +236,30 @@ pub(crate) fn pick_exit_octant(
     binary_frame: u32,
     entity: &GameEntity,
 ) -> Option<((u16, u16), usize)> {
+    pick_exit_octant_for_speed(
+        occupancy,
+        raw_occupation,
+        entities,
+        interner,
+        alliances,
+        terrain,
+        binary_frame,
+        entity,
+        SpeedType::Foot,
+    )
+}
+
+fn pick_exit_octant_for_speed(
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    binary_frame: u32,
+    entity: &GameEntity,
+    speed_type: SpeedType,
+) -> Option<((u16, u16), usize)> {
     let owner = entity.owner();
     let base = (entity.position.rx(), entity.position.ry());
     // `0x00740B9F..BAD`: the body's `Current()` (`+0x388`), full 16 bits.
@@ -257,6 +282,7 @@ pub(crate) fn pick_exit_octant(
                 terrain,
                 cell,
                 owner,
+                speed_type,
             )
         });
         let mut score: i32 = if open { 0x80 } else { -0x80 };
@@ -429,7 +455,7 @@ fn eject_head_passenger(
         DepartureRoute::Vehicle,
         |sim, pax_id, effects| {
             let now = sim.session.binary_frame();
-            let (base, facing16, transport_z, height, leave_sound) = {
+            let (base, facing16, transport_z, height, leave_sound, amphibious_unload) = {
                 let (transport, transport_status) = sim
                     .substrate
                     .entities
@@ -454,6 +480,7 @@ fn eject_head_passenger(
                     height,
                     obj.and_then(|o| o.leave_transport_sound.as_deref())
                         .map(|sound| rules.sound_name(sound)),
+                    obj.is_some_and(|o| rules.amphibious_unload_for(o)),
                 )
             };
             let Some(passenger_snapshot) = sim.substrate.entities.get(pax_id) else {
@@ -584,6 +611,14 @@ fn eject_head_passenger(
                     .entities
                     .get(pax_id)
                     .expect("passenger resolved above");
+                let passenger_object = sim.object_type(passenger.type_ref(), rules);
+                // Phobos 0x73DAD8: AmphibiousUnload replaces the hard-coded
+                // Normal movement zone with the passenger type's own.
+                let movement_zone = if amphibious_unload {
+                    passenger_object.map_or(MovementZone::Normal, |object| object.movement_zone)
+                } else {
+                    MovementZone::Normal
+                };
                 // `0x0073DA96..0x0073DADD`: the passenger type's SpeedType
                 // (`+0x67C`), zone -1, MovementZone Normal, seeded at the exit.
                 // Residual: native Unlimbos at the null cell's coordinate when
@@ -592,8 +627,7 @@ fn eject_head_passenger(
                 // passenger with `+0x3D5` clear or one Foot `+0x320` lets out
                 // (`foot_allows_outside_playfield`), and no admitted cell
                 // within 32 rings.
-                let cell = sim
-                    .object_type(passenger.type_ref(), rules)
+                let cell = passenger_object
                     .and_then(|object| {
                         nearby_passable_cell(
                             sim.playfield_bounds(),
@@ -612,7 +646,7 @@ fn eject_head_passenger(
                                 PassabilityArgs {
                                     speed_type: object.speed_type,
                                     required_zone_id: None,
-                                    movement_zone: MovementZone::Normal,
+                                    movement_zone,
                                     bridge_aware_zone: false,
                                 },
                                 NearbyFootprint::SINGLE,
@@ -737,11 +771,8 @@ fn eject_head_passenger(
                     );
                     sim.apply_call_follow_ups(rules, effects);
                 }
-                let powered = sim
-                    .substrate
-                    .entities
-                    .get_with_status(pax_id)
-                    .and_then(|(passenger, status)| {
+                let powered = sim.substrate.entities.get_with_status(pax_id).and_then(
+                    |(passenger, status)| {
                         let cells = sim
                             .map
                             .resolved_terrain
@@ -752,7 +783,8 @@ fn eject_head_passenger(
                             status.on_bridge(),
                             cells.as_ref(),
                         )
-                    });
+                    },
+                );
                 if powered == Some(false) {
                     place_cell
                 } else {
@@ -1569,21 +1601,17 @@ fn clear_failed_eject_discovery(
     Simulation::techno_clear_discovery_on_conceal(session, substrate, houses, failed);
 }
 
-/// Whether the transport sits on a water cell. Without `AmphibiousUnload`
-/// the unload paths treat water as blocking; the callers combine this with
-/// `transport_allows_water_unload`.
-fn transport_on_water(entities: &EntityStore, map: &WorldMap, id: u64) -> bool {
-    map.resolved_terrain
-        .as_ref()
-        .and_then(|terrain| {
-            let entity = entities.get(id)?;
-            terrain.cell(entity.position.rx(), entity.position.ry())
-        })
-        .is_some_and(|cell| cell.land_type == LandType::Water.as_index())
+fn first_passenger_id(entities: &EntityStore, transport_id: u64) -> Option<u64> {
+    entities
+        .get(transport_id)?
+        .passenger_role()
+        .cargo()?
+        .passengers()
+        .first()
+        .copied()
 }
 
-/// Phobos `AmphibiousUnload`: whether this unit may unload while on water.
-fn transport_allows_water_unload(
+fn transport_amphibious_unload(
     entities: &EntityStore,
     interner: &StringInterner,
     rules: &RuleSet,
@@ -1593,6 +1621,43 @@ fn transport_allows_water_unload(
         .get(id)
         .and_then(|entity| interner.object_type(entity.type_ref(), rules))
         .is_some_and(|object| rules.amphibious_unload_for(object))
+}
+
+/// Phobos `CanUnloadNow` (`src/Ext/Techno/Hooks.Transport.cpp:392-398`):
+/// the transport's current cell must be passable for the passenger's own
+/// SpeedType when `AmphibiousUnload` is on, otherwise only non-Water cells
+/// admit an unload.
+fn transport_can_unload_now(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    map: &WorldMap,
+    transport_id: u64,
+    passenger_id: Option<u64>,
+) -> bool {
+    let Some(transport) = entities.get(transport_id) else {
+        return false;
+    };
+    let Some(terrain) = map.resolved_terrain.as_ref() else {
+        return true;
+    };
+    let Some(cell) = terrain.cell(transport.position.rx(), transport.position.ry()) else {
+        return true;
+    };
+    if transport_amphibious_unload(entities, interner, rules, transport_id) {
+        let Some(passenger) = passenger_id
+            .and_then(|id| entities.get(id))
+            .and_then(|entity| interner.object_type(entity.type_ref(), rules))
+        else {
+            return passenger_id.is_none();
+        };
+        terrain
+            .land_speed_costs(i32::from(cell.land_type))
+            .cost_for_speed_type(passenger.speed_type)
+            .is_some_and(|cost| !cost.is_zero())
+    } else {
+        cell.land_type != LandType::Water.as_index()
+    }
 }
 
 /// Run the common `0x73DC9C` failure tail: `Undiscover` the restored
@@ -1638,18 +1703,15 @@ fn unit_phobos_unload(
                 rules,
                 id,
             );
-            let has_passenger = sim
-                .substrate
-                .entities
-                .get(id)
-                .is_some_and(|entity| entity.passenger_role().passenger_count() > 0);
-            if has_passenger
-                && transport_on_water(&sim.substrate.entities, &sim.map, id)
-                && !transport_allows_water_unload(
+            let next_passenger = first_passenger_id(&sim.substrate.entities, id);
+            if next_passenger.is_some()
+                && !transport_can_unload_now(
                     &sim.substrate.entities,
                     &sim.interner,
                     rules,
+                    &sim.map,
                     id,
+                    next_passenger,
                 )
             {
                 if let Some(mission) = sim.substrate.entities.mission_mut(id) {
@@ -1698,6 +1760,17 @@ fn unit_no_queue_unload(
         }) else {
             return unload_epilogue(&mut sim.scenario_rng, &sim.substrate, rules, id);
         };
+        let Some(next_passenger) = first_passenger_id(&sim.substrate.entities, id) else {
+            play_leave_transport_sound(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.map,
+                &mut sim.sound_events,
+                rules,
+                id,
+            );
+            return unload_epilogue(&mut sim.scenario_rng, &sim.substrate, rules, id);
+        };
         if count <= keep {
             play_leave_transport_sound(
                 &sim.substrate.entities,
@@ -1709,14 +1782,14 @@ fn unit_no_queue_unload(
             );
             return unload_epilogue(&mut sim.scenario_rng, &sim.substrate, rules, id);
         }
-        if transport_on_water(&sim.substrate.entities, &sim.map, id)
-            && !transport_allows_water_unload(
-                &sim.substrate.entities,
-                &sim.interner,
-                rules,
-                id,
-            )
-        {
+        if !transport_can_unload_now(
+            &sim.substrate.entities,
+            &sim.interner,
+            rules,
+            &sim.map,
+            id,
+            Some(next_passenger),
+        ) {
             play_leave_transport_sound(
                 &sim.substrate.entities,
                 &sim.interner,
@@ -1755,42 +1828,51 @@ pub(crate) fn unit_mission_unload(
             if crate::sim::movement::motion_query::is_moving(entity) == Some(true) {
                 return WAIT_MOVING_FRAMES;
             }
-            // No NavCom and the current cell's LandType is Water (`+0xEC == 2`,
-            // `0x0073D769`): drive to the nearest passable cell first and
-            // `return 10` — a hover transport unloads on land.
-            let on_water = sim
-                .map
-                .resolved_terrain
-                .as_ref()
-                .and_then(|terrain| terrain.cell(entity.position.rx(), entity.position.ry()))
-                .is_some_and(|cell| cell.land_type == LandType::Water.as_index());
-            if entity.navigation.nav_com().is_none()
-                && on_water
-                && !sim
-                    .interner
-                    .object_type(entity.type_ref(), rules)
-                    .is_some_and(|object| rules.amphibious_unload_for(object))
-            {
-                // `PUSH 0x2` at `0x0073D790`: the search runs for speed-type
-                // index 2 — Wheel in the native `SpeedType` order (Foot 0,
-                // Track 1, Wheel 2, Hover 3, ...), a land-only type — not for
-                // the transport's own (hover) type, which is what makes a
-                // hover transport leave the water before it unloads.
-                // Zone -1, MovementZone Normal, seeded at the transport's own
-                // cell (`0x0073D772..0x0073D7B0`). A failed search still
-                // returns packed CellStruct::Empty (0,0), which the caller
-                // looks up and passes to Set_Destination73D7B5..73D7D1.
+            // No NavCom: Phobos 0x73D769 asks CanUnloadNow for the first
+            // passenger instead of testing only the transport's own water
+            // cell. A rejection drives to the nearest passable cell first
+            // and returns 10 — a hover transport unloads on land.
+            let first_passenger = first_passenger_id(&sim.substrate.entities, id);
+            let can_unload_now = transport_can_unload_now(
+                &sim.substrate.entities,
+                &sim.interner,
+                rules,
+                &sim.map,
+                id,
+                first_passenger,
+            );
+            if entity.navigation.nav_com().is_none() && !can_unload_now {
+                // Phobos 0x73D7AB: with AmphibiousUnload the search uses the
+                // first passenger's SpeedType and MovementZone instead of the
+                // hard-coded Wheel / Normal pair. Stock runs for speed-type
+                // index 2 — Wheel in the native SpeedType order (Foot 0,
+                // Track 1, Wheel 2, Hover 3, ...), a land-only type — which
+                // makes a hover transport leave the water before it unloads.
+                // Zone -1 seeded at the transport's own cell
+                // (`0x0073D772..0x0073D7B0`). A failed search still returns
+                // packed CellStruct::Empty (0,0) for stock; Phobos 0x73D7B7
+                // jumps to the CannotUnload tail instead.
+                let (mut search_speed_type, mut search_movement_zone) =
+                    (SpeedType::Wheel, MovementZone::Normal);
+                if transport_amphibious_unload(&sim.substrate.entities, &sim.interner, rules, id)
+                    && let Some(passenger_type) = first_passenger
+                        .and_then(|passenger| sim.substrate.entities.get(passenger))
+                        .and_then(|passenger| sim.object_type(passenger.type_ref(), rules))
+                {
+                    search_speed_type = passenger_type.speed_type;
+                    search_movement_zone = passenger_type.movement_zone;
+                }
                 let seed = (
                     i32::from(entity.position.rx()),
                     i32::from(entity.position.ry()),
                 );
-                let wheel_land = PassabilityArgs {
-                    speed_type: SpeedType::Wheel,
+                let search_args = PassabilityArgs {
+                    speed_type: search_speed_type,
                     required_zone_id: None,
-                    movement_zone: MovementZone::Normal,
+                    movement_zone: search_movement_zone,
                     bridge_aware_zone: false,
                 };
-                let cell = nearby_passable_cell(
+                let found = nearby_passable_cell(
                     sim.playfield_bounds(),
                     sim.playfield_size_height(),
                     &sim.substrate.occupancy,
@@ -1803,9 +1885,26 @@ pub(crate) fn unit_mission_unload(
                     sim.map.overlay_grid.as_ref(),
                     sim.session.binary_frame(),
                     seed,
-                    NearbyArgs::plain(wheel_land, NearbyFootprint::SINGLE),
-                )
-                .unwrap_or((0, 0));
+                    NearbyArgs::plain(search_args, NearbyFootprint::SINGLE),
+                );
+                let cell = match found {
+                    Some(cell) => cell,
+                    None if rules.phobos() => {
+                        queue_guard(
+                            &sim.substrate.occupancy,
+                            &mut sim.substrate.entities,
+                            &sim.substrate.miners,
+                            &sim.interner,
+                            &sim.houses,
+                            sim.map.resolved_terrain.as_ref(),
+                            sim.session.binary_frame(),
+                            id,
+                            rules,
+                        );
+                        return unload_epilogue(&mut sim.scenario_rng, &sim.substrate, rules, id);
+                    }
+                    None => (0, 0),
+                };
                 if let Some(terrain) = sim.map.resolved_terrain.as_ref() {
                     // This fresh lookup precedes the Unit setter. Retain its
                     // identity even if a later setter lookup restamps Dummy.
@@ -1823,7 +1922,17 @@ pub(crate) fn unit_mission_unload(
                 return WAIT_MOVING_FRAMES;
             }
             let cargo = entity.passenger_role().passenger_count();
-            let pick = pick_exit_octant(
+            let pick_speed = if rules.phobos()
+                && transport_amphibious_unload(&sim.substrate.entities, &sim.interner, rules, id)
+            {
+                first_passenger
+                    .and_then(|passenger| sim.substrate.entities.get(passenger))
+                    .and_then(|passenger| sim.object_type(passenger.type_ref(), rules))
+                    .map_or(SpeedType::Foot, |object| object.speed_type)
+            } else {
+                SpeedType::Foot
+            };
+            let pick = pick_exit_octant_for_speed(
                 &sim.substrate.occupancy,
                 &sim.substrate.raw_cell_occupation,
                 &sim.substrate.entities,
@@ -1832,6 +1941,7 @@ pub(crate) fn unit_mission_unload(
                 sim.map.resolved_terrain.as_ref(),
                 sim.session.binary_frame(),
                 entity,
+                pick_speed,
             );
             if let (true, Some((_exit_cell, face_octant))) = (cargo != 0, pick) {
                 // `FUN_0070DC60` → `Type+0x808 TurretCount > 0` (`0x00717880`):
@@ -2058,12 +2168,15 @@ pub(crate) fn mission_unload(
         AIR_STATE_CHECK_LANDED => {
             // Without a NavCom: landed → 3 (`0x00415250`), otherwise → 2
             // (`0x0041530C`). The NavCom arms are a residual above.
-            let next =
-                if aircraft_landed(entity, status.on_bridge(), sim.map.resolved_terrain.as_ref()) {
-                    AIR_STATE_EJECT
-                } else {
-                    AIR_STATE_WAIT_STOP
-                };
+            let next = if aircraft_landed(
+                entity,
+                status.on_bridge(),
+                sim.map.resolved_terrain.as_ref(),
+            ) {
+                AIR_STATE_EJECT
+            } else {
+                AIR_STATE_WAIT_STOP
+            };
             if let Some(mission) = sim.substrate.entities.mission_mut(id) {
                 mission.set_handler_state(next);
             }

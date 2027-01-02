@@ -1317,7 +1317,39 @@ fn phobos_harvester_unload_branch_covers_links_unload_and_deploy_no_tiberium() {
     assert!(branch(true, false, false, false), "radio link");
     assert!(branch(false, true, false, false), "active unload");
     assert!(branch(false, false, true, true), "loaded Deploy.NoTiberium");
-    assert!(!branch(false, false, true, false), "empty Deploy.NoTiberium");
+    assert!(
+        !branch(false, false, true, false),
+        "empty Deploy.NoTiberium"
+    );
     assert!(!branch(false, false, false, true), "loaded without the key");
     assert!(!branch(false, false, false, false), "plain deployer");
+}
+
+#[test]
+fn phobos_deploy_no_passenger_requires_idle_handler_state() {
+    use super::mission_handlers::phobos_simple_deployer_skips_passengers as skips;
+    use crate::rules::ini_parser::IniFile;
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n[VehicleTypes]\n0=SDEP\n\
+         [SDEP]\nStrength=100\nPassengers=2\nIsSimpleDeployer=yes\n\
+         Deploy.NoPassenger=yes\nDeploy.SkipPassengerUnload=no\n",
+    ))
+    .unwrap();
+    let object = rules.object("SDEP").expect("SDEP");
+    assert!(skips(object, 0, Some(0)));
+    assert!(
+        !skips(object, 0, Some(1)),
+        "non-idle handler keeps transport arm"
+    );
+    assert!(!skips(object, 0, None));
+    assert!(!skips(object, 1, Some(0)));
+
+    let always = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n[VehicleTypes]\n0=SDEP\n\
+         [SDEP]\nStrength=100\nPassengers=2\nIsSimpleDeployer=yes\n\
+         Deploy.NoPassenger=no\nDeploy.SkipPassengerUnload=yes\n",
+    ))
+    .unwrap();
+    let object = always.object("SDEP").expect("SDEP");
+    assert!(skips(object, 1, Some(3)));
 }

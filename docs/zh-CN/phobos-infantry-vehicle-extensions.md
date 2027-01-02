@@ -30,16 +30,19 @@ Phobos 时保持关闭。
 ## 载具
 
 - `AmphibiousEnter=` / `AmphibiousUnload=`（类型优先，回退 `[General]`，默认
-  `false`）允许单位在水面进入或离开运输载具。启用后，运输载具在水面卸载不会
-  再被迫驶回岸边。
+  `false`）允许单位在水面进入或离开运输载具。启用 `AmphibiousUnload` 时，
+  卸载按当前运输格地形对首位乘客 `SpeedType` 的地面代价判断；乘客无法通过
+  当前格时，载具按该乘客的 `SpeedType` 与 `MovementZone` 寻找可通行格，并对
+  每位剩余乘客重新判断。寻岸失败时走无法卸载分支，不再写入空坐标。
 - `Ammo.AutoDeployMinimumAmount=`、`Ammo.AutoDeployMaximumAmount=`、
   `Ammo.DeployUnlockMinimumAmount=`、`Ammo.DeployUnlockMaximumAmount=`
   （默认 `-1` 禁用）按剩余弹药限制自动部署与部署准入；单位 AI 据此排入或
-  取消 `Unload`。
+  取消 `Unload`，取消空中简单部署载具的着陆时会把 Jumpjet 恢复为升空状态。
 - `Ammo.AddOnDeploy=` 继续沿用现有简单部署的弹药增减。
 - `Image.ConditionYellow=` / `Image.ConditionRed=` 与
   `WaterImage.ConditionYellow=` / `WaterImage.ConditionRed=` 指定受损与水中
-  受损时使用的类型名，并保留在类型数据上供表现层使用。
+  受损时使用的类型名。只接受已注册的载具类型，且本地玩家必须清楚看到真实
+  单位才会切换；SHP 目标没有已加载图像时保留原图。
 - `JumpjetTilt=` 及 `JumpjetTilt.ForwardAccelFactor=`、
   `JumpjetTilt.ForwardSpeedFactor=`、`JumpjetTilt.SidewaysRotationFactor=`、
   `JumpjetTilt.SidewaysSpeedFactor=` 未设时回退 `[AudioVisual]`（默认关闭，
@@ -50,9 +53,11 @@ Phobos 时保持关闭。
   Phobos `Hooks.MatrixOp.cpp` 的阴影分支使用未量化的原始计算角度，只有任一
   角度绝对值达到 `0.005` 时才依次绕 X/Y 轴旋转阴影矩阵，并按该角度重建含
   车身遮罩与高清覆盖的阴影模板；低于阈值时保留未旋转的静态阴影。
-- `TurretResponse=` 决定载具失去目标后炮塔是否复位。未设时沿用原生判定：
-  `Speed=0` 或 `MovementRestrictedTo` 不符时不复位；设为 `true` 可覆盖该判定
-  使其复位，`false` 则始终不复位。
+- `TurretResponse=` 决定载具失去目标后炮塔是否复位。未设时沿用 Phobos
+  `FootExt::CannotMove` 判定：`Speed=0`、驾驶员死亡或 `MovementRestrictedTo`
+  不符时不复位；被 `LocomotorSource` 举起、以及非 Jumpjet 单位位于 `Tunnel`
+  地形时允许复位，水面/海滩桥面按 `Road` 比较；设为 `true` 可覆盖判定使其
+  复位，`false` 则始终不复位。
 - `FireUp=`、`FireUp.ResetInRetarget=`（ART，默认 `-1`、`true`）为无炮塔 SHP
   载具控制开火动作：开火前启动原生开火帧计数并等待动画到达 `FireUp` 帧再发射；
   非 `OpportunityFire` 单位移动中取消开火动作，重新指定目标时按
@@ -65,6 +70,7 @@ Phobos 时保持关闭。
 - `HoverDrownable=`（类型优先，回退 `[General]`，默认 `true`）决定悬浮单位在
   水面瘫痪后是否沉没。
 - `DefaultMirageDisguises=` 替换该载具的幻影伪装池，未设时使用 `[General]`。
+  未知地形名会在场景随机抽取前被丢弃；有效地形为空时不换伪装且不消耗 RNG。
 - `ExtraTurretCount=`、`ExtraTurretOffsetN=`、`BurstPerTurret=` 用于多炮塔开火
   几何与表现。每个附加炮塔与炮管槽都有独立的后坐分量
   （`Ext/Unit/Body.cpp:423-460`）：每发按 `BurstPerTurret` 选择炮塔分量，按

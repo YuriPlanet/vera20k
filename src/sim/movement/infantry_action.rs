@@ -117,7 +117,8 @@ pub(crate) const DO_STRUGGLE: i32 = crate::rules::infantry_sequence::DO_STRUGGLE
 /// `SecondaryFireSequenceLandOnly` resolves true (its default), so a swimming
 /// man fires his secondary weapon with the water sequence; `false` keeps
 /// Yuri's Revenge's own behaviour of playing the land sequence above water.
-/// The same hook's `OnlyUseLandSequences` early-out is a separate residual.
+/// The same hook's `OnlyUseLandSequences` early-out returns the requested
+/// record unchanged for every action when enabled.
 pub(crate) fn remap_water_action(
     requested: i32,
     npatch_fixes: bool,

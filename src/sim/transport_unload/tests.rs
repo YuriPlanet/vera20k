@@ -10,8 +10,8 @@ use crate::sim::command::Command;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::ground_pose::foot_set_location_marked;
 use crate::sim::passenger::PassengerRole;
-use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::LandType;
+use crate::sim::pathfinding::PathGrid;
 use crate::sim::world::effective_shared_cell_dummy;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::install_fixture_path_grid;
@@ -570,7 +570,12 @@ fn hover_unload_failed_shore_search_assigns_the_retained_fallback_cell() {
             .unwrap()
             .test_set_native_allocated_cells(&allocated);
         let frame = fx.frame();
-        let (entity, mission) = fx.sim.substrate.entities.get_mut_with_mission(lcrf).unwrap();
+        let (entity, mission) = fx
+            .sim
+            .substrate
+            .entities
+            .get_mut_with_mission(lcrf)
+            .unwrap();
         mission.set_current_for_test(MissionId::from_known(MissionType::Unload), frame);
         entity
             .position
@@ -1320,6 +1325,15 @@ fn phobos_no_queue_rules(patch: &str) -> RuleSet {
     ))
 }
 
+fn set_land_rules(fx: &mut Fixture) {
+    fx.sim
+        .map
+        .resolved_terrain
+        .as_mut()
+        .unwrap()
+        .set_land_speed_rules_for_test(&fx.rules.terrain_rules);
+}
+
 fn set_eject_state(fx: &mut Fixture, carrier: u64) {
     fx.sim.session.set_binary_frame_for_test(100);
     fx.sim
@@ -1906,4 +1920,114 @@ fn a_landed_jumpjet_turns_both_headings_to_unload_with_phobos() {
         );
         assert_ne!(flight.current(100), exit);
     }
+}
+
+#[test]
+fn amphibious_unload_ejects_on_open_water_with_passenger_speed_cost() {
+    let mut fx = Fixture::new(|_, _| true);
+    fx.rules = rules_with_patch(
+        "[General]\nPhobos=yes\nAmphibiousUnload=yes\n\
+             [Water]\nFoot=0%\nTrack=0%\nWheel=0%\nFloat=100%\n\
+             Amphibious=100%\nFloatBeach=100%\nHover=100%\n\
+             [E1]\nSpeedType=Amphibious\nMovementZone=Amphibious\n",
+    );
+    set_land_rules(&mut fx);
+    let carrier = fx.spawn("LCRF", 20, 20, 0);
+    let passengers = fx.board(carrier, 1);
+    fx.sim.session.set_binary_frame_for_test(100);
+    fx.sim
+        .substrate
+        .mission_assign_exact(carrier, MissionId::from_known(MissionType::Unload), 100)
+        .unwrap();
+    let mut first_delay = None;
+    for _ in 0..12 {
+        let delay = super::unit_mission_unload(
+            &mut fx.sim,
+            &fx.rules,
+            carrier,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        first_delay.get_or_insert(delay);
+        if fx.revealed(passengers[0]) {
+            break;
+        }
+    }
+    assert_eq!(
+        first_delay,
+        Some(1),
+        "a valid AmphibiousUnload passenger skips the move-to-land branch"
+    );
+    assert!(
+        fx.revealed(passengers[0]),
+        "the passenger actually leaves on a pure-water map"
+    );
+}
+
+#[test]
+fn amphibious_unload_checks_the_first_passenger_speed_type() {
+    let mut fx = Fixture::new(|_, _| true);
+    fx.rules = rules_with_patch(
+        "[General]\nPhobos=yes\nAmphibiousUnload=yes\n\
+             [Water]\nFoot=0%\nTrack=0%\nWheel=0%\nFloat=100%\n\
+             Amphibious=100%\nFloatBeach=100%\nHover=100%\n",
+    );
+    set_land_rules(&mut fx);
+    let carrier = fx.spawn("LCRF", 20, 20, 0);
+    let passengers = fx.board(carrier, 1);
+    assert!(
+        !super::transport_can_unload_now(
+            &fx.sim.substrate.entities,
+            &fx.sim.interner,
+            &fx.rules,
+            &fx.sim.map,
+            carrier,
+            Some(passengers[0]),
+        ),
+        "a Foot passenger has zero Water ground cost"
+    );
+    fx.sim.session.set_binary_frame_for_test(100);
+    fx.sim
+        .substrate
+        .mission_assign_exact(carrier, MissionId::from_known(MissionType::Unload), 100)
+        .unwrap();
+    let delay = super::unit_mission_unload(
+        &mut fx.sim,
+        &fx.rules,
+        carrier,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert_ne!(
+        delay,
+        super::WAIT_MOVING_FRAMES,
+        "an all-water failed shore search takes the Phobos CannotUnload tail"
+    );
+    assert!(!fx.revealed(passengers[0]));
+}
+
+#[test]
+fn no_queue_amphibious_unload_empties_on_open_water() {
+    let mut fx = Fixture::new(|_, _| true);
+    fx.rules = rules_with_patch(
+        "[General]\nPhobos=yes\nNoQueueUpToEnter=yes\nNoQueueUpToUnload=yes\n\
+             AmphibiousUnload=yes\n\
+             [Water]\nFoot=0%\nTrack=0%\nWheel=0%\nFloat=100%\n\
+             Amphibious=100%\nFloatBeach=100%\nHover=100%\n\
+             [E1]\nSpeedType=Amphibious\nMovementZone=Amphibious\n",
+    );
+    set_land_rules(&mut fx);
+    let carrier = fx.spawn("LCRF", 20, 20, 0);
+    let passengers = fx.board(carrier, 2);
+    set_eject_state(&mut fx, carrier);
+    let delay = super::unit_mission_unload(
+        &mut fx.sim,
+        &fx.rules,
+        carrier,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert_ne!(delay, super::WAIT_MOVING_FRAMES);
+    assert!(
+        passengers.iter().all(|&id| fx.revealed(id)),
+        "each next passenger is rechecked and may leave on the same water cell"
+    );
+    assert!(fx.cargo_ids(carrier).is_empty());
 }

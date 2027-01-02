@@ -12,7 +12,8 @@ use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 
 fn mirage(destination: Option<DriveCoord>) -> (Simulation, RuleSet) {
     let mut rules = RuleSet::from_ini(&IniFile::from_str(
-        "[VehicleTypes]\n0=MGTK\n[MGTK]\nStrength=400\nSpeed=6\nCanDisguise=yes\nDisguiseWhenStill=yes\n",
+        "[VehicleTypes]\n0=MGTK\n[MGTK]\nStrength=400\nSpeed=6\nCanDisguise=yes\nDisguiseWhenStill=yes\n\
+         [TerrainTypes]\n0=TREE01\n[TREE01]\nStrength=200\n",
     ))
     .expect("rules");
     rules.general.default_mirage_disguises = vec!["TREE01".to_string()];
@@ -42,6 +43,76 @@ fn disguised(sim: &Simulation) -> bool {
         .get(1)
         .and_then(|entity| entity.disguise_state())
         .is_some_and(|disguise| disguise.is_disguised())
+}
+
+#[test]
+fn empty_or_unregistered_mirage_pool_neither_draws_nor_disguises() {
+    let (mut sim, mut rules) = mirage(None);
+    sim.session.set_binary_frame_for_test(100);
+    let before = sim.scenario_rng.logical_state();
+    rules.general.default_mirage_disguises.clear();
+    update_unit_disguise(
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        1,
+        &rules,
+    )
+    .expect("empty pool keeps its no-disguise state");
+    assert!(!disguised(&sim));
+    assert_eq!(
+        sim.scenario_rng.logical_state(),
+        before,
+        "empty pool must not consume a Scenario draw"
+    );
+
+    rules.general.default_mirage_disguises = vec!["NO_SUCH_TREE".to_string()];
+    update_unit_disguise(
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        1,
+        &rules,
+    )
+    .expect("unregistered terrain names are dropped");
+    assert!(!disguised(&sim));
+    assert_eq!(
+        sim.scenario_rng.logical_state(),
+        before,
+        "an all-invalid pool must not consume a Scenario draw"
+    );
+
+    rules.general.default_mirage_disguises = vec!["NO_SUCH_TREE".to_string(), "TREE01".to_string()];
+    update_unit_disguise(
+        &mut sim.substrate,
+        &mut sim.interner,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.house_alliances,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        1,
+        &rules,
+    )
+    .expect("valid terrain remains selectable beside an invalid entry");
+    assert!(disguised(&sim));
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(1)
+            .and_then(|entity| entity.disguise_state())
+            .and_then(|state| state.type_id())
+            .map(|id| sim.interner.resolve(id)),
+        Some("TREE01")
+    );
 }
 
 /// Original7468CD tests IsDisguised before setting the acquisition flag;

@@ -38,16 +38,23 @@ batch. Keys read through `phobos_read` remain off when Phobos is not active.
 
 - `AmphibiousEnter=` / `AmphibiousUnload=` (per type, fallback
   `[General]`, default `false`) let units enter or leave a transport on water.
-  For unloading, water no longer sends the transport back to the shoreline
-  when enabled.
+  With `AmphibiousUnload` on, unloading checks the transport cell's ground cost
+  for the first passenger's `SpeedType`; a passenger that cannot traverse the
+  current cell makes the transport seek a passable cell using that passenger's
+  `SpeedType` and `MovementZone`, and each remaining passenger is rechecked.
+  A failed shore search takes the cannot-unload tail instead of assigning an
+  empty cell.
 - `Ammo.AutoDeployMinimumAmount=`, `Ammo.AutoDeployMaximumAmount=`,
   `Ammo.DeployUnlockMinimumAmount=`, and `Ammo.DeployUnlockMaximumAmount=`
   (default `-1`, disabled) gate automatic deployment and deployment admission
-  by remaining ammo. The Unit AI queues/cancels `Unload` accordingly.
+  by remaining ammo. The Unit AI queues/cancels `Unload` accordingly; cancelling
+  an airborne simple deployer's Jumpjet landing restores `Ascending`.
 - `Ammo.AddOnDeploy=` adds to the existing simple-deploy ammo adjustment.
 - `Image.ConditionYellow=` / `Image.ConditionRed=` and
   `WaterImage.ConditionYellow=` / `WaterImage.ConditionRed=` name the type
-  used for damaged and water-damaged SHP/VXL images.
+  used for damaged and water-damaged SHP/VXL images. Only registered Vehicle
+  types are accepted and the swap requires the local player to clearly see the
+  real unit; an SHP target without a loaded image keeps the previous image.
 - `JumpjetTilt=` and `JumpjetTilt.ForwardAccelFactor=`,
   `JumpjetTilt.ForwardSpeedFactor=`, `JumpjetTilt.SidewaysRotationFactor=`,
   `JumpjetTilt.SidewaysSpeedFactor=` default to
@@ -64,9 +71,11 @@ batch. Keys read through `phobos_read` remain off when Phobos is not active.
   coverage, for that angle. Below the threshold the untilted static shadow is
   kept.
 - `TurretResponse=` controls whether a vehicle without a target returns its
-  turret to the hull. When unset, the native condition applies: `Speed=0` or a
-  `MovementRestrictedTo` mismatch keeps the turret where it points; `true`
-  overrides that condition.
+  turret to the hull. When unset, Phobos' `FootExt::CannotMove` condition
+  applies: `Speed=0`, a killed driver, or a `MovementRestrictedTo` mismatch
+  keeps the turret where it points, while a `LocomotorSource` lift and a
+  non-Jumpjet `Tunnel` cell allow the return and a bridge over Water or Beach
+  compares as `Road`; `true` overrides that condition.
 - `FireUp=` and `FireUp.ResetInRetarget=` (ART; default `-1`, `true`) control
   the firing animation of turretless SHP vehicles: the native firing frame
   counter runs before firing and the shot waits until the animation reaches the
@@ -82,7 +91,9 @@ batch. Keys read through `phobos_read` remain off when Phobos is not active.
 - `HoverDrownable=` (per type, fallback `[General]`, default `true`) decides
   whether a disabled hover unit drowns on water.
 - `DefaultMirageDisguises=` replaces `[General] DefaultMirageDisguises=` for
-  this vehicle's mirage disguise picks.
+  this vehicle's mirage disguise picks. Unknown terrain names are dropped before
+  the Scenario draw; a pool with no valid terrain leaves the unit undisguised
+  and consumes no RNG.
 - `ExtraTurretCount=`, `ExtraTurretOffsetN=`, and `BurstPerTurret=` drive
   multi-turret firing geometry and presentation. Every extra turret and barrel
   slot has its own recoil component (`Ext/Unit/Body.cpp:423-460`): each shot

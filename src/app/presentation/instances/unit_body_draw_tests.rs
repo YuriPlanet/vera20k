@@ -898,3 +898,69 @@ Turret=no
         "a section without the key never swaps"
     );
 }
+
+#[test]
+fn damaged_image_requires_a_registered_visible_vehicle() {
+    let rules_for = |target: &str| {
+        let mut rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\nPhobos=yes\n[VehicleTypes]\n0=TANK\n1=ALT\n[InfantryTypes]\n0=E1\n\
+             [TANK]\nStrength=400\nImage.ConditionRed={target}\n\
+             [ALT]\nStrength=300\n\
+             [E1]\nStrength=125\n"
+        )))
+        .unwrap();
+        rules.set_phobos_for_test(true);
+        rules
+    };
+    let bad_unknown = rules_for("MISSING");
+    let bad_infantry = rules_for("E1");
+    let valid = rules_for("ALT");
+    let mut interner = crate::sim::intern::test_interner();
+    let type_ref = interner.intern("TANK");
+    let mut entity =
+        crate::sim::game_entity::GameEntity::test_default(1, "TANK", "Americans", 0, 0);
+    entity.set_type_ref_for_test(type_ref);
+    let record = |entity: &crate::sim::game_entity::GameEntity, rules: &RuleSet| {
+        let mut record = ObjectRecord::of_test_in(entity, None, rules);
+        record.health = crate::sim::combat::Health::new(50);
+        record
+    };
+
+    let record_bad = record(&entity, &bad_unknown);
+    assert_eq!(
+        super::condition_image_type(&record_bad, &interner, Some(&bad_unknown), None, 0),
+        None,
+        "unknown type names are discarded"
+    );
+    let record_bad = record(&entity, &bad_infantry);
+    assert_eq!(
+        super::condition_image_type(&record_bad, &interner, Some(&bad_infantry), None, 0),
+        None,
+        "non-Vehicle targets are discarded"
+    );
+    let record_valid = record(&entity, &valid);
+    assert_eq!(
+        super::condition_image_type(&record_valid, &interner, Some(&valid), None, 0),
+        Some("ALT")
+    );
+
+    let disguise = interner.intern("E1");
+    entity
+        .disguise_mut_for_test()
+        .acquire(0, Some(disguise), None);
+    let mut hidden = record(&entity, &valid);
+    hidden.seen.observer.disguise_cell_present = true;
+    hidden.seen.observer.disguise_owner_visible = false;
+    hidden.seen.observer.detects_disguise = false;
+    assert_eq!(
+        super::condition_image_type(&hidden, &interner, Some(&valid), None, 0),
+        None,
+        "a disguise that hides the real unit blocks the damaged image"
+    );
+    hidden.seen.observer.detects_disguise = true;
+    assert_eq!(
+        super::condition_image_type(&hidden, &interner, Some(&valid), None, 0),
+        Some("ALT"),
+        "a detected disguise shows the real unit again"
+    );
+}

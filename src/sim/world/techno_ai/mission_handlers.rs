@@ -1314,11 +1314,24 @@ pub(super) fn phobos_harvester_unload_branch(
     has_any_link || unloading || (deploy_no_tiberium && loaded)
 }
 
-fn phobos_harvester_takes_unload_branch(
-    sim: &Simulation,
-    id: u64,
-    rules: &RuleSet,
+/// Phobos `Hooks.Unload.cpp:53-56`: `Deploy.NoPassenger` skips the transport
+/// arm only on an empty, state-0 handler; `Deploy.SkipPassengerUnload` wins
+/// regardless of cargo or handler state.
+pub(super) fn phobos_simple_deployer_skips_passengers(
+    object: &crate::rules::object_type::ObjectType,
+    passenger_count: u32,
+    handler_state: Option<u32>,
 ) -> bool {
+    object.is_simple_deployer
+        && !object.harvester
+        && !object.weeder
+        && object.deploys_into.is_none()
+        && object.passengers > 0
+        && (object.deploy_skip_passenger_unload()
+            || (object.deploy_no_passenger() && passenger_count == 0 && handler_state == Some(0)))
+}
+
+fn phobos_harvester_takes_unload_branch(sim: &Simulation, id: u64, rules: &RuleSet) -> bool {
     if !rules.phobos() {
         return false;
     }
@@ -1345,12 +1358,7 @@ fn phobos_harvester_takes_unload_branch(
         .map(|bale| u32::from(bale.value))
         .sum::<u32>()
         > 0;
-    phobos_harvester_unload_branch(
-        has_any_link,
-        unloading,
-        object.deploy_no_tiberium(),
-        loaded,
-    )
+    phobos_harvester_unload_branch(has_any_link, unloading, object.deploy_no_tiberium(), loaded)
 }
 
 fn dispatch_foot_unload(
@@ -1414,20 +1422,19 @@ fn dispatch_foot_unload(
                         entity,
                         rules,
                     );
-                    let skip_passenger_unload = rules.phobos()
-                        && sim
-                            .interner
-                            .object_type(entity.type_ref(), rules)
-                            .is_some_and(|object| {
-                                object.deploy_skip_passenger_unload()
-                                    || (object.deploy_no_passenger()
-                                        && entity.passenger_role().passenger_count() <= 0
-                                        && sim
-                                            .substrate
-                                            .entities
-                                            .mission(id)
-                                            .is_some_and(|mission| mission.handler_state() == 0))
-                            });
+                    let skip_passenger_unload =
+                        rules.phobos()
+                            && sim
+                                .interner
+                                .object_type(entity.type_ref(), rules)
+                                .is_some_and(|object| {
+                                    object.deploy_skip_passenger_unload()
+                                        || (object.deploy_no_passenger()
+                                            && entity.passenger_role().passenger_count() <= 0
+                                            && sim.substrate.entities.mission(id).is_some_and(
+                                                |mission| mission.handler_state() == 0,
+                                            ))
+                                });
                     is_transport && !skip_passenger_unload
                 }) =>
         {
@@ -1447,18 +1454,18 @@ fn dispatch_foot_unload(
                             .interner
                             .object_type(e.type_ref(), rules)
                             .is_some_and(|object| {
-                                object.deploys_into.as_deref().is_some_and(|name| {
-                                    rules.object(name).is_some()
-                                }) && !object.harvester
+                                object
+                                    .deploys_into
+                                    .as_deref()
+                                    .is_some_and(|name| rules.object(name).is_some())
+                                    && !object.harvester
                                     && object.passengers > 0
                                     && (object.deploy_skip_passenger_unload()
                                         || (object.deploy_no_passenger()
                                             && e.passenger_role().passenger_count() <= 0
-                                            && sim
-                                                .substrate
-                                                .entities
-                                                .mission(id)
-                                                .is_some_and(|mission| mission.handler_state() == 0)))
+                                            && sim.substrate.entities.mission(id).is_some_and(
+                                                |mission| mission.handler_state() == 0,
+                                            )))
                             }))
             }) =>
         {
@@ -1478,14 +1485,14 @@ fn dispatch_foot_unload(
                             .interner
                             .object_type(entity.type_ref(), rules)
                             .is_some_and(|object| {
-                                object.is_simple_deployer
-                                    && !object.harvester
-                                    && !object.weeder
-                                    && object.deploys_into.is_none()
-                                    && object.passengers > 0
-                                    && (object.deploy_skip_passenger_unload()
-                                        || (object.deploy_no_passenger()
-                                            && entity.passenger_role().passenger_count() <= 0))
+                                phobos_simple_deployer_skips_passengers(
+                                    object,
+                                    entity.passenger_role().passenger_count(),
+                                    sim.substrate
+                                        .entities
+                                        .mission(id)
+                                        .map(|mission| mission.handler_state()),
+                                )
                             }))
             }) =>
         {

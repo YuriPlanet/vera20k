@@ -55,6 +55,9 @@ original's land sequences above water.
   when it changes the resolution, because it changes which sequence gates the
   shot.
 
-Residual: `[General] OnlyUseLandSequences`, the same hook's early-out that keeps
-every land sequence above water, is not ported. A game that sets it keeps the
-water remap for `Walk`, `Crawl`, `Attack` and `FireProne`.
+`[General] OnlyUseLandSequences` is the same hook's early-out: when enabled,
+`Do_Action` keeps every requested record on water as well, so `Walk`, `Crawl`,
+`Attack` and `FireProne` keep their land sequences instead of taking the water
+remap. VERA20K implements it in `remap_water_action` and the type-level ART
+key is documented in
+[the infantry/vehicle extension page](phobos-infantry-vehicle-extensions.md).

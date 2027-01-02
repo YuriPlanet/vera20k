@@ -3124,6 +3124,18 @@ fn unit_depleted_ammo_actions(
             now,
             &crate::sim::mission::authority::LiveReadyInputProvider { rules },
         );
+        // Phobos `UnitExt::DepletedAmmoActions` cancels an in-air simple
+        // deployer's Jumpjet landing by forcing State back to Ascending.
+        if object.is_simple_deployer
+            && let Some(entity) = sim.substrate.entities.get_mut(id)
+            && entity.landing_for_deploy()
+            && let Some(jet) = entity
+                .locomotor
+                .as_mut()
+                .and_then(|locomotor| locomotor.jumpjet_runtime_mut())
+        {
+            jet.force_ascending();
+        }
         sim.apply_call_follow_ups(rules, effects);
     }
 }
@@ -3215,3 +3227,7 @@ pub(in crate::sim::world) fn off_mission_clear_drops(
         && passive_scan.acquired()
         && PASSIVE_TARGET_CLEAR_MISSIONS.contains(&GameEntity::passive_acquire_mission(mission))
 }
+
+#[cfg(all(test, tests_sim_world_techno))]
+#[path = "common_body_tests.rs"]
+mod tests;

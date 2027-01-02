@@ -2396,7 +2396,7 @@ fn unit_body_draw<'a>(
     }
     // DrawIt73D317 dispatches before Ares' WaterType hook73B4A0 and Phobos'
     // damaged/water condition override hook73B4DA.
-    let model = condition_image_type(entity, interner, rules, cells)
+    let model = condition_image_type(entity, interner, rules, cells, binary_frame)
         .or_else(|| water_image_type(entity, interner, rules, cells))
         .map_or(model, Cow::Borrowed);
     let model_object = drawn_model_object(entity, &model, interner, rules);
@@ -2449,15 +2449,26 @@ pub(super) fn water_image_type<'a>(
 
 /// Phobos `UnitExt::GetUnitTypeExtra`: the damaged type name a SHP VXL
 /// Vehicle draws instead of its own at yellow/red health. Water cells use
-/// `WaterImage.Condition*` without falling back to the land keys.
+/// `WaterImage.Condition*` without falling back to the land keys. The result
+/// is a registered `VehicleType` (other categories and unknown names are
+/// discarded as Phobos' typed `UnitTypeClass*` cast does) and the hook only
+/// runs while the local player clearly sees the unit's real type.
 pub(super) fn condition_image_type<'a>(
     entity: &crate::app::presentation::frame::ObjectRecord,
     interner: &crate::sim::intern::StringInterner,
     rules: Option<&'a crate::rules::ruleset::RuleSet>,
     cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
+    binary_frame: u32,
 ) -> Option<&'a str> {
     let rules = rules.filter(|rules| rules.phobos())?;
-    if !entity.category().is_unit() || entity.is_fully_deployed() {
+    if !entity.category().is_unit()
+        || entity.is_fully_deployed()
+        || crate::render::draw_state::DrawState::draws_disguise(
+            entity,
+            binary_frame,
+            entity.seen.observer,
+        )
+    {
         return None;
     }
     let type_ref = entity
@@ -2469,9 +2480,6 @@ pub(super) fn condition_image_type<'a>(
         crate::rules::object_type::ObjectCategory::Vehicle,
         rules,
     )?;
-    if !rules.phobos() {
-        return None;
-    }
     let on_water = cells.filter(|_| !entity.on_bridge()).is_some_and(|cells| {
         let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
         cells.land_type(cells.lookup_world(x, y))
@@ -2497,11 +2505,14 @@ pub(super) fn condition_image_type<'a>(
         rules.general.condition_red,
         rules.general.condition_yellow,
     );
-    match band {
+    let selected = match band {
         0 => red.or(yellow),
         1 => yellow,
         _ => None,
-    }
+    }?;
+    let selected =
+        rules.object_in_category(crate::rules::object_type::ObjectCategory::Vehicle, selected)?;
+    Some(selected.id.as_str())
 }
 
 /// Resolve a selected model through the object's bound handle when it is
