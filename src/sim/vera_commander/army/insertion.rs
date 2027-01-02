@@ -219,12 +219,24 @@ fn faster_ride(walk: i32, pickup: i32, foot: i32, wheels: i32) -> bool {
         && walk * 256 / a > (walk + pickup) * 256 / b + 90
 }
 
-pub(crate) fn needs_seat(v: &View, p: &Profiles, s: &ArmyState, spy: &Own) -> bool {
+fn needs_seat(v: &View, p: &Profiles, s: &ArmyState, spy: &Own) -> bool {
     spy.mission != Some(MissionType::Capture)
         || s.spy_goals.get(&spy.id).and_then(|&id| v.contact(id)).is_some_and(|e| {
             distance_sq(spy.cell, e.cell) > 8 * 8
                 && p.get(e.type_id).is_some_and(|g| g.spyable)
         })
+}
+
+// An existing car may intercept a walking spy. Only count that
+// spy toward a new purchase for a guarded or failed trip near home.
+pub(crate) fn needs_new_ride(
+    sim: &Simulation, rules: &RuleSet, v: &View, p: &Profiles, s: &ArmyState, spy: &Own,
+) -> bool {
+    spy.mission != Some(MissionType::Capture)
+        || distance_sq(spy.cell, v.base_center) <= 18 * 18
+            && s.spy_goals.get(&spy.id).and_then(|&id| v.contact(id)).is_some_and(|e|
+                distance_sq(spy.cell, e.cell) > 24 * 24
+                    && (guarded(sim, rules, v, p, e) || retry_by_car(v, s, e.id)))
 }
 
 #[test]
@@ -607,7 +619,7 @@ pub(crate) fn book_carrier(
                         !reserved(s, agent) && v.contact(site).is_some_and(|goal|
                             guarded(sim, rules, v, p, goal) || retry_by_car(v, s, site))
                             && v.unit(agent).is_some_and(|w| w.type_id == rider && !w.in_team
-                                && !w.docked && needs_seat(v, p, s, w))
+                                && !w.docked && needs_new_ride(sim, rules, v, p, s, w))
                     }).take(2).count()
                 } else { 0 };
                 let free = v.own.iter().filter(|u| u.type_id == id
@@ -2258,6 +2270,7 @@ fn separate_engineers_board_separate_cars_and_spy_lands_outside_the_base() {
         assert!(!needs_seat(&ground, &p, &booking, &near));
         near.cell = ground.own[1].cell;
         assert!(needs_seat(&ground, &p, &booking, &near));
+        assert!(!needs_new_ride(&sim, &rules, &ground, &p, &booking, &near));
         orders.hold(3);
         assert!(pool(&retry, &orders).is_empty());
     }
