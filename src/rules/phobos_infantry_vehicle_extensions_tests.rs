@@ -182,6 +182,27 @@ fn vehicle_rules_read_and_fall_back_to_general_audio_visual() {
 }
 
 #[test]
+fn default_mirage_disguises_default_token_falls_back_to_general() {
+    let rules = make_rules(
+        "Phobos=yes\nDefaultMirageDisguises=TREE_GLOBAL\n",
+        "",
+        "DefaultMirageDisguises=<DEFAULT>\n",
+        "",
+        "",
+    );
+    let ty = rules.object("VEH").expect("VEH type");
+    assert_eq!(
+        ty.default_mirage_disguises(),
+        None,
+        "NullableVector `<default>` clears the per-type override"
+    );
+    assert_eq!(
+        rules.default_mirage_disguises_for(ty),
+        &["TREE_GLOBAL".to_owned()]
+    );
+}
+
+#[test]
 fn vehicle_art_keys_are_not_read_on_infantry_and_condition_names_clear_on_none() {
     let rules = make_rules(
         "Phobos=yes\n",

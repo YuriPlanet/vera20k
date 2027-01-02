@@ -2666,6 +2666,26 @@ pub(crate) fn slave_deposit(
     }
 }
 
+/// Phobos `NullableIdx<VocClass>` keeps an explicit `none`/`<none>` as a set
+/// null index, so it suppresses the global `[AudioVisual] SlavesFreeSound`
+/// rather than falling back to it. Only a missing unit key falls back.
+fn resolve_slaves_free_sound_name<'a>(
+    global: Option<&'a str>,
+    type_sound: Option<&'a str>,
+) -> Option<&'a str> {
+    match type_sound {
+        Some(name)
+            if name.is_empty()
+                || name.eq_ignore_ascii_case("none")
+                || name.eq_ignore_ascii_case("<none>") =>
+        {
+            None
+        }
+        Some(name) => Some(name),
+        None => global,
+    }
+}
+
 impl Simulation {
     /// RemoveSlave (`0x006B0A20`), from the dying slave's receiver
     /// (`0x0051808E`) and destructor (`0x00517E22`): the last node holding it
@@ -2905,27 +2925,18 @@ impl Simulation {
                 self.interner
                     .object_type(type_ref, rules)
                     .and_then(|object| object.slaved_free_sound())
-                    .map(|name| {
-                        if name.eq_ignore_ascii_case("none")
-                            || name.eq_ignore_ascii_case("<none>")
-                        {
-                            None
-                        } else {
-                            Some(rules.sound_name(name).to_owned())
-                        }
-                    })
             } else {
                 None
             };
-            let sound = match type_sound {
-                Some(type_sound) => type_sound,
-                None => rules
-                    .general
-                    .slaves_free_sound
-                    .as_deref()
-                    .map(|name| rules.sound_name(name).to_owned()),
+            let sound_name = if rules.phobos() {
+                resolve_slaves_free_sound_name(
+                    rules.general.slaves_free_sound.as_deref(),
+                    type_sound,
+                )
+            } else {
+                rules.general.slaves_free_sound.as_deref()
             };
-            if let Some(sound) = sound {
+            if let Some(sound) = sound_name.map(|name| rules.sound_name(name).to_owned()) {
                 self.sound_events.emit(SimSoundEvent::voc_at(
                     sound,
                     &entity.position,
@@ -3252,6 +3263,26 @@ impl crate::sim::world::ObjectSubstrate {
 mod tests {
     use super::*;
     use crate::sim::timer::CdTimer;
+
+    #[test]
+    fn explicit_none_slaves_free_sound_suppresses_global_fallback() {
+        assert_eq!(
+            resolve_slaves_free_sound_name(Some("GlobalFree"), Some("none")),
+            None
+        );
+        assert_eq!(
+            resolve_slaves_free_sound_name(Some("GlobalFree"), Some("<none>")),
+            None
+        );
+        assert_eq!(
+            resolve_slaves_free_sound_name(Some("GlobalFree"), Some("SlaveFree")),
+            Some("SlaveFree")
+        );
+        assert_eq!(
+            resolve_slaves_free_sound_name(Some("GlobalFree"), None),
+            Some("GlobalFree")
+        );
+    }
 
     #[test]
     fn sparse_slave_link_avoids_default_storage_and_roundtrips() {

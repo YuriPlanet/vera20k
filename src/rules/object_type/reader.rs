@@ -1531,6 +1531,15 @@ impl ObjectType {
             },
             default_mirage_disguises: if category == ObjectCategory::Vehicle {
                 phobos_read(|| {
+                    // Phobos `NullableVector<TerrainTypeClass*>::Read` resets
+                    // the override when the whole value is `<default>`; an
+                    // absent/cleared field falls back to `[General]`.
+                    if section
+                        .read_name("DefaultMirageDisguises", 2048)
+                        .is_some_and(|raw| raw.eq_ignore_ascii_case("<default>"))
+                    {
+                        return None;
+                    }
                     crate::rules::laser_trail_type::read_name_tokens(
                         section,
                         "DefaultMirageDisguises",

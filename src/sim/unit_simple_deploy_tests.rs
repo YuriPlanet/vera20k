@@ -1086,3 +1086,40 @@ fn bunkered_unit_skips_the_ammo_deploy_lock() {
         "a tank-bunker occupant skips the ammo deploy lock"
     );
 }
+
+/// Phobos `Deploy.NoTiberium` only runs in the `Mission_Unload` harvester arm
+/// (`Hooks.Unload.cpp`; `0x0073DEEB`), not `CanDeploySlashUnload @ 0x00700D50`.
+/// A loaded miner with another deploy ability must still pass the command
+/// admission and let the Mission_Unload branch decide.
+#[test]
+fn deploy_no_tiberium_does_not_refuse_can_deploy_slash_unload() {
+    let ini = IniFile::from_str(
+        "[General]\nPhobos=yes\n[InfantryTypes]\n[AircraftTypes]\n[BuildingTypes]\n\
+         [VehicleTypes]\n0=LOADMINER\n\
+         [LOADMINER]\nStrength=300\nSpeed=6\nHarvester=yes\nIsSimpleDeployer=yes\n\
+         Deploy.NoTiberium=yes\nStorage=100\n\
+         Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
+         [Unload]\nRate=0.016\n[Guard]\nRate=0.1\n[Clear]\nBuildable=yes\n",
+    );
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &IniFile::from_str("")).unwrap();
+    assert!(rules.phobos());
+    let mut sim = Simulation::with_seed(0);
+    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+    let id = sim
+        .spawn_object("LOADMINER", "Russians", 10, 10, 0, &rules)
+        .unwrap();
+    let bale = crate::sim::miner::CargoBale {
+        tiberium_type: crate::rules::tiberium_type::TiberiumTypeId(0),
+        resource_type: crate::sim::miner::ResourceType::Ore,
+        value: 25,
+    };
+    assert!(
+        sim.update_miner_for_test(id, |miner| miner.set_cargo_for_test(vec![bale]))
+            .is_some(),
+        "the Harvester type carries a Miner record"
+    );
+    assert!(
+        sim.can_deploy_slash_unload(id, &rules),
+        "Deploy.NoTiberium belongs to Mission_Unload, not CanDeploySlashUnload"
+    );
+}

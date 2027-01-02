@@ -22,7 +22,7 @@
 
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
-use crate::rules::locomotor_type::{MovementZone, SpeedType};
+use crate::rules::locomotor_type::{LocomotorKind, MovementZone, SpeedType};
 use crate::rules::terrain_rules::LandType;
 use crate::sim::anim_class::anim_owner_coords;
 use crate::sim::anim_class::set_anim_owner_object;
@@ -203,6 +203,7 @@ impl crate::sim::world::Simulation {
             is_unit,
             source,
             locomotor_powered,
+            hover_locomotor,
         )) = self
             .substrate
             .entities
@@ -226,6 +227,9 @@ impl crate::sim::world::Simulation {
                     e.locomotor
                         .as_ref()
                         .is_some_and(|loco| loco.is_powered()),
+                    e.locomotor
+                        .as_ref()
+                        .is_some_and(|loco| loco.active_kind() == LocomotorKind::Hover),
                 )
             })
         {
@@ -239,7 +243,6 @@ impl crate::sim::world::Simulation {
             let hover_drownable = object_type
                 .as_ref()
                 .is_some_and(|object| rules.hover_drownable_for(object));
-            let speed_type = object_type.as_ref().map(|object| object.speed_type);
             let object_type = object_type.map(|object_type| {
                 (
                     object_type.speed_type,
@@ -265,11 +268,12 @@ impl crate::sim::world::Simulation {
             // Phobos `HoverDrownable`: a Hover unit dropped as a bomb into
             // water clears IsABomb immediately; it drowns when the type/global
             // switch is on and otherwise survives, without the landing tail.
+            // Phobos skips this only for the Hover locomotor's own shutdown
+            // flag (`HoverLocomotionClass` 0x514C07), not a SpeedType match.
             let hover_shutdown = rules.phobos()
                 && is_unit
                 && !locomotor_powered
-                && speed_type
-                    == Some(crate::rules::locomotor_type::SpeedType::Hover)
+                && hover_locomotor
                 && in_water;
             let mut skip_cleanup = false;
             let damage = if let Some((_, _, land_ratio, water_ratio, allow_emp, strength)) =

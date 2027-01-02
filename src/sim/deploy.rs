@@ -332,7 +332,7 @@ impl Simulation {
     /// its running `DeathFrames=` counter. Aircraft EMP remains outside the
     /// ordinary live ground-victim chain.
     pub fn can_deploy_slash_unload(&self, id: u64, rules: &RuleSet) -> bool {
-        let allowed = can_deploy_slash_unload(
+        can_deploy_slash_unload(
             &self.substrate.occupancy,
             &self.substrate.entities,
             &self.interner,
@@ -344,28 +344,7 @@ impl Simulation {
             self.session.binary_frame(),
             id,
             rules,
-        );
-        if !allowed || !rules.phobos() {
-            return allowed;
-        }
-        // Phobos `Deploy.NoTiberium`: a miner carrying ore cannot deploy.
-        let carrying_ore = self
-            .substrate
-            .miners
-            .get(id)
-            .is_some_and(|miner| miner.cargo().iter().any(|bale| bale.value > 0));
-        if !carrying_ore {
-            return true;
-        }
-        let Some(entity) = self.substrate.entities.get(id) else {
-            return allowed;
-        };
-        let Some(object) = self.interner.object_type(entity.type_ref(), rules) else {
-            return allowed;
-        };
-        !(entity.category().is_unit()
-            && (object.harvester || object.weeder)
-            && object.deploy_no_tiberium())
+        )
     }
 }
 
