@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 pub(super) struct Budget {
     damage: BTreeMap<u64, i64>,
     fired: BTreeSet<u64>,
+    contacts: BTreeSet<(u64, u64)>,
 }
 
 impl Budget {
@@ -41,11 +42,18 @@ impl Budget {
             };
             if sim.projectiles().is_detonating(id)
                 || !sim.in_logic_vector(id)
-                || round
-                    .firer_house()
-                    .or(round.payload().source_house())
-                    .or_else(|| sim.entities().get(round.source_id()).map(|e| e.owner()))
-                    != Some(view.owner)
+                || round.payload().area_damage() <= 0
+            {
+                continue;
+            }
+            if view.unit(round.source_id()).is_some() || view.unit(target).is_some() {
+                self.contacts.insert((round.source_id(), target));
+            }
+            if round
+                .firer_house()
+                .or(round.payload().source_house())
+                .or_else(|| sim.entities().get(round.source_id()).map(|e| e.owner()))
+                != Some(view.owner)
             {
                 continue;
             }
@@ -102,7 +110,14 @@ pub(super) enum Choice {
 impl Exchange<'_> {
     // A pursuit begins when a moving opponent is leaving our reach,
     // not when a formation is still approaching a planned objective.
-    fn leaving(&self, u: &Own, e: &Seen, r: i32, last: Option<&LastOrder>) -> bool {
+    fn leaving(
+        &self,
+        u: &Own,
+        e: &Seen,
+        r: i32,
+        last: Option<&LastOrder>,
+        budget: &Budget,
+    ) -> bool {
         use crate::sim::components::NavTargetRef;
         let d = distance_sq(u.cell, e.cell);
         if d <= r * r {
@@ -114,24 +129,10 @@ impl Exchange<'_> {
         let locked =
             self.locked(u, e) || last.is_some_and(|o| o.kind == ATTACK && o.target == e.id);
         // An attack order also exists while approaching from far away.
-        // Only extend the edge check across a long gap if a weapon is
-        // still cycling from the exchange. BREAK_CONTACT above persists
-        // independently of the distance and the reload timer.
-        let fired = |id| {
-            self.sim
-                .entities()
-                .rearm_timer(id)
-                .is_some_and(|timer| timer.remaining(self.sim.session().binary_frame() as i32) > 0)
-        };
+        // Outside the edge, require evidence of fire between this pair.
+        // A reload timer might refer to a shot at a different opponent.
         let traded = locked
-            && (fired(u.id)
-                || self
-                    .sim
-                    .entities()
-                    .attack_target_of(e.id)
-                    .and_then(|t| t.object_id())
-                    == Some(u.id)
-                    && fired(e.id));
+            && (budget.contacts.contains(&(u.id, e.id)) || budget.contacts.contains(&(e.id, u.id)));
         (traded || d <= (r + 2).pow(2))
             && self
                 .sim
@@ -212,7 +213,7 @@ impl Exchange<'_> {
             p.ground_range
         }
         .clamp(1, 64);
-        let leaving = self.leaving(u, goal, range, last);
+        let leaving = self.leaving(u, goal, range, last, budget);
         if !leaving && distance_sq(u.cell, goal.cell) > (range + 1).pow(2) {
             return None;
         }
@@ -439,6 +440,12 @@ fn local_volleys_split_ground_air_and_surface_fire_before_orders() {
             vec![fresh, fresh, fresh],
             "already covered {name}"
         );
+        let p = Profiles::new(sim.interner(), r);
+        let v = View::read(&sim, r, &p, owner, true, true).unwrap();
+        let mut budget = Budget::default();
+        budget.launched(&sim, r, &v, &p);
+        assert!(budget.contacts.contains(&(ids[0], victim)));
+        assert!(!budget.contacts.contains(&(ids[0], fresh)));
     }
 }
 
@@ -498,7 +505,11 @@ fn a_retreating_peer_cannot_pull_a_lone_tank_out_of_line() {
             target: victim,
             frame: 0,
         };
-        assert!(!exchange.leaving(&unit, &distant, range, Some(&last)));
+        let mut budget = Budget::default();
+        budget.contacts.insert((gun, 9999));
+        assert!(!exchange.leaving(&unit, &distant, range, Some(&last), &budget));
+        budget.contacts.insert((gun, victim));
+        assert!(exchange.leaving(&unit, &distant, range, Some(&last), &budget));
         orders.attack(&mut state, &[&unit], v.contact(victim).unwrap());
         let cmd = &orders.groups()[0][0].payload;
         assert_eq!(matches!(cmd, Command::Attack { .. }), reinforced, "{cmd:?}");
