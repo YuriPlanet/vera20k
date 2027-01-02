@@ -89,8 +89,8 @@ pub(crate) mod rewards;
 mod staging;
 pub(crate) mod insertion;
 pub(crate) mod captured_sites;
-mod superweapons;
-pub(crate) use superweapons::sphere_eta;
+pub(super) mod superweapons;
+
 pub(super) mod tactics;
 pub(crate) use obstacles::StructureAvoidance;
 pub(crate) use bridges::{blew, hut_given_up, usable_hut};
@@ -554,6 +554,25 @@ struct Band<'a> {
     units: Vec<&'a Own>,
     value: i64,
     center: (u16, u16),
+}
+
+fn remembered_buildings(
+    memory: &Memory,
+    profiles: &Profiles,
+    tuning: &BrainTuning,
+) -> Vec<(u64, (u16, u16), InternedId)> {
+    memory
+        .objects
+        .iter()
+        .filter(|(_, object)| object.building)
+        .filter(|(_, object)| {
+            profiles
+                .get(object.type_id)
+                .is_some_and(|p| !p.is_wall && (!p.is_insignificant
+                    || tuning.next_gen && p.tech_site == Some(TechSite::Outpost)))
+        })
+        .map(|(&id, object)| (id, object.cell, object.type_id))
+        .collect()
 }
 
 fn bands<'a>(sim: &Simulation, profiles: &Profiles, walkers: &[&'a Own]) -> Vec<Band<'a>> {
@@ -1516,6 +1535,10 @@ pub(crate) fn think_keeping(
     if tuning.kite_air {
         kite::kite_air(sim, tuning.next_gen, view, profiles, state, orders, log);
     }
+    // Finish urgent evasions before reserving stationary raid shots.
+    if tuning.next_gen {
+        transports::hold_raid_targets(sim, rules, view, profiles, state, orders);
+    }
     tactics::manage_siege_choppers(sim, view, profiles, tuning, state, orders, log);
     // The enemy fire its units go around (`Routes=`).
     if tuning.repulses {
@@ -1551,6 +1574,9 @@ pub(crate) fn think_keeping(
     let mut naval = Vec::new();
     let mut strike = Vec::new();
     for unit in view.army() {
+        if orders.warp_member(unit.id) {
+            continue;
+        }
         if line_guard::enabled(tuning) && orders.held(unit.id)
             && profiles.get(unit.type_id).is_some_and(line_guard::guard)
         {
@@ -1564,6 +1590,7 @@ pub(crate) fn think_keeping(
             continue;
         }
         match unit.kind {
+            Kind::Vehicle if tuning.next_gen && superweapons::charging(state, unit) => orders.hold(unit.id),
             Kind::Infantry | Kind::Vehicle if shuttle != Some(unit.id) => walkers.push(unit),
             Kind::Air if airport_bound(profiles, unit) => strike.push(unit),
             Kind::Air => fliers.push(unit),
@@ -1573,18 +1600,7 @@ pub(crate) fn think_keeping(
     }
     let (enemy_units, enemy_defenses) = view.known_enemy(memory, profiles);
 
-    let enemy_buildings: Vec<(u64, (u16, u16), InternedId)> = memory
-        .objects
-        .iter()
-        .filter(|(_, object)| object.building)
-        .filter(|(_, object)| {
-            profiles
-                .get(object.type_id)
-                .is_some_and(|p| !p.is_wall && (!p.is_insignificant
-                    || tuning.next_gen && p.tech_site == Some(TechSite::Outpost)))
-        })
-        .map(|(&id, object)| (id, object.cell, object.type_id))
-        .collect();
+    let enemy_buildings = remembered_buildings(memory, profiles, tuning);
     let enemy_home = enemy_buildings
         .iter()
         .min_by_key(|(_, cell, _)| distance_sq(*cell, view.base_center))
@@ -2555,10 +2571,12 @@ pub(crate) fn think_keeping(
         state,
         orders,
         &main,
+        &naval,
         &enemy_buildings,
         log,
     );
     if !chrono_taken.is_empty() {
+        naval.retain(|ship| !chrono_taken.contains(&ship.id));
         main.retain(|unit| !chrono_taken.contains(&unit.id));
         state.wave.retain(|id| !chrono_taken.contains(id));
         state.relief.retain(|id| !chrono_taken.contains(id));
@@ -2942,6 +2960,21 @@ pub(crate) fn think_keeping(
             army_centroid: centroid(&land).unwrap_or(state.rally),
             retreat_frame: state.retreat_frame,
             advancing,
+            // A new assembly can start while the previous squad is still
+            // in transit. Only a new launch supersedes its cover request.
+            drop_request: (!chrono_taken.is_empty()).then(|| {
+                orders.groups().iter().flatten().find_map(|e| match e.payload {
+                    Command::LaunchSuperWeapon {sw_type_id,target_rx,target_ry}
+                        if rules.super_weapon(sim.interner().resolve(sw_type_id))
+                            .is_some_and(|s|s.kind==crate::rules::superweapon_type::SuperWeaponKind::ChronoWarp)
+                        =>Some((frame,(target_rx,target_ry))),
+                    _=>None,
+                })
+            }).flatten().or_else(|| {
+                sim.houses().get(&view.owner).and_then(|h|h.vera_commander())
+                    .and_then(|s|s.team.report?.drop_request)
+                    .filter(|&(since,_)|frame.saturating_sub(since)<=180)
+            }),
         }
     });
     (outlook, team_report)

@@ -230,7 +230,10 @@ pub(crate) struct Profile {
     pub is_weapons_factory: bool,
     pub is_power_plant: bool,
     pub invisible: bool,
+    pub disguise_when_still: bool,
     pub building_worth: i64,
+    pub discounts_production: bool,
+    pub boosts_ore: bool,
     pub naval_vehicle: bool,
     /// A mobile siege gun for a Chronosphere strike.
     pub chrono_striker: bool,
@@ -753,6 +756,11 @@ impl Profile {
                     .any(|id| id.eq_ignore_ascii_case(&object.id)),
             invisible: object.invisible
                 || (object.category == ObjectCategory::Building && object.invisible_in_game),
+            discounts_production: object.factory_plant && object.cost_bonuses.iter()
+                .any(|factor| factor.bits() < 1.0_f32.to_bits()),
+            boosts_ore: object.ore_purifier
+                && (1..f32::INFINITY.to_bits()).contains(&rules.general.purifier_bonus.bits()),
+            disguise_when_still: object.disguise_when_still,
             building_worth: {
                 let cost = i64::from(object.cost.max(100));
                 if object.construction_yard {
@@ -1186,6 +1194,7 @@ impl Profile {
             && self.flies
             && self.walking_vs.iter().any(|&rate| rate > 0)
     }
+
 
     pub(crate) fn siege_breaker(&self, tuning: &crate::rules::vera_ai::BrainTuning) -> bool {
         !self.stays_mobile(tuning)

@@ -374,9 +374,38 @@ impl ArmyState {
     }
 }
 
+/// Production forecast only. Both endpoints are selected from the live
+/// battlefield when the sphere is ready.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct WarpPlan {
+    pub eta: i32,
+    pub review: u32,
+    pub striker: Option<InternedId>,
+    pub cover: Option<InternedId>,
+    pub net: i64,
+}
+
+/// A single production and assembly commitment for the current shield charge.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct CurtainParty {
+    pub unit_type: InternedId,
+    pub target: u64,
+    pub center: Option<(u16, u16)>,
+    pub members: Vec<u64>,
+    pub requested_until: u32,
+    pub last_target: u32,
+    pub ready_since: Option<u32>,
+    pub wanted: u8,
+}
+
 /// The army's state between thinks.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ArmyState {
+    #[serde(default)]
+    pub curtain_party: Option<CurtainParty>,
+    /// First think holding a ready curtain, sphere, missile or storm for a partner.
+    #[serde(default)]
+    pub pair_wait: [Option<u32>; 4],
     pub mode: Mode,
     pub mode_frame: u32,
     /// The enemy building the attack aims at.
@@ -400,6 +429,8 @@ pub struct ArmyState {
     pub insertion_retry: u32,
     /// Whether its land units reach the enemy base, and when it last looked.
     pub land_reach: Option<bool>,
+    #[serde(default)]
+    pub warp_plan: Option<WarpPlan>,
     pub naval_reach: Option<bool>,
     pub reach_frame: u32,
     pub reach_cell: (u16, u16),
@@ -533,6 +564,10 @@ pub struct ArmyState {
     /// Infantry a drop set down, and the enemy building each goes for.
     #[serde(default)]
     pub raiders: BTreeMap<u64, u64>,
+    /// Members of a warp launched with enough siege guns to focus on structures.
+    /// Keep the launch decision through casualties and across save/load.
+    #[serde(default)]
+    pub demolition_raid: Vec<u64>,
     /// A drop would pay with a flying transport the army does not have:
     /// its war factory builds one.
     #[serde(default)]
@@ -735,6 +770,9 @@ pub struct TeamReport {
     pub retreat_frame: u32,
     /// True while this member's active advance has a live progressing wave.
     pub advancing: bool,
+    /// Last friendly armor drop announced for allied protection.
+    #[serde(default)]
+    pub drop_request: Option<(u32, (u16, u16))>,
 }
 
 /// Per-member assignment in a [`TeamPlan`]: house id, role, and target sector cell.

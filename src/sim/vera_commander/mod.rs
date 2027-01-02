@@ -235,6 +235,8 @@ pub fn run_vera_commanders(
     effects: &mut FrameEffects<'_>,
 ) -> bool {
     let frame = sim.session().battle_frame();
+    // Observe the actual warp, including frames between strategic thinks.
+    let shielded = army::superweapons::allied::cover_landings(sim, rules, effects);
     let due: Vec<_> = sim
         .houses()
         .order()
@@ -243,7 +245,8 @@ pub fn run_vera_commanders(
             let house = sim.houses().get(&owner)?;
             if house.is_defeated()
                 || !house.plays_commander()
-                || house.vera_commander()?.next_think > frame
+                || (house.vera_commander()?.next_think > frame
+                    && !army::superweapons::allied::just_landed(sim, &house.vera_commander()?.army))
             {
                 return None;
             }
@@ -263,7 +266,7 @@ pub fn run_vera_commanders(
         })
         .collect();
     if due.is_empty() {
-        return army::specialists::between(sim, rules, effects, &[])
+        return shielded | army::specialists::between(sim, rules, effects, &[])
             | mirage::respond(sim, rules, effects);
     }
     // Alliance-level team coordination runs before individual thinks so all
@@ -426,9 +429,24 @@ pub fn run_vera_commanders(
 
     // Phase 3 (serial deterministic commit in exact house order).
     let mut spawned = false;
+    let mut removals = Vec::new();
     for mut job in jobs {
+        if !job.state.team.report.as_ref().is_some_and(|r| {
+            r.drop_request.is_some_and(|(at, _)| at == frame)
+        }) && !army::superweapons::allied::claim_removal(
+            sim, rules, job.owner, &mut job.groups, &mut removals,
+        ) {
+            job.log.retain(|line| !line.starts_with("superweapon: Chronosphere "));
+        }
         cache.houses.insert(job.owner, job.scratch);
         job.state.next_think = next_think(frame, job.tuning.think_frames, group);
+        // The binary countdown reaches zero one tick before the ready flag.
+        // Survey the actual square on that frame, even between regular thinks.
+        if let Some(plan) = job.state.army.warp_plan
+            && plan.net > 0 && plan.eta > 0
+        {
+            job.state.next_think = job.state.next_think.min(frame.saturating_add(plan.eta as u32 + 1));
+        }
         let wanted = job.state.wanted_building;
         let forgive = frame >= job.state.site_retry_frame;
         if forgive {
@@ -457,7 +475,7 @@ pub fn run_vera_commanders(
     cache.keep(profiles);
     *sim.commander_profiles_mut()
         .get_or_insert_with(ProfilesCache::default) = cache;
-    spawned | army::specialists::between(sim, rules, effects, &due_owners)
+    shielded | spawned | army::specialists::between(sim, rules, effects, &due_owners)
         | mirage::respond(sim, rules, effects)
 }
 
@@ -1151,6 +1169,24 @@ fn think_with_cache(
     if controls_forces && tuning.next_gen && tuning.expand_bases {
         army::expand::open_yard(sim, rules, &view, profiles, &mut state.army, &mut orders);
     }
+    // A module can own production without taking over existing units.
+    let directs_supers = controls_forces && tuning.next_gen && tuning.multi_tactics
+        && !tuning.turtle && sim.session().game_options().super_weapons
+        && !module_claims(sim.houses(), sim.ext_modules(), owner, vera20k_wasm_ext_abi::DOMAIN_SUPER_WEAPONS);
+    if directs_supers {
+        // Reserve the payload before any home alarm or tactical assignment.
+        army::superweapons::prepare(
+            sim, rules, &view, &state.memory, profiles, tuning, &mut state.army, &mut orders,
+        );
+    } else {
+        state.army.warp_plan = None;
+    }
+    let curtain = plans_strategy && directs_supers;
+    if curtain {
+        army::superweapons::party::mark(sim, rules, &mut view, profiles, &mut state.army, &mut orders);
+    } else {
+        state.army.curtain_party = None;
+    }
     if controls_forces && tuning.next_gen && !tuning.turtle && (tuning.multi_tactics || tuning.air_drops) {
         orders.begin_jobs(&state.army, &view);
     }
@@ -1562,7 +1598,14 @@ fn think_with_cache(
                 Approach::Defend | Approach::LastStand
             ),
         );
-    let early_mcv = expansion_ready
+    let warp_guns = if state.army.warp_plan.is_some_and(|p| p.net > 0) {
+        army::superweapons::strike::payload(&view, profiles, &orders)
+    } else {
+        Vec::new()
+    };
+    let staging = state.army.warp_plan.is_some_and(|plan|
+        army::superweapons::strike::preparing_first_raid(sim, rules, &view, &warp_guns, plan, money));
+    let early_mcv = !staging && expansion_ready
         && army::expand::wants_early_expansion_mcv(
             sim,
             &view,
@@ -1628,7 +1671,7 @@ fn think_with_cache(
         && transports < tuning.ferry_transports.max(1);
     let wants_mcv = early_mcv || have_lift
         || (!has_yard && !committed_mcv)
-        || (tuning.expand_bases && !rebuild_line
+        || (!staging && tuning.expand_bases && !rebuild_line
             && army::expand::wants_expansion_mcv(
                 sim,
                 &view,
@@ -1733,6 +1776,8 @@ fn think_with_cache(
         naval_reach: state.army.naval_reach.unwrap_or(false),
         wants_engineer,
         ferry: ferry || need_lift || flank_lift,
+        warp_plan: state.army.warp_plan,
+        warp_guns,
         island_load: island_mcv.filter(|_| need_lift).and_then(|mcv| sim.interner().get(&mcv.id)),
         transports_wanted: if ferry {
             // Enough to carry what waits at home in two trips.
@@ -2170,6 +2215,53 @@ fn think_with_cache(
             }
         })
     };
+    // Start charging before optional production upgrades and additional ore fields.
+    // A base that is losing its income or needs a replacement yard cannot race.
+    let mut direct_order = None;
+    let mut race_reserve = 0;
+    let early_launcher = || {
+        if !tuning.next_gen || !tuning.multi_tactics || tuning.turtle
+            || !sim.session().game_options().super_weapons
+            || !has_yard || refineries == 0 || factories.war_factories == 0
+            || situation.income_inactive || situation.approach == Approach::LastStand
+            || (own_army_value < 3000 && money < 4000)
+            || (situation.approach == Approach::Defend && money < 2500)
+            || module_claims(sim.houses(), sim.ext_modules(), owner, vera20k_wasm_ext_abi::DOMAIN_SUPER_WEAPONS)
+        {
+            return None;
+        }
+        let established = refineries >= REFINERIES_FIRST && harvesters >= REFINERIES_FIRST;
+        if !established && (situation.incoming_siege || situation.approach == Approach::Defend
+            || situation.wants_mcv || situation.save_for_mcv) {
+            return None;
+        }
+        let (next, launcher, reserve) = army::superweapons::strike::launcher(
+            sim, rules, &view, profiles, &roster, money, established,
+        )?;
+        let ty = rules.building_type_at(next)?;
+        let concurrent = plans_strategy.then(|| {
+            army::superweapons::strike::overlap(sim, rules, &view, ty, !established, money)
+        }).flatten();
+        // Do not complete a powered launcher into a blackout.
+        if sim.power_states().get(&owner).is_some_and(|grid| {
+            let (out, drain) = grid.effective_totals();
+            out.saturating_add(ty.power) < drain
+                && grid.blackout_remaining(sim.session().binary_frame()) == 0
+                && !grid.has_drained_power_source()
+        }) && let Some(plant) = wanted_power() {
+            // A funded lab can start in the free building queue. Leave the
+            // next building request on power while this order finishes.
+            if plans_strategy && next != launcher && !situation.incoming_siege
+                && situation.approach != Approach::Defend
+                && let Some(id) = army::superweapons::strike::lab_first(
+                    sim, rules, &view, !established, money, ty, launcher, plant)
+            {
+                return Some((plant, Some(id), reserve));
+            }
+            return Some((plant, concurrent, reserve));
+        }
+        Some((next, concurrent, reserve))
+    };
     let extend_navy = || {
         if !tuning.next_gen || !tuning.expand_bases || factories.war_factories == 0
             || !econ_ready || money < 4500 || view.frame % 600 >= 90 || situation.income_inactive
@@ -2427,13 +2519,35 @@ fn think_with_cache(
             .map(|ty| ty.base_plan_type_index)
     };
     state.wanted_building = power_plant(true)
+        .or_else(|| (tuning.next_gen && tuning.multi_tactics && !tuning.turtle
+            && army::superweapons::strike::needs_plant(sim, rules, owner))
+            .then(wanted_power).flatten())
         .or(urgent_depot)
         .or_else(opening)
         .or_else(first_war_factory)
         .or_else(lost_barracks)
         // Secure the landing before a local defense fills the only foundation.
         .or_else(|| landed.and_then(|_| refinery()))
-        .or_else(air_defense)
+        .or_else(|| {
+            // Respond to actual aircraft first. A precautionary tower can
+            // wait until the first charge starts.
+            if let Some((next, concurrent, reserve)) = early_launcher() {
+                let raid = army::air_raid(&view, &state.memory, profiles, tuning);
+                let cover = view.army().filter(|u| !u.docked && !u.in_team
+                    && model::distance_sq(u.cell, view.base_center) <= 16 * 16)
+                    .filter_map(|u| profiles.get(u.type_id).filter(|p| p.hits_air())
+                        .map(|p| p.value(u.hp))).sum::<i64>();
+                if raid.value > cover + anti_air_defenses(&view, profiles)
+                    && let Some(tower) = air_defense()
+                {
+                    return Some(tower);
+                }
+                race_reserve = reserve;
+                direct_order = concurrent;
+                return Some(next);
+            }
+            air_defense()
+        })
         .or_else(exposed_yard)
         .or_else(grinder)
         .or_else(|| {
@@ -2578,7 +2692,28 @@ fn think_with_cache(
         );
         groups.extend(launch.into_groups());
     }
+    if let Some(type_id) = direct_order {
+        groups.push(vec![CommandEnvelope::new(
+            owner, sim.session().tick(), crate::sim::command::Command::QueueProduction { type_id },
+        )]);
+    }
     plan.reserve = situation.building_reserve;
+    if staging && plan.lead[0] > 0 && army::superweapons::sphere_eta(sim, rules, owner).is_some()
+        && let Some(gun) = plan.unit.first().and_then(|&idx| {
+            rules.type_array_at(crate::rules::object_type::ObjectCategory::Vehicle, idx)
+        })
+        && sim.interner().get(&gun.id) == state.army.warp_plan.and_then(|p| p.striker)
+        && let Some(ty) = sim.houses().get(&owner).and_then(|h| rules.building_type_at(h.ai_production().building_choice()))
+        && ty.power <= 0 && !ty.construction_yard
+    {
+        // Leave enough for one gun. Keep the rest of the construction
+        // reserve intact so smaller purchases cannot drain the ore delivery.
+        let price = sim.cost_of(owner, gun, rules).max(1);
+        // The building may debit several ticks between planning and purchase.
+        if money >= price {
+            plan.reserve = plan.reserve.min((money - price - price / 3).max(0));
+        }
+    }
     // A house without a yard cannot spend a stale building reserve.
     // Use the vehicle the factory can actually build. A captured factory
     // can offer a different MCV, and a started one only needs its balance.
@@ -2597,6 +2732,16 @@ fn think_with_cache(
             (!situation.income_inactive || money >= price).then_some(price)
         });
         plan.reserve = replacement.unwrap_or(0).max(0);
+    }
+    if staging && !situation.incoming_siege && !situation.wants_mcv && !situation.save_for_mcv
+        && !matches!(situation.approach, Approach::Defend | Approach::LastStand)
+        && let Some(gun) = state.army.warp_plan.and_then(|p| p.striker)
+    {
+        race_reserve = army::superweapons::strike::payload_cost(sim, rules, &view, &situation.warp_guns, gun);
+    }
+    if race_reserve > 0 {
+        let gun = state.army.warp_plan.filter(|_| staging).and_then(|p| p.striker);
+        army::superweapons::strike::optional_orders(sim, rules, owner, &mut plan, money, race_reserve, gun);
     }
     let tops = |plan: &Plan| {
         (
@@ -2685,6 +2830,10 @@ fn think_with_cache(
             &mut local,
         );
         groups.extend(local.into_groups());
+    }
+    if curtain {
+        army::superweapons::party::train(sim, rules, &view, profiles, &roster,
+            &mut state.army, &mut plan, &situation, money);
     }
     if log_on && tops(&plan) != tops(&state.plan) {
         log.push(format!("builds {}", notes.join(" ")));

@@ -235,8 +235,24 @@ pub(crate) fn pick_exit_octant(
     binary_frame: u32,
     entity: &GameEntity,
 ) -> Option<((u16, u16), usize)> {
+    pick_exit_octant_at(occupancy,raw_occupation,entities,interner,alliances,terrain,
+        binary_frame,entity,(entity.position.rx(),entity.position.ry()))
+}
+
+/// Preview an exit at a proposed landing cell using the current body facing.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn pick_exit_octant_at(
+    occupancy: &OccupancyGrid,
+    raw_occupation: &RawCellOccupationGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    binary_frame: u32,
+    entity: &GameEntity,
+    base: (u16,u16),
+) -> Option<((u16, u16), usize)> {
     let owner = entity.owner();
-    let base = (entity.position.rx(), entity.position.ry());
     // `0x00740B9F..BAD`: the body's `Current()` (`+0x388`), full 16 bits.
     let facing16 = entities
         .body_facing_current(entity.stable_id(), binary_frame)
@@ -340,6 +356,44 @@ fn passenger_can_enter(
     )
     .foot_can_enter(passenger_id, cell, args)
     .is_ok_and(|code| code == 0)
+}
+
+/// Check both cells required for the first, strict ejection attempt.
+pub(crate) fn clear_exit_lane(sim:&Simulation,rules:&RuleSet,passenger:u64,
+    base:(u16,u16), exit:(u16,u16)) -> Option<(u16,u16)> {
+    let direction=DIRECTION_DELTAS.iter().position(|&d|cell_from(base,d)==Some(exit))?;
+    let far=cell_from(exit,DIRECTION_DELTAS[direction])?;
+    let terrain=sim.map.resolved_terrain.as_ref();
+    let height=i32::from(terrain_cell_level(terrain,base.0,base.1)?);
+    if [base,exit,far].into_iter().any(|cell|cell_has_structural_bridge(
+        sim.map.path_grid.as_deref(),terrain,cell)) {return None;}
+    for cell in [far,exit] {
+        let args=InfantryEntryArgs{direction:direction as i32,height,previous_cell:None};
+        if !passenger_can_enter(
+                        sim.playfield_bounds(),
+                        sim.object_placement_scope_depth(),
+                        &sim.substrate.occupancy,
+                        &sim.substrate.raw_cell_occupation,
+                        &sim.substrate.entities,
+                        &sim.substrate.slave_managers,
+                        &sim.interner,
+                        &sim.terrain_objects,
+                        &sim.session,
+                        &sim.debug_tools,
+                        &sim.fog,
+                        &sim.house_alliances,
+                        &*sim.team_script_vm,
+                        &sim.houses,
+                        sim.map.resolved_terrain.as_ref(),
+                        sim.map.overlay_grid.as_ref(),
+                        &sim.ares_firestorm,
+                        rules,
+                        passenger,
+                        cell,
+                        args,
+                    ) {return None;}
+    }
+    Some(far)
 }
 
 fn queue_guard(

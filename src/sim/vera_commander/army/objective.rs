@@ -51,7 +51,7 @@ impl Objective {
 const MAX_REACH: i32 = 32;
 /// Allow the unit time to turn and fire. This is a short prediction
 /// window for sharing targets, independent of the commander's think rate.
-const VOLLEY_FRAMES: i64 = 45;
+pub(super) const VOLLEY_FRAMES: i64 = 45;
 
 /// A short damage estimate used only to divide orders for this think.
 /// Do not count projected crush damage as ranged fire, or mind control

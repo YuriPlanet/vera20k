@@ -1,0 +1,77 @@
+//! Protect the raid from the first available vehicle through launch.
+//! Membership is rebuilt from the live charge, never stored in a save.
+use super::*;
+use crate::sim::vera_commander::army::jobs::Job;
+
+pub(super) const FINAL_APPROACH: i32 = 1800;
+
+pub(super) fn claim(
+    sim: &Simulation,
+    view: &View,
+    profiles: &Profiles,
+    state: &ArmyState,
+    orders: &mut Orders<'_>,
+) {
+    if state.mode == Mode::Retreat
+        || !state
+            .warp_plan
+            .is_some_and(|p| p.net > 0 && p.striker.is_some())
+    {
+        return;
+    }
+    let staged = |u: &Own| {
+        state.orders.get(&u.id).is_some_and(|o| grid::warp_slot(o, view.frame))
+    };
+    let mut candidates: Vec<_> = view
+        .army()
+        .filter(|u| {
+            u.kind == Kind::Vehicle
+                && u.hp > 0
+                && !u.docked
+                && !u.deployed
+                && !u.deploy_transitioning
+                && !u.invulnerable
+                && !u.on_bridge
+                && (strike::home_gun(view, profiles, u)
+                    || staged(u) && profiles.get(u.type_id).is_some_and(|p| p.chrono_striker))
+                && !state.boarding.contains_key(&u.id)
+                && !state.raiders.contains_key(&u.id)
+                && !state.trips.iter().any(|t| t.passengers.contains(&u.id))
+                && !out_with_attack(state, u.id)
+                && !relocation::in_transit(sim, u.id)
+                && orders.jobs.accepts(u.id, Job::Warp)
+        })
+        .collect();
+    candidates.sort_by_key(|u| (!staged(u), u.id));
+    for u in candidates.into_iter().take(9) {
+        orders.jobs.claim(u.id, Job::Warp);
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn countdown_owns_raw_orders_until_the_planning_pass_ends() {
+    let owner = InternedId::from_index(0);
+    let mut orders = Orders::new(owner, 0, 0);
+    assert!(orders.jobs.claim(1, Job::Warp));
+    assert!(orders.held(1));
+    assert!(!orders.jobs.claim(1, Job::Service));
+    orders.push([
+        Command::Stop { entity_id: 1 },
+        Command::Stop { entity_id: 2 },
+    ]);
+    assert_eq!(orders.groups()[0].len(), 1);
+    assert_eq!(orders.groups()[0][0].payload.ordered_object(), Some(2));
+    orders.direct_warp(|o| {
+        assert!(!o.held(1));
+        o.push([Command::Move {
+            entity_id: 1,
+            target_rx: 2,
+            target_ry: 3,
+        }]);
+    });
+    orders.push([Command::Stop { entity_id: 1 }]);
+    assert_eq!(orders.groups().len(), 2);
+    assert!(orders.held(1));
+    assert!(!Orders::new(owner, 1, 1).held(1));
+}

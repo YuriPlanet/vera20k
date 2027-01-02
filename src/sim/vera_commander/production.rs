@@ -129,6 +129,8 @@ pub(crate) struct Situation {
     /// More land units wait at home than its transports carry in two trips.
     pub ferry_full: bool,
     pub ferry_room: i32,
+    pub warp_plan: Option<crate::sim::commander_state::WarpPlan>,
+    pub warp_guns: Vec<u64>,
     /// It has neither a construction yard nor a vehicle that deploys into one.
     pub wants_mcv: bool,
     /// Seats free in the army's carriers that infantry fires from
@@ -1103,14 +1105,33 @@ pub(crate) fn plan_with_roster(
     let mut notes = Vec::new();
     // Infantry's share of the army's worth, in percent: cheap infantry
     // crowd, die to splash and crushing, and cannot break a base alone.
-    // One drop holds nine vehicles, across every eligible type.
-    let striker = |id| profiles.get(id).is_some_and(|p| p.chrono_striker);
-    let prep = tuning.next_gen && tuning.multi_tactics && !tuning.turtle
-        && !situation.income_inactive && !needs_cover && !situation.wants_mcv
-        && !matches!(situation.approach, Approach::Defend | Approach::LastStand)
+    let warp = situation.warp_plan.filter(|p| p.net > 0).unwrap_or_default();
+    let guns = situation.warp_guns.len();
+    let core = super::army::superweapons::strike::preparing_first_raid(
+        sim, rules, view, &situation.warp_guns, warp, money);
+    let wanted = warp.striker;
+    let reinforcement = |id| if Some(id) == wanted { 8 } else { 0 };
+    let spare = money.saturating_sub(situation.building_reserve);
+    let funded = || {
+        let Some(id) = warp.striker else { return false };
+        let Some(ty) = sim.interner().object_type(id, rules) else { return false };
+        let price = sim.cost_of(owner, ty, rules).max(1);
+        let paid = super::army::superweapons::strike::paid_toward_guns(
+            sim, owner, id, price, 9usize.saturating_sub(guns), |uid| {
+                situation.warp_guns.contains(&uid)
+            });
+        i64::from(spare) + i64::from(paid) >= i64::from(price) * 9usize.saturating_sub(guns) as i64
+    };
+    let prep = tuning.next_gen && tuning.multi_tactics && !tuning.turtle && wanted.is_some()
+        && !situation.income_inactive && !situation.wants_mcv && !situation.save_for_mcv
+        && (!needs_cover || (core && !urgent_air) || spare >= 12000)
+        && !land_raid(view, profiles)
+        && (!situation.incoming_siege || funded()
+            || (core && situation.approach != Approach::Defend && !urgent_air))
+        && situation.approach != Approach::LastStand
         && sim.session().game_options().super_weapons
-        && super::army::sphere_eta(sim, rules, owner).is_some_and(|eta| eta <= 1800)
-        && view.army().filter(|u| striker(u.type_id)).take(9).count() < 9;
+        && guns < 9;
+    let mut drop_order = None;
     let infantry_share = infantry_value * 100 / army.value.max(1);
     let siege_share = siege_value * 100 / army.value.max(1);
     // Infantry the barracks may build for the carriers that fire with it
@@ -1393,12 +1414,20 @@ pub(crate) fn plan_with_roster(
             if profile.kind == Kind::Naval && !situation.naval_reach && !(Some(type_id) == raider) {
                 continue;
             }
+            // A shipyard alone is not a landing plan. Require actual spare
+            // lift for stranded siege vehicles outside the reserved payload.
+            if tuning.next_gen && !situation.land_reach && profile.chrono_striker
+                && !crosses_water(profile) && !(prep && reinforcement(type_id) > 0)
+                && (!situation.ferry || situation.ferry_full || situation.ferry_room < profile.size.max(1))
+            {
+                continue;
+            }
             // Land units only where they reach the enemy or transports carry
             // them, or to defend. A unit that swims or hovers over the water
             // (a Navy SEAL, a Robot Tank) gets there by itself.
             if matches!(profile.kind, Kind::Infantry | Kind::Vehicle)
                 && !situation.land_reach
-                && !(prep && profile.chrono_striker)
+                && !(prep && reinforcement(type_id)>0)
                 && !(tuning.next_gen && profile.teleport_move && profile.speed > 0
                     && crate::sim::commander_bridge::lab_infantry(rules,object)
                     && super::model::raid_weapon(object,rules).is_some())
@@ -1544,8 +1573,8 @@ pub(crate) fn plan_with_roster(
             } else if needs_armor && kind == UnitChoiceKind::Unit && line_vehicle(profile) {
                 entry.0 = entry.0.saturating_mul(2);
             }
-            if prep && profile.chrono_striker && money >= cost {
-                entry.0=entry.0.saturating_mul(4);
+            if prep && reinforcement(type_id)>0 {
+                entry.0=entry.0.saturating_mul(reinforcement(type_id));
             }
             // Mobility pays more on short-lived openings. Cheap units can
             // get out of a threatened factory before the enemy reaches it.
@@ -1756,6 +1785,17 @@ pub(crate) fn plan_with_roster(
         {
             first_ship = Some(scored.remove(at).1);
         }
+        // Pick the planned vehicle before SaveForBest trims the list.
+        // A dry spell should not silently replace each affordable gun
+        // with another cheap vehicle. The buyer still checks actual funds.
+        if prep && kind == UnitChoiceKind::Unit && mcv.is_none()
+            && let Some(at) = scored.iter().position(|entry| reinforcement(entry.2) > 0)
+            && rules.type_array_at(category, scored[at].1).is_some_and(|ty| {
+                core || cost_of(sim.interner(), sim.houses(), owner, ty, rules) <= spare
+            })
+        {
+            drop_order = Some(scored.remove(at).1);
+        }
         let best = scored.first().map_or(0, |entry| entry.0);
         kind_best[kind_slot(kind)] = best;
         let kept_affordable = scored.iter().any(|entry| {
@@ -1797,6 +1837,7 @@ pub(crate) fn plan_with_roster(
         }
         let mut list: Vec<i32> = mcv
             .into_iter()
+            .chain(drop_order.filter(|_| kind == UnitChoiceKind::Unit && core))
             .chain(engineer)
             .chain(spy)
             .chain(detector)
@@ -1804,6 +1845,7 @@ pub(crate) fn plan_with_roster(
             .chain(line_guard)
             .chain(repairer)
             .chain(transport)
+            .chain(drop_order.filter(|_| kind == UnitChoiceKind::Unit && !core))
             .chain(first_ship.filter(|_| kind == UnitChoiceKind::NavalUnit))
             .chain(lift)
             .chain(raid_carrier)
@@ -2059,6 +2101,20 @@ pub(crate) fn plan_with_roster(
         } else {
             plan.unit.push(index);
         }
+    }
+    if drop_order.is_some() && plan.unit.first()==drop_order.as_ref()
+        && (!situation.naval_reach || view.army().filter(|u| u.kind==Kind::Naval && !u.docked)
+            .take(9).count() >= if naval_target.is_some() { 9 } else { 6 })
+    {
+        plan.naval_first = false;
+    }
+    if core && drop_order.is_some() && plan.unit.first() == drop_order.as_ref() {
+        // Save through a short gap between ore deliveries instead of
+        // buying a cheaper fallback that restarts the wait every time.
+        plan.unit.truncate(1);
+        plan.lead[0] = 1;
+        plan.near[0] = 0;
+        plan.naval_first = false;
     }
     (plan, notes)
 }

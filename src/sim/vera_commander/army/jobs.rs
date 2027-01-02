@@ -11,6 +11,8 @@ pub(super) enum Job {
     Conversion,
     Power,
     Recycling,
+    Curtain,
+    Warp,
     Rescue,
 }
 

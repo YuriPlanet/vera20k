@@ -1598,6 +1598,10 @@ pub(super) fn air_drops(
         let Some(unit) = own(id) else {
             continue;
         };
+        if orders.held(id) {
+            state.raiders.insert(id, target);
+            continue;
+        }
         let is_c4 = profiles.get(unit.type_id).is_some_and(|p| p.c4);
         let next = if memory
             .objects
@@ -2773,5 +2777,231 @@ mod departure_tests {
         assert!(state.trips.is_empty());
         assert_eq!(state.landing, None);
         assert_eq!(state.landing_target, None);
+    }
+}
+
+// Warped armor has a short window to fire before other roles can
+// redirect it. Never chase a moving attacker out of the landing zone.
+pub(super) fn hold_raid_targets(
+    sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles, state: &mut ArmyState, orders: &mut Orders<'_>,
+) {
+    state.demolition_raid.retain(|id| state.raiders.contains_key(id));
+    if state.raiders.is_empty() { return; }
+    let mut values = std::collections::BTreeMap::new();
+    let landing = sim.houses().get(&view.owner).and_then(|h| h.vera_commander())
+        .and_then(|s| s.team.report?.drop_request)
+        .filter(|&(since, _)| view.frame.saturating_sub(since) <= 180);
+    for id in state.raiders.keys().copied().collect::<Vec<_>>() {
+        let Some(u) = view.unit(id) else { continue };
+        if u.kind != Kind::Vehicle || u.in_team || u.docked || orders.held(id) { continue; }
+        if sim.entities().get(id).is_some_and(|e| e.chrono_warp_latch() || e.is_warping_in()) {
+            orders.hold(id);
+            continue;
+        }
+        let Some(gun) = fighting_profile(profiles, u) else { continue };
+        let demolition = state.demolition_raid.contains(&id);
+        let best = view.contacts().filter_map(|e| {
+            if demolition && !e.kind.building() { return None; }
+            let p = profiles.get(e.type_id)?;
+            if e.invulnerable || p.is_wall || p.is_insignificant || !orders.needs_fire(e) {
+                return None;
+            }
+            let d = distance_sq(u.cell, e.cell);
+            let damage = super::objective::damage_in_reach(sim, u, gun, e, p, d);
+            if damage <= 0 { return None; }
+            let victim = sim.entities().attack_target_of(e.id)
+                .and_then(|t| t.object_id())
+                .filter(|v| state.raiders.contains_key(v))
+                .and_then(|v| view.unit(v));
+            let exposed = victim.unwrap_or(u);
+            let incoming = profiles.get(exposed.type_id).map_or(0, |armor| {
+                let range = p.ground_range.clamp(0, 512);
+                if range == 0 || distance_sq(e.cell, exposed.cell) > range * range { return 0; }
+                p.rate_vs(armor).max(0) * super::objective::VOLLEY_FRAMES / 1000
+            });
+            let protection = sim.entities().invulnerability(exposed.id)
+                .map_or(0, |shield| shield.timer().remaining(sim.session().binary_frame() as i32));
+            let worth = *values.entry(e.id).or_insert_with(|| {
+                let spare = (p.construction_yard || p.is_tech_building || p.factory.is_some()
+                    || p.kind == Kind::Mcv)
+                    && view.contacts().any(|other| {
+                        other.owner == e.owner && other.id != e.id && other.hp > 0
+                            && profiles.get(other.type_id).is_some_and(|q| substitute(p, q))
+                    });
+                raid_value(p, spare)
+            });
+            let risk = raid_risk(incoming, exposed.hp, protection, victim.is_some());
+            let current = sim.entities().attack_target_of(id).and_then(|t| t.object_id()) == Some(e.id);
+            let score = raid_score(worth, orders.remaining_hp(e), damage, risk, current);
+            let tier = if demolition {
+                super::superweapons::strike::importance(sim, rules, e.type_id, p)
+            } else { 0 };
+            Some(((tier, score, std::cmp::Reverse(d), std::cmp::Reverse(e.id)), e, damage))
+        }).max_by_key(|x| x.0);
+        if let Some((_, e, damage)) = best {
+            orders.attack(state, &[u], e);
+            orders.assign_damage(e, damage);
+            orders.hold(id);
+        } else if !demolition && !u.invulnerable && landing.is_some_and(|(_, c)| distance_sq(c, u.cell) <= 4) {
+            stop_pursuit(u, state, orders);
+            orders.hold(id);
+        }
+    }
+}
+
+fn stop_pursuit(u: &Own, state: &mut ArmyState, orders: &mut Orders<'_>) {
+    // Reserving a raider alone would leave a previous chase running.
+    if matches!(u.mission, Some(MissionType::Move | MissionType::Attack)) {
+        orders.push([Command::Stop { entity_id: u.id }]);
+        state.orders.remove(&u.id);
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn stop_a_chase_when_the_attacker_leaves_the_landing_zone() {
+    let mut u = super::tests::engineer_at(90, (20, 20));
+    u.kind = Kind::Vehicle;
+    u.mission = Some(MissionType::Attack);
+    let mut state = ArmyState::default();
+    state.orders.insert(u.id, LastOrder { kind: ATTACK, target: 101, frame: 0 });
+    let mut orders = Orders::new(InternedId::default(), 30, 30);
+    stop_pursuit(&u, &mut state, &mut orders);
+    assert!(!state.orders.contains_key(&90));
+    assert!(matches!(orders.groups()[0][0].payload, Command::Stop { entity_id: 90 }));
+    u.mission = Some(MissionType::Guard);
+    stop_pursuit(&u, &mut state, &mut orders);
+    assert_eq!(orders.groups().len(), 1);
+}
+
+// Price the fraction of a raider's remaining life at risk over the next
+// two fire windows. A protected shooter can still save an exposed ally.
+fn raid_risk(incoming: i64, hp: i32, protection: i32, firing: bool) -> i64 {
+    let window = super::objective::VOLLEY_FRAMES;
+    let exposed = (2 * window - i64::from(protection.max(0))).max(0);
+    let fraction = (incoming * exposed * 100 / (window * i64::from(hp.max(1)))).clamp(0, 100);
+    fraction * if firing { 100 } else { 30 }
+}
+
+// Compare the value removed per time to kill. A small preference for
+// the current target avoids restarting shots on nearly equivalent targets.
+fn raid_score(worth: i64, hp: i64, damage: i64, risk: i64, current: bool) -> i64 {
+    let windows = (hp.max(1) + damage - 1) / damage;
+    (worth + risk) * if current { 110 } else { 100 } / windows
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_raid_weighs_a_finish_against_actual_exposure() {
+    let finish = raid_score(3000, 60, 100, 0, false);
+    let chip = raid_score(100, 50, 100, raid_risk(5, 200, 0, true), true);
+    assert!(finish > chip);
+    let threat = |shield| raid_score(800, 90, 100, raid_risk(85, 160, shield, true), false);
+    assert!(threat(0) > finish);
+    assert!(threat(120) < finish);
+    assert!(threat(10) > finish);
+    assert!(raid_score(12000, 100, 100, 0, false) > threat(0));
+    assert!(threat(0) > raid_score(12000, 1000, 100, 0, true));
+}
+
+// Losing the last known producer stops that line. A shipyard cannot
+// replace a land factory, but another chassis that deploys into a yard can.
+fn substitute(p: &Profile, q: &Profile) -> bool {
+    if p.construction_yard || p.kind == Kind::Mcv {
+        q.construction_yard || q.kind == Kind::Mcv
+    } else if p.is_tech_building {
+        q.is_tech_building
+    } else {
+        p.factory.is_some() && p.factory == q.factory && p.naval_factory == q.naval_factory
+    }
+}
+
+fn raid_value(p: &Profile, spare: bool) -> i64 {
+    let cost = i64::from(p.cost.max(1));
+    let mut value = if p.kind.building() { p.building_worth } else { cost };
+    if p.construction_yard || p.kind == Kind::Mcv {
+        value = cost * if spare { 4 } else { 6 };
+    } else if p.is_tech_building {
+        value = value.max(cost * if spare { 2 } else { 4 });
+    } else if p.factory.is_some() && !spare {
+        value += cost;
+    }
+    if p.boosts_ore || p.discounts_production {
+        value = value.max(cost * 3);
+    }
+    value
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn raid_values_follow_production_and_income_capabilities() {
+    let r = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+        "[General]
+PurifierBonus=.25
+[BuildingTypes]
+0=CHEAP
+1=EXTRA
+2=OFF
+3=LAND
+4=SEA
+5=COPY
+[CHEAP]
+Cost=1000
+FactoryPlant=yes
+UnitsCostBonus=.75
+[EXTRA]
+Cost=1000
+OrePurifier=yes
+[OFF]
+Cost=1000
+FactoryPlant=yes
+[LAND]
+Cost=1000
+Factory=UnitType
+[SEA]
+Factory=UnitType
+Naval=yes
+[COPY]
+Factory=UnitType"
+    )).unwrap();
+    let profile = |id| Profile::of(r.object(id).unwrap(), &r);
+    let base = raid_value(&profile("OFF"), false);
+    for id in ["CHEAP", "EXTRA"] {
+        assert!(raid_value(&profile(id), false) > base);
+    }
+    let land = profile("LAND");
+    assert!(substitute(&land, &profile("COPY")));
+    assert!(!substitute(&land, &profile("SEA")));
+    assert!(raid_value(&land, false) > raid_value(&land, true));
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_raid_waits_only_for_the_live_warp() {
+    use crate::sim::superweapon::chronosphere_tests::{
+        SOURCE, charge_chronosphere, click, retail_world, step,
+    };
+    let Some((rules, mut sim, owner)) = retail_world() else { return };
+    let id = sim.spawn_object("MTNK", "Americans", SOURCE.0, SOURCE.1, 0, &rules).unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let mut state = ArmyState::default();
+    state.raiders.insert(id, 99);
+    charge_chronosphere(&mut sim, owner);
+    click(&mut sim, &rules, owner, "ChronoSphereSpecial", SOURCE);
+    step(&mut sim, &rules);
+    click(&mut sim, &rules, owner, "ChronoWarpSpecial", (40, 40));
+    for frame in 1..=80 {
+        step(&mut sim, &rules);
+        if !matches!(frame, 30 | 80) { continue; }
+        let mut view = View::read(&sim, &rules, &profiles, owner, true, true).unwrap();
+        view.base_center = SOURCE;
+        let mut orders = Orders::new(owner, 0, frame);
+        if frame == 80 {
+            sim.entity_mut_for_test(id).unwrap().set_chrono_warp_delay(60);
+        }
+        hold_raid_targets(&sim, &rules, &view, &profiles, &mut state, &mut orders);
+        assert_eq!(state.raiders.get(&id), Some(&99));
+        assert_eq!(orders.held(id), frame == 30);
+        assert_eq!(view.unit(id).unwrap().cell, if frame == 30 { SOURCE } else { (40, 40) });
     }
 }

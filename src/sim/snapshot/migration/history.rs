@@ -1437,6 +1437,21 @@ const HISTORY: &[Writer] = &[
             Fields("HouseClaim", &["by_mod_layer"]),
         ],
     },
+    // Older commanders start without pending allied drops and preparation for teleportation.
+    Writer {
+        layout: 0xB2B5_22EB,
+        after: &[0x9AD2_E705],
+        adds: &[
+            Fields("ArmyState", &["pair_wait", "warp_plan"]),
+            Fields("TeamReport", &["drop_request"]),
+        ],
+    },
+    // Merge allied teleport plans with stacked rules modules.
+    Writer {
+        layout: 0xCA03_380F,
+        after: &[0xEC49_47C1, 0xB2B5_22EB],
+        adds: &[],
+    },
     // Older worlds have no timed charges planted on frozen terrain.
     Writer {
         layout: 0xB2CE_B846,
@@ -1448,6 +1463,12 @@ const HISTORY: &[Writer] = &[
         layout: 0xBCC8_2534,
         after: &[0xB2CE_B846],
         adds: &[Fields("ProjectilePayload", &["ice_charge_cell"])],
+    },
+    // Merge saved teleport plans and ice charges.
+    Writer {
+        layout: 0xA909_67F2,
+        after: &[0xCA03_380F, 0xBCC8_2534],
+        adds: &[],
     },
     // Phobos `TechnoExt::CanCloakDuringRearm`: older saves have no record of
     // whether the weapon behind the running rearm timer has DecloakToFire=no.
@@ -1499,6 +1520,13 @@ const HISTORY: &[Writer] = &[
         after: &[0xAF2F_5E5F, 0xEA5B_103E],
         adds: &[],
     },
+    // Merge the saved strike plan with the main branch's movement,
+    // loadout and cloak state.
+    Writer {
+        layout: 0xC3E3_F5C1,
+        after: &[0xA909_67F2, 0xC0F5_D3D6],
+        adds: &[],
+    },
     // The build version and main's later writers were added on separate branches.
     Writer {
         layout: 0x9B2E_75EB,
@@ -1519,6 +1547,18 @@ const HISTORY: &[Writer] = &[
             Variant("Command", "HandOver"),
             Variant("Command", "Presence"),
         ],
+    },
+    // Preserve the commander state and the player takeover settings together.
+    Writer {
+        layout: 0x8CBD_B462,
+        after: &[0xC3E3_F5C1, 0xE94A_E689],
+        adds: &[],
+    },
+    // Older saves have no production or staging commitment for the next shield.
+    Writer {
+        layout: 0xA2F9_8196,
+        after: &[0x8CBD_B462],
+        adds: &[Fields("ArmyState", &["curtain_party"])],
     },
     // The build version and Computer Takeover were added on separate branches.
     Writer {
@@ -1587,6 +1627,12 @@ const HISTORY: &[Writer] = &[
     Writer {
         layout: 0xB73C_7FE7,
         after: &[0xB6DD_0726, 0x9EB8_81AB],
+        adds: &[],
+    },
+    // Preserve the prepared Iron Curtain group and main's passenger changes.
+    Writer {
+        layout: 0xD52E_2485,
+        after: &[0xA2F9_8196, 0xB73C_7FE7],
         adds: &[],
     },
     // The Phobos Gattling rate-down and transport passenger branches were
@@ -1672,11 +1718,23 @@ const HISTORY: &[Writer] = &[
         after: &[0xE7D1_8C6C, 0xB2FA_7556],
         adds: &[],
     },
+    // Preserve the Iron Curtain formation alongside main's Phobos superweapons.
+    Writer {
+        layout: 0xEA63_EA0B,
+        after: &[0xD52E_2485, 0xC065_9263],
+        adds: &[],
+    },
     // Suspended-frame navigation requests and the superweapon branch were
     // added on separate branches.
     Writer {
         layout: 0xE15C_B71E,
         after: &[0xED02_FB2B, 0xC065_9263],
+        adds: &[],
+    },
+    // Preserve superweapon formations alongside suspended navigation requests.
+    Writer {
+        layout: 0x9682_32E4,
+        after: &[0xEA63_EA0B, 0xE15C_B71E],
         adds: &[],
     },
     // Phobos AutoTargetOwnPosition and RevengeWeapon type keys. Older saves
@@ -1693,6 +1751,12 @@ const HISTORY: &[Writer] = &[
                 "revenge_weapon_affects_house",
             ],
         )],
+    },
+    // Combine superweapon formations and Phobos target rules.
+    Writer {
+        layout: 0x86F2_4230,
+        after: &[0x9682_32E4, 0x89A5_B05D],
+        adds: &[],
     },
     // Phobos warhead extensions: ChangeOwner.SetAsMindControl's persistent
     // unit-mind-controlled flag and UnlimboDetonate.KeepSelected's hidden
@@ -1749,6 +1813,18 @@ const HISTORY: &[Writer] = &[
         after: &[0xFC30_B5E1, 0xCB16_8B2F],
         adds: &[],
     },
+    // Join the tactical powers and takeover layouts.
+    Writer {
+        layout: 0xB717_4DFB,
+        after: &[0x86F2_4230, 0x8D35_983E],
+        adds: &[],
+    },
+    // Remember the vehicles committed to a building raid.
+    Writer {
+        layout: 0xFF8E_598F,
+        after: &[0xB717_4DFB],
+        adds: &[Fields("ArmyState", &["demolition_raid"])],
+    },
     // Phobos building extension rules retained with the processed rules:
     // PowersUp.Buildings hosts, whether that key was authored, the legacy
     // PowersUpBuilding host, and the PowersUp.Owner filter. Older saves held
@@ -1778,6 +1854,12 @@ const HISTORY: &[Writer] = &[
                 "phobos_spy_effect_victim_super_weapon",
             ],
         )],
+    },
+    // Join the raid roster and building extension layouts.
+    Writer {
+        layout: 0xB857_9EEA,
+        after: &[0xFF8E_598F, 0xC4C4_929A],
+        adds: &[],
     },
 ];
 

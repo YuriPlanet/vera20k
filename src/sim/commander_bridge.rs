@@ -209,6 +209,25 @@ pub fn commander_takes_paradrop(rules: &RuleSet, name: &str) -> bool {
     })
 }
 
+/// The same ownership gate runs in the live planner and the recorded
+/// match. Recorded seats have no commander memory.
+pub fn plans_strikes(sim:&Simulation,rules:&RuleSet,id:InternedId)->bool{
+    if rules.ares_form() || rules.phobos() || !sim.session().game_options().super_weapons { return false; }
+    sim.houses().get(&id).is_some_and(|h| h.plays_commander() && !h.is_defeated()
+        && h.preferred_super_weapon_target()==(0,0)
+        && h.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen && t.team_command && t.multi_tactics && !t.turtle)
+        && [vera20k_wasm_ext_abi::DOMAIN_FORCES,vera20k_wasm_ext_abi::DOMAIN_SUPER_WEAPONS].iter()
+           .all(|&d| !crate::sim::ext_modules::module_claims(sim.houses(),sim.ext_modules(),id,d)))
+}
+
+pub fn strike_partners(sim:&Simulation,rules:&RuleSet,owner:InternedId)->Vec<InternedId>{
+    let eligible=|id| plans_strikes(sim,rules,id);
+    if !eligible(owner){return Vec::new();}
+    let allies=sim.house_alliances();
+    sim.houses().order().iter().copied().filter(|&id| id!=owner && eligible(id)
+        && allies.is_allied(sim.interner(),owner,id) && allies.is_allied(sim.interner(),id,owner)).collect()
+}
+
 /// Non-cash benefits that remain active while the site is ours.
 pub fn support_benefit(ty: &ObjectType, rules: &RuleSet) -> bool {
     use crate::rules::superweapon_type::SuperWeaponKind;
@@ -887,11 +906,40 @@ impl<'a> PlayerBuildRoster<'a> {
         rules: &RuleSet,
         object: &ObjectType,
     ) -> bool {
+        use crate::sim::production;
+        let Some(roster) = self.roster.as_ref() else { return false; };
+        self.permitted_in_match(sim, rules, object)
+            && production::find_factory_among(
+                sim.entities(),
+                sim.interner(),
+                sim.type_tech_levels(),
+                sim.production(),
+                sim.session(),
+                sim.debug_tools(),
+                sim.houses(),
+                sim.trigger_runtime(),
+                sim.ext_modules(),
+                rules,
+                self.owner,
+                roster,
+                object,
+                false,
+                true,
+                false,
+            )
+            .is_some()
+    }
+
+    /// Check ownership, tech level, limits and bans while an ally is
+    /// still constructing the producer. This cannot authorize a purchase.
+    pub fn permitted_in_match(
+        &self,
+        sim: &Simulation,
+        rules: &RuleSet,
+        object: &ObjectType,
+    ) -> bool {
         use crate::sim::production::{self, CanBuild, RequirementStatus};
-        let (Some(roster), Some(house)) = (self.roster.as_ref(), sim.houses().get(&self.owner))
-        else {
-            return false;
-        };
+        let Some(house) = sim.houses().get(&self.owner) else { return false; };
         if production::requirements_met(
             sim.entities(),
             sim.interner(),
@@ -925,25 +973,6 @@ impl<'a> PlayerBuildRoster<'a> {
             true,
             false,
         ) == CanBuild::Yes
-            && production::find_factory_among(
-                sim.entities(),
-                sim.interner(),
-                sim.type_tech_levels(),
-                sim.production(),
-                sim.session(),
-                sim.debug_tools(),
-                sim.houses(),
-                sim.trigger_runtime(),
-                sim.ext_modules(),
-                rules,
-                self.owner,
-                roster,
-                object,
-                false,
-                true,
-                false,
-            )
-            .is_some()
     }
 
     pub fn can_build(&self, sim: &Simulation, rules: &RuleSet, object: &ObjectType) -> bool {
@@ -2109,6 +2138,23 @@ pub fn passenger_exit(sim: &Simulation, id: u64) -> Option<(u16, u16)> {
         sim.entities().get(id)?,
     )
     .map(|(exit, _)| exit)
+}
+
+/// Evaluate a proposed warp without moving the transport or changing its facing.
+pub fn passenger_exit_at(sim: &Simulation, rules:&RuleSet, id: u64, passenger:u64, at:(u16,u16)) -> Option<((u16,u16),(u16,u16))> {
+    let (exit,_) = crate::sim::transport_unload::pick_exit_octant_at(
+        &sim.substrate.occupancy,
+        &sim.substrate.raw_cell_occupation,
+        sim.entities(),
+        sim.interner(),
+        &sim.house_alliances,
+        sim.map.resolved_terrain.as_ref(),
+        sim.session().binary_frame(),
+        sim.entities().get(id)?,
+        at,
+    )?;
+    let far=crate::sim::transport_unload::clear_exit_lane(sim,rules,passenger,at,exit)?;
+    Some((exit,far))
 }
 
 pub fn safe_shore_power(rules: &RuleSet, ty: &ObjectType) -> bool {
