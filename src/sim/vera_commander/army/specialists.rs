@@ -509,7 +509,7 @@ pub(super) fn act(
                             .entities()
                             .get(e.id)
                             .is_some_and(|b| view.enemies.contains(&b.initial_owner()))
-                        && crate::sim::production::can_sell_building(sim, rules, e.id);
+                        && sim.can_sell_building(rules, e.id);
                     return (valuable
                         || (!e.kind.building() && t.kind.fights() && p.rate_vs(t) > 0))
                         && can_link(sim, rules, u.id, e.id);

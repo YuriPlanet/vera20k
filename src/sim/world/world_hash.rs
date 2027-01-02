@@ -1197,8 +1197,12 @@ fn hash_houses<'a>(
             crate::rules::vera_ai::AiProfile::Vera => b"house-vera-ai-v1".hash(hasher),
             crate::rules::vera_ai::AiProfile::Adaptive => b"house-vera-adaptive-v1".hash(hasher),
         }
-        // Include the controller from launch, so a pre-commander or pre-virtual-purifier
-        // replay with Brutal VERA seats is caught by the startup hash check.
+        // Distinguish harvest rules before the first deposit. Older
+        // recordings keep their original startup hash.
+        let policy = session.rule_policy();
+        if house.commander_uses_player_rules(policy) && policy.vera_player_harvest() {
+            b"vera-player-harvest-v1".hash(hasher);
+        }
         if computers && house.plays_commander() {
             b"house-recorded-commander-v1".hash(hasher);
             house

@@ -2139,6 +2139,57 @@ impl FogState {
         vis.publish_knowledge(index);
     }
 
+    /// Phobos `CreateGap > 0` cell pass (`Detonate.cpp:60..66`): for `viewer`
+    /// only, clear revealed/clear bits, set the shroud counter to one and
+    /// zero the hostile gap counter over the `CellRangeIterator` circle of
+    /// radius `create_gap + 0.5` cells.
+    pub fn apply_create_gap_circle(
+        &mut self,
+        viewer: InternedId,
+        center: (i32, i32),
+        radius: f64,
+    ) -> bool {
+        if !radius.is_finite() || radius < 0.0 {
+            return false;
+        }
+        let half = (radius + 0.99).floor().min(f64::from(0x200)) as i32;
+        let Some(plane) = self.by_owner.get_mut(&viewer) else {
+            return false;
+        };
+        if plane.width == 0 || plane.height == 0 {
+            return false;
+        }
+        let left = center.0.saturating_sub(half).max(0);
+        let top = center.1.saturating_sub(half).max(0);
+        let right = center
+            .0
+            .saturating_add(half)
+            .min(i32::from(plane.width - 1));
+        let bottom = center
+            .1
+            .saturating_add(half)
+            .min(i32::from(plane.height - 1));
+        let radius_squared = radius * radius;
+        let mut changed = false;
+        for y in top..=bottom {
+            for x in left..=right {
+                let (dx, dy) = (f64::from(x - center.0), f64::from(y - center.1));
+                if dx * dx + dy * dy > radius_squared {
+                    continue;
+                }
+                let index = y as usize * usize::from(plane.width) + x as usize;
+                plane.shroud_knowledge[index].apply_create_gap();
+                plane.ground_flags[index] &= !(GROUND_VISIBLE | GROUND_OPEN);
+                plane.publish_knowledge(index);
+                changed = true;
+            }
+        }
+        if changed {
+            self.refresh_radar(viewer);
+        }
+        changed
+    }
+
     /// The ground-visible bit (`Cell+0x12C & 0x08`) as [`GROUND_VISIBLE`]
     /// holds it, for checking what the cell writers stored.
     #[cfg(any(test, feature = "test-support"))]

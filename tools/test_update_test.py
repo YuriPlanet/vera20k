@@ -182,7 +182,7 @@ class UpdateTestRunTests(unittest.TestCase):
 
 
 class InstallerTests(unittest.TestCase):
-    def test_linux_repack_keeps_bundled_mods_and_supports_older_images_without_them(self):
+    def test_linux_repack_keeps_resources_but_skips_old_bundled_mods(self):
         for bundled in (False, True):
             with self.subTest(bundled=bundled), tempfile.TemporaryDirectory() as base:
                 work = Path(base)
@@ -200,6 +200,9 @@ class InstallerTests(unittest.TestCase):
                         docs.mkdir(parents=True)
                         for name in ("README.txt", "LICENSE-GPL", "THIRD_PARTY_LICENSES.html"):
                             (docs / name).touch()
+                        maps = share / "vera20k/Maps"
+                        maps.mkdir(parents=True)
+                        (maps / "Example.map").write_bytes(b"map")
                         if bundled:
                             mod = share / "vera20k" / archive
                             mod.parent.mkdir(parents=True)
@@ -214,12 +217,10 @@ class InstallerTests(unittest.TestCase):
                 commands.assert_called_with("bash", update_test.ROOT / ".github/release/linux/appimage.sh",
                                             package, image)
                 self.assertEqual((package / "vera20k").read_bytes(), b"test program")
-                for name in ("BundledMods", "Maps", "Terrain", "languages"):
+                for name in ("Maps", "Terrain", "languages"):
                     self.assertTrue((package / name).is_dir(), name)
-                if bundled:
-                    self.assertEqual((package / archive).read_bytes(), b"bundled mod")
-                else:
-                    self.assertEqual(list((package / "BundledMods").iterdir()), [])
+                self.assertEqual((package / "Maps/Example.map").read_bytes(), b"map")
+                self.assertFalse((package / "BundledMods").exists())
 
     def test_each_machine_takes_its_own_installer_from_the_manifest(self):
         cases = [("win32", None, "windows"), ("darwin", "arm64", "macos"), ("darwin", "x86_64", "macos-x64"),

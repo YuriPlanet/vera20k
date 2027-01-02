@@ -84,6 +84,13 @@ def package_host(stage, destination, network, lan=False, label=None):
     terrain.mkdir(parents=True, exist_ok=True)
     for name in ('vera_ice.mix', 'vera_ice_tiles.ini'):
         shutil.copyfile(ROOT / 'data' / 'Terrain' / name, terrain / name)
+    # wasm-bindgen also emits the network-only library under a hashed
+    # directory. Merging the new bindings alone leaves old copies behind.
+    if not network:
+        snippets = destination / 'pkg' / 'snippets'
+        for path in snippets.glob('vera20k-app-leaf-*/map_library.js'):
+            if path.resolve().is_relative_to(destination.resolve()):
+                path.unlink()
     for name in ('index.html', 'host.js', *optional_files):
         if (stage / name).exists():
             shutil.copyfile(stage / name, destination / name)

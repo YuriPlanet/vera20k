@@ -132,3 +132,12 @@ pub fn rename_replay(
 pub fn delete_replay(vera_bin: Option<String>, replay_path: String) -> Result<(), String> {
     delete_replay_file(vera_bin.as_deref(), &replay_path)
 }
+
+#[tauri::command]
+pub async fn get_classic_menu_preview(ra2_dir: String) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::classic_menu_preview::get_classic_menu_preview_blocking(&ra2_dir)
+    })
+    .await
+    .map_err(|e| format!("get_classic_menu_preview worker failed: {e}"))?
+}

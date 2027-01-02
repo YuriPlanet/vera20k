@@ -1,4 +1,4 @@
-"""The release contains one optional, portable mod, with no replacement game INIs."""
+"""The Extended download contains only the mod's additions to the game."""
 
 from bisect import bisect_right
 import configparser
@@ -15,14 +15,14 @@ import zipfile
 from tools.bullion_vault import package
 
 
-class ExtendedRelease(unittest.TestCase):
+class ExtendedPackage(unittest.TestCase):
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name)
-        self.zip = self.root / "BundledMods" / "VERA20kExtended.zip"
+        self.zip = self.root / "library" / "VERA20k Extended 3.2.zip"
 
-    def test_clean_package_and_installed_archive(self):
+    def test_clean_package_and_download_archive(self):
         source = self.root / "input"
         shutil.copytree(package.SOURCE, source)
         (source / "rulesmd.ini").write_bytes(b"local rules")

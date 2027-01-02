@@ -4,7 +4,6 @@ use super::*;
 use crate::map::entities::EntityCategory;
 use crate::sim::command::CommandEnvelope;
 use crate::sim::commander_bridge::{ImpactProfile, IncomingImpact, incoming_impacts};
-use crate::sim::production::can_sell_building;
 
 mod fallout;
 use fallout::Field;
@@ -238,7 +237,7 @@ pub(crate) fn prepare<'a>(
             }
             Command::Stop { entity_id: u.id }
         } else if building {
-            if !can_sell_building(sim, rules, u.id) {
+            if !sim.can_sell_building(rules, u.id) {
                 continue;
             }
             Command::SellBuilding { entity_id: u.id }

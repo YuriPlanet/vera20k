@@ -1779,6 +1779,23 @@ const HISTORY: &[Writer] = &[
         after: &[0x9FF6_06F3],
         adds: &[Fields("ArmyState", &["air_passes", "missed_strikes"])],
     },
+    // Phobos warhead extensions: ChangeOwner.SetAsMindControl's persistent
+    // unit-mind-controlled flag and UnlimboDetonate.KeepSelected's hidden
+    // limbo-launcher selection memo. Older saves begin with both false.
+    Writer {
+        layout: 0xB43D_EA87,
+        after: &[0x89A5_B05D],
+        adds: &[
+            Fields("MindControlLink", &["unit_mind_controlled"]),
+            Fields("FootParasite", &["limbo_selected"]),
+        ],
+    },
+    // Preserve strike assignments and the Phobos warhead flags.
+    Writer {
+        layout: 0x80E1_3A63,
+        after: &[0xB7E5_0AF1, 0xB43D_EA87],
+        adds: &[],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.
