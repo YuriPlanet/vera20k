@@ -247,7 +247,7 @@ pub(super) fn bombard(
     }
 }
 
-fn request(sim: &Simulation, owner: InternedId) -> Option<Cell> {
+pub(super) fn request(sim: &Simulation, owner: InternedId) -> Option<Cell> {
     let state = sim.houses().get(&owner)?.vera_commander()?;
     let (frame, cell) = state.team.report?.drop_request?;
     (sim.session().battle_frame().saturating_sub(frame) <= 180).then_some(cell)

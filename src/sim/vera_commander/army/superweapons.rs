@@ -10,6 +10,7 @@
 //!   passable 3x3 landing zone (never hitting friendly infantry).
 
 mod countdown;
+mod counter;
 mod grid;
 mod infiltration;
 pub(in crate::sim::vera_commander) mod party;
@@ -221,6 +222,14 @@ fn try_iron_curtain(
     assemble: bool,
     log: &mut Vec<String>,
 ) {
+    if assemble
+        && let Some((shield, _)) = find_ready_super(sim, rules, view.owner, SuperWeaponKind::IronCurtain)
+        && let Some(cell) = counter::shield_site(sim, rules, view, profiles)
+    {
+        orders.launch_super_weapon(shield, cell);
+        log.push(format!("superweapon: Iron Curtain protects a threatened Chronosphere at {cell:?}"));
+        return;
+    }
     if assemble && state.curtain_party.is_some() {
         if find_ready_super(sim, rules, view.owner, SuperWeaponKind::IronCurtain).is_some()
             && allied::reserve_curtain(sim, rules, view, state) { return; }
@@ -493,16 +502,29 @@ fn try_chronosphere(
     log: &mut Vec<String>,
 ) -> Vec<u64> {
     allied::bombard(sim, rules, view, state, orders);
+    let crew: Vec<_> = main.iter().copied().filter(|u| orders.warp_member(u.id) && !orders.held(u.id)).collect();
+    let race = tuning.next_gen && !crew.is_empty() && counter::contested(sim, rules, view);
+    let pressure = if tuning.next_gen && (race
+        || find_ready_super(sim, rules, view.owner, SuperWeaponKind::ChronoSphere).is_some())
+    {
+        counter::pressure(sim, rules, view, profiles)
+    } else { counter::Pressure::default() };
+    let exposed = pressure.remaining.is_some();
+    let returning = crew.iter().any(|u| state.orders.get(&u.id)
+        .is_some_and(|o| grid::screened(o, view.frame) || grid::closing(o, view.frame)));
+
     let Some((sphere_id, sphere_sw)) =
         find_ready_super(sim, rules, view.owner, SuperWeaponKind::ChronoSphere)
     else {
         state.pair_wait[1] = None;
+        if race && !exposed && counter::screen(sim, rules, view, profiles, state, orders, &crew) {
+            return grid::assembling(&crew, state, orders);
+        }
         // A short recharge in the rules is only an estimate until the
         // launcher is online. Keep the factory exit clear even then.
         let final_approach = tuning.next_gen
             && sphere_eta(sim, rules, view.owner).is_some_and(|eta| eta <= countdown::FINAL_APPROACH);
         if !final_approach && tuning.next_gen && state.warp_plan.is_some() {
-            let crew: Vec<_> = main.iter().copied().filter(|u| orders.warp_member(u.id)).collect();
             if !crew.is_empty() {
                 grid::gather(sim, view, profiles, state, orders, &crew, true);
             }
@@ -556,11 +578,17 @@ fn try_chronosphere(
     let armor = enemy_cluster(view, profiles, false, tuning.next_gen, available_now)
         .filter(|&(cell, _, _)| !tuning.next_gen || !pure_terrain(sim, cell, true));
     let navy = tuning.next_gen.then(|| enemy_cluster(view, profiles, true, true, available_now)).flatten();
+    // A bigger cluster far from home must not hide a live raid. Compare
+    // removing the raiders with the return on a ready building strike.
+    let raiders = (!pressure.attackers.is_empty()).then(|| {
+        enemy_cluster(view, profiles, false, true, |id| pressure.attackers.contains(&id))
+    }).flatten();
+    let raid_at = |src| raiders.is_some_and(|(cell, _, _)| cell == src);
     let target = if tuning.next_gen {
-        [(armor, true), (navy, false)].into_iter()
+        [(raiders, true), (armor, true), (navy, false)].into_iter()
             .filter_map(|(cluster, water)| removal(sim, rules, view, memory, profiles, cluster?, water))
             .chain(relocation::aircraft::attack(sim, rules, view, profiles))
-            .max_by_key(|&((src, value, _), _, _)| (siege_at(src), emergency_at(src), value))
+            .max_by_key(|&((src, value, _), _, _)| (siege_at(src), raid_at(src), emergency_at(src), value))
     } else {
         armor.zip(find_water_3x3(sim, view)).map(|(cluster, dest)| (cluster, dest, "sinks"))
     };
@@ -575,7 +603,8 @@ fn try_chronosphere(
     // Do not project the positions of mobile enemy units through a
     // recharge. A current threat to the base can interrupt assembly.
     let kill = target.map_or(0, |((_, value, _), _, _)| value);
-    let emergency = target.is_some_and(|((src, _, _), _, _)| emergency_at(src));
+    let counterstrike = target.is_some_and(|((src, _, _), _, _)| raid_at(src));
+    let emergency = !counterstrike && target.is_some_and(|((src, _, _), _, _)| emergency_at(src));
     if (!tuning.next_gen && target.is_some()) || tuning.next_gen && (state.mode == Mode::Retreat || emergency) {
         return remove_enemy(orders, log);
     }
@@ -589,6 +618,41 @@ fn try_chronosphere(
     let drop = find_friendly_chrono_cluster(view, profiles, main, tuning.next_gen);
     let guns = drop.as_ref().map_or(0, |(_,ids,_)| strike::guns(view, profiles, ids));
     let demolition = tuning.next_gen && guns >= strike::MIN_GUNS;
+    // Hold the alternate square only while it is safer to wait. A live
+    // kill worth more than the raid is still available during the standoff.
+    if counterstrike && !demolition {
+        return remove_enemy(orders, log);
+    }
+    if !demolition && !counterstrike && (race || returning) && !exposed
+        && kill > 0 && state.warp_plan.is_some_and(|p| kill >= p.net)
+    {
+        return remove_enemy(orders, log);
+    }
+    if !counterstrike && race && !exposed && counter::screen(sim, rules, view, profiles, state, orders, &crew) {
+        return grid::assembling(&crew, state, orders);
+    }
+    // Four is a minimum. Wait for every reachable reinforcement still
+    // closing on the square, unless the launcher will be lost first.
+    let at_risk = exposed || (!crew.is_empty() && view.enemies.iter().any(|&owner| imminent_sphere(sim, rules, owner)));
+    let assembling = if let Some((cell, _, _)) = &drop {
+        guns < crew.len() && grid::can_grow(sim, view, profiles, state, &crew, *cell, pressure.remaining)
+    } else { returning };
+    if !counterstrike && assembling && crew.len() >= strike::MIN_GUNS
+        && grid::gather(sim, view, profiles, state, orders, &crew, true)
+    {
+        return grid::assembling(&crew, state, orders);
+    }
+    if demolition && guns < 9 && crew.len() < 9 && !at_risk && target.is_none()
+        && let Some((src, ids, _)) = &drop
+        && ids.iter().all(|id| orders.warp_member(*id))
+        && counter::leaving_factory(sim, rules, view, profiles, state, &crew, *src)
+    {
+        for &id in ids {
+            grid::mark_assembled(state, id, *src, view.frame);
+            orders.hold(id);
+        }
+        return ids.clone();
+    }
     let ready = drop.as_ref().is_some_and(|(_,ids,_)| strike::ready(ids.len(), guns));
     if tuning.next_gen && !demolition && !enemy_buildings.is_empty() && target.is_none()
         && grid::gather(sim, view, profiles, state, orders, main, true)
@@ -666,7 +730,7 @@ fn try_chronosphere(
         return remove_enemy(orders, log);
     }
 
-    if squad_ids.len() >= 2
+    if !counterstrike && !at_risk && squad_ids.len() >= 2
         && !view.contacts().any(|e| {
             profiles.get(e.type_id).is_some_and(|p| {
                 let range = p.ground_range.clamp(0, 512);
