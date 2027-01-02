@@ -514,13 +514,100 @@ fn enough_on_foot(
 /// The mobile core can both break a base and survive the approach. A
 /// specialist may rate highly against one target but cannot do that job.
 fn line_vehicle(p: &Profile) -> bool {
-    p.kind == Kind::Vehicle
+    p.kind == Kind::Vehicle && !gun_carrier(p)
         && !p.parasite
         && p.hp >= 250
         && p.ground_range >= 4
         && p.rate_vs_buildings() > 0
         && p.crusher
         && !p.flies
+}
+
+// Price a mobile reserve against the strongest visible land column.
+// A fleet and deployed infantry cannot replace vehicles lost on this front.
+fn thin_line(ours: i64, theirs: i64, yards: usize) -> bool {
+    let minimum = 2400 + 1200 * yards.min(3) as i64;
+    ours < (theirs * 2 / 3).clamp(minimum, 12000)
+}
+
+pub(super) fn can_reinforce(
+    sim: &Simulation, rules: &RuleSet, profiles: &Profiles, roster: &PlayerBuildRoster<'_>, sea: bool,
+) -> bool {
+    let queue = if sea { UnitChoiceKind::NavalUnit } else { UnitChoiceKind::Unit };
+    profiles.production_candidates(queue).iter().any(|&(_, id, idx)| {
+        let p = profiles.profile_at(idx);
+        (if sea { fleet_line(p) } else { line_vehicle(p) })
+            && sim.interner().object_type(id, rules).is_some_and(|ty|
+                !super::national::skip(rules, ty, p) && roster.can_build(sim, rules, ty))
+    })
+}
+
+pub(super) fn rebuilding_line(view: &View, profiles: &Profiles, yards: usize) -> bool {
+    let value = |id, hp: i32| profiles.get(id).filter(|p| {
+        line_vehicle(p) || (p.kind == Kind::Vehicle && !p.flies && !p.naval && !gun_carrier(p)
+            && p.speed > 0 && p.ground_range >= 8 && p.rate_vs_buildings() > 0)
+    }).map_or(0, |p| i64::from(p.cost.max(0)) * i64::from(hp.clamp(0, p.hp.max(1)))
+        / i64::from(p.hp.max(1)));
+    let ours = view.army().filter(|u| !u.docked).map(|u| value(u.type_id, u.hp)).sum();
+    let mut rivals = std::collections::BTreeMap::new();
+    for e in view.contacts().filter(|e| e.kind == Kind::Vehicle) {
+        *rivals.entry(e.owner).or_insert(0i64) += value(e.type_id, e.hp);
+    }
+    thin_line(ours, rivals.values().copied().max().unwrap_or(0), yards)
+}
+
+// Torpedo boats that also bombard land count as combatants. Dedicated
+// air defense and long-range launchers cannot replace the surface line.
+fn fleet_line(p: &Profile) -> bool {
+    p.kind == Kind::Naval && p.hits_ships && !p.only_submerged && p.speed > 0
+        && p.ground_range > 0 && !p.parasite && p.hits_ground() && (p.underwater
+            || (p.ground_range < crate::sim::ai_tower_caps::SIEGE_RANGE && !p.hits_air()))
+}
+
+fn outmatched(ours: i64, rival: i64, launchers: usize) -> bool {
+    rival > 0 && ours < (rival * 4 / 5).max(launchers.min(4) as i64 * 1500)
+}
+
+pub(super) fn rebuilding_fleet(sim: &Simulation, v: &View, profiles: &Profiles) -> bool {
+    let mut visited = Vec::new();
+    let worth = |p: &Profile, hp: i32| {
+        i64::from(p.cost.max(0)) * i64::from(hp.clamp(0, p.hp.max(1))) / i64::from(p.hp.max(1))
+    };
+    for yard in v.own.iter().filter(|u| profiles.get(u.type_id).is_some_and(|p| p.naval_factory)) {
+        let Some(sea) = super::army::zone_cell(sim,
+            crate::rules::locomotor_type::MovementZone::Water, yard.cell) else { continue };
+        let connected = |at| super::army::counterbattery::same_sea(sim, sea, at);
+        if visited.iter().copied().any(connected) { continue; }
+        visited.push(sea);
+        let mut rival = std::collections::BTreeMap::new();
+        for e in v.contacts().filter(|e| e.kind == Kind::Naval && connected(e.cell)) {
+            if let Some(p) = profiles.get(e.type_id).filter(|p| fleet_line(p)) {
+                *rival.entry(e.owner).or_insert(0i64) += worth(p, e.hp);
+            }
+        }
+        let Some(enemy) = rival.values().copied().max() else { continue };
+        let mut ours = 0;
+        let mut launchers = 0;
+        for u in v.army().filter(|u| u.kind == Kind::Naval && !u.docked && connected(u.cell)) {
+            let Some(p) = profiles.get(u.type_id) else { continue };
+            if fleet_line(p) {
+                ours += worth(p, u.hp);
+            } else if p.hits_land && p.ground_range >= crate::sim::ai_tower_caps::SIEGE_RANGE {
+                launchers += 1;
+            }
+        }
+        if outmatched(ours, enemy, launchers) { return true; }
+    }
+    false
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn damaged_surface_lines_and_unescorted_launchers_need_replacements() {
+    assert!(!outmatched(0, 0, 3));
+    assert!(!outmatched(8000, 9000, 1));
+    assert!(outmatched(4000, 9000, 1));
+    assert!(outmatched(2200, 1800, 2));
 }
 
 fn air_pressure(total: i64, largest: i64, nearby: i64) -> i64 {
@@ -1050,6 +1137,11 @@ pub(crate) fn plan_with_roster(
         .iter()
         .filter_map(|name| sim.interner().get(name))
         .collect();
+    let restore_fleet = tuning.next_gen && factories.naval_yards > 0
+        && situation.naval_reach && rebuilding_fleet(sim, view, profiles);
+    let restore_line = tuning.next_gen && situation.land_reach
+        && factories.war_factories > 0 && rebuilding_line(view, profiles,
+            view.own.iter().filter(|u| profiles.get(u.type_id).is_some_and(|p| p.construction_yard)).count());
     let mut best_vehicle: i128 = 0;
     let mut best_vehicle_saving_cost: i32 = 0;
     // `SaveForBest=`: not while defending, making a last stand, or without
@@ -1510,6 +1602,14 @@ pub(crate) fn plan_with_roster(
                         }
                     }
                 }
+            }
+            if (restore_fleet && kind == UnitChoiceKind::NavalUnit && fleet_line(profile))
+                || (restore_line && kind == UnitChoiceKind::Unit
+                    && (line_vehicle(profile) || (profile.kind == Kind::Vehicle && !gun_carrier(profile)
+                        && profile.ground_range >= 8 && profile.rate_vs_buildings() > 0))
+                    && !needs_cover)
+            {
+                entry.0 = entry.0.saturating_mul(2);
             }
             scored.push(entry);
         }
@@ -2056,4 +2156,33 @@ fn gunship_wing_grows_past_a_third_without_crowding_out_the_army() {
     assert!(wing_room(20, 22000, 50000, true));
     assert!(wing_room(24, 26400, 60000, false));
     assert!(!wing_room(36, 39600, 90000, false));
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn the_mobile_reserve_scales_with_outposts_and_enemy_armor() {
+    assert!(thin_line(2000, 0, 1));
+    assert!(!thin_line(4000, 0, 1));
+    assert!(thin_line(4000, 0, 2));
+    assert!(thin_line(5500, 11000, 2));
+    assert!(!thin_line(12000, 50000, 4));
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn surface_reserves_follow_weapons_after_rule_changes() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else { return };
+    let rules = &retail.rules;
+    let profile = |id| Profile::of(rules.object(id).unwrap(), rules);
+    for id in ["DEST", "SUB", "BSUB"] {
+        assert!(fleet_line(&profile(id)), "{id}");
+    }
+    for id in ["CARRIER", "AEGIS", "DRED", "LCRF"] {
+        assert!(!fleet_line(&profile(id)), "{id}");
+    }
+    let mut variant = profile("DEST");
+    variant.hits_ships = false;
+    assert!(!fleet_line(&variant));
+    variant.hits_ships = true;
+    assert!(fleet_line(&variant));
 }

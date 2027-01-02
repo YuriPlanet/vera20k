@@ -520,6 +520,29 @@ pub(crate) fn opening_production(
         && house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen && t.smart_macro)
 }
 
+// A requested placement can outlast the fast opening chooser. House
+// production runs before the commander, so the old request is still
+// visible on that frame. Do not block units or later construction ticks.
+fn request_just_placed(
+    session: &ScenarioSession,
+    house: &crate::sim::house_state::HouseState,
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    rules: &RuleSet,
+) -> bool {
+    let Some(state) = house.vera_commander() else { return false };
+    let Some(index) = state.wanted_building else { return false };
+    state.next_think <= session.battle_frame()
+        && house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen && t.smart_macro)
+        && house.base_projection().buildings().iter().any(|&id| {
+            substrate.entities.mission(id).is_some_and(|m| {
+                m.is_construction() && m.mission_start_frame() == session.binary_frame()
+            }) && substrate.entities.get(id)
+                .and_then(|e| interner.object_type(e.type_ref(), rules))
+                .is_some_and(|ty| ty.base_plan_type_index == index)
+        })
+}
+
 /// `HouseClass::Update`'s chooser block (`0x004F9038..0x004F9265`): a house
 /// no human controls, whose HouseType is not `MultiplayPassive=`, on every
 /// eighth (signed) frame, by its production mode (`+0x1E4`):
@@ -620,6 +643,11 @@ pub(crate) fn update_production_choices(
         }
     };
     let choose_building = |rng: &mut SimRng, houses: &mut Houses| {
+        if houses.get(&owner).is_some_and(|h| {
+            request_just_placed(session, h, substrate, interner, rules)
+        }) {
+            return;
+        }
         choose_building(
             playfield_bounds,
             playfield_size_height,
@@ -1799,6 +1827,56 @@ fn vera_extra_factory(
     if count == 0 || count >= most || !planned().all(|node| stands(node)) {
         return None;
     }
+    // The base planner can add capacity even without a commander request.
+    // On a connected front require a fielded force before buying more speed.
+    if count >= 2 && house.plays_commander()
+        && ai_rules.vera_brain_tuning().is_some_and(|t| t.next_gen && t.smart_macro)
+        && house.vera_commander().is_some_and(|c| c.army.land_reach == Some(true))
+    {
+        let deployed = substrate.entities.owned_ids(owner, EntityCategory::Unit).iter()
+            .filter(|&&id| substrate.entities.get_with_core(id).is_some_and(|(e, core)| {
+                core.is_alive() && !core.status().in_limbo() && interner.object_type(e.type_ref(), rules).is_some_and(|ty| {
+                    !ty.harvester && !ty.naval && ty.speed > 0
+                        && (ty.open_topped || ty.weapon_list.iter().flatten()
+                            .any(|name| rules.weapon(name).is_some_and(|w| w.damage > 0)))
+                })
+            })).take(2 * count as usize).count();
+        if deployed < 2 * count as usize { return None; }
+    }
+    // Extra factories are inserted independently of commander priorities.
+    // Leave the third slot for technology if this country has a lab path.
+    if count >= 2 && house.plays_commander()
+        && ai_rules.vera_brain_tuning().is_some_and(|t| t.next_gen && t.smart_macro)
+        && crate::sim::ai_buildable::first_buildable_from_array(
+            rules, &rules.build_tech_types, interner.resolve(house.house_type_id()),
+            house.side_index(), session.game_options().super_weapons,
+        ).is_some_and(|lab| {
+            use crate::sim::production::{RequirementStatus, requirements_met};
+            // The radar may still be missing. Ignore that prerequisite,
+            // but respect disabled types, scenario bans and build limits.
+            matches!(requirements_met(
+                &substrate.entities, interner, type_tech_levels, session, debug_tools,
+                houses, rules, owner, house, lab,
+            ), RequirementStatus::Complete | RequirementStatus::Overridden)
+                && can_build(
+                    &substrate.entities, interner, type_tech_levels, production, session,
+                    debug_tools, houses, triggers, ext_modules, rules, owner, lab, true, false,
+                ) == CanBuild::Yes
+                && find_factory(
+                    &substrate.entities, interner, type_tech_levels, production, session,
+                    debug_tools, houses, triggers, ext_modules, rules, owner, lab, false, true, false,
+                ).is_some()
+        })
+        && !substrate.entities.live_slots().any(|slot| {
+            slot.owner() == owner && slot.category().is_structure()
+                && !slot.status().in_limbo() && !slot.status().is_dying()
+                && slot.entity().and_then(|obj| crate::sim::world::entity_object_type(interner, obj, rules))
+                .is_some_and(|ty| rules.build_tech_types.iter()
+                    .any(|name| name.eq_ignore_ascii_case(&ty.id)))
+        })
+    {
+        return None;
+    }
     // Without `skip_tech` CanBuild asks the technology and country gates and
     // answers a computer house Yes there; with it, only the build limit.
     let may_build = |skip_tech| {
@@ -2463,7 +2541,10 @@ pub(crate) fn exit_building(
     let result = exit_building_placement(sim, rules, owner, ty, product, registry, effects);
     if result == BuildingExit::Placed
         && let Some(house) = sim.houses.get_mut(&owner)
-        && opening_production(&sim.session, house, rules)
+        && (opening_production(&sim.session, house, rules)
+            || (house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen && t.smart_macro)
+                && house.vera_commander().and_then(|state| state.wanted_building)
+                    == Some(ty.base_plan_type_index)))
         && let Some(state) = house.vera_commander_mut()
     {
         state.next_think = sim.session.battle_frame();
