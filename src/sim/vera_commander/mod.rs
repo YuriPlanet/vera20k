@@ -1568,6 +1568,7 @@ fn think_with_cache(
             ),
         );
     let staging = state.army.warp_plan.is_some_and(|p| p.net > 0 && p.eta > 0)
+        && army::superweapons::strike::first_charge(sim, rules, owner)
         && view.army().filter(|u| profiles.get(u.type_id).is_some_and(|p| p.chrono_striker)
             && model::distance_sq(u.cell, view.base_center) <= 32*32)
             .take(army::superweapons::strike::MIN_GUNS).count() < army::superweapons::strike::MIN_GUNS;
@@ -2157,7 +2158,8 @@ fn think_with_cache(
     };
     // Start charging before optional production upgrades and additional ore fields.
     // A base that is losing its income or needs a replacement yard cannot race.
-    let early_launcher = || {
+    let mut second_tab = None;
+    let mut early_launcher = || {
         if !tuning.next_gen || !tuning.multi_tactics || tuning.turtle
             || !sim.session().game_options().super_weapons
             || !has_yard || refineries == 0 || factories.war_factories == 0
@@ -2172,8 +2174,11 @@ fn think_with_cache(
         let next = army::superweapons::strike::launcher(
             sim, rules, &view, profiles, &roster, money, established,
         )?;
-        // Do not complete a powered launcher into a blackout.
         let ty = rules.building_type_at(next)?;
+        if plans_strategy {
+            second_tab = army::superweapons::strike::overlap(sim, rules, &view, ty, money);
+        }
+        // Do not complete a powered launcher into a blackout.
         if sim.power_states().get(&owner).is_some_and(|grid| {
             let (out, drain) = grid.effective_totals();
             out.saturating_add(ty.power) < drain
@@ -2451,11 +2456,17 @@ fn think_with_cache(
             // Respond to actual aircraft first. A precautionary tower can
             // wait until the first charge starts.
             let launcher = early_launcher();
-            if launcher.is_some() && army::air_raid(&view, &state.memory, profiles, tuning).value == 0 {
-                launcher
-            } else {
-                air_defense().or(launcher)
+            if let Some(next) = launcher {
+                let raid = army::air_raid(&view, &state.memory, profiles, tuning);
+                let cover = view.army().filter(|u| !u.docked && !u.in_team
+                    && model::distance_sq(u.cell, view.base_center) <= 16 * 16)
+                    .filter_map(|u| profiles.get(u.type_id).filter(|p| p.hits_air())
+                        .map(|p| p.value(u.hp))).sum::<i64>();
+                if raid.value <= cover + anti_air_defenses(&view, profiles) {
+                    return Some(next);
+                }
             }
+            air_defense().or(launcher)
         })
         .or_else(exposed_yard)
         .or_else(grinder)
@@ -2614,6 +2625,11 @@ fn think_with_cache(
         );
         groups.extend(launch.into_groups());
     }
+    if let Some(type_id) = second_tab {
+        groups.push(vec![CommandEnvelope::new(
+            owner, sim.session().tick(), crate::sim::command::Command::QueueProduction { type_id },
+        )]);
+    }
     plan.reserve = situation.building_reserve;
     if staging && plan.lead[0] > 0
         && let Some(gun) = plan.unit.first().and_then(|&idx| {
@@ -2626,8 +2642,9 @@ fn think_with_cache(
         // Leave enough for one gun. Keep the rest of the construction
         // reserve intact so smaller purchases cannot drain the ore delivery.
         let price = sim.cost_of(owner, gun, rules).max(1);
+        // The building may debit several ticks between planning and purchase.
         if money >= price {
-            plan.reserve = plan.reserve.min(money - price);
+            plan.reserve = plan.reserve.min((money - price - price / 3).max(0));
         }
     }
     // A house without a yard cannot spend a stale building reserve.

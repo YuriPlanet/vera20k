@@ -34,7 +34,13 @@ pub(in crate::sim::vera_commander::army) fn prepare<'a>(
         && sim.session().game_options().super_weapons;
     let building = || {
         let choice = sim.houses().get(&view.owner)?.ai_production().building_choice();
-        let ty = rules.building_type_at(choice)?;
+        let defense = sim.production().factories()
+            .view(view.owner, crate::sim::production::ProductionCategory::Defense)
+            .and_then(|f| f.object).filter(|o| o.commander_order)
+            .and_then(|o| sim.interner().object_type(o.type_id, rules))
+            .filter(|ty| ty.super_weapon.as_deref().and_then(|name| rules.super_weapon(name))
+                .is_some_and(|sw| sw.kind == SuperWeaponKind::ChronoSphere));
+        let ty = defense.or_else(|| rules.building_type_at(choice))?;
         let sw = rules.super_weapon(ty.super_weapon.as_deref()?)?;
         (sw.kind == SuperWeaponKind::ChronoSphere && !sw.use_charge_drain
             && (!rules.ares_form() || sw.money_amount == 0)

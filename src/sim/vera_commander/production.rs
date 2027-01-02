@@ -1022,8 +1022,9 @@ pub(crate) fn plan_with_roster(
         && super::model::distance_sq(u.cell, view.base_center) <= 32 * 32;
     let guns = view.army().filter(local).filter(|u| profiles.get(u.type_id).is_some_and(|p| p.chrono_striker)).count();
     let guards = view.army().filter(local).filter(|u| Some(u.type_id) == warp.cover).count();
-    let core = guns < super::army::superweapons::strike::MIN_GUNS;
-    let wanted = if !core && guards < 2 && warp.cover.is_some() { warp.cover } else { warp.striker };
+    let short = guns < super::army::superweapons::strike::MIN_GUNS;
+    let core = short && warp.eta > 0 && super::army::superweapons::strike::first_charge(sim, rules, owner);
+    let wanted = if !short && guards < 2 && warp.cover.is_some() { warp.cover } else { warp.striker };
     let reinforcement = |id| if Some(id) == wanted { 8 } else { 0 };
     let spare = money.saturating_sub(situation.building_reserve);
     let funded = || {

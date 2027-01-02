@@ -19,6 +19,32 @@ pub(super) fn guns(view: &View, profiles: &Profiles, ids: &[u64]) -> usize {
         .count()
 }
 
+// Allow for the launcher, its power supply and a first wave of vehicles.
+fn funded(cash: i32, price: i32, missing: i32) -> bool {
+    cash >= price
+        .max(1)
+        .saturating_mul(3)
+        .saturating_add(5000)
+        .saturating_add(missing)
+}
+
+// The instance records its first ready frame even when the initial
+// charge was spent on an enemy. Later cycles must not block expansion.
+pub(in crate::sim::vera_commander) fn first_charge(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+) -> bool {
+    !sim.super_weapons().get(&owner).is_some_and(|powers| {
+        powers.iter().any(|(id, sw)| {
+            sw.ready_tick() >= 0
+                && rules
+                    .super_weapon(sim.interner().resolve(*id))
+                    .is_some_and(|ty| ty.kind == SuperWeaponKind::ChronoSphere)
+        })
+    })
+}
+
 // Buy the first launcher after the core economy. A partner need not have
 // finished its lab yet. Only its roster and access to team orders matter here.
 pub(in crate::sim::vera_commander) fn launcher(
@@ -78,9 +104,27 @@ pub(in crate::sim::vera_commander) fn launcher(
     })?;
     // A rich start can fund the whole chain, including the vehicles, from
     // cash. Otherwise wait for the second ore delivery point.
-    let price = sim.cost_of(view.owner, ty, rules).max(1);
-    if !established && money < price.saturating_mul(3).saturating_add(8000) {
-        return None;
+    if !established {
+        // Subtract completed prerequisites from the remaining bill. Buying
+        // the radar or lab should not itself end a funded opening.
+        let missing = [&rules.build_radar_types, &rules.build_tech_types]
+            .into_iter()
+            .filter(|list| {
+                !view.own.iter().any(|u| {
+                    list.iter()
+                        .any(|name| sim.interner().get(name) == Some(u.type_id))
+                })
+            })
+            .filter_map(|list| {
+                list.iter()
+                    .filter_map(|name| rules.object(name))
+                    .find(|ty| allowed(ty))
+            })
+            .map(|ty| sim.cost_of(view.owner, ty, rules).max(0))
+            .fold(0i32, i32::saturating_add);
+        if !funded(money, sim.cost_of(view.owner, ty, rules), missing) {
+            return None;
+        }
     }
     if roster.can_build(sim, rules, ty) {
         return Some(index);
@@ -97,6 +141,47 @@ pub(in crate::sim::vera_commander) fn launcher(
         return (!site_failed(house, next)).then_some(next);
     }
     None
+}
+
+/// A player can start the launcher on the defenses tab while the
+/// structures tab builds the last power plant. Only use a real, running
+/// house queue. A mod can put both buildings on the same tab.
+pub(in crate::sim::vera_commander) fn overlap(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    ty: &crate::rules::object_type::ObjectType,
+    money: i32,
+) -> Option<InternedId> {
+    use crate::sim::production::{ProductionCategory, category_for_object};
+    if category_for_object(ty) != ProductionCategory::Defense
+        || !is_tactical_superweapon_building(rules, ty)
+        || rules.general.building_production_queue
+        || rules.general.disable_parallel_ai_queues
+        || !funded(money, sim.cost_of(view.owner, ty, rules), 0)
+    {
+        return None;
+    }
+    let fs = sim.production().factories();
+    let construction = fs.view(view.owner, ProductionCategory::Building)?;
+    if construction.on_hold
+        || construction.suspended
+        || fs
+            .view(view.owner, ProductionCategory::Defense)
+            .is_some_and(|f| f.object.is_some() || !f.queue.is_empty())
+    {
+        return None;
+    }
+    let plant = sim
+        .interner()
+        .object_type(construction.object?.type_id, rules)?;
+    let grid = sim.power_states().get(&view.owner)?;
+    let (supply, demand) = grid.effective_totals();
+    (plant.power > 0
+        && supply >= demand
+        && supply.saturating_add(plant.power).saturating_add(ty.power) >= demand)
+        .then(|| sim.interner().get(&ty.id))
+        .flatten()
 }
 
 pub(in crate::sim::vera_commander::army) fn importance(
@@ -129,4 +214,17 @@ fn a_small_drop_needs_four_siege_guns() {
     }
     assert!(!ready(3, 3));
     assert!(ready(6, 0));
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_funded_opening_covers_only_outstanding_prerequisites() {
+    for cash in [5000, 10000] {
+        assert!(!funded(cash, 2500, 3000));
+    }
+    assert!(funded(100000, 2500, 3000));
+    assert!(funded(15500, 2500, 3000));
+    assert!(funded(14500, 2500, 2000));
+    assert!(funded(12500, 2500, 0));
+    assert!(!funded(12500, 2500, 2000));
 }

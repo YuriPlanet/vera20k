@@ -236,14 +236,10 @@ pub(super) fn gather(
     if (moves.is_empty() && !(warp && present.len() < 9 && age < 1200))
         || (present.is_empty() && moves.is_empty())
         || (!starting && (present.len() + moves.len() < 3
-        || present
-            .iter()
-            .copied()
-            .chain(moves.iter().map(|&(u, _)| u))
-            .filter_map(|u| profiles.get(u.type_id))
-            .map(|p| i64::from(p.cost))
-            .sum::<i64>()
-            < MIN_CLUSTER_VALUE))
+            || present.iter().copied().chain(moves.iter().map(|&(u, _)| u))
+                .filter_map(|u| profiles.get(u.type_id))
+                .map(|p| i64::from(p.cost))
+                .sum::<i64>() < MIN_CLUSTER_VALUE))
         || (hot
             && present
                 .iter()

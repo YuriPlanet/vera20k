@@ -1748,6 +1748,17 @@ impl Simulation {
                 }
                 production::production_selection(&self.interner, rules, *type_id).and_then(
                     |selection| {
+                        // A commander can order from a second sidebar tab.
+                        // Like orders started in Factory_AI, a new product needs
+                        // automatic delivery. A player or module places its own.
+                        // Appending or resuming must never claim a held product.
+                        let start = (house_order && !module_order).then(|| {
+                            let owner = self.interner.key_id(command_owner)?;
+                            let category = selection.category(rules)?;
+                            self.production.factories().view(owner, category)
+                                .is_none_or(|f| f.object.is_none() && f.queue.is_empty())
+                                .then_some((owner, category))
+                        }).flatten();
                         production::enqueue_selected(
                             self,
                             rules,
@@ -1755,7 +1766,11 @@ impl Simulation {
                             selection,
                             frame_effects,
                             false,
-                        )
+                        )?;
+                        if let Some((owner, category)) = start {
+                            self.production.edit_factories().mark_commander_order(owner, category);
+                        }
+                        Ok(())
                     },
                 )
             }

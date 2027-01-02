@@ -562,13 +562,7 @@ fn try_chronosphere(
     let guns = drop.as_ref().map_or(0, |(_,ids,_)| strike::guns(view, profiles, ids));
     let demolition = tuning.next_gen && guns >= strike::MIN_GUNS;
     let ready = drop.as_ref().is_some_and(|(_,ids,_)| strike::ready(ids.len(), guns));
-    // Allow a displaced vehicle to move back into an otherwise prepared
-    // square. Do not wait on an unbuilt gun or pass up a better live kill.
-    let regroup = !ready && state.warp_plan.is_some_and(|p| p.net > kill)
-        && main.iter().filter(|u| profiles.get(u.type_id).is_some_and(|p| p.chrono_striker)
-            && state.orders.get(&u.id).is_some_and(|o| grid::staging(o, view.frame)))
-            .take(strike::MIN_GUNS).count() == strike::MIN_GUNS;
-    if tuning.next_gen && !demolition && !enemy_buildings.is_empty() && (target.is_none() || regroup)
+    if tuning.next_gen && !demolition && !enemy_buildings.is_empty() && target.is_none()
         && grid::gather(sim, view, profiles, state, orders, main, true)
     {
         return grid::assembling(main, state, orders);
@@ -594,45 +588,52 @@ fn try_chronosphere(
         log.push(format!("superweapon: deliver spy carrier {id} from {src:?} to {dest:?}"));
         return vec![id];
     }
-    let Some((src, squad_ids, value)) = drop else {
-        return remove_enemy(orders, log);
+    let evaluate = |(src, squad_ids, value): ((u16,u16),Vec<u64>,i64)| {
+        let guns = strike::guns(view, profiles, &squad_ids);
+        if tuning.next_gen && !strike::ready(squad_ids.len(), guns) {
+            return None;
+        }
+        let offsets: Vec<_> = squad_ids
+            .iter()
+            .filter_map(|&id| view.unit(id))
+            .map(|u| {
+                (
+                    i32::from(u.cell.0) - i32::from(src.0),
+                    i32::from(u.cell.1) - i32::from(src.1),
+                )
+            })
+            .collect();
+        let payload: Vec<_> = squad_ids.iter().filter_map(|&id| profiles.get(view.unit(id)?.type_id)).collect();
+        let replacement = squad_ids.iter().filter_map(|&id| {
+            let ty = sim.interner().object_type(view.unit(id)?.type_id, rules)?;
+            Some(i64::from(crate::sim::world::cost_of(sim.interner(), sim.houses(), view.owner, ty, rules).max(1)))
+        }).sum::<i64>();
+        let aim = find_chrono_landing(
+            sim,
+            rules,
+            view,
+            memory,
+            profiles,
+            tuning,
+            state,
+            enemy_buildings,
+            if tuning.next_gen { replacement } else { value },
+            &offsets,
+            &payload,
+            false,
+        )?;
+        Some((src, squad_ids, value, guns, aim))
     };
-    // Avoid spending both powers on a small scouting party when
-    // terrain or attrition prevented a proper assembly.
-    if tuning.next_gen && !ready {
-        return remove_enemy(orders, log);
+    // A siege square may not have a legal landing. Keep the ordinary
+    // armor option when its footprint fits and it can beat the live kill.
+    let mut attack = drop.and_then(evaluate);
+    if demolition && attack.as_ref().is_none_or(|a| !forecast::prefer_raid(a.4.3,kill)) {
+        attack = find_friendly_chrono_cluster(view, profiles, main, false).and_then(evaluate);
     }
-    let offsets: Vec<_> = squad_ids
-        .iter()
-        .filter_map(|&id| view.unit(id))
-        .map(|u| {
-            (
-                i32::from(u.cell.0) - i32::from(src.0),
-                i32::from(u.cell.1) - i32::from(src.1),
-            )
-        })
-        .collect();
-    let payload: Vec<_> = squad_ids.iter().filter_map(|&id| profiles.get(view.unit(id)?.type_id)).collect();
-    let replacement = squad_ids.iter().filter_map(|&id| {
-        let ty = sim.interner().object_type(view.unit(id)?.type_id, rules)?;
-        Some(i64::from(crate::sim::world::cost_of(sim.interner(), sim.houses(), view.owner, ty, rules).max(1)))
-    }).sum::<i64>();
-    let Some((target_id, target_cell, landing, net)) = find_chrono_landing(
-        sim,
-        rules,
-        view,
-        memory,
-        profiles,
-        tuning,
-        state,
-        enemy_buildings,
-        if tuning.next_gen { replacement } else { value },
-        &offsets,
-        &payload,
-        false,
-    ) else {
+    let Some((src, squad_ids, value, guns, (target_id, target_cell, landing, net))) = attack else {
         return remove_enemy(orders, log);
     };
+    let demolition = tuning.next_gen && guns >= strike::MIN_GUNS;
     if tuning.next_gen && !forecast::prefer_raid(net, kill) {
         return remove_enemy(orders, log);
     }

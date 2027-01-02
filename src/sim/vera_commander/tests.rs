@@ -6802,3 +6802,23 @@ fn funded_opening_advances_technology_after_the_first_factory_and_income() {
     assert_ne!(want(2_000, true, &docks, 1000, false), index("GARADR"));
     assert_eq!(want(20_000, true, &docks[..1], 1000, false), index("GAREFN"));
 }
+
+#[test]
+fn a_structure_order_from_the_commander_requests_automatic_placement() {
+    use crate::sim::command::Command;
+    use crate::sim::production::ProductionCategory;
+    use crate::sim::world::FrameEffects;
+
+    let rules = field_rules();
+    let (mut sim, owner) = field_arena(&rules, &[], &[(29,32)]);
+    let type_id = sim.interner().get("GARADR").unwrap();
+    sim.apply_house_order_groups(
+        vec![vec![CommandEnvelope::new(owner, sim.session().tick(), Command::QueueProduction { type_id })]],
+        &rules,
+        &mut FrameEffects::default(),
+    );
+    let order = sim.production().factories().view(owner, ProductionCategory::Building)
+        .and_then(|f| f.object).expect("a paid order on the structure tab");
+    assert_eq!(order.type_id, type_id);
+    assert!(order.commander_order);
+}
