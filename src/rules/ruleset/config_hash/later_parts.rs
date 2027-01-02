@@ -555,6 +555,12 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
         keys: &["DefaultToGuardArea"],
         fold: fold_phobos_default_to_guard_area,
     },
+    DigestPart {
+        tag: "phobos-sell-sound-v1",
+        under: 0xBF13_C35D,
+        keys: &["SellSound"],
+        fold: fold_phobos_sell_sound,
+    },
 ];
 
 /// Phobos `VoiceCreated` and `[AudioVisual] IsVoiceCreatedGlobal`: the
@@ -642,6 +648,29 @@ fn fold_phobos_eva_sold(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
         .filter_map(|object| {
             object
                 .phobos_eva_sold
+                .as_ref()
+                .map(|value| (object.id.to_ascii_uppercase(), Some(value.clone())))
+        })
+        .collect();
+    types.sort();
+    if !types.is_empty() {
+        types.hash(hasher);
+    }
+}
+
+/// Phobos `TechnoTypeExt::SellSound` (`Ext/TechnoType/Body.cpp:846`): the
+/// per-type sale cue, folded when Phobos plays and any type sets the key.
+fn fold_phobos_sell_sound(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let mut types: Vec<(String, Option<Option<String>>)> = rules
+        .object_list
+        .iter()
+        .filter_map(|object| {
+            object
+                .phobos_techno_extras
+                .sell_sound
                 .as_ref()
                 .map(|value| (object.id.to_ascii_uppercase(), Some(value.clone())))
         })

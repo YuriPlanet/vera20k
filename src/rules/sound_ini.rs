@@ -1303,20 +1303,26 @@ impl EvaRegistry {
         self.entry_by_index(self.index_of(event_name)?)
     }
 
-    /// Phobos `NullableIdx<VoxClass>::Read`: `None` when the key is absent or
-    /// names nothing (the field keeps its constructor unset state),
-    /// `Some(None)` when a present blank stores native `-1` (silence), and
-    /// `Some(Some(name))` for a registered `[DialogList]` identity.
+    /// Phobos `NullableIdx<VoxClass>::Read` (`Utilities/TemplateDef.h:1922`):
+    /// every projected rules pass resolves its trimmed string with
+    /// `VoxClass::FindIndex` first, then `INIClass::IsBlank` (`none`/`<none>`)
+    /// stores native `-1`. An unknown name logs a parse failure and keeps the
+    /// previous pass's state, so `Some(None)` is silence, `Some(Some(name))`
+    /// is a registered `[DialogList]` identity, and `None` stays unset.
     pub(crate) fn read_phobos_nullable_reference(
         &self,
         section: Option<&IniSection>,
         key: &str,
     ) -> Option<Option<String>> {
-        let raw = section?.read_string_presence(key, 2048)?;
-        if raw.is_empty() {
-            return Some(None);
-        }
-        self.entry(&raw).map(|entry| Some(entry.name.clone()))
+        section?.read_phobos_nullable_index_presence(key, None, |name| {
+            if let Some(entry) = self.entry(name) {
+                Some(Some(entry.name.clone()))
+            } else if crate::rules::ini_parser::is_native_none_type_name(name) {
+                Some(None)
+            } else {
+                None
+            }
+        })
     }
 
     /// VoxClass::FindIndex753250. The action reader's operand is not trimmed;

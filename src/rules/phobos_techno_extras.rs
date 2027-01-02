@@ -5,16 +5,18 @@
 //! (`Ext/TechnoType/Body.cpp`):
 //!
 //! ```ini
+//! SellSound=         ; NullableIdx<VocClass>, unset     :846
 //! VoiceCreated=      ; NullableIdx<VocClass>, unset     :853
 //! DropCrate=         ; Nullable<Powerup>, unset          :1446
 //! ```
 //!
-//! `VoiceCreated=` is a `NullableIdx<VocClass>` natively, so Phobos converts
-//! the name to a Vox index while reading (`Utilities/TemplateDef.h:1878-1895`
-//! calls `Lookuper::FindIndex`). The raw type reader keeps the spelling for
-//! rules-only projections, and `bind_type_sound_references` resolves it
-//! against the fixed sound catalog after the type readers ran, preserving the
-//! occupied/pass history and the explicit blank `-1` state.
+//! `SellSound=` and `VoiceCreated=` are `NullableIdx<VocClass>` natively, so
+//! Phobos converts each name to a Voc index while reading
+//! (`Utilities/TemplateDef.h:1922-1939` calls `Lookuper::FindIndex`). The raw
+//! type reader keeps the spelling for rules-only projections, and
+//! `bind_type_sound_references` resolves each against the fixed sound catalog
+//! after the type readers ran, preserving the occupied/pass history and the
+//! explicit blank `-1` state.
 //!
 //! `DropCrate=` is a `Nullable<Powerup>`: `detail::read<Powerup>`
 //! (`Utilities/TemplateDef.h:648-676`) scans the fixed `[Powerups]` name table
@@ -29,6 +31,10 @@ use crate::rules::powerups::POWERUP_NAMES;
 /// The `TechnoTypeExt` keys owned here.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PhobosTechnoExtras {
+    /// `SellSound=` (`:846`), `NullableIdx<VocClass>`: the sale sound a sold
+    /// object plays at its location, falling back to `[AudioVisual] SellSound=`
+    /// when unset. `Some(None)` is native `-1` (silence).
+    pub sell_sound: Option<Option<String>>,
     /// `VoiceCreated=` (`:853`), `NullableIdx`: the voice an object plays when
     /// a factory produces it (`Ext/House/Hooks.UnitFromFactory.cpp:7-24`).
     /// `None` is unset, `Some(None)` an explicit `-1` silence, and
@@ -39,23 +45,28 @@ pub struct PhobosTechnoExtras {
     pub drop_crate: Option<usize>,
 }
 
+/// Read one `NullableIdx<VocClass>` spelling before catalog binding: catalog
+/// resolution happens in `bind_type_sound_references`, which replays every
+/// projected rules pass. `none`/`<none>` are already native `-1`; an unknown
+/// name stays in the spelling for rules-only callers.
+fn read_nullable_sound_spelling(section: &IniSection, key: &str) -> Option<Option<String>> {
+    section.read_phobos_nullable_index_presence(key, None, |raw| {
+        if crate::rules::ini_parser::is_native_none_type_name(raw) {
+            Some(None)
+        } else if raw.eq_ignore_ascii_case("<default>") {
+            None
+        } else {
+            Some(Some(raw.to_owned()))
+        }
+    })
+}
+
 impl PhobosTechnoExtras {
     /// Reads every key in `LoadFromINI` order.
     pub fn from_section(section: &IniSection) -> Self {
         Self {
-            voice_created: section.read_phobos_nullable_index_presence(
-                "VoiceCreated",
-                None,
-                |raw| {
-                    if crate::rules::ini_parser::is_native_none_type_name(raw) {
-                        Some(None)
-                    } else if raw.eq_ignore_ascii_case("<default>") {
-                        None
-                    } else {
-                        Some(Some(raw.to_owned()))
-                    }
-                },
-            ),
+            sell_sound: read_nullable_sound_spelling(section, "SellSound"),
+            voice_created: read_nullable_sound_spelling(section, "VoiceCreated"),
             drop_crate: section.read_name("DropCrate", 2048).and_then(|raw| {
                 POWERUP_NAMES
                     .iter()

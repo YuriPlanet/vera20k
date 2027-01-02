@@ -311,15 +311,20 @@ pub(crate) fn foot_on_sold(
     if house_is_human_player(&sim.session, &sim.houses, owner) {
         // Phobos `FootClass_Sell` hook 0x4D9F7B
         // (`Ext/Building/Hooks.Selling.cpp:18-21`) replaces the stock
-        // `EVA_UnitSold` with the type's `EVA.Sold` when set: a named cue, or
-        // native's -1 (silence) for an explicit none.
-        let sold_eva = sim
-            .substrate
-            .entities
-            .get(id)
-            .and_then(|entity| crate::sim::world::entity_object_type(&sim.interner, entity, rules))
-            .and_then(|object| object.phobos_eva_sold())
-            .map(|cue| cue.map(str::to_owned));
+        // `EVA_UnitSold` with the type's `EVA.Sold` when set and plays the
+        // type's `SellSound` (falling back to `[AudioVisual] SellSound=`)
+        // with `PlayAt` at the unit's location instead of the stock
+        // `PlayGlobal`.
+        let sold = sim.substrate.entities.get(id).and_then(|entity| {
+            let position = entity.position;
+            let object = crate::sim::world::entity_object_type(&sim.interner, entity, rules)?;
+            Some((
+                object.phobos_eva_sold().map(|cue| cue.map(str::to_owned)),
+                object.phobos_sell_sound().map(|cue| cue.map(str::to_owned)),
+                position,
+            ))
+        });
+        let sold_eva = sold.as_ref().and_then(|(eva, _, _)| eva.clone());
         match sold_eva {
             Some(Some(cue)) => sim
                 .sound_events
@@ -330,7 +335,20 @@ pub(crate) fn foot_on_sold(
                 event: "EVA_UnitSold",
             }),
         }
-        if rules.general.sell_sound.is_some() {
+        if rules.phobos() {
+            let sell_sound = match sold.as_ref().and_then(|(_, sound, _)| sound.clone()) {
+                Some(Some(cue)) => Some(cue),
+                Some(None) => None,
+                None => rules.general.sell_sound.clone(),
+            };
+            if let (Some(sound), Some((_, _, position))) = (sell_sound, sold) {
+                sim.sound_events.emit(SimSoundEvent::voc_at_for(
+                    rules.sound_name(&sound),
+                    Some([owner, owner]),
+                    &position,
+                ));
+            }
+        } else if rules.general.sell_sound.is_some() {
             // VocClass::PlayGlobal(SellSound) for that player: the same
             // global cue a wall sale plays.
             sim.sound_events
@@ -1168,10 +1186,15 @@ pub fn sell_stage_zero(
         sim.apply_call_follow_ups(rules, frame_effects);
         //44AB0E/44AB1B: only the upgrade arm sets both dirty bytes here.
         Simulation::invalidate_house_power(&sim.houses, &mut sim.power_states, owner, true);
-        //44AB22..44AB36: the existing app receiver applies +41A's local-owner
-        // gate before playing EVA_StructureSold (literal819030).
-        sim.sound_events
-            .emit(SimSoundEvent::StructureSold { owner, type_id });
+        //44AB22..44AB36: stock calls VoxClass::PlayEVA(EVA_StructureSold)
+        //for the local owner. Phobos `BuildingClass_Mi_Selling_EVASold_Plug`
+        //(`Ext/Building/Hooks.Selling.cpp:104-120`) unconditionally jumps
+        //past that call to SkipVoxPlay; its replacement cue is compiled out,
+        //so Phobos plays no EVA line on upgrade-refund visits.
+        if !rules.phobos() {
+            sim.sound_events
+                .emit(SimSoundEvent::StructureSold { owner, type_id });
+        }
         //44AB44 calls the real Queue5B35E0, whose Selling guard rejects
         // Guard5,0. Preserve that shared decision: no forced Assign/Commence.
         // The early return bypasses44ABAC's status=1, so another visit pops
@@ -1333,6 +1356,10 @@ fn sale_survivors(
 /// `UndeploysInto=` type on a 1x1 foundation plays neither (`vt+0x80`,
 /// `0x00465D40`); Phobos `ConsideredVehicle=` replaces that answer, so the
 /// gate reads [`crate::rules::object_type::ObjectType::is_1x1_with_undeploy`].
+/// Phobos `BuildingClass_Mi_Selling_PlaySellSound` (hook `0x44A7CF`,
+/// `Ext/Building/Hooks.Selling.cpp:81-94`) replaces the sell cue with the
+/// type's `SellSound` (falling back to the global, explicit `none` as `-1`)
+/// at the same Location.
 fn sale_sounds(
     entities: &EntityStore,
     interner: &StringInterner,
@@ -1342,15 +1369,27 @@ fn sale_sounds(
     rules: &RuleSet,
     id: u64,
 ) {
-    let Some((owner, position, one_cell_undeploy, packup)) = entities.get(id).and_then(|entity| {
-        let object = interner.object_type(entity.type_ref(), rules)?;
-        Some((
-            entity.owner(),
-            entity.position,
-            object.is_1x1_with_undeploy(),
-            object.packup_sound.as_deref(),
-        ))
-    }) else {
+    let Some((owner, position, one_cell_undeploy, sell_sound, packup)) =
+        entities.get(id).and_then(|entity| {
+            let object = interner.object_type(entity.type_ref(), rules)?;
+            let sell_sound = if rules.phobos() {
+                match object.phobos_sell_sound() {
+                    Some(Some(name)) => Some(name.to_owned()),
+                    Some(None) => None,
+                    None => rules.general.sell_sound.clone(),
+                }
+            } else {
+                rules.general.sell_sound.clone()
+            };
+            Some((
+                entity.owner(),
+                entity.position,
+                object.is_1x1_with_undeploy(),
+                sell_sound,
+                object.packup_sound.as_deref(),
+            ))
+        })
+    else {
         return;
     };
     if one_cell_undeploy {
@@ -1358,7 +1397,7 @@ fn sale_sounds(
     }
     let audible_to = Some([owner, owner]);
     if !qualifying_undeploy(entities, interner, session, houses, rules, id)
-        && let Some(sound) = rules.general.sell_sound.as_deref()
+        && let Some(sound) = sell_sound.as_deref()
     {
         sounds.emit(SimSoundEvent::voc_at_for(
             rules.sound_name(sound),
@@ -1377,13 +1416,15 @@ fn sale_sounds(
 
 /// The stage-2 visit that finds `+0x6DD` (`0x00449CA7`): the building's
 /// target cleared (`vt+0x3C8(0)`, `0x00443B90` on Selling), `EVA_StructureSold`
-/// for the owner's player unless it undeploys (`+0x41A`, `0x00449CE5`), then
-/// the conversion into its `UndeploysInto=` unit
-/// ([`Simulation::finish_undeploy`]) or the sale (`0x0044A1E8`): suppress the
-/// building loss and call RecordKill(NULL), then light off (`+0x614`), the
-/// refund credited to the post-callback owner ([`type_refund`], `full` clear,
-/// before Limbo), then Limbo and UnInit. Returns whether a unit entered the
-/// map.
+/// for the owner's player unless it undeploys (`+0x41A`, `0x00449CE5`; Phobos
+/// `BuildingClass_Mi_Selling_EVASold_UndeploysInto` plays the type's
+/// `EVA.Sold` when `!ArchiveTarget || !UndeploysInto`, which also covers a
+/// conyard sold instead of redeployed), then the conversion into its
+/// `UndeploysInto=` unit ([`Simulation::finish_undeploy`]) or the sale
+/// (`0x0044A1E8`): suppress the building loss and call RecordKill(NULL), then
+/// light off (`+0x614`), the refund credited to the post-callback owner
+/// ([`type_refund`], `full` clear, before Limbo), then Limbo and UnInit.
+/// Returns whether a unit entered the map.
 pub(crate) fn sell_complete(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -1391,16 +1432,23 @@ pub(crate) fn sell_complete(
     id: u64,
     frame_effects: &mut FrameEffects<'_>,
 ) -> bool {
-    let Some((owner, undeploys, type_id)) = sim.substrate.entities.get(id).and_then(|entity| {
-        let object = sim.object_type(entity.type_ref(), rules)?;
-        Some((entity.owner(), undeploys(rules, object), entity.type_ref()))
-    }) else {
+    let Some((owner, undeploys, archive_target_empty, type_id)) =
+        sim.substrate.entities.get(id).and_then(|entity| {
+            let object = sim.object_type(entity.type_ref(), rules)?;
+            Some((
+                entity.owner(),
+                undeploys(rules, object),
+                entity.archive_target().is_none(),
+                entity.type_ref(),
+            ))
+        })
+    else {
         return false;
     };
     //449CB1 requests the House strip recheck before target/audio/conversion.
     sim.houses.request_house_tech_tree_recheck(owner);
     let _ = sim.assign_target_represented(id, None, rules, frame_effects);
-    if !undeploys {
+    if !undeploys || (rules.phobos() && archive_target_empty) {
         sim.sound_events
             .emit(SimSoundEvent::StructureSold { owner, type_id });
     }
@@ -1603,17 +1651,28 @@ mod considered_vehicle_sale_sound_tests {
         let ini = IniFile::from_str(
             "[General]\nPhobos=yes\n\
              [AudioVisual]\nSellSound=SELL\n\
-             [BuildingTypes]\n0=YESBLD\n1=NOBLD\n\
+             [BuildingTypes]\n0=YESBLD\n1=NOBLD\n2=TYPECUE\n3=SILENCE\n4=PLAINBLD\n\
              [VehicleTypes]\n0=TANK\n\
              [YESBLD]\nStrength=750\nPackupSound=PACK\n\
              ConsideredVehicle=yes\n\
              [NOBLD]\nStrength=750\nPackupSound=PACK\n\
              UndeploysInto=TANK\nConsideredVehicle=no\n\
+             [TYPECUE]\nStrength=750\nSellSound=TYPE_SELL\n\
+             [SILENCE]\nStrength=750\nSellSound=none\n\
+             [PLAINBLD]\nStrength=750\n\
              [TANK]\nStrength=100\n",
         );
-        let art = IniFile::from_str("[YESBLD]\nFoundation=2x2\n[NOBLD]\nFoundation=1x1\n");
-        RuleSet::from_ini_with_fixed_art_and_sounds_for_test(&ini, &art, &["SELL", "PACK"])
-            .expect("rules read")
+        let art = IniFile::from_str(
+            "[YESBLD]\nFoundation=2x2\n[NOBLD]\nFoundation=1x1\n\
+             [TYPECUE]\nFoundation=1x1\n[SILENCE]\nFoundation=1x1\n\
+             [PLAINBLD]\nFoundation=1x1\n",
+        );
+        RuleSet::from_ini_with_fixed_art_and_sounds_for_test(
+            &ini,
+            &art,
+            &["SELL", "PACK", "TYPE_SELL"],
+        )
+        .expect("rules read")
     }
 
     fn insert(sim: &mut Simulation, id: u64, type_id: &str) {
@@ -1666,5 +1725,53 @@ mod considered_vehicle_sale_sound_tests {
             1,
             "the pack-up sound plays once, without the sell sound"
         );
+    }
+
+    /// Phobos `BuildingClass_Mi_Selling_PlaySellSound` (hook `0x44A7CF`,
+    /// `Ext/Building/Hooks.Selling.cpp:81-94`): the building plays its type's
+    /// `SellSound` at its Location, an explicit `none` is silent, and an
+    /// unset key keeps `[AudioVisual] SellSound=`.
+    #[test]
+    fn phobos_sell_sound_overrides_building_cue_and_none_silences() {
+        let rules = rules();
+        for (type_id, expected) in [
+            ("TYPECUE", Some("TYPE_SELL")),
+            ("SILENCE", None),
+            ("PLAINBLD", Some("SELL")),
+        ] {
+            let mut sim = Simulation::new();
+            insert(&mut sim, 1, type_id);
+            let owner = sim.intern("me");
+            sale_sounds(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &mut sim.sound_events,
+                &sim.houses,
+                &rules,
+                1,
+            );
+            let events: Vec<_> = sim.sound_events.iter().collect();
+            match expected {
+                Some(name) => assert!(
+                    events.len() == 1
+                        && matches!(
+                            events[0],
+                            super::SimSoundEvent::VocAt {
+                                sound_id,
+                                audible_to: Some([first, second]),
+                                ..
+                            } if sound_id.name_in(&rules) == name
+                                && *first == owner
+                                && *second == owner
+                        ),
+                    "{type_id} wants {name}: {events:?}"
+                ),
+                None => assert!(
+                    events.is_empty(),
+                    "{type_id} is silenced by none: {events:?}"
+                ),
+            }
+        }
     }
 }

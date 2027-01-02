@@ -103,3 +103,60 @@ fn the_fixed_catalog_binds_names_case_insensitively_and_rejects_unknowns() {
     );
     assert_eq!(rules.object("PLAIN").unwrap().phobos_eva_sold(), None);
 }
+
+/// `NullableIdx<VoxClass>::Read`: `VoxClass::FindIndex` first, then
+/// `INIClass::IsBlank` (`none`/`<none>`) stores native `-1` silence.
+#[test]
+fn the_none_sentinels_store_explicit_silence_but_a_registered_name_wins() {
+    let ini = IniFile::from_str(
+        "[DialogList]\n0=EVA_UnitSold\n1=EVA_StructureSold\n2=EVA_CustomSold\n3=none\n\
+         [General]\nPhobos=yes\n[VehicleTypes]\n0=LITERAL_NONE\n\
+         1=ANGLE_NONE\n2=CUSTOM_NONE\n\
+         [LITERAL_NONE]\nEVA.Sold=none\n\
+         [ANGLE_NONE]\nEVA.Sold=<none>\n\
+         [CUSTOM_NONE]\nEVA.Sold=EVA_CustomSold\n",
+    );
+    let eva = EvaRegistry::from_ini(&ini);
+    let mut rules = RuleSet::from_ini(&ini).unwrap();
+    rules.bind_type_eva_references(&ini, &eva);
+    assert_eq!(
+        rules.object("LITERAL_NONE").unwrap().phobos_eva_sold(),
+        Some(Some("none")),
+        "FindIndex finds a registered `[DialogList]` entry named none first"
+    );
+    assert_eq!(
+        rules.object("ANGLE_NONE").unwrap().phobos_eva_sold(),
+        Some(None),
+        "IsBlank(<none>) stores -1 and silences the stock line"
+    );
+    assert_eq!(
+        rules.object("CUSTOM_NONE").unwrap().phobos_eva_sold(),
+        Some(Some("EVA_CustomSold"))
+    );
+}
+
+/// Each projected rules pass is its own `NullableIdx::Read`: a later unknown
+/// name logs a parse failure and keeps the previous pass's valid state.
+#[test]
+fn a_later_passes_unknown_name_keeps_the_previous_passes_sale_cue() {
+    use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+
+    let root = IniFile::from_str(&format!(
+        "{CATALOG}[General]\nPhobos=yes\n[VehicleTypes]\n0=UNIT\n\
+         [UNIT]\nStrength=1\nEVA.Sold=EVA_CustomSold\n"
+    ));
+    let mut layers = RulesLayerStack::new(root);
+    layers.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str("[UNIT]\nEVA.Sold=EVA_NoSuchEvent\n"),
+    );
+    let processed = layers.process().unwrap();
+    let eva = EvaRegistry::from_ini(processed.ini());
+    let mut rules = RuleSet::from_processed_rules(&processed).unwrap();
+    rules.bind_type_eva_references(processed.ini(), &eva);
+    assert_eq!(
+        rules.object("UNIT").unwrap().phobos_eva_sold(),
+        Some(Some("EVA_CustomSold")),
+        "the later unknown name retains the earlier registered cue"
+    );
+}

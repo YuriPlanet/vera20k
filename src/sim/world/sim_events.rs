@@ -387,10 +387,15 @@ pub enum SimSoundEvent {
     /// (`0x00449CC1..0x00449CE5`, once the pack-up animation has set
     /// `+0x6DD`): `TechnoClass+0x41A` (owner is the local player) and no
     /// `UndeploysInto=` (`Type+0x408`) — an undeploying building stays
-    /// silent. Each removed upgrade uses the same event at
-    /// `0x0044AB22..0x0044AB36`. App plays `EVA_StructureSold`. `type_id`
-    /// names the building that was sold (or whose upgrade was removed); the
-    /// emit site already resolved it. Transient accessibility fact only.
+    /// silent. Phobos `BuildingClass_Mi_Selling_EVASold_UndeploysInto` adds
+    /// `!ArchiveTarget || !UndeploysInto`, so a conyard sold instead of
+    /// redeployed announces the sale. Each removed upgrade uses the same
+    /// event at `0x0044AB22..0x0044AB36` in stock play; Phobos's
+    /// `BuildingClass_Mi_Selling_EVASold_Plug` hook skips that call, so the
+    /// emit site stays silent there while Phobos plays. App plays
+    /// `EVA_StructureSold` (or the type's `EVA.Sold`). `type_id` names the
+    /// building that was sold (or whose upgrade was removed); the emit site
+    /// already resolved it. Transient accessibility fact only.
     StructureSold {
         owner: InternedId,
         type_id: InternedId,

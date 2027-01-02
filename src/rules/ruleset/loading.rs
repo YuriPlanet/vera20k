@@ -1542,9 +1542,12 @@ impl RuleSet {
                 object.bind_sequence_sounds(sounds);
             }
             if phobos {
-                // Phobos `TechnoTypeExt::VoiceCreated` (`Ext/TechnoType/Body.cpp:853`):
-                // a nullable `VocClass` index resolved against SOUNDMD after the
-                // type readers ran, replaying every projected rules pass.
+                // Phobos `TechnoTypeExt::SellSound` (`Ext/TechnoType/Body.cpp:846`)
+                // and `VoiceCreated` (`:853`): nullable `VocClass` indices
+                // resolved against SOUNDMD after the type readers ran,
+                // replaying every projected rules pass.
+                object.phobos_techno_extras.sell_sound =
+                    sounds.read_phobos_nullable_reference(section, "SellSound");
                 object.phobos_techno_extras.voice_created =
                     sounds.read_phobos_nullable_reference(section, "VoiceCreated");
             }

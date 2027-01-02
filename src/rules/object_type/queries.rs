@@ -28,6 +28,16 @@ impl ObjectType {
         self.phobos_eva_sold = value;
     }
 
+    /// Phobos `TechnoTypeExt::SellSound` (`Ext/TechnoType/Body.cpp:846`):
+    /// unset falls back to `[AudioVisual] SellSound=`, `Some(None)` is native
+    /// `-1` silence, and `Some(Some(name))` is the positional per-type cue.
+    pub fn phobos_sell_sound(&self) -> Option<Option<&str>> {
+        self.phobos_techno_extras
+            .sell_sound
+            .as_ref()
+            .map(|value| value.as_deref())
+    }
+
     /// A storage building has capacity but no production or field pump.
     pub fn is_fuel_reserve(&self) -> bool {
         self.category == ObjectCategory::Building
@@ -2665,6 +2675,12 @@ impl ObjectType {
                     .filter_map(|name| name.as_deref()),
             )
             .chain(airstrike_voices)
+            .chain(
+                self.phobos_techno_extras
+                    .sell_sound
+                    .as_ref()
+                    .and_then(|name| name.as_deref()),
+            )
             .chain(
                 self.sequence_sounds
                     .iter()

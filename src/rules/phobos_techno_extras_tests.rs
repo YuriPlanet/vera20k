@@ -1,11 +1,142 @@
-//! Phobos `VoiceCreated` (`Ext/TechnoType/Body.cpp:853`),
-//! `DropCrate` (`Ext/TechnoType/Body.cpp:1446`) and
+//! Phobos `SellSound` (`Ext/TechnoType/Body.cpp:846`),
+//! `VoiceCreated` (`:853`), `DropCrate` (`:1446`) and
 //! `[AudioVisual] IsVoiceCreatedGlobal` (`Ext/Rules/Body.cpp:306`) readers and
 //! rules-digest controls.
 
 use crate::rules::ini_parser::IniFile;
 use crate::rules::phobos_globals::PhobosGlobals;
 use crate::rules::ruleset::RuleSet;
+
+#[test]
+fn sell_sound_reads_named_none_and_treats_a_blank_key_as_absent() {
+    let ini = IniFile::from_str(
+        "[General]\nPhobos=yes\n[VehicleTypes]\n0=ABSENT\n1=BLANK\n2=NAMED\n\
+         3=SILENT\n4=SILENT_ANGLE\n\
+         [ABSENT]\nStrength=1\n[BLANK]\nSellSound=\n\
+         [NAMED]\nSellSound=SellCue\n[SILENT]\nSellSound=none\n\
+         [SILENT_ANGLE]\nSellSound=<none>\n",
+    );
+    let rules = RuleSet::from_ini(&ini).unwrap();
+    assert_eq!(
+        rules
+            .object("ABSENT")
+            .unwrap()
+            .phobos_techno_extras
+            .sell_sound,
+        None
+    );
+    assert_eq!(
+        rules
+            .object("BLANK")
+            .unwrap()
+            .phobos_techno_extras
+            .sell_sound,
+        None,
+        "the text parser drops `SellSound=`, so a blank key is absent"
+    );
+    assert_eq!(
+        rules
+            .object("NAMED")
+            .unwrap()
+            .phobos_techno_extras
+            .sell_sound,
+        Some(Some("SellCue".to_owned()))
+    );
+    assert_eq!(
+        rules
+            .object("SILENT")
+            .unwrap()
+            .phobos_techno_extras
+            .sell_sound,
+        Some(None)
+    );
+    assert_eq!(
+        rules
+            .object("SILENT_ANGLE")
+            .unwrap()
+            .phobos_techno_extras
+            .sell_sound,
+        Some(None)
+    );
+}
+
+#[test]
+fn sell_sound_binds_against_the_sound_catalog_and_keeps_prior_passes() {
+    use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+
+    let root = IniFile::from_str(
+        "[SoundList]\n0=SellCue\n1=OtherSellCue\n2=none\n\
+         [General]\nPhobos=yes\n[VehicleTypes]\n0=NAMED\n1=LITERAL_NONE\n\
+         2=ANGLE_NONE\n3=UNKNOWN\n4=PLAIN\n\
+         [NAMED]\nSellSound=sellcue\n\
+         [LITERAL_NONE]\nSellSound=none\n\
+         [ANGLE_NONE]\nSellSound=<none>\n\
+         [UNKNOWN]\nSellSound=NoSuchSound\n\
+         [PLAIN]\nStrength=1\n",
+    );
+    let sounds = crate::rules::sound_ini::SoundRegistry::from_ini(&root);
+    let mut layers = RulesLayerStack::new(root.clone());
+    layers.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str("[NAMED]\nSellSound=AlsoMissing\n[PLAIN]\nSellSound=OtherSellCue\n"),
+    );
+    let processed = layers.process().unwrap();
+    let mut rules = RuleSet::from_processed_rules(&processed).unwrap();
+    rules.bind_type_sound_references(processed.ini(), &sounds);
+    assert_eq!(
+        rules.object("NAMED").unwrap().phobos_sell_sound(),
+        Some(Some("SellCue")),
+        "the catalog spelling resolves, and a later unknown name keeps it"
+    );
+    assert_eq!(
+        rules.object("LITERAL_NONE").unwrap().phobos_sell_sound(),
+        Some(Some("none")),
+        "FindIndex finds a registered sound named none before IsBlank"
+    );
+    assert_eq!(
+        rules.object("ANGLE_NONE").unwrap().phobos_sell_sound(),
+        Some(None)
+    );
+    assert_eq!(rules.object("UNKNOWN").unwrap().phobos_sell_sound(), None);
+    assert_eq!(
+        rules.object("PLAIN").unwrap().phobos_sell_sound(),
+        Some(Some("OtherSellCue"))
+    );
+}
+
+#[test]
+fn sell_sound_alone_turns_phobos_on_and_enters_the_digest() {
+    let read = |text: &str| RuleSet::from_ini(&IniFile::from_str(text)).unwrap();
+    let plain = read("[VehicleTypes]\n0=UNIT\n[UNIT]\nStrength=1\n");
+    assert!(!plain.phobos());
+    let named = read("[VehicleTypes]\n0=UNIT\n[UNIT]\nStrength=1\nSellSound=SellCue\n");
+    let other = read("[VehicleTypes]\n0=UNIT\n[UNIT]\nStrength=1\nSellSound=OtherSellCue\n");
+    let silent = read("[VehicleTypes]\n0=UNIT\n[UNIT]\nStrength=1\nSellSound=none\n");
+    assert!(named.phobos(), "the Phobos key enables Phobos on its own");
+    assert_eq!(
+        named.object("UNIT").unwrap().phobos_sell_sound(),
+        Some(Some("SellCue"))
+    );
+    assert_ne!(
+        named.simulation_config_hash(),
+        plain.simulation_config_hash()
+    );
+    assert_ne!(
+        named.simulation_config_hash(),
+        other.simulation_config_hash()
+    );
+    assert_ne!(
+        named.simulation_config_hash(),
+        silent.simulation_config_hash()
+    );
+
+    let off = read(
+        "[General]\nPhobos=no\n[VehicleTypes]\n0=UNIT\n[UNIT]\n\
+         Strength=1\nSellSound=SellCue\n",
+    );
+    assert!(!off.phobos());
+    assert_eq!(off.object("UNIT").unwrap().phobos_sell_sound(), None);
+}
 
 #[test]
 fn voice_created_reads_named_none_and_treats_a_blank_key_as_absent() {
