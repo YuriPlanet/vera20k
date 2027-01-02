@@ -14,7 +14,7 @@ struct Field {
 impl Field {
     fn new() -> Self {
         let rules = RuleSet::from_ini(&clear_ground_ini(
-            "[Countries]\n0=Americans\n1=Russians\n\
+            "[Water]\nFloat=100%\n[Countries]\n0=Americans\n1=Russians\n\
              [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
              [Warheads]\n0=AP\n1=HardOnly\n[HardOnly]\nVerses=0%,0%,0%,0%,0%,100%,0%,0%,0%,0%,0%\n[HardGun]\nDamage=60\nROF=40\nRange=5\nWarhead=HardOnly\nProjectile=SHELL\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
              [Gun]\nDamage=60\nROF=40\nRange=5\nWarhead=AP\nProjectile=SHELL\n[SHELL]\nAG=yes\n\
@@ -2691,5 +2691,57 @@ fn fliers_at_the_turn_cannot_lead_tanks_across_a_cliff() {
         field.decide(&view, &mut state);
         assert_eq!(state.wave.len(), 6);
         assert_eq!(state.via, Some(if all_air { next } else { turn }));
+    }
+}
+
+#[test]
+fn a_ready_battery_covers_the_column_from_beyond_the_tower() {
+    for name in ["ARTYTRUCK", "LAUNCHER"] {
+        let mut f=Field::new();
+        if name=="LAUNCHER"{crate::sim::arena_fixture::flood(&mut f.sim,&f.rules,64,(7..12).flat_map(|x|(7..14).map(move|y|(x,y))));}
+        let id=f.sim.spawn_object(name,"Americans",10,10,0,&f.rules).expect(name);
+        let tower=f.sim.spawn_object("WATCH","Russians",21,10,0,&f.rules).unwrap();
+        let mut battery=f.tank(id);
+        battery.type_id=f.key(name);
+        let p=f.profiles.get(battery.type_id).unwrap();
+        battery.kind=p.kind;
+        battery.hp=p.hp;
+        let mut tanks: Vec<_>=(30..42).map(|n| {
+            let mut u=f.tank(n);
+            u.cell=(12,9+(n%3) as u16);
+            u
+        }).collect();
+        tanks.push(battery);
+        let mut view=huts_view(1000,tanks,vec![]);
+        view.owner=f.key("Americans");
+        view.enemies.push(f.key("Russians"));
+        view.seen.push(f.enemy(tower,"WATCH",(21,10),600));
+        let mut state=ArmyState::default();
+        state.step=(28,10);
+        let mut orders=Orders::new(view.owner,1,view.frame);
+        tactics::ground_guns::suppress(&f.sim,&f.rules,&view,&f.profiles,&mut state,&mut orders,&mut BTreeSet::new());
+        assert!(orders.held(id),"{name}");
+        let group:Vec<_>=view.own.iter().take(12).collect();
+        tactics::ground_guns::breach(f.sim.zone_grid(), f.sim.entities(),&view,&f.profiles,&mut state,&mut orders,&group);
+        assert_eq!(state.orders[&id].target,tower);
+        assert!(group.iter().all(|u|!orders.held(u.id)));
+        // A stale assignment without a live firing solution cannot pin the column.
+        let mut next=Orders::new(view.owner,2,view.frame+30);
+        tactics::ground_guns::breach(f.sim.zone_grid(),f.sim.entities(),&view,&f.profiles,&mut state,&mut next,&group);
+        assert!(group.iter().all(|u|next.held(u.id)));
+        // Acquiring the same target automatically must not grant unlimited cover.
+        f.sim.entities_mut_for_test().attack_target_mut_for_test(id).unwrap()
+            .set_for_test(Some(crate::sim::combat::TargetKind::Entity(tower)));
+        let mut auto=ArmyState::default();
+        auto.step=(28,10);
+        let start=view.frame;
+        for elapsed in [0, 30, 451] {
+            view.frame=start+elapsed;
+            let mut turn=Orders::new(view.owner,3,view.frame);
+            tactics::ground_guns::suppress(&f.sim,&f.rules,&view,&f.profiles,&mut auto,&mut turn,&mut BTreeSet::new());
+            assert_eq!(auto.orders[&id].frame,start);
+            tactics::ground_guns::breach(f.sim.zone_grid(),f.sim.entities(),&view,&f.profiles,&mut auto,&mut turn,&group);
+            assert!(group.iter().all(|u|turn.held(u.id)==(elapsed>450)), "{name} {elapsed}");
+        }
     }
 }

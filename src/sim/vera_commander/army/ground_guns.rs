@@ -765,6 +765,151 @@ pub(in super::super) fn screen_line(
     }
 }
 
+// A battery already in position can cover the approach from either
+// side of the coast. A nominal range advantage alone cannot delay a push.
+fn standoff(u: &Own, gun: &Profile, post: &Seen, tower: &Profile) -> bool {
+    let reach = gun.damaging_range[tower.armor].clamp(0, 64);
+    let danger = tower.damaging_range[gun.armor].clamp(0, 64);
+    let d = distance_sq(u.cell, post.cell);
+    !u.docked && !u.deploy_transitioning && !gun.flies && gun.hits_land
+        && matches!(u.kind, Kind::Vehicle | Kind::Naval)
+        && gun.rate_vs(tower) > 0 && reach > danger && d <= reach * reach
+        && d > (danger + i32::from(gun.naval && danger > 0)).pow(2)
+}
+
+pub(in super::super) fn suppress(
+    sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles,
+    state: &mut ArmyState, orders: &mut Orders<'_>, assigned: &mut BTreeSet<u64>,
+) {
+    for post in view.contacts().filter(|e| e.kind.building() && !e.invulnerable && e.hp > 0) {
+        let Some(tower) = profiles.get(post.type_id) else {continue};
+        if !tower.hits_land || tower.ground_range <= 0 || state.stalled.contains(&post.id) {
+            continue;
+        }
+        // Only divert ready weapons to guns that actually block friendly armor.
+        if !view.army().any(|u| u.kind == Kind::Vehicle && !u.docked
+            && !assigned.contains(&u.id) && fighting_profile(profiles,u).is_some_and(|p| {
+                let r = tower.damaging_range[p.armor].clamp(0,64);
+                let d = distance_sq(u.cell,post.cell);
+                r > p.damaging_range[tower.armor] && p.rate_vs(tower)>0 && !p.flies
+                    && (d <= r*r || d <= (r+2).pow(2) && forward(u.cell,state.step,post.cell))
+            })) { continue; }
+        for u in view.army() {
+            if assigned.contains(&u.id) || orders.held(u.id) || u.invulnerable
+                || matches!(u.mission,Some(MissionType::Enter | MissionType::Unload))
+            { continue; }
+            let Some(gun) = fighting_profile(profiles,u) else { continue };
+            if !standoff(u,gun,post,tower) || u.hp <= gun.hp/2
+                || !tactics::can_fire_now(sim,rules,u.id,post.id)
+            {continue;}
+            if view.contacts().any(|e| e.id!=post.id && profiles.get(e.type_id).is_some_and(|p| {
+                let r=p.damaging_range[gun.armor].clamp(0,64);
+                r>0 && (if gun.naval {p.hits_ships} else {p.hits_land})
+                    && distance_sq(u.cell,e.cell)<=(r+i32::from(gun.naval)).pow(2) && p.rate_vs(gun)>0
+            })) {continue;}
+            if sim.entities().attack_target_of(u.id).and_then(|t|t.object_id()) != Some(post.id) {
+                orders.attack(state,&[u],post);
+            } else if !state.orders.get(&u.id).is_some_and(|o| o.kind==ATTACK && o.target==post.id) {
+                // Adopt an automatic lock once, without restarting the weapon or
+                // renewing the column's wait on every survey.
+                state.orders.insert(u.id, LastOrder {kind:ATTACK, target:post.id, frame:view.frame});
+            }
+            orders.hold(u.id);
+            assigned.insert(u.id);
+        }
+    }
+}
+
+// Walk around the outside of a broad firing arc. A single diagonal
+// from the front of the arc can still cross it on the way to the far bank.
+fn around(
+    from: Cell, goal: Cell, post: Cell, radius: i32, threats: &[Threat],
+    open: impl Fn(Cell) -> bool, free: impl Fn(Cell) -> bool,
+) -> Option<(Cell, Cell)> {
+    let distance = isqrt(distance_sq(from,goal));
+    if !(3..=48).contains(&distance) {return None;}
+    let safe = |at| open(at) && threats.iter().all(|t| distance_sq(at,t.at)>t.range.pow(2));
+    if !safe(from) || !safe(goal) || distance_to_way_sq(post,from,goal)>radius*radius {
+        return None;
+    }
+    let dx=i32::from(goal.0)-i32::from(from.0);
+    let dy=i32::from(goal.1)-i32::from(from.1);
+    let offset=|c:Cell,n:i32|Some((u16::try_from(i32::from(c.0)-dy*n/distance).ok()?,
+        u16::try_from(i32::from(c.1)+dx*n/distance).ok()?));
+    let mut best=None;
+    for side in [-1,1] {
+        for n in 1..=radius+3 {
+            let (Some(a),Some(b))=(offset(from,n*side),offset(goal,n*side)) else {break};
+            if a==from || !free(a) || !safe(a) || !safe(b) {continue;}
+            if leg(from,a,safe) && leg(a,b,safe) && leg(b,goal,safe)
+                && best.is_none_or(|old|(n,a,b)<old) {
+                best=Some((n,a,b));
+                break;
+            }
+        }
+    }
+    best.map(|(_,a,b)|(a,b))
+}
+
+#[test]
+fn a_wide_battery_needs_a_clear_crossing_and_return_leg() {
+    let fire=[Threat{at:(32,32),range:15}];
+    let detour=|wall:Option<u16>|around((16,32),(48,32),(32,32),15,&fire,
+        |(x,_)|Some(x)!=wall,|_|true);
+    assert_eq!(detour(None),Some(((16,16),(48,16))));
+    assert_eq!(detour(Some(36)),None);
+    assert_eq!(around((17,32),(48,32),(32,32),15,&fire,|_|true,|_|true),None);
+}
+
+// Keep the way around the gun open to a whole column. One scout with a
+// clear line or one free cell at the far end is not a route for the group.
+fn bypass(
+    grid: &ZoneGrid, view: &View, profiles: &Profiles, state: &mut ArmyState,
+    orders: &mut Orders<'_>, team: &[&Own], post: &Seen,
+) -> bool {
+    if state.mode != Mode::Advance || state.target == Some(post.id) {return false;}
+    let objective = state.via.unwrap_or(state.target_cell);
+    if objective == (0,0) || state.route.len() > 16 {return false;}
+    let fire=FixedFire::new(view,profiles);
+    let Some(radius)=fire.0.iter().find(|t|t.at==post.cell).map(|t|t.range.clamp(1,64)) else {return false;};
+    let Some(&lead)=team.iter().min_by_key(|u|(distance_sq(u.cell,post.cell),u.id)) else {return false;};
+    let goal=if state.via.is_some() {objective} else {toward(objective,lead.cell,3)};
+    // A shared turn may still be in front of the battery. Do not
+    // reconsider a charge while the column has a clear leg to that turn.
+    if state.via == Some(goal) && state.route.first()==Some(&goal) && state.step==goal
+        && team.iter().all(|u| distance_to_way_sq(post.cell,u.cell,goal)>radius*radius)
+    {return true;}
+    if !forward(lead.cell,goal,post.cell) || distance_to_way_sq(post.cell,lead.cell,goal)>radius*radius
+        || fire.covers(goal) {return false;}
+    let Some(reach)=reach_in_grid(grid,profiles,lead) else {return false};
+    let Some(map)=grid.map_for(reach.zone()) else {return false};
+    let open=|c:Cell|reach.stands(map,c.0,c.1);
+    let free=|c|!orders.blocks_ground_cell(c,false);
+    let turns=if let Some(at)=flank(lead.cell,goal,None,&fire.0,open,free).filter(|&c|c!=goal) {
+        vec![at]
+    } else if let Some((a,b))=around(lead.cell,goal,post.cell,radius,&fire.0,open,free) {
+        vec![a,b]
+    } else {return false;};
+    let first=turns[0];
+    // March owns subsequent turns. Keep the same side for all members
+    // and never replace an existing route to a different objective.
+    if !team.iter().all(|u| {
+        let Some(r)=reach_in_grid(grid,profiles,u) else {return false;};
+        let Some(m)=grid.map_for(r.zone()) else {return false;};
+        let pass=|c:Cell| r.stands(m,c.0,c.1) && !fire.covers(c);
+        !fire.covers(u.cell) && leg(u.cell,first,pass)
+            && turns.windows(2).all(|w|leg(w[0],w[1],pass))
+            && leg(*turns.last().unwrap(),goal,pass)
+    }) {return false;}
+    state.route.splice(0..0,turns);
+    state.via=Some(first);
+    state.step=first;
+    state.step_frame=view.frame;
+    orders.move_to(state,team,first);
+    for u in team {orders.hold(u.id);}
+    true
+}
+
 // A screen cannot wait for a range advantage its guns do not have.
 // Only commit a local column when it can afford the approach and the fight.
 pub(in super::super) fn breach(
@@ -978,6 +1123,20 @@ fn try_breach(
         let pressing = committed >= 3;
         if !(blocked || current.is_some()) || team.len() < if pressing { 3 } else { 4 } {
             continue;
+        }
+        if !pressing {
+            let covering = !state.stalled.contains(&post.id) && view.army().any(|u| {
+                let Some(gun) = fighting_profile(profiles,u) else {return false};
+                if !standoff(u,gun,post,tower) {return false;}
+                let locked = entities.attack_target_of(u.id).and_then(|t|t.object_id()) == Some(post.id);
+                state.orders.get(&u.id).is_some_and(|o| o.kind==ATTACK && o.target==post.id
+                    && view.frame.saturating_sub(o.frame)<=450 && (locked || orders.held(u.id)))
+            });
+            // The existing screen and withdrawal passes keep the short guns
+            // outside the arc while the long guns fire or the column turns.
+            if covering || (exposed == 0 && bypass(grid,view,profiles,state,orders,&team,post)) {
+                continue;
+            }
         }
         // The leading ranks fire while later tanks close. Weight each
         // arrival by its contribution instead of waiting for the last tank.

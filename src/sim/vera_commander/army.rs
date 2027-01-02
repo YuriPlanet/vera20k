@@ -1518,6 +1518,7 @@ pub(crate) fn think_keeping(
     }
     if tuning.next_gen && state.mode != Mode::Retreat {
         let terrain = tactics::ground_guns::ColumnMap { grid: sim.zone_grid(), occupancy: sim.occupancy(), entities: sim.entities(), frame: sim.session().binary_frame() };
+        tactics::ground_guns::suppress(sim, rules, view, profiles, state, orders, &mut resting);
         tactics::ground_guns::sustain(terrain.grid, terrain.entities, view, profiles, state, orders, &mut resting);
         tactics::ground_guns::approach(terrain, view, profiles, state, orders, &mut resting);
         tactics::ground_guns::pursuit(terrain, view, profiles, state, orders, &mut resting);
