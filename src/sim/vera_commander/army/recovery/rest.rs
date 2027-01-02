@@ -128,7 +128,10 @@ pub(super) fn refuge(
         return Some(from);
     }
     let mut best = None;
-    for step in [5, 9, 14, 20, 28] {
+    // Leave room for a mobile gun to follow during the next turn.
+    // A short hop to the first clear cell lets it shoot again as we brake.
+    let rings = if hull.flies { [14, 20, 28, 9, 5] } else { [5, 9, 14, 20, 28] };
+    for step in rings {
         for dx in -step..=step {
             for dy in [-step, step] {
                 for (x, y) in [(dx, dy), (dy, dx)] {
@@ -142,10 +145,12 @@ pub(super) fn refuge(
                     if exposure >= initial {
                         continue;
                     }
+                    // Prefer a heading that leaves the firing arc early.
+                    let exposed = hull.flies && risk(toward(from, at, 5)) > 0;
                     let key = (
                         false,
                         exposure,
-                        distance_sq(from, at),
+                        (exposed, distance_sq(from, at)),
                         distance_sq(view.base_center, at),
                         at,
                     );
@@ -232,6 +237,53 @@ mod tests {
                 pulse,
                 "{name} must receive a dock pulse larger than passive regeneration"
             );
+        }
+    }
+
+    #[test]
+    fn a_resting_flier_clears_the_platform_bonus_and_leaves_room_for_pursuit() {
+        let rules = RuleSet::from_ini(&clear_ground_ini(
+            "[VehicleTypes]\n0=GLIDER\n1=CHASE\n2=SHORT\n3=GROUND\n\
+             [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             [GLIDER]\nConsideredAircraft=yes\nStrength=600\nSpeed=15\nJumpjet=yes\nSelfHealing=yes\nPrimary=Gun\n\
+             [CHASE]\nSpeed=8\nStrength=200\nAirRangeBonus=4\nPrimary=Missile\n\
+             [SHORT]\nSpeed=8\nStrength=200\nPrimary=Missile\n\
+             [GROUND]\nSpeed=8\nStrength=200\nAirRangeBonus=4\nPrimary=Gun\n\
+             [Missile]\nDamage=60\nROF=40\nRange=6\nWarhead=AP\nProjectile=Air\n\
+             [Air]\nAA=yes\nAG=no\n[Gun]\nDamage=50\nRange=5\nROF=10\nProjectile=Shell\nWarhead=AP\n[Shell]\nAG=yes\n"
+        )).unwrap();
+        let mut sim = rival_arena_with_size(&rules, 7, 96);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let id = sim.spawn_object("GLIDER", "Russians", 40, 40, 0, &rules).unwrap();
+        let profiles = Profiles::new(sim.interner(), &rules);
+        let key = |name| sim.interner().get(name).unwrap();
+        let from = (40, 40);
+        let u = Own {
+            type_id: key("GLIDER"), hp: 160, airborne: true, kind: Kind::Air,
+            mission: Some(MissionType::Move), ..engineer_at(id, from)
+        };
+        let mut view = huts_view(90, vec![u], vec![]);
+        view.owner = key("Russians");
+        for (name, danger) in [("CHASE", true), ("SHORT", false), ("GROUND", false)] {
+            view.seen = vec![Seen {
+                id: id+1, type_id: key(name), owner: key("Americans"),
+                kind: Kind::Vehicle, cell: (31, 41), hp: 200,
+                on_bridge: false, cargo: vec![], invulnerable: false,
+            }];
+            let mut state = ArmyState::default();
+            state.repair_queue.insert(id, (id, 60, from));
+            let mut orders = Orders::new(view.owner, 0, view.frame);
+            super::super::pull_back(&sim, &rules, &view, &profiles, &mut state, &mut orders);
+            let goal = state.repair_queue[&id].2;
+            assert_eq!(goal != from, danger, "{name}");
+            if !danger {
+                assert!(orders.groups().is_empty(), "already stopped at the refuge");
+            } else {
+                assert!(distance_sq(goal, from) >= 14 * 14 && goal.0 > from.0);
+                assert!(orders.groups().iter().flatten().any(|o| matches!(o.payload,
+                    Command::Move { entity_id, .. } if entity_id == id)));
+            }
         }
     }
 

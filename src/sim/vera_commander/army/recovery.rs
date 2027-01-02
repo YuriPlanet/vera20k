@@ -660,19 +660,19 @@ pub(super) fn pull_back(
         return resting;
     }
     // Include anti-air coverage for flying units that recover on their own.
-    let mut threats = BTreeMap::<(u16, u16), Vec<(&Profile, i32)>>::new();
+    let mut threats = BTreeMap::<(u16, u16), Vec<(&Profile, i32, i32)>>::new();
     let mut widest = 0;
     for enemy in view.contacts() {
         let Some(hull) = profiles.get(enemy.type_id) else { continue };
-        let primary = enemy.cargo.first().filter(|_| hull.gunner)
-            .and_then(|&gunner| profiles.part(Part::Gunner(enemy.type_id, gunner)))
-            .unwrap_or(hull);
-        let riders = enemy.cargo.iter().filter(|_| hull.occupy_fire || hull.open_topped)
-            .filter_map(|&rider| profiles.part(Part::Rider(enemy.type_id, rider)));
-        for gun in std::iter::once(primary).chain(riders).filter(|p| p.ground_range > 0 || p.air_range > 0) {
-            let reach = if gun.ground_range > 0 { gun.ground_range.saturating_add(3) } else { 0 };
-            widest = widest.max(reach).max(gun.air_range.saturating_add(3));
-            threats.entry(enemy.cell).or_default().push((gun, reach.saturating_pow(2)));
+        for (gun, air) in profiles.mounted_weapons(enemy.type_id, hull, &enemy.cargo) {
+            if gun.ground_range <= 0 && air <= 0 { continue; }
+            let buffered = |r: i32| if r > 0 { r.saturating_add(3) } else { 0 };
+            let ground = buffered(gun.ground_range);
+            let high = buffered(air);
+            widest = widest.max(ground).max(high);
+            threats.entry(enemy.cell).or_default().push((
+                gun, ground.saturating_pow(2), high.saturating_pow(2),
+            ));
         }
     }
     let radius = u16::try_from(widest).unwrap_or(u16::MAX);
@@ -685,8 +685,8 @@ pub(super) fn pull_back(
                 continue;
             }
             let dist = distance_sq(cell, at);
-            for &(gun, reach) in guns {
-                let range = if p.flies { gun.air_range.saturating_add(3).saturating_pow(2) } else { reach };
+            for &(gun, ground, air) in guns {
+                let range = if p.flies { air } else { ground };
                 if dist <= range {
                     incoming = incoming.saturating_add(gun.rate_vs(p));
                 }
@@ -828,7 +828,7 @@ pub(super) fn pull_back(
             // Allow a ship to fire from outside the danger zone. A small
             // buffer prevents oscillation at the very edge of enemy range.
             let near_fire = incoming > 0 || threats.iter().any(|(&at, guns)| {
-                guns.iter().any(|&(gun, r)| {
+                guns.iter().any(|&(gun, r, _)| {
                     let margin = isqrt(r).saturating_add(4);
                     distance_sq(u.cell, at) <= margin.saturating_pow(2) && gun.rate_vs(p) > 0
                 })
@@ -1067,8 +1067,13 @@ pub(super) fn pull_back(
             state.repair_queue.insert(u.id, (u.id, resting_here.map_or(view.frame, |q| q.1), at));
             if at != u.cell {
                 orders.withdraw(state, u, at);
-            } else if matches!(u.mission, Some(MissionType::Attack | MissionType::Move
-                | MissionType::AttackMove | MissionType::Harvest)) || interrupted && u.mission == Some(MissionType::Enter) {
+            } else if matches!(u.mission, Some(MissionType::Attack | MissionType::AttackMove | MissionType::Harvest))
+                // A hovering unit can retain Move after it has stopped. Stop
+                // once on arrival, then let the live threat check move it again.
+                || u.mission == Some(MissionType::Move)
+                    && !(p.flies && resting_here.is_some_and(|q| q.2 == u.cell))
+                || interrupted && u.mission == Some(MissionType::Enter)
+            {
                 orders.push([Command::Stop { entity_id: u.id }]);
                 state.orders.remove(&u.id);
             }
@@ -1387,7 +1392,7 @@ pub(super) fn pull_back(
             && matches!(u.mission, Some(MissionType::Guard | MissionType::AreaGuard | MissionType::Stop))
         {
             let danger = |cell| threats.iter().filter(|(at, guns)| {
-                guns.iter().any(|&(gun, r)| distance_sq(**at, cell)
+                guns.iter().any(|&(gun, r, _)| distance_sq(**at, cell)
                     <= isqrt(r).saturating_add(4).saturating_pow(2) && gun.rate_vs(p) > 0)
             }).count();
             let here = danger(u.cell);
@@ -1400,7 +1405,7 @@ pub(super) fn pull_back(
                         let key = (distance_sq(u.cell,at), distance_sq(view.base_center,at), at);
                         if best.is_none_or(|old| key < old) && reaches(sim,r,at,0)
                             && !orders.blocks_ground_cell(at,false) && danger(at) < here
-                            && threats.iter().all(|(&pos,guns)| guns.iter().all(|&(gun,r)|
+                            && threats.iter().all(|(&pos,guns)| guns.iter().all(|&(gun,r,_)|
                                 gun.rate_vs(p) <= 0 || distance_to_way_sq(pos,u.cell,at) > r))
                         {
                             best = Some(key);

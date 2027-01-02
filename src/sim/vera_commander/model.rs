@@ -1780,6 +1780,29 @@ impl Profiles {
         }
     }
 
+    /// The active gunner replaces the hull weapon. Open-topped passengers
+    /// contribute separately. High-altitude range belongs to the platform.
+    pub(crate) fn mounted_weapons<'a>(
+        &'a self,
+        id: InternedId,
+        hull: &'a Profile,
+        cargo: &'a [InternedId],
+    ) -> impl Iterator<Item = (&'a Profile, i32)> + 'a {
+        let primary = cargo.first().filter(|_| hull.gunner)
+            .and_then(|&gunner| self.part(Part::Gunner(id, gunner)))
+            .unwrap_or(hull);
+        let passengers = cargo.iter().filter(|_| hull.occupy_fire || hull.open_topped)
+            .filter_map(move |&rider| self.part(Part::Rider(id, rider)));
+        std::iter::once(primary).chain(passengers).map(|gun| {
+            let reach = if gun.air_range > 0 {
+                gun.air_range.saturating_add(hull.high_air_bonus).clamp(0, 128)
+            } else {
+                0
+            };
+            (gun, reach)
+        })
+    }
+
     /// The profile `part` fights with.
     #[inline]
     pub(crate) fn part(&self, part: Part) -> Option<&Profile> {
