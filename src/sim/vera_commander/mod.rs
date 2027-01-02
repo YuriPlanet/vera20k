@@ -2201,6 +2201,7 @@ fn think_with_cache(
     // Start charging before optional production upgrades and additional ore fields.
     // A base that is losing its income or needs a replacement yard cannot race.
     let mut direct_order = None;
+    let mut race_reserve = 0;
     let early_launcher = || {
         if !tuning.next_gen || !tuning.multi_tactics || tuning.turtle
             || !sim.session().game_options().super_weapons
@@ -2213,12 +2214,16 @@ fn think_with_cache(
             return None;
         }
         let established = refineries >= REFINERIES_FIRST && harvesters >= REFINERIES_FIRST;
-        let (next, launcher) = army::superweapons::strike::launcher(
+        if !established && (situation.incoming_siege || situation.approach == Approach::Defend
+            || situation.wants_mcv || situation.save_for_mcv) {
+            return None;
+        }
+        let (next, launcher, reserve) = army::superweapons::strike::launcher(
             sim, rules, &view, profiles, &roster, money, established,
         )?;
         let ty = rules.building_type_at(next)?;
         let concurrent = plans_strategy.then(|| {
-            army::superweapons::strike::overlap(sim, rules, &view, ty, money)
+            army::superweapons::strike::overlap(sim, rules, &view, ty, !established, money)
         }).flatten();
         // Do not complete a powered launcher into a blackout.
         if sim.power_states().get(&owner).is_some_and(|grid| {
@@ -2232,13 +2237,13 @@ fn think_with_cache(
             if plans_strategy && next != launcher && !situation.incoming_siege
                 && situation.approach != Approach::Defend
                 && let Some(id) = army::superweapons::strike::lab_first(
-                    sim, rules, &view, money, ty, launcher, plant)
+                    sim, rules, &view, !established, money, ty, launcher, plant)
             {
-                return Some((plant, Some(id)));
+                return Some((plant, Some(id), reserve));
             }
-            return Some((plant, concurrent));
+            return Some((plant, concurrent, reserve));
         }
-        Some((next, concurrent))
+        Some((next, concurrent, reserve))
     };
     let extend_navy = || {
         if !tuning.next_gen || !tuning.expand_bases || factories.war_factories == 0
@@ -2509,7 +2514,7 @@ fn think_with_cache(
         .or_else(|| {
             // Respond to actual aircraft first. A precautionary tower can
             // wait until the first charge starts.
-            if let Some((next, concurrent)) = early_launcher() {
+            if let Some((next, concurrent, reserve)) = early_launcher() {
                 let raid = army::air_raid(&view, &state.memory, profiles, tuning);
                 let cover = view.army().filter(|u| !u.docked && !u.in_team
                     && model::distance_sq(u.cell, view.base_center) <= 16 * 16)
@@ -2520,6 +2525,7 @@ fn think_with_cache(
                 {
                     return Some(tower);
                 }
+                race_reserve = reserve;
                 direct_order = concurrent;
                 return Some(next);
             }
@@ -2709,6 +2715,9 @@ fn think_with_cache(
             (!situation.income_inactive || money >= price).then_some(price)
         });
         plan.reserve = replacement.unwrap_or(0).max(0);
+    }
+    if race_reserve > 0 && !staging {
+        army::superweapons::strike::optional_orders(sim, rules, owner, &mut plan, money, race_reserve);
     }
     let tops = |plan: &Plan| {
         (

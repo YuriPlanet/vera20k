@@ -906,11 +906,40 @@ impl<'a> PlayerBuildRoster<'a> {
         rules: &RuleSet,
         object: &ObjectType,
     ) -> bool {
+        use crate::sim::production;
+        let Some(roster) = self.roster.as_ref() else { return false; };
+        self.permitted_in_match(sim, rules, object)
+            && production::find_factory_among(
+                sim.entities(),
+                sim.interner(),
+                sim.type_tech_levels(),
+                sim.production(),
+                sim.session(),
+                sim.debug_tools(),
+                sim.houses(),
+                sim.trigger_runtime(),
+                sim.ext_modules(),
+                rules,
+                self.owner,
+                roster,
+                object,
+                false,
+                true,
+                false,
+            )
+            .is_some()
+    }
+
+    /// Check ownership, tech level, limits and bans while an ally is
+    /// still constructing the producer. This cannot authorize a purchase.
+    pub fn permitted_in_match(
+        &self,
+        sim: &Simulation,
+        rules: &RuleSet,
+        object: &ObjectType,
+    ) -> bool {
         use crate::sim::production::{self, CanBuild, RequirementStatus};
-        let (Some(roster), Some(house)) = (self.roster.as_ref(), sim.houses().get(&self.owner))
-        else {
-            return false;
-        };
+        let Some(house) = sim.houses().get(&self.owner) else { return false; };
         if production::requirements_met(
             sim.entities(),
             sim.interner(),
@@ -944,25 +973,6 @@ impl<'a> PlayerBuildRoster<'a> {
             true,
             false,
         ) == CanBuild::Yes
-            && production::find_factory_among(
-                sim.entities(),
-                sim.interner(),
-                sim.type_tech_levels(),
-                sim.production(),
-                sim.session(),
-                sim.debug_tools(),
-                sim.houses(),
-                sim.trigger_runtime(),
-                sim.ext_modules(),
-                rules,
-                self.owner,
-                roster,
-                object,
-                false,
-                true,
-                false,
-            )
-            .is_some()
     }
 
     pub fn can_build(&self, sim: &Simulation, rules: &RuleSet, object: &ObjectType) -> bool {

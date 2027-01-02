@@ -1,5 +1,7 @@
 //! A prepared building raid has a different minimum from an ordinary armor drop.
 use super::*;
+mod opening;
+pub(in crate::sim::vera_commander) use opening::optional_orders;
 use crate::sim::ai_buildable::{CountryBuildMasks, candidate_allowed};
 use crate::sim::commander_bridge::{PlayerBuildRoster, strike_partners};
 use crate::sim::vera_commander::{
@@ -55,7 +57,7 @@ pub(in crate::sim::vera_commander) fn launcher(
     roster: &PlayerBuildRoster<'_>,
     money: i32,
     established: bool,
-) -> Option<(i32, i32)> {
+) -> Option<(i32, i32, i32)> {
     let house = sim.houses().get(&view.owner)?;
     let powers = || {
         profiles
@@ -68,7 +70,7 @@ pub(in crate::sim::vera_commander) fn launcher(
                     .then_some((index, ty, sw))
             })
     };
-    let partner = || {
+    let partner = |race: bool| {
         strike_partners(sim, rules, view.owner)
             .into_iter()
             .any(|id| {
@@ -81,6 +83,8 @@ pub(in crate::sim::vera_commander) fn launcher(
                     sw.kind == SuperWeaponKind::ChronoSphere
                         && find_chrono_warp(sim, rules, sw).is_some()
                         && candidate_allowed(ty, masks, ally.side_index(), true, rules)
+                        && (!race || opening::race(sim, rules, profiles, id,
+                            &PlayerBuildRoster::of(sim, rules, id), ty, true, false).is_some())
                 })
             })
     };
@@ -89,7 +93,7 @@ pub(in crate::sim::vera_commander) fn launcher(
             CountryBuildMasks::for_country(rules, sim.interner().resolve(house.house_type_id()));
         candidate_allowed(ty, masks, house.side_index(), true, rules)
     };
-    let (index, ty, _) = powers().find(|&(index, ty, sw)| {
+    let (index, ty, sw) = powers().find(|&(index, ty, sw)| {
         !site_failed(house, index)
             && allowed(ty)
             && !view
@@ -98,13 +102,25 @@ pub(in crate::sim::vera_commander) fn launcher(
                 .any(|u| Some(u.type_id) == sim.interner().get(&ty.id))
             && match sw.kind {
                 SuperWeaponKind::ChronoSphere => find_chrono_warp(sim, rules, sw).is_some(),
-                SuperWeaponKind::IronCurtain => partner(),
+                SuperWeaponKind::IronCurtain => partner(!established),
                 _ => false,
             }
     })?;
-    // A rich start can fund the whole chain, including the vehicles, from
-    // cash. Otherwise wait for the second ore delivery point.
+    let mut reserve = 0;
     if !established {
+        let launch = sim.cost_of(view.owner, ty, rules).max(1);
+        if !roster.prerequisites_can_unlock(sim, rules, ty) {
+            return None;
+        }
+        let payload = if sw.kind == SuperWeaponKind::ChronoSphere {
+            let paired = strike_partners(sim, rules, view.owner).into_iter().any(|id| {
+                let ally = PlayerBuildRoster::of(sim, rules, id);
+                powers().any(|(_, t, s)| s.kind == SuperWeaponKind::IronCurtain
+                    && ally.permitted_in_match(sim, rules, t))
+            });
+            opening::race(sim, rules, profiles, view.owner, roster, ty, paired, true)?
+                .saturating_mul(MIN_GUNS as i32)
+        } else { 0 };
         // Subtract completed prerequisites from the remaining bill. Buying
         // the radar or lab should not itself end a funded opening.
         let missing = [&rules.build_radar_types, &rules.build_tech_types]
@@ -122,12 +138,14 @@ pub(in crate::sim::vera_commander) fn launcher(
             })
             .map(|ty| sim.cost_of(view.owner, ty, rules).max(0))
             .fold(0i32, i32::saturating_add);
-        if !funded(money, sim.cost_of(view.owner, ty, rules), missing) {
-            return None;
-        }
+        // Recheck remaining expenses, not the cost of tech already paid
+        // for. A moderate start can finish the launcher and four guns
+        // without having to pay for a second refinery mid-build.
+        reserve = launch.saturating_mul(2).saturating_add(missing).saturating_add(payload);
+        if money < reserve { return None; }
     }
     if roster.can_build(sim, rules, ty) {
-        return Some((index, index));
+        return Some((index, index, reserve));
     }
     for list in [&rules.build_radar_types, &rules.build_tech_types] {
         if view.own.iter().any(|u| {
@@ -138,7 +156,7 @@ pub(in crate::sim::vera_commander) fn launcher(
         }
         let next =
             crate::sim::vera_commander::wanted_from_roster(sim, rules, view, Some(roster), list)?;
-        return (!site_failed(house, next)).then_some((next, index));
+        return (!site_failed(house, next)).then_some((next, index, reserve));
     }
     None
 }
@@ -246,6 +264,7 @@ pub(in crate::sim::vera_commander) fn lab_first(
     sim: &Simulation,
     rules: &RuleSet,
     view: &View,
+    race: bool,
     money: i32,
     lab: &crate::rules::object_type::ObjectType,
     launcher: i32,
@@ -263,7 +282,7 @@ pub(in crate::sim::vera_commander) fn lab_first(
         || category_for_object(weapon) != ProductionCategory::Defense
         || category_for_object(lab) != ProductionCategory::Building
         || category_for_object(plant) != ProductionCategory::Building
-        || !funded(
+        || !race && !funded(
             money,
             sim.cost_of(owner, weapon, rules),
             sim.cost_of(owner, lab, rules)
@@ -348,6 +367,7 @@ pub(in crate::sim::vera_commander) fn overlap(
     rules: &RuleSet,
     view: &View,
     ty: &crate::rules::object_type::ObjectType,
+    race: bool,
     money: i32,
 ) -> Option<InternedId> {
     use crate::sim::production::{ProductionCategory, category_for_object};
@@ -355,7 +375,7 @@ pub(in crate::sim::vera_commander) fn overlap(
         || !is_tactical_superweapon_building(rules, ty)
         || rules.general.building_production_queue
         || rules.general.disable_parallel_ai_queues
-        || !funded(money, sim.cost_of(view.owner, ty, rules), 0)
+        || !race && !funded(money, sim.cost_of(view.owner, ty, rules), 0)
     {
         return None;
     }
