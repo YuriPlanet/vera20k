@@ -102,7 +102,7 @@ pub(in crate::sim::vera_commander::army) fn prepare<'a>(
     reserved.truncate(9);
     // During recharge only move the safe home reserve. Waiting until the
     // main column rejoins this list can pull a gun back to the front.
-    if eta > 1800 && !reserved.is_empty() {
+    if eta > countdown::FINAL_APPROACH && !reserved.is_empty() {
         grid::gather(sim, view, profiles, state, orders, &reserved, true);
     }
     reserved
@@ -429,7 +429,7 @@ fn a_full_raid_can_still_yield_to_a_better_kill_on_the_cast_frame() {
             invulnerable: false,
         });
     }
-    assert!(enemy_cluster(&v, &profiles, false, true).is_some());
+    assert!(enemy_cluster(&v, &profiles, false, true, |_| true).is_some());
     assert!(find_water_3x3(&sim, &v).is_some());
     assert_eq!(cast(&v), (0, (65, 30)));
 }

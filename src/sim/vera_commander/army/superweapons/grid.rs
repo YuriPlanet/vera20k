@@ -7,10 +7,19 @@ use crate::map::entities::EntityCategory;
 const SHIELD: u8 = 20;
 const WARP: u8 = 21;
 
+pub(super) fn warp_slot(order: &LastOrder, frame: u32) -> bool {
+    order.kind == WARP && frame.saturating_sub(order.frame) <= 450
+}
+
 pub(super) fn staging(order: &LastOrder, frame: u32) -> bool {
     matches!(order.kind, WARP | SHIELD) && frame.saturating_sub(order.frame) <= 450
 }
 type Cell = (u16, u16);
+
+pub(super) fn mark_assembled(state: &mut ArmyState, id: u64, center: Cell, frame: u32) {
+    state.orders.insert(id, LastOrder { kind: WARP, target: cell_key(center), frame });
+}
+
 pub(super) fn inside(a: Cell, b: Cell) -> bool {
     a.0.abs_diff(b.0) <= 1 && a.1.abs_diff(b.1) <= 1
 }
@@ -506,6 +515,14 @@ fn spread_armor_fills_the_square_and_releases_stalled_assemblies() {
     let main = view.army().collect::<Vec<_>>();
     let choice = find_friendly_chrono_cluster(&view, &profiles, &main, true).unwrap();
     assert_eq!((choice.0, choice.1.len()), ((25, 25), 9));
+    let mut complete = ArmyState::default();
+    for &id in &choice.1 {
+        mark_assembled(&mut complete, id, choice.0, 100);
+        assert!(!staging(&complete.orders[&id], 700));
+        mark_assembled(&mut complete, id, choice.0, 700);
+        assert!(staging(&complete.orders[&id], 730));
+        assert!(!staging(&complete.orders[&id], 1200));
+    }
     // A bystander next to every possible tank anchor forces a clear
     // empty center. The bystanders themselves must never be moved.
     let mut crowded = huts_view(2000, view.own.clone(), vec![]);

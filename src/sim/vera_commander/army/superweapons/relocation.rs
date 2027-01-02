@@ -27,6 +27,13 @@ fn best_impact(
         .max_by_key(|&(center, value)| (value, std::cmp::Reverse(center)))
 }
 
+// The engine cannot arm another warp for an object in transit.
+pub(super) fn in_transit(sim: &Simulation, id: u64) -> bool {
+    sim.entities().get_with_status(id).is_some_and(|(unit, status)| {
+        unit.chrono_warp_latch() || status.is_warped_out() || unit.is_warping_in()
+    })
+}
+
 pub(super) fn removal(
     sim: &Simulation,
     rules: &RuleSet,
@@ -48,7 +55,7 @@ pub(super) fn removal(
             blocked.insert(e.cell);
             continue;
         };
-        if e.invulnerable || e.on_bridge || e.hp <= 0 || p.flies {
+        if e.invulnerable || e.on_bridge || e.hp <= 0 || p.flies || in_transit(sim, e.id) {
             blocked.insert(e.cell);
             continue;
         }
@@ -280,7 +287,7 @@ fn bombardment_can_change_seas_but_not_take_a_bystander() {
             v,
             &Memory::default(),
             &profiles,
-            enemy_cluster(v, &profiles, !water, true).unwrap(),
+            enemy_cluster(v, &profiles, !water, true, |_| true).unwrap(),
             water,
         )
         .unwrap()

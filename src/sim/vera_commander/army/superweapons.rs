@@ -9,6 +9,7 @@
 //!   water, or warps a friendly armored strike group behind enemy lines onto a
 //!   passable 3x3 landing zone (never hitting friendly infantry).
 
+pub(in crate::sim::vera_commander) mod countdown;
 mod grid;
 mod infiltration;
 pub(in crate::sim::vera_commander) mod party;
@@ -86,7 +87,12 @@ pub(super) fn manage_superweapons(
     }
 
     try_iron_curtain(sim, rules, view, profiles, state, orders, main, tuning.next_gen, log);
-    try_chronosphere(
+    // Only the launch planner may direct the reserved crew, including
+    // vehicles omitted from the ordinary combat column earlier this tick.
+    let mut force = main.to_vec();
+    force.extend(view.army().filter(|u| orders.warp_member(u.id)
+        && !main.iter().any(|v| v.id == u.id)));
+    orders.direct_warp(|orders| try_chronosphere(
         sim,
         rules,
         view,
@@ -95,11 +101,11 @@ pub(super) fn manage_superweapons(
         tuning,
         state,
         orders,
-        main,
+        &force,
         naval,
         enemy_buildings,
         log,
-    )
+    ))
 }
 
 /// Start buying the strike group while the sphere is charging.
@@ -492,7 +498,7 @@ fn try_chronosphere(
     else {
         state.pair_wait[1] = None;
         if tuning.next_gen && !enemy_buildings.is_empty()
-            && sphere_eta(sim,rules,view.owner).is_some_and(|eta| eta<=1800)
+            && sphere_eta(sim,rules,view.owner).is_some_and(|eta| eta<=countdown::FINAL_APPROACH)
             && state.mode != Mode::Retreat
         {
             let mut waiting: Vec<_> = main.iter().copied().filter(|u| {
@@ -508,9 +514,12 @@ fn try_chronosphere(
                 waiting.retain(gun);
             }
             if !grid::gather(sim,view,profiles,state,orders,&waiting,true)
-                && let Some((_,ids,_))=find_friendly_chrono_cluster(view,profiles,&waiting,true)
+                && let Some((center,ids,_))=find_friendly_chrono_cluster(view,profiles,&waiting,true)
                 && ids.len()==9 {
+                // A full square has no move left to issue. Its assembly
+                // still owns the vehicles until the next launch decision.
                 for &id in &ids {
+                    grid::mark_assembled(state, id, center, view.frame);
                     if view.unit(id).is_some_and(|u| u.mission == Some(MissionType::Move)) {
                         orders.push([Command::Stop { entity_id: id }]);
                     }
@@ -533,9 +542,12 @@ fn try_chronosphere(
         siege_at(src) || (distance_sq(src, view.base_center) <= 16 * 16
             && view.contacts().any(|e| grid::inside(e.cell, src) && e.kind.fights() && !e.invulnerable))
     };
-    let armor = enemy_cluster(view, profiles, false, tuning.next_gen)
+    // A vehicle can still be visible at its old coordinates for several
+    // frames after the engine has committed it to another teleport.
+    let available_now = |id| !tuning.next_gen || !relocation::in_transit(sim, id);
+    let armor = enemy_cluster(view, profiles, false, tuning.next_gen, available_now)
         .filter(|&(cell, _, _)| !tuning.next_gen || !pure_terrain(sim, cell, true));
-    let navy = tuning.next_gen.then(|| enemy_cluster(view, profiles, true, true)).flatten();
+    let navy = tuning.next_gen.then(|| enemy_cluster(view, profiles, true, true, available_now)).flatten();
     let target = if tuning.next_gen {
         [(armor, true), (navy, false)].into_iter()
             .filter_map(|(cluster, water)| removal(sim, rules, view, memory, profiles, cluster?, water))
@@ -560,7 +572,7 @@ fn try_chronosphere(
         return remove_enemy(orders, log);
     }
     let available: Vec<_> = main.iter().copied()
-        .filter(|u| !orders.held(u.id) && !out_with_attack(state, u.id))
+        .filter(|u| !orders.held(u.id) && !out_with_attack(state, u.id) && available_now(u.id))
         .collect();
     let main = if tuning.next_gen { &available[..] } else { main };
     // A forecast is not a ready squad. Do not spend a live opportunity
@@ -716,7 +728,9 @@ fn siege_in_range(enemy: &Seen, view: &View, profiles: &Profiles) -> bool {
         })
 }
 
-fn enemy_cluster(view: &View, profiles: &Profiles, ships: bool, adaptive: bool) -> Option<((u16, u16), i64, usize)> {
+fn enemy_cluster(
+    view: &View, profiles: &Profiles, ships: bool, adaptive: bool, available: impl Fn(u64) -> bool,
+) -> Option<((u16, u16), i64, usize)> {
     // Tally each cell once. Score the nine cells around each tank,
     // keeping friendly fire exclusions and a total tie break by cell.
     use vera20k_util::util::lookup_hash::LookupMap;
@@ -732,6 +746,7 @@ fn enemy_cluster(view: &View, profiles: &Profiles, ships: bool, adaptive: bool) 
                 is_sinkable_enemy_vehicle(p)
             })
         {
+            if !available(enemy.id) { continue; }
             let (worth, count, _) = cells.entry(enemy.cell).or_default();
             if adaptive && ships && siege_in_range(enemy, view, profiles) {
                 urgent.insert(enemy.cell);
@@ -1218,7 +1233,7 @@ pub(super) fn find_enemy_armor_cluster_for_test(
     view: &View,
     profiles: &Profiles,
 ) -> Option<((u16, u16), i64, usize)> {
-    enemy_cluster(view, profiles, false, true)
+    enemy_cluster(view, profiles, false, true, |_| true)
 }
 
 #[cfg(all(test, tests_sim_commander))]
@@ -1358,25 +1373,29 @@ fn chrono_values_miners_and_prioritizes_an_exposed_siege_ship() {
             cargo: Vec::new(), invulnerable: false,
         });
     }
-    assert!(enemy_cluster(&v, &profiles, false, false).is_some());
-    assert_eq!(enemy_cluster(&v, &profiles, false, true), Some(((10, 10), 2800, 2)));
-    assert_eq!(enemy_cluster(&v, &profiles, true, true), Some(((10, 10), 2000, 1)));
+    assert!(enemy_cluster(&v, &profiles, false, false, |_| true).is_some());
+    assert_eq!(enemy_cluster(&v, &profiles, false, true, |_| true), Some(((10, 10), 2800, 2)));
+    assert_eq!(enemy_cluster(&v, &profiles, true, true, |_| true), Some(((10, 10), 2000, 1)));
+    // A departed miner cannot complete the pair. A departing ship is
+    // not a naval target even when it was the only contact in its cell.
+    assert!(enemy_cluster(&v, &profiles, false, true, |id| id != 1).is_none());
+    assert!(enemy_cluster(&v, &profiles, true, true, |id| id != 3).is_none());
     v.seen.remove(0);
-    assert!(enemy_cluster(&v, &profiles, false, true).is_none());
+    assert!(enemy_cluster(&v, &profiles, false, true, |_| true).is_none());
     let mut raider = v.seen[1].clone();
     raider.type_id = sim.interner().get("RAIDER").unwrap();
     raider.id = 40;
     raider.cell = (31, 12);
     v.seen.push(raider);
-    assert_eq!(enemy_cluster(&v, &profiles, true, true).unwrap().0, (10, 10));
+    assert_eq!(enemy_cluster(&v, &profiles, true, true, |_| true).unwrap().0, (10, 10));
     v.own.push(Own {
         kind: Kind::Building,
         type_id: sim.interner().get("HOME").unwrap(),
         ..super::tests::engineer_at(71, (30, 26))
     });
-    assert_eq!(enemy_cluster(&v, &profiles, true, true).unwrap().0, (31, 12));
+    assert_eq!(enemy_cluster(&v, &profiles, true, true, |_| true).unwrap().0, (31, 12));
     v.seen[2].invulnerable = true;
-    assert_eq!(enemy_cluster(&v, &profiles, true, true).unwrap().0, (10, 10));
+    assert_eq!(enemy_cluster(&v, &profiles, true, true, |_| true).unwrap().0, (10, 10));
 }
 
 fn exposed_gap(center: (u16, u16), offsets: &[(i32, i32)], blockers: &BTreeSet<(u16, u16)>) -> bool {

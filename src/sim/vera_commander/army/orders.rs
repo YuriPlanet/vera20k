@@ -48,6 +48,7 @@ pub(crate) struct Orders<'a> {
     /// Units that hold where they stand this think: deployed infantry with
     /// an enemy in reach. Other orders pass them by.
     hold: BTreeSet<u64>,
+    directing_warp: bool,
     /// Projected damage from this decision only. Siege, individual fire and
     /// the final group order all need to know which targets are covered.
     assigned_damage: BTreeMap<u64, i64>,
@@ -67,6 +68,7 @@ impl<'a> Orders<'a> {
             jobs: super::jobs::Jobs::default(),
             groups: Vec::new(),
             hold: BTreeSet::new(),
+            directing_warp: false,
             assigned_damage: BTreeMap::new(),
             spy_cover: BTreeMap::new(),
         }
@@ -168,7 +170,11 @@ impl<'a> Orders<'a> {
         self.publish(group)
     }
 
-    fn publish(&mut self, group: Vec<CommandEnvelope>) -> bool {
+    fn publish(&mut self, mut group: Vec<CommandEnvelope>) -> bool {
+        // Raw movement, stop and attack groups also pass this boundary.
+        if !self.directing_warp {
+            group.retain(|e| e.payload.ordered_object().is_none_or(|id| !self.warp_member(id)));
+        }
         if group.is_empty() {
             return false;
         }
@@ -362,13 +368,25 @@ impl<'a> Orders<'a> {
     }
 
     /// `unit` holds where it stands this think.
+    pub(super) fn warp_member(&self, id: u64) -> bool {
+        self.jobs.owner(id) == Some(super::jobs::Job::Warp)
+    }
+
+    pub(super) fn direct_warp<R>(&mut self, issue: impl FnOnce(&mut Self) -> R) -> R {
+        let previous = std::mem::replace(&mut self.directing_warp, true);
+        let result = issue(self);
+        self.directing_warp = previous;
+        result
+    }
+
     pub(super) fn hold(&mut self, unit: u64) {
+        if !self.directing_warp && self.warp_member(unit) { return; }
         self.hold.insert(unit);
     }
 
     /// Whether `unit` holds where it stands this think.
     pub(in crate::sim::vera_commander) fn held(&self, unit: u64) -> bool {
-        self.hold.contains(&unit)
+        self.hold.contains(&unit) || (!self.directing_warp && self.warp_member(unit))
     }
 
     /// Infantry `unit` deploys to fire its deployed weapon.
