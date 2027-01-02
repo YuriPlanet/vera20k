@@ -311,7 +311,7 @@ impl SpawnFill for Replay<'_> {
         self.manager_ref().missile_family().is_some()
     }
 
-    fn create_child(&mut self) -> Option<u64> {
+    fn create_child(&mut self, _spawn_type: crate::sim::intern::InternedId) -> Option<u64> {
         let index = self.spares.pop_front().expect("a spare child");
         let child = CHILD_BASE + index as u64;
         self.log(json!(["create_object", name(Some(child))]));

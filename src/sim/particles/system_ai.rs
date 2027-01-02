@@ -317,14 +317,33 @@ pub(crate) fn tick_particle_system(
     id: u64,
     mut context: crate::sim::world::UninitContext<'_>,
 ) -> bool {
-    let Some(sys) = sim.particle_systems().get(id) else {
-        return false;
+    let (behavior, ares, owner_fire_link, followed_anim_coords) = {
+        let Some(sys) = sim.particle_systems().get(id) else {
+            return false;
+        };
+        let behavior = rules.particle_system_type(sys.type_id).behaves_like;
+        let ares = sys.ares.is_some();
+        // Smoke follows an animation owner in its own native arm; every
+        // other behavior and the Ares update take the same follow here.
+        let followed = (ares || behavior != ParticleSystemBehavesLike::Smoke)
+            .then(|| {
+                sys.owner_anim_follow_coords(
+                    &sim.substrate.entities,
+                    &sim.substrate.anims,
+                    sim.map.resolved_terrain.as_ref(),
+                )
+            })
+            .flatten();
+        (behavior, ares, sys.owner_fire_link, followed)
     };
-    let behavior = rules.particle_system_type(sys.type_id).behaves_like;
-    let ares = sys.ares.is_some();
+    if let Some(coords) = followed_anim_coords
+        && let Some(sys) = sim.substrate.particle_systems.get_mut(id)
+    {
+        sys.coords = coords;
+    }
     // AI_Railgun reads the done byte first (`0x0062F242`). Only a system
     // FireAt linked has a slot to lose; the others are not handed out.
-    if sys.owner_fire_link {
+    if owner_fire_link {
         apply_fire_link_release(&mut sim.substrate, id);
     }
     // Ares 3.0 ParticleSystemClass_Update (Ares.dll 100290D0, hook 0x62FD60
@@ -549,13 +568,14 @@ fn tick_spark(
 /// reverse. A failed collision query retires just that child, as it does
 /// for the same particle when attached to a different kind of system.
 fn tick_spark_children(sys: &mut ParticleSystem, sim: &mut Simulation, rules: &RuleSet) {
-    let mut cached_gravity: Option<Result<crate::util::native_x87::NativeF32Bits, SparkKernelError>> =
-        None;
+    let mut cached_gravity: Option<
+        Result<crate::util::native_x87::NativeF32Bits, SparkKernelError>,
+    > = None;
     for particle in &mut sys.particles {
         let pt = rules.particle_type(particle.type_id);
         if pt.behaves_like == ParticleBehavesLike::Spark {
-            let gravity = *cached_gravity
-                .get_or_insert_with(|| gravity_as_stored_f32(rules.general.gravity));
+            let gravity =
+                *cached_gravity.get_or_insert_with(|| gravity_as_stored_f32(rules.general.gravity));
             let result = (|| -> Result<(), SparkSystemTickError> {
                 let motion = begin_particle_tick(particle, gravity?)?;
                 let collision = SparkCollisionWorld::new(

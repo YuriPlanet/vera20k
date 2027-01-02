@@ -151,6 +151,7 @@ impl RuleSet {
                 object.subterranean_height = None;
                 object.subterranean_speed = None;
                 object.build_limit_group = Default::default();
+                object.phobos_spawner = Default::default();
             }
             // `Jumpjet*=` warhead overrides and `SuppressRevengeWeapons*`
             // only apply while Phobos is on; with the switch off the target's

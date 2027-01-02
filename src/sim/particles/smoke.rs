@@ -38,6 +38,7 @@ pub(super) fn tick_system(sim: &mut Simulation, rules: &RuleSet, id: u64) {
     let mut followed = SmokeFrame {
         terrain: sim.map.resolved_terrain.as_ref(),
         entities: &sim.substrate.entities,
+        anims: &sim.substrate.anims,
         voxels: &sim.substrate.voxel_anims,
         terrain_objects: &sim.terrain_objects,
         rules,
@@ -451,6 +452,7 @@ fn symmetric_offset(radius: i32, rng: &mut SimRng) -> i32 {
 pub(super) struct SmokeFrame<'a> {
     pub(super) terrain: Option<&'a ResolvedTerrainGrid>,
     pub(super) entities: &'a EntityStore,
+    pub(super) anims: &'a crate::sim::anim_class::AnimStore,
     pub(super) voxels: &'a crate::sim::voxel_anim::VoxelAnimStore,
     pub(super) terrain_objects: &'a crate::sim::terrain_object::TerrainObjectStore,
     pub(super) rules: &'a RuleSet,
@@ -459,6 +461,9 @@ pub(super) struct SmokeFrame<'a> {
 
 impl SmokeFrame<'_> {
     fn follow(&self, sys: &super::ParticleSystem) -> Option<IVec3> {
+        if sys.owner_anim.is_some() {
+            return sys.owner_anim_follow_coords(self.entities, self.anims, self.terrain);
+        }
         let owner = sys.owner_entity?;
         let origin = if let Some((entity, status)) = self.entities.get_with_status(owner) {
             if !entity.category().is_foot() {

@@ -275,6 +275,25 @@ pub fn destroy_anim_with_context(
         id,
         rules,
     );
+    // Phobos `AnimClass` destructor owns the inline particle system created
+    // for `AttachedSystem=`; destruction deletes it with the anim.
+    if let Some(system_id) = substrate
+        .anims
+        .get(id)
+        .and_then(|anim| anim.attached_system)
+    {
+        if let Some(system) = substrate.particle_systems.get_mut(system_id) {
+            system.detach_anim_owner();
+        }
+        if let Some(anim) = substrate.anims.get_mut(id) {
+            anim.attached_system = None;
+        }
+        substrate
+            .call_follow_ups
+            .push(crate::sim::world::CallFollowUp::Teardown(
+                crate::sim::world::Teardown::DeleteParticleSystem { id: system_id },
+            ));
+    }
     if let Some(anim) = substrate.anims.get_mut(id) {
         anim.start_sound_active = false;
     }
@@ -1005,17 +1024,33 @@ pub(crate) fn anim_pointer_expired(
         .anims
         .get(id)
         .and_then(|anim| anim.owner_entity.or(anim.owner_terrain));
-    if owner == Some(expired_id) {
+    if owner == Some(expired_id)
+        && !substrate
+            .anims
+            .get(id)
+            .is_some_and(|anim| anim.cloak_detach_exempt)
+    {
         substrate.display.remove(id);
-        if let Some((entity, rare_links)) =
-            substrate.entities.get_mut_with_rare_links(expired_id)
-        {
+        if let Some((entity, rare_links)) = substrate.entities.get_mut_with_rare_links(expired_id) {
             entity.attached_anim_expired(id, rare_links);
         }
         substrate.release_anim_owner_reference(id);
         substrate.mark_anim_display(id, false);
         if let Some(anim) = substrate.anims.get_mut(id) {
             anim.runtime.inactive = true;
+        }
+        changed = true;
+    }
+    // Phobos `AnimClass+0x108` AttachedSystem pointer expiry (`0x0062E08B`):
+    // the particle system's teardown clears the anim's cached pointer; the
+    // anim itself stays alive.
+    if substrate
+        .anims
+        .get(id)
+        .is_some_and(|anim| anim.attached_system == Some(expired_id))
+    {
+        if let Some(anim) = substrate.anims.get_mut(id) {
+            anim.attached_system = None;
         }
         changed = true;
     }
@@ -1265,6 +1300,13 @@ impl crate::sim::world::ObjectSubstrate {
         house: Option<InternedId>,
     ) -> bool {
         self.anims.set_invoker(id, invoker, house)
+    }
+
+    /// Phobos `AnimExt::IsTechnoTrailerAnim` (`Ext/Aircraft/Hooks.cpp`,
+    /// `0x00414F10`): visibility falls back to the invoker when an aircraft
+    /// trailer has no owner object.
+    pub(crate) fn mark_anim_techno_trailer(&mut self, id: AnimId) -> bool {
+        self.anims.mark_techno_trailer_anim(id)
     }
 
     /// `Phobos AnimTypeExt::ProcessDestroyAnims`' death-unit facts

@@ -79,7 +79,7 @@ pub(crate) fn emit_aircraft_trailer(
         draw_flags: 0x600,
         ..AnimClassSpawnDescriptor::new(type_name, rx, ry, sub_x, sub_y, z)
     };
-    spawn_anim_at_world_with_constructor(
+    let spawned = spawn_anim_at_world_with_constructor(
         object_placement_scope_depth,
         substrate,
         interner,
@@ -104,6 +104,35 @@ pub(crate) fn emit_aircraft_trailer(
         AnimConstructorInput::Runtime,
         houses,
     )
-    .map(|_| ())
-    .map_err(|error| format!("AircraftClass::AI414F42 trailer: {error}"))
+    .map_err(|error| format!("AircraftClass::AI414F42 trailer: {error}"))?;
+    if rules.phobos() {
+        // Phobos `AircraftClass_AI_Trailer` (`Ext/Aircraft/Hooks.cpp`,
+        // `0x414F10`): the trailer keeps the aircraft's house through
+        // `SetAnimOwnerHouseKind(anim, owner, nullptr, false, true)`,
+        // `SetInvoker(pThis)` and `IsTechnoTrailerAnim`.
+        let owner = substrate
+            .entities
+            .get(id)
+            .map(crate::sim::game_entity::GameEntity::owner);
+        if let Some(house) = owner {
+            let type_id = interner.intern(animation);
+            if let Some(houses) = houses {
+                crate::sim::combat::destruction_effects::apply_phobos_set_anim_owner_house_kind(
+                    &mut *substrate,
+                    &*interner,
+                    rng,
+                    houses,
+                    spawned,
+                    type_id,
+                    rules,
+                    Some(house),
+                );
+            } else {
+                substrate.set_anim_owner_house(spawned, house);
+            }
+            substrate.set_anim_invoker(spawned, Some(id), Some(house));
+        }
+        substrate.mark_anim_techno_trailer(spawned);
+    }
+    Ok(())
 }

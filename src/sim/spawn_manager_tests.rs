@@ -2282,3 +2282,592 @@ fn a_conversion_without_phobos_keeps_the_old_pool() {
     convert(&mut sim, &rules, unit, "V3X");
     assert_eq!(pool(&sim, unit), before);
 }
+
+#[test]
+fn phobos_spawner_rules_read_scalars_queue_and_initial_count() {
+    let text = conversion_rules_text()
+        .replace("SpawnsNumber=3\nSpawnRegenRate=600", "SpawnsNumber=3\nSpawnRegenRate=600\nInitialSpawnsNumber=2\nSpawner.LimitRange=yes\nSpawner.ExtraLimitRange=2\nSpawner.DelayFrames=7\nSpawner.AttackImmediately=yes\nSpawner.UseTurretFacing=yes\nSpawner.RecycleRange=1.5\nSpawner.RecycleCoord=1,2,3\nSpawner.RecycleOnTurret=yes\nPromote.IncludeSpawns=yes\nSpawns.Queue=HORNET,BOGUS,V3ROCKET")
+        .replace(
+            "Spawns=HORNET\nSpawnsNumber=3\nSpawnRegenRate=600",
+            "Spawns=HORNET\nSpawnsNumber=3\nSpawnRegenRate=600",
+        );
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&text))
+        .expect("Phobos spawner rules should parse");
+    let object = rules
+        .object_in_category(
+            crate::rules::object_type::ObjectCategory::Vehicle,
+            "CARRIER",
+        )
+        .expect("CARRIER");
+    let spawner = &object.phobos_spawner;
+    assert!(spawner.limit_range);
+    assert_eq!(spawner.extra_limit_range, 2);
+    assert_eq!(spawner.delay_frames, Some(7));
+    assert_eq!(spawner.attack_immediately, Some(true));
+    assert_eq!(spawner.use_turret_facing, Some(true));
+    assert_eq!(spawner.recycle_range, Some(384));
+    assert_eq!(spawner.recycle_coord, [1, 2, 3]);
+    assert_eq!(spawner.recycle_on_turret, Some(true));
+    assert_eq!(spawner.promote_include_spawns, Some(true));
+    assert_eq!(spawner.initial_spawns_number, Some(2));
+    assert_eq!(spawner.spawns_queue, ["HORNET", "V3ROCKET"]);
+}
+
+#[test]
+fn phobos_spawns_queue_filter_initial_and_refill_order() {
+    use crate::sim::spawn_manager::{
+        intern_spawn_queue_names, queue_initial_type_names, queue_refill_type_names,
+    };
+    let rules = phobos_spawner_rules();
+    let stock = make_spawner_rules();
+    let mut interner = crate::sim::intern::StringInterner::new();
+    let names = vec![
+        "HORNET".to_owned(),
+        "BOGUS".to_owned(),
+        "V3ROCKET".to_owned(),
+    ];
+    let queue = intern_spawn_queue_names(&names, &rules, &mut interner);
+    assert_eq!(
+        queue
+            .iter()
+            .map(|id| interner.resolve(*id))
+            .collect::<Vec<_>>(),
+        ["HORNET", "V3ROCKET"]
+    );
+    let default = interner.intern("HORNET");
+    let mut expect_initial = |rules: &RuleSet, index: usize, want: &str| {
+        let id = queue_initial_type_names(&names, rules, &mut interner, index, default);
+        assert_eq!(interner.resolve(id), want);
+    };
+    expect_initial(&rules, 0, "HORNET");
+    expect_initial(&rules, 1, "V3ROCKET");
+    expect_initial(&rules, 2, "HORNET");
+    expect_initial(&stock, 0, "HORNET");
+
+    let hornet = interner.intern("HORNET");
+    let rocket = interner.intern("V3ROCKET");
+    let invalid_first = vec!["BOGUS".to_owned(), "V3ROCKET".to_owned()];
+    assert_eq!(
+        queue_refill_type_names(&invalid_first, &rules, &mut interner, &[], default),
+        rocket,
+        "invalid names are skipped when the queue refills"
+    );
+    assert_eq!(
+        queue_refill_type_names(
+            &names,
+            &rules,
+            &mut interner,
+            &[Some(rocket), Some(hornet)],
+            default
+        ),
+        hornet,
+        "every queued type is already out, so Spawns= supplies the default"
+    );
+    assert_eq!(
+        queue_refill_type_names(&names, &rules, &mut interner, &[Some(rocket)], default),
+        hornet
+    );
+    assert_eq!(
+        queue_refill_type_names(&names, &rules, &mut interner, &[Some(hornet)], default),
+        rocket
+    );
+    assert_eq!(
+        queue_refill_type_names(&invalid_first, &stock, &mut interner, &[], default),
+        default,
+        "Phobos off ignores the queue when refilling"
+    );
+}
+
+#[test]
+fn phobos_initial_spawns_number_and_queue_shape_the_constructed_pool() {
+    let text = conversion_rules_text()
+        .replace("2=HORNET\n", "2=HORNET\n4=HORNET2\n")
+        .replace(
+            "[HORNET]\nName=Hornet\n",
+            "[HORNET2]\nName=Hornet Two\nStrength=75\nArmor=light\nSpeed=12\n\
+             Locomotor={4A582746-9839-11d1-B709-00A024DDAFD1}\nMovementZone=Fly\n\
+             Spawned=yes\nPrimary=HornetBomb\nAmmo=1\n\n[HORNET]\nName=Hornet\n",
+        )
+        .replace(
+            "Spawns=HORNET\nSpawnsNumber=3",
+            "Spawns=HORNET\nSpawnsNumber=3\nInitialSpawnsNumber=2\n\
+             Spawns.Queue=HORNET2,BOGUS,HORNET",
+        );
+    let (sim, _rules, unit) = conversion_scene(&text, "CARRIER");
+    let slots = pool(&sim, unit);
+    assert_eq!(slots.len(), 3);
+    assert_eq!(slots[0].1, SpawnSlotState::ReadyDocked);
+    assert_eq!(slots[1].1, SpawnSlotState::ReadyDocked);
+    assert_eq!(slots[2], (None, SpawnSlotState::Regenerating));
+    let child_type = |id: u64| {
+        sim.interner
+            .resolve(sim.substrate.entities.get(id).unwrap().type_ref())
+    };
+    assert_eq!(child_type(slots[0].0.unwrap()), "HORNET2");
+    assert_eq!(child_type(slots[1].0.unwrap()), "HORNET");
+}
+
+#[test]
+fn phobos_attack_immediately_keeps_the_launch_cell_and_commences_attack() {
+    use crate::sim::mission::{MissionId, MissionType};
+    for (flag, attack_now) in [("", false), ("Spawner.AttackImmediately=yes\n", true)] {
+        let text = phobos_spawner_rules_text().replace(
+            "SpawnReloadRate=150",
+            &format!("SpawnReloadRate=150\n{flag}"),
+        );
+        let (mut sim, rules, carrier, target) = carrier_scene(&text);
+        sim.substrate.update_spawn_manager(carrier, |manager| {
+            manager.set_current_target_for_test(Some(TargetKind::Entity(target)));
+            manager.set_mode_for_test(SpawnManagerMode::Launching);
+            manager.set_update_timer_for_test(CdTimer::default());
+            manager.set_spawn_timer_for_test(CdTimer::default());
+        });
+        spawn_manager_ai(&mut sim, &rules, carrier, &mut FrameEffects::default());
+        let manager = sim.substrate.spawn_manager(carrier).unwrap();
+        assert_eq!(manager.slots()[0].state(), SpawnSlotState::InFlight);
+        let child = manager.slots()[0].spawn().expect("launched Hornet");
+        let entity = sim.substrate.entities.get(child).unwrap();
+        let destination = entity
+            .navigation
+            .nav_com()
+            .expect("the launch assigns a destination");
+        assert!(
+            matches!(destination, NavTargetRef::Cell { .. }),
+            "the launch-cell destination is kept with AttackImmediately={attack_now}"
+        );
+        let mission = sim.substrate.entities.mission(child).unwrap();
+        assert_eq!(
+            entity.mission_leaf.aircraft_returning_from_attack_run(),
+            !attack_now,
+            "AttackImmediately's hook 0x6B7600 clears the launch's +0x6D5 byte"
+        );
+        if attack_now {
+            assert_eq!(
+                mission.current(),
+                MissionId::from_known(MissionType::Attack)
+            );
+        } else {
+            assert_eq!(mission.queued(), MissionId::from_known(MissionType::Move));
+            assert_ne!(
+                mission.current(),
+                MissionId::from_known(MissionType::Attack)
+            );
+        }
+    }
+}
+
+#[test]
+fn phobos_spawner_delay_frames_overrides_only_the_parents_launch_delay() {
+    for (flag, expected, expected_state) in [
+        ("", 20, SpawnSlotState::InFlight),
+        ("Spawner.DelayFrames=7\n", 7, SpawnSlotState::InFlight),
+        // A negative delay is already expired on the same frame, so the
+        // Launching pass fires every docked slot before manager_status.
+        ("Spawner.DelayFrames=-5\n", -5, SpawnSlotState::Attacking),
+    ] {
+        let text = phobos_spawner_rules_text().replace(
+            "SpawnReloadRate=150",
+            &format!("SpawnReloadRate=150\n{flag}"),
+        );
+        let (mut sim, rules, carrier, target) = carrier_scene(&text);
+        sim.substrate.update_spawn_manager(carrier, |manager| {
+            manager.set_current_target_for_test(Some(TargetKind::Entity(target)));
+            manager.set_mode_for_test(SpawnManagerMode::Launching);
+            manager.set_update_timer_for_test(CdTimer::default());
+            manager.set_spawn_timer_for_test(CdTimer::default());
+        });
+        spawn_manager_ai(&mut sim, &rules, carrier, &mut FrameEffects::default());
+        let frame = sim.session.binary_frame() as i32;
+        let manager = sim.substrate.spawn_manager(carrier).unwrap();
+        assert_eq!(manager.slots()[0].state(), expected_state);
+        assert_eq!(manager.spawn_timer(), CdTimer::started(frame, expected));
+        assert_eq!(
+            manager.update_timer(),
+            CdTimer::started(frame, expected.min(10))
+        );
+    }
+}
+
+#[test]
+fn phobos_spawner_limit_range_drops_a_target_beyond_the_weapon_range() {
+    // Carrier at (20,20) and target at (34,20): 14 cells apart. The fixture's
+    // HornetLauncher is shortened to 5 cells, so ExtraLimitRange decides
+    // whether the target at 14 cells is inside the configured range.
+    let base_text = phobos_spawner_rules_text().replace(
+        "[HornetLauncher]\nDamage=1\nROF=150\nRange=25",
+        "[HornetLauncher]\nDamage=1\nROF=150\nRange=5",
+    );
+    for (flag, target_kept) in [
+        ("", true),
+        ("Spawner.LimitRange=yes\n", false),
+        ("Spawner.LimitRange=yes\nSpawner.ExtraLimitRange=10\n", true),
+    ] {
+        let text = base_text.replace(
+            "SpawnReloadRate=150",
+            &format!("SpawnReloadRate=150\n{flag}"),
+        );
+        let (mut sim, rules, carrier, target) = carrier_scene(&text);
+        sim.substrate.update_spawn_manager(carrier, |manager| {
+            manager.set_current_target_for_test(Some(TargetKind::Entity(target)));
+            manager.set_mode_for_test(SpawnManagerMode::Launching);
+            manager.set_update_timer_for_test(CdTimer::default());
+            manager.set_spawn_timer_for_test(CdTimer::default());
+        });
+        spawn_manager_ai(&mut sim, &rules, carrier, &mut FrameEffects::default());
+        let manager = sim.substrate.spawn_manager(carrier).unwrap();
+        if target_kept {
+            assert_eq!(
+                manager.current_target(),
+                Some(TargetKind::Entity(target)),
+                "target stays in range with {flag:?}"
+            );
+        } else {
+            assert_eq!(
+                manager.current_target(),
+                None,
+                "far target dropped with {flag:?}"
+            );
+            assert_eq!(manager.queued_target(), None);
+            assert_eq!(manager.mode(), SpawnManagerMode::Idle);
+        }
+    }
+}
+
+#[test]
+fn phobos_spawner_use_turret_facing_launches_on_the_barrel_facing() {
+    for (flag, turret, expected_dir) in [
+        ("", true, 32u8),
+        ("Spawner.UseTurretFacing=yes\n", true, 128u8),
+        ("Spawner.UseTurretFacing=yes\n", false, 32u8),
+    ] {
+        let text = phobos_spawner_rules_text()
+            .replace(
+                "Primary=HornetLauncher",
+                if turret {
+                    "Primary=HornetLauncher\nTurret=yes"
+                } else {
+                    "Primary=HornetLauncher"
+                },
+            )
+            .replace(
+                "SpawnReloadRate=150",
+                &format!("SpawnReloadRate=150\n{flag}"),
+            );
+        let (mut sim, rules, carrier, target) = carrier_scene(&text);
+        sim.substrate
+            .entities
+            .body_facing_mut_for_test(carrier)
+            .unwrap()
+            .snap(0x2000, 0);
+        sim.substrate
+            .entities
+            .get_mut(carrier)
+            .unwrap()
+            .barrel_facing = Some(crate::sim::movement::FacingClass::new(0x8000, 0));
+        sim.substrate.update_spawn_manager(carrier, |manager| {
+            manager.set_current_target_for_test(Some(TargetKind::Entity(target)));
+            manager.set_mode_for_test(SpawnManagerMode::Launching);
+            manager.set_update_timer_for_test(CdTimer::default());
+            manager.set_spawn_timer_for_test(CdTimer::default());
+        });
+        spawn_manager_ai(&mut sim, &rules, carrier, &mut FrameEffects::default());
+        let child = sim.substrate.spawn_manager(carrier).unwrap().slots()[0]
+            .spawn()
+            .expect("launched Hornet");
+        let frame = sim.session.binary_frame();
+        let facing = sim
+            .substrate
+            .entities
+            .body_facing_dir(child, frame)
+            .expect("launched Hornet facing");
+        assert_eq!(
+            facing, expected_dir,
+            "launch facing with {flag:?}, Turret={turret}"
+        );
+    }
+}
+
+#[test]
+fn phobos_promote_include_spawns_adds_the_rank_gap_to_every_child() {
+    use crate::util::native_x87::NativeF32Bits;
+    for (flag, expected) in [
+        ("", [0.25f32, 2.0f32, 1.0f32]),
+        ("Promote.IncludeSpawns=yes\n", [1.25f32, 2.0f32, 1.25f32]),
+    ] {
+        let text = phobos_spawner_rules_text().replace(
+            "SpawnReloadRate=150",
+            &format!("SpawnReloadRate=150\n{flag}"),
+        );
+        let (mut sim, rules, carrier, _target) = carrier_scene(&text);
+        let children: Vec<u64> = sim
+            .substrate
+            .spawn_manager(carrier)
+            .unwrap()
+            .slots()
+            .iter()
+            .filter_map(|slot| slot.spawn())
+            .collect();
+        assert_eq!(children.len(), 3);
+        sim.substrate
+            .entities
+            .get_mut(carrier)
+            .unwrap()
+            .veterancy
+            .set_raw_for_test(NativeF32Bits::from_bits(1.25f32.to_bits()));
+        for (child, value) in children.iter().zip([0.25f32, 2.0f32, 1.0f32]) {
+            sim.substrate
+                .entities
+                .get_mut(*child)
+                .unwrap()
+                .veterancy
+                .set_raw_for_test(NativeF32Bits::from_bits(value.to_bits()));
+        }
+        sim.substrate.update_spawn_manager(carrier, |manager| {
+            manager.set_update_timer_for_test(CdTimer::default());
+        });
+        spawn_manager_ai(&mut sim, &rules, carrier, &mut FrameEffects::default());
+        for (child, value) in children.iter().zip(expected) {
+            let raw = sim.substrate.entities.get(*child).unwrap().veterancy.raw();
+            assert_eq!(raw.bits(), value.to_bits(), "child veterancy with {flag:?}");
+        }
+    }
+}
+
+#[test]
+fn phobos_promote_include_spawns_clamps_to_veteran_cap_and_skips_higher_children() {
+    use crate::util::native_x87::NativeF32Bits;
+    let text = phobos_spawner_rules_text()
+        .replace(
+            "[General]\nPhobos=yes\n",
+            "[General]\nPhobos=yes\nVeteranCap=1.0\n",
+        )
+        .replace(
+            "SpawnReloadRate=150",
+            "SpawnReloadRate=150\nPromote.IncludeSpawns=yes\n",
+        );
+    let (mut sim, rules, carrier, _target) = carrier_scene(&text);
+    let children: Vec<u64> = sim
+        .substrate
+        .spawn_manager(carrier)
+        .unwrap()
+        .slots()
+        .iter()
+        .filter_map(|slot| slot.spawn())
+        .collect();
+    assert_eq!(children.len(), 3);
+    sim.substrate
+        .entities
+        .get_mut(carrier)
+        .unwrap()
+        .veterancy
+        .set_raw_for_test(NativeF32Bits::from_bits(1.25f32.to_bits()));
+    for (child, value) in children.iter().zip([0.1f32, 0.7f32, 1.5f32]) {
+        sim.substrate
+            .entities
+            .get_mut(*child)
+            .unwrap()
+            .veterancy
+            .set_raw_for_test(NativeF32Bits::from_bits(value.to_bits()));
+    }
+    sim.substrate.update_spawn_manager(carrier, |manager| {
+        manager.set_update_timer_for_test(CdTimer::default());
+    });
+    spawn_manager_ai(&mut sim, &rules, carrier, &mut FrameEffects::default());
+    let values: Vec<f32> = children
+        .iter()
+        .map(|child| {
+            sim.substrate
+                .entities
+                .get(*child)
+                .unwrap()
+                .veterancy
+                .raw()
+                .bits()
+        })
+        .map(f32::from_bits)
+        .collect();
+    assert_eq!(values, [1.0, 1.0, 1.5]);
+}
+
+#[test]
+fn phobos_spawner_recycle_range_decides_whether_a_returning_hornet_docks() {
+    use crate::sim::movement::ground_pose::position_world_coord;
+    for (flag, should_recycle) in [
+        ("", false),
+        ("Spawner.RecycleRange=2.5\n", false),
+        ("Spawner.RecycleRange=4\n", true),
+    ] {
+        let text = phobos_spawner_rules_text().replace(
+            "SpawnReloadRate=150",
+            &format!("SpawnReloadRate=150\n{flag}"),
+        );
+        let (mut sim, rules, carrier, _target) = carrier_scene(&text);
+        let child = sim.substrate.spawn_manager(carrier).unwrap().slots()[0]
+            .spawn()
+            .expect("docked Hornet");
+        {
+            let child_entity = sim.substrate.entities.get_mut(child).unwrap();
+            child_entity.position.set_rx_for_test(23);
+            child_entity.position.set_ry_for_test(20);
+            child_entity
+                .position
+                .set_sub_x_for_test(SimFixed::from_num(128));
+            child_entity
+                .position
+                .set_sub_y_for_test(SimFixed::from_num(128));
+        }
+        let owner_before = {
+            let owner = sim.substrate.entities.get(carrier).unwrap();
+            position_world_coord(&owner.position)
+        };
+        sim.substrate.update_spawn_manager(carrier, |manager| {
+            manager.set_update_timer_for_test(CdTimer::default());
+            manager.slots_mut_for_test()[0].set_state_for_test(SpawnSlotState::ComingHome);
+        });
+        spawn_manager_ai(&mut sim, &rules, carrier, &mut FrameEffects::default());
+        let state = sim.substrate.spawn_manager(carrier).unwrap().slots()[0].state();
+        let child_position = {
+            let child_entity = sim.substrate.entities.get(child).unwrap();
+            position_world_coord(&child_entity.position)
+        };
+        if should_recycle {
+            assert_eq!(state, SpawnSlotState::Reloading, "docks with {flag:?}");
+            assert_eq!(
+                child_position, owner_before,
+                "the recycled Hornet moves onto its carrier with {flag:?}"
+            );
+            assert!(sim.substrate.entities.in_limbo(child));
+        } else {
+            assert_eq!(state, SpawnSlotState::ComingHome, "stays out with {flag:?}");
+            assert_eq!(child_position.x, 23 * 256 + 128);
+            assert_eq!(child_position.y, 20 * 256 + 128);
+        }
+    }
+}
+
+#[test]
+fn phobos_spawner_recycle_coord_and_anim_apply_on_docking() {
+    let text = format!(
+        "{}[Animations]\n0=RECYCLE_A\n1=RECYCLE_B\n",
+        phobos_spawner_rules_text()
+    )
+    .replace(
+        "SpawnReloadRate=150",
+        "SpawnReloadRate=150\nSpawner.RecycleRange=2.5\n\
+         Spawner.RecycleCoord=256,0,0\nSpawner.RecycleAnim=RECYCLE_A,RECYCLE_B\n",
+    );
+    let (mut sim, mut rules, carrier, _target) = carrier_scene(&text);
+    {
+        use crate::rules::art_data::ArtRegistry;
+        use crate::rules::ini_parser::IniFile;
+        let art_ini = IniFile::from_str(
+            "[RECYCLE_A]\nStart=0\nRate=900\nEnd=1\nLoopCount=1\n\
+             [RECYCLE_B]\nStart=0\nRate=900\nEnd=1\nLoopCount=1\n",
+        );
+        let mut art = ArtRegistry::from_ini(&art_ini);
+        art.bind_anim_frame_count_for_test("RECYCLE_A", 2);
+        art.bind_anim_frame_count_for_test("RECYCLE_B", 2);
+        rules.install_art_fixture(art);
+    }
+    // Face east so RecycleCoord's 256-lepton (one cell) Forward offset lands
+    // at (21, 20), two cells from the Hornet at (23, 20); without the offset
+    // the carrier centre is three cells away and the 2.5-cell range refuses
+    // docking.
+    sim.substrate
+        .entities
+        .body_facing_mut_for_test(carrier)
+        .unwrap()
+        .snap(0x4000, 0);
+    let child = sim.substrate.spawn_manager(carrier).unwrap().slots()[0]
+        .spawn()
+        .expect("docked Hornet");
+    {
+        let child_entity = sim.substrate.entities.get_mut(child).unwrap();
+        child_entity.position.set_rx_for_test(23);
+        child_entity.position.set_ry_for_test(20);
+        child_entity
+            .position
+            .set_sub_x_for_test(SimFixed::from_num(128));
+        child_entity
+            .position
+            .set_sub_y_for_test(SimFixed::from_num(128));
+    }
+    let anims_before: Vec<crate::sim::anim_class::AnimId> =
+        sim.anims().map(|(&id, _)| id).collect();
+    sim.substrate.update_spawn_manager(carrier, |manager| {
+        manager.set_update_timer_for_test(CdTimer::default());
+        manager.slots_mut_for_test()[0].set_state_for_test(SpawnSlotState::ComingHome);
+    });
+    spawn_manager_ai(&mut sim, &rules, carrier, &mut FrameEffects::default());
+    assert_eq!(
+        sim.substrate.spawn_manager(carrier).unwrap().slots()[0].state(),
+        SpawnSlotState::Reloading,
+        "RecycleCoord moves the dock point one forward cell (256 leptons), within 2.5 cells of the Hornet"
+    );
+    let spawned: Vec<String> = sim
+        .anims()
+        .filter(|(id, _)| !anims_before.contains(id))
+        .map(|(_, anim)| sim.interner.resolve(anim.type_id).to_owned())
+        .collect();
+    assert_eq!(spawned.len(), 1, "RecycleAnim spawns one animation");
+    assert!(
+        spawned[0] == "RECYCLE_A" || spawned[0] == "RECYCLE_B",
+        "RecycleAnim picks a registered list entry, got {:?}",
+        spawned
+    );
+}
+
+#[test]
+fn phobos_recycle_coord_applies_to_ares_high_flying_carrier_recall() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let text = phobos_spawner_rules_text().replace(
+        "SpawnReloadRate=150",
+        "SpawnReloadRate=150\nSpawner.RecycleCoord=256,0,0\nSpawner.RecycleRange=2.5\n",
+    );
+    let (mut sim, rules, carrier, target) = carrier_scene(&text);
+    sim.substrate
+        .entities
+        .get_mut(carrier)
+        .unwrap()
+        .position
+        .set_exact_z_leptons_for_test(Some(800));
+    sim.substrate
+        .entities
+        .body_facing_mut_for_test(carrier)
+        .unwrap()
+        .snap(0x4000, 0);
+    sim.substrate.update_spawn_manager(carrier, |manager| {
+        manager.set_current_target_for_test(Some(TargetKind::Entity(target)));
+        manager.set_mode_for_test(SpawnManagerMode::Launching);
+        manager.set_update_timer_for_test(CdTimer::default());
+        manager.set_spawn_timer_for_test(CdTimer::default());
+    });
+    spawn_manager_ai(&mut sim, &rules, carrier, &mut FrameEffects::default());
+    let child = sim.substrate.spawn_manager(carrier).unwrap().slots()[0]
+        .spawn()
+        .expect("launched Hornet");
+    sim.substrate.update_spawn_manager(carrier, |manager| {
+        manager.set_current_target_for_test(None);
+        manager.set_queued_target_for_test(None);
+        manager.set_mode_for_test(SpawnManagerMode::Returning);
+        manager.set_update_timer_for_test(CdTimer::default());
+        manager.set_spawn_timer_for_test(CdTimer::default());
+        manager.slots_mut_for_test()[0].set_state_for_test(SpawnSlotState::InFlight);
+    });
+    spawn_manager_ai(&mut sim, &rules, carrier, &mut FrameEffects::default());
+    let carrier_pos = crate::sim::movement::ground_pose::position_world_coord(
+        &sim.substrate.entities.get(carrier).unwrap().position,
+    );
+    let entity = sim.substrate.entities.get(child).unwrap();
+    let destination = entity
+        .locomotor
+        .as_ref()
+        .and_then(|loco| loco.fly_runtime())
+        .expect("Hornet Fly locomotor")
+        .destination();
+    assert_eq!(
+        (destination.x, destination.y),
+        (carrier_pos.x + 256, carrier_pos.y),
+        "RecycleCoord's forward offset applies to the Ares high-flying carrier recall while SpawnOwner remains the destination object"
+    );
+}

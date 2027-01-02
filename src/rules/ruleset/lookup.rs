@@ -230,17 +230,29 @@ impl RuleSet {
         &self,
         type_name: &str,
     ) -> crate::rules::missile_spawn::RocketTypeExt<'_> {
-        if self.ares
+        let mut ext = if self.ares
             && let Some(missile) = self.ares_missile(type_name)
         {
-            return crate::rules::missile_spawn::RocketTypeExt {
+            crate::rules::missile_spawn::RocketTypeExt {
                 takeoff_anim: missile.takeoff_anim(),
                 trailer_anim: missile.trailer_anim(),
                 trailer_separation: missile.trailer_separation(),
                 weapons: [missile.weapon(false), missile.weapon(true)],
-            };
+                phobos_takeoff_anim: None,
+            }
+        } else {
+            crate::rules::missile_spawn::RocketTypeExt::STOCK
+        };
+        if self.phobos() {
+            ext.phobos_takeoff_anim = Some(
+                self.object_in_category(
+                    crate::rules::object_type::ObjectCategory::Aircraft,
+                    type_name,
+                )
+                .and_then(|object| object.phobos_spawner.missile_take_off_anim(self)),
+            );
         }
-        crate::rules::missile_spawn::RocketTypeExt::STOCK
+        ext
     }
 
     /// Frames a launched missile node of a `Spawns=` pool of this type waits
@@ -262,6 +274,16 @@ impl RuleSet {
         self.missile_spawn
             .family_of(type_name)
             .map(|family| self.missile_spawn.kamikaze_wait_frames(family))
+    }
+
+    /// Whether Ares plays and this AircraftType sets `Missile.Custom=yes`
+    /// (the Phobos `Missile.Cruise` gate).
+    pub fn ares_custom_missile(&self, type_name: &str) -> bool {
+        self.ares
+            && self
+                .ares_missile(type_name)
+                .and_then(|missile| missile.custom_block())
+                .is_some()
     }
 
     fn ares_missile(

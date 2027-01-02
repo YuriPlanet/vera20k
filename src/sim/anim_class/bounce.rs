@@ -173,6 +173,38 @@ impl Simulation {
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<bool, RuntimeOverlayError> {
+        // Phobos `AnimClass_BounceAI_AttachedSystem` (`0x00423939`): a
+        // Bouncer=/IsMeteor= anim (`HasExtras`) creates its `AttachedSystem=`
+        // here instead of the constructor (`AnimExt::InitializeConstants`).
+        if rules.phobos()
+            && let Some(system_type) = config
+                .phobos_attached_system
+                .as_deref()
+                .and_then(|name| rules.ps_type_id_by_name(name))
+            && self
+                .substrate
+                .anims
+                .get(id)
+                .is_some_and(|anim| anim.attached_system.is_none())
+        {
+            let coord = self
+                .anim_absolute_coord(id)
+                .unwrap_or(crate::sim::anim_class::AnimWorldCoord { x: 0, y: 0, z: 0 });
+            crate::sim::anim_class::spawn::phobos_create_attached_system(
+                &mut self.substrate,
+                &self.interner,
+                &mut self.terrain_objects,
+                &mut self.native_unique_ids,
+                &mut self.lifecycle_test_events,
+                &mut self.projectiles,
+                &self.map.resolved_terrain,
+                &mut self.alpha_shapes,
+                system_type,
+                id,
+                coord,
+                rules,
+            );
+        }
         let Some(mut body) = self.anim(id).and_then(|anim| anim.bounce) else {
             return Ok(false);
         };

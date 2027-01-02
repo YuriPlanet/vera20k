@@ -433,6 +433,46 @@ pub(crate) fn spawn_particle_system(
     owner_house: Option<InternedId>,
     rules: &RuleSet,
 ) -> Option<u64> {
+    spawn_particle_system_with_owner_anim(
+        substrate,
+        interner,
+        terrain_objects,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        projectiles,
+        terrain,
+        alpha_shapes,
+        type_id,
+        coords,
+        target,
+        owner_entity,
+        target_coords,
+        owner_house,
+        None,
+        rules,
+    )
+}
+
+/// Phobos `AnimExt::CreateAttachedSystem`: a particle system whose native
+/// owner pointer is the Animation itself.
+pub(crate) fn spawn_particle_system_with_owner_anim(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    alpha_shapes: &mut AlphaShapes,
+    type_id: ParticleSystemTypeId,
+    coords: IVec3,
+    target: Option<crate::sim::combat::TargetKind>,
+    owner_entity: Option<u64>,
+    target_coords: IVec3,
+    owner_house: Option<InternedId>,
+    owner_anim: Option<u64>,
+    rules: &RuleSet,
+) -> Option<u64> {
     let pst = rules.particle_system_type(type_id);
     // Original62DC50 calls Abstract410230 -> Scenario68BCB0 before
     // registration. The native numeric identity is not the Rust handle.
@@ -457,30 +497,38 @@ pub(crate) fn spawn_particle_system(
     // 62DE35..62DE5A: the target pointer and its frozen coordinate are
     // distinct. An owner Techno contributes its current TarCom; without
     // an owner the constructor retains the supplied target itself.
-    let target_ref = owner_entity.map_or(target, |owner| substrate.entities.attack_target_of(owner));
+    let target_ref = if owner_anim.is_some() {
+        None
+    } else {
+        owner_entity.map_or(target, |owner| substrate.entities.attack_target_of(owner))
+    };
     // Constructor62DE6D..62DEAF: retain Location - owner GetCoords,
     // not the current type's DamageSmokeOffset. Smoke62ED49 consumes
     // this stored world-lepton displacement; other behaviors retain it.
     // Source/control: tools/spatial_oracle/damage_smoke.md (--following).
-    let offset = owner_entity
-        .and_then(|id| {
-            crate::sim::movement::ground_pose::target_get_coords(
-                crate::sim::combat::TargetKind::Entity(id),
-                &substrate.entities,
-                &substrate.voxel_anims,
-                &*terrain_objects,
-                terrain
-                    .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
-                    .as_ref(),
-            )
-        })
-        .map_or(IVec3::ZERO, |origin| {
-            IVec3::new(
-                coords.x.wrapping_sub(origin.x),
-                coords.y.wrapping_sub(origin.y),
-                coords.z.wrapping_sub(origin.z),
-            )
-        });
+    let offset = if owner_anim.is_some() {
+        IVec3::ZERO
+    } else {
+        owner_entity
+            .and_then(|id| {
+                crate::sim::movement::ground_pose::target_get_coords(
+                    crate::sim::combat::TargetKind::Entity(id),
+                    &substrate.entities,
+                    &substrate.voxel_anims,
+                    &*terrain_objects,
+                    terrain
+                        .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
+                        .as_ref(),
+                )
+            })
+            .map_or(IVec3::ZERO, |origin| {
+                IVec3::new(
+                    coords.x.wrapping_sub(origin.x),
+                    coords.y.wrapping_sub(origin.y),
+                    coords.z.wrapping_sub(origin.z),
+                )
+            })
+    };
     let sys = ParticleSystem {
         stable_id,
         native_unique_id,
@@ -495,6 +543,7 @@ pub(crate) fn spawn_particle_system(
         facing: 0x1D,
         target_ref,
         owner_entity,
+        owner_anim,
         target_coords,
         owner_house,
         done_spawning: false,
@@ -750,6 +799,7 @@ impl Simulation {
         let frame = super::smoke::SmokeFrame {
             terrain: self.map.resolved_terrain.as_ref(),
             entities: &self.substrate.entities,
+            anims: &self.substrate.anims,
             voxels: &self.substrate.voxel_anims,
             terrain_objects: &self.terrain_objects,
             rules,
@@ -1388,15 +1438,17 @@ pub(crate) fn construct_destroy_smoke(
                 {
                     return None;
                 }
-        let location = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
-        let offset = object.destroy_smoke_offset;
-        let coords = IVec3::new(
-            location.x.wrapping_add(offset.x),
-            location.y.wrapping_add(offset.y),
-            location.z.wrapping_add(offset.z),
-        );
-        Some((coords, smoke))
-    }) else {
+                let location =
+                    crate::sim::movement::ground_pose::position_world_coord(&entity.position);
+                let offset = object.destroy_smoke_offset;
+                let coords = IVec3::new(
+                    location.x.wrapping_add(offset.x),
+                    location.y.wrapping_add(offset.y),
+                    location.z.wrapping_add(offset.z),
+                );
+                Some((coords, smoke))
+            })
+    else {
         return;
     };
     let pick = rng.next_range_u32_inclusive(0, system_types.len() as u32 - 1) as usize;

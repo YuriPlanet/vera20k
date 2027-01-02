@@ -61,6 +61,7 @@ use vera20k_sim_world::sim::anim_class::{DAMAGE_FIRE_SLOT_COUNT, TRAILER_DRAW_FL
 
 mod ai;
 mod bounce;
+mod create_unit;
 mod damage_fire;
 mod firing_anim;
 mod flaming_guy;
@@ -93,8 +94,12 @@ pub(crate) use lifecycle::submit_anim_display;
 #[cfg(test)]
 pub(crate) use object::anim_own_sort_term;
 pub(crate) use object::{AnimDisplayState, anim_display_sort_key, anim_world_coords};
-pub use object::{AnimDrawRuntime, AnimObject, AnimRemap, AnimRuntime, anim_kratos_visible_to};
+pub use object::{
+    AnimDrawRuntime, AnimObject, AnimRemap, AnimRuntime, anim_kratos_visible_to,
+    anim_phobos_visible_to,
+};
 pub use spawn::AnimConstructorDraws;
+pub(crate) use spawn::NamedAnimOwner;
 pub(crate) use spawn::anim_stage_and_frames;
 pub(crate) use spawn::assign_combat_explosion_owner_house;
 pub(crate) use spawn::effect_anim_constructor;
@@ -112,6 +117,7 @@ pub(crate) use spawn::spawn_combat_explosion_anim;
 pub(crate) use spawn::spawn_combat_explosion_anim_with_z_adjust;
 pub(crate) use spawn::spawn_move_flash;
 pub(crate) use spawn::spawn_named_anim;
+pub(crate) use spawn::spawn_named_anim_with_owner;
 pub(crate) use spawn::spawn_owned_anim;
 pub(crate) use spawn::trigger_drop_zone_flare;
 pub(crate) use spawn::trigger_meteor_shower;

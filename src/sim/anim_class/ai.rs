@@ -64,6 +64,7 @@ use crate::util::native_x87::{NativeF64Bits, X87Chop53};
 
 enum VisitAction<'a> {
     None,
+    CreateUnitAndFinish,
     Destroy,
     MakeInfantry,
     Next(&'a str),
@@ -929,6 +930,8 @@ impl Simulation {
             AnimBoundary::Complete => {
                 action = if let Some(next) = config.next.as_deref() {
                     VisitAction::Next(next)
+                } else if rules.phobos() && config.phobos_create_unit_type.is_some() {
+                    VisitAction::CreateUnitAndFinish
                 } else if config.make_infantry != -1 {
                     VisitAction::MakeInfantry
                 } else {
@@ -946,8 +949,16 @@ impl Simulation {
                 anim.runtime.delay_remaining = delay;
             }
         }
+        if matches!(action, VisitAction::CreateUnitAndFinish) {
+            self.anim_create_unit_phobos(id, &config, rules, overlay_registry, frame_effects);
+            action = if config.make_infantry != -1 {
+                VisitAction::MakeInfantry
+            } else {
+                VisitAction::Destroy
+            };
+        }
         match action {
-            VisitAction::None => {}
+            VisitAction::None | VisitAction::CreateUnitAndFinish => {}
             VisitAction::Destroy => {
                 if let Some(anim) = self.substrate.anims.get_mut(id) {
                     anim.completed = true;
@@ -2708,6 +2719,74 @@ pub(super) fn switch_anim_type(
         anim.runtime.loop_remaining = native_loop_remaining(config.loop_count, 1);
         anim.runtime.first_ai_guard = false;
         anim.runtime.inactive = false;
+    }
+    // Phobos `AnimClass_AI_Next` (`0x00424807`, `Ext/Anim/Hooks.cpp:246..266`):
+    // a Next type with a different `AttachedSystem=` deletes the old system
+    // and creates the new one; an unchanged system stays.
+    if rules.phobos() {
+        let desired = config
+            .phobos_attached_system
+            .as_deref()
+            .and_then(|name| rules.ps_type_id_by_name(name));
+        let (old_system, world_coord) =
+            substrate
+                .anims
+                .get(id)
+                .map_or((None, AnimWorldCoord { x: 0, y: 0, z: 0 }), |anim| {
+                    (
+                        anim.attached_system,
+                        crate::sim::anim_class::anim_absolute_coord(
+                            &substrate.entities,
+                            &substrate.anims,
+                            resolved_terrain.as_ref(),
+                            id,
+                        )
+                        .unwrap_or(AnimWorldCoord { x: 0, y: 0, z: 0 }),
+                    )
+                });
+        let old_type = old_system.and_then(|system_id| {
+            substrate
+                .particle_systems
+                .get(system_id)
+                .map(|system| system.type_id())
+        });
+        if old_system.is_some() && old_type != desired {
+            if let Some(system_id) = old_system {
+                if let Some(system) = substrate.particle_systems.get_mut(system_id) {
+                    system.detach_anim_owner();
+                }
+                substrate
+                    .call_follow_ups
+                    .push(crate::sim::world::CallFollowUp::Teardown(
+                        crate::sim::world::Teardown::DeleteParticleSystem { id: system_id },
+                    ));
+            }
+            if let Some(anim) = substrate.anims.get_mut(id) {
+                anim.attached_system = None;
+            }
+        }
+        if desired.is_some()
+            && substrate
+                .anims
+                .get(id)
+                .is_some_and(|anim| anim.attached_system.is_none())
+            && let Some(system_type) = desired
+        {
+            crate::sim::anim_class::spawn::phobos_create_attached_system(
+                substrate,
+                &*interner,
+                terrain_objects,
+                native_unique_ids_slot,
+                lifecycle_test_events,
+                projectiles,
+                resolved_terrain,
+                alpha_shapes,
+                system_type,
+                id,
+                world_coord,
+                rules,
+            );
+        }
     }
     anim_start(
         object_placement_scope_depth,

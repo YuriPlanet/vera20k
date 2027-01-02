@@ -2427,6 +2427,9 @@ pub struct ObjectType {
     /// voxel image (`voxel_frame_catalog::no_spawn_alt_variant_id`), and
     /// `Image=` is read after this constructor (`object_image::read_input`).
     no_spawn_alt: bool,
+    /// Phobos `Spawner.*`, `Spawns.Queue`, `InitialSpawnsNumber`,
+    /// `Promote.IncludeSpawns` and `Image.ConditionYellow/Red`.
+    pub phobos_spawner: crate::rules::phobos_spawner::PhobosSpawnerRules,
 
     // -- Slave Miner / economy fields --
     /// Infantry type enslaved/spawned by this unit (Enslaves= in rules.ini, YR only).

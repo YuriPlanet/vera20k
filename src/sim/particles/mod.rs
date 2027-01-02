@@ -111,6 +111,10 @@ pub struct ParticleSystem {
     /// otherwise the supplied target only when no owner was supplied.
     target_ref: Option<crate::sim::combat::TargetKind>,
     owner_entity: Option<u64>,
+    /// Phobos `AnimExt::AttachedSystem`: the owning Anim id when the native
+    /// owner pointer is an `AnimClass` instead of a Techno/VoxelAnim.
+    #[serde(default)]
+    owner_anim: Option<u64>,
     #[serde(with = "ivec3_serde")]
     target_coords: IVec3,
     /// `+0xFC`. gamemd's Load (`0x0062FF20`) swizzles the type, target, owner
@@ -687,6 +691,38 @@ impl ParticleSystem {
         self.owner_entity
     }
 
+    pub const fn owner_anim(&self) -> Option<u64> {
+        self.owner_anim
+    }
+
+    /// Phobos `AnimExt::AttachedSystem` coordinate follow for an animation
+    /// owner: the owning Anim's current world coordinate plus the constructor
+    /// displacement. All particle-system behaviors use the same follow so an
+    /// attached non-Smoke system is not left behind as the animation moves.
+    pub(crate) fn owner_anim_follow_coords(
+        &self,
+        entities: &crate::sim::entity_store::EntityStore,
+        anims: &crate::sim::anim_class::AnimStore,
+        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    ) -> Option<IVec3> {
+        let anim_id = self.owner_anim?;
+        let origin =
+            crate::sim::anim_class::anim_absolute_coord(entities, anims, terrain, anim_id)?;
+        Some(IVec3::new(
+            origin.x.wrapping_add(self.offset.x),
+            origin.y.wrapping_add(self.offset.y),
+            origin.z.wrapping_add(self.offset.z),
+        ))
+    }
+
+    /// Phobos `AnimExt::DeleteAttachedSystem`: clear the animation owner and
+    /// stop further emission before the scheduled deletion.
+    pub(crate) fn detach_anim_owner(&mut self) {
+        if self.owner_anim.take().is_some() {
+            self.done_spawning = true;
+        }
+    }
+
     pub const fn target_coords(&self) -> IVec3 {
         self.target_coords
     }
@@ -744,14 +780,16 @@ impl ParticleSystem {
     }
 
     /// The objects [`ParticleSystemStore::pointer_expired`] compares outside
-    /// the child vector: the target (`+0xE4`) and owner (`+0xE0`).
-    fn named_objects(&self) -> [Option<u64>; 2] {
+    /// the child vector: the target (`+0xE4`), owner (`+0xE0`) and the Phobos
+    /// owning Anim when the native owner pointer is an `AnimClass`.
+    fn named_objects(&self) -> [Option<u64>; 3] {
         [
             match self.target_ref {
                 Some(crate::sim::combat::TargetKind::Entity(id)) => Some(id),
                 _ => None,
             },
             self.owner_entity,
+            self.owner_anim,
         ]
     }
 
@@ -817,6 +855,7 @@ impl ParticleSystem {
             facing: 0x1D,
             target_ref: None,
             owner_entity: None,
+            owner_anim: None,
             target_coords: IVec3::ZERO,
             owner_house: None,
             done_spawning: false,
@@ -1191,6 +1230,11 @@ impl ParticleSystemStore {
         }
         if sys.owner_entity == Some(expired) {
             sys.owner_entity = None;
+            sys.done_spawning = true;
+            changed = true;
+        }
+        if sys.owner_anim == Some(expired) {
+            sys.owner_anim = None;
             sys.done_spawning = true;
             changed = true;
         }
@@ -1812,6 +1856,7 @@ mod tests {
                 let inputs = smoke::SmokeFrame {
                     terrain: sim.map.resolved_terrain.as_ref(),
                     entities: &sim.substrate.entities,
+                    anims: &sim.substrate.anims,
                     voxels: &sim.substrate.voxel_anims,
                     terrain_objects: &sim.terrain_objects,
                     rules: &rules,

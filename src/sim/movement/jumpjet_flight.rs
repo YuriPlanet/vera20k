@@ -321,6 +321,11 @@ pub struct JumpjetFlight {
     target_height: i32,
     /// `+0x88` hover bob phase in radians, binary64 bits.
     bob_phase_bits: u64,
+    /// Phobos `FootExt::JumpjetStraightAscend`: a BalloonHover CreateUnit
+    /// climbs straight up without horizontal motion or body-facing turns
+    /// until it leaves Ascending (hooks `0x54BBD0` and `0x54D600`).
+    #[serde(default)]
+    straight_ascend: bool,
 }
 
 impl JumpjetFlight {
@@ -388,6 +393,21 @@ impl JumpjetFlight {
     pub const fn bob_phase_bits(&self) -> u64 {
         self.bob_phase_bits
     }
+
+    pub fn straight_ascend(&self) -> bool {
+        self.straight_ascend
+    }
+
+    /// Enter the `JumpjetStraightAscend` climb from `CreateUnit`.
+    pub fn begin_straight_ascend(&mut self) {
+        self.straight_ascend = true;
+    }
+
+    /// `LocomotionFacing.SetCurrent(DirStruct(dir))`: snap the heading to the
+    /// supplied 8-bit direction immediately.
+    pub fn set_facing_current(&mut self, dir: u8, frame: u32) {
+        self.facing.snap(u16::from(dir) << 8, frame);
+    }
 }
 
 impl JumpjetFlight {
@@ -398,6 +418,7 @@ impl JumpjetFlight {
             target_speed_bits: 0,
             target_height: 0,
             bob_phase_bits: 0,
+            straight_ascend: false,
         }
     }
 
@@ -484,6 +505,11 @@ pub trait JumpjetFlightHost {
     fn has_installed_jumpjet(&self) -> bool;
     /// Object+90, checked after Update54AF24 before the state dispatch.
     fn is_object_alive(&self) -> bool;
+    /// `Health < 1` as read by Phobos `0x54D600` when cancelling
+    /// `JumpjetStraightAscend`.
+    fn health_at_most_zero(&self) -> bool {
+        false
+    }
     /// Process's tail after the state dispatch (`0x0054B07D..0x0054B16C`):
     /// the owner's deselect over the player's shroud, then its discovery by
     /// the player over open ground. The callback runs on the published
@@ -1151,61 +1177,81 @@ pub fn update_coordinates_and_altitude(
         }
     }
 
-    // Horizontal step along the locomotor facing (0x0054D55A..D607).
-    let location = host.location();
-    let frame = host.binary_frame();
-    let step = int(X87Chop53::ftol_i32_low_masked(double(
-        flight.current_speed_bits,
-    )));
-    let angle = X87Chop53::load_f64(radians_from_facing16(flight.facing.current(frame)))
-        .expect("a facing word's radians are finite");
-    let new_y = X87Chop53::ftol_i32_low_masked(X87Chop53::sub(
-        int(location[1]),
-        X87Chop53::mul(host.trig().sin_from_table(angle), step),
-    ));
-    let new_x = X87Chop53::ftol_i32_low_masked(X87Chop53::add(
-        X87Chop53::mul(host.trig().cos_from_table(angle), step),
-        int(location[0]),
-    ));
-    // At one lepton per frame both diagonal components can truncate
-    // away. A released lift then keeps bobbing just outside the arrival
-    // radius. Spend that step along the longer axis inside the same cell.
-    let (new_x, new_y) = if phase == STATE_TRANSLATE
-        && destination_present
-        && same_cell
-        && [new_x, new_y] == [location[0], location[1]]
-        && X87Chop53::ftol_i32_low_masked(step) == 1
-        && host.fix_stalled_drop()
-    {
-        let dx = destination[0] - new_x;
-        let dy = destination[1] - new_y;
-        if dx.abs() >= dy.abs() {
-            (new_x + dx.signum(), new_y)
+    // Phobos `JumpjetLocomotionClass_MovementAI_JumpjetStraightAscend`
+    // (`0x54D600`): while the flag is set and the state is still Ground or
+    // Ascending, skip the horizontal SetLocation and body-facing update.
+    // Crashing or a dead owner clears the flag and resumes normal motion.
+    let straight_ascend_active = if flight.straight_ascend {
+        if host.crashing() || host.health_at_most_zero() {
+            flight.straight_ascend = false;
+            false
+        } else if phase <= STATE_ASCEND {
+            true
         } else {
-            (new_x, new_y + dy.signum())
+            flight.straight_ascend = false;
+            false
         }
     } else {
-        (new_x, new_y)
+        false
     };
-    host.set_location([new_x, new_y, location[2]]);
 
-    // Body facing (0x0054D60D..D692).
-    if !host.piggyback_active() {
-        let hold_facing = (host.owner_kind() == FlightOwnerKind::Infantry
-            && phase == STATE_HOLD
-            && host.has_target())
-        .then(|| host.hold_target_facing())
-        .flatten();
-        match hold_facing {
-            Some(toward_target) => {
-                flight.facing.snap(toward_target, frame);
+    if !straight_ascend_active {
+        // Horizontal step along the locomotor facing (0x0054D55A..D607).
+        let location = host.location();
+        let frame = host.binary_frame();
+        let step = int(X87Chop53::ftol_i32_low_masked(double(
+            flight.current_speed_bits,
+        )));
+        let angle = X87Chop53::load_f64(radians_from_facing16(flight.facing.current(frame)))
+            .expect("a facing word's radians are finite");
+        let new_y = X87Chop53::ftol_i32_low_masked(X87Chop53::sub(
+            int(location[1]),
+            X87Chop53::mul(host.trig().sin_from_table(angle), step),
+        ));
+        let new_x = X87Chop53::ftol_i32_low_masked(X87Chop53::add(
+            X87Chop53::mul(host.trig().cos_from_table(angle), step),
+            int(location[0]),
+        ));
+        // At one lepton per frame both diagonal components can truncate
+        // away. A released lift then keeps bobbing just outside the arrival
+        // radius. Spend that step along the longer axis inside the same cell.
+        let (new_x, new_y) = if phase == STATE_TRANSLATE
+            && destination_present
+            && same_cell
+            && [new_x, new_y] == [location[0], location[1]]
+            && X87Chop53::ftol_i32_low_masked(step) == 1
+            && host.fix_stalled_drop()
+        {
+            let dx = destination[0] - new_x;
+            let dy = destination[1] - new_y;
+            if dx.abs() >= dy.abs() {
+                (new_x + dx.signum(), new_y)
+            } else {
+                (new_x, new_y + dy.signum())
             }
-            // VERA `SmoothFacing=` (a deviation from `0x0054D67B`, off by
-            // default): on the ground the body keeps its own heading, so
-            // State 0 hands that heading to the locomotor and the body then
-            // turns with it instead of snapping to a stale one.
-            None if host.smooth_facing() && phase == STATE_GROUND => {}
-            None => host.snap_body_facing(flight.facing.current(frame)),
+        } else {
+            (new_x, new_y)
+        };
+        host.set_location([new_x, new_y, location[2]]);
+
+        // Body facing (0x0054D60D..D692).
+        if !host.piggyback_active() {
+            let hold_facing = (host.owner_kind() == FlightOwnerKind::Infantry
+                && phase == STATE_HOLD
+                && host.has_target())
+            .then(|| host.hold_target_facing())
+            .flatten();
+            match hold_facing {
+                Some(toward_target) => {
+                    flight.facing.snap(toward_target, frame);
+                }
+                // VERA `SmoothFacing=` (a deviation from `0x0054D67B`, off by
+                // default): on the ground the body keeps its own heading, so
+                // State 0 hands that heading to the locomotor and the body then
+                // turns with it instead of snapping to a stale one.
+                None if host.smooth_facing() && phase == STATE_GROUND => {}
+                None => host.snap_body_facing(flight.facing.current(frame)),
+            }
         }
     }
     if lifted {
@@ -1216,10 +1262,7 @@ pub fn update_coordinates_and_altitude(
 }
 
 /// `State3_Translate @ 0x0054BFF0`. Returns the new state.
-pub fn state3_translate(
-    runtime: &mut JumpjetRuntime,
-    host: &mut impl JumpjetFlightHost,
-) -> i32 {
+pub fn state3_translate(runtime: &mut JumpjetRuntime, host: &mut impl JumpjetFlightHost) -> i32 {
     let params = runtime.params.with_speed_factor(host.speed_factor());
     let destination = [
         runtime.destination.x,
@@ -1643,10 +1686,7 @@ pub fn state0_ground(
 }
 
 /// `State1_Ascend @ 0x0054BA30`.
-pub fn state1_ascend(
-    runtime: &mut JumpjetRuntime,
-    host: &mut impl JumpjetFlightHost,
-) -> i32 {
+pub fn state1_ascend(runtime: &mut JumpjetRuntime, host: &mut impl JumpjetFlightHost) -> i32 {
     let destination = [
         runtime.destination.x,
         runtime.destination.y,
@@ -1671,11 +1711,16 @@ pub fn state1_ascend(
             runtime.flight.target_height / 4
         };
         if gate < height {
-            runtime.flight.target_speed_bits = store_double(int(params.speed));
-            runtime
-                .flight
-                .facing
-                .set(desired_facing(destination, location), frame);
+            // Phobos `JumpjetLocomotionClass_Ascending_JumpjetStraightAscend`
+            // (`0x54BBD0`): skip the speed and desired-facing write while a
+            // straight ascend flag is set.
+            if !runtime.flight.straight_ascend {
+                runtime.flight.target_speed_bits = store_double(int(params.speed));
+                runtime
+                    .flight
+                    .facing
+                    .set(desired_facing(destination, location), frame);
+            }
             // A factory contact hears the lift-off; the barracks releases
             // its tether and the owner may take its rally or scatter again.
             host.factory_contact_notify(runtime);
@@ -1779,10 +1824,7 @@ pub fn state2_hold(
 }
 
 /// `State4_Descend @ 0x0054C550`.
-pub fn state4_descend(
-    runtime: &mut JumpjetRuntime,
-    host: &mut impl JumpjetFlightHost,
-) -> i32 {
+pub fn state4_descend(runtime: &mut JumpjetRuntime, host: &mut impl JumpjetFlightHost) -> i32 {
     let params = runtime.params.with_speed_factor(host.speed_factor());
     let destination = [
         runtime.destination.x,
@@ -2348,7 +2390,9 @@ mod tests {
             self.held_slot = None;
             true
         }
-        fn fix_stalled_drop(&self) -> bool { self.fix_drop }
+        fn fix_stalled_drop(&self) -> bool {
+            self.fix_drop
+        }
         fn crashing(&self) -> bool {
             self.crashing
         }
@@ -2435,7 +2479,7 @@ mod tests {
                 0,
             ];
             let mut host = FixtureHost {
-            fix_drop: false,
+                fix_drop: false,
                 frame: first_frame,
                 trig,
                 kind: if int(&input["rtti"]) == 15 {
@@ -3460,6 +3504,105 @@ mod tests {
     }
 
     #[test]
+    fn phobos_straight_ascend_skips_ascend_heading_write_and_horizontal_step() {
+        let mut params = JumpjetFlightParams::default();
+        params.speed = 30;
+        let mut host = edge_host(TrigTable::embedded(), vec![], vec![]);
+        host.location = [896, 896, 300];
+        let mut flight = eastbound_flight(4.0);
+        flight.facing.snap(0xC000, 0);
+        flight.target_height = 500;
+        flight.target_speed_bits = 0;
+        flight.straight_ascend = true;
+        let destination = crate::sim::components::DriveCoord {
+            x: 896 + 512,
+            y: 896,
+            z: 300,
+        };
+        let mut runtime = JumpjetRuntime::default()
+            .with_params_for_test(params)
+            .with_flight_for_test(flight)
+            .with_moving_for_test(true)
+            .with_phase_for_test(STATE_ASCEND)
+            .with_destination_for_test(destination);
+        let state = state1_ascend(&mut runtime, &mut host);
+        assert_eq!(state, STATE_ASCEND);
+        let flight = runtime.flight();
+        assert_eq!(flight.target_speed(), 0.0, "0x54BBD0 skips target speed");
+        let frame = host.binary_frame();
+        assert_eq!(
+            flight.facing().current(frame),
+            0xC000,
+            "0x54BBD0 skips the desired facing write"
+        );
+
+        let mut flight = flight;
+        flight.straight_ascend = false;
+        runtime = runtime.with_flight_for_test(flight);
+        let state = state1_ascend(&mut runtime, &mut host);
+        assert_eq!(state, STATE_ASCEND);
+        let flight = runtime.flight();
+        assert_eq!(flight.target_speed(), 30.0);
+        assert!(
+            flight.facing().destination().abs_diff(0x4000) <= 1,
+            "the desired facing turns east toward the destination, got {:#x}",
+            flight.facing().destination()
+        );
+    }
+
+    #[test]
+    fn phobos_straight_ascend_holds_xy_and_body_facing_until_the_state_ends() {
+        let params = JumpjetFlightParams::default();
+        let mut host = edge_host(TrigTable::embedded(), vec![], vec![]);
+        host.location = [896, 896, 300];
+        let mut flight = eastbound_flight(4.0);
+        flight.facing.snap(0x4000, 0);
+        flight.target_height = 500;
+        flight.target_speed_bits = 4.0f64.to_bits();
+        flight.straight_ascend = true;
+        let destination = [896 + 512, 896, 0];
+        update_coordinates_and_altitude(
+            STATE_ASCEND,
+            destination,
+            true,
+            &params,
+            &mut flight,
+            &mut host,
+        );
+        assert_eq!(host.location[0..2], [896, 896]);
+        assert_eq!(host.body_facing, 0);
+        assert!(flight.straight_ascend());
+
+        // Leaving Ascending clears the flag and resumes normal movement.
+        update_coordinates_and_altitude(
+            STATE_TRANSLATE,
+            destination,
+            true,
+            &params,
+            &mut flight,
+            &mut host,
+        );
+        assert!(!flight.straight_ascend());
+        assert_ne!(host.location[0..2], [896, 896]);
+        assert_eq!(host.body_facing, 0x4000);
+
+        // Crashed owners also clear the flag on the next update.
+        host.location = [896, 896, 300];
+        flight.straight_ascend = true;
+        host.crashing = true;
+        update_coordinates_and_altitude(
+            STATE_ASCEND,
+            destination,
+            true,
+            &params,
+            &mut flight,
+            &mut host,
+        );
+        assert!(!flight.straight_ascend());
+        assert_ne!(host.location[0..2], [896, 896]);
+    }
+
+    #[test]
     fn released_lift_can_finish_a_slow_approach_with_bug_fixes_enabled() {
         let mut params = JumpjetFlightParams::default();
         params.speed = 3;
@@ -3472,7 +3615,12 @@ mod tests {
             flight.target_speed_bits = 1.0f64.to_bits();
             host.location[0] -= 60;
             update_coordinates_and_altitude(
-                STATE_TRANSLATE, [896, 896, 0], true, &params, &mut flight, &mut host,
+                STATE_TRANSLATE,
+                [896, 896, 0],
+                true,
+                &params,
+                &mut flight,
+                &mut host,
             );
             assert_eq!(flight.current_speed_bits > 0, fix);
         }
@@ -3492,7 +3640,12 @@ mod tests {
             let params = JumpjetFlightParams::default();
             for _ in 0..24 {
                 update_coordinates_and_altitude(
-                    STATE_TRANSLATE, [896, 896, 0], true, &params, &mut flight, &mut host,
+                    STATE_TRANSLATE,
+                    [896, 896, 0],
+                    true,
+                    &params,
+                    &mut flight,
+                    &mut host,
                 );
             }
             let [x, y, _] = host.location;

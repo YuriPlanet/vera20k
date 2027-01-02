@@ -664,9 +664,28 @@ fn finish_concrete_death(
                 .death_animations(rules)
                 .unit_dropped_bomb_water_splash(dead_id, &mut effects.explosion_effects)
             {
+                // Phobos `UnitClass_TakeDamage_Destroy` passes
+                // `pAttacker ? pAttacker->Owner : receiveDamageArgs.SourceHouse`
+                // to `ProcessDestroyAnims`.
+                let killer_house =
+                    killing_attacker(&world.substrate.entities, damage_events, dead_id)
+                        .and_then(|id| {
+                            world
+                                .substrate
+                                .entities
+                                .get(id)
+                                .map(crate::sim::game_entity::GameEntity::owner)
+                        })
+                        .or_else(|| {
+                            damage_events
+                                .iter()
+                                .rfind(|event| event.target_id == dead_id)
+                                .and_then(|event| event.source_house)
+                        });
                 world.unit_death_explosion(
                     rules,
                     dead_id,
+                    killer_house,
                     &mut effects.explosion_effects,
                     overlay_registry,
                     frame_effects,

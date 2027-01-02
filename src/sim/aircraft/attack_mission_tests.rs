@@ -552,6 +552,7 @@ impl ExitHost for ExitReplay {
     fn enter_idle_mode(&mut self) {
         self.events.push("enter_idle(0,1)".into());
     }
+    fn set_returning_from_attack_run(&mut self, _value: bool) {}
     fn resume_attack_move(&mut self) -> bool {
         if self.resume {
             self.events.push("continue_mega".into());
@@ -603,6 +604,7 @@ fn extended_exit_resumes_attack_move_or_returns_to_the_archive() {
         team: false,
         loaner: false,
         attack_move_destination: true,
+        spawn_owner: false,
     };
     let bounds = PlayfieldBounds {
         base: 64,
@@ -697,6 +699,7 @@ fn a_planning_node_replaces_state_tens_idle() {
         fn enter_idle_mode(&mut self) {
             self.entered_idle = true;
         }
+        fn set_returning_from_attack_run(&mut self, _value: bool) {}
         fn try_next_planning_node(&mut self) -> bool {
             self.started_node
         }
@@ -711,6 +714,7 @@ fn a_planning_node_replaces_state_tens_idle() {
         team: false,
         loaner: false,
         attack_move_destination: false,
+        spawn_owner: false,
     };
     let mut node_host = PlanningReplay {
         entered_idle: false,
@@ -730,6 +734,143 @@ fn a_planning_node_replaces_state_tens_idle() {
     };
     assert_eq!(exit_visit(&base, &mut idle_host).state, 10);
     assert!(idle_host.entered_idle);
+}
+
+#[test]
+fn spawn_owner_return_replaces_planning_and_idle() {
+    struct SpawnReplay {
+        returned: bool,
+        planning: bool,
+        entered_idle: bool,
+    }
+    impl ExitHost for SpawnReplay {
+        fn clear_target(&mut self) {}
+        fn assign_edge_destination(&mut self) {}
+        fn retreat(&mut self) {}
+        fn enter_idle_mode(&mut self) {
+            self.entered_idle = true;
+        }
+        fn set_returning_from_attack_run(&mut self, _value: bool) {}
+        fn try_next_planning_node(&mut self) -> bool {
+            self.planning = true;
+            false
+        }
+        fn return_to_spawn_owner(&mut self) -> bool {
+            self.returned = true;
+            true
+        }
+    }
+    let facts = ExitFacts {
+        ammo: 1,
+        target: false,
+        leaves_map: false,
+        human: false,
+        airstrike: false,
+        extended: false,
+        team: false,
+        loaner: false,
+        attack_move_destination: false,
+        spawn_owner: true,
+    };
+    let mut host = SpawnReplay {
+        returned: false,
+        planning: false,
+        entered_idle: false,
+    };
+    let visit = exit_visit(&facts, &mut host);
+    assert_eq!(visit.state, 10);
+    assert!(host.returned);
+    assert!(!host.planning, "ReturnToSpawnOwner skips PlanningFix");
+    assert!(
+        !host.entered_idle,
+        "ReturnToSpawnOwner skips Enter_Idle_Mode"
+    );
+}
+
+/// `0x00418C9B` clears Aircraft +0x6D5 before the exit branches and
+/// `0x00418CBA` / `0x00418D00` restore it on every path, including Phobos
+/// `SkipGameCode = 0x418D00` ReturnToSpawnOwner and PlanningFix exits.
+#[test]
+fn state_ten_exit_clears_then_restores_returning_from_attack_run() {
+    #[derive(Clone, Copy)]
+    enum ExitKind {
+        Retreat,
+        SpawnOwner,
+        PlanningNode,
+        Idle,
+    }
+    struct FlagReplay {
+        kind: ExitKind,
+        flag: bool,
+        branch_saw_cleared: bool,
+    }
+    impl FlagReplay {
+        fn branch(&mut self) {
+            self.branch_saw_cleared |= !self.flag;
+        }
+    }
+    impl ExitHost for FlagReplay {
+        fn clear_target(&mut self) {}
+        fn assign_edge_destination(&mut self) {}
+        fn retreat(&mut self) {
+            self.branch();
+        }
+        fn enter_idle_mode(&mut self) {
+            self.branch();
+        }
+        fn set_returning_from_attack_run(&mut self, value: bool) {
+            self.flag = value;
+        }
+        fn try_next_planning_node(&mut self) -> bool {
+            self.branch();
+            matches!(self.kind, ExitKind::PlanningNode)
+        }
+        fn return_to_spawn_owner(&mut self) -> bool {
+            self.branch();
+            matches!(self.kind, ExitKind::SpawnOwner)
+        }
+    }
+    let base = ExitFacts {
+        ammo: 1,
+        target: false,
+        leaves_map: false,
+        human: false,
+        airstrike: false,
+        extended: false,
+        team: false,
+        loaner: false,
+        attack_move_destination: false,
+        spawn_owner: false,
+    };
+    for (kind, airstrike, spawn_owner, ammo) in [
+        (ExitKind::Retreat, true, false, 1),
+        (ExitKind::SpawnOwner, false, true, 0),
+        (ExitKind::PlanningNode, false, false, 1),
+        (ExitKind::Idle, false, false, 0),
+    ] {
+        let facts = ExitFacts {
+            ammo,
+            airstrike,
+            spawn_owner,
+            ..base
+        };
+        let mut host = FlagReplay {
+            kind,
+            // AttackImmediately's 0x6B7600 clears the launch's +0x6D5 first.
+            flag: false,
+            branch_saw_cleared: false,
+        };
+        let visit = exit_visit(&facts, &mut host);
+        assert_eq!(visit.state, 10);
+        assert!(
+            host.branch_saw_cleared,
+            "state 10 clears +0x6D5 before the exit branch"
+        );
+        assert!(
+            host.flag,
+            "every exit branch restores +0x6D5 to true after 0x418C9B"
+        );
+    }
 }
 
 /// State 10 (`0x00418BEC`) with its prefix, over every covered combination
@@ -794,6 +935,7 @@ fn original_state10_rows() {
                 team: false,
                 loaner: false,
                 attack_move_destination: false,
+                spawn_owner: false,
             };
             let mut host = ExitReplay {
                 edge: get("edge").as_i64().unwrap(),

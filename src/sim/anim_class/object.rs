@@ -30,7 +30,7 @@ pub(super) enum BuildingLink {
 pub struct AnimObject {
     pub(super) stable_id: AnimId,
     pub(super) native_unique_id: i32,
-    pub(super) type_id: InternedId,
+    pub(crate) type_id: InternedId,
     /// World leptons — but **owner-relative whenever `owner_entity` is set**,
     /// exactly as `AnimClass::SetOwnerObject @ 0x00424B50` stores it. Read it
     /// through [`Simulation::anim_absolute_coord`] for a world position; read
@@ -118,6 +118,20 @@ pub struct AnimObject {
     /// `Anim.Update=` resolves on. Absent unless tracked.
     #[serde(default)]
     pub(super) firing_anim: Option<FiringAnimTracking>,
+    /// Transient: `TechnoExt::IsDetachingForCloak` skips `AnimClass::Detach`
+    /// for a type whose Phobos `DetachOnCloak=no`. Set only around the two
+    /// cloak `Detach_All(false)` calls and cleared afterwards.
+    #[serde(skip)]
+    pub(crate) cloak_detach_exempt: bool,
+    /// Phobos `AnimExt::AttachedSystem` (`Ext/Anim/Body.h`): the particle
+    /// system created from `AttachedSystem=` for this animation.
+    #[serde(default)]
+    pub(super) attached_system: Option<u64>,
+    /// Phobos `AnimExt::IsTechnoTrailerAnim` (`Ext/Anim/Body.h:32`): an
+    /// aircraft trailer whose visibility falls back to its invoker when the
+    /// animation has no owner object.
+    #[serde(default)]
+    pub(super) is_techno_trailer_anim: bool,
     /// Anim+179: constructor421FB0 clears it; normal AI completion424B31
     /// sets it before UnInit. Building451B40 distinguishes a completed
     /// retraction from an animation removed for another reason.
@@ -575,6 +589,9 @@ impl AnimObject {
             death_unit_turret_facing: None,
             completed: false,
             firing_anim: None,
+            cloak_detach_exempt: false,
+            attached_system: None,
+            is_techno_trailer_anim: false,
             start_sound_active: false,
             stop_sound_id: None,
             display: AnimDisplayState::default(),
@@ -653,13 +670,14 @@ impl AnimObject {
     }
 
     /// The ids `Simulation::anim_pointer_expired` compares: the owner object
-    /// (`AnimClass+0xCC`) and the attached bullet (`+0x17C`). VERA-only: feeds
-    /// the pointer-expiry listener index (`ExpiryListeners`); a field that
-    /// callback compares must be named here too.
-    pub(crate) fn expiry_names(&self) -> [Option<u64>; 2] {
+    /// (`AnimClass+0xCC`), the attached bullet (`+0x17C`) and the attached
+    /// particle system (`+0x108`). VERA-only: feeds the pointer-expiry listener
+    /// index (`ExpiryListeners`); a field that callback compares must be named
+    /// here too.
+    pub(crate) fn expiry_names(&self) -> [Option<u64>; 3] {
         // An anim names at most one owner at `+0xCC`.
         let owner = self.owner_entity.or(self.owner_terrain);
-        [owner, self.attached_bullet]
+        [owner, self.attached_bullet, self.attached_system]
     }
 
     /// Preserve the former field order; the new damage-fire reverse index is
@@ -749,8 +767,104 @@ impl AnimObject {
             b"anim-firing-anim-v1".hash(hasher);
             tracking.hash(hasher);
         }
+        if let Some(system) = self.attached_system {
+            b"anim-attached-system-v1".hash(hasher);
+            system.hash(hasher);
+        }
+        if self.is_techno_trailer_anim {
+            b"anim-techno-trailer-v1".hash(hasher);
+            self.is_techno_trailer_anim.hash(hasher);
+        }
         self.display.hash(hasher);
     }
+}
+
+/// Phobos `AnimClass_DrawIt_Visibility` (hook `0x00423061`,
+/// `Ext/Anim/Hooks.cpp:524..570`). Presentation asks once per viewer; the
+/// function reads the anim's type ART keys (`VisibleTo`,
+/// `VisibleTo.ConsiderInvokerAsOwner`, `RestrictVisibilityIfCloaked`) and the
+/// owning Techno's live cloak/sensor state.
+pub fn anim_phobos_visible_to(
+    anim: &AnimObject,
+    viewer: Option<InternedId>,
+    viewer_is_observer: bool,
+    rules: &crate::rules::ruleset::RuleSet,
+    entities: &crate::sim::entity_store::EntityStore,
+    houses: &crate::sim::houses::Houses,
+    alliances: &crate::sim::house_diplomacy::HouseAlliances,
+    interner: &crate::sim::intern::StringInterner,
+    fog: &crate::sim::vision::FogState,
+    attached_entity_id: Option<u64>,
+) -> bool {
+    use crate::rules::phobos_shields::AffectedHouse;
+    if !rules.phobos() {
+        return true;
+    }
+    let type_name = interner.resolve(anim.type_id);
+    let Some(config) = rules.art().anim_runtime_config(type_name) else {
+        return true;
+    };
+    if !config.phobos_restrict_visibility_if_cloaked
+        && config.phobos_visible_to == AffectedHouse::ALL
+    {
+        return true;
+    }
+    let mut techno = attached_entity_id
+        .or(anim.owner_entity)
+        .and_then(|id| entities.get(id));
+    if techno.is_none() && anim.is_techno_trailer_anim {
+        techno = anim.invoker.and_then(|id| entities.get(id));
+    }
+    if config.phobos_restrict_visibility_if_cloaked
+        && !viewer_is_observer
+        && let (Some(viewer), Some(techno)) = (viewer, techno)
+        && entities
+            .cloak(techno.stable_id())
+            .is_some_and(|cloak| matches!(cloak.state(), 1 | 2))
+    {
+        let allied = alliances.is_allied(interner, techno.owner(), viewer);
+        let sensor = fog.senses_object_for_house(viewer, techno);
+        if !allied && !sensor {
+            return false;
+        }
+    }
+    let mut owner = techno
+        .map(crate::sim::game_entity::GameEntity::owner)
+        .or(anim.owner_house);
+    if config.phobos_visible_to_consider_invoker_as_owner {
+        if let Some(invoker) = anim
+            .invoker
+            .and_then(|id| entities.get(id))
+            .map(crate::sim::game_entity::GameEntity::owner)
+        {
+            owner = Some(invoker);
+        } else if let Some(invoker_house) = anim.invoker_house {
+            owner = Some(invoker_house);
+        }
+    }
+    if viewer_is_observer {
+        return true;
+    }
+    let Some(viewer) = viewer else {
+        return true;
+    };
+    // `EnumFunctions::CanTargetHouse(AffectedHouse::All, ...)` returns true
+    // before reading either house, so an unowned anim (no attached Techno and
+    // no owner House) stays visible to every viewer for the default selector.
+    if config.phobos_visible_to == AffectedHouse::ALL {
+        return true;
+    }
+    let Some(owner) = owner else {
+        return false;
+    };
+    crate::sim::combat::can_target_house(
+        config.phobos_visible_to,
+        owner,
+        viewer,
+        houses,
+        alliances,
+        interner,
+    )
 }
 
 /// Kratos `AnimationEffect` `Visibility`: relation bitmask against the local

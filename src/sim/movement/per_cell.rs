@@ -1005,7 +1005,7 @@ impl Simulation {
                 .is_some_and(|entity| entity.category().is_unit())
             {
                 crushed_unit = true;
-                self.unit_death_explosion(rules, victim, &mut Vec::new(), registry, effects);
+                self.unit_death_explosion(rules, victim, None, &mut Vec::new(), registry, effects);
             }
             self.free_all_captures(victim, rules, registry, effects);
             // Wasm module `Crushed` on the victim, before its kill.

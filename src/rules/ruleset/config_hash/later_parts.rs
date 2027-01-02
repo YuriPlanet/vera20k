@@ -405,6 +405,50 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
         ],
         fold: fold_phobos_infantry_flh,
     },
+    DigestPart {
+        tag: "phobos-spawn-anim-v1",
+        under: 0xD0EB_64E4,
+        keys: &[
+            "Spawner.LimitRange",
+            "Spawner.ExtraLimitRange",
+            "Spawner.DelayFrames",
+            "Spawner.AttackImmediately",
+            "Spawner.UseTurretFacing",
+            "Spawner.RecycleRange",
+            "Spawner.RecycleAnim",
+            "Spawner.RecycleCoord",
+            "Spawner.RecycleOnTurret",
+            "Promote.IncludeSpawns",
+            "Spawns.Queue",
+            "InitialSpawnsNumber",
+            "Image.ConditionYellow",
+            "Image.ConditionRed",
+            "Missile.Cruise",
+            "Missile.TakeOffSeparation",
+            "Missile.TakeOffAnim",
+            "CreateUnit",
+            "CreateUnit.Owner",
+            "CreateUnit.RemapAnim",
+            "CreateUnit.InheritFacings",
+            "CreateUnit.InheritTurretFacings",
+            "CreateUnit.Mission",
+            "CreateUnit.AIMission",
+            "CreateUnit.Facing",
+            "CreateUnit.RandomFacing",
+            "CreateUnit.RequireOwner",
+            "CreateUnit.AlwaysSpawnOnGround",
+            "CreateUnit.SpawnParachutedInAir",
+            "CreateUnit.ConsiderPathfinding",
+            "CreateUnit.SpawnHeight",
+            "CreateUnit.SpawnAnim",
+            "AttachedSystem",
+            "VisibleTo",
+            "VisibleTo.ConsiderInvokerAsOwner",
+            "RestrictVisibilityIfCloaked",
+            "DetachOnCloak",
+        ],
+        fold: fold_phobos_spawner_anim,
+    },
 ];
 
 /// Older rules with ordinary turrets can have allocated but empty voice
@@ -1321,6 +1365,113 @@ impl RuleSet {
     #[cfg(any(test, feature = "test-support"))]
     pub fn later_digest_part_layouts() -> impl Iterator<Item = (&'static str, u32)> {
         LATER_PARTS.iter().map(|part| (part.tag, part.under))
+    }
+}
+
+/// Phobos Spawner/Spawns/Promote, aircraft damaged-image and missile keys,
+/// and the animation CreateUnit/AttachedSystem/visibility keys. Defaults fold
+/// nothing so a Phobos game without them keeps its old digest.
+fn fold_phobos_spawner_anim(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let global = &rules.phobos_globals;
+    let globals = (
+        global.spawner_attack_immediately,
+        global.spawner_use_turret_facing,
+        global.spawner_recycle_range,
+        global.spawner_recycle_on_turret,
+        global.promote_include_spawns,
+    );
+    if globals != (false, false, -1, false, false) {
+        b"spawner-globals".hash(hasher);
+        globals.hash(hasher);
+    }
+    let objects: BTreeMap<
+        (ObjectCategory, String),
+        &crate::rules::phobos_spawner::PhobosSpawnerRules,
+    > = rules
+        .object_list
+        .iter()
+        .filter(|object| object.phobos_spawner != Default::default())
+        .map(|object| {
+            (
+                (object.category, object.id.to_ascii_uppercase()),
+                &object.phobos_spawner,
+            )
+        })
+        .collect();
+    if !objects.is_empty() {
+        b"spawner-objects".hash(hasher);
+        objects.hash(hasher);
+    }
+    let anims: Vec<(String, _)> = rules
+        .anim_type_references
+        .iter()
+        .filter_map(|(name, _)| {
+            let config = rules.art().anim_runtime_config(name)?;
+            let non_default = config.phobos_create_unit.is_some()
+                || config.phobos_create_unit_type.is_some()
+                || config.phobos_create_unit_inherit_facings
+                || config.phobos_create_unit_inherit_turret_facings
+                || config.phobos_create_unit_mission
+                    != crate::rules::mission_data::MissionType::Guard
+                || config.phobos_create_unit_ai_mission.is_some()
+                || config.phobos_create_unit_facing != 0
+                || !config.phobos_create_unit_random_facing
+                || config.phobos_create_unit_require_owner
+                || config.phobos_create_unit_always_spawn_on_ground
+                || config.phobos_create_unit_spawn_parachuted_in_air
+                || config.phobos_create_unit_consider_pathfinding
+                || config.phobos_create_unit_spawn_height != -1
+                || !config.phobos_create_unit_spawn_anim.is_empty()
+                || config.phobos_attached_system.is_some()
+                || config.phobos_visible_to != crate::rules::phobos_shields::AffectedHouse::ALL
+                || config.phobos_visible_to_consider_invoker_as_owner
+                || config.phobos_restrict_visibility_if_cloaked
+                || !config.phobos_detach_on_cloak;
+            non_default.then(|| (name.to_ascii_uppercase(), config))
+        })
+        .collect();
+    if !anims.is_empty() {
+        let mut anims = anims;
+        anims.sort_by(|a, b| a.0.cmp(&b.0));
+        b"spawner-anims".hash(hasher);
+        for (name, config) in anims {
+            name.hash(hasher);
+            (
+                config
+                    .phobos_create_unit
+                    .map(|(selector, remap)| (selector as u8, remap)),
+                config
+                    .phobos_create_unit_type
+                    .as_ref()
+                    .map(|reference| (reference.category, reference.id.as_str())),
+                config.phobos_create_unit_inherit_facings,
+                config.phobos_create_unit_inherit_turret_facings,
+                config.phobos_create_unit_mission as u16,
+                config
+                    .phobos_create_unit_ai_mission
+                    .map(|mission| mission as u16),
+                config.phobos_create_unit_facing,
+                config.phobos_create_unit_random_facing,
+                config.phobos_create_unit_require_owner,
+                config.phobos_create_unit_always_spawn_on_ground,
+                config.phobos_create_unit_spawn_parachuted_in_air,
+                config.phobos_create_unit_consider_pathfinding,
+            )
+                .hash(hasher);
+            (
+                config.phobos_create_unit_spawn_height,
+                &config.phobos_create_unit_spawn_anim,
+                &config.phobos_attached_system,
+                config.phobos_visible_to.bits(),
+                config.phobos_visible_to_consider_invoker_as_owner,
+                config.phobos_restrict_visibility_if_cloaked,
+                config.phobos_detach_on_cloak,
+            )
+                .hash(hasher);
+        }
     }
 }
 

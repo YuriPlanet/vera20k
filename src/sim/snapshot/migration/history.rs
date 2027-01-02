@@ -1749,6 +1749,40 @@ const HISTORY: &[Writer] = &[
         after: &[0xFC30_B5E1, 0xCB16_8B2F],
         adds: &[],
     },
+    // Phobos spawner/aircraft/animation state: animation attached systems and
+    // trailer ownership, jumpjet straight ascent, particle-system animation
+    // ownership, Foot LastMapCoords, and Aircraft IsReturningFromAttackRun
+    // (older saves read the constructor's true).
+    Writer {
+        layout: 0xD0EB_64E4,
+        after: &[0xB43D_EA87],
+        adds: &[
+            Fields("AnimObject", &["attached_system", "is_techno_trailer_anim"]),
+            Fields("JumpjetFlight", &["straight_ascend"]),
+            Fields("ParticleSystem", &["owner_anim"]),
+            Fields(
+                "TechnoTypeReferences",
+                &[
+                    "spawns_queue",
+                    "spawner_recycle_anim",
+                    "image_condition_yellow",
+                    "image_condition_red",
+                ],
+            ),
+            Fields(
+                "AnimTypeReferences",
+                &["create_unit", "spawn_anim", "attached_system"],
+            ),
+            Fields("FootAirState", &["last_map_coords"]),
+            Filled("AircraftMissionLeaf", "returning_from_attack_run", YES),
+        ],
+    },
+    // Phobos spawner/aircraft/animation state merged with main.
+    Writer {
+        layout: 0xE814_67C4,
+        after: &[0x8D35_983E, 0xD0EB_64E4],
+        adds: &[],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

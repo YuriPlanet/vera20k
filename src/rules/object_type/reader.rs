@@ -174,6 +174,81 @@ impl ObjectType {
             // SOUNDMD binder resolves the cue in `bind_order_voice_references`.
             let _ = phobos_read(|| section.read_name("VoicePickup", 0x80));
         }
+        let phobos_spawner = crate::rules::phobos_spawner::PhobosSpawnerRules {
+            limit_range: phobos_read(|| section.read_phobos_bool("Spawner.LimitRange", false)),
+            extra_limit_range: phobos_read(|| {
+                section.read_phobos_int("Spawner.ExtraLimitRange", 0)
+            }),
+            delay_frames: phobos_read(|| {
+                section.read_phobos_nullable_int("Spawner.DelayFrames", None)
+            }),
+            attack_immediately: phobos_read(|| {
+                section.read_phobos_nullable_bool("Spawner.AttackImmediately", None)
+            }),
+            use_turret_facing: phobos_read(|| {
+                section.read_phobos_nullable_bool("Spawner.UseTurretFacing", None)
+            }),
+            recycle_range: phobos_read(|| {
+                section.read_phobos_nullable_leptons("Spawner.RecycleRange", None)
+            }),
+            recycle_anim: phobos_read(|| {
+                section
+                    .read_list("Spawner.RecycleAnim", 2048)
+                    .map(|tokens| {
+                        tokens
+                            .into_iter()
+                            .map(|token| token.trim().to_ascii_uppercase())
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            }),
+            recycle_coord: phobos_read(|| {
+                section.read_phobos_coord3("Spawner.RecycleCoord", [0, 0, 0])
+            }),
+            recycle_on_turret: phobos_read(|| {
+                section.read_phobos_nullable_bool("Spawner.RecycleOnTurret", None)
+            }),
+            promote_include_spawns: phobos_read(|| {
+                section.read_phobos_nullable_bool("Promote.IncludeSpawns", None)
+            }),
+            spawns_queue: phobos_read(|| {
+                section
+                    .read_list("Spawns.Queue", 2048)
+                    .map(|tokens| {
+                        tokens
+                            .into_iter()
+                            .map(|token| token.trim().to_ascii_uppercase())
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            }),
+            initial_spawns_number: phobos_read(|| {
+                section.read_phobos_nullable_int("InitialSpawnsNumber", None)
+            }),
+            image_condition_yellow: None,
+            image_condition_red: None,
+            missile_cruise: category == ObjectCategory::Aircraft
+                && phobos_read(|| section.read_phobos_bool("Missile.Cruise", false)),
+            missile_take_off_separation: if category == ObjectCategory::Aircraft {
+                phobos_read(|| section.read_phobos_int("Missile.TakeOffSeparation", 24))
+            } else {
+                24
+            },
+            missile_take_off_anim: if category == ObjectCategory::Aircraft {
+                phobos_read(|| {
+                    use crate::rules::phobos_spawner::MissileTakeOffAnimRule;
+                    match section.read_name("Missile.TakeOffAnim", 0x80) {
+                        None => MissileTakeOffAnimRule::Default,
+                        Some(name) if crate::rules::ini_parser::is_native_none_type_name(name) => {
+                            MissileTakeOffAnimRule::None
+                        }
+                        Some(name) => MissileTakeOffAnimRule::Named(name.to_ascii_uppercase()),
+                    }
+                })
+            } else {
+                crate::rules::phobos_spawner::MissileTakeOffAnimRule::Default
+            },
+        };
         let (hospital, armory, gdi_barracks, nod_barracks, yuri_barracks) =
             read_building_facilities(section, category);
         // `GuardRange=` and `AirRangeBonus=` are ReadRange whole leptons
@@ -1445,6 +1520,7 @@ impl ObjectType {
             spawn_reload_rate: section.read_int("SpawnReloadRate", 0).max(0) as u32,
             missile_spawn: section.read_bool("MissileSpawn", false),
             no_spawn_alt: section.read_bool("NoSpawnAlt", false),
+            phobos_spawner,
 
             // Slave Miner / economy fields
             // Constructor null; only the ordered Process owner reads it.

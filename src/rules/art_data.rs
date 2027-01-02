@@ -722,6 +722,40 @@ pub struct AnimTypeRuntimeConfig {
     /// Phobos `CreateUnit.InheritTurretFacings=` (same source, line 10): only a
     /// create-unit anim with this key stores the destroyed turret facing.
     pub phobos_create_unit_inherit_turret_facings: bool,
+    /// Phobos `CreateUnit=` resolved TechnoType; `None` for an absent key,
+    /// `none`/`<default>` or an unknown name.
+    pub phobos_create_unit_type: Option<crate::rules::superweapon_type::TechnoTypeReference>,
+    /// Phobos `CreateUnit.Mission=` (default Guard).
+    pub phobos_create_unit_mission: crate::rules::mission_data::MissionType,
+    /// Phobos `CreateUnit.AIMission=` (nullable; overrides Mission for
+    /// non-human owners when set).
+    pub phobos_create_unit_ai_mission: Option<crate::rules::mission_data::MissionType>,
+    /// Phobos `CreateUnit.Facing=` (0..=255, default 0).
+    pub phobos_create_unit_facing: u8,
+    /// Phobos `CreateUnit.RandomFacing=` (default yes).
+    pub phobos_create_unit_random_facing: bool,
+    /// Phobos `CreateUnit.RequireOwner=` (default no).
+    pub phobos_create_unit_require_owner: bool,
+    /// Phobos `CreateUnit.AlwaysSpawnOnGround=` (default no).
+    pub phobos_create_unit_always_spawn_on_ground: bool,
+    /// Phobos `CreateUnit.SpawnParachutedInAir=` (default no).
+    pub phobos_create_unit_spawn_parachuted_in_air: bool,
+    /// Phobos `CreateUnit.ConsiderPathfinding=` (default no).
+    pub phobos_create_unit_consider_pathfinding: bool,
+    /// Phobos `CreateUnit.SpawnHeight=` (default -1).
+    pub phobos_create_unit_spawn_height: i32,
+    /// Phobos `CreateUnit.SpawnAnim=`: resolved AnimType IDs (random pick).
+    pub phobos_create_unit_spawn_anim: Vec<String>,
+    /// Phobos `AttachedSystem=`: resolved ParticleSystemType ID, or `None`.
+    pub phobos_attached_system: Option<String>,
+    /// Phobos `VisibleTo=` (default All).
+    pub phobos_visible_to: crate::rules::phobos_shields::AffectedHouse,
+    /// Phobos `VisibleTo.ConsiderInvokerAsOwner=` (default no).
+    pub phobos_visible_to_consider_invoker_as_owner: bool,
+    /// Phobos `RestrictVisibilityIfCloaked=` (default no).
+    pub phobos_restrict_visibility_if_cloaked: bool,
+    /// Phobos `DetachOnCloak=` (default yes).
+    pub phobos_detach_on_cloak: bool,
     pub bouncer: bool,
     pub spawns: Option<String>,
     pub spawn_count: i32,
@@ -1039,6 +1073,22 @@ impl std::hash::Hash for AnimTypeRuntimeConfig {
             phobos_create_unit: _,
             phobos_create_unit_inherit_facings: _,
             phobos_create_unit_inherit_turret_facings: _,
+            phobos_create_unit_type: _,
+            phobos_create_unit_mission: _,
+            phobos_create_unit_ai_mission: _,
+            phobos_create_unit_facing: _,
+            phobos_create_unit_random_facing: _,
+            phobos_create_unit_require_owner: _,
+            phobos_create_unit_always_spawn_on_ground: _,
+            phobos_create_unit_spawn_parachuted_in_air: _,
+            phobos_create_unit_consider_pathfinding: _,
+            phobos_create_unit_spawn_height: _,
+            phobos_create_unit_spawn_anim: _,
+            phobos_attached_system: _,
+            phobos_visible_to: _,
+            phobos_visible_to_consider_invoker_as_owner: _,
+            phobos_restrict_visibility_if_cloaked: _,
+            phobos_detach_on_cloak: _,
             bouncer,
             spawns,
             spawn_count,
@@ -1610,28 +1660,121 @@ fn parse_anim_runtime_config(section: &IniSection) -> AnimTypeRuntimeConfig {
     let explicit_loop_end = section
         .is_present("LoopEnd")
         .then(|| section.read_int("LoopEnd", 0));
-    // `CreateUnit` is a `Nullable<TechnoTypeClass*>`: `none` clears it and an
-    // authored name is a presence signal here. A name no factory resolves is
-    // treated as present (the type itself is not modeled).
-    let (create_unit, inherit_create_unit_facings, inherit_create_unit_turret_facings) =
-        crate::rules::ares_switch::not_ares_read(|| {
-            let create_unit = section
-                .read_name("CreateUnit", 0x80)
-                .filter(|name| !crate::rules::ini_parser::is_native_none_type_name(name))
-                .map(|_| {
-                    (
-                        crate::rules::ares_warhead::HouseSelector::Victim
-                            .read(section, "CreateUnit.Owner"),
-                        section.read_ares_bool("CreateUnit.RemapAnim", false),
-                    )
-                });
+    // Phobos `CreateUnit=`: a nullable TechnoType reference plus the whole
+    // `CreateUnit.*` scalar block. The type reference and the two resolved
+    // lists are published by `AnimTypeReferences` after the Rules pass; this
+    // reader records the keys as Phobos inputs and reads the scalars.
+    let create_unit_block = crate::rules::phobos_switch::phobos_read(|| {
+        let create_unit = section
+            .read_name("CreateUnit", 0x80)
+            .filter(|name| {
+                !crate::rules::ini_parser::is_native_none_type_name(name)
+                    && !name.eq_ignore_ascii_case("<default>")
+            })
+            .map(|_| {
+                (
+                    crate::rules::ares_warhead::HouseSelector::Victim
+                        .read(section, "CreateUnit.Owner"),
+                    section.read_ares_bool("CreateUnit.RemapAnim", false),
+                )
+            });
+        use crate::rules::mission_data::MissionType;
+        let inherit_create_unit_facings =
+            create_unit.is_some() && section.read_ares_bool("CreateUnit.InheritFacings", false);
+        let inherit_create_unit_turret_facings = create_unit.is_some()
+            && section.read_ares_bool("CreateUnit.InheritTurretFacings", false);
+        // `CreateUnitTypeClass::LoadFromINI` runs only while `CreateUnit`
+        // resolved; the whole scalar block otherwise keeps its constructor
+        // defaults and its keys are not read.
+        let (
+            mission,
+            ai_mission,
+            facing,
+            random_facing,
+            require_owner,
+            always_spawn_on_ground,
+            spawn_parachuted_in_air,
+            consider_pathfinding,
+            spawn_height,
+        ) = if create_unit.is_some() {
+            let mission = section.read_phobos_mission("CreateUnit.Mission", MissionType::Guard);
+            let ai_mission = section.read_phobos_nullable_mission("CreateUnit.AIMission", None);
+            let facing_raw = section.read_phobos_int("CreateUnit.Facing", 0);
+            let facing = (0..=255)
+                .contains(&facing_raw)
+                .then_some(facing_raw as u8)
+                .unwrap_or(0);
             (
-                create_unit,
-                create_unit.is_some() && section.read_ares_bool("CreateUnit.InheritFacings", false),
-                create_unit.is_some()
-                    && section.read_ares_bool("CreateUnit.InheritTurretFacings", false),
+                mission,
+                ai_mission,
+                facing,
+                section.read_phobos_bool("CreateUnit.RandomFacing", true),
+                section.read_phobos_bool("CreateUnit.RequireOwner", false),
+                section.read_phobos_bool("CreateUnit.AlwaysSpawnOnGround", false),
+                section.read_phobos_bool("CreateUnit.SpawnParachutedInAir", false),
+                section.read_phobos_bool("CreateUnit.ConsiderPathfinding", false),
+                section.read_phobos_int("CreateUnit.SpawnHeight", -1),
             )
-        });
+        } else {
+            (
+                MissionType::Guard,
+                None,
+                0,
+                true,
+                false,
+                false,
+                false,
+                false,
+                -1,
+            )
+        };
+        let visible_to = crate::rules::phobos_shields::read_affected_house(
+            section,
+            "VisibleTo",
+            crate::rules::phobos_shields::AffectedHouse::ALL,
+        );
+        let visible_to_consider_invoker_as_owner =
+            section.read_phobos_bool("VisibleTo.ConsiderInvokerAsOwner", false);
+        let restrict_visibility_if_cloaked =
+            section.read_phobos_bool("RestrictVisibilityIfCloaked", false);
+        let detach_on_cloak = section.read_phobos_bool("DetachOnCloak", true);
+        (
+            create_unit,
+            inherit_create_unit_facings,
+            inherit_create_unit_turret_facings,
+            mission,
+            ai_mission,
+            facing,
+            random_facing,
+            require_owner,
+            always_spawn_on_ground,
+            spawn_parachuted_in_air,
+            consider_pathfinding,
+            spawn_height,
+            visible_to,
+            visible_to_consider_invoker_as_owner,
+            restrict_visibility_if_cloaked,
+            detach_on_cloak,
+        )
+    });
+    let (
+        create_unit,
+        inherit_create_unit_facings,
+        inherit_create_unit_turret_facings,
+        phobos_create_unit_mission,
+        phobos_create_unit_ai_mission,
+        phobos_create_unit_facing,
+        phobos_create_unit_random_facing,
+        phobos_create_unit_require_owner,
+        phobos_create_unit_always_spawn_on_ground,
+        phobos_create_unit_spawn_parachuted_in_air,
+        phobos_create_unit_consider_pathfinding,
+        phobos_create_unit_spawn_height,
+        phobos_visible_to,
+        phobos_visible_to_consider_invoker_as_owner,
+        phobos_restrict_visibility_if_cloaked,
+        phobos_detach_on_cloak,
+    ) = create_unit_block;
     // Phobos `AnimTypeExt` fire and water-impact keys. Read inside
     // `phobos_read` so an ART-only mod key is recorded as a Phobos input.
     let (
@@ -1769,6 +1912,22 @@ fn parse_anim_runtime_config(section: &IniSection) -> AnimTypeRuntimeConfig {
         phobos_create_unit: create_unit,
         phobos_create_unit_inherit_facings: inherit_create_unit_facings,
         phobos_create_unit_inherit_turret_facings: inherit_create_unit_turret_facings,
+        phobos_create_unit_type: None,
+        phobos_create_unit_mission,
+        phobos_create_unit_ai_mission,
+        phobos_create_unit_facing,
+        phobos_create_unit_random_facing,
+        phobos_create_unit_require_owner,
+        phobos_create_unit_always_spawn_on_ground,
+        phobos_create_unit_spawn_parachuted_in_air,
+        phobos_create_unit_consider_pathfinding,
+        phobos_create_unit_spawn_height,
+        phobos_create_unit_spawn_anim: Vec::new(),
+        phobos_attached_system: None,
+        phobos_visible_to,
+        phobos_visible_to_consider_invoker_as_owner,
+        phobos_restrict_visibility_if_cloaked,
+        phobos_detach_on_cloak,
         bouncer: section.read_bool("Bouncer", false),
         spawns: None,
         spawn_count: section.read_int("SpawnCount", 0).min(SPAWN_COUNT_LIMIT),
@@ -2663,10 +2822,8 @@ fn read_laser_trail_attachments(
                 break;
             };
             let flh = section.read_phobos_coord3(&format!("LaserTrail{slot}.FLH"), [0, 0, 0]);
-            let on_turret = section.read_phobos_bool(
-                &format!("LaserTrail{slot}.IsOnTurret"),
-                false,
-            );
+            let on_turret =
+                section.read_phobos_bool(&format!("LaserTrail{slot}.IsOnTurret"), false);
             attachments.push(LaserTrailAttachment {
                 type_index,
                 flh,
@@ -2725,8 +2882,7 @@ impl ArtRegistry {
             let y_draw_offset: i32 = section.read_int("YDrawOffset", 0);
             let x_draw_offset: i32 = section.read_int("XDrawOffset", 0);
             let use_turret_shadow: bool = section.read_bool("UseTurretShadow", false);
-            let weapon1_turret_locked: bool =
-                section.read_bool("Weapon1TurretLocked", false);
+            let weapon1_turret_locked: bool = section.read_bool("Weapon1TurretLocked", false);
             let building_anims: Vec<BuildingAnimConfig> = parse_building_anims(section, ini);
             let foundation = section
                 .is_present("Foundation")
@@ -5837,7 +5993,10 @@ mod deezire_compat_art_tests {
                 .find(|anim| anim.native_slot == slot)
                 .unwrap_or_else(|| panic!("slot {slot} reads"))
         };
-        assert_eq!((slot(4).x, slot(4).y, slot(4).y_sort, slot(4).z_adjust), (-16, -12, 543, 5));
+        assert_eq!(
+            (slot(4).x, slot(4).y, slot(4).y_sort, slot(4).z_adjust),
+            (-16, -12, 543, 5)
+        );
         assert_eq!((slot(17).x, slot(17).y, slot(17).y_sort), (0, -100, 724));
         assert_eq!(slot(7).z_adjust, -50);
         assert_eq!(slot(7).y_sort, 724);
@@ -5900,15 +6059,15 @@ mod deezire_compat_art_tests {
         bank.read_pass(&art, "UNIT", &sounds);
         let bound = bank.bound_sounds(&sounds);
         assert!(
-            bound
-                .iter()
-                .any(|sound| sound.action == 38 && sound.frame == 2 && sound.sound_id == "OreTruckHarvest"),
+            bound.iter().any(|sound| sound.action == 38
+                && sound.frame == 2
+                && sound.sound_id == "OreTruckHarvest"),
             "ShovelSounds binds to the Shovel action: {bound:?}"
         );
         assert!(
-            bound
-                .iter()
-                .any(|sound| sound.action == 36 && sound.frame == 1 && sound.sound_id == "RocketeerCrash"),
+            bound.iter().any(|sound| sound.action == 36
+                && sound.frame == 1
+                && sound.sound_id == "RocketeerCrash"),
             "AirDeathFinishSounds binds to the AirDeathFinish action: {bound:?}"
         );
 

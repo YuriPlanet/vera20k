@@ -22,10 +22,13 @@ fn fire_rules(art_text: &str) -> RuleSet {
         .collect();
     let mut rules = RuleSet::from_ini_with_fixed_art_and_sounds_for_test(
         &IniFile::from_str(&format!(
-            "[General]\nDamageFireTypes=\nWake=WAKE\n\
+            "[Clear]\nBuildable=yes\n\
+             [General]\nDamageFireTypes=\nWake=WAKE\n\
              [AudioVisual]\nConditionYellow=50%\nConditionRed=25%\n\
              SmallFire=SMALLFIRE\nLargeFire=LARGEFIRE\n\
              [CombatDamage]\nSplashList=SPLASH1,SPLASH2\n\
+             [InfantryTypes]\n0=PLAIN\n\
+             [PLAIN]\nImage=GI\nStrength=100\nArmor=none\nSpeed=4\nCost=100\nSight=5\n\
              [Animations]\n{animations}"
         )),
         &art_ini,

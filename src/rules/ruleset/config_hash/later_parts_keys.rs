@@ -16,7 +16,7 @@ pub(super) const ASKED_BEFORE_LATER_PARTS: &[(&str, &str, usize, u64)] = &[
     ("ares", "GenericPrerequisites", 7, 0x9631E39C8F491607),
     ("ares", "GlobalControls", 1, 0x6AD846EA93DA3CED),
     ("ares", "MouseCursors", 96, 0xADC3DCEEBD51D486),
-    ("ares", "ProbeAircraft", 234, 0x1D57579405703985),
+    ("ares", "ProbeAircraft", 233, 0xA469E2442DD73668),
     ("ares", "ProbeAnim", 4, 0x8CABF74D7BCC1596),
     ("ares", "ProbeBuilding", 288, 0x902427F70FFAC648),
     ("ares", "ProbeCountry", 26, 0x5FB28C1947AC802A),

@@ -991,7 +991,9 @@ mod mission_authority_hash_tests {
             .entities
             .insert(GameEntity::test_default(1, "ORCA", "Americans", 5, 5));
         if let Some(attitude) = attitude {
-            sim.substrate.entities.set_kratos_aircraft_attitude(1, attitude);
+            sim.substrate
+                .entities
+                .set_kratos_aircraft_attitude(1, attitude);
         }
         sim.state_hash()
     }
@@ -1006,16 +1008,22 @@ mod mission_authority_hash_tests {
             hash_with_kratos_attitude(Some(KratosAircraftAttitude::setup([1, 2, 3], 4))),
             "level attitude folds nothing"
         );
-        let active = hash_with_kratos_attitude(Some(
-            KratosAircraftAttitude::from_radians(-0.2, -0.3, [1, 2, 3], 4),
-        ));
+        let active = hash_with_kratos_attitude(Some(KratosAircraftAttitude::from_radians(
+            -0.2,
+            -0.3,
+            [1, 2, 3],
+            4,
+        )));
         assert_ne!(absent, active, "active attitude folds 0x3a71");
         // A different type_ref folds differently.
         assert_ne!(
             active,
-            hash_with_kratos_attitude(Some(
-                KratosAircraftAttitude::from_radians(-0.2, -0.3, [1, 2, 3], 7)
-            )),
+            hash_with_kratos_attitude(Some(KratosAircraftAttitude::from_radians(
+                -0.2,
+                -0.3,
+                [1, 2, 3],
+                7
+            ))),
             "type_ref reaches the fold"
         );
     }
@@ -1188,7 +1196,9 @@ mod mission_authority_hash_tests {
         }
         {
             let base = MissionLeafState::aircraft_raw_for_test(9, 10);
-            let base_hash = hash_leaf(base);
+            let base_hash = hash_leaf(base.clone());
+            let mut cleared = base;
+            cleared.set_aircraft_returning_from_attack_run(false);
             for (field, variant) in [
                 (
                     "action latch",
@@ -1198,6 +1208,7 @@ mod mission_authority_hash_tests {
                     "transition ready latch",
                     MissionLeafState::aircraft_raw_for_test(9, 11),
                 ),
+                ("returning from attack run", cleared),
             ] {
                 assert_ne!(
                     base_hash,

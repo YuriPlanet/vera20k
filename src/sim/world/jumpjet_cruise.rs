@@ -188,6 +188,13 @@ impl JumpjetFlightHost for CruiseHost<'_> {
     fn is_object_alive(&self) -> bool {
         self.sim.substrate.entities.is_object_alive(self.stable_id)
     }
+    fn health_at_most_zero(&self) -> bool {
+        self.sim
+            .substrate
+            .entities
+            .core_of(self.stable_id)
+            .is_none_or(|core| core.health().current() < 1)
+    }
     fn has_installed_jumpjet(&self) -> bool {
         self.sim
             .substrate
@@ -1285,7 +1292,10 @@ pub(in crate::sim::world) fn cruise_process(
         )
     {
         debug_assert!(
-            host.sim.substrate.occupancy.contains_entity(x, y, stable_id),
+            host.sim
+                .substrate
+                .occupancy
+                .contains_entity(x, y, stable_id),
             "descending vehicle {stable_id} missing from ({x}, {y})"
         );
     }

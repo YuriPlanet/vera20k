@@ -144,10 +144,7 @@ impl EntityStore {
         let Some(slot) = self.slot(stable_id) else {
             return false;
         };
-        if self.cols.foot_air[slot].is_none()
-            && bucket.is_none()
-            && enter_order == stable_id
-        {
+        if self.cols.foot_air[slot].is_none() && bucket.is_none() && enter_order == stable_id {
             return false;
         }
         self.prepare_actor_edit(stable_id, slot);
@@ -182,6 +179,29 @@ impl EntityStore {
             }
         };
         stored.retain_tracker_cell(cell);
+    }
+
+    /// `stable_id`'s FootClass `LastMapCoords`, when recorded. Never wakes,
+    /// allocates or touches the logs.
+    #[inline]
+    pub fn last_map_coords(&self, id: u64) -> Option<(i16, i16)> {
+        self.foot_air_value(id).last_map_coords()
+    }
+
+    /// Record `stable_id`'s FootClass `LastMapCoords`.
+    pub fn set_last_map_coords(&mut self, stable_id: u64, cell: (i16, i16)) {
+        let Some(slot) = self.slot(stable_id) else {
+            return;
+        };
+        self.prepare_actor_edit(stable_id, slot);
+        let stored = match &mut self.cols.foot_air[slot] {
+            Some(stored) => stored,
+            empty => {
+                *empty = Some(Box::new(FootAirState::new(stable_id)));
+                empty.as_mut().expect("just materialised")
+            }
+        };
+        stored.set_last_map_coords(cell);
     }
 
     /// Occupy `stable_id`'s air slot Cell (`Foot+564`). Peeks first:
@@ -295,13 +315,23 @@ mod tests {
     fn quiet_writes_do_not_materialise_and_non_default_writes_do() {
         let mut store = store_of(&[7]);
         store.set_air_membership(7, None, 7);
-        assert_eq!(store.foot_air(7), None, "default membership stays unwritten");
+        assert_eq!(
+            store.foot_air(7),
+            None,
+            "default membership stays unwritten"
+        );
         store.retain_air_tracker_cell(7, NATIVE_NULL_CELL);
-        assert_eq!(store.foot_air(7), None, "default tracker cell stays unwritten");
+        assert_eq!(
+            store.foot_air(7),
+            None,
+            "default tracker cell stays unwritten"
+        );
         store.occupy_air_slot(7, NATIVE_NULL_CELL);
         assert_eq!(store.foot_air(7), None, "default slot cell stays unwritten");
         store.retain_air_tracker_cell(7, (3, 4));
-        let stored = store.foot_air(7).expect("a non-default tracker cell materialises");
+        let stored = store
+            .foot_air(7)
+            .expect("a non-default tracker cell materialises");
         assert_eq!(stored.air_spatial_bucket(), None);
         assert_eq!(stored.air_spatial_enter_order(), 7);
         assert_eq!(stored.air_tracker_cell(), (3, 4));

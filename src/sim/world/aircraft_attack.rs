@@ -349,6 +349,7 @@ impl Simulation {
                 .mega_mission
                 .attack_move_destination()
                 .is_some(),
+            spawn_owner: rules.phobos() && entity.seldom.spawn_owner_id.owner().is_some(),
         };
         let visit = attack_mission::exit_visit(
             &facts,
@@ -424,6 +425,14 @@ impl attack_mission::ExitHost for WorldExit<'_> {
         );
     }
 
+    fn set_returning_from_attack_run(&mut self, value: bool) {
+        if let Some(entity) = self.sim.substrate.entities.get_mut(self.id) {
+            entity
+                .mission_leaf
+                .set_aircraft_returning_from_attack_run(value);
+        }
+    }
+
     fn enter_idle_mode(&mut self) {
         crate::sim::aircraft::enter_idle_mode_with(
             self.sim,
@@ -436,6 +445,34 @@ impl attack_mission::ExitHost for WorldExit<'_> {
 
     fn try_next_planning_node(&mut self) -> bool {
         self.sim.planning_start_actor(self.id, self.rules)
+    }
+
+    fn return_to_spawn_owner(&mut self) -> bool {
+        let Some(owner) = self
+            .sim
+            .substrate
+            .entities
+            .get(self.id)
+            .and_then(|entity| entity.seldom.spawn_owner_id.owner())
+        else {
+            return false;
+        };
+        // Phobos `0x418CF3`: SetDestination(SpawnOwner, true), then
+        // QueueMission(Move, false), skipping Enter_Idle_Mode / planning.
+        self.sim.assign_aircraft_destination(
+            self.id,
+            Some(NavTargetRef::object(owner)),
+            self.rules,
+            &mut self.effects,
+        );
+        if let Some((entity, mission)) = self.sim.substrate.entities.get_mut_with_mission(self.id) {
+            crate::sim::mission::authority::queue_entity_mission_deferred(
+                entity,
+                mission,
+                MissionId::from_known(MissionType::Move),
+            );
+        }
+        true
     }
 
     fn resume_attack_move(&mut self) -> bool {

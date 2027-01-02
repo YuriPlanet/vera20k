@@ -406,6 +406,33 @@ impl RocketHost for RocketProcessHost<'_> {
             UninitContext::new(self.rules).with_effects(&mut self.frame_effects),
         );
     }
+    fn missile_cruise(&self) -> bool {
+        if !self.rules.phobos() {
+            return false;
+        }
+        let type_name = self.sim.interner.resolve(self.owner().type_ref());
+        self.rules
+            .object_in_category(
+                crate::rules::object_type::ObjectCategory::Aircraft,
+                type_name,
+            )
+            .is_some_and(|object| object.phobos_spawner.missile_cruise)
+            && self.rules.ares_custom_missile(type_name)
+    }
+    fn missile_take_off_separation(&self) -> i32 {
+        if !self.rules.phobos() {
+            return 24;
+        }
+        let type_name = self.sim.interner.resolve(self.owner().type_ref());
+        self.rules
+            .object_in_category(
+                crate::rules::object_type::ObjectCategory::Aircraft,
+                type_name,
+            )
+            .map_or(24, |object| {
+                object.phobos_spawner.missile_take_off_separation
+            })
+    }
 }
 
 impl Simulation {

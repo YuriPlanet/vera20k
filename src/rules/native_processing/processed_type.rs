@@ -807,6 +807,18 @@ pub struct TechnoTypeReferences {
     /// Phobos `WarpInWeapon.UseDistanceAsDamage=`; default no.
     #[serde(default)]
     pub(super) warp_in_weapon_use_distance_as_damage: bool,
+    /// Phobos `Spawns.Queue=` (resolved AircraftTypes, authored order).
+    #[serde(default)]
+    pub(super) spawns_queue: Vec<String>,
+    /// Phobos `Spawner.RecycleAnim=` (resolved AnimTypes, authored order).
+    #[serde(default)]
+    pub(super) spawner_recycle_anim: Vec<String>,
+    /// Phobos `Image.ConditionYellow=` (existing TechnoType reference).
+    #[serde(default)]
+    pub(super) image_condition_yellow: Option<crate::rules::superweapon_type::TechnoTypeReference>,
+    /// Phobos `Image.ConditionRed=` (existing TechnoType reference).
+    #[serde(default)]
+    pub(super) image_condition_red: Option<crate::rules::superweapon_type::TechnoTypeReference>,
 }
 
 impl TechnoTypeReferences {
@@ -856,6 +868,10 @@ impl TechnoTypeReferences {
             warp_in_min_range_weapon: None,
             warp_out_weapon: None,
             warp_in_weapon_use_distance_as_damage: false,
+            spawns_queue: Vec::new(),
+            spawner_recycle_anim: Vec::new(),
+            image_condition_yellow: None,
+            image_condition_red: None,
         }
     }
 
@@ -922,6 +938,16 @@ impl TechnoTypeReferences {
             .clone_from(&self.warp_in_min_range_weapon);
         object.warp_out_weapon.clone_from(&self.warp_out_weapon);
         object.warp_in_weapon_use_distance_as_damage = self.warp_in_weapon_use_distance_as_damage;
+        object
+            .phobos_spawner
+            .spawns_queue
+            .clone_from(&self.spawns_queue);
+        object
+            .phobos_spawner
+            .recycle_anim
+            .clone_from(&self.spawner_recycle_anim);
+        object.phobos_spawner.image_condition_yellow = self.image_condition_yellow.clone();
+        object.phobos_spawner.image_condition_red = self.image_condition_red.clone();
     }
 }
 
@@ -979,6 +1005,15 @@ pub struct AnimTypeReferences {
     /// Presentation-only, so it stays out of the simulation hash.
     #[serde(default)]
     pub(super) detached_report: Option<String>,
+    /// Phobos `CreateUnit=` resolved TechnoType reference.
+    #[serde(default)]
+    pub(super) create_unit: Option<crate::rules::superweapon_type::TechnoTypeReference>,
+    /// Phobos `CreateUnit.SpawnAnim=` resolved AnimType IDs.
+    #[serde(default)]
+    pub(super) spawn_anim: Vec<String>,
+    /// Phobos `AttachedSystem=` resolved ParticleSystemType ID.
+    #[serde(default)]
+    pub(super) attached_system: Option<String>,
 }
 
 // A stock-way read never sets `weapon`, and no retail ART sets the Tiberian
@@ -1025,6 +1060,32 @@ impl AnimTypeReferences {
         config.bounce_sound = upper(&self.bounce_sound);
         config.expire_sound = upper(&self.expire_sound);
         config.phobos_detached_report = upper(&self.detached_report);
+        config.phobos_create_unit_type = self.create_unit.clone();
+        if self.create_unit.is_some() {
+            config.phobos_create_unit_spawn_anim = self
+                .spawn_anim
+                .iter()
+                .map(|name| name.to_ascii_uppercase())
+                .collect();
+        } else {
+            // `AnimTypeExt::LoadFromINI`: a cleared or unresolved `CreateUnit=`
+            // drops the CreateUnitType block, so its owner selector, remap and
+            // scalars return to the constructor defaults.
+            config.phobos_create_unit = None;
+            config.phobos_create_unit_spawn_anim.clear();
+            config.phobos_create_unit_inherit_facings = false;
+            config.phobos_create_unit_inherit_turret_facings = false;
+            config.phobos_create_unit_mission = crate::rules::mission_data::MissionType::Guard;
+            config.phobos_create_unit_ai_mission = None;
+            config.phobos_create_unit_facing = 0;
+            config.phobos_create_unit_random_facing = true;
+            config.phobos_create_unit_require_owner = false;
+            config.phobos_create_unit_always_spawn_on_ground = false;
+            config.phobos_create_unit_spawn_parachuted_in_air = false;
+            config.phobos_create_unit_consider_pathfinding = false;
+            config.phobos_create_unit_spawn_height = -1;
+        }
+        config.phobos_attached_system = upper(&self.attached_system);
     }
 }
 

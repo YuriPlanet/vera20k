@@ -9,6 +9,7 @@ use super::{
     AnimSpawnError, AnimWorldCoord, COMBAT_EXPLOSION_DRAW_FLAGS, COMBAT_EXPLOSION_Z_ADJUST,
     anim_world_coords, apply_anim_raw_occupation,
 };
+use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::art_data::AnimTypeRuntimeConfig;
@@ -25,6 +26,7 @@ use crate::sim::anim_class::lifecycle::set_anim_owner_object;
 use crate::sim::anim_class::store::effect_anims_presented;
 use crate::sim::bounce::BounceState;
 use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::cell_rect::get_cellclass_in_query;
 use crate::sim::combat::destruction_effects::apply_phobos_set_anim_owner_house_kind;
 use crate::sim::combat::destruction_effects::ares_set_make_inf_owner;
 use crate::sim::components::AnimClassSpawnDescriptor;
@@ -34,6 +36,7 @@ use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::intern::{InternKey, InternedId};
+use crate::sim::movement::ground_pose::deck_surface_z;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::occupancy::OccupancyGrid;
@@ -117,6 +120,39 @@ impl Simulation {
                 location,
                 AnimOccupationOperation::Mark,
             );
+        }
+    }
+
+    /// Phobos `CreateUnit=` occupation helpers pass
+    /// `pThis->GetCell()->GetCoordsWithBridge()` to
+    /// `MarkAllOccupationBits`/`UnmarkAllOccupationBits`: the containing cell's
+    /// centre at its ground or bridge deck Z, not the animation's own Location.
+    pub(super) fn create_unit_occupation_coords(
+        resolved_terrain: &Option<ResolvedTerrainGrid>,
+        location: AnimWorldCoord,
+    ) -> AnimWorldCoord {
+        let Some(terrain) = resolved_terrain.as_ref() else {
+            return AnimWorldCoord {
+                x: location.x,
+                y: location.y,
+                z: 0,
+            };
+        };
+        let cells = NativeCellQuery::canonical(terrain);
+        let identity = cells.lookup_world(location.x, location.y);
+        let (rx, ry) = cells.coord(identity);
+        let cell =
+            get_cellclass_in_query(Some(terrain), i32::from(rx), i32::from(ry), Some(&cells));
+        let at = cell.get_coords();
+        let z = if cells.flags(identity) & 0x100 != 0 {
+            deck_surface_z(&cells, identity, at.z)
+        } else {
+            at.z
+        };
+        AnimWorldCoord {
+            x: at.x,
+            y: at.y,
+            z,
         }
     }
 
@@ -1825,6 +1861,9 @@ pub(crate) fn spawn_anim_at_world_with_constructor_houses(
         presentation_order: 0,
         owner_dead_on_attach: false,
         firing_anim: None,
+        cloak_detach_exempt: false,
+        attached_system: None,
+        is_techno_trailer_anim: false,
     };
     // The insert must run in every build profile: wrapped in
     // `debug_assert!` it was compiled out of release binaries and no
@@ -1876,6 +1915,7 @@ pub(crate) fn spawn_anim_at_world_with_constructor_houses(
         .expect("new Anim registry entry");
     registered.runtime.rate_reload = rate_reload;
     registered.runtime.frame_timer = frame_timer;
+    let has_extras = draws.bounce.is_some();
     registered.bounce = draws.bounce;
     // Meteor422433 moves Object.Location to the computed launch point
     // before Reveal/Start; ordinary Bouncer keeps the supplied location
@@ -1891,6 +1931,18 @@ pub(crate) fn spawn_anim_at_world_with_constructor_houses(
         };
     }
     let initial_world_coord = registered.world_coord;
+    // Phobos `AnimClass_CTOR_CreateUnit_MarkOccupationBits` (hook
+    // `0x004226F0`): a `CreateUnit=` anim marks its cell at construction.
+    if rules.phobos() && !presentation && config.phobos_create_unit_type.is_some() {
+        let occupation_coords =
+            Simulation::create_unit_occupation_coords(resolved_terrain, initial_world_coord);
+        Simulation::apply_make_infantry_raw_occupation(
+            substrate,
+            resolved_terrain,
+            occupation_coords,
+            AnimOccupationOperation::Mark,
+        );
+    }
     // Native registry insertion precedes Reveal, and Reveal precedes the
     // delay-zero constructor-time Start call. A producer's attach then
     // removes the Anim from Display and submits it to Ground again, so
@@ -1970,7 +2022,89 @@ pub(crate) fn spawn_anim_at_world_with_constructor_houses(
             rules,
         );
     }
+    // Phobos `AnimExt::CreateAttachedSystem` (`Ext/Anim/Body.cpp:47..57`):
+    // an `AttachedSystem=` type builds its particle system with the anim as
+    // the native owner pointer.
+    if rules.phobos()
+        && !presentation
+        && let Some(system_type) = config
+            .phobos_attached_system
+            .as_deref()
+            .and_then(|name| rules.ps_type_id_by_name(name))
+    {
+        // Phobos `AnimExt::InitializeConstants`: Bouncer=/IsMeteor= (HasExtras)
+        // anims defer creation to `AnimClass_BounceAI_AttachedSystem`
+        // (`0x00423939`, [`Self::anim_bounce_step`]) because constructing a
+        // particle system inside their constructor disrupts the debris anim.
+        if !has_extras {
+            phobos_create_attached_system(
+                substrate,
+                &*interner,
+                &mut *terrain_objects,
+                native_unique_ids_slot,
+                lifecycle_test_events,
+                projectiles,
+                resolved_terrain,
+                alpha_shapes,
+                system_type,
+                stable_id,
+                initial_world_coord,
+                rules,
+            );
+        }
+    }
     Ok(stable_id)
+}
+
+/// Phobos `AnimExt::CreateAttachedSystem` (`Ext/Anim/Body.cpp:47..57`):
+/// builds the type's `AttachedSystem=` particle system at the anim's absolute
+/// coordinate and current cell, with the animation as native owner pointer,
+/// empty target coordinates, and no house.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn phobos_create_attached_system(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    alpha_shapes: &mut AlphaShapes,
+    system_type: crate::rules::particle_system_type::ParticleSystemTypeId,
+    anim_id: AnimId,
+    coord: AnimWorldCoord,
+    rules: &RuleSet,
+) {
+    if substrate
+        .anims
+        .get(anim_id)
+        .is_none_or(|anim| anim.attached_system.is_some())
+    {
+        return;
+    }
+    let target = Simulation::map_coord_cell(resolved_terrain, coord.x, coord.y)
+        .map(|(x, y)| crate::sim::combat::TargetKind::Cell(x, y));
+    let system = crate::sim::particles::spawn::spawn_particle_system_with_owner_anim(
+        substrate,
+        interner,
+        terrain_objects,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        projectiles,
+        resolved_terrain.as_ref(),
+        alpha_shapes,
+        system_type,
+        glam::IVec3::new(coord.x, coord.y, coord.z),
+        target,
+        None,
+        glam::IVec3::ZERO,
+        None,
+        Some(anim_id),
+        rules,
+    );
+    if let Some(anim) = substrate.anims.get_mut(anim_id) {
+        anim.attached_system = system;
+    }
 }
 
 /// Exact final-Init scalar deletion selector for first-sweep tile Anims.
@@ -2411,6 +2545,16 @@ pub(crate) enum NamedAnimOwner<'a> {
         owner: Option<crate::sim::intern::InternedId>,
         houses: &'a Houses,
     },
+    /// `AnimExt::CreateRandomAnim(list, coords, pTechno, pHouse, true)`:
+    /// `SetAnimOwnerHouseKind` with `pHouse` as default owner, then
+    /// `SetInvoker(pTechno, pHouse)`.
+    PhobosRandomAnimWithInvoker {
+        owner: Option<crate::sim::intern::InternedId>,
+        invoker: Option<u64>,
+        invoker_house: Option<crate::sim::intern::InternedId>,
+        owned_object: bool,
+        houses: &'a Houses,
+    },
 }
 
 /// [`spawn_named_anim`] plus the post-constructor owner tail: Kratos'
@@ -2478,7 +2622,8 @@ pub(crate) fn spawn_named_anim_with_owner<'k>(
         coord,
         AnimConstructorInput::Runtime,
         match owner {
-            NamedAnimOwner::PhobosSetAnimOwnerHouseKind { houses, .. } => Some(houses),
+            NamedAnimOwner::PhobosSetAnimOwnerHouseKind { houses, .. }
+            | NamedAnimOwner::PhobosRandomAnimWithInvoker { houses, .. } => Some(houses),
             NamedAnimOwner::Direct(_) => None,
         },
     ) {
@@ -2502,6 +2647,36 @@ pub(crate) fn spawn_named_anim_with_owner<'k>(
                         rules,
                         owner_house,
                     );
+                }
+                NamedAnimOwner::PhobosRandomAnimWithInvoker {
+                    owner: owner_house,
+                    invoker,
+                    invoker_house,
+                    owned_object,
+                    houses,
+                } => {
+                    apply_phobos_set_anim_owner_house_kind(
+                        &mut *substrate,
+                        &*interner,
+                        rng,
+                        houses,
+                        anim,
+                        type_id,
+                        rules,
+                        owner_house,
+                    );
+                    if owned_object {
+                        set_anim_owner_object(
+                            &mut *substrate,
+                            &*interner,
+                            terrain_objects,
+                            resolved_terrain.as_ref(),
+                            anim,
+                            invoker,
+                            rules,
+                        );
+                    }
+                    substrate.set_anim_invoker(anim, invoker, invoker_house);
                 }
             }
             true

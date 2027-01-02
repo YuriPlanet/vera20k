@@ -877,6 +877,7 @@ fn simulation_config_hash_covers_phobos_make_infantry_owner() {
     let make = |owner: &str| {
         let ini = IniFile::from_str(
             "[General]\nPhobos=yes\n[Warheads]\n0=WH\n[WH]\nAnimList=A\nAnimList.CreateAll=yes\n\
+             [VehicleTypes]\n0=MTNK\n[MTNK]\nImage=MTNK\nStrength=100\nArmor=heavy\nSpeed=6\nCost=800\nSight=8\n\
              [Animations]\n0=A\n",
         );
         let art = IniFile::from_str(&format!("[A]\nMakeInfantry=0\nMakeInfantryOwner={owner}\n"));
@@ -912,6 +913,7 @@ fn simulation_config_hash_covers_phobos_create_unit_owner() {
     let make = |keys: &str| {
         let ini = IniFile::from_str(
             "[General]\nPhobos=yes\n[Warheads]\n0=WH\n[WH]\nAnimList=A\nAnimList.CreateAll=yes\n\
+             [VehicleTypes]\n0=MTNK\n[MTNK]\nImage=MTNK\nStrength=100\nArmor=heavy\nSpeed=6\nCost=800\nSight=8\n\
              [Animations]\n0=A\n",
         );
         let art = IniFile::from_str(&format!("[A]\nCreateUnit=MTNK\n{keys}"));
@@ -934,6 +936,7 @@ fn simulation_config_hash_covers_phobos_create_unit_inherit_facings() {
     let make = |keys: &str| {
         let ini = IniFile::from_str(
             "[General]\nPhobos=yes\n[Warheads]\n0=WH\n[WH]\nAnimList=A\nAnimList.CreateAll=yes\n\
+             [VehicleTypes]\n0=MTNK\n[MTNK]\nImage=MTNK\nStrength=100\nArmor=heavy\nSpeed=6\nCost=800\nSight=8\n\
              [Animations]\n0=A\n",
         );
         let art = IniFile::from_str(&format!("[A]\nCreateUnit=MTNK\n{keys}"));
