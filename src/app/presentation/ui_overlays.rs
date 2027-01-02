@@ -1972,8 +1972,8 @@ impl TechnoExtras {
 
     /// Move the status strip as a unit, preserving its chosen native mark
     /// offsets and the spacing of every pip and label.
-    pub(super) fn shift_owner(&mut self, offset: [f32; 2]) {
-        if offset == [0.0; 2] {
+    pub(super) fn shift_owner(&mut self, offset: [f32; 2], subpixel: bool) {
+        if offset == [0.0; 2] && !subpixel {
             return;
         }
         let sprites = self
@@ -2006,6 +2006,9 @@ impl TechnoExtras {
         for piece in sprites.chain(labels) {
             piece.position[0] += offset[0];
             piece.position[1] += offset[1];
+            if subpixel {
+                piece.draw_state.fx_flags |= crate::render::draw_state::FX_SUBPIXEL;
+            }
         }
     }
 

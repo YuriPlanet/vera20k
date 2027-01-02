@@ -177,8 +177,11 @@ fn vs_group(@builtin(vertex_index) idx: u32, group: GroupInstance) -> VertexOutp
     return group_vertex(idx, group);
 }
 
+const FX_SUBPIXEL: u32 = 512u;
+
 fn group_vertex(idx: u32, group: GroupInstance) -> VertexOutput {
-    let row = i32(group.slot);
+    let row = i32(group.slot & 0xffffu);
+    let subpixel_flag = select(0u, FX_SUBPIXEL, (group.slot & 0x10000u) != 0u);
     let layer = i32(idx / 6u);
     let geom = textureLoad(unit_shapes, vec2i(2 * layer + 1, row), 0);
     let rects = textureLoad(unit_shapes, vec2i(8, row), 0);
@@ -192,12 +195,13 @@ fn group_vertex(idx: u32, group: GroupInstance) -> VertexOutput {
     if (layer == 3) {
         let shadow = group.shadow;
         sprite.position = shadow + geom.xy;
-        sprite.fx_flags = 64u;
+        sprite.fx_flags = 64u | subpixel_flag;
         sprite.z_rect = vec2f(floor(shadow.y + 0.5) + rects.z, rects.w);
         sprite.z_gradient &= ~4096u;
     } else {
         sprite.position = group.center + geom.xy;
-        sprite.z_rect = vec2f(trunc(group.center.y) + rects.x, rects.y);
+        sprite.fx_flags = subpixel_flag;
+        sprite.z_rect = vec2f(floor(group.center.y + 0.5) + rects.x, rects.y);
     }
     // Leave boundary pixels to the normal projection and scissor.
     let corner = sprite.position - camera.camera_pos;
@@ -228,11 +232,14 @@ fn voxel_vertex(idx: u32, instance: Instance) -> VertexOutput {
     );
 
     let local: vec2f = quad_pos[idx];
-    // Snap the corners to whole world pixels, then scale by the zoom: each
-    // world pixel is one zoom-sized block (docs/en/zoom-one-pass.md), the same
-    // rounding as the other tactical blitters; at zoom 1 the plain rounding.
-    let pixel_pos: vec2f = world_block_corner(instance.position + sprite_affine(local * instance.size, instance.affine)
-        - camera.camera_pos);
+    let subpixel: bool = (instance.fx_flags & FX_SUBPIXEL) != 0u;
+    // Snap ordinary world blits to whole world pixels; smoothed units with
+    // FX_SUBPIXEL keep their target-pixel quantized anchor at zoom > 1.
+    let pixel_pos: vec2f = world_sprite_corner(
+        instance.position + sprite_affine(local * instance.size, instance.affine)
+            - camera.camera_pos,
+        subpixel,
+    );
 
     // Convert pixel to clip space (matches batch_shader convention).
     let clip_x: f32 = (pixel_pos.x / camera.screen_size.x) * 2.0 - 1.0;
@@ -245,7 +252,7 @@ fn voxel_vertex(idx: u32, instance: Instance) -> VertexOutput {
     out.tint = instance.tint_alpha.rgb;
     out.alpha = instance.tint_alpha.a;
     out.remap_row = instance.remap_row;
-    out.fx_flags = instance.fx_flags;
+    out.fx_flags = instance.fx_flags & ~FX_SUBPIXEL;
     out.fx_params = instance.fx_params;
     out.sinking_row = instance.sinking_row;
     out.world_pos = instance.position + sprite_affine(local * instance.size, instance.affine);

@@ -12,7 +12,7 @@ use crate::app::frontend::state::FrontendState;
 use crate::app::input::precedence::ScreenPage;
 use crate::app::match_runtime::frame_pacer::FRAME_BUCKET;
 use crate::app::match_runtime::redraw_gate::{
-    DrawLimits, MENU_INTERVAL, PICTURE_INTERVAL, PictureClock, StillFrame, screen_picture_interval,
+    DrawLimits, MENU_INTERVAL, PICTURE_INTERVAL, PictureClock, StillFrame, screen_picture_cadence,
 };
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
@@ -280,8 +280,9 @@ fn shell_still_frame(
     })
 }
 
-/// The limits the picture just presented sets. `status_step` says it showed a
-/// new step of a status-line reveal.
+/// The limits the picture just presented sets, plus any VSync early-wake lead
+/// for multi-refresh pacing. `status_step` says it showed a new step of a
+/// status-line reveal.
 pub(crate) fn draw_limits<R>(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -294,7 +295,7 @@ pub(crate) fn draw_limits<R>(
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
     status_step: bool,
-) -> DrawLimits {
+) -> (DrawLimits, Duration) {
     let (_, page) = crate::app::input::precedence::presented(
         platform,
         renderer,
@@ -307,17 +308,18 @@ pub(crate) fn draw_limits<R>(
         settings,
         saved_games,
     );
-    let picture_interval = if page == ScreenPage::Battlefield && !platform.capture.running() {
-        screen_picture_interval(
-            settings,
-            crate::app::input::camera::scrolling(&match_state.input),
-            platform.frame_pacer.draw_work(),
-            || platform.window.current_monitor()?.refresh_rate_millihertz(),
-        )
-    } else {
-        PICTURE_INTERVAL
-    };
-    page_limits(
+    let (picture_interval, vsync_lead) =
+        if page == ScreenPage::Battlefield && !platform.capture.running() {
+            screen_picture_cadence(
+                settings,
+                crate::app::input::camera::scrolling(&match_state.input),
+                platform.frame_pacer.draw_work(),
+                || platform.window.current_monitor()?.refresh_rate_millihertz(),
+            )
+        } else {
+            (PICTURE_INTERVAL, Duration::ZERO)
+        };
+    let limits = page_limits(
         page,
         status_step,
         platform.hardware_cursor.on_cursor_plane(),
@@ -327,7 +329,13 @@ pub(crate) fn draw_limits<R>(
             &match_state.sim_runtime,
         ),
         picture_interval,
-    )
+    );
+    let lead = if page == ScreenPage::Battlefield {
+        vsync_lead
+    } else {
+        Duration::ZERO
+    };
+    (limits, lead)
 }
 
 fn page_limits(

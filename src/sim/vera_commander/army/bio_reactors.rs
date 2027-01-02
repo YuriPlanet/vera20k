@@ -187,6 +187,9 @@ fn reserve_crew(
     seats: &[Reactor],
 ) {
     let riders = coming(sim, view, state, seats);
+    if riders.is_empty() {
+        return;
+    }
     for u in &mut view.own {
         if riders.iter().any(|&(id, _)| id == u.id) {
             orders.dedicate(u, super::jobs::Job::Power);

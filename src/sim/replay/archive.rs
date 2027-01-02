@@ -458,11 +458,13 @@ impl MinuteStore {
             slot => {
                 #[cfg(target_os = "horizon")]
                 let temp = {
-                    // `client_frontend.rs` already chdirs to the profile data
-                    // dir; use a relative `tmp` path because `sdmc:/...` is
-                    // treated as non-absolute by Unix `Path::is_absolute()`.
-                    let tmp = std::path::Path::new("tmp");
-                    let _ = std::fs::create_dir_all(tmp);
+                    // On Horizon (Switch), the shell sets the working directory to
+                    // the writable profile directory, while `std::env::temp_dir()`
+                    // (`/tmp`) does not exist and `sdmc:/...` paths are not treated
+                    // as Unix-absolute. Spool into a relative `tmp` directory under
+                    // the working directory.
+                    let tmp = Path::new("tmp");
+                    std::fs::create_dir_all(tmp)?;
                     tempfile::tempfile_in(tmp)?
                 };
                 #[cfg(not(target_os = "horizon"))]

@@ -229,7 +229,7 @@ impl App {
             && let Some(state) = self.state.as_mut()
             && !state.platform.focus.window_hidden()
         {
-            let pass = Self::service_match_runtime(state, event_loop, true, true, false);
+            let pass = Self::service_match_runtime(state, event_loop, true, true, false, false);
             if pass.quit_requested {
                 return true;
             }
@@ -513,7 +513,8 @@ impl App {
                 &state.match_state,
             );
             let wake = if match_running {
-                if Self::service_match_runtime(state, event_loop, true, true, false).quit_requested
+                if Self::service_match_runtime(state, event_loop, true, true, false, false)
+                    .quit_requested
                 {
                     return true;
                 }
@@ -803,7 +804,9 @@ impl App {
             // edge reaches first. macOS stops presenting to an occluded
             // layer, so this loop cannot ride on redraws; it wakes at
             // half the pacer bucket to hold the cadence.
-            if Self::service_match_runtime(state, event_loop, true, true, false).quit_requested {
+            if Self::service_match_runtime(state, event_loop, true, true, false, false)
+                .quit_requested
+            {
                 return;
             }
             let watcher_has_backlog = Self::watcher_has_catch_up_frame(

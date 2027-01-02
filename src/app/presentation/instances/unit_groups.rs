@@ -25,7 +25,7 @@ pub(super) fn can_group(
         && !drawer.disable_shadow_cache
         && !depth.split
         && depth.z_adjust.unsigned_abs() <= MAX_ADJUST as u32
-        && state.fx_flags == 0
+        && state.fx_flags & !crate::render::draw_state::FX_SUBPIXEL == 0
         && state.fx_params[..3] == [1., 0., 1.]
         && !scene
             .rules
@@ -188,7 +188,7 @@ impl GroupShape {
                 && sprite.draw_state.fx_params[..3] == [1., 0., 1.]
                 && sprite.z_adjust == body.instance.z_adjust
                 && sprite.z_gradient & GRADIENT_MASK == gradient
-                && sprite.draw_state.fx_flags == flags)
+                && sprite.draw_state.fx_flags & !crate::render::draw_state::FX_SUBPIXEL == flags)
                 .then_some(entry)
         };
         let hull = shape(VxlLayer::Body, key.hull, body)?;
@@ -267,7 +267,12 @@ impl GroupShape {
                     z_gradient: pack_voxel_z_gradient(ZGradient::Vertical, false)
                         | depth.terrain_bits,
                     palette_light,
-                    source_palette: self.slot,
+                    source_palette: self.slot
+                        | if state.fx_flags & crate::render::draw_state::FX_SUBPIXEL != 0 {
+                            0x10000
+                        } else {
+                            0
+                        },
                     ..Default::default()
                 },
             },

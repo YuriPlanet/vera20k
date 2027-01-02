@@ -314,7 +314,7 @@ fn grouped_hulls_guns_and_shadows_match_the_individual_sprites() {
                 sprite.position[0] += anchor[0];
                 sprite.position[1] += anchor[1];
                 sprite.zshape_origin[0] += if is_body {
-                    center[1].trunc()
+                    (center[1] + 0.5).floor()
                 } else {
                     (shadow[1] + 0.5).floor()
                 };

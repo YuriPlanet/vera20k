@@ -825,7 +825,7 @@ pub(crate) fn build_display_effect_instances_with_smooth(
         // Ordinary DrawIt422CA0 -> 4AED70 carries Convert's selector into
         // the packed RGB565 blitter, rather than alpha-blending the source.
         // Original full draw controls: spatial_oracle/anim_translucency.
-        let (alpha, draw_state) = if remap_color.is_none() || instance_scheme {
+        let (alpha, mut draw_state) = if remap_color.is_none() || instance_scheme {
             (
                 1.0,
                 crate::render::draw_state::DrawState::from_native_selector(0, (flags & 6) as u8),
@@ -835,6 +835,11 @@ pub(crate) fn build_display_effect_instances_with_smooth(
             // retain their existing material.
             (anim_translucency_source_alpha(flags), Default::default())
         };
+        if let (Some(owner), Some(motion)) = (anim.owner_entity(), input.unit_motion)
+            && motion.has_subpixel(owner)
+        {
+            draw_state.fx_flags |= crate::render::draw_state::FX_SUBPIXEL;
+        }
         let (origin_y, world_height) = (input.axis.origin_y, input.axis.world_height);
         let fire_depth = super::helpers::compute_sprite_depth_params_lifted(
             origin_y,

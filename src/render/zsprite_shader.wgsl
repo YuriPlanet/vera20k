@@ -81,6 +81,8 @@ struct VertexOutput {
     @location(13) @interpolate(flat) source_palette: u32,
 };
 
+const FX_SUBPIXEL: u32 = 512u;
+
 fn shp_vertex(idx: u32, instance: Instance) -> VertexOutput {
     var quad_pos = array<vec2f, 6>(
         vec2f(0.0, 0.0), vec2f(1.0, 0.0), vec2f(0.0, 1.0),
@@ -92,11 +94,14 @@ fn shp_vertex(idx: u32, instance: Instance) -> VertexOutput {
     );
 
     let local: vec2f = quad_pos[idx];
-    // Snap the corners to whole world pixels, then scale by the zoom: each
-    // world pixel is one zoom-sized block (docs/en/zoom-one-pass.md), the same
-    // rounding as the other tactical blitters; at zoom 1 the plain rounding.
-    let pixel_pos: vec2f = world_block_corner(instance.position + sprite_affine(local * instance.size, instance.affine)
-        - camera.camera_pos);
+    let subpixel: bool = (instance.fx_flags & FX_SUBPIXEL) != 0u;
+    // Snap ordinary world blits to whole world pixels; smoothed units with
+    // FX_SUBPIXEL keep their target-pixel quantized anchor at zoom > 1.
+    let pixel_pos: vec2f = world_sprite_corner(
+        instance.position + sprite_affine(local * instance.size, instance.affine)
+            - camera.camera_pos,
+        subpixel,
+    );
 
     let clip_x: f32 = (pixel_pos.x / camera.screen_size.x) * 2.0 - 1.0;
     let clip_y: f32 = 1.0 - (pixel_pos.y / camera.screen_size.y) * 2.0;
@@ -113,7 +118,7 @@ fn shp_vertex(idx: u32, instance: Instance) -> VertexOutput {
     }
     output.tint = instance.tint_alpha.rgb;
     output.alpha = instance.tint_alpha.a;
-    output.fx_flags = instance.fx_flags;
+    output.fx_flags = instance.fx_flags & ~FX_SUBPIXEL;
     output.fx_params = instance.fx_params;
     output.source_rect = vec4f(instance.uv_origin, instance.uv_size);
     output.world_pos = instance.position + sprite_affine(local * instance.size, instance.affine);

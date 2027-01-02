@@ -2183,21 +2183,27 @@ fn vera_extra_factory(
                 )
                 .is_some()
         })
-        && !substrate.entities.live_slots().any(|slot| {
-            slot.owner() == owner
-                && slot.category().is_structure()
-                && !slot.status().in_limbo()
-                && !slot.status().is_dying()
-                && slot
-                    .entity()
-                    .and_then(|obj| crate::sim::world::entity_object_type(interner, obj, rules))
-                    .is_some_and(|ty| {
-                        rules
-                            .build_tech_types
-                            .iter()
-                            .any(|name| name.eq_ignore_ascii_case(&ty.id))
+        && !substrate
+            .entities
+            .owned_ids(owner, EntityCategory::Structure)
+            .iter()
+            .any(|&id| {
+                substrate
+                    .entities
+                    .get_with_core(id)
+                    .is_some_and(|(obj, core)| {
+                        core.is_alive()
+                            && !core.status().in_limbo()
+                            && !core.status().is_dying()
+                            && crate::sim::world::entity_object_type(interner, obj, rules)
+                                .is_some_and(|ty| {
+                                    rules
+                                        .build_tech_types
+                                        .iter()
+                                        .any(|name| name.eq_ignore_ascii_case(&ty.id))
+                                })
                     })
-        })
+            })
     {
         return None;
     }
