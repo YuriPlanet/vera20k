@@ -603,6 +603,7 @@ fn extended_exit_resumes_attack_move_or_returns_to_the_archive() {
         team: false,
         loaner: false,
         attack_move_destination: true,
+        spawn_owner: false,
     };
     let bounds = PlayfieldBounds {
         base: 64,
@@ -711,6 +712,7 @@ fn a_planning_node_replaces_state_tens_idle() {
         team: false,
         loaner: false,
         attack_move_destination: false,
+        spawn_owner: false,
     };
     let mut node_host = PlanningReplay {
         entered_idle: false,
@@ -730,6 +732,56 @@ fn a_planning_node_replaces_state_tens_idle() {
     };
     assert_eq!(exit_visit(&base, &mut idle_host).state, 10);
     assert!(idle_host.entered_idle);
+}
+
+#[test]
+fn spawn_owner_return_replaces_planning_and_idle() {
+    struct SpawnReplay {
+        returned: bool,
+        planning: bool,
+        entered_idle: bool,
+    }
+    impl ExitHost for SpawnReplay {
+        fn clear_target(&mut self) {}
+        fn assign_edge_destination(&mut self) {}
+        fn retreat(&mut self) {}
+        fn enter_idle_mode(&mut self) {
+            self.entered_idle = true;
+        }
+        fn try_next_planning_node(&mut self) -> bool {
+            self.planning = true;
+            false
+        }
+        fn return_to_spawn_owner(&mut self) -> bool {
+            self.returned = true;
+            true
+        }
+    }
+    let facts = ExitFacts {
+        ammo: 1,
+        target: false,
+        leaves_map: false,
+        human: false,
+        airstrike: false,
+        extended: false,
+        team: false,
+        loaner: false,
+        attack_move_destination: false,
+        spawn_owner: true,
+    };
+    let mut host = SpawnReplay {
+        returned: false,
+        planning: false,
+        entered_idle: false,
+    };
+    let visit = exit_visit(&facts, &mut host);
+    assert_eq!(visit.state, 10);
+    assert!(host.returned);
+    assert!(!host.planning, "ReturnToSpawnOwner skips PlanningFix");
+    assert!(
+        !host.entered_idle,
+        "ReturnToSpawnOwner skips Enter_Idle_Mode"
+    );
 }
 
 /// State 10 (`0x00418BEC`) with its prefix, over every covered combination
@@ -794,6 +846,7 @@ fn original_state10_rows() {
                 team: false,
                 loaner: false,
                 attack_move_destination: false,
+                spawn_owner: false,
             };
             let mut host = ExitReplay {
                 edge: get("edge").as_i64().unwrap(),

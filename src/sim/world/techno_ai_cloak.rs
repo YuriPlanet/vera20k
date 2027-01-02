@@ -163,7 +163,9 @@ fn stock_cloak_tick_facts(
         session.binary_frame() as i32,
         entities.unit_death_counter_at(slot),
     );
-    let paralyzed = entities.parasite_at(slot).is_paralyzed(session.binary_frame());
+    let paralyzed = entities
+        .parasite_at(slot)
+        .is_paralyzed(session.binary_frame());
     // Ares ShouldNotCloak10043A40 applies the same blockers to rank cloak
     // and raw ability, and rejects parachutes and deactivated self-cloakers.
     let active_cloak = if rules.ares() {
@@ -937,13 +939,58 @@ pub(super) fn cloak_field_ai_step(
 /// before it is output-equivalent: Detach_All reads the cloaker's cell, its
 /// owner, its contacts' owners, the player's sensors and each receiver's
 /// house — never the cloak state.
+/// `Detach_All(false)` while `TechnoExt::IsDetachingForCloak` holds: Phobos
+/// `AnimClass_Detach_Cloak` skips an attached anim whose type sets
+/// `DetachOnCloak=no`.
+fn detach_all_for_cloak(
+    sim: &mut Simulation,
+    id: u64,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) {
+    let mut exempt = Vec::new();
+    if rules.phobos() {
+        for anim_id in sim.substrate.anims.attached_anim_ids(id) {
+            let keep = sim.substrate.anims.get(anim_id).is_some_and(|anim| {
+                let name = sim.interner.resolve(anim.type_id());
+                rules
+                    .art()
+                    .anim_runtime_config(name)
+                    .is_some_and(|config| !config.phobos_detach_on_cloak)
+            });
+            if keep {
+                if let Some(anim) = sim.substrate.anims.get_mut(anim_id) {
+                    anim.cloak_detach_exempt = true;
+                    exempt.push(anim_id);
+                }
+            }
+        }
+    }
+    sim.detach_all(id, false, UninitContext::new(rules).with_effects(effects));
+    for anim_id in exempt {
+        if let Some(anim) = sim.substrate.anims.get_mut(anim_id) {
+            anim.cloak_detach_exempt = false;
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn detach_all_for_cloak_for_test(
+    sim: &mut Simulation,
+    id: u64,
+    rules: &RuleSet,
+    effects: &mut FrameEffects<'_>,
+) {
+    detach_all_for_cloak(sim, id, rules, effects);
+}
+
 fn start_cloaking_detach(
     sim: &mut Simulation,
     id: u64,
     rules: &RuleSet,
     effects: &mut FrameEffects<'_>,
 ) {
-    sim.detach_all(id, false, UninitContext::new(rules).with_effects(effects));
+    detach_all_for_cloak(sim, id, rules, effects);
     let player = sim.session.current_house();
     if sim
         .substrate
@@ -1353,7 +1400,7 @@ pub(super) fn tick_stock_cloak_producer(
         // `represented_assign_target_admitted` reproduces.
         let retained =
             sensor_targeters_in_native_dispatch_order(&sim.substrate.entities, &sim.fog, id);
-        sim.detach_all(id, false, UninitContext::new(rules).with_effects(effects));
+        detach_all_for_cloak(sim, id, rules, effects);
         for targeter_id in retained {
             let _ = sim.assign_target_represented(
                 targeter_id,

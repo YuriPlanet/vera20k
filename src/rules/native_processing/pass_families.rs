@@ -107,6 +107,48 @@ impl RulesPassProcessor {
                     );
                 }
                 let mut references = std::mem::take(&mut member.anim_references);
+                let (create_unit, spawn_anim, attached_system) =
+                    crate::rules::phobos_switch::phobos_read(|| {
+                        let create_unit = section.read_name("CreateUnit", 2048).and_then(|name| {
+                            if name.eq_ignore_ascii_case("<default>")
+                                || crate::rules::ini_parser::is_native_none_type_name(name)
+                            {
+                                Some(None)
+                            } else {
+                                // `Nullable<TechnoTypeClass*>::Read` with the
+                                // default `allocate = false`: an unknown name
+                                // fails `Find` and leaves the prior layer's
+                                // CreateUnitType untouched.
+                                self.find_existing_techno_type(name).map(Some)
+                            }
+                        });
+                        let spawn_anim = if matches!(create_unit, Some(Some(_))) {
+                            self.resolve_existing_list_from(
+                                section,
+                                "CreateUnit.SpawnAnim",
+                                RulesTypeFamily::Animation,
+                                2048,
+                            )
+                        } else {
+                            None
+                        };
+                        let attached_system = self.resolve_scalar_valueable_from(
+                            section,
+                            "AttachedSystem",
+                            RulesTypeFamily::ParticleSystem,
+                            2048,
+                        );
+                        (create_unit, spawn_anim, attached_system)
+                    });
+                if let Some(create_unit) = create_unit {
+                    references.create_unit = create_unit;
+                }
+                if let Some(spawn_anim) = spawn_anim {
+                    references.spawn_anim = spawn_anim;
+                }
+                if let Some(attached_system) = attached_system {
+                    references.attached_system = attached_system;
+                }
                 for (key, family, field) in [
                     ("Next", RulesTypeFamily::Animation, &mut references.next),
                     ("Spawns", RulesTypeFamily::Animation, &mut references.spawns),

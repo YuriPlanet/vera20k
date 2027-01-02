@@ -89,6 +89,17 @@ impl SpawnSlot {
         }
     }
 
+    /// Phobos `InitialSpawnsNumber`: a slot that starts empty with its
+    /// regeneration timer already running (`SpawnTimer.Start(RegenRate)`).
+    pub fn deferred_regenerating(frame: i32, regen_rate: u32, is_missile_spawn: bool) -> Self {
+        Self {
+            spawn: None,
+            state: SpawnSlotState::Regenerating,
+            timer: CdTimer::started(frame, regen_rate as i32),
+            is_missile_spawn,
+        }
+    }
+
     /// The child's stable id.
     pub fn spawn(&self) -> Option<u64> {
         self.spawn
@@ -547,8 +558,20 @@ pub trait SpawnFill: SpawnPool {
     /// `Missile.Custom` type (SpawnManagerClass_Update_CustomMissile
     /// 100613A0).
     fn pool_is_spawn_missile(&self) -> bool;
-    /// Case 7's `CreateObject(owner's house)` (type vt+0x8C).
-    fn create_child(&mut self) -> Option<u64>;
+    /// Case 7's `CreateObject(owner's house)` (type vt+0x8C). `spawn_type` is
+    /// the type selected for this slot (`Spawner` queue or the pool default).
+    fn create_child(&mut self, spawn_type: InternedId) -> Option<u64>;
+    /// The child type the constructor uses for initial slot `index`
+    /// (Phobos `Spawns.Queue[index]`, else the pool default).
+    fn initial_child_spawn_type(&mut self, _index: usize) -> InternedId {
+        self.manager_ref().spawn_type()
+    }
+    /// The child type a regenerating slot creates now. Phobos
+    /// `SpawnManagerClass_Update_Spawns`: the first `Spawns.Queue` entry whose
+    /// current child count is short, else the pool default.
+    fn fill_child_spawn_type(&mut self, _index: usize) -> InternedId {
+        self.manager_ref().spawn_type()
+    }
     /// `Limbo` (vt+0xD4, `FootClass::Limbo`).
     fn limbo(&mut self, child: u64);
     /// The child's SpawnOwner (`+0x2D4`) set to the owner (`0x006B7947`).
@@ -607,6 +630,10 @@ pub trait SpawnHost: SpawnQuery + SpawnFill {
     fn set_destination(&mut self, child: u64, destination: SpawnDestination);
     /// `Queue_Mission(mission, 0)` (vt+0x1E8).
     fn queue_mission(&mut self, child: u64, mission: MissionType);
+    /// `Queue_Mission(mission, true)` — the launch hook's immediate Attack.
+    fn queue_mission_now(&mut self, child: u64, mission: MissionType) {
+        self.queue_mission(child, mission);
+    }
     /// `Assign_Target` (vt+0x3C8).
     fn assign_target(&mut self, child: u64, target: Option<TargetKind>);
     /// Case 6's rearm: Ammo from the type's `Ammo=`, Health and the estimate
@@ -620,6 +647,29 @@ pub trait SpawnHost: SpawnQuery + SpawnFill {
     fn restart_kamikaze(&mut self);
     /// The kamikaze tracker's Remove (`0x0054E590`).
     fn kamikaze_remove(&mut self, child: u64);
+    /// Phobos `Spawner.DelayFrames=` override for the AI update timer and the
+    /// post-launch SpawnTimer; `None` keeps the native 20/10 and 20/9.
+    fn spawner_delay_frames_override(&self) -> Option<i32> {
+        None
+    }
+    /// Phobos `Spawner.AttackImmediately`: a freshly launched aircraft gets
+    /// the target and Attack mission immediately instead of the hold cell.
+    fn attack_immediately(&self) -> bool {
+        false
+    }
+    /// Whether the child has reached the owner's recycle point (Phobos
+    /// `Spawner.RecycleRange`/`RecycleCoord` replace the native cell/height
+    /// test while on).
+    fn should_recycle(&self, child: u64) -> bool {
+        self.child_cell(child) == self.owner_cell()
+            && self.child_height_over_owner(child) < DOCK_HEIGHT_EPSILON_LEPTONS
+    }
+    /// Phobos's recycle hook: play `Spawner.RecycleAnim` at the child and
+    /// move the child to the owner before the docking Limbo.
+    fn prepare_recycle(&mut self, _child: u64) {}
+    /// Phobos `Promote.IncludeSpawns`: raise each child's veterancy to the
+    /// owner's.
+    fn promote_spawns(&mut self) {}
 }
 
 /// `SpawnManagerClass::AI @ 0x006B7230`.
@@ -628,9 +678,24 @@ pub fn ai(host: &mut impl SpawnHost) {
     if !host.manager_ref().update_timer.expired(frame) {
         return;
     }
-    host.manager().update_timer = CdTimer::started(frame, UPDATE_PERIOD_FRAMES);
+    let update_period = if host.manager_ref().mode == SpawnManagerMode::Launching
+        && host.manager_ref().count_docked_spawns() != 0
+    {
+        host.spawner_delay_frames_override()
+            .map_or(UPDATE_PERIOD_FRAMES, |delay| {
+                delay.min(UPDATE_PERIOD_FRAMES)
+            })
+    } else {
+        UPDATE_PERIOD_FRAMES
+    };
+    host.manager().update_timer = CdTimer::started(frame, update_period);
     let mut index = 0;
     while index < host.manager_ref().slots.len() {
+        // Phobos `Promote.IncludeSpawns` hook `0x6B7282` sits at the head of
+        // the per-slot loop (`0x6B7964 jl 0x6B727F`), so a child launched by
+        // an earlier slot in this same AI pass is promoted by the next
+        // iteration.
+        host.promote_spawns();
         visit_slot(host, index, frame);
         index += 1;
     }
@@ -667,14 +732,24 @@ pub fn visit_slot(host: &mut impl SpawnHost, index: usize, frame: i32) {
                     recall(host, child);
                     host.manager().slots[index].state = ComingHome;
                 }
-                Some(_) => {
-                    let direction = if host.holds_at_launch_cell() {
-                        ADJACENT_DIR_ON_LAUNCH
+                Some(target) => {
+                    if host.attack_immediately() {
+                        // Hook 0x6B7600 also clears AircraftClass's
+                        // IsReturningFromAttackRun byte (+0x6D5); VERA does not
+                        // keep that persistent byte, every spawn is a fresh
+                        // aircraft (false), and Mission Attack's state 10
+                        // exits through IdleEntry::AfterAttack (false).
+                        host.assign_target(child, Some(target));
+                        host.queue_mission_now(child, MissionType::Attack);
                     } else {
-                        ADJACENT_DIR_WHILE_HELD
-                    };
-                    host.set_destination(child, SpawnDestination::Adjacent(direction));
-                    host.queue_mission(child, MissionType::Move);
+                        let direction = if host.holds_at_launch_cell() {
+                            ADJACENT_DIR_ON_LAUNCH
+                        } else {
+                            ADJACENT_DIR_WHILE_HELD
+                        };
+                        host.set_destination(child, SpawnDestination::Adjacent(direction));
+                        host.queue_mission(child, MissionType::Move);
+                    }
                 }
             }
         }
@@ -699,9 +774,8 @@ pub fn visit_slot(host: &mut impl SpawnHost, index: usize, frame: i32) {
                     host.assign_target(child, Some(target));
                     host.queue_mission(child, MissionType::Attack);
                 }
-                None if host.child_cell(child) == host.owner_cell()
-                    && host.child_height_over_owner(child) < DOCK_HEIGHT_EPSILON_LEPTONS =>
-                {
+                None if host.should_recycle(child) => {
+                    host.prepare_recycle(child);
                     host.limbo(child);
                     let manager = host.manager();
                     let reload = manager.reload_rate as i32;
@@ -748,11 +822,13 @@ pub fn launch_slot(host: &mut impl SpawnHost, index: usize, child: u64, frame: i
     if host.owner_locomotor_swap() {
         return;
     }
-    let delay = if host.owner_missile_spawn() {
-        LAUNCH_DELAY_FRAMES_MISSILE_PARENT
-    } else {
-        LAUNCH_DELAY_FRAMES
-    };
+    let delay = host
+        .spawner_delay_frames_override()
+        .unwrap_or(if host.owner_missile_spawn() {
+            LAUNCH_DELAY_FRAMES_MISSILE_PARENT
+        } else {
+            LAUNCH_DELAY_FRAMES
+        });
     host.manager().spawn_timer = CdTimer::started(frame, delay);
     let parity = (missile && host.owner_weapon_burst().is_some_and(|burst| burst > 1))
         .then_some((index & 1) as i32);
@@ -767,24 +843,42 @@ pub fn launch_slot(host: &mut impl SpawnHost, index: usize, child: u64, frame: i
     if host.manager_ref().slots[index].is_missile_spawn {
         let target = host.manager().promote_queued_target();
         host.set_destination(child, SpawnDestination::Target(target));
+        host.queue_mission(child, MissionType::Move);
     } else {
+        // Hook `0x6B7600` runs after the stock destination setup and skips
+        // only the stock `QueueMission(Move, false)` when AttackImmediately
+        // is on, so the launch-cell destination is still assigned.
         host.set_destination(child, SpawnDestination::Adjacent(ADJACENT_DIR_ON_LAUNCH));
+        if host.attack_immediately() {
+            let target = host.manager_ref().current_target;
+            host.assign_target(child, target);
+            host.queue_mission_now(child, MissionType::Attack);
+        } else {
+            host.queue_mission(child, MissionType::Move);
+        }
     }
-    host.queue_mission(child, MissionType::Move);
 }
 
 /// Case 7's body (`0x006B78D3..0x006B7953`), also the constructor's
 /// (`0x006B6D3C..0x006B6DA1`): a new child in limbo, flagged by the pool type,
 /// with the owner as its SpawnOwner.
 pub fn fill_slot(host: &mut impl SpawnFill, index: usize) {
+    let spawn_type = host.fill_child_spawn_type(index);
+    fill_slot_with_spawn_type(host, index, spawn_type);
+}
+
+/// Case 7's creation half with an explicit child type (Phobos constructor
+/// `Spawns.Queue[index]` or the pool default).
+pub fn fill_slot_with_spawn_type(host: &mut impl SpawnFill, index: usize, spawn_type: InternedId) {
     // RESIDUAL: case 7 assumes CreateObject succeeds and the constructor
     // leaves out a node whose CreateObject fails (`0x006B6D5A`); a VERA
     // construction that fails leaves the slot regenerating for the next pass.
     // Trigger: a `Spawns=` type VERA cannot construct (none in retail).
-    let Some(child) = host.create_child() else {
+    let Some(child) = host.create_child(spawn_type) else {
         return;
     };
-    // `0x006B78F8..0x006B792C`: the node's IsSpawnMissile from the pool type.
+    // `0x006B78F5..0x006B792C`: the node's IsSpawnMissile comes from the
+    // manager's SpawnType (`[esi+0x28]`), not the slot's queued child type.
     let missile = host.pool_is_spawn_missile();
     let slot = &mut host.manager().slots[index];
     slot.spawn = Some(child);

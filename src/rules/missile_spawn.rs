@@ -252,6 +252,12 @@ pub struct RocketTypeExt<'a> {
     pub trailer_separation: i32,
     /// `Missile.Weapon` and `Missile.EliteWeapon` of a custom missile.
     pub weapons: [Option<&'a str>; 2],
+    /// Phobos `AircraftTypeExt::Missile_TakeOffAnim`: `None` when Phobos is
+    /// off or the owner type is unknown; `Some(anim)` when Phobos is on and
+    /// overrides the raise-state takeoff animation (itself `None` when the
+    /// key clears the default `V3TAKOFF`). Pause and tilt keep
+    /// `takeoff_anim`, matching the Ares/native hooks Phobos does not touch.
+    pub phobos_takeoff_anim: Option<Option<&'a str>>,
 }
 
 impl RocketTypeExt<'static> {
@@ -261,6 +267,7 @@ impl RocketTypeExt<'static> {
         trailer_anim: Some(crate::rules::effect_asset_catalog::ROCKET_TRAIL_ANIM),
         trailer_separation: 3,
         weapons: [None, None],
+        phobos_takeoff_anim: None,
     };
 }
 

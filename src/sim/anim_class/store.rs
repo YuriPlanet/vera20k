@@ -261,6 +261,23 @@ impl AnimStore {
         true
     }
 
+    pub(crate) fn mark_techno_trailer_anim(&mut self, id: AnimId) -> bool {
+        if is_local_anim_id(id) {
+            let Some(anim) = self.local.get_mut(&id) else {
+                return false;
+            };
+            anim.is_techno_trailer_anim = true;
+            return true;
+        }
+        let stored = self.anims.len();
+        let Some(anim) = self.anims.get_mut(&id) else {
+            return false;
+        };
+        self.touched.note(id, stored);
+        anim.is_techno_trailer_anim = true;
+        true
+    }
+
     /// Phobos `AnimExt::InvalidateTechnoPointers` (`Ext/Anim/Body.cpp:488-503`):
     /// clear every stored anim whose `Invoker` names the destroyed Techno,
     /// keeping its cached `InvokerHouse`. The invoker count answers whether
@@ -401,7 +418,7 @@ impl AnimStore {
         Self {
             anims,
             owner_counts,
-invoker_counts,
+            invoker_counts,
             touched: TouchLog::default(),
             looks: TouchLog::default(),
             local: DenseIdMap::new(),
@@ -547,7 +564,16 @@ invoker_counts,
         let Some(ids) = self.presented_owners.remove(&owner) else {
             return;
         };
+        let mut kept = SmallVec::new();
         for id in ids {
+            if self
+                .local
+                .get(&id)
+                .is_some_and(|anim| anim.cloak_detach_exempt)
+            {
+                kept.push(id);
+                continue;
+            }
             if let Some(anim) = self.local.get_mut(&id) {
                 anim.owner_entity = None;
                 anim.owner_dead_on_attach = false;
@@ -556,6 +582,9 @@ invoker_counts,
                 }
                 anim.runtime.inactive = true;
             }
+        }
+        if !kept.is_empty() {
+            self.presented_owners.insert(owner, kept);
         }
     }
 

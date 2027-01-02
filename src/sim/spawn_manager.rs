@@ -98,7 +98,7 @@ pub(crate) use vera20k_sim_world::sim::spawn_manager_state::SpawnExpiryTail;
 pub use vera20k_sim_world::sim::spawn_manager_state::SpawnOwner;
 use vera20k_sim_world::sim::spawn_manager_state::{
     SpawnDestination, SpawnFill, SpawnHost, SpawnPool, SpawnQuery, ai, clear_all_targets,
-    fill_slot, kill_all_spawns, pointer_expired_arms,
+    fill_slot_with_spawn_type, kill_all_spawns, pointer_expired_arms,
 };
 pub use vera20k_sim_world::sim::spawn_manager_state::{
     SpawnManagerMode, SpawnManagerState, SpawnSlot, SpawnSlotState,
@@ -119,6 +119,9 @@ mod tests;
 const FIRST_UPDATE_DELAY_FRAMES: i32 = 20;
 /// Leptons a launch adds to its GetFLH Z (`ADD EAX,0xa` at `0x006B74B2`).
 const LAUNCH_Z_LIFT_LEPTONS: i32 = 10;
+/// Recycle height tolerance (20 leptons) shared by the stock same-cell check
+/// and Phobos' `dz < 20` arms.
+const DOCK_HEIGHT_EPSILON_LEPTONS: i32 = 20;
 /// X and Y a `CMislType=` launch takes off its GetFLH coordinate: the dwords
 /// at `0x0084009C` and `0x008400A0` (`0x006B74C4`, `0x006B74CA`), 40 and 40 in
 /// the retail bytes. Those two reads are their only references.
@@ -317,6 +320,77 @@ pub(crate) fn manager_spawn_type<'r>(
     Some(spawns)
 }
 
+/// Intern the valid `Spawns.Queue` AircraftType names in authored order.
+/// Phobos `ValueableVector<AircraftTypeClass*>` skips names `Find` rejects
+/// without leaving placeholders, and `SpawnManagerClass_Update_Spawns` walks
+/// the complete vector regardless of `SpawnsNumber`.
+fn intern_spawn_queue_names(
+    names: &[String],
+    rules: &RuleSet,
+    interner: &mut crate::sim::intern::StringInterner,
+) -> Vec<InternedId> {
+    names
+        .iter()
+        .filter(|name| {
+            rules
+                .object_in_category(crate::rules::object_type::ObjectCategory::Aircraft, name)
+                .is_some()
+        })
+        .map(|name| interner.intern(name))
+        .collect()
+}
+
+/// The Phobos queue child type for initial slot `index`, or the pool default.
+fn queue_initial_type_names(
+    names: &[String],
+    rules: &RuleSet,
+    interner: &mut crate::sim::intern::StringInterner,
+    index: usize,
+    default: InternedId,
+) -> InternedId {
+    if !rules.phobos() {
+        return default;
+    }
+    intern_spawn_queue_names(names, rules, interner)
+        .get(index)
+        .copied()
+        .unwrap_or(default)
+}
+
+fn queue_refill_type_names(
+    names: &[String],
+    rules: &RuleSet,
+    interner: &mut crate::sim::intern::StringInterner,
+    existing: &[Option<InternedId>],
+    default: InternedId,
+) -> InternedId {
+    if !rules.phobos() {
+        return default;
+    }
+    let queue = intern_spawn_queue_names(names, rules, interner);
+    if queue.is_empty() {
+        return default;
+    }
+    let mut counts: Vec<(InternedId, usize)> = Vec::new();
+    for ty in existing.iter().flatten() {
+        if let Some(entry) = counts.iter_mut().find(|(id, _)| id == ty) {
+            entry.1 += 1;
+        } else {
+            counts.push((*ty, 1));
+        }
+    }
+    for ty in queue {
+        if let Some(entry) = counts.iter_mut().find(|(id, _)| *id == ty)
+            && entry.1 > 0
+        {
+            entry.1 -= 1;
+            continue;
+        }
+        return ty;
+    }
+    default
+}
+
 /// Build the manager state for a freshly constructed parent.
 ///
 /// Mirrors `TechnoClass::Init_Managers` (`0x006F3FF4`): the manager exists iff
@@ -340,11 +414,26 @@ pub fn init_spawn_manager(
     let kamikaze_wait_frames = rules.spawn_missile_wait_frames(spawn_type_name);
     let is_missile_spawn = kamikaze_wait_frames.is_some();
     let frame = frame as i32;
-    let slots = (0..obj.spawns_number.max(0) as usize)
-        // Slots enter Regenerating so the world-owned constructor
-        // transaction can fill them (`commit_spawn_manager_pool`). Native
-        // fills them in the manager constructor.
-        .map(|_| SpawnSlot::regenerating(frame, is_missile_spawn))
+    let slot_count = obj.spawns_number.max(0) as usize;
+    let initial_count = if rules.phobos() {
+        obj.phobos_spawner
+            .initial_spawns_number(obj.spawns_number)
+            .clamp(0, obj.spawns_number.max(0)) as usize
+    } else {
+        slot_count
+    };
+    let slots = (0..slot_count)
+        // Stock enters every slot Regenerating so the world-owned constructor
+        // transaction can fill it (`commit_spawn_manager_pool`). Phobos
+        // `InitialSpawnsNumber` leaves slots past the initial count empty with
+        // `SpawnTimer.Start(RegenRate)` (hook `0x6B6D44`).
+        .map(|index| {
+            if index < initial_count {
+                SpawnSlot::regenerating(frame, is_missile_spawn)
+            } else {
+                SpawnSlot::deferred_regenerating(frame, obj.spawn_regen_rate, is_missile_spawn)
+            }
+        })
         .collect();
 
     Some(Box::new(SpawnManagerState::constructed(
@@ -415,6 +504,12 @@ pub(crate) fn spawn_manager_ai(
         owner_id,
         UninitContext::new(rules).with_effects(frame_effects),
     ) {
+        // Phobos `TechnoExt::OnEarlyUpdate` -> `ApplySpawnLimitRange`: a live
+        // target farther than the spawner weapon range is reset before the
+        // manager's own AI pass.
+        if rules.phobos() && host.spawner_limit_range_exceeded() {
+            clear_all_targets(&mut host);
+        }
         // The native range check (0x006B7B43) runs only on leaving Idle.
         // Check again before the wing can renew a pursuit or turn back
         // from its return flight. A cleared target uses the normal recall.
@@ -461,6 +556,22 @@ pub(crate) fn commit_spawn_manager_pool(
     rules: &RuleSet,
     frame_effects: &mut FrameEffects<'_>,
 ) {
+    let initial_count = {
+        let owner_type = substrate
+            .entities
+            .get(owner_id)
+            .and_then(|owner| interner.object_type(owner.type_ref(), rules));
+        match owner_type {
+            Some(obj) if rules.phobos() => {
+                obj.phobos_spawner
+                    .initial_spawns_number(obj.spawns_number)
+                    .clamp(0, obj.spawns_number.max(0)) as usize
+            }
+            _ => substrate
+                .spawn_manager(owner_id)
+                .map_or(0, |manager| manager.slots().len()),
+        }
+    };
     let Some(mut host) = PoolSpawn::new(
         substrate,
         interner,
@@ -475,9 +586,10 @@ pub(crate) fn commit_spawn_manager_pool(
     ) else {
         return;
     };
-    for index in 0..host.manager_ref().slots().len() {
+    for index in 0..initial_count.min(host.manager_ref().slots().len()) {
         if host.manager_ref().slots()[index].spawn().is_none() {
-            fill_slot(&mut host, index);
+            let spawn_type = host.initial_child_spawn_type(index);
+            fill_slot_with_spawn_type(&mut host, index, spawn_type);
         }
     }
 }
@@ -619,10 +731,19 @@ pub(crate) fn convert_spawn_manager(
     if let Some(entity) = sim.substrate.entities.get_mut(owner_id) {
         let _ = entity.note_names();
     }
+    let initial_count = if rules.phobos() {
+        destination
+            .phobos_spawner
+            .initial_spawns_number(destination.spawns_number)
+            .clamp(0, destination.spawns_number.max(0)) as usize
+    } else {
+        destination.spawns_number.max(0) as usize
+    };
     sim.substrate.spawn_managers.install(owner_id, *constructed);
     if let Some(mut host) = WorldSpawn::new(sim, owner_id, context) {
-        for index in 0..host.manager_ref().slots().len() {
-            fill_slot(&mut host, index);
+        for index in 0..initial_count.min(host.manager_ref().slots().len()) {
+            let spawn_type = host.initial_child_spawn_type(index);
+            fill_slot_with_spawn_type(&mut host, index, spawn_type);
         }
     }
 }
@@ -726,6 +847,36 @@ impl<'a, 'c> WorldSpawn<'a, 'c> {
         }
     }
 
+    /// Phobos `SpawnManagerClass_AI_UseTurretFacing` (`0x6B74F0`): the launch
+    /// direction is the owner's turret facing when `HasTurret()` and
+    /// `Spawner.UseTurretFacing` are true, else its body facing.
+    fn owner_launch_facing_dir(&self, frame: u32, rules: &RuleSet) -> Option<u8> {
+        if rules.phobos()
+            && let Some(owner) = self.sim.substrate.entities.get(self.owner_id)
+            && let Some(obj) = self.owner_type()
+            && obj.phobos_spawner.use_turret_facing(&rules.phobos_globals)
+        {
+            let has_turret = if owner.category().is_structure() {
+                owner
+                    .building_upgrades()
+                    .has_turret(obj, rules, &self.sim.interner)
+            } else {
+                obj.has_turret
+            };
+            if has_turret {
+                let raw = owner
+                    .barrel_facing
+                    .as_ref()
+                    .map_or(0, |barrel| barrel.current(frame));
+                return Some(crate::util::direction_tables::round_facing16_to_8(raw));
+            }
+        }
+        self.sim
+            .substrate
+            .entities
+            .body_facing_dir(self.owner_id, frame)
+    }
+
     fn destroy_spawn_child(&mut self, child: u64) {
         let rules = self.context.rules();
         let registry = self.context.registry();
@@ -765,6 +916,70 @@ impl<'a, 'c> WorldSpawn<'a, 'c> {
         let rules = self.context.rules();
         let owner = self.sim.substrate.entities.get(self.owner_id)?;
         self.sim.object_type(owner.type_ref(), rules)
+    }
+
+    /// Phobos `TechnoExt::ApplySpawnLimitRange`: whether the owner's live
+    /// manager target lies beyond its spawner-weapon range plus
+    /// `Spawner.ExtraLimitRange` cells.
+    fn spawner_limit_range_exceeded(&self) -> bool {
+        let rules = self.context.rules();
+        if !rules.phobos() {
+            return false;
+        }
+        let Some(owner_type) = self.owner_type() else {
+            return false;
+        };
+        if !owner_type.phobos_spawner.limit_range {
+            return false;
+        }
+        let Some(target) = self.manager_ref().current_target() else {
+            return false;
+        };
+        let Some(owner) = self.sim.substrate.entities.get(self.owner_id) else {
+            return false;
+        };
+        let elite =
+            owner.veterancy.rank_kind() == crate::sim::combat::veterancy::VeterancyRank::Elite;
+        let multi_weapon = owner_type.multi_weapon_active(rules)
+            || (owner_type.turret_count > 0 && owner_type.weapon_count > 0);
+        let weapon_count = if multi_weapon {
+            owner_type.weapon_count.max(0) as usize
+        } else {
+            2
+        };
+        let weapon_name = |index: usize| -> Option<&str> {
+            if elite
+                && let Some(name) = owner_type.elite_weapon_at(index)
+                && rules.weapon(name).is_some()
+            {
+                return Some(name);
+            }
+            owner_type.weapon_at(index)
+        };
+        let mut range = 0i32;
+        for index in 0..weapon_count {
+            if let Some(weapon) = weapon_name(index).and_then(|name| rules.weapon(name))
+                && weapon.spawner
+                && weapon.range_leptons > range
+            {
+                range = weapon.range_leptons;
+            }
+        }
+        range = range.wrapping_add(
+            owner_type
+                .phobos_spawner
+                .extra_limit_range
+                .wrapping_mul(crate::util::lepton::LEPTONS_PER_CELL_I32),
+        );
+        let distance = crate::sim::combat::object_distance_to(
+            self.owner_id,
+            &target,
+            &self.sim.substrate.entities,
+            &self.sim.terrain_objects,
+            &self.sim.projectiles,
+            self.sim.map.resolved_terrain.as_ref(),
+        );
+        distance.is_some_and(|distance| distance > range)
     }
 
     /// Whether the target is still in the carrier's range for aircraft that
@@ -847,7 +1062,52 @@ impl SpawnFill for WorldSpawn<'_, '_> {
         )
     }
 
-    fn create_child(&mut self) -> Option<u64> {
+    fn initial_child_spawn_type(&mut self, index: usize) -> InternedId {
+        let rules = self.context.rules();
+        let default = self.manager_ref().spawn_type();
+        let Some(names) = self
+            .sim
+            .substrate
+            .entities
+            .get(self.owner_id)
+            .and_then(|owner| {
+                let obj = self.sim.interner.object_type(owner.type_ref(), rules)?;
+                Some(obj.phobos_spawner.spawns_queue.clone())
+            })
+        else {
+            return default;
+        };
+        queue_initial_type_names(&names, rules, &mut self.sim.interner, index, default)
+    }
+
+    fn fill_child_spawn_type(&mut self, _index: usize) -> InternedId {
+        let rules = self.context.rules();
+        let default = self.manager_ref().spawn_type();
+        let Some(names) = self
+            .sim
+            .substrate
+            .entities
+            .get(self.owner_id)
+            .and_then(|owner| {
+                let obj = self.sim.interner.object_type(owner.type_ref(), rules)?;
+                Some(obj.phobos_spawner.spawns_queue.clone())
+            })
+        else {
+            return default;
+        };
+        let existing: Vec<Option<InternedId>> = self
+            .manager_ref()
+            .slots()
+            .iter()
+            .map(|slot| {
+                slot.spawn()
+                    .and_then(|id| self.sim.substrate.entities.get(id).map(|e| e.type_ref()))
+            })
+            .collect();
+        queue_refill_type_names(&names, rules, &mut self.sim.interner, &existing, default)
+    }
+
+    fn create_child(&mut self, spawn_type: InternedId) -> Option<u64> {
         let rules = self.context.rules();
         let order = ChildOrder::of(
             &mut self.sim.substrate,
@@ -855,6 +1115,7 @@ impl SpawnFill for WorldSpawn<'_, '_> {
             &self.sim.session,
             rules,
             self.owner_id,
+            spawn_type,
         )?;
         self.sim.construct_resolved_object_limbo_at_height(
             order.object,
@@ -1033,13 +1294,9 @@ impl SpawnHost for WorldSpawn<'_, '_> {
         };
         let owner_position = owner.position;
         // The Unlimbo direction: the owner's PrimaryFacing `Current()` rounded
-        // to a DirType (`0x006B74E9..0x006B74FC`).
-        let Some(launch_dir) = self
-            .sim
-            .substrate
-            .entities
-            .body_facing_dir(self.owner_id, frame)
-        else {
+        // to a DirType (`0x006B74E9..0x006B74FC`), or Phobos's
+        // SecondaryFacing current value when `Spawner.UseTurretFacing`.
+        let Some(launch_dir) = self.owner_launch_facing_dir(frame, rules) else {
             return;
         };
         let Some(launch) = launch_coordinate(
@@ -1273,6 +1530,18 @@ impl SpawnHost for WorldSpawn<'_, '_> {
         );
     }
 
+    fn queue_mission_now(&mut self, child: u64, mission: MissionType) {
+        let _ = self.sim.mission_queue_exact(
+            child,
+            crate::sim::mission::MissionId::from_known(mission),
+            1,
+            self.sim.session.binary_frame(),
+            &crate::sim::mission::authority::LiveReadyInputProvider {
+                rules: self.context.rules(),
+            },
+        );
+    }
+
     fn assign_target(&mut self, child: u64, target: Option<TargetKind>) {
         let _ = self.sim.assign_target_represented(
             child,
@@ -1313,6 +1582,232 @@ impl SpawnHost for WorldSpawn<'_, '_> {
 
     fn kamikaze_remove(&mut self, child: u64) {
         self.sim.kamikaze.remove(child);
+    }
+
+    fn spawner_delay_frames_override(&self) -> Option<i32> {
+        let rules = self.context.rules();
+        rules
+            .phobos()
+            .then(|| {
+                self.owner_type()
+                    .and_then(|obj| obj.phobos_spawner.delay_frames)
+            })
+            .flatten()
+    }
+
+    fn attack_immediately(&self) -> bool {
+        let rules = self.context.rules();
+        rules.phobos()
+            && self
+                .owner_type()
+                .is_some_and(|obj| obj.phobos_spawner.attack_immediately(&rules.phobos_globals))
+    }
+
+    fn should_recycle(&self, child: u64) -> bool {
+        let rules = self.context.rules();
+        if !rules.phobos() {
+            return self.child_cell(child) == self.owner_cell()
+                && self.child_height_over_owner(child) < DOCK_HEIGHT_EPSILON_LEPTONS;
+        }
+        let Some(owner_type) = self.owner_type() else {
+            return false;
+        };
+        let spawner = &owner_type.phobos_spawner;
+        let Some((child_coord, _)) = self.sim.substrate.entities.get_with_status(child) else {
+            return false;
+        };
+        let child_coord = child_coord.position;
+        let Some((owner, _status)) = self.sim.substrate.entities.get_with_status(self.owner_id)
+        else {
+            return false;
+        };
+        let owner_coord = crate::sim::movement::ground_pose::position_world_coord(&owner.position);
+        let on_turret = spawner.recycle_on_turret(&rules.phobos_globals);
+        let recycle_point = if spawner.has_recycle_coord() {
+            let fire = crate::sim::combat::fire_coord::FireSource::of_entity(
+                owner,
+                self.sim
+                    .substrate
+                    .entities
+                    .body_facing(self.owner_id)
+                    .unwrap_or_default(),
+                self.sim.substrate.entities.attack_target_of(self.owner_id),
+            );
+            crate::sim::combat::fire_coord::laser_trail_coordinate(
+                &self.sim.substrate.entities,
+                &self.sim.interner,
+                &self.sim.terrain_objects,
+                self.sim.map.resolved_terrain.as_ref(),
+                self.sim.session.binary_frame(),
+                rules,
+                &fire,
+                owner_type,
+                spawner.recycle_coord,
+                on_turret,
+            )
+        } else {
+            crate::sim::projectile::ProjectileCoord::new(
+                owner_coord.x,
+                owner_coord.y,
+                owner_coord.z,
+            )
+        };
+        let child_position = crate::sim::movement::ground_pose::position_world_coord(&child_coord);
+        let dx = child_position.x.wrapping_sub(recycle_point.x);
+        let dy = child_position.y.wrapping_sub(recycle_point.y);
+        let dz = child_position.z.wrapping_sub(recycle_point.z);
+        let range = spawner.recycle_range(&rules.phobos_globals);
+        if range < 0 {
+            if owner.category().is_structure() {
+                dx <= 182 && dy <= 182 && dz < 20
+            } else {
+                self.child_cell(child) == self.owner_cell() && dz < 20
+            }
+        } else {
+            let distance = (f64::from(dx) * f64::from(dx)
+                + f64::from(dy) * f64::from(dy)
+                + f64::from(dz) * f64::from(dz))
+            .sqrt();
+            distance <= f64::from(range)
+        }
+    }
+
+    fn prepare_recycle(&mut self, child: u64) {
+        let rules = self.context.rules();
+        if !rules.phobos() {
+            return;
+        }
+        let spawner = self.owner_type().map(|obj| obj.phobos_spawner.clone());
+        let Some(spawner) = spawner else {
+            return;
+        };
+        let Some((location, child_type, owner_house)) =
+            self.sim.substrate.entities.get(child).map(|entity| {
+                let coord =
+                    crate::sim::movement::ground_pose::position_world_coord(&entity.position);
+                (coord, entity.type_ref(), entity.owner())
+            })
+        else {
+            return;
+        };
+        let _ = child_type;
+        if !spawner.recycle_anim.is_empty()
+            && let Some(anim_type) = crate::sim::anim_class::pick_random_anim_type(
+                &mut self.sim.interner,
+                &mut self.sim.scenario_rng,
+                rules,
+                &spawner.recycle_anim,
+            )
+        {
+            crate::sim::anim_class::spawn_named_anim_with_owner(
+                self.sim.object_placement_scope_depth(),
+                &mut self.sim.substrate,
+                &mut self.sim.interner,
+                &mut self.sim.terrain_objects,
+                &self.sim.ore_growth_config,
+                &mut self.sim.ore_growth_state,
+                &self.sim.session,
+                &mut self.sim.scenario_rng,
+                &mut self.sim.native_unique_ids,
+                &mut self.sim.lifecycle_test_events,
+                &mut self.sim.sound_events,
+                &mut self.sim.projectiles,
+                &mut self.sim.map.resolved_terrain,
+                &self.sim.map.shared_cell_dummy,
+                &mut self.sim.map.overlay_grid,
+                &mut self.sim.map.smudge_grid,
+                &mut self.sim.dirty_cells,
+                &mut self.sim.alpha_shapes,
+                rules,
+                anim_type,
+                crate::sim::anim_class::AnimWorldCoord {
+                    x: location.x,
+                    y: location.y,
+                    z: location.z,
+                },
+                0,
+                0x600,
+                0,
+                crate::sim::anim_class::NamedAnimOwner::PhobosRandomAnimWithInvoker {
+                    owner: Some(owner_house),
+                    invoker: Some(child),
+                    invoker_house: Some(owner_house),
+                    owned_object: false,
+                    houses: &self.sim.houses,
+                },
+            );
+        }
+        let Some(owner_coord) =
+            self.sim.substrate.entities.get(self.owner_id).map(|owner| {
+                crate::sim::movement::ground_pose::position_world_coord(&owner.position)
+            })
+        else {
+            return;
+        };
+        crate::sim::movement::ground_pose::foot_set_location(
+            &mut self.sim.substrate.entities,
+            child,
+            crate::sim::components::DriveCoord {
+                x: owner_coord.x,
+                y: owner_coord.y,
+                z: owner_coord.z,
+            },
+            rules,
+            &self.sim.interner,
+        );
+    }
+
+    fn promote_spawns(&mut self) {
+        let rules = self.context.rules();
+        if !rules.phobos() {
+            return;
+        }
+        let applies = self.owner_type().is_some_and(|obj| {
+            obj.phobos_spawner
+                .promote_include_spawns(&rules.phobos_globals)
+        });
+        if !applies {
+            return;
+        }
+        let Some(owner_vet) = self
+            .sim
+            .substrate
+            .entities
+            .get(self.owner_id)
+            .map(|owner| owner.veterancy.raw())
+        else {
+            return;
+        };
+        let children: Vec<u64> = self
+            .manager_ref()
+            .slots()
+            .iter()
+            .filter_map(SpawnSlot::spawn)
+            .collect();
+        let owner_value = f32::from_bits(owner_vet.bits());
+        for child in children {
+            let Some(child_vet) = self
+                .sim
+                .substrate
+                .entities
+                .get(child)
+                .map(|entity| entity.veterancy.raw())
+            else {
+                continue;
+            };
+            let child_value = f32::from_bits(child_vet.bits());
+            if child_value < owner_value {
+                let diff = owner_value - child_value;
+                if let Some(veterancy) = self.sim.veterancy_mut(child) {
+                    veterancy.add_promotion_experience(
+                        crate::util::native_x87::NativeF64Bits::from_bits(
+                            f64::from(diff).to_bits(),
+                        ),
+                        rules.general.veteran_cap,
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -1385,7 +1880,50 @@ impl SpawnFill for PoolSpawn<'_, '_> {
         )
     }
 
-    fn create_child(&mut self) -> Option<u64> {
+    fn initial_child_spawn_type(&mut self, index: usize) -> InternedId {
+        let rules = self.context.rules();
+        let default = self.manager_ref().spawn_type();
+        let Some(names) = self
+            .substrate
+            .entities
+            .get(self.owner_id)
+            .and_then(|owner| {
+                let obj = self.interner.object_type(owner.type_ref(), rules)?;
+                Some(obj.phobos_spawner.spawns_queue.clone())
+            })
+        else {
+            return default;
+        };
+        queue_initial_type_names(&names, rules, &mut *self.interner, index, default)
+    }
+
+    fn fill_child_spawn_type(&mut self, _index: usize) -> InternedId {
+        let rules = self.context.rules();
+        let default = self.manager_ref().spawn_type();
+        let Some(names) = self
+            .substrate
+            .entities
+            .get(self.owner_id)
+            .and_then(|owner| {
+                let obj = self.interner.object_type(owner.type_ref(), rules)?;
+                Some(obj.phobos_spawner.spawns_queue.clone())
+            })
+        else {
+            return default;
+        };
+        let existing: Vec<Option<InternedId>> = self
+            .manager_ref()
+            .slots()
+            .iter()
+            .map(|slot| {
+                slot.spawn()
+                    .and_then(|id| self.substrate.entities.get(id).map(|e| e.type_ref()))
+            })
+            .collect();
+        queue_refill_type_names(&names, rules, &mut *self.interner, &existing, default)
+    }
+
+    fn create_child(&mut self, spawn_type: InternedId) -> Option<u64> {
         let rules = self.context.rules();
         let order = ChildOrder::of(
             &mut *self.substrate,
@@ -1393,6 +1931,7 @@ impl SpawnFill for PoolSpawn<'_, '_> {
             self.session,
             rules,
             self.owner_id,
+            spawn_type,
         )?;
         construct_resolved_object_limbo_at_height(
             &mut *self.substrate,
@@ -1517,8 +2056,8 @@ impl<'r> ChildOrder<'r> {
         session: &crate::sim::scenario_session::ScenarioSession,
         rules: &'r RuleSet,
         owner_id: u64,
+        spawn_type: InternedId,
     ) -> Option<Self> {
-        let spawn_type = substrate.opened_spawn_manager_mut(owner_id).spawn_type();
         let owner = substrate.entities.get(owner_id)?;
         let house = owner.owner();
         let (rx, ry, z) = (owner.position.rx(), owner.position.ry(), owner.position.z());

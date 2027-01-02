@@ -76,6 +76,49 @@ fn latch_unloading_image(sim: &mut Simulation, id: u64, image: &str) {
 }
 
 #[test]
+fn aircraft_condition_models_follow_health_and_phobos_switch() {
+    let art = IniFile::from_str("[JET]\nVoxel=yes\n[JET_Y]\nVoxel=yes\n[JET_R]\nVoxel=yes\n");
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(
+            "[General]\nPhobos=yes\n\
+             [AudioVisual]\nConditionYellow=50%\nConditionRed=25%\n\
+             [AircraftTypes]\n0=JET\n1=JET_Y\n2=JET_R\n\
+             [JET]\nStrength=100\nImage.ConditionYellow=JET_Y\nImage.ConditionRed=JET_R\n\
+             [JET_Y]\nStrength=100\n[JET_R]\nStrength=100\n",
+        ),
+        &art,
+    )
+    .expect("aircraft condition rules parse");
+    rules.install_art_fixture(crate::rules::art_data::ArtRegistry::from_ini(&art));
+    assert!(rules.phobos());
+    let mut sim = Simulation::new();
+    let id = sim
+        .spawn_object_limbo_at_height("JET", "Americans", 10, 10, 0, 0, &rules)
+        .expect("JET spawned");
+    let frame = sim.session().binary_frame();
+    let observer = crate::render::draw_state::ObserverDrawContext::default();
+    let mut actor = ObjectRecord::of_test_sim(&sim, &rules, id);
+    let model = |actor: &ObjectRecord, rules: &RuleSet| {
+        drawn_model_id(actor, sim.interner(), Some(rules), frame, observer).into_owned()
+    };
+    actor.health = crate::sim::combat::Health::new(100);
+    assert_eq!(model(&actor, &rules), "JET");
+    actor.health = crate::sim::combat::Health::new(50);
+    assert_eq!(
+        model(&actor, &rules),
+        "JET_Y",
+        "at ConditionYellow is yellow"
+    );
+    actor.health = crate::sim::combat::Health::new(26);
+    assert_eq!(model(&actor, &rules), "JET_Y");
+    actor.health = crate::sim::combat::Health::new(25);
+    assert_eq!(model(&actor, &rules), "JET_R", "at ConditionRed is red");
+    let mut off = rules.clone();
+    off.set_phobos_for_test(false);
+    assert_eq!(model(&actor, &off), "JET");
+}
+
+#[test]
 fn the_turret_split_follows_the_drawn_model_not_the_objects_turret() {
     // The atlas seeds what the voxel catalog binds (`seed_layers_for`): a type
     // whose Rules section gamemd reads (an empty one never is, 0x00712194)

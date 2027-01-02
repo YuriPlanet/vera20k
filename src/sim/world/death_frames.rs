@@ -90,7 +90,7 @@ impl Simulation {
         if !ended {
             return false;
         }
-        self.unit_death_explosion(rules, id, &mut Vec::new(), registry, effects);
+        self.unit_death_explosion(rules, id, None, &mut Vec::new(), registry, effects);
         self.foot_mark_remove(id, rules, registry);
         self.uninit_with_context(id, UninitContext::new(rules).with_effects(effects));
         true

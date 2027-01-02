@@ -129,6 +129,27 @@ fn authored_retail_trailer_keeps_global_cadence_and_outlives_its_aircraft() {
     assert!(sim.anim(first_id).is_none() && sim.anim(last_id).is_none());
 }
 
+#[test]
+fn phobos_aircraft_trailer_takes_the_aircraft_owner_invoker_and_trailer_flag() {
+    let Some((mut sim, mut rules, plane)) = retail_trailer_world("SMKPUFF", 2) else {
+        return;
+    };
+    rules.set_phobos_for_test(true);
+    let owner = sim.substrate.entities.get(plane).unwrap().owner();
+    assert!(
+        sim.advance_tick(&[], Some(&rules), None, None, 67)
+            .frame_committed
+    );
+    assert!(
+        sim.advance_tick(&[], Some(&rules), None, None, 67)
+            .frame_committed
+    );
+    let (_, anim) = sim.anims().next().expect("due aircraft emits its trailer");
+    assert_eq!(anim.owner_house(), Some(owner));
+    assert_eq!(anim.invoker(), Some(plane));
+    assert_eq!(anim.invoker_house(), Some(owner));
+}
+
 /// AircraftAI414EFC skips division for null Trailer. Reached IDIV414F06
 /// rejects zero and signed overflow before Anim421EA0 spends an ID or RNG.
 #[test]

@@ -139,6 +139,16 @@ pub struct PhobosGlobals {
     pub passengers_sync_owner: bool,
     /// `[General] Passengers.SyncOwner.RevertOnExit=`, default **yes**.
     pub passengers_sync_owner_revert_on_exit: bool,
+    /// `[General] Spawner.AttackImmediately=`, default **no**.
+    pub spawner_attack_immediately: bool,
+    /// `[General] Spawner.UseTurretFacing=`, default **no**.
+    pub spawner_use_turret_facing: bool,
+    /// `[General] Spawner.RecycleRange=`, default -1 leptons (no custom range).
+    pub spawner_recycle_range: i32,
+    /// `[General] Spawner.RecycleOnTurret=`, default **no**.
+    pub spawner_recycle_on_turret: bool,
+    /// `[General] Promote.IncludeSpawns=`, default **no**.
+    pub promote_include_spawns: bool,
 }
 
 impl Default for PhobosGlobals {
@@ -175,6 +185,11 @@ impl Default for PhobosGlobals {
             open_topped_decloak_to_fire: false,
             passengers_sync_owner: false,
             passengers_sync_owner_revert_on_exit: true,
+            spawner_attack_immediately: false,
+            spawner_use_turret_facing: false,
+            spawner_recycle_range: -1,
+            spawner_recycle_on_turret: false,
+            promote_include_spawns: false,
         }
     }
 }
@@ -421,6 +436,39 @@ impl PhobosGlobals {
                     )
                 },
             ),
+            spawner_attack_immediately: general.map_or(
+                defaults.spawner_attack_immediately,
+                |section| {
+                    section.read_phobos_bool(
+                        "Spawner.AttackImmediately",
+                        defaults.spawner_attack_immediately,
+                    )
+                },
+            ),
+            spawner_use_turret_facing: general.map_or(
+                defaults.spawner_use_turret_facing,
+                |section| {
+                    section.read_phobos_bool(
+                        "Spawner.UseTurretFacing",
+                        defaults.spawner_use_turret_facing,
+                    )
+                },
+            ),
+            spawner_recycle_range: general.map_or(defaults.spawner_recycle_range, |section| {
+                section.read_phobos_leptons("Spawner.RecycleRange", defaults.spawner_recycle_range)
+            }),
+            spawner_recycle_on_turret: general.map_or(
+                defaults.spawner_recycle_on_turret,
+                |section| {
+                    section.read_phobos_bool(
+                        "Spawner.RecycleOnTurret",
+                        defaults.spawner_recycle_on_turret,
+                    )
+                },
+            ),
+            promote_include_spawns: general.map_or(defaults.promote_include_spawns, |section| {
+                section.read_phobos_bool("Promote.IncludeSpawns", defaults.promote_include_spawns)
+            }),
         }
     }
 
@@ -472,6 +520,11 @@ impl PhobosGlobals {
         gameplay.open_topped_decloak_to_fire = false;
         gameplay.passengers_sync_owner = false;
         gameplay.passengers_sync_owner_revert_on_exit = true;
+        gameplay.spawner_attack_immediately = false;
+        gameplay.spawner_use_turret_facing = false;
+        gameplay.spawner_recycle_range = -1;
+        gameplay.spawner_recycle_on_turret = false;
+        gameplay.promote_include_spawns = false;
         let mut defaults = Self::default();
         defaults.type_select_use_ifv_mode = false;
         defaults.building_guard_retry_delay = None;

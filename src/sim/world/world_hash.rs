@@ -1087,6 +1087,10 @@ fn hash_particle_systems(particle_systems: &ParticleSystemStore, hasher: &mut im
         sys.spark_spawn_frames().hash(hasher);
         sys.target_ref().hash(hasher);
         sys.owner_entity().hash(hasher);
+        if let Some(owner_anim) = sys.owner_anim() {
+            b"particle-owner-anim-v1".hash(hasher);
+            owner_anim.hash(hasher);
+        }
         sys.target_coords().to_array().hash(hasher);
         sys.owner_house().hash(hasher);
         sys.particles().len().hash(hasher);
@@ -1637,13 +1641,17 @@ fn entity_digest(
     damage_fires: &vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires,
     rocking: Option<&crate::sim::rocking::RockingState>,
     berserk: vera20k_sim_world::sim::combat::BerserkState,
-    low_bridge_tube_state: Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
+    low_bridge_tube_state: Option<
+        vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState,
+    >,
     gattling: &vera20k_sim_world::sim::combat::gattling_state::GattlingState,
     kratos_aircraft_attitude: Option<
-        vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude
+        vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude,
     >,
     rare_links: &vera20k_sim_world::sim::game_entity_state::RareEntityLinks,
-    invulnerability: Option<vera20k_sim_world::sim::superweapon::invulnerability_state::InvulnerabilityState>,
+    invulnerability: Option<
+        vera20k_sim_world::sim::superweapon::invulnerability_state::InvulnerabilityState,
+    >,
     foot_air: vera20k_sim_world::sim::game_entity::foot_air_state::FootAirState,
     parasite: &vera20k_sim_world::sim::combat::parasite_state::FootParasite,
     production_start_price: i32,

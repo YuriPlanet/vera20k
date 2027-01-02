@@ -135,6 +135,11 @@ pub struct DeathAnimSpawn {
     pub invoker: Option<(u64, InternedId)>,
     /// The victim House the anim's `CreateUnit.Owner` selector reads.
     pub victim_house: Option<InternedId>,
+    /// The killing House `ProcessDestroyAnims(pThis, pKiller)` passes as
+    /// `SetAnimOwnerHouseKind`'s `pInvoker` (attacker owner, else
+    /// `receiveDamageArgs.SourceHouse`); `Killer` and `Invoker` selectors read
+    /// it while the anim's stored invoker remains the destroyed unit.
+    pub killer_house: Option<InternedId>,
     /// The destroyed unit's body `DirType` (`Raw >> 8`).
     pub death_facing: Option<u8>,
     /// Whether the destroyed unit had a turret, and its secondary facing.
@@ -159,6 +164,7 @@ impl DeathAnimSpawn {
             follow_up: None,
             invoker: None,
             victim_house: None,
+            killer_house: None,
             death_facing: None,
             death_has_turret: false,
             death_turret_facing: None,
@@ -698,8 +704,8 @@ pub(crate) fn admit_death_anim(
             type_id,
             rules,
             victim,
-            None,
-            None,
+            spawn.killer_house,
+            spawn.killer_house,
             victim,
             victim,
         );
@@ -1002,6 +1008,7 @@ impl<'r> UnitDeath<'r> {
         frame: u32,
         rules: &'r RuleSet,
         unit_id: u64,
+        killer_house: Option<InternedId>,
     ) -> Option<Self> {
         let entity = entities.get(unit_id)?;
         let object = interner.object_type(entity.type_ref(), rules)?;
@@ -1016,6 +1023,7 @@ impl<'r> UnitDeath<'r> {
         if rules.phobos() {
             destroy.invoker = Some((unit_id, owner_house));
             destroy.victim_house = Some(owner_house);
+            destroy.killer_house = killer_house;
             destroy.death_facing = entities.body_facing_byte(unit_id, frame);
             destroy.death_has_turret = object.has_turret;
             if object.has_turret {
@@ -1082,6 +1090,7 @@ impl Simulation {
         &mut self,
         rules: &RuleSet,
         unit_id: u64,
+        killer_house: Option<InternedId>,
         anims: &mut Vec<ExplosionEffect>,
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
@@ -1092,6 +1101,7 @@ impl Simulation {
             self.session.binary_frame(),
             rules,
             unit_id,
+            killer_house,
         ) else {
             return;
         };

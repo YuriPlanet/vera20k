@@ -322,6 +322,9 @@ pub(crate) struct ExitFacts {
     pub loaner: bool,
     /// Phobos `MegaMissionIsAttackMove() && MegaDestination`.
     pub attack_move_destination: bool,
+    /// Phobos `AircraftClass_Mission_Attack_ReturnToSpawnOwner`
+    /// (`0x418CF3`): Phobos is active and this aircraft has a `SpawnOwner`.
+    pub spawn_owner: bool,
 }
 
 /// What state 10 does beyond its own writes.
@@ -338,6 +341,12 @@ pub(crate) trait ExitHost {
     /// Phobos `TechnoClass::TryNextPlanningTokenNode` (`0x006385C0`) before
     /// state 10's idle call. True when a node was started.
     fn try_next_planning_node(&mut self) -> bool {
+        false
+    }
+    /// Phobos `AircraftClass_Mission_Attack_ReturnToSpawnOwner`
+    /// (`0x418CF3`): sets the SpawnOwner destination and queues Move instead
+    /// of the idle/planning exit. True when a SpawnOwner was handled.
+    fn return_to_spawn_owner(&mut self) -> bool {
         false
     }
     /// Phobos `0x418CD1` attack-move branch: clear the archive, then
@@ -384,10 +393,14 @@ pub(crate) fn exit_visit(facts: &ExitFacts, host: &mut impl ExitHost) -> Visit {
     if facts.airstrike && facts.ammo > 0 {
         host.retreat();
     } else {
-        // Phobos `0x418CF3` PlanningFix: with rounds left, a planning node
-        // replaces Enter_Idle_Mode. This has to run before the idle call:
-        // state 10 clears Aircraft+0x6D5, so Enter_Idle_Mode itself starts no
-        // node here.
+        // Phobos `0x418CF3` ReturnToSpawnOwner / PlanningFix: a spawned
+        // aircraft returns to its SpawnOwner; otherwise with rounds left a
+        // planning node replaces Enter_Idle_Mode. This has to run before the
+        // idle call: state 10 clears Aircraft+0x6D5, so Enter_Idle_Mode itself
+        // starts no node here.
+        if facts.spawn_owner && host.return_to_spawn_owner() {
+            return Visit::to(10, 1);
+        }
         if facts.ammo > 0 && host.try_next_planning_node() {
             return Visit::to(10, 1);
         }

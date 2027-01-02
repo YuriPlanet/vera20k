@@ -1560,6 +1560,59 @@ impl RulesPassProcessor {
         {
             self.family_mut(family)[index].techno_references.spawns = aircraft;
         }
+        if phobos_read_enabled {
+            let (spawns_queue, spawner_recycle_anim, image_condition_yellow, image_condition_red) =
+                crate::rules::phobos_switch::phobos_read(|| {
+                    let spawns_queue = self.resolve_existing_list_from(
+                        raw,
+                        "Spawns.Queue",
+                        RulesTypeFamily::Aircraft,
+                        2048,
+                    );
+                    let spawner_recycle_anim = self.resolve_existing_list_from(
+                        raw,
+                        "Spawner.RecycleAnim",
+                        RulesTypeFamily::Animation,
+                        2048,
+                    );
+                    let read_techno = |key: &str| {
+                        let name = raw.read_name(key, 2048)?;
+                        if name.eq_ignore_ascii_case("<default>")
+                            || crate::rules::ini_parser::is_native_none_type_name(name)
+                        {
+                            return Some(None);
+                        }
+                        self.find_existing_techno_type(name).map(Some)
+                    };
+                    let image_condition_yellow = read_techno("Image.ConditionYellow");
+                    let image_condition_red = read_techno("Image.ConditionRed");
+                    (
+                        spawns_queue,
+                        spawner_recycle_anim,
+                        image_condition_yellow,
+                        image_condition_red,
+                    )
+                });
+            let references = &mut self.family_mut(family)[index].techno_references;
+            if let Some(queue) = spawns_queue {
+                references.spawns_queue = queue;
+            }
+            if let Some(anims) = spawner_recycle_anim {
+                references.spawner_recycle_anim = anims;
+            }
+            if let Some(reference) = image_condition_yellow {
+                references.image_condition_yellow = reference;
+            }
+            if let Some(reference) = image_condition_red {
+                references.image_condition_red = reference;
+            }
+        } else {
+            let references = &mut self.family_mut(family)[index].techno_references;
+            references.spawns_queue.clear();
+            references.spawner_recycle_anim.clear();
+            references.image_condition_yellow = None;
+            references.image_condition_red = None;
+        }
         // Original ReadINI7147B4..7147C8 stores ReadInt5276D0 directly.
         // Missing sections never enter this reader; omitted keys retain the
         // prior value, including across process-resident registry handoffs.

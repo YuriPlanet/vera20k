@@ -3,9 +3,9 @@
 #[path = "jumpjet_flight.rs"]
 pub mod jumpjet_flight;
 
-use jumpjet_flight::{FlightOwnerKind, STATE_ASCEND, STATE_DESCEND};
 use super::state::coord_cell;
 use crate::sim::sim_geo::{DriveCoord, WorldCoordinate, cell_center};
+use jumpjet_flight::{FlightOwnerKind, STATE_ASCEND, STATE_DESCEND};
 
 /// Persistent jumpjet instance fields.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -173,6 +173,26 @@ impl JumpjetRuntime {
     /// take-off no longer starts from the link-time east.
     pub fn take_body_facing(&mut self, body: super::FacingClass, frame: u32) {
         self.flight.take_body_facing(body, frame);
+    }
+
+    /// `LocomotionFacing.SetCurrent(DirStruct(facing))` in Phobos
+    /// `TechnoTypeExt::CreateUnit` (`Ext/TechnoType/Body.cpp:686`).
+    pub fn set_locomotion_facing_current(&mut self, facing: u8, frame: u32) {
+        self.flight.set_facing_current(facing, frame);
+    }
+
+    /// Phobos CreateUnit BalloonHover branch: order the jumpjet to ascend in
+    /// place (`IsMoving=true`, `DestinationCoords=GetCoords()`,
+    /// `JumpjetStraightAscend=true`).
+    pub fn begin_straight_ascend(&mut self, current: DriveCoord) {
+        self.destination = current;
+        self.moving = true;
+        self.flight.set_straight_ascend(true);
+    }
+
+    /// See [`JumpjetFlight::straight_ascend`].
+    pub fn straight_ascend(&self) -> bool {
+        self.flight.straight_ascend()
     }
 
     pub fn set_type_flags(

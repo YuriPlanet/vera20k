@@ -496,6 +496,28 @@ const ART_PHOBOS_KEYS: &[&str] = &[
     "Tiled.AlignToCenter",
     "Translucency.Cloaked",
     "Translucency.Interpolation",
+    // AnimTypeExt unit spawning, attached particle system and per-house
+    // visibility keys.
+    "CreateUnit",
+    "CreateUnit.Owner",
+    "CreateUnit.RequireOwner",
+    "CreateUnit.RemapAnim",
+    "CreateUnit.Mission",
+    "CreateUnit.AIMission",
+    "CreateUnit.Facing",
+    "CreateUnit.RandomFacing",
+    "CreateUnit.InheritFacings",
+    "CreateUnit.InheritTurretFacings",
+    "CreateUnit.AlwaysSpawnOnGround",
+    "CreateUnit.SpawnParachutedInAir",
+    "CreateUnit.ConsiderPathfinding",
+    "CreateUnit.SpawnAnim",
+    "CreateUnit.SpawnHeight",
+    "AttachedSystem",
+    "VisibleTo",
+    "VisibleTo.ConsiderInvokerAsOwner",
+    "RestrictVisibilityIfCloaked",
+    "DetachOnCloak",
 ];
 
 fn art_phobos_key_prefix(key: &str) -> bool {
@@ -624,6 +646,43 @@ mod tests {
             !PhobosInputs::from_passes_with_art(&KeyReads::default(), PhobosSetting::Auto, &stock)
                 .decide(None, &KeyReads::default())
         );
+    }
+
+    #[test]
+    fn phobos_create_unit_and_visibility_art_keys_select_phobos() {
+        for key in [
+            "CreateUnit",
+            "CreateUnit.Owner",
+            "CreateUnit.RequireOwner",
+            "CreateUnit.RemapAnim",
+            "CreateUnit.Mission",
+            "CreateUnit.AIMission",
+            "CreateUnit.Facing",
+            "CreateUnit.RandomFacing",
+            "CreateUnit.InheritFacings",
+            "CreateUnit.InheritTurretFacings",
+            "CreateUnit.AlwaysSpawnOnGround",
+            "CreateUnit.SpawnParachutedInAir",
+            "CreateUnit.ConsiderPathfinding",
+            "CreateUnit.SpawnAnim",
+            "CreateUnit.SpawnHeight",
+            "AttachedSystem",
+            "VisibleTo",
+            "VisibleTo.ConsiderInvokerAsOwner",
+            "RestrictVisibilityIfCloaked",
+            "DetachOnCloak",
+        ] {
+            let art = IniFile::from_str(&format!("[ANIM]\n{key}=1\n"));
+            assert!(
+                art_phobos_input(&art).is_some(),
+                "{key} is a Phobos AnimTypeExt key"
+            );
+            assert!(
+                PhobosInputs::from_passes_with_art(&KeyReads::default(), PhobosSetting::Auto, &art)
+                    .decide(None, &KeyReads::default()),
+                "{key} must turn Phobos on"
+            );
+        }
     }
 
     #[test]

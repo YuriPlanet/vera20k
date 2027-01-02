@@ -1283,14 +1283,11 @@ pub(crate) fn unit_visitor<'a>(
                 let turret_index =
                     object_voxel_turret_index(model_object, entity.current_turret_index());
                 let model = models.get(type_str, turret_index, || {
-                    let turret_offset =
-                        art_reg
-                            .and_then(|art| drawn_model_art_entry(art, type_str, model_object))
-                            .map_or([0; 3], |entry| {
-                                entry.effective_turret_offset(
-                                    rules.is_some_and(|rules| rules.phobos()),
-                                )
-                            });
+                    let turret_offset = art_reg
+                        .and_then(|art| drawn_model_art_entry(art, type_str, model_object))
+                        .map_or([0; 3], |entry| {
+                            entry.effective_turret_offset(rules.is_some_and(|rules| rules.phobos()))
+                        });
                     let (body_frames, turret_frames) =
                         atlas.animation_counts(type_str, turret_index);
                     let voxel = hd_voxels.and_then(|_| rules?.loaded_voxel_model(type_str));
@@ -2336,6 +2333,8 @@ pub fn drawn_model_id<'a>(
         .and_then(|disguise| disguise.type_id())
     {
         Cow::Borrowed(interner.resolve(disguise_type))
+    } else if let Some(condition_model) = aircraft_condition_model(entity, object, rules) {
+        Cow::Borrowed(condition_model)
     } else if let Some(no_spawn_alt_type) = no_spawn_alt_type_id(
         object,
         rules,
@@ -2353,6 +2352,42 @@ pub fn drawn_model_id<'a>(
     } else {
         Cow::Borrowed(base_type)
     }
+}
+
+/// Phobos `Image.ConditionYellow=` / `Image.ConditionRed=`: an Aircraft
+/// draws another registered type while its health is at or below the
+/// respective `[AudioVisual]` threshold (red falls back to yellow, then the
+/// original type).
+fn aircraft_condition_model<'a>(
+    entity: &crate::app::presentation::frame::ObjectRecord,
+    object: Option<&'a crate::rules::object_type::ObjectType>,
+    rules: Option<&'a crate::rules::ruleset::RuleSet>,
+) -> Option<&'a str> {
+    let rules = rules.filter(|rules| rules.phobos())?;
+    let object = object?;
+    if !entity.category().is_aircraft() {
+        return None;
+    }
+    let spawner = &object.phobos_spawner;
+    if spawner.image_condition_yellow.is_none() && spawner.image_condition_red.is_none() {
+        return None;
+    }
+    use crate::util::native_x87::MaskedX87Ordering::Greater;
+    let red = entity
+        .health
+        .compare_ratio(object.strength, rules.general.condition_red)
+        != Greater;
+    let yellow = entity
+        .health
+        .compare_ratio(object.strength, rules.general.condition_yellow)
+        != Greater;
+    let chosen = spawner.image_type(rules, object, red, yellow);
+    if chosen.category == object.category && chosen.id.eq_ignore_ascii_case(&object.id) {
+        return None;
+    }
+    rules
+        .object_in_category(chosen.category, &chosen.id)
+        .map(|object| object.id.as_str())
 }
 
 /// One Unit or Aircraft body's voxel model and how it is drawn this frame.

@@ -675,6 +675,26 @@ pub(crate) fn build_display_effect_instances_with_smooth(
         {
             continue;
         }
+        // Phobos `AnimClass_DrawIt_Visibility`: `VisibleTo` and
+        // `RestrictVisibilityIfCloaked` per viewer. Building-slot anims take
+        // the prepared-piece arm below, so the gate must run before it.
+        let attached_id = anim
+            .owner_entity()
+            .or_else(|| anim.building_slot().map(|(building, _)| building));
+        if !crate::sim::anim_class::anim_phobos_visible_to(
+            anim,
+            local_owner,
+            local_owner.is_none(),
+            input.rules,
+            sim.entities(),
+            sim.houses(),
+            sim.house_alliances(),
+            sim.interner(),
+            sim.fog(),
+            attached_id,
+        ) {
+            continue;
+        }
         if is_building_anim {
             // DrawIt queries detail before hidden/image/material rejection.
             // An absent prepared piece must not suppress that query.
@@ -1505,7 +1525,9 @@ fn build_cell_overlay_bodies(input: &CellOverlayInputs<'_>, bodies: &mut Vec<sup
             overlay_flags,
             input.lighting,
             (entry.rx, entry.ry),
-            input.smooth_lighting.then_some(i32::from(depth_z as i8) * 15),
+            input
+                .smooth_lighting
+                .then_some(i32::from(depth_z as i8) * 15),
         );
         let mut instance = SpriteInstance {
             position: [
@@ -3025,10 +3047,8 @@ mod tests {
                 CdTimer::from_raw(1050, 10),
             )),
         );
-        sim.entities_mut_for_test().set_berserk_for_test(
-            unit_id,
-            crate::sim::combat::BerserkState::for_test(true, 0),
-        );
+        sim.entities_mut_for_test()
+            .set_berserk_for_test(unit_id, crate::sim::combat::BerserkState::for_test(true, 0));
 
         let world = AnimWorldCoord {
             x: 10 * 256 + 128,

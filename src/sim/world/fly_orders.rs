@@ -245,7 +245,7 @@ impl Simulation {
             entity,
             Some(destination),
         );
-        let coord = crate::sim::movement::nav_target_coordinate(
+        let mut coord = crate::sim::movement::nav_target_coordinate(
             destination,
             Some(id),
             &self.substrate.entities,
@@ -255,6 +255,108 @@ impl Simulation {
             Some((rules, &self.interner)),
         )
         .expect("live aircraft NavCom coordinate");
+        // Phobos `FootClass_SetDestination_RecycleFLH` (`0x4D962B`): a child
+        // returning to its `SpawnOwner` gets the carrier's recycle FLH offset
+        // added to the destination coordinate. The building QueryCanEnter
+        // branch below is the hook's `else if`: it never runs for a returning
+        // spawn, even when the carrier sets no RecycleCoord.
+        let spawn_owner_destination = destination.object_id().filter(|&carrier_id| {
+            rules.phobos()
+                && self
+                    .substrate
+                    .entities
+                    .get(id)
+                    .and_then(|child| child.seldom.spawn_owner_id.owner())
+                    == Some(carrier_id)
+        });
+        if let Some(carrier_id) = spawn_owner_destination {
+            if let Some((carrier, carrier_type)) = self.substrate.entities.get(carrier_id).zip(
+                self.substrate
+                    .entities
+                    .get(carrier_id)
+                    .and_then(|carrier| self.interner.object_type(carrier.type_ref(), rules)),
+            ) && carrier_type.phobos_spawner.has_recycle_coord()
+            {
+                let spawner = &carrier_type.phobos_spawner;
+                let on_turret = spawner.recycle_on_turret(&rules.phobos_globals);
+                let body_facing = self
+                    .substrate
+                    .entities
+                    .body_facing(carrier_id)
+                    .unwrap_or_default();
+                let fire = crate::sim::combat::fire_coord::FireSource::of_entity(
+                    carrier,
+                    body_facing,
+                    self.substrate.entities.attack_target_of(carrier_id),
+                );
+                let recycle = crate::sim::combat::fire_coord::laser_trail_coordinate(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.terrain_objects,
+                    self.map.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
+                    rules,
+                    &fire,
+                    carrier_type,
+                    spawner.recycle_coord,
+                    on_turret,
+                );
+                let carrier_coord =
+                    crate::sim::movement::ground_pose::position_world_coord(&carrier.position);
+                coord.x = coord
+                    .x
+                    .wrapping_add(recycle.x.wrapping_sub(carrier_coord.x));
+                coord.y = coord
+                    .y
+                    .wrapping_add(recycle.y.wrapping_sub(carrier_coord.y));
+                coord.z = coord
+                    .z
+                    .wrapping_add(recycle.z.wrapping_sub(carrier_coord.z));
+            }
+        } else {
+            // Same Phobos hook (`0x4D962B`) else-if: a non-missile child ordered
+            // onto a Building that refuses QueryCanEnter is sent to the building's
+            // cell centre instead of the raw building coordinate.
+            let is_spawn_missile = self
+                .substrate
+                .entities
+                .get(id)
+                .and_then(|entity| self.interner.object_type(entity.type_ref(), rules))
+                .is_some_and(|ty| ty.missile_spawn);
+            if rules.phobos()
+                && !is_spawn_missile
+                && let Some(building_id) = destination.object_id()
+                && self
+                    .substrate
+                    .entities
+                    .get(building_id)
+                    .is_some_and(|entity| entity.category().is_structure())
+                && crate::sim::radio::transmit_object_message(
+                    &mut self.substrate,
+                    &self.interner,
+                    &self.house_alliances,
+                    &self.houses,
+                    &self.ares_tunnels,
+                    &self.terrain_objects,
+                    self.map.resolved_terrain.as_ref(),
+                    self.session.binary_frame(),
+                    &mut self.lifecycle_test_events,
+                    id,
+                    building_id,
+                    crate::sim::radio::RadioMessage::CanEnter,
+                    crate::sim::radio::RadioPayload::default(),
+                    rules,
+                ) != crate::sim::radio::RadioResponse::Roger
+                && let Some(building_coord) =
+                    self.substrate.entities.get(building_id).map(|entity| {
+                        crate::sim::movement::ground_pose::position_world_coord(&entity.position)
+                    })
+            {
+                coord.x = ((building_coord.x >> 8) << 8) + 128;
+                coord.y = ((building_coord.y >> 8) << 8) + 128;
+                coord.z = building_coord.z;
+            }
+        }
         aircraft_locomotor_move_to(
             self.playfield_bounds(),
             self.playfield_size_height(),

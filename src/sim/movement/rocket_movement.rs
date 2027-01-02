@@ -319,6 +319,16 @@ pub trait RocketHost {
     fn weapon_detonation(&mut self, weapon: &str, coord: [i32; 3]);
     /// Owner UnInit (vtable `+0xF8`).
     fn uninit(&mut self);
+    /// Phobos `Missile.Cruise`: this rocket's AircraftType is a
+    /// `Missile.Custom=yes` type with the key set.
+    fn missile_cruise(&self) -> bool {
+        false
+    }
+    /// Phobos `Missile.TakeOffSeparation`: takeoff puff interval in frames
+    /// (constructor default 24).
+    fn missile_take_off_separation(&self) -> i32 {
+        24
+    }
 }
 
 /// `Move_To @ 0x006632E0`. Only an empty Destination accepts: a rocket in
@@ -359,9 +369,16 @@ pub fn process(
     host: &mut impl RocketHost,
 ) {
     let frame = host.binary_frame() as i32;
+    let cruise_enabled = host.missile_cruise();
     match rocket.mission_state {
-        STATE_PAUSE => pause(rocket, block, cmisl, ext, frame, host),
-        STATE_TILT => tilt(rocket, block, ext, frame, host),
+        STATE_PAUSE => pause(rocket, block, cmisl, cruise_enabled, ext, frame, host),
+        STATE_TILT => {
+            if cruise_enabled {
+                raise(rocket, block, ext, frame, host);
+            } else {
+                tilt(rocket, block, ext, frame, host);
+            }
+        }
         STATE_CLIMB => climb(rocket, block, host),
         STATE_CRUISE => {
             if !cruise(rocket, block, ext, host) {
@@ -385,17 +402,19 @@ fn pause(
     rocket: &mut RocketRuntime,
     block: &MissileSpawnParams,
     cmisl: bool,
+    cruise: bool,
     ext: &RocketTypeExt<'_>,
     frame: i32,
     host: &mut impl RocketHost,
 ) {
     rocket.current_speed = NativeF64Bits::POSITIVE_ZERO.bits();
     rocket.spawner_is_elite = host.spawn_owner_is_elite();
-    if cmisl {
+    if cmisl || cruise {
         if rocket.trailer_timer.remaining(frame) == 0 {
-            // Ares Takeoff1 (hook 0x66238A, Ares.dll 10061120) names it.
+            // Ares Takeoff1 (hook 0x66238A, Ares.dll 10061120) names it;
+            // Phobos hook 0x6623FC substitutes `Missile.TakeOffSeparation`.
             takeoff_puff(ext, host);
-            rocket.trailer_timer = CdTimer::started(frame, 0x18);
+            rocket.trailer_timer = CdTimer::started(frame, host.missile_take_off_separation());
         }
         if rocket.resubmit_latch {
             host.mark(false);
@@ -580,9 +599,17 @@ fn raise(
 ) {
     rocket.spawner_is_elite = host.spawn_owner_is_elite();
     if rocket.trailer_timer.remaining(frame) == 0 {
-        // Ares Takeoff2 (hook 0x662512, Ares.dll 10061190).
-        takeoff_puff(ext, host);
-        rocket.trailer_timer = CdTimer::started(frame, 0x18);
+        // Phobos hook 0x6624FB replaces Ares' Takeoff2: it creates the
+        // AircraftTypeExt takeoff animation and restarts TrailerTimer only
+        // when that animation exists, and skips both for a null animation.
+        let takeoff_anim = match ext.phobos_takeoff_anim {
+            Some(anim) => anim,
+            None => ext.takeoff_anim,
+        };
+        if let Some(anim) = takeoff_anim {
+            host.anim(anim, host.location(), 2, -10);
+            rocket.trailer_timer = CdTimer::started(frame, host.missile_take_off_separation());
+        }
     }
     let here = host.location();
     if !rocket.mission_timer_done(frame) {
@@ -857,6 +884,8 @@ mod tests {
         tracker_cell: (i16, i16),
         events: Vec<Value>,
         uninit: bool,
+        cruise: bool,
+        takeoff_separation: i32,
     }
 
     fn int(value: &Value) -> i64 {
@@ -999,6 +1028,12 @@ mod tests {
             self.uninit = true;
             self.events.push(json!(["uninit"]));
         }
+        fn missile_cruise(&self) -> bool {
+            self.cruise
+        }
+        fn missile_take_off_separation(&self) -> i32 {
+            self.takeoff_separation
+        }
     }
 
     /// The oracle's rows through the production block selection: a block's
@@ -1099,6 +1134,8 @@ mod tests {
                 tracker_cell: (0, 0),
                 events: Vec::new(),
                 uninit: false,
+                cruise: false,
+                takeoff_separation: 24,
             };
             let mut rocket = RocketRuntime::constructed(first_frame);
             let output = &row["output"];
@@ -1161,6 +1198,7 @@ mod tests {
             trailer_anim: Some("MYTRAIL"),
             trailer_separation: 7,
             weapons: [Some("MYGUN"), None],
+            phobos_takeoff_anim: None,
         };
         let first_frame = int(&input["first_frame"]) as u32;
         let mut facing = FacingClass::new(0, int(&input["rot"]) as i32);
@@ -1175,6 +1213,8 @@ mod tests {
             tracker_cell: (0, 0),
             events: Vec::new(),
             uninit: false,
+            cruise: false,
+            takeoff_separation: 24,
         };
         let mut rocket = RocketRuntime::constructed(first_frame);
         let [x, y, z] = coord(&input["destination"]);
@@ -1272,5 +1312,190 @@ mod tests {
         )));
         assert!(native > 1.0, "native steep angle {native}");
         assert!(vera_only < 0.1, "true shallow angle {vera_only}");
+    }
+
+    #[test]
+    fn phobos_missile_cruise_and_takeoff_separation_use_the_raise_path() {
+        let trig = TrigTable::embedded();
+        let input = json!({
+            "spawner_veterancy": 0.0,
+            "map_size": [2, 10],
+            "floor": 0,
+            "hill": null,
+            "alive": true,
+            "type_speed": 100,
+            "aux_sound": "AUX",
+            "bridge_cells": []
+        });
+        let mut block = MissileSpawnRules::default().v3.clone();
+        block.pause_frames = 1;
+        block.tilt_frames = 20;
+        block.raise_rate = 4;
+        for (cruise, takeoff_anim) in [
+            (false, RocketTypeExt::STOCK.takeoff_anim),
+            (true, RocketTypeExt::STOCK.takeoff_anim),
+            (true, None),
+        ] {
+            let ext = RocketTypeExt {
+                takeoff_anim,
+                ..RocketTypeExt::STOCK
+            };
+            let mut host = FixtureHost {
+                input: &input,
+                frame: 0,
+                trig,
+                location: [512, 512, 100],
+                facing: FacingClass::new(0, 0),
+                health: 100,
+                tracker_cell: UNTRACKED_CELL,
+                events: Vec::new(),
+                uninit: false,
+                cruise,
+                takeoff_separation: 7,
+            };
+            let mut rocket = RocketRuntime::constructed(0);
+            move_to(
+                &mut rocket,
+                &block,
+                DriveCoord {
+                    x: 512,
+                    y: 512,
+                    z: 100,
+                },
+                0,
+            );
+            let mut puff_frames = Vec::new();
+            let mut z_at_two = None;
+            for frame in 1..=15 {
+                host.frame = frame;
+                process(&mut rocket, &block, false, &ext, &mut host);
+                if frame == 2 {
+                    z_at_two = Some(host.location[2]);
+                }
+                if rocket.trailer_timer.start_frame() == frame as i32 {
+                    puff_frames.push((frame, rocket.trailer_timer.duration()));
+                }
+            }
+            let names: Vec<&str> = host
+                .events
+                .iter()
+                .filter_map(|event| event[0].as_str())
+                .collect();
+            if cruise {
+                assert_eq!(
+                    z_at_two,
+                    Some(104),
+                    "Missile.Cruise raises the rocket in the tilt state"
+                );
+                if takeoff_anim.is_some() {
+                    assert_eq!(
+                        puff_frames,
+                        vec![(1, 7), (8, 7), (15, 7)],
+                        "Missile.TakeOffSeparation spaces the raise puffs"
+                    );
+                    assert!(names.contains(&"anim"));
+                } else {
+                    assert_eq!(
+                        puff_frames,
+                        vec![(1, 7)],
+                        "the pause still arms TrailerTimer, but a null Missile.TakeOffAnim does not restart it in raise"
+                    );
+                    assert!(!names.contains(&"anim"));
+                }
+                assert!(names.contains(&"submit"));
+            } else {
+                assert_eq!(z_at_two, Some(100), "stock tilt keeps height");
+                assert!(puff_frames.is_empty(), "stock tilt does not puff");
+                assert!(!names.contains(&"anim"));
+                assert!(!names.contains(&"submit"));
+            }
+        }
+    }
+
+    #[test]
+    fn phobos_takeoff_anim_overrides_only_the_raise_animation() {
+        let trig = TrigTable::embedded();
+        let input = json!({
+            "map_size": [2, 10],
+            "floor": 0,
+            "hill": null,
+            "alive": true,
+            "type_speed": 100,
+            "aux_sound": "AUX",
+            "bridge_cells": []
+        });
+        let mut block = MissileSpawnRules::default().v3.clone();
+        block.pause_frames = 1;
+        block.tilt_frames = 20;
+        block.raise_rate = 4;
+        for (takeoff_anim, phobos_takeoff_anim, expected_puffs, expected_anims) in [
+            (
+                None,
+                Some(Some("PHOBOS")),
+                vec![(1, 7), (8, 7), (15, 7)],
+                vec!["PHOBOS", "PHOBOS"],
+            ),
+            (Some("ARES"), Some(None), vec![(1, 7)], vec!["ARES"]),
+            (
+                Some("ARES"),
+                Some(Some("PHOBOS")),
+                vec![(1, 7), (8, 7), (15, 7)],
+                vec!["ARES", "PHOBOS", "PHOBOS"],
+            ),
+        ] {
+            let ext = RocketTypeExt {
+                takeoff_anim,
+                phobos_takeoff_anim,
+                ..RocketTypeExt::STOCK
+            };
+            let mut host = FixtureHost {
+                input: &input,
+                frame: 0,
+                trig,
+                location: [512, 512, 100],
+                facing: FacingClass::new(0, 0),
+                health: 100,
+                tracker_cell: UNTRACKED_CELL,
+                events: Vec::new(),
+                uninit: false,
+                cruise: true,
+                takeoff_separation: 7,
+            };
+            let mut rocket = RocketRuntime::constructed(0);
+            move_to(
+                &mut rocket,
+                &block,
+                DriveCoord {
+                    x: 512,
+                    y: 512,
+                    z: 100,
+                },
+                0,
+            );
+            let mut puff_frames = Vec::new();
+            let mut anims = Vec::new();
+            for frame in 1..=15 {
+                host.frame = frame;
+                process(&mut rocket, &block, false, &ext, &mut host);
+                if rocket.trailer_timer.start_frame() == frame as i32 {
+                    puff_frames.push((frame, rocket.trailer_timer.duration()));
+                }
+                anims.extend(
+                    host.events
+                        .iter()
+                        .filter(|event| event[0] == "anim")
+                        .filter_map(|event| event[1].as_str().map(str::to_owned)),
+                );
+                host.events.clear();
+            }
+            assert_eq!(puff_frames, expected_puffs);
+            assert_eq!(
+                anims,
+                expected_anims
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            );
+        }
     }
 }

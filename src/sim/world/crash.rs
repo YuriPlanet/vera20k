@@ -540,6 +540,7 @@ impl Simulation {
                 self.unit_death_explosion(
                     rules,
                     id,
+                    None,
                     &mut Vec::new(),
                     overlay_registry,
                     frame_effects,
