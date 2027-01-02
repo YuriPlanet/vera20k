@@ -86,6 +86,7 @@ mod shore;
 pub(crate) mod reach;
 pub(crate) mod spy_watch;
 mod barrage;
+mod air_raids;
 pub(crate) use barrage::bomb_drop;
 mod bombing;
 pub(crate) mod rewards;
@@ -2650,6 +2651,11 @@ pub(crate) fn think_keeping(
         main.retain(|unit| !flank_taken.contains(&unit.id));
         state.wave.retain(|id| !flank_taken.contains(id));
         state.relief.retain(|id| !flank_taken.contains(id));
+    }
+    if tuning.next_gen && tuning.multi_tactics && !tuning.turtle && !raided && !threatened
+        && state.mode != Mode::Retreat
+    {
+        air_raids::raid(sim, rules, view, profiles, state, orders, &mut main);
     }
     tactics::manage_spies(
         sim,
