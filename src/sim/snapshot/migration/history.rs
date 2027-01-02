@@ -1694,11 +1694,28 @@ const HISTORY: &[Writer] = &[
             ],
         )],
     },
+    // Phobos warhead extensions: ChangeOwner.SetAsMindControl's persistent
+    // unit-mind-controlled flag and UnlimboDetonate.KeepSelected's hidden
+    // limbo-launcher selection memo. Older saves begin with both false.
+    Writer {
+        layout: 0xB43D_EA87,
+        after: &[0x89A5_B05D],
+        adds: &[
+            Fields("MindControlLink", &["unit_mind_controlled"]),
+            Fields("FootParasite", &["limbo_selected"]),
+        ],
+    },
     // Prior commanders have no recent passenger sightings.
     Writer {
         layout: 0xB3F8_BA53,
         after: &[0x89A5_B05D],
         adds: &[Fields("ArmyState", &["observed_drops"])],
+    },
+    // Merge Phobos warhead state with the commander's passenger sightings.
+    Writer {
+        layout: 0xC40A_FE8F,
+        after: &[0xB43D_EA87, 0xB3F8_BA53],
+        adds: &[],
     },
 ];
 

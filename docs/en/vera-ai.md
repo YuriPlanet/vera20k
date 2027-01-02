@@ -19,11 +19,11 @@ before either side builds an Ore Purifier.
 | Opponent | Starting credits for a 10,000-credit game | Income from 1,000 credits of ore | Refund for a 1,000-credit building |
 | --- | ---: | ---: | ---: |
 | Brutal | 50,000 | 2,000 | 1,000 |
-| VERA AI | 10,000 | 1,250 | 500 |
+| VERA AI | 10,000 | 1,000 | 500 |
 
 Brutal receives the original Hard starting grant and four virtual Ore
-Purifiers. VERA AI follows the player’s starting credits, refunds, combat
-multipliers and production limits, with one virtual Ore Purifier. The 5%
+Purifiers. VERA AI uses player rules for starting credits, harvesting,
+refunds, combat multipliers and production limits. The 5%
 handicap used during development never applies in normal play.
 
 ## Which rules apply
@@ -160,12 +160,17 @@ Easy, Medium and Brutal keep team AI. The commander issues player orders and its
 factories build what a player can build. It sees through fog, shroud and
 gap generators. Cloaked units still require detection. A disguise hides
 identity unless detected or the commander witnesses a hostile drop.
-Its starting balance follows the player rules, while
-its ore and gems deposits receive 1 virtual Ore Purifier (`VirtualPurifiers=1`,
-+25% under retail `PurifierBonus=.25`, compared with 4 for Original Brutal AI),
-stacking with any real Ore Purifier it builds or captures. Its units use the
-player's difficulty multipliers, including the
-weapon firing interval. Sales pay the player's refund, and each production
+A sensor warning can move a reserve toward an approaching force. When
+a sensor reveals a disguised spy, the commander can dispatch a mind
+controller. It only directs ordinary defenders to intercept a disguised
+spy if they saw the passenger get out of a hostile transport.
+A captured spy can put the original owner's guards on alert.
+VERA AI starts with the same credits as a player. Ore and gems pay the
+same amount for both. Only Ore Purifiers the house builds or captures
+increase that income. Recordings made with the former one-purifier
+bonus keep that bonus during playback.
+Its units use the player's difficulty multipliers, including the weapon
+firing interval. Sales pay the player's refund, and each production
 category can work on one item at a time. If a factory is lost, its order keeps
 its progress while another eligible factory remains. The commander can retry a
 shipyard when a suitable shoreline comes within its construction radius.
@@ -542,11 +547,13 @@ In a LAN game, turns between command frames run at the next one.
   posts a base. It keeps at most `SpyWatch=` watchers, worth at most
   `SpyWatchPercent=` of its army (at least two). A watcher keeps the post it
   was sent to and Area Guards it (again, if it stopped, after 150 frames).
-  The commander never targets a spy itself: the watcher's own guard scan
-  (10 cells for a dog) finds the spies that come near and attacks them, and
-  the commander leaves a watcher chasing one within 18 cells of its post to
-  the chase, as Area Guard's own leash brings it back. In a last stand the
-  watchers fight with the rest.
+  Outside the interception cases above, a watcher's own guard scan
+  (10 cells for a dog) finds nearby spies. A watcher may pursue one
+  within 18 cells of its post. Area Guard brings it back. In a last
+  stand the watchers fight with the rest.
+  When funds and power permit, an additional sensor must cover at least
+  three more buildings a spy can enter. The commander gives the economy,
+  technology and emergency production priority over extra coverage.
 - **Holds its base defenses to the threat it has seen (`TowerCaps=`).**
   VERA AI (`vera_ai_adaptive.ini`; the historical commanders keep it off)
   holds each kind of base defense to a small count the threat it has seen
@@ -1010,7 +1017,7 @@ All eight undecided games against the previous VERA AI were played as Yuri.
   `ai_base_building.rs`, with `ai_ore_sites.rs`), superweapon defense
   (`superweapon/fire.rs`),
   disguise detection (`combat/greatest_threat.rs`), infantry auto-deploy
-  (`techno_ai/mission_handlers.rs`), the VERA AI commander's virtual ore purifier
+  (`techno_ai/mission_handlers.rs`), the commander's harvest income
   (`effective_purifier_count` in `miner/miner_system.rs`), the war factory
   harvester's no-ore miss (`ignores_factory_miss` in
   `miner/miner_system.rs`) and the no-ore rescan (`miner/no_ore_rescan.rs`, run

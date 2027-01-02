@@ -204,7 +204,7 @@ app-match-host = ["vera20k-app-match"]
 # Browser host support; target selection still controls every platform implementation.
 wasm = ["vera20k-core/wasm", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys", "dep:console_log", "dep:console_error_panic_hook", "getrandom/wasm_js", "vera20k-i18n/wasm", "vera20k-ui/wasm", "vera20k-audio/wasm", "vera20k-render/wasm", "vera20k-app-leaf/wasm", "vera20k-app-match/wasm", "vera20k-app-services/wasm", "vera20k-app-input/wasm", "vera20k-app-presentation/wasm", "vera20k-app-menus/wasm", "vera20k-app-frontend/wasm", "vera20k-app-online/wasm", "vera20k-app-tactical-capture/wasm", "vera20k-app-shell-capture/wasm", "vera20k-asset-tools/wasm"]
 # Optional browser networking; desktop targets keep their native transport.
-wasm-net = ["wasm", "vera20k-core/wasm-net", "vera20k-app-services/wasm-net", "vera20k-app-online/wasm-net", "vera20k-app-shell-capture/wasm-net"]
+wasm-net = ["wasm", "vera20k-app-leaf/wasm-net", "vera20k-core/wasm-net", "vera20k-app-services/wasm-net", "vera20k-app-online/wasm-net", "vera20k-app-shell-capture/wasm-net"]
 # Browser LAN play over WebRTC; the gateway only coordinates the handshake.
 wasm-lan = ["wasm-net", "vera20k-core/wasm-lan", "vera20k-app-services/wasm-lan", "vera20k-app-online/wasm-lan", "vera20k-app-shell-capture/wasm-lan"]
 # Browser simulation work on a Web Worker pool. It needs shared Wasm memory, so

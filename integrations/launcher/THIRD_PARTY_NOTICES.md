@@ -2,7 +2,7 @@
 
 ## Orbital Earth Satellite Textures
 
-The high-resolution equirectangular Earth maps in `public/assets/earth/` (`8k_day.webp`, `4k_clouds.webp`) are adapted from **Solar System Scope** Earth textures, derived from NASA Visible Earth imagery (Blue Marble Next Generation):
+The high-resolution equirectangular Earth maps in `public/assets/earth/` (`8k_day.webp`, `4k_clouds.webp`) — and the startup chooser launcher preview (`public/assets/chooser-launcher-planet.webp`) rendered over them — are adapted from **Solar System Scope** Earth textures, derived from NASA Visible Earth imagery (Blue Marble Next Generation):
 
 - Source: https://www.solarsystemscope.com/textures/
 - License: Creative Commons Attribution 4.0 International (CC BY 4.0) — https://creativecommons.org/licenses/by/4.0/

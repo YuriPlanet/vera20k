@@ -1,19 +1,28 @@
 import { clampAudioVolume } from '../features/audioCues';
-import { resolveAvatarUrl } from '../features/avatars';
+import { normalizeAvatarId, resolveAvatarUrl } from '../features/avatars';
 import { recordRecentMapList, saveLocalRecentMaps } from '../features/mapLibraryTools';
-import { clampMenuMusicVolume } from '../features/menuMusic';
-import { wireNameToAiDifficulty } from '../features/teamTools';
+import { DEFAULT_MENU_MUSIC_VOLUME, clampMenuMusicVolume } from '../features/menuMusic';
 import {
+  DEFAULT_RMG_ADVANCED,
+  RMG_HISTORY_MAX,
+  normalizeTranslateLang,
+} from '../features/rmgAndChat';
+import { wireNameToAiDifficulty } from '../features/teamTools';
+import { detectSystemUiLang, normalizeUiLang, type UiLang } from '../i18n/translations';
+import {
+  DEFAULT_AUDIO_CUE_EVENTS,
+  DEFAULT_ENGINE_SETTINGS,
   isTauriRuntime,
   saveConfig,
+  type LauncherConfig,
   type SavedMapSeed,
   type SavedSkirmishSetup,
 } from '../backend/tauriBridge';
 import { state } from './store';
 import { isSpeed } from './matchDefaults';
-import { playPreferences } from './playPreferences';
+import { hydratePreferences, isPage, pages, playPreferences } from './playPreferences';
 import { playText } from '../features/playText';
-import { showToast } from '../ui/dom';
+import { applyUiScale, normalizeBackdropMode, showToast } from '../ui/dom';
 
 export function currentAvatarUrl(): string {
   return resolveAvatarUrl(state.user.avatarId);
@@ -177,4 +186,103 @@ export function bookmarkRandomSeed(seedEntry: SavedMapSeed): void {
     if (state.savedMapSeeds.length > 40) state.savedMapSeeds.length = 40;
   }
   void persistConfig();
+}
+
+export function hydrateLauncherConfig(
+  cfg: LauncherConfig | null,
+  urlView: string | null,
+  parsedUrlLang: UiLang | null,
+  onPreloadUiClicks: () => void
+): void {
+  if (!cfg) {
+    state.savedUiLang = null;
+    if (!parsedUrlLang) {
+      state.lang = detectSystemUiLang();
+      document.documentElement.lang = state.lang;
+    }
+    return;
+  }
+  state.engine.restoringVeraBin = cfg.veraBin;
+  state.engine.ra2Dir = cfg.ra2Dir;
+  state.engine.customMapsDir = cfg.customMapsDir ?? null;
+  state.engine.hideOnLaunch = cfg.hideOnLaunch ?? false;
+  state.engine.autoCheckUpdates = cfg.autoCheckUpdates ?? true;
+  state.engine.shareLauncherCounts = cfg.shareLauncherCounts === true;
+  state.engine.skippedEngineVersion = cfg.skippedEngineVersion ?? null;
+  state.engine.skippedLauncherVersion = cfg.skippedLauncherVersion ?? null;
+  state.engine.discordRpcEnabled = cfg.discordRpcEnabled ?? true;
+  state.engine.discordAppId = cfg.discordAppId ?? null;
+  state.engine.audioCuesEnabled = cfg.audioCuesEnabled ?? true;
+  state.engine.audioCuesVolume = clampAudioVolume(cfg.audioCuesVolume ?? 70);
+  state.engine.audioCuesOnlyWhenUnfocused = cfg.audioCuesOnlyWhenUnfocused ?? false;
+  state.engine.desktopAlertsEnabled = cfg.desktopAlertsEnabled ?? true;
+  state.engine.uiClickSoundsEnabled = cfg.uiClickSoundsEnabled ?? true;
+  if (state.engine.audioCuesEnabled && state.engine.uiClickSoundsEnabled) {
+    onPreloadUiClicks();
+  }
+  state.engine.audioCueEvents = {
+    ...DEFAULT_AUDIO_CUE_EVENTS,
+    ...(cfg.audioCueEvents || {}),
+  };
+  state.engine.menuMusicEnabled = cfg.menuMusicEnabled ?? true;
+  state.engine.menuMusicVolume = clampMenuMusicVolume(
+    cfg.menuMusicVolume ?? DEFAULT_MENU_MUSIC_VOLUME
+  );
+  state.engine.menuMusicExtraTracks = Boolean(cfg.menuMusicExtraTracks ?? false);
+  state.engine.backdropMode = normalizeBackdropMode(cfg.backdropMode);
+  state.engine.pauseBackdropInGame = cfg.pauseBackdropInGame ?? true;
+  state.engine.engineSettings = {
+    ...DEFAULT_ENGINE_SETTINGS,
+    ...(cfg.engineSettings || {}),
+  };
+  state.skirmishPresets = Array.isArray(cfg.skirmishPresets) ? cfg.skirmishPresets : [];
+  if (cfg.skirmishSetup) {
+    hydrateSkirmishSetup(cfg.skirmishSetup);
+  }
+  hydratePreferences(cfg.playPreferences);
+  if (!urlView && isPage(state.lastPage)) {
+    state.topSection = pages[state.lastPage];
+    state.subTab = state.lastPage;
+  }
+  state.favoriteMaps = Array.isArray(cfg.favoriteMaps) ? cfg.favoriteMaps : [];
+  state.recentMaps = Array.isArray(cfg.recentMaps)
+    ? cfg.recentMaps.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+    : [];
+  saveLocalRecentMaps(state.recentMaps);
+  state.favoriteReplays = Array.isArray(cfg.favoriteReplays) ? cfg.favoriteReplays : [];
+  state.savedMapSeeds = Array.isArray(cfg.savedMapSeeds) ? cfg.savedMapSeeds : [];
+  state.rmgHistory = state.savedMapSeeds.slice(0, RMG_HISTORY_MAX).map((s) => ({
+    code: s.code,
+    label: s.label,
+    seed: s.seed,
+    players: s.players,
+    size: 2,
+    mapType: 3,
+    theater: 0,
+    time: 1,
+    resources: 1,
+    fairStarts: true,
+    useAdvanced: false,
+    advanced: { ...DEFAULT_RMG_ADVANCED },
+    mapPath: s.mapPath ?? null,
+    createdEpochMs: s.createdEpochMs,
+  }));
+  applyUiScale(cfg.uiScale ?? 100);
+  if (cfg.lobbyUrl && cfg.lobbyUrl.trim()) {
+    state.online.lobbyUrl = cfg.lobbyUrl.trim().replace(/\/+$/, '');
+  }
+  state.user.name = cfg.playerName || state.user.name;
+  state.user.avatarId = normalizeAvatarId(cfg.avatarId);
+  const humanSeat = state.skirmish.seats.find((s) => !s.isAi);
+  if (humanSeat) humanSeat.name = state.user.name;
+  state.user.activeMod = cfg.activeMod ?? null;
+  state.user.originalGame = cfg.originalGame === true;
+  state.discord.preferencesLoaded = true;
+  const parsedCfgLang = normalizeUiLang(cfg.uiLang);
+  state.savedUiLang = parsedCfgLang;
+  if (!parsedUrlLang) {
+    state.lang = parsedCfgLang ?? detectSystemUiLang();
+  }
+  state.translateLang = normalizeTranslateLang(cfg.translateLang || state.translateLang);
+  document.documentElement.lang = state.lang;
 }
