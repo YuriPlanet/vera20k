@@ -84,6 +84,7 @@ mod recovery;
 pub(super) mod salvage;
 mod shore;
 pub(crate) mod reach;
+pub(crate) mod counterintel;
 pub(crate) mod spy_watch;
 pub(crate) mod rewards;
 mod staging;

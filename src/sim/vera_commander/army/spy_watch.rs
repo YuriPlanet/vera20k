@@ -710,7 +710,8 @@ pub(crate) fn plan_with_cache(
         memory,
         profiles,
         tuning,
-    ) {
+    ) && !(tuning.next_gen && tuning.spy_watch > 0
+        && super::counterintel::stolen(sim,view,profiles)) {
         return watch;
     }
     let money = crate::sim::credit_income::available_money(sim.houses(), view.owner);
