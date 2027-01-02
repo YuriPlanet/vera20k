@@ -860,6 +860,27 @@ fn remote_crates_prefer_a_teleporter_but_local_units_still_win() {
 
 
 #[test]
+fn a_teleporting_collector_yields_the_crate_until_recovery() {
+    use crate::sim::game_entity::GameEntityFixtures;
+    use crate::sim::movement::teleport_movement::{TeleportPhase, TeleportState};
+    let mut a = arena();
+    let id = a.sim.spawn_object("RUNNER", "Russians", 12, 30, 0, &a.rules).unwrap();
+    let view = a.view();
+    let runner = a.own(id, "RUNNER", Kind::Infantry, (12, 30));
+    let scout = a.own(93, "SCOUT", Kind::Vehicle, (19, 30));
+    for (recovering, winner) in [(true, scout.id), (false, runner.id)] {
+        let delay = recovering.then(|| TeleportState::for_test(TeleportPhase::ChronoDelay, 12, 30, 60));
+        a.sim.entities_mut_for_test().get_mut(id).unwrap().install_teleport_state_for_test(delay);
+        let mut orders = Orders::new(view.owner, 0, 0);
+        let sent = crate::sim::vera_commander::army::pickups::dispatch_collectors(
+            &a.sim, &view, &a.profiles, &mut ArmyState::default(), &mut orders,
+            [&scout, &runner].into_iter(), &[(26, 30)], false,
+        );
+        assert_eq!(sent, vec![winner]);
+    }
+}
+
+#[test]
 fn nearby_bonus_is_a_short_detour_from_a_routine_move() {
     use crate::rules::mission_data::MissionType;
     let a = arena();
