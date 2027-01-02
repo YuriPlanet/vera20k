@@ -2343,7 +2343,7 @@ fn think_with_cache(
         }
         if refineries == 0 { refinery() } else { first_war_factory() }
     };
-    let can_defend = econ_ready && money >= 2000;
+    let can_defend = econ_ready && money > 0;
     let outpost_raids = if tuning.next_gen && yard_count >= 2
         && (can_defend || view.formation.force.hp > 0)
     {
@@ -2367,7 +2367,10 @@ fn think_with_cache(
                 return None;
             }
             let cost = sim.cost_of(owner, tower, rules).max(0);
-            if cost > money / 2 {
+            // A remote yard with no air cover can lose its only build
+            // radius before the ordinary two-tower reserve accumulates.
+            let airborne = profiles.get(raid.type_id).is_some_and(|p| p.flies);
+            if !yard_budget(airborne, money, cost) {
                 return None;
             }
             sim.yard_tower_site(rules, owner, tower, raid)?;
@@ -3199,6 +3202,22 @@ fn outpost_raiders<'a>(
         }
     }
     result
+}
+
+fn yard_budget(airborne: bool, money: i32, cost: i32) -> bool {
+    if airborne {
+        money >= cost.saturating_add(cost / 4)
+    } else {
+        money >= 2000 && cost <= money / 2
+    }
+}
+
+#[test]
+fn an_exposed_yard_can_afford_one_air_defense_before_a_second() {
+    assert!(yard_budget(true, 1400, 1000));
+    assert!(!yard_budget(true, 1100, 1000));
+    assert!(!yard_budget(false, 1400, 500));
+    assert!(yard_budget(false, 2000, 1000));
 }
 
 /// A nearby short-range attacker may warrant a tower even if all of

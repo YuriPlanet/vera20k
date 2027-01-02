@@ -226,6 +226,205 @@ fn reserve_fire_must_arrive_and_outweigh_overlapping_guns() {
     }
 }
 
+/// A small airborne interception should not drag an entire wing away
+/// from a production site. Keep a firing group on the site while the
+/// nearest wingmates intercept locally, without pursuing a retreating decoy.
+pub(super) fn finish_raid(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    profiles: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    assigned: &mut BTreeSet<u64>,
+) {
+    let wing: Vec<_> = view
+        .army()
+        .filter_map(|u| {
+            if !u.airborne
+                || u.docked
+                || u.in_team
+                || orders.held(u.id)
+                || assigned.contains(&u.id)
+                || u.passengers > 0
+                || u.invulnerable
+            {
+                return None;
+            }
+            let p = profiles.get(u.type_id)?;
+            if !p.hits_air()
+                || u.hp <= p.hp * 2 / 5
+                || !p.hits_land
+                || p.rate_vs_buildings() <= 0
+                || !sustained(
+                    p,
+                    sim.interner()
+                        .object_type(u.type_id, rules)
+                        .is_some_and(|ty| ty.ammo <= 0 && !ty.spawned && !ty.missile_spawn),
+                )
+            {
+                return None;
+            }
+            Some((
+                u,
+                p,
+                sim.entities()
+                    .attack_target_of(u.id)
+                    .and_then(|t| t.object_id()),
+            ))
+        })
+        .collect();
+    if wing.len() < 3 {
+        return;
+    }
+    for goal in view
+        .contacts()
+        .filter(|e| e.kind.building() && !e.invulnerable && e.hp > 0)
+    {
+        let Some(asset) = profiles.get(goal.type_id) else {
+            continue;
+        };
+        if !(asset.construction_yard
+            || asset.refinery
+            || asset.factory.is_some()
+            || asset.naval_factory)
+        {
+            continue;
+        }
+        let mut local: Vec<_> = wing
+            .iter()
+            .copied()
+            .filter(|(u, p, _)| {
+                !orders.held(u.id)
+                    && p.rate_vs(asset) > 0
+                    && distance_sq(u.cell, goal.cell) <= (p.ground_range.clamp(1, 64) + 5).pow(2)
+            })
+            .collect();
+        if local.len() < 3
+            || !local.iter().any(|(u, _, lock)| {
+                *lock == Some(goal.id)
+                    || state.orders.get(&u.id).is_some_and(|o| {
+                        o.kind == ATTACK
+                            && o.target == goal.id
+                            && view.frame.saturating_sub(o.frame) <= 120
+                    })
+            })
+        {
+            continue;
+        }
+        let mut defenders = BTreeMap::new();
+        let mut defended = false;
+        for (e, hull, gun, r) in air_defenses(view, profiles) {
+            if !local.iter().any(|(u, p, _)| {
+                gun.rate_vs(p) > 0
+                    && distance_to_way_sq(e.cell, u.cell, goal.cell) <= (r.clamp(1, 64) + 2).pow(2)
+            }) {
+                continue;
+            }
+            if !hull.flies || e.invulnerable {
+                defended = true;
+                break;
+            }
+            defenders.insert(e.id, (e, hull));
+        }
+        if defended || defenders.len() * 2 >= local.len() {
+            continue;
+        }
+        // An unopposed attack already in progress also keeps its target
+        // when the interceptors have just left.
+        local.sort_by_key(|(u, _, _)| (distance_sq(u.cell, goal.cell), u.id));
+        for (_, (e, hull)) in defenders {
+            if let Some((u, _, _)) = local
+                .iter()
+                .copied()
+                .filter(|(u, p, _)| {
+                    !orders.held(u.id)
+                        && p.rate_vs(hull) > 0
+                        && distance_sq(u.cell, e.cell) <= p.air_range.clamp(1, 64).pow(2)
+                })
+                .min_by_key(|(u, _, _)| (distance_sq(u.cell, e.cell), u.id))
+            {
+                orders.attack(state, &[u], e);
+                orders.hold(u.id);
+                assigned.insert(u.id);
+            }
+        }
+        let group: Vec<_> = local
+            .iter()
+            .filter_map(|(u, _, _)| (!orders.held(u.id)).then_some(*u))
+            .collect();
+        orders.attack(state, &group, goal);
+        for u in group {
+            orders.hold(u.id);
+            assigned.insert(u.id);
+        }
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn one_local_interceptor_does_not_take_the_whole_wing_off_a_yard() {
+    use super::tests::{engineer_at, huts_view};
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &retail.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 7, 96);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let profiles = Profiles::new(sim.interner(), rules);
+    let key = |name| sim.interner().get(name).unwrap();
+    let ty = key("JUMPJET");
+    let own = (1..=5)
+        .map(|n| Own {
+            kind: Kind::Air,
+            airborne: true,
+            type_id: ty,
+            hp: profiles.get(ty).unwrap().hp,
+            ..engineer_at(1000 + n, (44, 44 + n as u16))
+        })
+        .collect();
+    let mut view = huts_view(120, own, vec![]);
+    view.owner = key("Russians");
+    let target = |id, kind, name, cell| Seen {
+        id,
+        kind,
+        type_id: key(name),
+        owner: key("Americans"),
+        hp: 125,
+        cell,
+        cargo: vec![],
+        invulnerable: false,
+        on_bridge: false,
+    };
+    view.seen
+        .push(target(2000, Kind::Building, "GACNST", (48, 47)));
+    view.seen.push(target(2001, Kind::Air, "JUMPJET", (45, 45)));
+    let check = |v: &View| {
+        let mut state = ArmyState::default();
+        Orders::new(v.owner, 60, 60).attack(&mut state, &[&v.own[4]], &v.seen[0]);
+        let mut orders = Orders::new(v.owner, 120, 120);
+        let mut assigned = BTreeSet::new();
+        finish_raid(
+            &sim,
+            rules,
+            v,
+            &profiles,
+            &mut state,
+            &mut orders,
+            &mut assigned,
+        );
+        (
+            assigned.len(),
+            state.orders.values().filter(|o| o.target == 2001).count(),
+        )
+    };
+    assert_eq!(check(&view), (5, 1));
+    view.seen
+        .push(target(2002, Kind::Defense, "NASAM", (47, 48)));
+    assert_eq!(check(&view), (0, 0));
+}
+
 /// Evaluate escape before assigning interceptors. Holding a post on the
 /// edge of a moving screen otherwise lets retaliation drag a flier into it.
 pub(super) fn evade(

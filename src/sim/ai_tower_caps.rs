@@ -399,7 +399,7 @@ pub fn yard_raiders(
                 unit.category,
                 ObjectCategory::Infantry | ObjectCategory::Vehicle
             ) || unit.naval
-                || flies(unit)
+                || unit.airport_bound
                 || unit.harvester
                 || unit.resource_gatherer
                 || unit.slaved
@@ -411,7 +411,7 @@ pub fn yard_raiders(
             }
             let reach = damaging_land_weapon(rules, unit, building)
                 .map(cells)
-                .filter(|&r| r <= 7)?;
+                .filter(|&r| flies(unit) || r <= 7)?;
             let guns: Vec<_> = entities
                 .owned_ids(owner, EntityCategory::Structure)
                 .iter()
@@ -484,7 +484,8 @@ pub(crate) fn yard_gun_range(
     tower: &ObjectType,
     attacker: &ObjectType,
 ) -> Option<std::ops::RangeInclusive<i64>> {
-    let fits = match attacker.category {
+    let airborne = flies(attacker);
+    let fits = airborne || match attacker.category {
         ObjectCategory::Infantry => tower.anti_infantry_value > 0,
         ObjectCategory::Vehicle => tower.anti_armor_value > 0,
         _ => false,
@@ -508,7 +509,18 @@ pub(crate) fn yard_gun_range(
         return None;
     }
     const CELL_SQUARED: i64 = 256 * 256;
-    let w = damaging_land_weapon(rules, tower, attacker)?;
+    let w = if airborne {
+        // Match the anti-air weapon against the actual flier. A longer
+        // ground weapon on the same tower cannot cover this approach.
+        weapons(rules, tower).find_map(|(gun, projectile)| {
+            let armor = rules.weapon_warhead(gun)?.interaction(attacker.armor_id());
+            (projectile?.aa && gun.damage > 0 && cells(gun) > 0 && armor.can_fire()
+                && armor.can_passively_acquire() && f64::from_bits(armor.multiplier().bits()) > 0.0)
+                .then_some(gun)
+        })?
+    } else {
+        damaging_land_weapon(rules, tower, attacker)?
+    };
     let near = i64::from(w.minimum_range_leptons.max(0));
     let far = if w.range_leptons < 0 {
         i64::from(cells(w)) * 256

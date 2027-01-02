@@ -3799,6 +3799,52 @@ pub(super) fn relief(
     }
 }
 
+// A reachable anchorage may be around a headland. Verify both legs
+// before sending a screen away from the fleet. Recheck each approach.
+fn picket_turn(
+    from: (u16, u16),
+    post: (u16, u16),
+    guns: &[FireArc],
+    wet: impl Fn((u16, u16)) -> bool,
+) -> Option<(u16, u16)> {
+    let d = isqrt(distance_sq(from, post));
+    let mid = toward(from, post, d / 2);
+    let mut best = None;
+    for dx in -6i16..=6 {
+        for dy in -6i16..=6 {
+            let (Some(x), Some(y)) = (
+                mid.0.checked_add_signed(dx * 3),
+                mid.1.checked_add_signed(dy * 3),
+            ) else {
+                continue;
+            };
+            let via = (x, y);
+            let remaining = isqrt(distance_sq(via, post));
+            let length = isqrt(distance_sq(from, via)) + remaining;
+            let key = (length, remaining, via);
+            if remaining >= d || length > d + 18 || best.is_some_and(|b| b <= key) {
+                continue;
+            }
+            if wet(via)
+                && clear_water(via, guns)
+                && safe_course(from, via, guns, &wet)
+                && safe_course(via, post, guns, &wet)
+            {
+                best = Some(key);
+            }
+        }
+    }
+    best.map(|(_, _, via)| via)
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_picket_can_round_a_headland_but_cannot_cross_a_closed_channel() {
+    let route = |wet: fn((u16, u16)) -> bool| picket_turn((10, 20), (30, 20), &[], wet);
+    assert!(route(|(x, y)| x != 20 || y > 22).is_some());
+    assert!(route(|(x, _)| x != 20).is_none());
+}
+
 /// Leave one spare ship near an exposed coastal economy before the
 /// bombers arrive. A base with its own air cover does not tie up a ship.
 pub(super) fn coastal_picket(
@@ -3834,7 +3880,7 @@ pub(super) fn coastal_picket(
         .iter()
         .filter_map(|u| {
             let p = profiles.get(u.type_id)?;
-            if !u.kind.building() || !p.refinery || distance_sq(u.cell, view.base_center) < 24 * 24 {
+            if !u.kind.building() || !(p.refinery || p.construction_yard) || distance_sq(u.cell, view.base_center) < 24 * 24 {
                 return None;
             }
             let raid = view
@@ -3849,7 +3895,7 @@ pub(super) fn coastal_picket(
                     ))
                 })
                 .min_by_key(|&(d, id, _, _)| (d, id))?;
-            if raid.0 > 44 * 44
+            if raid.0 > 52 * 52
                 || view.own.iter().any(|guard| {
                     guard.kind.building()
                         && profiles.get(guard.type_id).is_some_and(|g| {
@@ -3868,7 +3914,7 @@ pub(super) fn coastal_picket(
     screens.sort_by_key(|(u, _)| (distance_sq(u.cell, post), u.id));
     for (u, p) in screens {
         let r = p.air_range.clamp(1, 64);
-        if distance_sq(u.cell, post) > 48 * 48 || p.rate_vs(air) <= 0 {
+        if distance_sq(u.cell, post) > 64 * 64 || p.rate_vs(air) <= 0 {
             continue;
         }
         if view.contacts().any(|e| {
@@ -3913,6 +3959,12 @@ pub(super) fn coastal_picket(
         };
         let Some(at) = firing_water(u.cell, front, (r / 2).max(2), open)
             .or_else(|| firing_water(u.cell, front, r, open))
+            .or_else(|| {
+                let berth = firing_water(u.cell, front, r, |at| {
+                    distance_sq(post, at) <= r * r && wet(at) && clear_water(at, &arcs)
+                })?;
+                picket_turn(u.cell, berth, &arcs, wet)
+            })
         else {
             continue;
         };

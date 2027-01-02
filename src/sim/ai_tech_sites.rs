@@ -874,7 +874,8 @@ fn forward_defense(test: &OpenSiteTest, production_control: bool) -> Option<(i16
         || crate::sim::superweapon::type_super_weapons(ty)
             .next()
             .is_some()
-        || (ty.anti_armor_value <= 0 && ty.anti_infantry_value <= 0)
+        || (ty.anti_armor_value <= 0 && ty.anti_infantry_value <= 0
+            && crate::sim::ai_tower_caps::air_reach(test.rules, ty) <= 0)
         || !tuning(test.houses, test.rules, test.owner)?.next_gen
     {
         return None;
@@ -943,6 +944,9 @@ fn forward_defense(test: &OpenSiteTest, production_control: bool) -> Option<(i16
             {
                 return Some(position);
             }
+            continue;
+        }
+        if ty.anti_armor_value <= 0 && ty.anti_infantry_value <= 0 {
             continue;
         }
         if !scene.raids.is_empty()
@@ -1341,7 +1345,10 @@ pub(crate) fn tech_site(test: &OpenSiteTest<'_>, production_control: bool) -> Op
     if !is_tech_building(ty) && !strategic {
         if tuning(houses, rules, owner).is_some_and(|t| t.next_gen)
             && let Some(brain) = houses.get(&owner).and_then(|h| h.vera_commander())
-            && let Some(site) = missile_cover(test, &brain.memory).or_else(|| air_screen(test))
+            && let Some(site) = missile_cover(test, &brain.memory)
+                .or_else(|| (crate::sim::ai_tower_caps::air_reach(rules, ty) > 0)
+                    .then(|| forward_defense(test, production_control)).flatten())
+                .or_else(|| air_screen(test))
         {
             return Some(site);
         }

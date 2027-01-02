@@ -1543,6 +1543,7 @@ pub(crate) fn think_keeping(
         air_alarm::intercept(sim, view, profiles, state, orders, &mut resting);
         strikes::relief(sim, rules, view, profiles, state, orders, &mut resting);
         strikes::coastal_picket(sim, rules, view, profiles, state, orders, &mut resting);
+        air_screen::finish_raid(sim, rules, view, profiles, state, orders, &mut resting);
     }
     tactics::manage_siege_choppers(sim, view, profiles, tuning, state, orders, log);
     // The enemy fire its units go around (`Routes=`).
