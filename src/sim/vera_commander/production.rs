@@ -514,7 +514,7 @@ fn enough_on_foot(
 /// The mobile core can both break a base and survive the approach. A
 /// specialist may rate highly against one target but cannot do that job.
 fn line_vehicle(p: &Profile) -> bool {
-    p.kind == Kind::Vehicle
+    p.kind == Kind::Vehicle && !gun_carrier(p)
         && !p.parasite
         && p.hp >= 250
         && p.ground_range >= 4
@@ -567,6 +567,26 @@ fn ambush_choice(score: i128, line: i128) -> i128 {
     }
     // Only reach the bottom of the existing near-tie band.
     score.max(line.saturating_mul(NEAR_UNIT_PERCENT).saturating_add(99) / 100)
+}
+
+// One common budget for gunner chassis. Leave room for a specialist and
+// one armed vehicle per small column. Expand the screen under real air pressure.
+fn support_room(armor: i32, total: usize, assigned: bool, exposed: bool, urgent: bool) -> bool {
+    let patrol = ((armor.max(1) as usize).div_ceil(5)).max(1);
+    let extra = usize::from(assigned || exposed) + usize::from(urgent);
+    total < patrol + extra
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn patrols_grow_with_armor_and_air_pressure_without_duplicate_specialist_budgets() {
+    assert!(support_room(0, 0, false, false, false));
+    assert!(!support_room(4, 1, false, false, false));
+    assert!(support_room(4, 1, true, false, false));
+    assert!(!support_room(4, 2, true, true, false));
+    assert!(support_room(4, 2, false, true, true));
+    assert!(support_room(16, 3, false, false, false));
+    assert!(!support_room(16, 5, true, true, false));
 }
 
 fn balance_armor(carriers: i32, armor: i32, support: bool, line: bool) -> i128 {
@@ -1050,6 +1070,19 @@ pub(crate) fn plan_with_roster(
         .iter()
         .filter_map(|name| sim.interner().get(name))
         .collect();
+    let support_stock = super::supply::supplied(sim, view, profiles, |_| true)
+        .filter(|&id| profiles.get(id).is_some_and(gun_carrier)).count();
+    let can_field_armor = tuning.next_gen && situation.land_reach && factories.war_factories > 0
+        && profiles.production_candidates(UnitChoiceKind::Unit).iter().any(|&(_, id, idx)| {
+            let p = profiles.profile_at(idx);
+            line_vehicle(p) && sim.interner().object_type(id, rules).is_some_and(|ty|
+                !super::national::skip(rules, ty, p) && can_build_obj(ty))
+        });
+    let active_screen = view.army().filter(|u| !u.docked
+        && profiles.get(u.type_id).is_some_and(gun_carrier)
+        && !u.cargo.iter().any(|&id| profiles.get(id).is_some_and(|p| p.spy))
+        && super::army::fighting_profile(profiles, u).is_some_and(|p| p.hits_air() && !p.repairs()))
+        .count();
     let mut best_vehicle: i128 = 0;
     let mut best_vehicle_saving_cost: i32 = 0;
     // `SaveForBest=`: not while defending, making a last stand, or without
@@ -1178,13 +1211,24 @@ pub(crate) fn plan_with_roster(
             if tuning.next_gen && super::national::skip(rules, object, profile) {
                 continue;
             }
+            if can_field_armor && gun_carrier(profile) {
+                let assigned = situation.raid_carrier == Some(type_id) || situation.repair_carrier == Some(type_id);
+                let exposed = needs_cover || active_screen == 0;
+                if !support_room(armor, support_stock, assigned, exposed, urgent_air) {
+                    continue;
+                }
+            }
             if situation.raid_carrier == Some(type_id) && kind == UnitChoiceKind::Unit
                 && !situation.wants_mcv && !situation.save_for_mcv
                 && cost_of(sim.interner(), sim.houses(), owner, object, rules)
                     <= money.saturating_sub(situation.building_reserve)
                 && can_build_obj(object)
             {
-                raid_carrier = Some(index as i32);
+                if situation.repair_carrier == Some(type_id) {
+                    repairer = Some(index as i32);
+                } else {
+                    raid_carrier = Some(index as i32);
+                }
                 continue;
             }
             if profile.kind == Kind::Engineer {
@@ -1722,10 +1766,10 @@ pub(crate) fn plan_with_roster(
             .chain(field_guard)
             .chain(line_guard)
             .chain(repairer)
+            .chain(raid_carrier)
             .chain(transport)
             .chain(first_ship.filter(|_| kind == UnitChoiceKind::NavalUnit))
             .chain(lift)
-            .chain(raid_carrier)
             .collect();
         plan.lead[kind_slot(kind)] = list.len() as u8;
         plan.near[kind_slot(kind)] = scored

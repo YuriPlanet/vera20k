@@ -1746,7 +1746,7 @@ pub(super) fn manage_spies(
             {
                 // A second spy can board another vehicle, but following
                 // a failed walk into the same patrol wastes the reserve.
-                meet_ride(sim, view, profiles, spy, view.base_center, &detectors, state, orders);
+                if !leave_span(state, orders) { wait_for_pickup(spy, state, orders); }
             } else {
                 stage_spy(sim, view, profiles, spy, door, &detectors, state, orders);
             }

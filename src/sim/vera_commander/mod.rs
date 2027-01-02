@@ -1794,14 +1794,14 @@ fn think_with_cache(
     let prepare_capture = !has_live_spy && free_engineers == 0 && frame >= 3600
         && frame % 4500 < 900 && own_army_value >= 5000 && money >= 2000;
     if raids_enabled && factories.war_factories > 0 && factories.barracks > 0
-        && frame >= state.army.insertion_retry && state.army.mode != army::Mode::Retreat
+        && (waiting_spy || frame >= state.army.insertion_retry) && state.army.mode != army::Mode::Retreat
         && (state.army.insertions.is_empty() || (tuning.next_gen && prepare_spy)) && !situation.incoming_siege && !situation.income_inactive
         && (waiting_spy || (!situation.lift_wanted && situation.transports_wanted == 0))
-        && situation.repair_carrier.is_none()
-        && !situation.wants_mcv && !situation.save_for_mcv && !situation.wants_engineer
+        && (waiting_spy || situation.repair_carrier.is_none())
+        && !situation.wants_mcv && !situation.save_for_mcv && (waiting_spy || !situation.wants_engineer)
     {
-        let request = |spy| army::insertion::request_carrier(
-            sim, rules, &view, profiles, &state.army, &roster, spy,
+        let request = |spy| army::insertion::book_carrier(
+            sim, rules, &view, profiles, &state.army, &roster, spy, situation.repair_carrier,
         );
         situation.raid_carrier = prepare_spy.then(|| request(true)).flatten()
             .or_else(|| (prepare_capture && state.army.insertions.is_empty()).then(|| request(false)).flatten());

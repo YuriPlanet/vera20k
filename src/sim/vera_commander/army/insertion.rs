@@ -342,17 +342,15 @@ fn guarded(sim: &Simulation, rules: &RuleSet, v: &View, p: &Profiles, e: &Seen) 
 pub(super) fn pickup_post(
     sim: &Simulation, rules: &RuleSet, v: &View, p: &Profiles, s: &ArmyState, spy: &Own,
 ) -> Option<Cell> {
-    let car = v.own.iter().filter(|u| {
-        distance_sq(u.cell,v.base_center) <= 24*24
-            && p.get(u.type_id).is_some_and(|h| !h.flies && !h.open_topped && carrier(h,u.kind,true))
-            && spare_spy_car(sim,v,p,s,u)
-            && tech_rides::accepts(sim, rules, u.type_id, spy.type_id)
-            && unit_reaches(sim,p,spy,u.cell,1)
-    }).min_by_key(|u| (distance_sq(spy.cell,u.cell),u.id));
-    if let Some(u) = car { return Some(u.cell); }
-    // A legal factory may spend the entire game filling other orders.
-    // Keep staging on foot until a real seat is on its way.
-    car_on_order(sim, rules, v, p, spy).then_some(v.base_center)
+    // Only the booked driver can recall an agent. A queued vehicle or an
+    // empty seat may still be needed by a mechanic or another passenger.
+    let ride = s.insertions.iter().find(|r| r.spy && r.passenger == spy.id
+        && !r.boarded && r.released.is_none() && v.contact(r.target).is_some())?;
+    let u = v.unit(ride.carrier)?;
+    (u.passengers == 0 && !u.docked && !u.in_team
+        && p.get(u.type_id).is_some_and(|h| !h.flies && carrier(h, u.kind, true))
+        && tech_rides::fits(sim, rules, u, spy) && pickup(sim, v, p, u, spy))
+        .then_some(u.cell)
 }
 
 pub(super) fn car_on_order(sim: &Simulation, rules: &RuleSet, v: &View, p: &Profiles, spy: &Own) -> bool {
@@ -364,6 +362,7 @@ pub(super) fn car_on_order(sim: &Simulation, rules: &RuleSet, v: &View, p: &Prof
 
 // Only request a new ride if both halves of the trip can be built.
 // Reuse the launch survey. In particular, an island alone never warrants a lift.
+#[cfg(all(test, tests_sim_commander))]
 pub(crate) fn request_carrier(
     sim: &Simulation,
     rules: &RuleSet,
@@ -372,6 +371,79 @@ pub(crate) fn request_carrier(
     s: &ArmyState,
     roster: &crate::sim::commander_bridge::PlayerBuildRoster<'_>,
     spy: bool,
+) -> Option<InternedId> {
+    book_carrier(sim, rules, v, p, s, roster, spy, None)
+}
+
+// No persistent vehicle tag. A dead agent, an occupied vehicle, a lost
+// target or a completed upgrade releases the slot on the next survey.
+pub(super) fn pickup_pool(
+    sim: &Simulation, rules: &RuleSet, v: &View, p: &Profiles, s: &ArmyState,
+    o: &Orders<'_>, tuning: &BrainTuning, resting: &BTreeSet<u64>,
+) -> BTreeSet<u64> {
+    let mut pool = BTreeSet::new();
+    if !tuning.next_gen || !tuning.multi_tactics || tuning.turtle || s.mode == Mode::Retreat
+        || s.spy_goals.is_empty() || module_claims(sim.houses(), sim.ext_modules(), v.owner,
+            vera20k_wasm_ext_abi::DOMAIN_ABILITIES)
+    { return pool; }
+    let preserve = repair_need(v, p, tuning, s).filter(|n| n.more > 0
+        && !v.army().any(|u| fighting_profile(p, u).is_some_and(Profile::repairs)))
+        .map(|n| n.carrier);
+    let mut mechanic = None;
+    for (&agent, &goal) in &s.spy_goals {
+        let Some(spy) = v.unit(agent).filter(|u| !u.docked && !u.in_team
+            && u.disguised_as_enemy && !reserved(s, agent) && !o.held(agent)
+            && u.mission != Some(MissionType::Capture)
+            && p.get(u.type_id).is_some_and(|h| h.spy)) else { continue };
+        let Some(site) = v.contact(goal).filter(|e| e.hp > 0 && !e.invulnerable
+            && v.enemies.contains(&e.owner)) else { continue };
+        if !(guarded(sim, rules, v, p, site) || retry_by_car(v, s, goal))
+            || !unit_reaches(sim, p, spy, site.cell, 4)
+            || sim.interner().object_type(site.type_id, rules).is_none_or(|ty|
+                rewards::offer(sim, rules, v.owner, site.owner, ty, 0).is_none())
+        { continue; }
+        let mut cars: Vec<_> = v.own.iter().filter(|u| {
+            !pool.contains(&u.id) && !resting.contains(&u.id) && !o.held(u.id)
+                && Some(u.id) != mechanic && distance_sq(u.cell, v.base_center) <= 24 * 24
+                && p.get(u.type_id).is_some_and(|h| !h.flies && !h.open_topped)
+                && available(v, p, s, u, true) && tech_rides::fits(sim, rules, u, spy)
+                && pickup(sim, v, p, u, spy) && unit_reaches(sim, p, spy, u.cell, 1)
+        }).collect();
+        cars.sort_by_key(|u| (distance_sq(u.cell, spy.cell), u.id));
+        for car in cars {
+            if mechanic.is_none() && preserve == Some(car.type_id) {
+                mechanic = Some(car.id);
+                continue;
+            }
+            pool.insert(car.id);
+            break;
+        }
+        if pool.len() == 2 { break; }
+    }
+    pool
+}
+
+fn seats_needed(agents: usize, repair: bool) -> usize {
+    agents.clamp(1, 2) + usize::from(repair)
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn repair_and_spy_orders_need_separate_hulls() {
+    assert_eq!(seats_needed(1, true), 2);
+    assert_eq!(seats_needed(2, false), 2);
+    assert_eq!(seats_needed(8, true), 3);
+}
+
+pub(crate) fn book_carrier(
+    sim: &Simulation,
+    rules: &RuleSet,
+    v: &View,
+    p: &Profiles,
+    s: &ArmyState,
+    roster: &crate::sim::commander_bridge::PlayerBuildRoster<'_>,
+    spy: bool,
+    mechanic: Option<InternedId>,
 ) -> Option<InternedId> {
     use crate::sim::ai_unit_choice::UnitChoiceKind;
     use crate::sim::commander_bridge::owns_or_ordered;
@@ -482,11 +554,19 @@ pub(crate) fn request_carrier(
             // A loaded escort, mechanic or transport on another trip
             // cannot board a spy. Count orders and vehicles at the exit.
             let ready = if spy {
-                super::super::supply::orders(sim, v.owner).any(|(queued, _)| queued == id)
-                    || v.own.iter().any(|u| u.type_id == id
-                        && spare_spy_car(sim, v, p, s, u)
-                        && !s.insertions.iter().any(|r| r.carrier == u.id && r.released.is_none())
-                        && distance_sq(u.cell, v.base_center) <= 24 * 24)
+                let waiting = if rush && !ty.flies {
+                    s.spy_goals.iter().filter(|&(&agent, &site)| {
+                        !reserved(s, agent) && v.contact(site).is_some_and(|e|
+                            guarded(sim, rules, v, p, e) || retry_by_car(v, s, site))
+                            && v.unit(agent).is_some_and(|w| w.type_id == rider && !w.in_team
+                                && !w.docked && w.mission != Some(MissionType::Capture))
+                    }).take(2).count()
+                } else { 0 };
+                let free = v.own.iter().filter(|u| u.type_id == id
+                    && spare_spy_car(sim, v, p, s, u) && !reserved(s, u.id)
+                    && distance_sq(u.cell, v.base_center) <= 24 * 24).count();
+                let pending = super::super::supply::pending(sim, v).filter(|&q| q == id).count();
+                free + pending >= seats_needed(waiting, waiting > 0 && mechanic == Some(id))
             } else {
                 owned
             };
@@ -1240,7 +1320,7 @@ pub(super) fn manage_raids(
     // The caller already removed defenders from the free pool. A local
     // alarm must not cancel boarding in an otherwise idle car.
     let staging = enabled && s.spy_goals.keys().any(|&id| v.unit(id).is_some());
-    if (launch || staging) && frame >= s.insertion_retry && s.mode != Mode::Retreat {
+    if (staging || (launch && frame >= s.insertion_retry)) && s.mode != Mode::Retreat {
         let mut riders: Vec<_> = v.own.iter().filter(|u| u.kind == Kind::Engineer
             || s.spy_goals.contains_key(&u.id)).collect();
         riders.sort_by_key(|u| {
@@ -1250,7 +1330,7 @@ pub(super) fn manage_raids(
         });
         for rider in riders {
             let spy = rider.disguised_as_enemy && p.get(rider.type_id).is_some_and(|t| t.spy);
-            if !spy && (!launch || raids.len() >= 3) { continue; }
+            if !spy && (!launch || frame < s.insertion_retry || raids.len() >= 3) { continue; }
             if !(spy || rider.kind == Kind::Engineer)
                 || rider.in_team
                 || rider.docked
@@ -1585,8 +1665,11 @@ pub(super) fn manage_raids(
                         site = Some(exit);
                         exits.insert(other, exit);
                     } else {
-                        // A clear first leg is insufficient. Wait on foot
-                        // until the passenger can reach a usable entrance.
+                        // Keep the same driver through a brief obstruction.
+                        // No boarding order until the entire drive is viable.
+                        if (1..150).contains(&age) && target.is_some() && site.is_some() {
+                            s.insertions.push(r);
+                        }
                         continue;
                     }
                 }
@@ -2098,6 +2181,23 @@ fn separate_engineers_board_separate_cars_and_spy_lands_outside_the_base() {
     });
     let mut booking = ArmyState::default();
     booking.spy_goals.insert(6, 60);
+    booking.insertion_retry = 4000; // Engineer cooldown must not cancel a spy.
+    assert_eq!(pickup_post(&sim, &rules, &ground, &p, &booking, &ground.own[1]), None);
+    // Two failed walks request the first empty seat before army grouping.
+    // Buying it does not call the agent back until the drive checks out.
+    {
+        let mut retry = ArmyState::default();
+        retry.spy_goals.extend([(6, 60), (700, 60), (701, 60)]);
+        let mut orders = Orders::new(v.owner, 2, v.frame);
+        ground.base_center = ground.own[0].cell;
+        let pool = |state: &ArmyState, orders: &Orders<'_>| {
+            pickup_pool(&sim, &rules, &ground, &p, state, orders, &tuning, &BTreeSet::new())
+        };
+        assert_eq!(pool(&retry, &orders), BTreeSet::from([3]));
+        assert!(pool(&booking, &orders).is_empty());
+        orders.hold(3);
+        assert!(pool(&retry, &orders).is_empty());
+    }
     for (frame, expect) in [(3000, false), (3600, false), (3630, true)] {
         if expect { ground.seen.truncate(1); }
         ground.frame = frame;
