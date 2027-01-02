@@ -273,6 +273,21 @@ pub(super) fn can_credit_curtain(sim: &Simulation, rules: &RuleSet, sender: Inte
     })
 }
 
+fn can_finish(available: usize, price: i32, paid: i32, funds: i32) -> bool {
+    let missing = strike::MIN_GUNS.saturating_sub(available) as i32;
+    funds.saturating_add(paid) >= missing.saturating_mul(price)
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn factory_payments_do_not_cancel_the_allied_shield() {
+    assert!(can_finish(0, 1200, 0, 4800));
+    assert!(can_finish(0, 1200, 600, 4200));
+    assert!(!can_finish(0, 1200, 600, 4199));
+    assert!(can_finish(1, 1200, 0, 3600));
+    assert!(can_finish(4, 1200, 0, 0));
+}
+
 pub(super) fn reserve_curtain(
     sim: &Simulation,
     rules: &RuleSet,
@@ -292,13 +307,25 @@ pub(super) fn reserve_curtain(
         if eta <= 0 || !strike::first_charge(sim, rules, sender) { return false; }
         let Some(gun) = plan.striker else { return false };
         let Some(ty) = sim.interner().object_type(gun, rules) else { return false };
-        let staged = c.army.orders.iter().filter(|(id,order)| {
-            grid::staging(order, view.frame)
-                && sim.entities().get(**id).is_some_and(|u| u.owner() == sender && u.type_ref() == gun)
-        }).take(strike::MIN_GUNS).count();
-        let missing = (strike::MIN_GUNS - staged) as i32;
+        // An order spends its credits over many ticks. Count its paid part
+        // until it leaves the factory, then count the vehicle exactly once.
+        let entities = sim.entities();
+        let home = sim.houses().get(&sender).and_then(|h| h.base_center());
+        let here = |id| entities.is_alive(id) && !entities.in_limbo(id)
+            && entities.get(id).is_some_and(|e| e.type_ref() == gun
+                && (home.is_some_and(|cell| distance_sq(cell, (e.position.rx(), e.position.ry())) <= 32 * 32)
+                    || c.army.orders.get(&id).is_some_and(|o| grid::staging(o, view.frame))));
+        let available = entities.owned_ids(sender, EntityCategory::Unit).iter()
+            .filter(|&&id| here(id)).take(strike::MIN_GUNS).count();
+        let price = sim.cost_of(sender, ty, rules).max(1);
+        let paid = sim.production().factories().holders_insertion_ordered()
+            .filter(|(_, f)| f.owner() == sender && f.object().is_some_and(|o| {
+                o.type_id == gun && !o.entity_id.is_some_and(here)
+            }))
+            .map(|(_, f)| price.saturating_sub(f.balance()).clamp(0, price))
+            .fold(0i32, i32::saturating_add);
         let funds = crate::sim::credit_income::available_money(sim.houses(), sender);
-        funds >= missing.saturating_mul(sim.cost_of(sender, ty, rules).max(1))
+        can_finish(available, price, paid, funds)
             && strike_partners(sim, rules, sender)
             .into_iter()
             .find_map(|owner| {
