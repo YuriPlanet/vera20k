@@ -260,6 +260,128 @@ fn phobos_rate_down_reset_on_target_change_same_target_loss_and_gate() {
 }
 
 #[test]
+fn phobos_rate_down_reset_tracks_ground_cell_targets() {
+    let rules = rules_with(true, "RateDown.Reset=yes\n");
+    let mut sim = Simulation::new();
+    let attacker = sim
+        .spawn_object("GTNK", "Americans", 10, 10, 0, &rules)
+        .expect("spawn attacker");
+    let mut effects = FrameEffects::default();
+    let cell = TargetKind::Cell(12, 10);
+    let other_cell = TargetKind::Cell(13, 10);
+
+    set_gattling_state(&mut sim, attacker, GattlingState::from_fields(2, 100, true));
+    sim.sound_events.clear_for_test();
+    sim.assign_target_represented(attacker, Some(cell), &rules, &mut effects)
+        .expect("assign cell target");
+    let state = gattling_state(&sim, attacker);
+    assert_eq!((state.stage(), state.value()), (0, 0));
+    let (accumulated, should_update, cell_key) = state.rate_down_state_for_test();
+    assert_eq!((accumulated, should_update), (0, true));
+    assert_ne!(cell_key, u32::MAX);
+    assert_ne!(
+        cell_key & 0x8000_0000,
+        0,
+        "a cell target uses the cell key tag"
+    );
+    assert!(sim.sound_events.iter().any(|event| matches!(
+        event,
+        SimSoundEvent::GattlingLoopRelease { owner } if *owner == gattling_sound_owner(attacker)
+    )));
+
+    let mut same_cell = GattlingState::from_fields(2, 100, false);
+    same_cell.set_rate_down_state_for_test(4, true, cell_key);
+    set_gattling_state(&mut sim, attacker, same_cell);
+    sim.sound_events.clear_for_test();
+    sim.assign_target_represented(attacker, Some(cell), &rules, &mut effects)
+        .expect("reassign cell target");
+    let state = gattling_state(&sim, attacker);
+    assert_eq!(
+        (state.stage(), state.value()),
+        (2, 100),
+        "assigning the same cell again does not reset"
+    );
+    assert_eq!(state.rate_down_state_for_test(), (4, true, cell_key));
+
+    let mut changes_cell = GattlingState::from_fields(2, 100, true);
+    changes_cell.set_rate_down_state_for_test(4, true, cell_key);
+    set_gattling_state(&mut sim, attacker, changes_cell);
+    sim.sound_events.clear_for_test();
+    sim.assign_target_represented(attacker, Some(other_cell), &rules, &mut effects)
+        .expect("change cell target");
+    let state = gattling_state(&sim, attacker);
+    assert_eq!((state.stage(), state.value()), (0, 0));
+    let (accumulated, should_update, other_key) = state.rate_down_state_for_test();
+    assert_eq!((accumulated, should_update), (0, true));
+    assert_ne!(other_key, cell_key, "a different cell gets a different key");
+    assert!(sim.sound_events.iter().any(|event| matches!(
+        event,
+        SimSoundEvent::GattlingLoopRelease { owner } if *owner == gattling_sound_owner(attacker)
+    )));
+
+    let mut loses_target = GattlingState::from_fields(2, 100, true);
+    loses_target.set_rate_down_state_for_test(4, true, other_key);
+    set_gattling_state(&mut sim, attacker, loses_target);
+    sim.sound_events.clear_for_test();
+    sim.assign_target_represented(attacker, None, &rules, &mut effects)
+        .expect("clear cell target");
+    let state = gattling_state(&sim, attacker);
+    assert_eq!((state.stage(), state.value()), (0, 0));
+    assert_eq!(state.rate_down_state_for_test(), (0, true, u32::MAX));
+    assert!(sim.sound_events.iter().any(|event| matches!(
+        event,
+        SimSoundEvent::GattlingLoopRelease { owner } if *owner == gattling_sound_owner(attacker)
+    )));
+}
+
+#[test]
+fn phobos_rate_down_reset_follows_resolved_cells_and_the_shared_dummy() {
+    use crate::sim::combat::TargetKind::Cell;
+
+    let rules = rules_with(true, "RateDown.Reset=yes\n");
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 1, 32);
+    let attacker = sim
+        .spawn_object("GTNK", "Americans", 10, 10, 0, &rules)
+        .expect("spawn attacker");
+    let mut effects = FrameEffects::default();
+
+    // Distinct requests reach the target write even when they resolve to
+    // the same cell. A row spans 512 slots on a retail-sized map.
+    for (target, resets) in [
+        (Some(Cell(12, 10)), true),
+        (Some(Cell(524, 9)), false), // Alias for (12, 10).
+        (Some(Cell(13, 10)), true),
+        (Some(Cell(50, 50)), true), // Outside the loaded grid.
+        (Some(Cell(51, 50)), false),
+        (None, true),
+    ] {
+        let (_, _, previous) = gattling_state(&sim, attacker).rate_down_state_for_test();
+        let mut charged = GattlingState::from_fields(2, 100, true);
+        charged.set_rate_down_state_for_test(4, true, previous);
+        set_gattling_state(&mut sim, attacker, charged);
+        sim.sound_events.clear_for_test();
+        sim.assign_target_represented(attacker, target, &rules, &mut effects)
+            .expect("assign ground target");
+        assert_eq!(sim.substrate.entities.attack_target_of(attacker), target);
+        let state = gattling_state(&sim, attacker);
+        let (delay, _, key) = state.rate_down_state_for_test();
+        assert_eq!(key != previous, resets, "{target:?}");
+        assert_eq!(key == u32::MAX, target.is_none(), "{target:?}");
+        let expected = if resets { (0, 0, 0) } else { (2, 100, 4) };
+        assert_eq!(
+            (state.stage(), state.value(), delay),
+            expected,
+            "{target:?}"
+        );
+        let released = sim.sound_events.iter().any(|event| matches!(
+            event,
+            SimSoundEvent::GattlingLoopRelease { owner } if *owner == gattling_sound_owner(attacker)
+        ));
+        assert_eq!(released, resets, "{target:?}");
+    }
+}
+
+#[test]
 fn phobos_rate_down_increase_clears_the_delay_accumulator() {
     let rules = rules_with(true, "RateDown.Delay=2\nRateDown.Reset=yes\n");
     let object = rules.object("GTNK").unwrap();

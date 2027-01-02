@@ -67,11 +67,12 @@ Auto 就会选中 Phobos；`[General] Phobos=no` 会保持原版降档路径并�
   设置入口（包括伞降、时间、寄生、脱离、吸取器与超武等直接写入目标的调用方）
   和攻击移动的直接目标写入（`0x4DF3D3`、`0x4DF46A`、`0x4DF4A5`）。
   `rules/ruleset/config_hash/later_parts.rs` 把非默认值计入多人规则摘要；存档迁移把旧存档
-  的累积值与标记补零、最近目标编号补 `0xFFFFFFFF`。
+  的累积值与标记补零、最近目标编号补 `0xFFFFFFFF`。地面 `Cell` 目标在 VERA 中没有
+  AbstractClass `UniqueID`，使用最高位置 1 的格子身份键（真实格子的解析索引，或所有
+  共享假格子共用的一个键）；因此重复写入同一格不再重置，换格或丢失目标仍会重置。
 
 ## 残留差异
 
-- 地面 `Cell` 目标只有地图坐标而没有 AbstractClass `UniqueID`；VERA 当前把
-  它当作“无目标”处理 `RateDown.Reset`，因此设置格子目标会进入重置分支。
-- 存档保存的最近目标编号是 VERA 的稳定原生唯一编号；旧存档从 `0xFFFFFFFF`
-  开始，因此读档后的第一次 `RateDown.Reset` 目标设置会像新建原生对象一样重置。
+- 存档保存的最近目标编号在对象目标是 VERA 的稳定原生唯一编号（地面 `Cell` 目标则是
+  带标记的格子键）；旧存档从 `0xFFFFFFFF` 开始，因此读档后的第一次 `RateDown.Reset`
+  目标设置会像新建原生对象一样重置。

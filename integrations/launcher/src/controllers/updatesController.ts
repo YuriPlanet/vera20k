@@ -176,6 +176,7 @@ export function createUpdatesController(deps: UpdatesControllerDeps) {
   async function applyDownloadedEngineInstaller(path: string): Promise<void> {
     if (state.updates.downloading || state.updates.installing) return;
     state.updates.installing = 'engine';
+    renderChrome();
     refreshActiveModal();
     try {
       const outcome = await installEngineInstaller(path, state.engine.veraBin, state.engine.ra2Dir);
@@ -213,6 +214,7 @@ export function createUpdatesController(deps: UpdatesControllerDeps) {
       }
     } finally {
       state.updates.installing = null;
+      renderChrome();
       refreshActiveModal();
     }
   }
@@ -220,6 +222,7 @@ export function createUpdatesController(deps: UpdatesControllerDeps) {
   async function applyDownloadedLauncherInstaller(path: string): Promise<void> {
     if (state.updates.downloading || state.updates.installing) return;
     state.updates.installing = 'launcher';
+    renderChrome();
     refreshActiveModal();
     try {
       const outcome = await installLauncherInstaller(path);
@@ -277,6 +280,7 @@ export function createUpdatesController(deps: UpdatesControllerDeps) {
       phase: 'downloading',
     };
     refreshActiveModal();
+    renderChrome();
     let downloadedPath: string | null = null;
     try {
       const res = await downloadEngineInstaller();
@@ -289,6 +293,7 @@ export function createUpdatesController(deps: UpdatesControllerDeps) {
       state.updates.downloading = false;
       state.updates.downloadTarget = null;
       state.updates.downloadProgress = null;
+      renderChrome();
       refreshActiveModal();
     }
     if (downloadedPath) {

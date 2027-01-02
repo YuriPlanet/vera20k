@@ -318,6 +318,82 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
         ],
         fold: fold_phobos_autofire_revenge,
     },
+    DigestPart {
+        tag: "phobos-warhead-extensions-v1",
+        under: 0xB43D_EA87,
+        keys: &[
+            "AffectsUnderground",
+            "BuildingSell",
+            "BuildingSell.IgnoreUnsellable",
+            "BuildingUndeploy",
+            "BuildingUndeploy.Leave",
+            "CanKill",
+            "CellSpread.Cylinder",
+            "ChangeOwner",
+            "ChangeOwner.SetAsMindControl",
+            "CreateGap",
+            "DetonateOnAllMapObjects",
+            "DetonateOnAllMapObjects.AffectHouses",
+            "DetonateOnAllMapObjects.AffectsHouse",
+            "DetonateOnAllMapObjects.AffectsTarget",
+            "DetonateOnAllMapObjects.AffectTargets",
+            "DetonateOnAllMapObjects.AffectTypes",
+            "DetonateOnAllMapObjects.Full",
+            "DetonateOnAllMapObjects.IgnoreTypes",
+            "DetonateOnAllMapObjects.RequireVerses",
+            "KillWeapon",
+            "KillWeapon.Affects",
+            "KillWeapon.AffectsHouse",
+            "KillWeapon.AffectsHouses",
+            "KillWeapon.AffectsTarget",
+            "KillWeapon.OnFirer",
+            "KillWeapon.OnFirer.Affects",
+            "KillWeapon.OnFirer.AffectsHouse",
+            "KillWeapon.OnFirer.AffectsHouses",
+            "KillWeapon.OnFirer.AffectsTarget",
+            "LaunchSW",
+            "LaunchSW.IgnoreDesignators",
+            "LaunchSW.IgnoreInhibitors",
+            "LaunchSW.RealLaunch",
+            "MergeBuildingDamage",
+            "PenetratesForceShield",
+            "PenetratesIronCurtain",
+            "PenetratesTransport.DamageAll",
+            "PenetratesTransport.DamageMultiplier",
+            "PenetratesTransport.FatalRate",
+            "PenetratesTransport.FatalRateMultiplier",
+            "PenetratesTransport.Level",
+            "PenetratesTransport.PassThrough",
+            "PenetratesTransport.PassThroughMultiplier",
+            "PreventCrewEscape",
+            "PreventOccupantEscape",
+            "PreventPassengerEscape",
+            "RemoveDisguise",
+            "RemoveMindControl",
+            "RemoveParasite",
+            "RemoveParasite.Allow",
+            "RemoveParasite.Disallow",
+            "ReturnWarhead",
+            "ReturnWarhead.AffectsHouse",
+            "ReturnWarhead.AffectsTarget",
+            "ReturnWarhead.Chance",
+            "ReturnWarhead.Damage",
+            "ReturnWarhead.FullDetonation",
+            "Reveal",
+            "ReverseEngineer",
+            "SpawnsCrate.Type",
+            "SpawnsCrate0.Type",
+            "SuppressKillWeapons",
+            "SuppressKillWeapons.Types",
+            "Taunt",
+            "TransactMoney",
+            "UnlimboDetonate",
+            "UnlimboDetonate.ForceLocation",
+            "UnlimboDetonate.KeepSelected",
+            "UnlimboDetonate.KeepTarget",
+        ],
+        fold: fold_phobos_warhead_extensions,
+    },
 ];
 
 /// Older rules with ordinary turrets can have allocated but empty voice
@@ -866,6 +942,242 @@ fn fold_phobos_autofire_revenge(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
         b"phobos-autofire-revenge-warhead".hash(hasher);
         warheads.hash(hasher);
     }
+}
+
+/// Phobos warhead extensions, their per-type counters on techno rules, and the
+/// two globals that seat them. Values left at their constructor defaults fold
+/// nothing, keeping the digest of rules that enable Phobos but use none of
+/// these keys. Presentation-only keys are named outside the digest in
+/// `later_parts_tests`.
+fn fold_phobos_warhead_extensions(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let crit = rules.crit_globals();
+    let globals_changed = crit.merge_building_damage || crit.penetrates_transport_level != 10;
+    let warheads: Vec<_> = RuleSet::by_upper_id(
+        rules
+            .warhead_entries()
+            .filter(|(_, wh)| !warhead_extension_is_default(wh)),
+    );
+    let objects: Vec<_> = RuleSet::by_upper_id(rules.object_list.iter().filter_map(|object| {
+        let changed = object.suppress_kill_weapons
+            || !object.suppress_kill_weapon_types.is_empty()
+            || object.penetrates_transport_level.is_some()
+            || object.penetrates_transport_pass_through_multiplier != 1.0
+            || object.penetrates_transport_fatal_rate_multiplier != 1.0
+            || object.penetrates_transport_damage_multiplier != 1.0;
+        changed.then_some((&object.id, object))
+    }));
+    let attach_effects: Vec<_> = RuleSet::by_upper_id(
+        rules
+            .attach_effect_types
+            .types()
+            .iter()
+            .filter(|entry| {
+                entry.penetrates_iron_curtain || entry.penetrates_force_shield.is_some()
+            })
+            .map(|entry| (&entry.name, entry)),
+    );
+    if !globals_changed && warheads.is_empty() && objects.is_empty() && attach_effects.is_empty() {
+        return;
+    }
+    if globals_changed {
+        crit.merge_building_damage.hash(hasher);
+        crit.penetrates_transport_level.hash(hasher);
+    }
+    for (name, wh) in warheads {
+        name.hash(hasher);
+        wh.remove_disguise.hash(hasher);
+        wh.remove_mind_control.hash(hasher);
+        wh.can_kill.hash(hasher);
+        wh.remove_parasite.hash(hasher);
+        wh.remove_parasite_allow.hash(hasher);
+        wh.remove_parasite_disallow.hash(hasher);
+        wh.cell_spread_cylinder.hash(hasher);
+        wh.change_owner.hash(hasher);
+        wh.change_owner_set_as_mind_control.hash(hasher);
+        wh.building_sell.hash(hasher);
+        wh.building_sell_ignore_unsellable.hash(hasher);
+        wh.building_undeploy.hash(hasher);
+        wh.building_undeploy_leave.hash(hasher);
+        wh.prevent_crew_escape.hash(hasher);
+        wh.prevent_passenger_escape.hash(hasher);
+        wh.prevent_occupant_escape.hash(hasher);
+        wh.penetrates_iron_curtain.hash(hasher);
+        wh.penetrates_force_shield.hash(hasher);
+        wh.taunt.hash(hasher);
+        wh.reverse_engineer.hash(hasher);
+        wh.transact_money.hash(hasher);
+        wh.launch_sw.hash(hasher);
+        wh.launch_sw_real_launch.hash(hasher);
+        wh.launch_sw_ignore_inhibitors.hash(hasher);
+        wh.launch_sw_ignore_designators.hash(hasher);
+        wh.spawns_crate_types.hash(hasher);
+        wh.spawns_crate_weights.hash(hasher);
+        wh.kill_weapon
+            .as_ref()
+            .map(|name| name.to_ascii_uppercase())
+            .hash(hasher);
+        wh.kill_weapon_on_firer
+            .as_ref()
+            .map(|name| name.to_ascii_uppercase())
+            .hash(hasher);
+        wh.kill_weapon_affects_house.bits().hash(hasher);
+        wh.kill_weapon_on_firer_affects_house.bits().hash(hasher);
+        wh.kill_weapon_affects_target.bits().hash(hasher);
+        wh.kill_weapon_on_firer_affects_target.bits().hash(hasher);
+        wh.affects_underground.hash(hasher);
+        wh.convert_pairs
+            .iter()
+            .map(|pair| {
+                (
+                    pair.from_types
+                        .iter()
+                        .map(|name| name.to_ascii_uppercase())
+                        .collect::<Vec<_>>(),
+                    pair.to_type.to_ascii_uppercase(),
+                    pair.affects_house.bits(),
+                )
+            })
+            .collect::<Vec<_>>()
+            .hash(hasher);
+        wh.reveal.hash(hasher);
+        wh.merge_building_damage.hash(hasher);
+        wh.return_warhead
+            .as_ref()
+            .map(|name| name.to_ascii_uppercase())
+            .hash(hasher);
+        wh.return_warhead_damage.hash(hasher);
+        wh.return_warhead_chance.to_bits().hash(hasher);
+        wh.return_warhead_full_detonation.hash(hasher);
+        wh.return_warhead_affects_target.bits().hash(hasher);
+        wh.return_warhead_affects_house.bits().hash(hasher);
+        wh.detonate_on_all_map_objects.hash(hasher);
+        wh.detonate_on_all_map_objects_full.hash(hasher);
+        wh.detonate_on_all_map_objects_require_verses.hash(hasher);
+        wh.detonate_on_all_map_objects_affects_target
+            .bits()
+            .hash(hasher);
+        wh.detonate_on_all_map_objects_affects_house
+            .bits()
+            .hash(hasher);
+        wh.detonate_on_all_map_objects_affect_types
+            .iter()
+            .map(|name| name.to_ascii_uppercase())
+            .collect::<Vec<_>>()
+            .hash(hasher);
+        wh.detonate_on_all_map_objects_ignore_types
+            .iter()
+            .map(|name| name.to_ascii_uppercase())
+            .collect::<Vec<_>>()
+            .hash(hasher);
+        wh.create_gap.hash(hasher);
+        wh.unlimbo_detonate.hash(hasher);
+        wh.unlimbo_detonate_force_location.hash(hasher);
+        wh.unlimbo_detonate_keep_target.hash(hasher);
+        wh.unlimbo_detonate_keep_selected.hash(hasher);
+        wh.penetrates_transport_level.hash(hasher);
+        wh.penetrates_transport_pass_through.to_bits().hash(hasher);
+        wh.penetrates_transport_fatal_rate.to_bits().hash(hasher);
+        wh.penetrates_transport_damage_multiplier
+            .to_bits()
+            .hash(hasher);
+        wh.penetrates_transport_damage_all.hash(hasher);
+    }
+    for (name, object) in objects {
+        name.hash(hasher);
+        object.suppress_kill_weapons.hash(hasher);
+        object
+            .suppress_kill_weapon_types
+            .iter()
+            .map(|name| name.to_ascii_uppercase())
+            .collect::<Vec<_>>()
+            .hash(hasher);
+        object.penetrates_transport_level.hash(hasher);
+        object
+            .penetrates_transport_pass_through_multiplier
+            .to_bits()
+            .hash(hasher);
+        object
+            .penetrates_transport_fatal_rate_multiplier
+            .to_bits()
+            .hash(hasher);
+        object
+            .penetrates_transport_damage_multiplier
+            .to_bits()
+            .hash(hasher);
+    }
+    for (name, attach_effect) in attach_effects {
+        name.hash(hasher);
+        attach_effect.penetrates_iron_curtain.hash(hasher);
+        attach_effect.penetrates_force_shield.hash(hasher);
+    }
+}
+
+fn warhead_extension_is_default(wh: &crate::rules::warhead_type::WarheadType) -> bool {
+    use crate::rules::phobos_crit::AffectedTarget;
+    use crate::rules::phobos_shields::AffectedHouse;
+    !wh.remove_disguise
+        && !wh.remove_mind_control
+        && wh.can_kill
+        && wh.remove_parasite.is_none()
+        && wh.remove_parasite_allow.is_empty()
+        && wh.remove_parasite_disallow.is_empty()
+        && !wh.cell_spread_cylinder
+        && !wh.change_owner
+        && !wh.change_owner_set_as_mind_control
+        && !wh.building_sell
+        && !wh.building_sell_ignore_unsellable
+        && !wh.building_undeploy
+        && !wh.building_undeploy_leave
+        && !wh.prevent_crew_escape
+        && !wh.prevent_passenger_escape
+        && !wh.prevent_occupant_escape
+        && wh.penetrates_iron_curtain.is_none()
+        && wh.penetrates_force_shield.is_none()
+        && !wh.taunt
+        && !wh.reverse_engineer
+        && wh.transact_money == 0
+        && wh.launch_sw.is_empty()
+        && !wh.launch_sw_real_launch
+        && !wh.launch_sw_ignore_inhibitors
+        && !wh.launch_sw_ignore_designators
+        && wh.spawns_crate_types.is_empty()
+        && wh.spawns_crate_weights.is_empty()
+        && wh.kill_weapon.is_none()
+        && wh.kill_weapon_on_firer.is_none()
+        && wh.kill_weapon_affects_house == AffectedHouse::ALL
+        && wh.kill_weapon_on_firer_affects_house == AffectedHouse::ALL
+        && wh.kill_weapon_affects_target == AffectedTarget::ALL
+        && wh.kill_weapon_on_firer_affects_target == AffectedTarget::ALL
+        && !wh.affects_underground
+        && wh.convert_pairs.is_empty()
+        && wh.reveal == 0
+        && wh.merge_building_damage.is_none()
+        && wh.return_warhead.is_none()
+        && wh.return_warhead_damage == 0
+        && wh.return_warhead_chance == 1.0
+        && wh.return_warhead_full_detonation
+        && wh.return_warhead_affects_target == AffectedTarget::ALL
+        && wh.return_warhead_affects_house == AffectedHouse::ALL
+        && !wh.detonate_on_all_map_objects
+        && wh.detonate_on_all_map_objects_full
+        && !wh.detonate_on_all_map_objects_require_verses
+        && wh.detonate_on_all_map_objects_affects_target == AffectedTarget::NONE
+        && wh.detonate_on_all_map_objects_affects_house == AffectedHouse::NONE
+        && wh.detonate_on_all_map_objects_affect_types.is_empty()
+        && wh.detonate_on_all_map_objects_ignore_types.is_empty()
+        && wh.create_gap == 0
+        && !wh.unlimbo_detonate
+        && !wh.unlimbo_detonate_force_location
+        && wh.unlimbo_detonate_keep_target
+        && wh.unlimbo_detonate_keep_selected
+        && wh.penetrates_transport_level == 0
+        && wh.penetrates_transport_pass_through == 1.0
+        && wh.penetrates_transport_fatal_rate == 0.0
+        && wh.penetrates_transport_damage_multiplier == 1.0
+        && !wh.penetrates_transport_damage_all
 }
 
 /// The hasher a [`DigestPart`] folds into. The part's tag goes in before its
