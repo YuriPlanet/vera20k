@@ -175,27 +175,31 @@ use crate::sim::houses::Houses;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::ObjectSubstrate;
 
+/// The class ClearDisguise of object `id` (`DisguiseRuntime::clear`),
+/// with the worn look's end noted for the atlas check. Whether `id` was
+/// disguised.
+pub fn clear_disguise(entities: &mut EntityStore, id: u64) -> bool {
+    let Some(category) = entities.get(id).and_then(|entity| {
+        let disguise = entity.disguise_state()?;
+        disguise.is_disguised().then_some(entity.category())
+    }) else {
+        return false;
+    };
+    // A worn look ends: a new look for the atlas check.
+    entities.note_look(id);
+    if let Some(disguise) = entities
+        .get_mut(id)
+        .and_then(|entity| entity.existing_disguise_mut())
+    {
+        disguise.clear(category);
+    }
+    true
+}
+
 impl crate::sim::world::Simulation {
-    /// The class ClearDisguise of object `id` (`DisguiseRuntime::clear`),
-    /// with the worn look's end noted for the atlas check. Whether `id` was
-    /// disguised.
+    /// Owner delegate for callers outside the simulation crate.
     pub fn clear_disguise(&mut self, id: u64) -> bool {
-        let entities = &mut self.substrate.entities;
-        let Some(category) = entities.get(id).and_then(|entity| {
-            let disguise = entity.disguise_state()?;
-            disguise.is_disguised().then_some(entity.category())
-        }) else {
-            return false;
-        };
-        // A worn look ends: a new look for the atlas check.
-        entities.note_look(id);
-        if let Some(disguise) = entities
-            .get_mut(id)
-            .and_then(|entity| entity.existing_disguise_mut())
-        {
-            disguise.clear(category);
-        }
-        true
+        crate::sim::cloak_disguise::clear_disguise(&mut self.substrate.entities, id)
     }
 
     /// Forced GetDisguise(1): Infantry522640 and Unit7465B0, Steam

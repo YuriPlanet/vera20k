@@ -432,6 +432,129 @@ fn apply_detonation(
 }
 
 #[allow(clippy::too_many_arguments)]
+pub(crate) fn apply_warhead_launch_sw(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    warhead: &crate::rules::warhead_type::WarheadType,
+    cell: (u16, u16),
+    anchor_id: u64,
+    impact: ProjectileCoord,
+    overlay_registry: Option<&OverlayTypeRegistry>,
+    frame_effects: &mut FrameEffects<'_>,
+) {
+    for &raw_index in &warhead.launch_sw {
+        let Ok(index) = usize::try_from(raw_index) else {
+            continue;
+        };
+        let Some(name) = rules.super_weapon_order.get(index) else {
+            continue;
+        };
+        let Some(sw_id) = sim.interner.get(name) else {
+            continue;
+        };
+        let Some(sw) = rules.super_weapon(name) else {
+            continue;
+        };
+        let Some(instance_exists) = sim
+            .super_weapons
+            .get(&owner)
+            .and_then(|weapons| weapons.get(&sw_id))
+            .map(|instance| {
+                (!warhead.launch_sw_real_launch
+                    || (instance.is_active() && instance.is_ready() && !instance.is_suspended()))
+            })
+        else {
+            continue;
+        };
+        if !instance_exists || !super::money::can_transact(&sim.houses, owner, sw.money_amount) {
+            continue;
+        }
+        if !warhead.launch_sw_ignore_inhibitors || !warhead.launch_sw_ignore_designators {
+            let admitted = targeting::phobos_influence_admits(
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.session,
+                &sim.house_alliances,
+                &sim.houses,
+                sim.map.resolved_terrain.as_ref(),
+                &sim.power_states,
+                &sim.super_weapons,
+                rules,
+                owner,
+                sw,
+                cell,
+                warhead.launch_sw_ignore_inhibitors,
+                warhead.launch_sw_ignore_designators,
+            );
+            if !admitted {
+                continue;
+            }
+        }
+        if warhead.launch_sw_display_money && sw.money_amount != 0 {
+            if sim.substrate.entities.get(anchor_id).is_some() {
+                let text = crate::sim::bounty::BountyText {
+                    entity_id: anchor_id,
+                    amount: sw.money_amount,
+                    coord: impact,
+                    z_offset: 0,
+                    display_to: Some(warhead.launch_sw_display_money_houses),
+                    display_owner: Some(owner),
+                    pixel_offset: warhead.launch_sw_display_money_offset,
+                };
+                frame_effects.emit_bounty_text(
+                    crate::sim::world::client_world(
+                        &sim.session,
+                        &sim.interner,
+                        &sim.houses,
+                        &sim.house_alliances,
+                        &sim.fog,
+                        sim.map.resolved_terrain.as_ref(),
+                        &sim.substrate.entities,
+                        &sim.sound_events,
+                        &sim.super_weapons,
+                    ),
+                    rules,
+                    text,
+                );
+            }
+        }
+        let frame = sim.session.binary_frame();
+        let saved_timer = if warhead.launch_sw_real_launch {
+            None
+        } else {
+            sim.super_weapons
+                .get(&owner)
+                .and_then(|weapons| weapons.get(&sw_id))
+                .map(|instance| instance.charge_timer())
+        };
+        let Some(instance) = sim.super_weapons.instance_mut(&owner, &sw_id) else {
+            continue;
+        };
+        instance.set_charged_for_phobos_launch(sw, frame);
+        super::fire::dispatch_launch(
+            sim,
+            rules,
+            owner,
+            sw_id,
+            sw,
+            cell,
+            overlay_registry,
+            frame_effects,
+            Some((sw_id, sw)),
+            true,
+            0,
+        );
+        if let Some(instance) = sim.super_weapons.instance_mut(&owner, &sw_id) {
+            instance.reset(sw, frame);
+            if let Some(timer) = saved_timer {
+                instance.store_charge_timer(timer);
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn apply_sw_next(
     sim: &mut Simulation,
     rules: &RuleSet,

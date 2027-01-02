@@ -647,7 +647,11 @@ fn dog_bite_kills_the_infantry_and_releases_the_dog_where_it_stood() {
         "PointerExpired unlimboes the dog at the victim's cell"
     );
     assert!(
-        arena.sim.substrate.entities.parasite(dog)
+        arena
+            .sim
+            .substrate
+            .entities
+            .parasite(dog)
             .class()
             .unwrap()
             .victim()
@@ -655,7 +659,12 @@ fn dog_bite_kills_the_infantry_and_releases_the_dog_where_it_stood() {
         "the ParasiteClass forgets its victim"
     );
     assert!(
-        !arena.sim.substrate.entities.parasite(dog).is_paralyzed(arena.frame()),
+        !arena
+            .sim
+            .substrate
+            .entities
+            .parasite(dog)
+            .is_paralyzed(arena.frame()),
         "PointerExpired release does not paralyze"
     );
     // ObjectClass::ReceiveDamage's exact-zero Destroy (0x005F57AF) runs
@@ -875,12 +884,7 @@ fn the_reselect_memo_stays_out_of_the_peer_hash() {
             .set_selected_for_test(dog, selected);
         arena.attack(dog, gi);
         arena.until(&rules, 100, |sim| sim.substrate.entities.in_limbo(dog));
-        let memo = arena
-            .sim
-            .substrate
-            .entities
-            .parasite(dog)
-            .limbo_reselect();
+        let memo = arena.sim.substrate.entities.parasite(dog).limbo_reselect();
         (memo, arena.sim.state_hash())
     };
     let (local_memo, local_hash) = run("Russians", true);
@@ -1665,4 +1669,66 @@ fn the_nearby_retry_serves_only_a_missed_jump() {
     water_cells(&mut arena, &[(20, 20)]);
     release(&mut arena, drone, ParasiteRelease::Exit);
     assert!(owner_is_gone(&arena, drone), "an ExitUnit is not retried");
+}
+
+/// Phobos `RemoveParasite`: negative damage releases by default, `no` keeps
+/// the parasite, `yes` releases it for positive damage too, and the
+/// Allow/Disallow lists filter by the parasite type.
+#[test]
+fn warhead_remove_parasite_controls_parasite_release_and_type_lists() {
+    for (warhead_extra, damage, expected_removed, case) in [
+        ("", 10, false, "default positive damage keeps the parasite"),
+        (
+            "",
+            -10,
+            true,
+            "default negative damage removes the parasite",
+        ),
+        (
+            "RemoveParasite=no\n",
+            -10,
+            false,
+            "RemoveParasite=no keeps it on negative damage",
+        ),
+        (
+            "RemoveParasite=yes\n",
+            10,
+            true,
+            "RemoveParasite=yes removes it on positive damage",
+        ),
+        (
+            "RemoveParasite=yes\nRemoveParasite.Disallow=DRON\n",
+            10,
+            false,
+            "Disallow matching the parasite type keeps it",
+        ),
+        (
+            "RemoveParasite=yes\nRemoveParasite.Allow=E1\n",
+            10,
+            false,
+            "Allow not listing the parasite type keeps it",
+        ),
+        (
+            "RemoveParasite=yes\nRemoveParasite.Allow=DRON\n",
+            10,
+            true,
+            "Allow listing the parasite type removes it",
+        ),
+    ] {
+        let ini = IniFile::from_str(&RULES.replace("[AP]\n", &format!("[AP]\n{warhead_extra}")));
+        let rules = rules_with_ini(&ini);
+        let mut arena = Arena::new(&rules);
+        let drone = arena.spawn(&rules, "DRON", "Russians", (8, 8));
+        let tank = arena.spawn(&rules, "MTNK", "Americans", (9, 8));
+        arena.infect(&rules, drone, tank);
+        assert_eq!(arena.eater_of(tank), Some(drone), "{case}: infected");
+
+        arena.hit(&rules, tank, Some(drone), damage, "AP");
+
+        assert_eq!(
+            arena.eater_of(tank).is_none(),
+            expected_removed,
+            "{case}: eater after hit"
+        );
+    }
 }

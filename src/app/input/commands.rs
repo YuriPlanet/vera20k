@@ -370,7 +370,7 @@ fn own_sellable_building_id(
     if object.is_1x1_with_undeploy() {
         return None;
     }
-    crate::sim::production::can_sell_building(sim, rules, id).then_some(id)
+    sim.can_sell_building(rules, id).then_some(id)
 }
 
 /// The local player's own Unit or Aircraft under the given world point when
@@ -2085,8 +2085,8 @@ mod tests {
             let n = sim.spawn_object("NORM", "Americans", 15, 10, 0, &rules).unwrap();
             (s, n)
         });
-        assert!(crate::sim::production::can_sell_building(&sim, &rules, strange));
-        assert!(crate::sim::production::can_sell_building(&sim, &rules, normal));
+        assert!(sim.can_sell_building(&rules, strange));
+        assert!(sim.can_sell_building(&rules, normal));
 
         let mut runtime = SimRuntime::from_simulation(sim);
         runtime.resources_mut().rules = rules.clone();
