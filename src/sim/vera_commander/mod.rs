@@ -1529,7 +1529,20 @@ fn think_with_cache(
         }
     }
     let committed_mcv = has_mcv || mcv_owed.is_some();
-    let expansion_ready = expand_early
+    // Defer discretionary expansion on a working land economy. Still
+    // replace a lost yard and secure new ore when local fields run out.
+    let rebuild_line = tuning.next_gen && tuning.smart_macro
+        && has_yard && factories.war_factories > 0 && refineries >= REFINERIES_FIRST
+        && !slave_miner_economy
+        && ((land_reach && production::rebuilding_line(&view, profiles, yard_count as usize)
+            && production::can_reinforce(sim, rules, profiles, &roster, false))
+            || (factories.naval_yards > 0 && production::rebuilding_fleet(sim, &view, profiles)
+                && production::can_reinforce(sim, rules, profiles, &roster, true)))
+        && army::strategy::income_active(&view, sim, rules, profiles, &state.army.strategy)
+        && view.own.iter().any(|u| u.kind.building()
+            && profiles.get(u.type_id).is_some_and(|p| p.refinery)
+            && army::expand::count_ore_near(sim, u.cell, 16) >= 12);
+    let expansion_ready = expand_early && !rebuild_line
         && army::expand::early_expansion(
             frame,
             refineries,
@@ -1608,7 +1621,7 @@ fn think_with_cache(
         && transports < tuning.ferry_transports.max(1);
     let wants_mcv = early_mcv || have_lift
         || (!has_yard && !committed_mcv)
-        || (tuning.expand_bases
+        || (tuning.expand_bases && !rebuild_line
             && army::expand::wants_expansion_mcv(
                 sim,
                 &view,

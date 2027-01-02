@@ -1827,6 +1827,22 @@ fn vera_extra_factory(
     if count == 0 || count >= most || !planned().all(|node| stands(node)) {
         return None;
     }
+    // The base planner can add capacity even without a commander request.
+    // On a connected front require a fielded force before buying more speed.
+    if count >= 2 && house.plays_commander()
+        && ai_rules.vera_brain_tuning().is_some_and(|t| t.next_gen && t.smart_macro)
+        && house.vera_commander().is_some_and(|c| c.army.land_reach == Some(true))
+    {
+        let deployed = substrate.entities.owned_ids(owner, EntityCategory::Unit).iter()
+            .filter(|&&id| substrate.entities.get_with_core(id).is_some_and(|(e, core)| {
+                core.is_alive() && !core.status().in_limbo() && interner.object_type(e.type_ref(), rules).is_some_and(|ty| {
+                    !ty.harvester && !ty.naval && ty.speed > 0
+                        && (ty.open_topped || ty.weapon_list.iter().flatten()
+                            .any(|name| rules.weapon(name).is_some_and(|w| w.damage > 0)))
+                })
+            })).take(2 * count as usize).count();
+        if deployed < 2 * count as usize { return None; }
+    }
     // Extra factories are inserted independently of commander priorities.
     // Leave the third slot for technology if this country has a lab path.
     if count >= 2 && house.plays_commander()
