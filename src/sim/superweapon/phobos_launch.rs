@@ -367,10 +367,14 @@ fn apply_detonation(
         }
     };
     let impact_cell_i16 = (impact_cell.0 as i16, impact_cell.1 as i16);
-    if let Some(weapon_name) = detonate_meta.weapon.as_deref() {
-        let Some(weapon) = rules.weapon(weapon_name) else {
-            return;
-        };
+    // Phobos resolves `Detonate.Weapon` while reading the rules; an unknown
+    // name leaves `Detonate_Weapon` null and falls through to
+    // `Detonate.Warhead` (`SWTypeExt::ApplyDetonation`, FireSuperWeapon.cpp:267).
+    if let Some(weapon) = detonate_meta
+        .weapon
+        .as_deref()
+        .and_then(|weapon_name| rules.weapon(weapon_name))
+    {
         let Some(warhead) = weapon.warhead.as_deref().and_then(|id| rules.warhead(id)) else {
             return;
         };
