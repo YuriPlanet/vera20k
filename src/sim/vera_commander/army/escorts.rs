@@ -142,7 +142,6 @@ pub(super) fn advance(
             .collect();
         ready.sort_by_key(|(u, p, e)| {
             (
-                gun.kind == Kind::Vehicle && !p.hits_air(),
                 e.is_none(),
                 !p.hits_air(),
                 // Passing a ship a little closer must not swap the screen
@@ -322,7 +321,10 @@ pub(super) fn column_cover(
             }).min_by_key(|(key, _, _)| *key);
             // Fire at aircraft first. Aid the guns against a ground target
             // only from a safe firing cell. Never chase it past the column.
-            let assist = engaged.filter(|e| orders.needs_fire(e) && flying && p.hits_land
+            let unsafe_leg = |post| view.contacts().any(|e| profiles.get(e.type_id).is_some_and(|q|
+                        q.hits_air() && q.rate_vs(p) > 0 && distance_to_way_sq(e.cell, u.cell, post)
+                            <= (q.air_range.clamp(1, 64) + 2).pow(2)));
+            let assist = engaged.filter(|e| orders.needs_fire(e) && flying && p.hits_land && !unsafe_leg(u.cell)
                 && profiles.get(e.type_id).is_some_and(|t| !t.flies && p.rate_vs(t) > 0));
             let shot = shot.or_else(|| {
                 let e = assist?;
@@ -339,14 +341,22 @@ pub(super) fn column_cover(
                 if role > 1 && aim.is_none() { continue; }
                 let near = aim.map_or_else(|| distance_sq(u.cell, gun.cell) <= 3 * 3, |at| at == u.cell);
                 let post = if flying { aim.unwrap_or(gun.cell) } else {
-                    station(sim, profiles, u, gun, None, false).unwrap_or(u.cell)
+                    // Prefer the current flank. If another escort already
+                    // owns that cell, try a reachable alternative by the guns.
+                    let open = |&at: &(u16, u16)| !fixed.covers(at) && !orders.blocks_ground_cell(at, false);
+                    station(sim, profiles, u, gun, None, false).filter(open).or_else(|| {
+                        if near { return None; }
+                        let road = reach_of(sim, profiles, u)?;
+                        [(-3, 0), (3, 0), (0, -3), (0, 3)].into_iter()
+                            .filter_map(|(dx, dy)| {
+                                let at = (gun.cell.0.checked_add_signed(dx)?, gun.cell.1.checked_add_signed(dy)?);
+                                reach_cell(sim, road, at, 1)
+                            }).filter(open).min_by_key(|&at| (distance_sq(u.cell, at), at))
+                    }).unwrap_or(u.cell)
                 };
                 if !near && post == u.cell { continue; }
                 if flying {
-                    let unsafe_leg = view.contacts().any(|e| profiles.get(e.type_id).is_some_and(|q|
-                        q.hits_air() && q.rate_vs(p) > 0 && distance_to_way_sq(e.cell, u.cell, post)
-                            <= (q.air_range.clamp(1, 64) + 2).pow(2)));
-                    if unsafe_leg { continue; }
+                    if unsafe_leg(post) { continue; }
                 } else if !near && (fixed.covers(post) || orders.blocks_ground_cell(post, false)) {
                     continue;
                 }
