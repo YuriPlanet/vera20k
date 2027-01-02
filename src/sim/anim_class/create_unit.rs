@@ -37,11 +37,34 @@ use crate::util::direction_tables::round_facing16_to_8;
 /// `location.Z >= Unsorted::CellHeight * 2`.
 const CELL_HEIGHT_LEPTONS: i32 = 208;
 
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static FORCE_IN_LIMBO_AFTER_REVEAL: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+/// Test seam for the native `if (!pTechno->InLimbo)` guard around CreateUnit's
+/// post-placement movement and mission queue. Runs `run` with the next
+/// successfully placed CreateUnit object left in limbo after placement.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn force_create_unit_in_limbo_for_test<R>(run: impl FnOnce() -> R) -> R {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            FORCE_IN_LIMBO_AFTER_REVEAL.with(|flag| flag.set(false));
+        }
+    }
+    FORCE_IN_LIMBO_AFTER_REVEAL.with(|flag| flag.set(true));
+    let _reset = Reset;
+    run()
+}
+
 impl Simulation {
     /// The `CreateUnit=` half of `0x00424932`. Returns the spawned object's
     /// stable id when one was created. Occupancy marked by the creating anim
-    /// is always cleared first, as the native hook clears it before testing
-    /// `CreateUnitType`.
+    /// is cleared at the cell's bridge coordinate before the random facing
+    /// draw, once a resolved `CreateUnitType` exists (Phobos
+    /// `Hooks.AnimCreateUnit.cpp:35-42`).
     pub(super) fn anim_create_unit_phobos(
         &mut self,
         id: AnimId,
@@ -53,6 +76,7 @@ impl Simulation {
         if !rules.phobos() {
             return None;
         }
+        let occupation_location = self.anim_absolute_coord(id)?;
         let (
             location,
             owner_house,
@@ -75,13 +99,15 @@ impl Simulation {
                 anim.death_unit_turret_facing,
             )
         };
+        let reference = config.phobos_create_unit_type.as_ref()?;
+        let occupation_coords =
+            Self::create_unit_occupation_coords(&self.map.resolved_terrain, occupation_location);
         Self::apply_make_infantry_raw_occupation(
             &mut self.substrate,
             &self.map.resolved_terrain,
-            location,
+            occupation_coords,
             AnimOccupationOperation::Clear,
         );
-        let reference = config.phobos_create_unit_type.as_ref()?;
         // `AnimClass_AI` (`0x00424932`) draws the random facing right after
         // resolving `CreateUnit=`, before `TechnoTypeExt::CreateUnit` runs any
         // rejection (Building type, missing owner, placement failure).
@@ -367,6 +393,12 @@ impl Simulation {
             );
         }
 
+        #[cfg(any(test, feature = "test-support"))]
+        if FORCE_IN_LIMBO_AFTER_REVEAL.with(|flag| flag.replace(false)) {
+            if let Some(status) = self.substrate.entities.status_mut_for_test(stable) {
+                status.lifecycle_mut_for_test().set_in_limbo_for_test(true);
+            }
+        }
         let in_limbo = self.substrate.entities.in_limbo(stable);
         if !in_limbo && !config.phobos_create_unit_always_spawn_on_ground {
             // Native reads `pTechno->IsInAir()` after Unlimbo, not the
@@ -450,10 +482,12 @@ impl Simulation {
                 Some(crate::rules::locomotor_type::LocomotorKind::Jumpjet) => {
                     // Phobos CreateUnit Jumpjet branch
                     // (`Ext/TechnoType/Body.cpp:674-700`): the locomotor takes
-                    // the created facing; a BalloonHover unit climbs straight
-                    // up in place, any other airborne unit flies to the cell.
-                    // VERA has no FootClass::LastMapCoords field; its placement
-                    // cell is already carried by the entity's footprint.
+                    // the created facing; LastMapCoords records the placement
+                    // cell (`0x687`); a BalloonHover unit climbs straight up in
+                    // place, any other airborne unit flies to the cell.
+                    self.substrate
+                        .entities
+                        .set_last_map_coords(stable, (rx as i16, ry as i16));
                     let frame = self.session.binary_frame();
                     let mut move_airborne = false;
                     if let Some(entity) = self.substrate.entities.get_mut(stable) {

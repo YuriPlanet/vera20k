@@ -2436,6 +2436,11 @@ fn phobos_attack_immediately_keeps_the_launch_cell_and_commences_attack() {
             "the launch-cell destination is kept with AttackImmediately={attack_now}"
         );
         let mission = sim.substrate.entities.mission(child).unwrap();
+        assert_eq!(
+            entity.mission_leaf.aircraft_returning_from_attack_run(),
+            !attack_now,
+            "AttackImmediately's hook 0x6B7600 clears the launch's +0x6D5 byte"
+        );
         if attack_now {
             assert_eq!(
                 mission.current(),
@@ -2809,5 +2814,60 @@ fn phobos_spawner_recycle_coord_and_anim_apply_on_docking() {
         spawned[0] == "RECYCLE_A" || spawned[0] == "RECYCLE_B",
         "RecycleAnim picks a registered list entry, got {:?}",
         spawned
+    );
+}
+
+#[test]
+fn phobos_recycle_coord_applies_to_ares_high_flying_carrier_recall() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let text = phobos_spawner_rules_text().replace(
+        "SpawnReloadRate=150",
+        "SpawnReloadRate=150\nSpawner.RecycleCoord=256,0,0\nSpawner.RecycleRange=2.5\n",
+    );
+    let (mut sim, rules, carrier, target) = carrier_scene(&text);
+    sim.substrate
+        .entities
+        .get_mut(carrier)
+        .unwrap()
+        .position
+        .set_exact_z_leptons_for_test(Some(800));
+    sim.substrate
+        .entities
+        .body_facing_mut_for_test(carrier)
+        .unwrap()
+        .snap(0x4000, 0);
+    sim.substrate.update_spawn_manager(carrier, |manager| {
+        manager.set_current_target_for_test(Some(TargetKind::Entity(target)));
+        manager.set_mode_for_test(SpawnManagerMode::Launching);
+        manager.set_update_timer_for_test(CdTimer::default());
+        manager.set_spawn_timer_for_test(CdTimer::default());
+    });
+    spawn_manager_ai(&mut sim, &rules, carrier, &mut FrameEffects::default());
+    let child = sim.substrate.spawn_manager(carrier).unwrap().slots()[0]
+        .spawn()
+        .expect("launched Hornet");
+    sim.substrate.update_spawn_manager(carrier, |manager| {
+        manager.set_current_target_for_test(None);
+        manager.set_queued_target_for_test(None);
+        manager.set_mode_for_test(SpawnManagerMode::Returning);
+        manager.set_update_timer_for_test(CdTimer::default());
+        manager.set_spawn_timer_for_test(CdTimer::default());
+        manager.slots_mut_for_test()[0].set_state_for_test(SpawnSlotState::InFlight);
+    });
+    spawn_manager_ai(&mut sim, &rules, carrier, &mut FrameEffects::default());
+    let carrier_pos = crate::sim::movement::ground_pose::position_world_coord(
+        &sim.substrate.entities.get(carrier).unwrap().position,
+    );
+    let entity = sim.substrate.entities.get(child).unwrap();
+    let destination = entity
+        .locomotor
+        .as_ref()
+        .and_then(|loco| loco.fly_runtime())
+        .expect("Hornet Fly locomotor")
+        .destination();
+    assert_eq!(
+        (destination.x, destination.y),
+        (carrier_pos.x + 256, carrier_pos.y),
+        "RecycleCoord's forward offset applies to the Ares high-flying carrier recall while SpawnOwner remains the destination object"
     );
 }

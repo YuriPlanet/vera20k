@@ -138,34 +138,57 @@ impl Simulation {
                 })
         });
         if high {
-            foot_null_destination(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.debug_tools,
-                &mut self.scenario_rng,
-                &self.fog,
-                &self.house_alliances,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &*self.team_script_vm,
-                &self.houses,
-                self.map.zone_grid.as_ref(),
-                &self.map.path_grid,
-                &self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                self.map.overlay_grid.as_ref(),
-                &self.ares_firestorm,
-                &self.trigger_runtime,
-                id,
-                rules,
-            );
-            self.apply_call_follow_ups(rules, frame_effects);
-            return;
+            // Phobos `Spawner.RecycleCoord` keeps a returning spawn's
+            // SpawnOwner object destination through this high-flying
+            // rejection so the recycle FLH offset below is applied.
+            let high_recycle_spawn_owner = rules.phobos()
+                && requested.object_id().is_some_and(|target| {
+                    self.substrate
+                        .entities
+                        .get(id)
+                        .and_then(|child| child.seldom.spawn_owner_id.owner())
+                        == Some(target)
+                        && self
+                            .substrate
+                            .entities
+                            .get(target)
+                            .and_then(|carrier| {
+                                self.interner.object_type(carrier.type_ref(), rules)
+                            })
+                            .is_some_and(|kind| kind.phobos_spawner.has_recycle_coord())
+                });
+            if high_recycle_spawn_owner {
+                // Continue below with the SpawnOwner object destination.
+            } else {
+                foot_null_destination(
+                    self.playfield_bounds(),
+                    self.playfield_size_height(),
+                    self.object_placement_scope_depth(),
+                    &mut self.substrate,
+                    &mut self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &mut self.scenario_rng,
+                    &self.fog,
+                    &self.house_alliances,
+                    &mut self.lifecycle_test_events,
+                    &mut self.sound_events,
+                    &*self.team_script_vm,
+                    &self.houses,
+                    self.map.zone_grid.as_ref(),
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    &self.map.shared_cell_dummy,
+                    self.map.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    &self.trigger_runtime,
+                    id,
+                    rules,
+                );
+                self.apply_call_follow_ups(rules, frame_effects);
+                return;
+            }
         }
         let entering = self.substrate.entities.mission(id).is_some_and(|mission| {
             let enter = MissionId::from_known(MissionType::Enter);

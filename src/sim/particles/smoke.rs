@@ -461,19 +461,8 @@ pub(super) struct SmokeFrame<'a> {
 
 impl SmokeFrame<'_> {
     fn follow(&self, sys: &super::ParticleSystem) -> Option<IVec3> {
-        if let Some(anim_id) = sys.owner_anim {
-            let origin = crate::sim::anim_class::anim_absolute_coord(
-                self.entities,
-                self.anims,
-                self.terrain,
-                anim_id,
-            )?;
-            return Some(offset_coords(
-                IVec3::new(origin.x, origin.y, origin.z),
-                sys.offset.x,
-                sys.offset.y,
-                sys.offset.z,
-            ));
+        if sys.owner_anim.is_some() {
+            return sys.owner_anim_follow_coords(self.entities, self.anims, self.terrain);
         }
         let owner = sys.owner_entity?;
         let origin = if let Some((entity, status)) = self.entities.get_with_status(owner) {

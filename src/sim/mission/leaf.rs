@@ -84,10 +84,22 @@ pub struct AircraftMissionLeaf {
     /// Overfly comes round again only while it is above 0 (`0x0041599F`).
     #[serde(default = "initial_paradrop_passes")]
     paradrop_passes: i8,
+    /// Aircraft `+0x6D5`, native `IsReturningFromAttackRun`: the constructor
+    /// writes 1 (`0x00413D81`). Mission_Attack state 10 clears it around its
+    /// idle call (`0x00418C9B`) and restores 1 afterwards (`0x00418D00`).
+    /// Phobos `Spawner.AttackImmediately` clears it when launching the child
+    /// (`0x006B7600`); its reader is Aircraft vt+0x430 (`0x0041B9E0`) during
+    /// idle's planning-path arrival.
+    #[serde(default = "initial_returning_from_attack_run")]
+    returning_from_attack_run: bool,
 }
 
 const fn initial_paradrop_passes() -> i8 {
     5
+}
+
+const fn initial_returning_from_attack_run() -> bool {
+    true
 }
 
 /// Building reusable mission-ready latch.
@@ -334,6 +346,19 @@ impl MissionLeafState {
         self.expect_aircraft_mut().transition_ready_latch = raw;
     }
 
+    /// Aircraft `+0x6D5`, `IsReturningFromAttackRun`.
+    pub fn aircraft_returning_from_attack_run(&self) -> bool {
+        match self {
+            Self::Aircraft(leaf) => leaf.returning_from_attack_run,
+            _ => false,
+        }
+    }
+
+    /// Writes Aircraft `+0x6D5`; see [`AircraftMissionLeaf`].
+    pub fn set_aircraft_returning_from_attack_run(&mut self, returning: bool) {
+        self.expect_aircraft_mut().returning_from_attack_run = returning;
+    }
+
     /// Aircraft Commence clears the action latch before the common base call.
     pub fn clear_aircraft_action_for_commence(&mut self) {
         self.set_aircraft_action_latch(false);
@@ -462,6 +487,7 @@ impl MissionLeafState {
             action_latch,
             transition_ready_latch,
             paradrop_passes: initial_paradrop_passes(),
+            returning_from_attack_run: initial_returning_from_attack_run(),
         })
     }
 
@@ -561,6 +587,7 @@ impl AircraftMissionLeaf {
             action_latch: 0,
             transition_ready_latch: 1,
             paradrop_passes: initial_paradrop_passes(),
+            returning_from_attack_run: initial_returning_from_attack_run(),
         }
     }
 
@@ -571,6 +598,10 @@ impl AircraftMissionLeaf {
 
     pub const fn paradrop_passes(&self) -> i8 {
         self.paradrop_passes
+    }
+
+    pub const fn returning_from_attack_run(&self) -> bool {
+        self.returning_from_attack_run
     }
 
     pub const fn action_latch(&self) -> u8 {

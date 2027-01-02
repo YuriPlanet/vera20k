@@ -9,6 +9,7 @@ use super::{
     AnimSpawnError, AnimWorldCoord, COMBAT_EXPLOSION_DRAW_FLAGS, COMBAT_EXPLOSION_Z_ADJUST,
     anim_world_coords, apply_anim_raw_occupation,
 };
+use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::art_data::AnimTypeRuntimeConfig;
@@ -25,6 +26,7 @@ use crate::sim::anim_class::lifecycle::set_anim_owner_object;
 use crate::sim::anim_class::store::effect_anims_presented;
 use crate::sim::bounce::BounceState;
 use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::cell_rect::get_cellclass_in_query;
 use crate::sim::combat::destruction_effects::apply_phobos_set_anim_owner_house_kind;
 use crate::sim::combat::destruction_effects::ares_set_make_inf_owner;
 use crate::sim::components::AnimClassSpawnDescriptor;
@@ -34,6 +36,7 @@ use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::intern::{InternKey, InternedId};
+use crate::sim::movement::ground_pose::deck_surface_z;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::next_native_runtime_id;
 use crate::sim::occupancy::OccupancyGrid;
@@ -117,6 +120,39 @@ impl Simulation {
                 location,
                 AnimOccupationOperation::Mark,
             );
+        }
+    }
+
+    /// Phobos `CreateUnit=` occupation helpers pass
+    /// `pThis->GetCell()->GetCoordsWithBridge()` to
+    /// `MarkAllOccupationBits`/`UnmarkAllOccupationBits`: the containing cell's
+    /// centre at its ground or bridge deck Z, not the animation's own Location.
+    pub(super) fn create_unit_occupation_coords(
+        resolved_terrain: &Option<ResolvedTerrainGrid>,
+        location: AnimWorldCoord,
+    ) -> AnimWorldCoord {
+        let Some(terrain) = resolved_terrain.as_ref() else {
+            return AnimWorldCoord {
+                x: location.x,
+                y: location.y,
+                z: 0,
+            };
+        };
+        let cells = NativeCellQuery::canonical(terrain);
+        let identity = cells.lookup_world(location.x, location.y);
+        let (rx, ry) = cells.coord(identity);
+        let cell =
+            get_cellclass_in_query(Some(terrain), i32::from(rx), i32::from(ry), Some(&cells));
+        let at = cell.get_coords();
+        let z = if cells.flags(identity) & 0x100 != 0 {
+            deck_surface_z(&cells, identity, at.z)
+        } else {
+            at.z
+        };
+        AnimWorldCoord {
+            x: at.x,
+            y: at.y,
+            z,
         }
     }
 
@@ -1898,10 +1934,12 @@ pub(crate) fn spawn_anim_at_world_with_constructor_houses(
     // Phobos `AnimClass_CTOR_CreateUnit_MarkOccupationBits` (hook
     // `0x004226F0`): a `CreateUnit=` anim marks its cell at construction.
     if rules.phobos() && !presentation && config.phobos_create_unit_type.is_some() {
+        let occupation_coords =
+            Simulation::create_unit_occupation_coords(resolved_terrain, initial_world_coord);
         Simulation::apply_make_infantry_raw_occupation(
             substrate,
             resolved_terrain,
-            initial_world_coord,
+            occupation_coords,
             AnimOccupationOperation::Mark,
         );
     }

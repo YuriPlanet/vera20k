@@ -1505,10 +1505,24 @@ impl SpawnHost for WorldSpawn<'_, '_> {
                         Some((rules, &self.sim.interner)),
                     )
                 {
-                    Some(crate::sim::components::NavTargetRef::cell(
-                        owner.position.rx(),
-                        owner.position.ry(),
-                    ))
+                    // Phobos `Spawner.RecycleCoord`: keep the SpawnOwner object
+                    // destination when the carrier sets a recycle FLH, so the
+                    // FootClass_SetDestination hook (0x4D962B) applies its
+                    // offset; otherwise Ares recalls to the carrier's cell.
+                    let recycle_flh = rules.phobos()
+                        && self
+                            .sim
+                            .interner
+                            .object_type(owner.type_ref(), rules)
+                            .is_some_and(|kind| kind.phobos_spawner.has_recycle_coord());
+                    if recycle_flh {
+                        Some(TargetKind::Entity(self.owner_id).into())
+                    } else {
+                        Some(crate::sim::components::NavTargetRef::cell(
+                            owner.position.rx(),
+                            owner.position.ry(),
+                        ))
+                    }
                 } else {
                     Some(TargetKind::Entity(self.owner_id).into())
                 }
@@ -1549,6 +1563,16 @@ impl SpawnHost for WorldSpawn<'_, '_> {
             self.context.rules(),
             &mut FrameEffects::default(),
         );
+    }
+
+    fn clear_returning_from_attack_run(&mut self, child: u64) {
+        if let Some(entity) = self.sim.substrate.entities.get_mut(child)
+            && entity.mission_leaf.as_aircraft().is_some()
+        {
+            entity
+                .mission_leaf
+                .set_aircraft_returning_from_attack_run(false);
+        }
     }
 
     /// Case 6's rearm (`0x006B788F..0x006B78AA`).

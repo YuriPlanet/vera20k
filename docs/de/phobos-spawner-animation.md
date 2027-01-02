@@ -31,6 +31,8 @@ Diese Gruppe umfasst Phobos-Spawner-Steuerung, Lenkflugkörper-Tempo, Schadensmo
 
 Beim Setzen von `Spawner.RecycleCoord` sollte `Spawner.RecycleRange` mindestens 0,5 Felder betragen, damit der Träger seine Kinder zurückholen kann. `Spawner.RecycleRange` ist eine Fließkommazahl in Feldern; `Spawner.RecycleCoord` wird in rohen Leptons gelesen.
 
+`Spawner.AttackImmediately` löscht vor dem Angriffsbefehl den `IsReturningFromAttackRun`-Zustand des gestarteten Kindes. `Spawner.RecycleCoord` gilt auch beim Rückruf eines hoch fliegenden Ares-Trägers: Das Kind behält das Trägerobjekt als Ziel, damit der Rückhol-FLH-Offset addiert wird.
+
 ## Flugzeuge
 
 | Schlüssel | Standard | Wirkung |
@@ -65,5 +67,7 @@ Beim Setzen von `Spawner.RecycleCoord` sollte `Spawner.RecycleRange` mindestens 
 | `VisibleTo.ConsiderInvokerAsOwner` | `false` | Sichtbarkeit des Auslösers verwenden |
 | `RestrictVisibilityIfCloaked` | `false` | Angehängte Animationen bei Tarnung verbergen |
 | `DetachOnCloak` | `true` | Angehängte Animationen bei Tarnung entfernen |
+
+Solange Phobos aktiv ist, folgt `AttachedSystem` für jedes `BehavesLike`-Verhalten der zugehörigen Animation (der originale Smoke-Pfad nutzt dieselbe Koordinatenfolge); der Jumpjet-Zweig von `CreateUnit=` schreibt die Erzeugungszelle in `LastMapCoords` der Einheit.
 
 Alle Schlüssel wirken nur, solange Phobos aktiv ist; ohne Phobos bleibt das Originalverhalten erhalten.

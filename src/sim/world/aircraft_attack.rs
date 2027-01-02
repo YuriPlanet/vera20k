@@ -426,6 +426,13 @@ impl attack_mission::ExitHost for WorldExit<'_> {
     }
 
     fn enter_idle_mode(&mut self) {
+        // Mission_Attack state 10 clears Aircraft +0x6D5 before the idle
+        // call (0x00418C9B) and restores it afterwards (0x00418D00).
+        if let Some(entity) = self.sim.substrate.entities.get_mut(self.id) {
+            entity
+                .mission_leaf
+                .set_aircraft_returning_from_attack_run(false);
+        }
         crate::sim::aircraft::enter_idle_mode_with(
             self.sim,
             self.id,
@@ -433,6 +440,11 @@ impl attack_mission::ExitHost for WorldExit<'_> {
             &mut self.effects,
             crate::sim::aircraft::IdleEntry::AfterAttack,
         );
+        if let Some(entity) = self.sim.substrate.entities.get_mut(self.id) {
+            entity
+                .mission_leaf
+                .set_aircraft_returning_from_attack_run(true);
+        }
     }
 
     fn try_next_planning_node(&mut self) -> bool {

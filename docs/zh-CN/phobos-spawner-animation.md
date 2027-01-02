@@ -31,6 +31,8 @@ support:
 
 设置 `Spawner.RecycleCoord` 时建议同时设置不小于 0.5 格的 `Spawner.RecycleRange`，否则母舰可能无法正常回收子机。`Spawner.RecycleRange` 以格为单位（浮点数），`Spawner.RecycleCoord` 按原始坐标单位（leptons）读取。
 
+`Spawner.AttackImmediately` 发射子机前会清除刚发射子机的 `IsReturningFromAttackRun` 状态。`Spawner.RecycleCoord` 同样作用于 Ares 的高空母舰召回：子机继续以母舰对象为目标，并叠加回收 FLH 偏移。
+
 ## 飞行器
 
 | 键 | 默认值 | 作用 |
@@ -65,5 +67,7 @@ support:
 | `VisibleTo.ConsiderInvokerAsOwner` | `false` | 按发射者所属判定可见性 |
 | `RestrictVisibilityIfCloaked` | `false` | 物体隐形时隐藏附着动画/尾迹 |
 | `DetachOnCloak` | `true` | 物体隐形时移除附着动画 |
+
+启用 Phobos 时，`AttachedSystem` 对所有 `BehavesLike` 类型的粒子系统都会跟随所属动画的当前位置移动（原版 Smoke 路径共用同一坐标跟随）；`CreateUnit=` 的 Jumpjet 分支会把生成格记录到单位的 `LastMapCoords`。
 
 以上键仅在 Phobos 开启时生效；关闭时保持原版行为。

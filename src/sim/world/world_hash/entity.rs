@@ -59,6 +59,10 @@ fn hash_mission_leaf(leaf: &crate::sim::mission::MissionLeafState, hasher: &mut 
             b"aircraft-paradrop-passes-6d3".hash(hasher);
             aircraft.paradrop_passes().hash(hasher);
         }
+        // Ctor 0x00413D81 starts +0x6D5 set; only a cleared flag adds bytes.
+        if !aircraft.returning_from_attack_run() {
+            b"aircraft-returning-from-attack-run-6d5".hash(hasher);
+        }
     } else if let Some(building) = leaf.as_building() {
         3u8.hash(hasher);
         building.ready_latch().hash(hasher);
@@ -97,13 +101,17 @@ pub(super) fn hash_entity(
     damage_fires: &vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires,
     rocking: Option<&crate::sim::rocking::RockingState>,
     berserk: vera20k_sim_world::sim::combat::BerserkState,
-    low_bridge_tube_state: Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
+    low_bridge_tube_state: Option<
+        vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState,
+    >,
     gattling: &vera20k_sim_world::sim::combat::gattling_state::GattlingState,
     kratos_aircraft_attitude: Option<
-        vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude
+        vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude,
     >,
     rare_links: &vera20k_sim_world::sim::game_entity_state::RareEntityLinks,
-    invulnerability: Option<vera20k_sim_world::sim::superweapon::invulnerability_state::InvulnerabilityState>,
+    invulnerability: Option<
+        vera20k_sim_world::sim::superweapon::invulnerability_state::InvulnerabilityState,
+    >,
     foot_air: &vera20k_sim_world::sim::game_entity::foot_air_state::FootAirState,
     parasite: &vera20k_sim_world::sim::combat::parasite_state::FootParasite,
     production_start_price: i32,
@@ -329,6 +337,10 @@ pub(super) fn hash_entity(
         b"foot-air-slot-cell-v289".hash(hasher);
         foot_air.air_slot_cell().hash(hasher);
     }
+    if let Some(cell) = foot_air.last_map_coords() {
+        b"foot-last-map-coords-v1".hash(hasher);
+        cell.hash(hasher);
+    }
     // Independent lifecycle axes and deterministic Rust bookkeeping.
     // Keep this order fixed: it is part of the lockstep hash contract.
     let status = hot.status();
@@ -422,9 +434,7 @@ pub(super) fn hash_entity(
     if !entity.building_art.stuff_enabled() {
         b"building-stuff-disabled-v1".hash(hasher);
     }
-    if entity.category().is_structure()
-        && !entity.building_online()
-    {
+    if entity.category().is_structure() && !entity.building_online() {
         b"building-online-latch-off-v1".hash(hasher);
     }
     if entity.building.building_online.is_derelict() {
@@ -441,9 +451,7 @@ pub(super) fn hash_entity(
     }
     // Native Building ComputeCRC4542E0 includes the retained +53C value,
     // not merely the -1 loss gate. Keep the constructor-zero stream stable.
-    if entity.category().is_structure()
-        && entity.building_loss_index() != 0
-    {
+    if entity.category().is_structure() && entity.building_loss_index() != 0 {
         b"building-loss-index-v1".hash(hasher);
         entity.building_loss_index().hash(hasher);
     }
@@ -1043,9 +1051,7 @@ pub(super) fn hash_entity(
     // preserving unrelated replay controls. A nonzero signed +69C still
     // contributes even when pointer expiry has emptied the vector.
     let occupants = role.occupants();
-    if entity.category().is_structure()
-        && (!occupants.is_empty() || occupants.fire_index() != 0)
-    {
+    if entity.category().is_structure() && (!occupants.is_empty() || occupants.fire_index() != 0) {
         b"building-occupants-694-69c".hash(hasher);
         occupants.count().hash(hasher);
         occupants.ids().hash(hasher);

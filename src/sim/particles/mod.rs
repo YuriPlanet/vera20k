@@ -695,6 +695,26 @@ impl ParticleSystem {
         self.owner_anim
     }
 
+    /// Phobos `AnimExt::AttachedSystem` coordinate follow for an animation
+    /// owner: the owning Anim's current world coordinate plus the constructor
+    /// displacement. All particle-system behaviors use the same follow so an
+    /// attached non-Smoke system is not left behind as the animation moves.
+    pub(crate) fn owner_anim_follow_coords(
+        &self,
+        entities: &crate::sim::entity_store::EntityStore,
+        anims: &crate::sim::anim_class::AnimStore,
+        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    ) -> Option<IVec3> {
+        let anim_id = self.owner_anim?;
+        let origin =
+            crate::sim::anim_class::anim_absolute_coord(entities, anims, terrain, anim_id)?;
+        Some(IVec3::new(
+            origin.x.wrapping_add(self.offset.x),
+            origin.y.wrapping_add(self.offset.y),
+            origin.z.wrapping_add(self.offset.z),
+        ))
+    }
+
     /// Phobos `AnimExt::DeleteAttachedSystem`: clear the animation owner and
     /// stop further emission before the scheduled deletion.
     pub(crate) fn detach_anim_owner(&mut self) {

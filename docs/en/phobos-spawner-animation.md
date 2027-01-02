@@ -33,6 +33,8 @@ animation visibility.
 
 When setting `Spawner.RecycleCoord`, also set `Spawner.RecycleRange` to at least 0.5 cells so the carrier can recycle its children. `Spawner.RecycleRange` is a float in cells; `Spawner.RecycleCoord` is read in raw leptons.
 
+`Spawner.AttackImmediately` clears the launched child's `IsReturningFromAttackRun` state before ordering the attack. `Spawner.RecycleCoord` also applies to an Ares high-flying carrier recall: the child keeps the carrier object as its destination so the recycle FLH offset is added.
+
 ## Aircraft
 
 | Key | Default | Effect |
@@ -67,6 +69,8 @@ When setting `Spawner.RecycleCoord`, also set `Spawner.RecycleRange` to at least
 | `VisibleTo.ConsiderInvokerAsOwner` | `false` | Check visibility against the invoker house instead of the owner |
 | `RestrictVisibilityIfCloaked` | `false` | Hide attached animations/trailers while their object is cloaked |
 | `DetachOnCloak` | `true` | Remove attached animations when the object cloaks |
+
+While Phobos plays, `AttachedSystem` follows its owning animation for every particle-system `BehavesLike` behavior (the stock Smoke path shares the same coordinate follow); the `CreateUnit=` Jumpjet branch records the spawn cell in the unit's `LastMapCoords`.
 
 All keys act only while Phobos plays; with Phobos off the original game's
 behaviour is unchanged.

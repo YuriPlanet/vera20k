@@ -19,12 +19,12 @@ fn create_rules(art_text: &str) -> RuleSet {
         .map(|(index, name)| format!("{index}={name}\n"))
         .collect();
     let mut rules_ini = IniFile::from_str(
-        "[Clear]\nBuildable=yes\n\
+        "[Clear]\nBuildable=yes\nFoot=100%\nTrack=100%\nWheel=100%\nFloat=0%\n\
          [General]\nDamageFireTypes=\n\
          [AudioVisual]\nConditionYellow=50%\nConditionRed=25%\n\
          [InfantryTypes]\n0=E1\n\
          [VehicleTypes]\n0=HTK\n1=TANK\n\
-         [AircraftTypes]\n0=ZEP\n\
+         [AircraftTypes]\n0=ZEP\n1=FLYER\n\
          [BuildingTypes]\n\
          [E1]\nImage=GI\nStrength=100\nArmor=none\nSpeed=4\nCost=100\nSight=5\n\
          [HTK]\nStrength=300\nArmor=heavy\nSpeed=6\nCost=700\nSight=6\n\
@@ -34,11 +34,16 @@ fn create_rules(art_text: &str) -> RuleSet {
          [ZEP]\nStrength=300\nArmor=heavy\nSpeed=8\nSight=8\nBalloonHover=yes\n\
          JumpJet=yes\nJumpjetSpeed=30\nJumpjetClimb=10\nJumpjetHeight=500\n\
          Locomotor={92612C46-F71F-11d1-AC9F-006008055BB5}\nMovementZone=Fly\n\
-         [ParticleSystems]\n0=ATTACHEDSMOKE\n\
+         [FLYER]\nStrength=300\nArmor=heavy\nSpeed=8\nSight=8\nAirportBound=no\n\
+         Locomotor={4A582746-9839-11D1-B709-00A024DDAFD1}\nMovementZone=Fly\n\
+         [ParticleSystems]\n0=ATTACHEDSMOKE\n1=ATTACHEDFIRE\n2=FIREPARTICLE\n\
          [ATTACHEDSMOKE]\nBehavesLike=Smoke\nHoldsWhat=ATTACHEDP\n\
          SpawnFrames=1\nSpawnCutoff=99\nLifetime=2\n\
-         [Particles]\n0=ATTACHEDP\n\
+         [ATTACHEDFIRE]\nBehavesLike=Fire\nHoldsWhat=FIREPARTICLE\n\
+         SpawnFrames=1\nSpawnCutoff=99\nLifetime=2\n\
+         [Particles]\n0=ATTACHEDP\n1=FIREPARTICLE\n\
          [ATTACHEDP]\nBehavesLike=Smoke\nMaxEC=0\n\
+         [FIREPARTICLE]\nBehavesLike=Fire\nMaxEC=1\nMaxDC=1\nVelocity=1.0\n\
          [Animations]\n",
     );
     rules_ini.merge(&IniFile::from_str(&format!("[Animations]\n{animations}")));
@@ -79,6 +84,18 @@ fn request_create_unit(
     owner: InternedId,
     invoker: u64,
 ) -> AnimId {
+    request_create_unit_at(sim, rules, owner, invoker, 8, 8, 0)
+}
+
+fn request_create_unit_at(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    invoker: u64,
+    rx: i32,
+    ry: i32,
+    z: i32,
+) -> AnimId {
     let before = sim.anims().map(|(&id, _)| id).collect::<Vec<_>>();
     assert!(spawn_named_anim_with_owner(
         sim.object_placement_scope_depth(),
@@ -102,9 +119,9 @@ fn request_create_unit(
         rules,
         "SPAWN_UNIT",
         AnimWorldCoord {
-            x: 8 * 256 + 128,
-            y: 8 * 256 + 128,
-            z: 0,
+            x: rx * 256 + 128,
+            y: ry * 256 + 128,
+            z,
         },
         0,
         0x600,
@@ -642,6 +659,44 @@ fn phobos_attached_system_follows_and_is_deleted_with_the_anim() {
 }
 
 #[test]
+fn phobos_attached_non_smoke_system_follows_moving_anim() {
+    let rules = create_rules(
+        "[SPAWN_ATTACH_FIRE]\nStart=0\nRate=900\nEnd=1\nLoopCount=1\n\
+         AttachedSystem=ATTACHEDFIRE\n",
+    );
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
+    let owner = sim.interner.intern("Americans");
+    let anim = spawn_anim(&mut sim, &rules, "SPAWN_ATTACH_FIRE", Some(owner));
+    let (system_id, initial) = sim
+        .particle_systems()
+        .iter()
+        .find(|(_, system)| system.owner_anim() == Some(anim))
+        .map(|(&id, system)| (id, system.coords()))
+        .expect("AttachedSystem fire system is created at spawn");
+    let moved = AnimWorldCoord {
+        x: 12 * 256 + 128,
+        y: 8 * 256 + 128,
+        z: 0,
+    };
+    sim.substrate.anims.get_mut(anim).unwrap().world_coord = moved;
+    assert_ne!(initial, glam::IVec3::new(moved.x, moved.y, moved.z));
+    assert!(crate::sim::particles::system_ai::tick_particle_system(
+        &mut sim,
+        &rules,
+        system_id,
+        crate::sim::world::UninitContext::new(&rules),
+    ));
+    assert_eq!(
+        sim.particle_systems()
+            .get(system_id)
+            .expect("attached fire system remains live with its spawned particle")
+            .coords(),
+        glam::IVec3::new(moved.x, moved.y, moved.z),
+        "non-Smoke AttachedSystem follows its owning animation"
+    );
+}
+
+#[test]
 fn phobos_anim_visible_to_honours_owner_invoker_and_cloak_restrictions() {
     let rules = create_rules(
         "[SPAWN_VISIBLE_OWNER]\nStart=0\nRate=900\nEnd=100\nLoopCount=1\n\
@@ -840,5 +895,247 @@ fn phobos_create_unit_unknown_type_drops_owner_and_remap_overrides() {
         !config.phobos_create_unit_inherit_facings
             && !config.phobos_create_unit_inherit_turret_facings,
         "an unresolved CreateUnitType also clears its inherited-facing flags"
+    );
+}
+
+fn spawn_single_created_unit(art: &str, z: i32) -> (Simulation, RuleSet, u64) {
+    spawn_single_created_unit_at(art, z, 8, 8)
+}
+
+fn spawn_single_created_unit_at(art: &str, z: i32, rx: i32, ry: i32) -> (Simulation, RuleSet, u64) {
+    let (mut sim, rules, houses) = create_sim_with_art(art);
+    let invoker_type = rules
+        .object_in_category(ObjectCategory::Infantry, "E1")
+        .expect("E1 rules")
+        .clone();
+    let invoker = sim
+        .construct_resolved_object_limbo_at_height(
+            &invoker_type,
+            "Americans",
+            10,
+            10,
+            0,
+            0,
+            &rules,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .expect("invoker entity");
+    let anim = request_create_unit_at(&mut sim, &rules, houses[1], invoker, rx, ry, z);
+    let before_entities = sim.entities().keys_sorted();
+    complete_create_anim(&mut sim, &rules, anim);
+    let created = sim
+        .entities()
+        .keys_sorted()
+        .into_iter()
+        .filter(|id| !before_entities.contains(id))
+        .collect::<Vec<_>>();
+    assert_eq!(created.len(), 1, "CreateUnit spawns exactly one techno");
+    (sim, rules, created[0])
+}
+
+#[test]
+fn phobos_create_unit_fly_locomotor_sets_location_and_moves_to_cell() {
+    let (sim, _rules, unit) = spawn_single_created_unit(
+        "[SPAWN_UNIT]\nStart=0\nRate=900\nEnd=1\nLoopCount=1\n\
+         CreateUnit=FLYER\nCreateUnit.Owner=Invoker\nCreateUnit.Facing=64\n\
+         CreateUnit.RandomFacing=no\nCreateUnit.Mission=Guard\n",
+        500,
+    );
+    let entity = sim.substrate.entities.get(unit).unwrap();
+    assert_eq!(sim.interner.resolve(entity.type_ref()), "FLYER");
+    let fly = entity
+        .locomotor
+        .as_ref()
+        .and_then(|loco| loco.fly_runtime())
+        .expect("FLYER uses the Fly locomotor");
+    let destination = fly.destination();
+    assert_eq!(
+        (destination.x, destination.y),
+        (8 * 256 + 128, 8 * 256 + 128),
+        "CreateUnit Fly branch calls foot_set_location and Move_To(cell centre)"
+    );
+    assert_eq!(
+        sim.substrate.entities.last_map_coords(unit),
+        None,
+        "Fly loco does not write Jumpjet LastMapCoords"
+    );
+}
+
+#[test]
+fn phobos_create_unit_jumpjet_writes_last_map_coords() {
+    let (sim, _rules, unit) = spawn_single_created_unit(
+        "[SPAWN_UNIT]\nStart=0\nRate=900\nEnd=1\nLoopCount=1\n\
+         CreateUnit=ZEP\nCreateUnit.Owner=Invoker\nCreateUnit.Facing=192\n\
+         CreateUnit.RandomFacing=no\nCreateUnit.Mission=Guard\n",
+        0,
+    );
+    assert_eq!(
+        sim.substrate.entities.last_map_coords(unit),
+        Some((8, 8)),
+        "Phobos CreateUnit Jumpjet branch stores CellClass::Coord2Cell(location)"
+    );
+    let entity = sim.substrate.entities.get(unit).unwrap();
+    let runtime = entity
+        .locomotor
+        .as_ref()
+        .and_then(|loco| loco.jumpjet_runtime())
+        .expect("ZEP jumpjet runtime");
+    assert!(runtime.straight_ascend());
+}
+
+#[test]
+fn phobos_create_unit_spawn_parachuted_in_air_drops_non_aircraft() {
+    let (sim, _rules, unit) = spawn_single_created_unit(
+        "[SPAWN_UNIT]\nStart=0\nRate=900\nEnd=1\nLoopCount=1\n\
+         CreateUnit=E1\nCreateUnit.Owner=Invoker\nCreateUnit.RandomFacing=no\n\
+         CreateUnit.SpawnParachutedInAir=yes\nCreateUnit.Mission=Guard\n",
+        500,
+    );
+    let entity = sim.substrate.entities.get(unit).unwrap();
+    assert!(
+        entity.is_falling_down(),
+        "SpawnParachutedInAir places an airborne non-aircraft through SpawnParachuted"
+    );
+}
+
+#[test]
+fn phobos_create_unit_spawn_height_and_always_on_ground_override_z() {
+    let (sim, _rules, raised) = spawn_single_created_unit(
+        "[SPAWN_UNIT]\nStart=0\nRate=900\nEnd=1\nLoopCount=1\n\
+         CreateUnit=E1\nCreateUnit.Owner=Invoker\nCreateUnit.RandomFacing=no\n\
+         CreateUnit.SpawnHeight=100\nCreateUnit.Mission=Guard\n",
+        600,
+    );
+    let raised_z = crate::sim::movement::ground_pose::position_world_coord(
+        &sim.substrate.entities.get(raised).unwrap().position,
+    )
+    .z;
+    assert_eq!(raised_z, 100, "SpawnHeight replaces the animation's Z");
+    assert!(
+        !sim.substrate
+            .entities
+            .get(raised)
+            .unwrap()
+            .is_falling_down(),
+        "SpawnHeight=100 is below the air threshold"
+    );
+
+    let (sim, _rules, grounded) = spawn_single_created_unit(
+        "[SPAWN_UNIT]\nStart=0\nRate=900\nEnd=1\nLoopCount=1\n\
+         CreateUnit=E1\nCreateUnit.Owner=Invoker\nCreateUnit.RandomFacing=no\n\
+         CreateUnit.SpawnHeight=100\nCreateUnit.AlwaysSpawnOnGround=yes\n\
+         CreateUnit.Mission=Guard\n",
+        600,
+    );
+    let grounded_z = crate::sim::movement::ground_pose::position_world_coord(
+        &sim.substrate.entities.get(grounded).unwrap().position,
+    )
+    .z;
+    assert_eq!(
+        grounded_z, 0,
+        "AlwaysSpawnOnGround overrides SpawnHeight and clamps to the cell floor"
+    );
+    assert!(
+        !sim.substrate
+            .entities
+            .get(grounded)
+            .unwrap()
+            .is_falling_down(),
+        "grounded spawn does not fall"
+    );
+}
+
+#[test]
+fn phobos_create_unit_ai_mission_applies_only_to_computer_houses() {
+    let art = "[SPAWN_UNIT]\nStart=0\nRate=900\nEnd=1\nLoopCount=1\n\
+         CreateUnit=E1\nCreateUnit.Owner=Invoker\nCreateUnit.RandomFacing=no\n\
+         CreateUnit.Mission=Guard\nCreateUnit.AIMission=Move\n";
+    let spawn = |owner_index: usize| {
+        let (mut sim, rules, houses) = create_sim_with_art(art);
+        let e1 = rules
+            .object_in_category(ObjectCategory::Infantry, "E1")
+            .expect("E1 rules")
+            .clone();
+        let invoker = sim
+            .construct_resolved_object_limbo_at_height(
+                &e1,
+                "Americans",
+                10,
+                10,
+                0,
+                0,
+                &rules,
+                &mut crate::sim::world::FrameEffects::default(),
+            )
+            .expect("invoker entity");
+        let anim = request_create_unit(&mut sim, &rules, houses[owner_index], invoker);
+        let before = sim.entities().keys_sorted();
+        complete_create_anim(&mut sim, &rules, anim);
+        let unit = sim
+            .entities()
+            .keys_sorted()
+            .into_iter()
+            .find(|id| !before.contains(id))
+            .expect("created unit");
+        let mission = sim.substrate.entities.mission(unit).expect("mission");
+        (mission.queued(), mission.effective())
+    };
+    let move_id = MissionId::from_known(MissionType::Move);
+    let guard_id = MissionId::from_known(MissionType::Guard);
+
+    let (queued, effective) = spawn(1);
+    assert!(
+        queued == move_id || effective == move_id,
+        "CreateUnit.AIMission overrides CreateUnit.Mission for a computer house: queued={queued:?} effective={effective:?}"
+    );
+
+    let (queued, effective) = spawn(0);
+    assert!(
+        queued != move_id && effective != move_id,
+        "CreateUnit.AIMission must not override a human house's mission: queued={queued:?} effective={effective:?}"
+    );
+    assert!(queued == guard_id || effective == guard_id);
+}
+
+#[test]
+fn phobos_create_unit_in_limbo_skips_movement_and_mission() {
+    let (mut sim, rules, houses) = create_sim_with_art(
+        "[SPAWN_UNIT]\nStart=0\nRate=900\nEnd=1\nLoopCount=1\n\
+         CreateUnit=E1\nCreateUnit.Owner=Invoker\nCreateUnit.RandomFacing=no\n\
+         CreateUnit.Mission=Move\n",
+    );
+    let e1 = rules
+        .object_in_category(ObjectCategory::Infantry, "E1")
+        .expect("E1 rules")
+        .clone();
+    let invoker = sim
+        .construct_resolved_object_limbo_at_height(
+            &e1,
+            "Americans",
+            10,
+            10,
+            0,
+            0,
+            &rules,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .expect("invoker entity");
+    let anim = request_create_unit(&mut sim, &rules, houses[1], invoker);
+    let before = sim.entities().keys_sorted();
+    super::super::create_unit::force_create_unit_in_limbo_for_test(|| {
+        complete_create_anim(&mut sim, &rules, anim);
+    });
+    let unit = sim
+        .entities()
+        .keys_sorted()
+        .into_iter()
+        .find(|id| !before.contains(id))
+        .expect("created unit");
+    assert!(sim.substrate.entities.in_limbo(unit));
+    let move_id = MissionId::from_known(MissionType::Move);
+    let mission = sim.substrate.entities.mission(unit).unwrap();
+    assert!(
+        mission.queued() != move_id && mission.effective() != move_id,
+        "the native !pTechno->InLimbo guard skips CreateUnit's mission queue"
     );
 }

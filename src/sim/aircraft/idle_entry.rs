@@ -465,6 +465,10 @@ pub(crate) fn enter_idle_mode_with(
             sim.map.resolved_terrain.as_ref(),
         ) <= landing
         || object.missile_spawn;
+    let planning_arrival = match entry {
+        IdleEntry::Ordinary => entity.mission_leaf.aircraft_returning_from_attack_run(),
+        IdleEntry::AfterAttack => false,
+    };
     let facts = IdleFacts {
         suspended: sim
             .substrate
@@ -500,7 +504,7 @@ pub(crate) fn enter_idle_mode_with(
             id,
             rules,
             frame_effects: frame_effects.reborrow(),
-            planning_arrival: entry == IdleEntry::Ordinary,
+            planning_arrival,
         },
     )
 }

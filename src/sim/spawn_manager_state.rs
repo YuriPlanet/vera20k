@@ -636,6 +636,9 @@ pub trait SpawnHost: SpawnQuery + SpawnFill {
     }
     /// `Assign_Target` (vt+0x3C8).
     fn assign_target(&mut self, child: u64, target: Option<TargetKind>);
+    /// Phobos `Spawner.AttackImmediately` hook 0x6B7600 clears the launched
+    /// child's Aircraft `+0x6D5` `IsReturningFromAttackRun` byte.
+    fn clear_returning_from_attack_run(&mut self, _child: u64) {}
     /// Case 6's rearm: Ammo from the type's `Ammo=`, Health and the estimate
     /// from its `Strength=` (`0x006B788F..0x006B78AA`).
     fn refill(&mut self, child: u64);
@@ -734,11 +737,10 @@ pub fn visit_slot(host: &mut impl SpawnHost, index: usize, frame: i32) {
                 }
                 Some(target) => {
                     if host.attack_immediately() {
-                        // Hook 0x6B7600 also clears AircraftClass's
-                        // IsReturningFromAttackRun byte (+0x6D5); VERA does not
-                        // keep that persistent byte, every spawn is a fresh
-                        // aircraft (false), and Mission Attack's state 10
-                        // exits through IdleEntry::AfterAttack (false).
+                        // Hook 0x6B7600 clears AircraftClass's
+                        // IsReturningFromAttackRun byte (+0x6D5) before the
+                        // target and immediate Attack order.
+                        host.clear_returning_from_attack_run(child);
                         host.assign_target(child, Some(target));
                         host.queue_mission_now(child, MissionType::Attack);
                     } else {
@@ -850,6 +852,9 @@ pub fn launch_slot(host: &mut impl SpawnHost, index: usize, child: u64, frame: i
         // is on, so the launch-cell destination is still assigned.
         host.set_destination(child, SpawnDestination::Adjacent(ADJACENT_DIR_ON_LAUNCH));
         if host.attack_immediately() {
+            // Hook `0x6B7600` clears the launched Aircraft's `+0x6D5`
+            // IsReturningFromAttackRun byte before its target and order.
+            host.clear_returning_from_attack_run(child);
             let target = host.manager_ref().current_target;
             host.assign_target(child, target);
             host.queue_mission_now(child, MissionType::Attack);
