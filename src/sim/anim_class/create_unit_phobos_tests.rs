@@ -11,21 +11,35 @@ use crate::sim::cloak_disguise::CloakRuntime;
 use crate::sim::mission::{MissionId, MissionType};
 
 fn create_rules(art_text: &str) -> RuleSet {
-    let art_ini = IniFile::from_str(art_text);
-    let animations: String = art_ini
+    create_rules_with_building(art_text, "", "", "")
+}
+
+fn create_rules_with_building(
+    art_text: &str,
+    building_list: &str,
+    building_rules: &str,
+    building_art: &str,
+) -> RuleSet {
+    let anim_ini = IniFile::from_str(art_text);
+    let animations: String = anim_ini
         .section_names()
         .iter()
         .enumerate()
         .map(|(index, name)| format!("{index}={name}\n"))
         .collect();
-    let mut rules_ini = IniFile::from_str(
-        "[Clear]\nBuildable=yes\nFoot=100%\nTrack=100%\nWheel=100%\nFloat=0%\n\
+    let all_art_text = if building_art.is_empty() {
+        art_text.to_string()
+    } else {
+        format!("{art_text}\n{building_art}")
+    };
+    let art_ini = IniFile::from_str(&all_art_text);
+    let rules_text = "[Clear]\nBuildable=yes\nFoot=100%\nTrack=100%\nWheel=100%\nFloat=0%\n\
          [General]\nDamageFireTypes=\n\
          [AudioVisual]\nConditionYellow=50%\nConditionRed=25%\n\
          [InfantryTypes]\n0=E1\n\
          [VehicleTypes]\n0=HTK\n1=TANK\n\
          [AircraftTypes]\n0=ZEP\n1=FLYER\n\
-         [BuildingTypes]\n\
+         [BuildingTypes]\n__BUILDING_LIST__\n\
          [E1]\nImage=GI\nStrength=100\nArmor=none\nSpeed=4\nCost=100\nSight=5\n\
          [HTK]\nStrength=300\nArmor=heavy\nSpeed=6\nCost=700\nSight=6\n\
          Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
@@ -44,13 +58,15 @@ fn create_rules(art_text: &str) -> RuleSet {
          [Particles]\n0=ATTACHEDP\n1=FIREPARTICLE\n\
          [ATTACHEDP]\nBehavesLike=Smoke\nMaxEC=0\n\
          [FIREPARTICLE]\nBehavesLike=Fire\nMaxEC=1\nMaxDC=1\nVelocity=1.0\n\
-         [Animations]\n",
-    );
+         [Animations]\n__BUILDING_RULES__\n"
+        .replace("__BUILDING_LIST__", building_list)
+        .replace("__BUILDING_RULES__", building_rules);
+    let mut rules_ini = IniFile::from_str(&rules_text);
     rules_ini.merge(&IniFile::from_str(&format!("[Animations]\n{animations}")));
     let mut rules =
         RuleSet::from_ini_with_fixed_art_and_sounds_for_test(&rules_ini, &art_ini, &[]).unwrap();
     let mut art = ArtRegistry::from_ini(&art_ini);
-    for name in art_ini.section_names() {
+    for name in anim_ini.section_names() {
         art.bind_anim_frame_count_for_test(name, 2);
     }
     rules.install_art_fixture(art);
@@ -336,58 +352,65 @@ fn phobos_create_unit_balloon_hover_jumpjet_sets_straight_ascend_and_facing() {
 
 #[test]
 fn phobos_create_unit_inherits_death_facing_and_turret_facing() {
-    let (mut sim, rules, houses) = create_sim_with_art(
-        "[SPAWN_UNIT]\nStart=0\nRate=900\nEnd=1\nLoopCount=1\n\
-         CreateUnit=TANK\nCreateUnit.Owner=Invoker\nCreateUnit.Facing=64\n\
-         CreateUnit.RandomFacing=no\nCreateUnit.InheritFacings=yes\n\
-         CreateUnit.InheritTurretFacings=yes\nCreateUnit.Mission=Guard\n",
-    );
-    let invoker_type = rules
-        .object_in_category(ObjectCategory::Infantry, "E1")
-        .expect("E1 rules")
-        .clone();
-    let invoker = sim
-        .construct_resolved_object_limbo_at_height(
-            &invoker_type,
-            "Americans",
-            10,
-            10,
-            0,
-            0,
-            &rules,
-            &mut crate::sim::world::FrameEffects::default(),
-        )
-        .expect("invoker entity");
-    let anim = request_create_unit(&mut sim, &rules, houses[1], invoker);
-    assert!(
+    let turret_of = |sim: &Simulation, unit| {
         sim.substrate
-            .set_anim_death_facts(anim, true, Some(200), true, Some(0x4000))
-    );
-    let before_entities = sim.entities().keys_sorted();
-    complete_create_anim(&mut sim, &rules, anim);
-    let created = sim
-        .entities()
-        .keys_sorted()
-        .into_iter()
-        .filter(|id| !before_entities.contains(id))
-        .collect::<Vec<_>>();
-    assert_eq!(created.len(), 1);
-    let unit = created[0];
-    let frame = sim.session().binary_frame();
-    assert_eq!(
-        sim.substrate.entities.body_facing_dir(unit, frame),
-        Some(200),
-        "CreateUnit.InheritFacings takes the destroyed unit's facing"
-    );
-    let entity = sim.substrate.entities.get(unit).unwrap();
-    assert_eq!(
-        entity
+            .entities
+            .get(unit)
+            .unwrap()
             .barrel_facing
             .expect("TANK has a turret")
-            .current(frame),
-        0x4000,
-        "CreateUnit.InheritTurretFacings takes the destroyed turret's facing"
-    );
+            .current(sim.session().binary_frame())
+    };
+    for turret_raw in [0x4000, 0x4080] {
+        let (mut sim, rules, houses) = create_sim_with_art(
+            "[SPAWN_UNIT]\nStart=0\nRate=900\nEnd=1\nLoopCount=1\n\
+             CreateUnit=TANK\nCreateUnit.Owner=Invoker\nCreateUnit.Facing=64\n\
+             CreateUnit.RandomFacing=no\nCreateUnit.InheritFacings=yes\n\
+             CreateUnit.InheritTurretFacings=yes\nCreateUnit.Mission=Guard\n",
+        );
+        let invoker_type = rules
+            .object_in_category(ObjectCategory::Infantry, "E1")
+            .expect("E1 rules")
+            .clone();
+        let invoker = sim
+            .construct_resolved_object_limbo_at_height(
+                &invoker_type,
+                "Americans",
+                10,
+                10,
+                0,
+                0,
+                &rules,
+                &mut crate::sim::world::FrameEffects::default(),
+            )
+            .expect("invoker entity");
+        let anim = request_create_unit(&mut sim, &rules, houses[1], invoker);
+        assert!(
+            sim.substrate
+                .set_anim_death_facts(anim, true, Some(200), true, Some(turret_raw))
+        );
+        let before_entities = sim.entities().keys_sorted();
+        complete_create_anim(&mut sim, &rules, anim);
+        let created = sim
+            .entities()
+            .keys_sorted()
+            .into_iter()
+            .filter(|id| !before_entities.contains(id))
+            .collect::<Vec<_>>();
+        assert_eq!(created.len(), 1);
+        let unit = created[0];
+        let frame = sim.session().binary_frame();
+        assert_eq!(
+            sim.substrate.entities.body_facing_dir(unit, frame),
+            Some(200),
+            "CreateUnit.InheritFacings takes the destroyed unit's facing"
+        );
+        assert_eq!(
+            turret_of(&sim, unit),
+            (turret_raw >> 8) << 8,
+            "CreateUnit.InheritTurretFacings truncates the 16-bit raw facing through DirType::GetDir"
+        );
+    }
 }
 
 #[test]
@@ -806,6 +829,94 @@ fn phobos_anim_visible_to_honours_owner_invoker_and_cloak_restrictions() {
         "the invoker's house sees its own cloaked trailer"
     );
     assert!(visible(&sim, trailer, russians, true, None));
+}
+
+#[test]
+fn phobos_cloak_visibility_sensor_uses_building_foundation_center_cell() {
+    let rules = create_rules_with_building(
+        "[SPAWN_VISIBLE_CLOAK]\nStart=0\nRate=900\nEnd=100\nLoopCount=1\n\
+         RestrictVisibilityIfCloaked=yes\n",
+        "0=BIGBLDG",
+        "[BIGBLDG]\nStrength=1000\nArmor=concrete\nCost=500\nSight=8\n",
+        "[BIGBLDG]\nFoundation=3x3\n",
+    );
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
+    sim.fog = crate::sim::vision::FogState::new(48, 48);
+    let americans = sim.interner.intern("Americans");
+    let russians = sim.interner.intern("Russians");
+    let building_type = rules
+        .object_in_category(ObjectCategory::Building, "BIGBLDG")
+        .expect("BIGBLDG rules")
+        .clone();
+    let building = sim
+        .construct_resolved_object_limbo_at_height(
+            &building_type,
+            "Americans",
+            8,
+            8,
+            0,
+            0,
+            &rules,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .expect("3x3 building");
+    assert_eq!(
+        sim.place_building_with_cleared_foundation(
+            building,
+            crate::sim::components::DriveCoord::cell(8, 8, 0),
+            0,
+            &rules,
+            Some(rules.overlay_registry()),
+            &mut crate::sim::world::FrameEffects::default(),
+        ),
+        Some(building),
+        "3x3 building is placed at its anchor cell"
+    );
+    let [cx, cy] = {
+        let entity = sim.substrate.entities.get(building).unwrap();
+        assert_eq!((entity.position.rx(), entity.position.ry()), (8, 8));
+        crate::sim::movement::ground_pose::object_center_xy(entity)
+    };
+    let center_cell = (
+        crate::util::lepton::lepton_to_cell(cx) as u16,
+        crate::util::lepton::lepton_to_cell(cy) as u16,
+    );
+    assert_eq!(
+        center_cell,
+        (9, 9),
+        "foundation center cell differs from the anchor cell"
+    );
+    let mut cloak = CloakRuntime::new(0);
+    cloak.establish_unlimbo_fully_cloaked();
+    sim.substrate.entities.install_cloak_record(building, cloak);
+    let anim = spawn_anim(&mut sim, &rules, "SPAWN_VISIBLE_CLOAK", Some(americans));
+    let visible = |sim: &Simulation| {
+        let object = sim.anims().find(|(id, _)| **id == anim).unwrap().1;
+        anim_phobos_visible_to(
+            object,
+            Some(russians),
+            false,
+            &rules,
+            &sim.substrate.entities,
+            &sim.houses,
+            &sim.house_alliances,
+            &sim.interner,
+            &sim.fog,
+            Some(building),
+        )
+    };
+    assert!(!visible(&sim));
+    sim.fog.increment_sensor_at(russians, 8, 8);
+    assert!(
+        !visible(&sim),
+        "a sensor covering only the anchor cell does not reveal the building's anim"
+    );
+    sim.fog
+        .increment_sensor_at(russians, center_cell.0, center_cell.1);
+    assert!(
+        visible(&sim),
+        "a sensor covering the foundation center cell reveals the building's anim"
+    );
 }
 
 #[test]

@@ -31,7 +31,6 @@ use crate::sim::world::PlacementEvidence;
 use crate::sim::world::Simulation;
 use crate::sim::world::UninitContext;
 use crate::sim::world::civilian_side_house;
-use crate::util::direction_tables::round_facing16_to_8;
 
 /// `Unsorted::CellHeight` (208 leptons). The native air test is
 /// `location.Z >= Unsorted::CellHeight * 2`.
@@ -260,7 +259,7 @@ impl Simulation {
             && from_death
             && death_has_turret
             && config.phobos_create_unit_inherit_turret_facings)
-            .then(|| death_turret_facing.map_or(0, round_facing16_to_8));
+            .then(|| death_turret_facing.map_or(0, |raw| (raw >> 8) as u8));
 
         let stable = self.construct_resolved_object_limbo_at_height(
             created_type,

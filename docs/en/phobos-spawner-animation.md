@@ -19,7 +19,7 @@ animation visibility.
 | Key | Default | Effect |
 | --- | --- | --- |
 | `Spawner.LimitRange` | `false` | Stop chasing a target once it leaves weapon range |
-| `Spawner.ExtraLimitRange` | `0` | Extra chase distance in cells/leptons |
+| `Spawner.ExtraLimitRange` | `0` | Extra chase distance in cells |
 | `Spawner.DelayFrames` | `9` missiles, `20` others | Minimum frames between spawn launches |
 | `Spawner.AttackImmediately` | `false` | Launched child attacks at once instead of waiting for the pool |
 | `Spawner.UseTurretFacing` | `false` | Child spawns with the parent turret's facing |

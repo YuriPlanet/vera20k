@@ -823,7 +823,7 @@ pub fn anim_phobos_visible_to(
             .is_some_and(|cloak| matches!(cloak.state(), 1 | 2))
     {
         let allied = alliances.is_allied(interner, techno.owner(), viewer);
-        let sensor = fog.has_sensor_for_house(viewer, techno.position.rx(), techno.position.ry());
+        let sensor = fog.senses_object_for_house(viewer, techno);
         if !allied && !sensor {
             return false;
         }
