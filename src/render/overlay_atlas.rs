@@ -2227,57 +2227,20 @@ fn pack_overlay_sprites(
         )
     };
     drop(mip_chain_rgba);
-    // Collect lightweight 4x candidate metadata only for non-smudge sprites
-    // whose hash exists in `objects/`. Header inspection & GPU allocation are
-    // deferred until HD Art is turned ON (`OverlayHd4x::bind`).
-    let hd4x = if preserve_hd_headroom {
-        let object_names = crate::render::hd_terrain::pack_object_names();
-        if object_names.is_empty() {
-            None
-        } else {
-            let mut candidates = Vec::new();
-            let aw_usize = atlas_width as usize;
-            for (key, entry) in &entries {
-                if key.name.starts_with(SMUDGE_KEY_PREFIX) {
-                    continue;
-                }
-                let w = entry.pixel_size[0] as u32;
-                let h = entry.pixel_size[1] as u32;
-                if w == 0 || h == 0 {
-                    continue;
-                }
-                let px = (entry.uv_origin[0] * atlas_width as f32).round() as u32;
-                let py = (entry.uv_origin[1] * atlas_height as f32).round() as u32;
-                if px + w > atlas_width || py + h > atlas_height {
-                    continue;
-                }
-                let mut spr_rgba = Vec::with_capacity((w * h * 4) as usize);
-                for row in py..py + h {
-                    let start = ((row as usize) * aw_usize + px as usize) * 4;
-                    spr_rgba.extend_from_slice(&rgba[start..start + (w as usize) * 4]);
-                }
-                let hash = crate::render::hd_terrain::tile_hash(w, h, &spr_rgba);
-                if !object_names.contains(&hash) {
-                    continue;
-                }
-                let mut spr_indices = Vec::with_capacity((w * h) as usize);
-                for row in py..py + h {
-                    let start = (row as usize) * aw_usize + px as usize;
-                    spr_indices.extend_from_slice(&source_indices[start..start + w as usize]);
-                }
-                candidates.push(crate::render::hd_terrain::Overlay4xCandidate {
-                    key: key.clone(),
-                    entry: entry.clone(),
-                    hash,
-                    size: [w, h],
-                    indices: spr_indices,
-                });
-            }
+    // Sprites whose hash exists in `objects/`. Header inspection & GPU
+    // allocation are deferred until HD Art is turned ON (`OverlayHd4x::bind`).
+    let hd4x = preserve_hd_headroom
+        .then(|| {
+            let candidates = candidates_4x(
+                &entries,
+                &rgba,
+                &source_indices,
+                [atlas_width, atlas_height],
+                &crate::render::hd_terrain::pack_object_names(),
+            );
             crate::render::hd_terrain::OverlayHd4x::new(candidates, [255, 0, 255])
-        }
-    } else {
-        None
-    };
+        })
+        .flatten();
     drop(source_indices);
     // The HD twin is made from the unmodified level-0 page (`hd_terrain::RgbaTwin`).
     let hd = preserve_hd_headroom
@@ -2302,6 +2265,58 @@ fn pack_overlay_sprites(
         hd,
         hd4x,
     }
+}
+
+/// The sprites of a packed page (`rgba` and `source_indices`, `size` pixels)
+/// that have a picture in the pack's `objects/` (`object_names`): overlays,
+/// terrain objects and smudges alike. `OverlayHd4x` keeps those at 4x.
+fn candidates_4x(
+    entries: &LookupMap<OverlaySpriteKey, OverlaySpriteEntry>,
+    rgba: &[u8],
+    source_indices: &[u8],
+    size: [u32; 2],
+    object_names: &std::collections::HashSet<u64>,
+) -> Vec<crate::render::hd_terrain::Overlay4xCandidate<OverlaySpriteKey, OverlaySpriteEntry>> {
+    let mut candidates = Vec::new();
+    if object_names.is_empty() {
+        return candidates;
+    }
+    let [atlas_width, atlas_height] = size;
+    let aw_usize = atlas_width as usize;
+    for (key, entry) in entries {
+        let w = entry.pixel_size[0] as u32;
+        let h = entry.pixel_size[1] as u32;
+        if w == 0 || h == 0 {
+            continue;
+        }
+        let px = (entry.uv_origin[0] * atlas_width as f32).round() as u32;
+        let py = (entry.uv_origin[1] * atlas_height as f32).round() as u32;
+        if px + w > atlas_width || py + h > atlas_height {
+            continue;
+        }
+        let mut spr_rgba = Vec::with_capacity((w * h * 4) as usize);
+        for row in py..py + h {
+            let start = ((row as usize) * aw_usize + px as usize) * 4;
+            spr_rgba.extend_from_slice(&rgba[start..start + (w as usize) * 4]);
+        }
+        let hash = crate::render::hd_terrain::tile_hash(w, h, &spr_rgba);
+        if !object_names.contains(&hash) {
+            continue;
+        }
+        let mut spr_indices = Vec::with_capacity((w * h) as usize);
+        for row in py..py + h {
+            let start = (row as usize) * aw_usize + px as usize;
+            spr_indices.extend_from_slice(&source_indices[start..start + w as usize]);
+        }
+        candidates.push(crate::render::hd_terrain::Overlay4xCandidate {
+            key: key.clone(),
+            entry: entry.clone(),
+            hash,
+            size: [w, h],
+            indices: spr_indices,
+        });
+    }
+    candidates
 }
 
 struct PackedOverlaySprites {
@@ -3167,6 +3182,37 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// A crater with a picture in `objects/` goes to the 4x page like any
+    /// other overlay; a sprite the pack has nothing for does not.
+    #[test]
+    fn smudges_with_a_pack_picture_are_4x_candidates() {
+        use super::*;
+
+        let crater_shape = |x: u32, y: u32| (x >= y).then_some([90, 60, 30]);
+        let mut crater = test_overlay_sprite("CRATER01", 0, 12, 6, crater_shape, [0; 3]);
+        crater.key = smudge_key("CRATER01");
+        let ore = test_overlay_sprite("TIB01", 0, 8, 4, |_, _| Some([200, 160, 40]), [0; 3]);
+        let rock = test_overlay_sprite("ROCK", 0, 10, 10, |_, _| Some([80, 80, 80]), [0; 3]);
+        let in_pack = [&crater, &ore]
+            .map(|s| crate::render::hd_terrain::tile_hash(s.width, s.height, &s.rgba))
+            .into();
+        let sprites = [crater, ore, rock];
+        let packed = pack_overlay_pixels(&sprites, 4096);
+        let found = candidates_4x(
+            &packed.entries,
+            &packed.rgba,
+            &packed.source_indices,
+            [packed.width, packed.height],
+            &in_pack,
+        );
+        assert_eq!(found.len(), 2);
+        for sprite in &sprites[..2] {
+            let candidate = found.iter().find(|c| c.key == sprite.key).unwrap();
+            assert_eq!(candidate.size, [sprite.width, sprite.height]);
+            assert_eq!(candidate.indices, sprite.source_indices);
         }
     }
 

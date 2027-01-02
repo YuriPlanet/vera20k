@@ -374,8 +374,8 @@ bare ground. With an `objects` folder these pictures and the tiles' also draw
 zoomed out, as far as the ground materials do, from up to four smaller levels
 averaged as light, like the original pages' own.
 
-Objects and high-bridge bodies whose file in `objects` is 4x pack into a
-compact dedicated 4x page (`hd_terrain::OverlayHd4x`) with 1x source indices
+Objects, craters and high-bridge bodies whose file in `objects` is 4x pack into
+a compact dedicated 4x page (`hd_terrain::OverlayHd4x`) with 1x source indices
 and linear-light mipmaps, scanned and allocated lazily only when HD art is on
 and 4x files exist for the map. Packs without 4x object files, and matches with
 HD art off, allocate no 4x page and perform no header reads.
