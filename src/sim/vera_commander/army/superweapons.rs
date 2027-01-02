@@ -35,7 +35,7 @@ pub(super) fn imminent_sphere(sim: &Simulation, rules: &RuleSet, owner: Interned
         || sphere_eta(sim, rules, owner).is_some_and(|eta| eta <= 180)
 }
 
-pub(super) fn staging(order: &LastOrder, frame: u32) -> bool {
+pub(in crate::sim::vera_commander) fn staging(order: &LastOrder, frame: u32) -> bool {
     grid::staging(order, frame)
 }
 use super::tactics::friendly_infantry_in_3x3;

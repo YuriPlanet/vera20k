@@ -1169,16 +1169,22 @@ fn think_with_cache(
     if controls_forces && tuning.next_gen && tuning.expand_bases {
         army::expand::open_yard(sim, rules, &view, profiles, &mut state.army, &mut orders);
     }
-    let curtain = plans_strategy && tuning.multi_tactics && !tuning.turtle && sim.session().game_options().super_weapons
+    // A module can own production without taking over existing units.
+    let directs_supers = controls_forces && tuning.next_gen && tuning.multi_tactics
+        && !tuning.turtle && sim.session().game_options().super_weapons
         && !module_claims(sim.houses(), sim.ext_modules(), owner, vera20k_wasm_ext_abi::DOMAIN_SUPER_WEAPONS);
-    if curtain {
+    if directs_supers {
         // Reserve the payload before any home alarm or tactical assignment.
         army::superweapons::prepare(
             sim, rules, &view, &state.memory, profiles, tuning, &mut state.army, &mut orders,
         );
-        army::superweapons::party::mark(sim, rules, &mut view, profiles, &mut state.army, &mut orders);
     } else {
         state.army.warp_plan = None;
+    }
+    let curtain = plans_strategy && directs_supers;
+    if curtain {
+        army::superweapons::party::mark(sim, rules, &mut view, profiles, &mut state.army, &mut orders);
+    } else {
         state.army.curtain_party = None;
     }
     if controls_forces && tuning.next_gen && !tuning.turtle && (tuning.multi_tactics || tuning.air_drops) {

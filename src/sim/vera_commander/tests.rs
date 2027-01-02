@@ -3701,12 +3701,15 @@ fn multi_tactics_chronosphere_drops_friendly_armor_and_sinks_enemy_tanks() {
          [Dummy0]\nType=NoEffect\n[Dummy1]\nType=NoEffect\n[Dummy2]\nType=NoEffect\n\
          [ChronoSphereSpecial]\nType=ChronoSphere\nRechargeTime=1\nPreClick=yes\n\
          [ChronoWarpSpecial]\nType=ChronoWarp\nRechargeTime=1\nPostClick=yes\nPreDependent=ChronoSphere\n\
-         [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Warheads]\n0=AP\n1=Siege\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
          [Gun]\nDamage=80\nROF=40\nRange=6\nWarhead=AP\nProjectile=SHELL\n\
          [SHELL]\nAG=yes\n\
          [InfantryTypes]\n0=E1\n\
          [E1]\nStrength=100\nCost=200\nSpeed=4\nPrimary=Gun\n\
-         [VehicleTypes]\n0=MTNK\n1=APOC\n\
+         [VehicleTypes]\n0=MTNK\n1=APOC\n2=LANCE\n\
+         [LANCE]\nStrength=200\nCost=1200\nSpeed=5\nPrimary=Beam\n\
+         [Beam]\nDamage=100\nRange=10\nROF=100\nWarhead=Siege\n\
+         [Siege]\nVerses=100%,100%,100%,75%,50%,50%,200%,200%,200%,100%,100%\n\
          [MTNK]\nStrength=400\nCost=900\nSpeed=7\nSight=12\nPrimary=Gun\n\
          [APOC]\nStrength=800\nCost=1750\nSpeed=4\nPrimary=Gun\n\
          [BuildingTypes]\n0=GACNST\n1=NACNST\n\
@@ -3908,6 +3911,25 @@ fn multi_tactics_chronosphere_drops_friendly_armor_and_sinks_enemy_tanks() {
         "Chrono-sink destination {:?} must lie in deep water (x >= 36)",
         sink_launches[1].1
     );
+    // A delegated factory does not own the vehicles that have left it.
+    assert_eq!(
+        sim.claim_for_test("Americans", vera20k_wasm_ext_abi::DOMAIN_PRODUCTION as u8, &rules),
+        vera20k_wasm_ext_abi::Status::Ok
+    );
+    let gun = sim.spawn_object("LANCE", "Americans", 11, 16, 0, &rules).unwrap();
+    let mut charging = SuperWeaponInstance::new(sphere_id, owner, 0);
+    charging.set_is_active_for_test(true);
+    charging.set_charge_start_tick_for_test(0);
+    charging.set_charge_duration_for_test(5000);
+    crate::sim::commander_bridge::fixtures::insert_super_weapon(&mut sim, owner, sphere_id, charging);
+    let mut staging = CommanderState::default();
+    staging.army.warp_plan = Some(crate::sim::commander_state::WarpPlan {
+        eta: 5000, review: u32::MAX, net: 6000, striker: sim.interner().get("LANCE"), cover: None,
+    });
+    let active = BrainTuning { next_gen: true, multi_tactics: true, ..Default::default() };
+    think(&sim, &rules, &profiles, &active, owner, &mut staging, Dice::new(2), true);
+    assert!(staging.army.warp_plan.is_some());
+    assert!(staging.army.orders.get(&gun).is_some_and(|o| army::superweapons::staging(o, 0)));
 }
 
 #[test]
