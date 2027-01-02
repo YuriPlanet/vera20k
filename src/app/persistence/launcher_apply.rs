@@ -239,6 +239,8 @@ fn apply_box(
         C::VSync => App::sync_present_mode(platform, &mut renderer.gpu, settings),
         // Live state only; no profile stores it, so each launch starts hidden.
         C::PerformanceStats => renderer.performance_overlay.set_visible(on),
+        #[cfg(target_os = "horizon")]
+        C::DiagnosticLogs => crate::util::logging::set_horizon_diagnostic_logs(on),
         // The box arms the hotkey but leaves the texts showing, so ticking it
         // never swaps the page under the pointer. The loaded table and the
         // language catalog both answer with keys once the hotkey asks; map

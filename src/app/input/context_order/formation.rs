@@ -177,6 +177,7 @@ pub fn queue_formation_line(
                 &current_objects,
                 stable_id,
                 (rx, ry),
+                None,
                 false,
             );
             let Some(goal) = crate::app::input::commands::ordinary_cell_move_goal_with(

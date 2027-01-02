@@ -12,7 +12,8 @@ use crate::app::match_runtime::tactical_queries::{
 use crate::app::types::{HoverTargetKind, OrderMode};
 use crate::map::bridge_spans::{BridgeSpans, Point};
 use crate::map::terrain::{tactical_cell_at_level, tactical_deck_hit};
-use crate::sim::world::Simulation;
+use crate::rules::ruleset::RuleSet;
+use crate::sim::world::{CellActionQuery, MoveAction, Simulation};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BridgeTarget {
@@ -63,6 +64,31 @@ fn visible(sim: &Simulation, full: bool, cell: Point) -> bool {
 }
 
 impl BridgeTarget {
+    pub(in crate::app::input) fn direct(
+        sim: &Simulation,
+        cell: Point,
+        point: (f32, f32),
+    ) -> Option<Self> {
+        let spans = sim.resolved_terrain()?.bridge_spans()?;
+        let (deck, _) = tactical_deck_hit(spans, cell, point)?;
+        Some(Self {
+            cell,
+            level: deck.level,
+        })
+    }
+
+    pub(in crate::app::input) fn move_level(
+        self,
+        sim: &Simulation,
+        rules: &RuleSet,
+        id: u64,
+        mode: OrderMode,
+    ) -> Option<i16> {
+        (!super::click_command::promotes_move(sim, rules, mode, id)
+            && sim.accepts_deck_move(id, self.cell, self.level))
+        .then_some(self.level)
+    }
+
     pub(super) fn available(self, sim: &Simulation, full: bool) -> bool {
         visible(sim, full, self.cell)
             && sim
@@ -213,20 +239,32 @@ impl MatchInputState {
     pub fn bridge_preview(
         &self,
         sim: &Simulation,
+        rules: &RuleSet,
         full: bool,
         targets: &CursorTargets,
     ) -> Option<(BridgeTarget, bool)> {
         self.bridge_picker()?;
         let target = self.bridge_target_at(self.bridge_pointer())?;
-        Some((
-            target,
-            allows_hover(targets.hover)
-                && target.available(sim, full)
-                && targets
-                    .selected
-                    .iter()
-                    .any(|&id| sim.accepts_deck_move(id, target.cell, target.level)),
-        ))
+        let available = allows_hover(targets.hover)
+            && target.available(sim, full)
+            && sim.session().current_house().is_some_and(|owner| {
+                let control = sim.control_projection();
+                targets.selected.iter().any(|&id| {
+                    sim.cell_move_action_at_level_with(
+                        &control,
+                        owner,
+                        id,
+                        target.cell,
+                        Some(target.level),
+                        CellActionQuery {
+                            mouse_over: true,
+                            shift: false,
+                        },
+                        rules,
+                    ) == Ok(MoveAction::Move)
+                })
+            });
+        Some((target, available))
     }
 }
 
@@ -305,7 +343,7 @@ mod tests {
         for (notches, level) in [(-0.75, 8), (-1.0, 4), (-1.0, 12), (1.0, 4), (3.0, 8)] {
             assert!(input.cycle_bridge(&sim, true, &targets, notches));
             assert_eq!(
-                input.bridge_preview(&sim, true, &targets),
+                input.bridge_preview(&sim, &rules, true, &targets),
                 Some((
                     BridgeTarget {
                         cell: (16, 18),

@@ -1243,11 +1243,26 @@ pub fn ordinary_cell_move_goal_with(
     clicked: (u16, u16),
     shift: bool,
 ) -> Option<(u16, u16)> {
-    sim.cell_click_destination_with(control, viewer, entity_id, clicked, shift, rules)
-        .unwrap_or_else(|cause| {
-            log::warn!("Cell click input: {cause}");
-            None
-        })
+    cell_move_goal_with(sim, control, rules, viewer, entity_id, clicked, None, shift)
+}
+
+pub(super) fn cell_move_goal_with(
+    sim: &crate::sim::world::Simulation,
+    control: &crate::sim::world::ControlProjection<'_>,
+    rules: &crate::rules::ruleset::RuleSet,
+    viewer: InternedId,
+    entity_id: u64,
+    clicked: (u16, u16),
+    deck_level: Option<i16>,
+    shift: bool,
+) -> Option<(u16, u16)> {
+    sim.cell_click_destination_at_level_with(
+        control, viewer, entity_id, clicked, deck_level, shift, rules,
+    )
+    .unwrap_or_else(|cause| {
+        log::warn!("Cell click input: {cause}");
+        None
+    })
 }
 
 /// Move-click producer for a click over an object: the object, or a Cell

@@ -37,6 +37,68 @@ fn reveal_rows(sim: &mut Simulation, owner: crate::sim::intern::InternedId, rows
     );
 }
 
+#[test]
+fn bridge_click_tests_direct_cursor_and_wheel_share_the_lower_deck_shroud_gate() {
+    use crate::app::types::OrderMode;
+    use winit::keyboard::KeyCode;
+
+    let (mut sim, mut rules, _) = crate::sim::world::entry_test_fixture::crossing_fixture();
+    let owner = sim.intern("Americans");
+    sim.session_mut_for_test()
+        .set_current_house_for_test(Some(owner));
+    rules.object_mut_for_test("MTNK").unwrap().move_to_shroud = false;
+    let id = sim
+        .spawn_object("MTNK", "Americans", 20, 18, 0, &rules)
+        .unwrap();
+    sim.entities_mut_for_test().set_selected_for_test(id, true);
+    let cell = (16, 18);
+    let targets = CursorTargets {
+        selected: vec![id],
+        hover: None,
+    };
+    let point = crate::app::input::camera::cell_centre_world_point(16, 18, 4);
+    let lower = BridgeTarget::direct(&sim, cell, point).unwrap();
+    assert_eq!(lower.level, 4);
+    for (mapped, allowed) in [((14, 16), true), ((12, 14), false)] {
+        *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(33, 33);
+        sim.fog_mut_for_test()
+            .reveal_cells_for_owner(owner, [cell, mapped]);
+        let query = ActionQuery {
+            sim: &sim,
+            rules: Some(&rules),
+            overlays: None,
+            viewer: Some(owner),
+            selected: &targets.selected,
+            modifier: OrderModifier::Normal,
+            force_move_key: false,
+            force_fire_key: false,
+            order_mode: OrderMode::Move,
+            planning: false,
+            mouse_over: true,
+            full_visibility: false,
+        };
+        let expected = if allowed {
+            CursorFeedbackKind::Move
+        } else {
+            CursorFeedbackKind::Invalid
+        };
+        assert_eq!(
+            query.selection_action_at_deck(cell, None, Some(lower)).0,
+            Some(expected)
+        );
+        let mut input = MatchInputState::new(Default::default());
+        let mut keys = Default::default();
+        let upper = crate::app::input::camera::cell_centre_world_point(16, 18, 8);
+        input.set_cursor_position(upper.0, upper.1);
+        input.record_modifier_key(&mut keys, KeyCode::AltLeft, None, true, false);
+        assert!(input.cycle_bridge(&sim, false, &targets, -1.0));
+        assert_eq!(
+            input.bridge_preview(&sim, &rules, false, &targets),
+            Some((lower, allowed))
+        );
+    }
+}
+
 /// Techno700609 rejects berserk before Ctrl's Attack rung; Infantry51FADD
 /// then answers NoMove.
 #[test]
@@ -155,6 +217,7 @@ fn retail_cell_chords_have_their_native_cursors() {
             sim.session().current_house(),
             Some(actor),
             (30, 30),
+            None,
             modifier,
             crate::app::types::OrderMode::Move,
             true,
@@ -190,6 +253,7 @@ fn retail_ctrl_alt_over_shroud_is_a_move_for_a_foot() {
             sim.session().current_house(),
             Some(tank),
             cell,
+            None,
             OrderModifier::GuardArea,
             crate::app::types::OrderMode::Move,
             true,
@@ -325,6 +389,7 @@ fn native_modifier_controls_match_production_cursor_queries() {
                         sim.session().current_house(),
                         Some(actor),
                         (17, 16),
+                        None,
                         modifier,
                         crate::app::types::OrderMode::Move,
                         true,
