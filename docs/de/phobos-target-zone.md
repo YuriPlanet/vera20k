@@ -187,6 +187,7 @@ Ringlauf:
   Belegungs-, Gebäudeumriss- oder Overlay-Ablehnungsgrenze von dieser
   Kombination abweicht, kann die gewählte Zelle abweichen; der Rückfall auf die
   Zielzelle ohne Nachbarzelle bleibt gleich.
-- Das native `IsUnitAvailable(..., true)` lehnt außerdem ein Ziel im Zustand
-  `Absorbed` ab. VERA modelliert diesen Zustand noch nicht, daher kann ein
-  absorbiertes Ziel weiterhin als verfügbar gelten.
+
+Die Phobos-Verfügbarkeitsprüfungen lehnen ein Objekt im Zustand `Absorbed` oder
+ein sinkendes Objekt ab und folgen damit `ScriptExt::IsUnitAvailable(..., true)`
+für Fokus-, Mitglieds- und Zufallslistenscans.

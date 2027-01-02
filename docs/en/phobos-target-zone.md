@@ -196,6 +196,7 @@ the stock radius, class bits and ring walk:
   native occupancy, building footprint or overlay refusal boundary differs
   from that combination, the chosen cell can differ; the fallback to the
   target cell when no nearby cell exists is the same.
-- Native `IsUnitAvailable(..., true)` also rejects a target in the `Absorbed`
-  state. VERA does not model that state yet, so an absorbed target can still
-  count as available.
+
+The Phobos availability checks reject an object that is in the `Absorbed`
+state or sinking, matching `ScriptExt::IsUnitAvailable(..., true)` for the
+focus, member and random-list scans.

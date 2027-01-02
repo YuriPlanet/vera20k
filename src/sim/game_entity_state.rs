@@ -1470,6 +1470,11 @@ impl GameEntity {
         &mut self.seldom.house_tracking_latches
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_absorbed_for_test(&mut self, absorbed: bool) {
+        self.seldom.house_tracking_latches.enter_absorber(absorbed);
+    }
+
     /// Includes timers and the last identity even after a disguise was lost.
     #[inline]
     pub fn disguise_state(&self) -> Option<&DisguiseRuntime> {

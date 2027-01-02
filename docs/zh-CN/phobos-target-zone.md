@@ -183,5 +183,5 @@ TargetZoneScanType=same  ; same、any 或 inrange
   `mover_can_enter` 组合近似 `MapClass::NearByLocation` 加
   `TechnoClass::IsCellOccupied`。原生占位、建筑轮廓与 overlay 拒绝的边界若与
   该组合不同，会改变落点；找不到近邻时回退目标格的行为一致。
-- 原生 `IsUnitAvailable(..., true)` 还拒绝处于 `Absorbed` 状态的目标；VERA 尚未
-  建模该状态，因此被吸收的目标可能仍被当作可用目标。
+
+Phobos 的可用性检查会拒绝处于 `Absorbed` 状态或正在下沉的对象，在焦点、成员与随机列表扫描中都与 `ScriptExt::IsUnitAvailable(..., true)` 一致。

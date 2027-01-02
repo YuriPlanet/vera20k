@@ -12,12 +12,12 @@
 //! candidate eligibility, the zone test and the mission target lifecycle stay
 //! with their existing owners.
 
-use crate::sim::team_script_vm::passes::SimTeamAttack;
-use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::{RuleSet, Simulation, TeamTarget, team_leader, team_phobos_attack_mission};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::sim::combat::{PhobosTargetType, TargetKind, ThreatOrder};
 use crate::sim::intern::InternedId;
+use crate::sim::team_script_vm::passes::SimTeamAttack;
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use crate::sim::timer::CdTimer;
 use crate::sim::world::FrameEffects;
 
@@ -174,7 +174,11 @@ impl SimTeamPhobosAttack for Simulation {
             let Some(object) = self.interner().object_type(entity.type_ref(), rules) else {
                 continue;
             };
-            if !status.is_live_on_map(core.is_alive()) || status.in_limbo() {
+            if !status.is_live_on_map(core.is_alive())
+                || status.in_limbo()
+                || entity.house_tracking_latches().is_absorbed()
+                || entity.sinking().is_active()
+            {
                 continue;
             }
             if object.category == crate::rules::object_type::ObjectCategory::Infantry
@@ -450,6 +454,8 @@ impl SimTeamPhobosAttack for Simulation {
                     && !status.in_limbo()
                     && core.health().current() > 0
                     && entity.passenger_role().transporter().is_none()
+                    && !entity.house_tracking_latches().is_absorbed()
+                    && !entity.sinking().is_active()
             })
     }
 
@@ -481,6 +487,8 @@ impl SimTeamPhobosAttack for Simulation {
             || status.in_limbo()
             || core.health().current() <= 0
             || entity.passenger_role().transporter().is_some()
+            || entity.house_tracking_latches().is_absorbed()
+            || entity.sinking().is_active()
             || object.immune
         {
             return false;
@@ -632,7 +640,11 @@ impl SimTeamPhobosAttack for Simulation {
             let Some(object) = self.interner().object_type(entity.type_ref(), rules) else {
                 continue;
             };
-            if !status.is_live_on_map(core.is_alive()) || status.in_limbo() {
+            if !status.is_live_on_map(core.is_alive())
+                || status.in_limbo()
+                || entity.house_tracking_latches().is_absorbed()
+                || entity.sinking().is_active()
+            {
                 continue;
             }
             let target = TeamTarget::Object(target_id);
@@ -806,6 +818,8 @@ impl SimTeamPhobosAttack for Simulation {
             if !status.is_live_on_map(core.is_alive())
                 || core.health().current() <= 0
                 || status.in_limbo()
+                || candidate.house_tracking_latches().is_absorbed()
+                || candidate.sinking().is_active()
                 || candidate.passenger_role().transporter().is_some()
                 || candidate.owner() == owner
             {
@@ -894,5 +908,44 @@ mod tests {
         assert!(is_phobos_attack(10017));
         assert!(!is_phobos_attack(10018));
         assert!(!is_phobos_attack(9999));
+    }
+
+    /// `ScriptExt::IsUnitAvailable(..., true)` rejects an absorbed or sinking
+    /// object in both the focus and member checks and in the random-list
+    /// candidate scan.
+    #[test]
+    fn phobos_unit_availability_rejects_absorbed_and_sinking_objects() {
+        let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+            "[InfantryTypes]\n0=E1\n[E1]\nStrength=100\nArmor=none\nSpeed=4\nSight=4\n",
+        ))
+        .unwrap();
+        let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 0, 16);
+        let id = sim
+            .spawn_object("E1", "Americans", 5, 5, 0, &rules)
+            .expect("infantryman");
+        let available = |sim: &Simulation| {
+            let (entity, core) = sim.entities().get_with_core(id).unwrap();
+            (
+                super::super::phobos_move::unit_available(entity, core.status(), core.health()),
+                sim.phobos_focus_available(Some(TeamTarget::Object(id))),
+            )
+        };
+        assert_eq!(available(&sim), (true, true));
+        {
+            let tp = sim.test_parts_mut();
+            tp.substrate
+                .entities
+                .get_mut(id)
+                .unwrap()
+                .set_absorbed_for_test(true);
+        }
+        assert_eq!(available(&sim), (false, false), "Absorbed hides the unit");
+        {
+            let tp = sim.test_parts_mut();
+            let entity = tp.substrate.entities.get_mut(id).unwrap();
+            entity.set_absorbed_for_test(false);
+            entity.sinking_mut().set_active_for_test(true);
+        }
+        assert_eq!(available(&sim), (false, false), "IsSinking hides the unit");
     }
 }
