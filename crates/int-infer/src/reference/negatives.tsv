@@ -1,0 +1,9 @@
+i32_head_multiscale	i32 head with per-channel weight scales	structure: op 9 (linear logits_i32): i32 head must have a single weight scale
+i32_head_segmented	i32 head on a segmented layer	structure: op 0 (linear head_seg): i32 head must use the i32 fast path (not segmented)
+ln_beta	|beta| > 2^30	proof: ln0: |beta| = 1073741825 > 2^30; ln_beta_max = 1073741825 > 1073741824
+noncanonical_mn	(M, n) not canonical	proof: fc0: (M, n) not canonical
+over_bound	proof: dot_max > INT32_MAX on a fast-path layer	proof: k512: dot_max = 2147483648 > 2147483647
+shift_range	shift outside [1, 62]	proof: head: shift outside [1, 62]
+softmax_ds_i16	ds > 8 on i16 input	proof: softmax_i16_ds4: ds = 9 not allowed for i16 input (i8: 0, i16: 0..8)
+softmax_ds_i8	ds != 0 on i8 input	proof: softmax_i8_ds0: ds = 1 not allowed for i8 input (i8: 0, i16: 0..8)
+truncated	file length != header (truncated)	file length 7829 != header 7836 (truncated or trailing bytes)
