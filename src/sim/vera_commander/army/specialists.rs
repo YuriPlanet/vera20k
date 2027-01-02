@@ -666,6 +666,27 @@ pub(super) fn act(
                         view.contact(occ.entity_id).is_some_and(|e| e.kind.building()))
                 }))
         };
+        // A wounded raider can still complete a safe erase or disable a
+        // lone pursuer. Otherwise leave the firing line before the next
+        // salvo. Check the landing through the actual recovery interval.
+        let wounded = erase && u.hp.saturating_mul(3) <= p.hp;
+        if wounded && !recovering && counter.is_none()
+            && (here.incoming > 0 || blast > 0 || beam.is_none() && !quiet(&near, u.cell))
+        {
+            let home = view.base_center;
+            let retreat = [6, 12, 18].into_iter().flat_map(|r| ring(u.cell, r))
+                .filter(|&c| distance_sq(c, u.cell) > blast * blast
+                    && (here.incoming > 0 || blast > 0 || distance_sq(c, home) < distance_sq(u.cell, home))
+                    && valid(c) && quiet(&near, c) && danger(c).incoming == 0
+                    && (blast == 0 || aimed_blast(sim, rules, u.id, c) == 0))
+                .min_by_key(|&c| (distance_sq(c, home), distance_sq(u.cell, c), c));
+            if let Some(cell) = retreat {
+                step_to(orders, state, u, cell, true);
+                orders.hold(u.id);
+                reserved.insert(u.id);
+                continue;
+            }
+        }
         // A fast target can leave and re-enter the acquisition radius in
         // one scan. Finish our local move instead of reversing towards the
         // army objective. Only our own step grants this short grace period.
@@ -724,6 +745,11 @@ pub(super) fn act(
                         && can_link(sim, rules, u.id, e.id);
                 }
                 if erase {
+                    // Keep local opportunities, but do not immediately
+                    // start another long raid after an emergency jump.
+                    if wounded && distance_sq(u.cell, e.cell) > (range + short).pow(2) {
+                        return false;
+                    }
                     return exposed(sim, rules, view, p, e, t, fire, valid);
                 }
                 if p.rate_vs(t) <= 0

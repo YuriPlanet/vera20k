@@ -56,6 +56,28 @@ pub(super) fn defend_beam<'a>(
 ) -> Defense<'a> {
     use crate::sim::combat::{TargetKind, fire_error::FireError};
     use Defense::*;
+    let remaining = |id| {
+        sim.entities().rearm_timer(id).map_or(0, |t| {
+            t.remaining(sim.session().binary_frame() as i32).max(0) as u32
+        })
+    };
+    // Keep the active beam (including a mobile victim) when none of
+    // the other weapons can interrupt it before the victim disappears.
+    if let Some(id) = beam
+        && let Some(left) = sim.entities().get(id)
+            .and_then(|e| e.temporal().chain_head())
+            .and_then(|head| sim.entities().get(head)?.temporal().warp_remaining())
+    {
+        let frames = (left.max(0) as u32).div_ceil(gun.damage.max(1) as u32);
+        if near.iter().all(|g| {
+            let d = distance_sq(u.cell, g.at);
+            d > g.reach.pow(2) && (g.pursuit_speed == 0
+                || !closes_during_jump(d, g.reach, g.pursuit_speed, frames))
+                || frames < remaining(g.source)
+        }) {
+            return Finish;
+        }
+    }
     // Never rotate between frozen mobile targets.
     if beam.is_some_and(|id| view.contact(id).is_none_or(|b| !b.kind.building())) {
         return Continue;
@@ -108,26 +130,6 @@ pub(super) fn defend_beam<'a>(
         return Continue;
     };
     let d = distance_sq(u.cell, foe.cell);
-    let remaining = |id| {
-        sim.entities().rearm_timer(id).map_or(0, |t| {
-            t.remaining(sim.session().binary_frame() as i32).max(0) as u32
-        })
-    };
-    // Finish a building that will disappear before the pursuer can fire.
-    if let Some(id) = beam {
-        let left = sim
-            .entities()
-            .get(id)
-            .and_then(|e| e.temporal().chain_head())
-            .and_then(|id| sim.entities().get(id)?.temporal().warp_remaining());
-        if left.is_some_and(|v| {
-            let frames = (v.max(0) as u32).div_ceil(gun.damage.max(1) as u32);
-            frames <= remaining(foe.id)
-                || (speed > 0 && !closes_during_jump(d, reach, speed, frames))
-        }) {
-            return Finish;
-        }
-    }
     if remaining(u.id) > 0 {
         return Continue;
     }
