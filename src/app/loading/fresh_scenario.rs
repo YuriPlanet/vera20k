@@ -229,9 +229,15 @@ impl FreshScenarioLoadContextDescriptor {
                         "generated source {seed_name:?} does not match selected record {selected_map:?}"
                     );
                 }
-                if !session.mode.random_maps_allowed || !matches!(session.mode.id, 1 | 2) {
+                // Accepted random-map staging is restricted to Skirmish-listed
+                // mode classes (Battle and FreeForAll, including mod-added ids
+                // under those classes when random maps are allowed).
+                if !session.mode.random_maps_allowed
+                    || !session.mode.class.policy().lists_in_skirmish
+                {
                     anyhow::bail!(
-                        "accepted random-map staging is unsupported for stock mode id {}",
+                        "accepted random-map staging is unsupported for non-Skirmish {} mode id {}",
+                        session.mode.class.section(),
                         session.mode.id
                     );
                 }
