@@ -2435,7 +2435,16 @@ pub(crate) fn think_keeping(
     );
     // If the approach closed, keep the driver local without recalling
     // the passenger. The pool is rebuilt from live goals on every pass.
-    for id in pickups { orders.hold(id); }
+    for id in pickups {
+        if !orders.held(id) && !insertion::reserved(state, id)
+            && view.unit(id).is_some_and(|u| u.mission == Some(MissionType::Move))
+            && state.orders.get(&id).is_some_and(|last| last.kind == MOVE)
+        {
+            orders.push([Command::Stop { entity_id: id }]);
+            state.orders.remove(&id);
+        }
+        orders.hold(id);
+    }
     let free: Vec<_> = free.into_iter().filter(|u| !orders.held(u.id)).collect();
     // A turtle (`Turtle=`) keeps every unit home.
     transports.retain(|unit| !orders.held(unit.id));

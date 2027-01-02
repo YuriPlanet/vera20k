@@ -148,6 +148,8 @@ pub(crate) struct Situation {
     /// A drop would pay with a flying transport the army lacks.
     pub lift_wanted: bool,
     pub raid_carrier: Option<InternedId>,
+    /// A live spy has a target and there is no usable seat or order for it.
+    pub spy_pickup: bool,
     /// A type that can actually carry the engineer to the island.
     pub tech_shuttle: Option<InternedId>,
     /// Open seats across staged flying transports waiting at home for combat
@@ -922,7 +924,12 @@ pub(crate) fn plan_with_roster(
             continue;
         };
         let c = i64::from(p.cost);
-        if p.hits_air() && !p.airport_bound {
+        // Count the weapon currently fitted. A repair kit or a passenger
+        // awaiting a drop does not supply the empty hull's air defense.
+        if !object.docked && !object.cargo.iter().any(|&id| profiles.get(id).is_some_and(|t| t.spy))
+            && super::army::fighting_profile(profiles, object)
+                .is_some_and(|q| q.hits_air() && !q.airport_bound && !q.repairs())
+        {
             aa_cover_cost += c;
         }
         if tuning.next_gen && gun_carrier(p) {
@@ -1214,9 +1221,19 @@ pub(crate) fn plan_with_roster(
             if can_field_armor && gun_carrier(profile) {
                 let assigned = situation.raid_carrier == Some(type_id) || situation.repair_carrier == Some(type_id);
                 let exposed = needs_cover || active_screen == 0;
-                if !support_room(armor, support_stock, assigned, exposed, urgent_air) {
-                    continue;
-                }
+                // Leave a slot for an actual mobile patrol when the first
+                // two chassis are both specialists. Pending orders still count.
+                let unarmed = carriers as usize > active_screen;
+                // Large incoming raids can exceed the peacetime allowance.
+                // Scale it by missing air cover, counting queued replacements.
+                let gap = local_air.saturating_sub(aa_cover_cost.saturating_mul(2));
+                let relief = if urgent_air {
+                    (gap.max(0) / (2 * i64::from(profile.cost.max(1)))).min(6) as usize
+                } else { 0 };
+                let dedicated = situation.spy_pickup && situation.raid_carrier == Some(type_id)
+                    && money.saturating_sub(situation.building_reserve) >= profile.cost.saturating_add(1500);
+                if !dedicated && !support_room(armor, support_stock.saturating_sub(relief),
+                    assigned, exposed, urgent_air || exposed && unarmed) { continue; }
             }
             if situation.raid_carrier == Some(type_id) && kind == UnitChoiceKind::Unit
                 && !situation.wants_mcv && !situation.save_for_mcv

@@ -1724,6 +1724,7 @@ fn think_with_cache(
         lift_wanted: state.army.lift_wanted,
         tech_shuttle: None,
         raid_carrier: None,
+        spy_pickup: false,
         lift_seats: army::lift_seats_needed(&view, &state.memory, profiles, tuning, &state.army),
         balance: tuning.balance_fronts,
         incoming_siege: tuning.next_gen && groups::siege_inbound(&view, profiles, &state.army.groups),
@@ -1803,7 +1804,9 @@ fn think_with_cache(
         let request = |spy| army::insertion::book_carrier(
             sim, rules, &view, profiles, &state.army, &roster, spy, situation.repair_carrier,
         );
-        situation.raid_carrier = prepare_spy.then(|| request(true)).flatten()
+        let requested = prepare_spy.then(|| request(true)).flatten();
+        situation.spy_pickup = waiting_spy && requested.is_some();
+        situation.raid_carrier = requested
             .or_else(|| (prepare_capture && state.army.insertions.is_empty()).then(|| request(false)).flatten());
     }
     // More refineries as the match goes on, what an island base needs, and
