@@ -542,6 +542,17 @@ fn ambush_vehicle(p: &Profile, ty: &ObjectType) -> bool {
         && p.hits_land && p.hits_ground()
 }
 
+// Count only weapons which can win a range duel with a deployed line.
+// A full fleet cannot substitute for artillery on an inland approach.
+pub(super) fn line_gun(gun: &Profile, posts: &[(&Profile, i32)]) -> bool {
+    gun.kind == Kind::Vehicle && !gun.flies && !gun.naval && gun.hits_land
+        && gun.ground_range >= 8
+        && posts.iter().any(|&(target, reach)| {
+            gun.ground_range > reach && gun.damaging_range[target.armor] > reach
+                && gun.rate_vs(target) > 0
+        })
+}
+
 fn siege_weight(defenses: i64, share: i64) -> i128 {
     match (defenses, share) {
         (5000.., ..30) => 220,
@@ -1026,6 +1037,11 @@ pub(crate) fn plan_with_roster(
         && view.army().filter(|u| striker(u.type_id)).take(9).count() < 9;
     let infantry_share = infantry_value * 100 / army.value.max(1);
     let siege_share = siege_value * 100 / army.value.max(1);
+    let posts: Vec<_> = if tuning.next_gen && situation.land_reach && !needs_cover {
+        view.contacts().filter_map(|e| {
+            Some((profiles.get(e.type_id)?, super::army::emplacement(sim, profiles, e)?))
+        }).collect()
+    } else {Vec::new()};
     // Infantry the barracks may build for the carriers that fire with it
     // aboard, and what each costs.
     let crew: Vec<(InternedId, i32)> = if tuning.fill_carriers && factories.barracks > 0 {
@@ -1050,6 +1066,46 @@ pub(crate) fn plan_with_roster(
         .iter()
         .filter_map(|name| sim.interner().get(name))
         .collect();
+    // A home patrol or a spy car cannot screen a distant battery.
+    // Limit requests to the number of actual groups and count orders in flight.
+    let mut short_cover = [false; 2];
+    if tuning.next_gen && tuning.multi_tactics && !tuning.turtle && situation.land_reach
+        && !situation.income_inactive && !situation.incoming_siege && !situation.wants_mcv
+        && !situation.save_for_mcv && !matches!(situation.approach, Approach::Defend | Approach::LastStand)
+    {
+        let mut groups = Vec::new();
+        for gun in view.army().filter(|u| u.kind == Kind::Vehicle && !u.docked
+            && profiles.get(u.type_id).is_some_and(super::army::escorts::battery)) {
+            if !groups.iter().any(|&at| distance_sq(gun.cell, at) <= 6 * 6) {
+                groups.push(gun.cell);
+                if groups.len() == 3 { break; }
+            }
+        }
+        if !groups.is_empty() {
+            for flying in [false, true] {
+                let eligible = |p: &Profile| super::army::escorts::mobile_cover(p, flying);
+                let mut total = 0;
+                let mut nearby = 0;
+                for u in view.army().filter(|u| !u.docked && !u.in_team
+                    && !u.cargo.iter().any(|&id| profiles.get(id).is_some_and(|p| p.spy))
+                    && super::army::fighting_profile(profiles, u).is_some_and(eligible)) {
+                    total += 1;
+                    nearby += usize::from(groups.iter().any(|&at| distance_sq(at, u.cell) <= 12 * 12));
+                }
+                let queued = super::supply::pending(sim, view)
+                    .filter(|&id| profiles.get(id).is_some_and(eligible)).count();
+                // A funded army can also keep a small strike flight. A
+                // guarded column does not consume the independent raid budget.
+                let wing = if flying && armor >= 5 && (open_sky || build_wing)
+                    && money.saturating_sub(situation.building_reserve) >= 6000 {
+                    (armor as usize / 2).clamp(3, 6)
+                } else { 0 };
+                short_cover[usize::from(flying)] = (nearby + queued < groups.len()
+                    && total + queued < groups.len() + 1)
+                    || (wing > 0 && total + queued < groups.len() + wing);
+            }
+        }
+    }
     let mut best_vehicle: i128 = 0;
     let mut best_vehicle_saving_cost: i32 = 0;
     // `SaveForBest=`: not while defending, making a last stand, or without
@@ -1164,6 +1220,8 @@ pub(crate) fn plan_with_roster(
         let mut transport = None;
         let mut lift = None;
         let mut raid_carrier = None;
+        let mut flying_guard = None;
+        let mut ground_guard = None;
         let mut mcv = None;
         let mut mcv_price = i32::MAX;
         let type_ids = rules.type_array_ids(category);
@@ -1185,6 +1243,25 @@ pub(crate) fn plan_with_roster(
                 && can_build_obj(object)
             {
                 raid_carrier = Some(index as i32);
+                continue;
+            }
+            if short_cover[0] && ground_guard.is_none() && kind == UnitChoiceKind::Unit
+                && super::army::escorts::mobile_cover(profile, false)
+                && situation.repair_carrier != Some(type_id) && situation.raid_carrier != Some(type_id)
+                && (carriers < 2 || carriers * 4 < armor || needs_cover)
+                && can_build_obj(object) && money.saturating_sub(situation.building_reserve)
+                    >= 1500i32.saturating_add(cost_of(sim.interner(), sim.houses(), owner, object, rules))
+            {
+                ground_guard = Some(index as i32);
+                continue;
+            }
+            if short_cover[1] && flying_guard.is_none() && profile.flies && object.ammo <= 0
+                && (kind == UnitChoiceKind::Infantry || armor >= 5 && !needs_armor)
+                && super::army::escorts::mobile_cover(profile, true) && can_build_obj(object)
+                && money.saturating_sub(situation.building_reserve)
+                    >= 1500i32.saturating_add(cost_of(sim.interner(), sim.houses(), owner, object, rules))
+            {
+                flying_guard = Some(index as i32);
                 continue;
             }
             if profile.kind == Kind::Engineer {
@@ -1513,6 +1590,31 @@ pub(crate) fn plan_with_roster(
             }
             scored.push(entry);
         }
+        // A line of deployed weapons can stall short-range armor even
+        // when the opponent has not built a single defensive structure.
+        if kind == UnitChoiceKind::Unit && posts.len() >= 3
+            && !situation.wants_mcv && !situation.save_for_mcv && !situation.income_inactive
+            && !situation.incoming_siege && situation.approach != Approach::LastStand
+        {
+            let mut column = 0;
+            let mut guns = 0;
+            for u in view.army() {
+                let Some(p) = profiles.get(u.type_id) else { continue };
+                if p.kind != Kind::Vehicle || p.flies || p.naval || !p.hits_land { continue; }
+                column += p.value(u.hp);
+                if line_gun(p, &posts) { guns += p.value(u.hp); }
+            }
+            let share = guns * 100 / column.max(1);
+            let top = scored.iter().map(|e| e.0).max().unwrap_or(0);
+            if share < 30 {
+                let floor = top.saturating_mul(if share < 12 { 135 } else { 105 }) / 100;
+                for entry in &mut scored {
+                    if entry.0 > 0 && profiles.get(entry.2).is_some_and(|p| line_gun(p, &posts)) {
+                        entry.0 = entry.0.max(floor);
+                    }
+                }
+            }
+        }
         // An ambusher that outranges enemy armor can join the close choices
         // for a tank order. Never use crew or bombardment value as its floor.
         if tuning.next_gen && kind == UnitChoiceKind::Unit
@@ -1703,6 +1805,8 @@ pub(crate) fn plan_with_roster(
             .chain(field_guard)
             .chain(line_guard)
             .chain(repairer)
+            .chain(flying_guard)
+            .chain(ground_guard)
             .chain(transport)
             .chain(first_ship.filter(|_| kind == UnitChoiceKind::NavalUnit))
             .chain(lift)

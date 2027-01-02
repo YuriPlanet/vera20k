@@ -74,7 +74,19 @@ mod liquidation;
 pub(super) mod strategy;
 mod objective;
 mod intercept;
-mod escorts;
+pub(super) mod escorts;
+
+/// A deployed infantry weapon is a fixed firing position only while
+/// its crew is actually deployed and can fire on land.
+pub(super) fn emplacement(sim:&Simulation, profiles:&Profiles, e:&Seen)->Option<i32> {
+    let gun=profiles.get(e.type_id)?;
+    (e.kind==Kind::Infantry && e.hp>0 && !e.invulnerable && gun.deploys
+        && gun.hits_land && !gun.only_submerged && gun.deployed_range>0
+        && gun.deployed_vs.iter().any(|&v|v>0)
+        && sim.entities().get(e.id).is_some_and(|u|u.infantry_deploy_doing()))
+        .then_some(gun.deployed_range.min(64))
+}
+
 mod lift;
 mod jobs;
 mod orders;
@@ -1505,6 +1517,11 @@ pub(crate) fn think_keeping(
         deploy_infantry(sim, view, profiles, tuning, state, orders, log);
     }
     if tuning.next_gen && state.mode != Mode::Retreat {
+        let terrain = tactics::ground_guns::ColumnMap { grid: sim.zone_grid(), occupancy: sim.occupancy(), entities: sim.entities(), frame: sim.session().binary_frame() };
+        tactics::ground_guns::suppress(sim, rules, view, profiles, state, orders, &mut resting);
+        tactics::ground_guns::sustain(terrain.grid, terrain.entities, view, profiles, state, orders, &mut resting);
+        tactics::ground_guns::approach(terrain, view, profiles, state, orders, &mut resting);
+        tactics::ground_guns::pursuit(terrain, view, profiles, state, orders, &mut resting);
         sniper::kite(sim, view, profiles, state, orders);
     }
     if tuning.next_gen && !tuning.turtle {
@@ -2062,6 +2079,12 @@ pub(crate) fn think_keeping(
         }
     }
 
+    // Cover an immediate contact before a defense or rally order sends
+    // the battery past it. The advancing force has its own screen below.
+    if tuning.next_gen && tuning.multi_tactics && state.mode != Mode::Retreat {
+        tactics::cover_local_guns(sim, rules, view, profiles, state, orders, &walkers);
+    }
+
     // Defenders: the army while it is home; while it is away, the units
     // still home, and the whole army back if a raid is too big.
     let mut defenders: Vec<&Own> = Vec::new();
@@ -2165,6 +2188,11 @@ pub(crate) fn think_keeping(
             } else {
                 land.clone()
             };
+            // A gun covering another contact and its screen cannot
+            // receive this order. Count only available responders.
+            if tuning.next_gen {
+                pool.retain(|unit| !orders.held(unit.id));
+            }
             // Only those that reach it and hit what comes, nearest first,
             // until they outweigh it by DefendPercent with the defenses
             // there.
@@ -2325,9 +2353,18 @@ pub(crate) fn think_keeping(
 
     // Anti-aircraft units keep to the base while it remembers enemy
     // aircraft (`AirGuardPercent=`); they leave the army meanwhile.
-    let air_guard = post_air_guard(
-        sim, view, memory, profiles, tuning, state, orders, &land, &defenders, log,
+    let cover = if tuning.next_gen && tuning.multi_tactics && !tuning.turtle && state.mode != Mode::Retreat {
+        let free: Vec<_> = land.iter().copied().filter(|u| !orders.held(u.id)
+            && !defenders.iter().any(|d| d.id == u.id)
+            && !insertion::reserved(state, u.id)
+            && !state.boarding.values().any(|&(id, _)| id == u.id)).collect();
+        escorts::column_cover(sim, rules, view, profiles, state, orders, &free)
+    } else { BTreeSet::new() };
+    let home_posts: Vec<_> = land.iter().copied().filter(|u| !cover.contains(&u.id)).collect();
+    let mut air_guard = post_air_guard(
+        sim, view, memory, profiles, tuning, state, orders, &home_posts, &defenders, log,
     );
+    air_guard.extend(cover);
 
     // Assign spare responders only after base defense and allied relief.
     if tuning.next_gen && state.mode != Mode::Retreat {
@@ -3847,6 +3884,17 @@ fn advance_with_team(
         hold_elsewhere(sim, profiles, state, orders, &away, tuning);
         return;
     }
+    if tuning.next_gen && tuning.multi_tactics {
+        tactics::ground_guns::breach(sim.zone_grid(), sim.entities(), view, profiles, state, orders, &group);
+    }
+    // The artillery can clear a defended position before the escorts move on.
+    let firing = tactics::focus_siege_standoff(sim, rules, view, profiles, tuning, state, orders, &group);
+    let close = distance_sq(center, target_cell) <= tuning.step_cells * tuning.step_cells;
+    if tuning.next_gen && tuning.multi_tactics {
+        let goal = if close { target_cell } else { state.step };
+        tactics::ground_guns::screen_line(sim,rules,view,profiles,state,orders,&group,goal);
+        escorts::advance(sim, view, profiles, state, orders, &group, &firing, goal);
+    }
     if tuning.next_gen && tuning.group_forces
         && staging::regroup(sim, view, profiles, state, orders, &group, center)
     {
@@ -3868,13 +3916,6 @@ fn advance_with_team(
             state.step,
             missions(&group)
         ));
-    }
-    // The artillery can clear a defended position before the escorts move on.
-    let firing = tactics::focus_siege_standoff(sim, rules, view, profiles, tuning, state, orders, &group);
-    let close = distance_sq(center, target_cell) <= tuning.step_cells * tuning.step_cells;
-    if tuning.next_gen && tuning.multi_tactics {
-        let goal = if close { target_cell } else { state.step };
-        escorts::advance(sim, view, profiles, state, orders, &group, &firing, goal);
     }
     if tuning.next_gen {
         let contested = !local.is_empty();
