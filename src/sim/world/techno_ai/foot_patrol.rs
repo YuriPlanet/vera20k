@@ -40,7 +40,7 @@ use crate::sim::world::CallFollowUp;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::TypeTechLevels;
-use crate::sim::world::techno_ai::target_scan::greatest_threat_represented;
+use crate::sim::world::techno_ai::target_scan::greatest_threat_represented_with_bridge_state;
 
 #[cfg(all(test, tests_sim_world_techno))]
 #[path = "foot_patrol_tests.rs"]
@@ -94,6 +94,7 @@ pub(super) fn mission_patrol(
                 &sim.active_wave_links,
                 &*sim.team_script_vm,
                 &sim.houses,
+                &sim.ext_modules,
                 sim.map.zone_grid.as_ref(),
                 sim.map.path_grid.as_deref(),
                 sim.map.resolved_terrain.as_ref(),
@@ -345,6 +346,7 @@ pub(super) fn mission_patrol(
                     &sim.active_wave_links,
                     &*sim.team_script_vm,
                     &sim.houses,
+                    &sim.ext_modules,
                     sim.map.zone_grid.as_ref(),
                     sim.map.path_grid.as_deref(),
                     sim.map.resolved_terrain.as_ref(),
@@ -515,6 +517,7 @@ pub(super) fn mission_patrol(
                 &sim.active_wave_links,
                 &*sim.team_script_vm,
                 &sim.houses,
+                &sim.ext_modules,
                 sim.map.zone_grid.as_ref(),
                 sim.map.path_grid.as_deref(),
                 sim.map.resolved_terrain.as_ref(),
@@ -681,6 +684,7 @@ fn scan(
     active_wave_links: &ActiveWaveLinks,
     teams: &dyn TeamRoster,
     houses: &Houses,
+    ext_modules: &crate::sim::ext_modules::ExtModules,
     zone_grid: Option<&ZoneGrid>,
     path_grid: Option<&PathGrid>,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -691,7 +695,7 @@ fn scan(
     ctx: &mut ObjectAiCtx<'_>,
     point: DriveCoord,
 ) -> Option<TargetKind> {
-    greatest_threat_represented(
+    greatest_threat_represented_with_bridge_state(
         playfield_bounds,
         playfield_size_height,
         substrate,
@@ -710,12 +714,14 @@ fn scan(
         path_grid,
         terrain,
         overlays,
+        None,
         power_states,
         rules,
         ctx.overlay_registry,
         id,
         ScanMission::AreaGuard,
         Some([point.x, point.y, point.z]),
+        Some(ext_modules),
     )
     .and_then(TargetKind::object_id)
     .map(TargetKind::Entity)

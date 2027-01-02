@@ -907,16 +907,16 @@ pub const PROPERTIES: &[&str] = &[
     //   PSIWARN path; through fog for the alert cell only); visible cell
     //   without a warning 0; unseen cell HIDDEN.
     "PsychicWarning",
-    // 493: `PsychicDetected` (Object foreign live Techno, house viewpoint):
-    //   1 when one of this seat's operational PsychicDetection buildings
-    //   senses this non-allied Techno's current Target or Foot destination
-    //   under native techno_intent_psychically_detected; own/allied 0;
-    //   disguised HIDDEN; unseen Gone; exposes only the alert, not the hidden
-    //   target object identity.
+    // 493: `PsychicDetected` (Object foreign live Foot — Unit/Infantry/Aircraft,
+    //   house viewpoint): 1 when one of this seat's operational PsychicDetection
+    //   buildings senses this non-allied Foot's current Target or destination
+    //   under native techno_intent_psychically_detected; structures and
+    //   own/allied 0; disguised HIDDEN; unseen Gone; exposes only the alert,
+    //   not the hidden target object identity.
     "PsychicDetected",
-    // 494: `PsychicIntentCell` (Object foreign live Techno): cell_ref of the
-    //   sensed Target/destination cell when PsychicDetected is 1, else 0;
-    //   same visibility and house gates as PsychicDetected.
+    // 494: `PsychicIntentCell` (Object foreign live Foot — Unit/Infantry/Aircraft):
+    //   cell_ref of the sensed Target/destination cell when PsychicDetected is 1,
+    //   else 0; same visibility, category and house gates as PsychicDetected.
     "PsychicIntentCell",
 ];
 

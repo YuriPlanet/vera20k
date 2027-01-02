@@ -12077,6 +12077,7 @@ fn standard_psychic_sensor_alerts_are_viewer_scoped() {
     let _power = sim.spawn_object("POWR", "Russians", 10, 10, 0, &rules).expect("power");
     let _sensor = sim.spawn_object("NAPSIS", "Russians", 16, 16, 0, &rules).expect("psychic sensor");
     let tank = sim.spawn_object("HTNK", "Americans", 2, 2, 0, &rules).expect("enemy tank");
+    let enemy_bldg = sim.spawn_object("POWR", "Americans", 4, 4, 0, &rules).expect("enemy structure");
     sim.resolve_type_handles(&rules);
     let commands = sim.take_due_commands();
     sim.advance_tick(&commands, Some(&rules), None, None, 33);
@@ -12084,8 +12085,13 @@ fn standard_psychic_sensor_alerts_are_viewer_scoped() {
         .attack_target_mut_for_test(tank)
         .expect("enemy target")
         .set_for_test(Some(crate::sim::combat::TargetKind::Cell(18, 18)));
+    sim.entities_mut_for_test()
+        .attack_target_mut_for_test(enemy_bldg)
+        .expect("enemy structure target")
+        .set_for_test(Some(crate::sim::combat::TargetKind::Cell(18, 18)));
     let russians = sim.interner().get("Russians").expect("Russians");
     sim.fog_mut_for_test().mark_visible_for_owner(russians, 2, 2);
+    sim.fog_mut_for_test().mark_visible_for_owner(russians, 4, 4);
     sim.fog_mut_for_test().mark_visible_for_owner(russians, 16, 16);
     assert!(sim.ext_modules_mut().claims_mut_for_test().seat_bot_with_policy_for_test(
         0, 0, BotSeatPolicy::StandardPlayer));
@@ -12101,6 +12107,10 @@ fn standard_psychic_sensor_alerts_are_viewer_scoped() {
             host.get(tank as i64, intent).unwrap(),
             (cell_ref(18, 18), Status::Ok)
         );
+        // Enemy structures never draw Psychic Sensor target lines and must not
+        // expose their TarCom through PsychicDetected / PsychicIntentCell.
+        assert_eq!(host.get(enemy_bldg as i64, detected).unwrap(), (0, Status::Ok));
+        assert_eq!(host.get(enemy_bldg as i64, intent).unwrap(), (0, Status::Ok));
         assert_eq!(host.get(cell_ref(16, 16), warning).unwrap(), (0, Status::Ok));
         assert_eq!(host.get(cell_ref(30, 30), warning).unwrap(), HIDDEN);
     });
@@ -12112,4 +12122,130 @@ fn standard_psychic_sensor_alerts_are_viewer_scoped() {
         assert_eq!(host.get(tank as i64, detected).unwrap(), (0, Status::Ok));
         assert_eq!(host.get(tank as i64, intent).unwrap(), (0, Status::Ok));
     });
+}
+
+#[test]
+fn abilities_claim_suppresses_passive_building_auto_target_across_scan_paths() {
+    use crate::sim::combat::{ScanMission, TargetKind};
+    use crate::sim::mission::{MissionId, MissionType};
+    use crate::sim::scenario_session::ScenarioGameMode;
+
+    let rules = crate::rules::ruleset::RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Russians\n1=Americans\n2=Neutral\n[Neutral]\nMultiplayPassive=yes\n\
+         [InfantryTypes]\n0=GI\n\
+         [GI]\nOwner=Russians,Americans\nStrength=100\nSpeed=4\nSight=10\nGuardRange=8\n\
+         Occupier=yes\nPrimary=RIFLE\n\
+         SpeedType=Foot\nLocomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n\
+         [BuildingTypes]\n0=GARR\n1=POWR\n\
+         [GARR]\nOwner=Neutral\nStrength=1000\nFoundation=1x1\nCanBeOccupied=yes\n\
+         CanOccupyFire=yes\nMaxNumberOccupants=2\nLegalTarget=yes\nPoints=50\nCost=500\n\
+         [POWR]\nOwner=Russians,Americans\nStrength=750\nFoundation=1x1\n\
+         [WeaponTypes]\n0=RIFLE\n\
+         [RIFLE]\nDamage=15\nROF=30\nRange=8\nSpeed=100\nProjectile=SHOT\nWarhead=WH\n\
+         [SHOT]\nAG=yes\nAA=no\n\
+         [WH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .expect("abilities claim passive building scan rules");
+
+    let acquired_garrison = |sim: &Simulation, gi: u64, garr: u64| {
+        sim.entities().attack_target_of(gi) == Some(TargetKind::Entity(garr))
+            || sim
+                .entities()
+                .mission(gi)
+                .is_some_and(|m| m.current().known() == Some(MissionType::Enter))
+            || sim
+                .entities()
+                .get(garr)
+                .is_some_and(|b| b.passenger_role().occupants().count() > 0)
+    };
+
+    for claimed in [false, true] {
+        let build_scene = || {
+            let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x15_203);
+            sim.session_mut_for_test()
+                .set_game_mode(ScenarioGameMode::Skirmish);
+            sim.session_mut_for_test()
+                .game_options_mut_for_test()
+                .short_game = false;
+            let neutral = sim.interner_mut_for_test().intern("Neutral");
+            let mut neutral_house =
+                crate::sim::house_state::HouseState::new(neutral, 0, None, false, 0, 10);
+            neutral_house.set_multiplay_passive_for_test(true);
+            sim.houses_mut_for_test().register(neutral_house);
+            let gi = sim
+                .spawn_object("GI", "Russians", 10, 10, 0, &rules)
+                .expect("computer infantry");
+            let garr = sim
+                .spawn_object("GARR", "Neutral", 13, 10, 0, &rules)
+                .expect("passive neutral garrison");
+            let _r_powr = sim
+                .spawn_object("POWR", "Russians", 4, 4, 0, &rules)
+                .expect("russian power");
+            let _a_powr = sim
+                .spawn_object("POWR", "Americans", 26, 26, 0, &rules)
+                .expect("american power");
+            sim.resolve_type_handles(&rules);
+            let russians = sim.interner().get("Russians").expect("Russians");
+            sim.fog_mut_for_test()
+                .mark_visible_for_owner(russians, 13, 10);
+            if claimed {
+                assert_eq!(
+                    sim.claim_for_test(
+                        "Russians",
+                        vera20k_wasm_ext_abi::DOMAIN_ABILITIES as u8,
+                        &rules,
+                    ),
+                    Status::Ok
+                );
+            }
+            (sim, gi, garr)
+        };
+
+        // 1. Direct scan (also used by team scripts and ScanCall::Direct fallback).
+        let (mut direct, gi, garr) = build_scene();
+        let direct_pick =
+            direct.direct_greatest_threat_for_test(&rules, None, gi, ScanMission::Guard);
+        assert_eq!(
+            direct_pick,
+            (!claimed).then_some(TargetKind::Entity(garr)),
+            "direct_greatest_threat claimed={claimed}"
+        );
+
+        // 2. Guard tick (batched ScanCall::Turn + live WorldScan fallback).
+        let (mut guard, gi, garr) = build_scene();
+        let path = guard.path_grid().unwrap().clone();
+        let mut guard_acquired = false;
+        for _ in 0..90 {
+            guard.advance_tick(&[], Some(&rules), Some(&path), None, 33);
+            if acquired_garrison(&guard, gi, garr) {
+                guard_acquired = true;
+                break;
+            }
+        }
+        assert_eq!(
+            guard_acquired, !claimed,
+            "MissionType::Guard claimed={claimed}"
+        );
+
+        // 3. Patrol tick (foot_patrol::scan).
+        let (mut patrol, gi, garr) = build_scene();
+        patrol
+            .entities_mut_for_test()
+            .mission_mut(gi)
+            .expect("infantry mission")
+            .set_current_for_test(MissionId::from_known(MissionType::Patrol), 0);
+        let path = patrol.path_grid().unwrap().clone();
+        let mut patrol_acquired = false;
+        for _ in 0..90 {
+            patrol.advance_tick(&[], Some(&rules), Some(&path), None, 33);
+            if acquired_garrison(&patrol, gi, garr) {
+                patrol_acquired = true;
+                break;
+            }
+        }
+        assert_eq!(
+            patrol_acquired, !claimed,
+            "MissionType::Patrol claimed={claimed}"
+        );
+    }
 }

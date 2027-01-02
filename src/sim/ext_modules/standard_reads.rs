@@ -980,14 +980,19 @@ impl<'a> StandardSeatView<'a> {
         }
         if matches!(name, "PsychicDetected" | "PsychicIntentCell") {
             // Psychic Sensor alert projection: only a currently visible enemy
-            // Techno seen as itself is evaluated; own/allied answer 0, unseen
-            // is Gone (above) and disguised is HIDDEN. The native sensor gate
-            // already refuses allies, so no hidden intent leaks through.
+            // Foot (Unit/Infantry/Aircraft) seen as itself is evaluated,
+            // matching the on-screen Psychic Sensor target lines; structures
+            // and own/allied units answer 0, unseen is Gone (above) and
+            // disguised is HIDDEN. The native sensor gate already refuses
+            // allies, so no hidden intent leaks through.
             if own {
                 return Ok((0, Status::Ok));
             }
             if !matches!(seen, Sight::AsItself) {
                 return Ok(HIDDEN);
+            }
+            if !entity.category().is_foot() {
+                return Ok((0, Status::Ok));
             }
             let viewer = self.house();
             let sites: Vec<_> = self.sim.psychic_detection_sites(viewer, self.rules).collect();

@@ -2125,6 +2125,7 @@ pub(crate) fn direct_greatest_threat(
     overlay_registry: Option<&OverlayTypeRegistry>,
     scanner: u64,
     mask: ScanMission,
+    ext_modules: Option<&crate::sim::ext_modules::ExtModules>,
 ) -> Option<TargetKind> {
     // These callers explicitly copy Object+9C..A4, not virtual GetCoords.
     // Preserve the shared direct-call owner for all of them. Original Steam
@@ -2159,7 +2160,7 @@ pub(crate) fn direct_greatest_threat(
         scanner,
         mask,
         Some(coord),
-        None,
+        ext_modules,
     )
 }
 
