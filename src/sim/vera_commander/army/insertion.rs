@@ -577,15 +577,9 @@ pub(crate) fn book_carrier(
                 cash = reward == rewards::Reward::Cash;
                 let patrol = guarded(sim, rules, v, p, e);
                 let walk = reaches(sim, foot, e.cell, 4);
-                let pending_ride = !cash && !ty.flies && s.spy_goals.iter().any(|(&agent, &site)| {
-                    if site != e.id || reserved(s, agent) { return false; }
-                    v.unit(agent).is_some_and(|w| w.type_id == rider && !w.in_team && !w.docked
-                        && distance_sq(w.cell, v.base_center) <= 18 * 18
-                        && p.get(rider).is_some_and(|foot| faster_ride(
-                            isqrt(distance_sq(w.cell, e.cell)), isqrt(distance_sq(w.cell, v.base_center)),
-                            foot.speed, ty.speed)))
-                });
-                rush = walk && (patrol || retry_by_car(v, s, e.id) || pending_ride);
+                // A time saving alone can reserve a free car. It never
+                // justifies buying one while the spy is already walking.
+                rush = walk && (patrol || retry_by_car(v, s, e.id));
                 if patrol && ty.flies
                     || walk && !rush && (!distant || !screened(v, p, v.base_center, e.cell))
                     || !walk && !ty.flies
@@ -611,8 +605,7 @@ pub(crate) fn book_carrier(
                 let waiting = if rush && !ty.flies {
                     s.spy_goals.iter().filter(|&(&agent, &site)| {
                         !reserved(s, agent) && v.contact(site).is_some_and(|goal|
-                            guarded(sim, rules, v, p, goal) || retry_by_car(v, s, site)
-                                || site == e.id && !cash)
+                            guarded(sim, rules, v, p, goal) || retry_by_car(v, s, site))
                             && v.unit(agent).is_some_and(|w| w.type_id == rider && !w.in_team
                                 && !w.docked && needs_seat(v, p, s, w))
                     }).take(2).count()
@@ -1628,6 +1621,8 @@ pub(super) fn manage_raids(
         let continue_pickup = launch || (enabled && r.spy && s.mode != Mode::Retreat);
         let approaching = r.spy && !r.boarded && rider.is_some_and(|w|
             w.mission == Some(MissionType::Enter)
+                && s.orders.get(&w.id).is_some_and(|o| o.kind == ENTER && o.target == u.id
+                    && frame.saturating_sub(o.frame) < 150)
                 || u.mission == Some(MissionType::Move)
                     && s.orders.get(&u.id).is_some_and(|o| o.kind == MOVE && o.target == cell_key(w.cell)));
         let expired = pickup_expired(age, approaching, p.get(u.type_id).map_or(0, |h| h.speed));
