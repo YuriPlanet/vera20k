@@ -1140,7 +1140,8 @@ pub(crate) fn plan_with_roster(
     let restore_fleet = tuning.next_gen && factories.naval_yards > 0
         && situation.naval_reach && rebuilding_fleet(sim, view, profiles);
     let restore_line = tuning.next_gen && situation.land_reach
-        && factories.war_factories > 0 && rebuilding_line(view, profiles, 1);
+        && factories.war_factories > 0 && rebuilding_line(view, profiles,
+            view.own.iter().filter(|u| profiles.get(u.type_id).is_some_and(|p| p.construction_yard)).count());
     let mut best_vehicle: i128 = 0;
     let mut best_vehicle_saving_cost: i32 = 0;
     // `SaveForBest=`: not while defending, making a last stand, or without
