@@ -434,6 +434,8 @@ impl App {
             options_load.startup_shell_screen,
         );
         let mut options_profile = options_load.retained_profile;
+        #[cfg(target_os = "horizon")]
+        crate::util::logging::set_horizon_diagnostic_logs(options_profile.diagnostic_logs());
         // RA2 mode holds for the whole launch, as the mod does: an online room's
         // pinned edition overrides `-ra2` and VERA.INI's saved edition; outside
         // a room, the `-ra2` switch or saved edition applies before any archive
