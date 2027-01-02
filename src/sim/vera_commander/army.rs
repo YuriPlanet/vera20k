@@ -3781,6 +3781,9 @@ fn advance_with_team(
         hold_elsewhere(sim, profiles, state, orders, &away, tuning);
         return;
     }
+    if tuning.next_gen && tuning.multi_tactics {
+        tactics::ground_guns::breach(sim, view, profiles, state, orders, &group);
+    }
     // The artillery can clear a defended position before the escorts move on.
     let firing = tactics::focus_siege_standoff(sim, rules, view, profiles, tuning, state, orders, &group);
     let close = distance_sq(center, target_cell) <= tuning.step_cells * tuning.step_cells;

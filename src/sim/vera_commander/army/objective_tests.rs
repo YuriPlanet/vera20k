@@ -31,7 +31,7 @@ impl Field {
              [SCOUT]\nStrength=300\nCost=100\nSpeed=9\nPrimary=Flak\n\
              [MINER]\nStrength=700\nCost=1400\nSpeed=5\nHarvester=yes\nResourceGatherer=yes\n\
              [InfantryTypes]\n0=RIFLE\n1=JET\n[JET]\nStrength=150\nCost=600\nSpeed=8\nConsideredAircraft=yes\nMovementZone=Fly\nCrushable=yes\nPrimary=Gun\n[RIFLE]\nIFVMode=1\nCrushable=yes\nOccupier=yes\nOccupyWeapon=Gun\nStrength=100\nCost=200\nSpeed=5\nPrimary=Gun\n\
-             [BuildingTypes]\n0=REF\n1=FACTORY\n2=PLANT\n3=TOWER\n4=SHED\n5=POST\n6=SENTRY\n[SENTRY]\nIsBaseDefense=yes\nStrength=500\nCost=1000\nPrimary=HardGun\n[POST]\nStrength=500\nCanBeOccupied=yes\nCanOccupyFire=yes\nMaxNumberOccupants=4\n\
+             [BuildingTypes]\n0=REF\n1=FACTORY\n2=PLANT\n3=TOWER\n4=SHED\n5=POST\n6=SENTRY\n7=BATTERY\n[BATTERY]\nStrength=500\nIsBaseDefense=yes\nPrimary=Arty\n[SENTRY]\nIsBaseDefense=yes\nStrength=500\nCost=1000\nPrimary=HardGun\n[POST]\nStrength=500\nCanBeOccupied=yes\nCanOccupyFire=yes\nMaxNumberOccupants=4\n\
              [REF]\nRefinery=yes\nCost=2000\nStrength=1000\n\
              [FACTORY]\nFactory=UnitType\nCost=2000\nStrength=1000\n\
              [PLANT]\nStrength=600\nCost=600\nPower=100\n\
@@ -2332,4 +2332,33 @@ fn local_intercepts_count_every_patrol_and_do_not_chase_into_a_building() {
         assert_eq!(sent.len(), issued);
         assert!(sent.iter().all(|unit| orders.held(unit.id)));
     }
+}
+
+#[test]
+fn a_large_column_can_close_on_a_lone_long_range_defense() {
+    let f = Field::new();
+    let mut view = huts_view(1000, (1..=10).map(|id| {
+        let mut u = f.tank(id);
+        u.cell = (11 + id as u16 % 3, 10 + id as u16 / 3);
+        u
+    }).collect(), vec![]);
+    view.owner = f.key("Americans");
+    view.enemies.push(f.key("Russians"));
+    view.seen.push(f.enemy(60, "BATTERY", (21, 11), 500));
+    let check = |v:&View| {
+        let mut orders = Orders::new(v.owner,1,v.frame);
+        let mut state = ArmyState::default();
+        let group: Vec<_> = v.own.iter().collect();
+        tactics::ground_guns::breach(&f.sim,v,&f.profiles,&mut state,&mut orders,&group);
+        group.iter().filter(|u| orders.held(u.id)).count()
+    };
+    assert_eq!(check(&view),10);
+    view.seen.push(f.enemy(61, "BATTERY", (22, 12), 500));
+    assert_eq!(check(&view),0);
+    view.seen.pop();
+    view.seen[0].type_id = f.key("TOWER");
+    assert_eq!(check(&view),0);
+    view.seen[0].type_id = f.key("BATTERY");
+    view.own.truncate(3);
+    assert_eq!(check(&view),0);
 }

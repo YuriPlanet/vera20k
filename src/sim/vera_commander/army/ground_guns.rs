@@ -712,3 +712,80 @@ pub(in super::super) fn screen_line(
         orders.hold(u.id);
     }
 }
+
+// A screen cannot wait for a range advantage its guns do not have.
+// Only commit a local column when it can afford the approach and the fight.
+pub(in super::super) fn breach(
+    sim: &Simulation, view: &View, profiles: &Profiles, state: &mut ArmyState,
+    orders: &mut Orders<'_>, group: &[&Own],
+) {
+    let Some(grid) = sim.zone_grid() else { return };
+    if group.len() < 3 { return; }
+    'targets: for post in view.contacts().filter(|e| e.kind.building() && !e.invulnerable && e.hp > 0) {
+        let Some(tower) = profiles.get(post.type_id) else { continue };
+        if tower.ground_range < crate::sim::ai_tower_caps::SIEGE_RANGE || !tower.hits_land || tower.occupy_fire { continue; }
+        let mut team = Vec::new();
+        let mut closing = 0;
+        let mut hp = 0i64;
+        let mut fire = 0i64;
+        let mut committed = false;
+        let mut pinned = false;
+        for &u in group {
+            if u.kind != Kind::Vehicle || u.docked || u.deployed || u.deploy_transitioning
+                || orders.held(u.id) { continue; }
+            let Some(gun) = fighting_profile(profiles, u) else { continue };
+            let distance = isqrt(distance_sq(u.cell, post.cell));
+            let range = gun.damaging_range[tower.armor];
+            let danger = tower.damaging_range[gun.armor];
+            if gun.flies || gun.naval || gun.repair_range > 0 || gun.speed <= 0
+                || gun.rate_vs(tower) <= 0 || range <= 0 || distance > danger.clamp(0,64) + 5
+            { continue; }
+            if danger <= 0 { continue; }
+            if range >= danger && distance <= range + 3 { continue 'targets; }
+            if escorts::battery(gun) || u.hp < gun.hp / 2 { continue; }
+            let Some(reach) = reach_in_grid(grid, profiles, u) else { continue };
+            let Some(map) = grid.map_for(reach.zone()) else { continue };
+            let steps = (distance - range + 1).max(0);
+            let at = toward(u.cell, post.cell, steps);
+            if !leg(u.cell, at, |c| reach.stands(map, c.0, c.1)) { continue; }
+            let pace = vera20k_util::util::fixed_math::ra2_speed_to_leptons_per_frame(gun.speed);
+            if pace <= 0 { continue; }
+            closing = closing.max(steps.saturating_mul(256) / pace);
+            hp += i64::from(u.hp);
+            fire += gun.rate_vs(tower);
+            pinned |= distance <= danger;
+            committed |= state.orders.get(&u.id).is_some_and(|o| o.kind == ATTACK && o.target == post.id);
+            team.push(u);
+        }
+        if !pinned || team.len() < if committed { 3 } else { 4 } { continue; }
+        let hulls: Vec<_> = team.iter().filter_map(|u| profiles.get(u.type_id)).collect();
+        let mut incoming = 0i64;
+        for e in view.contacts() {
+            let Some(enemy) = profiles.get(e.type_id) else { continue };
+            let Some(range) = staging::contact_range(e, profiles, true, false) else { continue };
+            let reach = (range + 2).clamp(1, 66);
+            if !team.iter().any(|u| distance_to_way_sq(e.cell,u.cell,post.cell) <= reach*reach) {continue;}
+            let weapon = e.cargo.first().filter(|_| enemy.gunner)
+                .and_then(|&id| profiles.part(Part::Gunner(e.type_id,id))).unwrap_or(enemy);
+            let rate = hulls.iter().map(|armor| {
+                let mut damage = weapon.rate_vs(armor);
+                if enemy.open_topped || enemy.occupy_fire {
+                    damage += e.cargo.iter().filter_map(|&id| profiles.part(Part::Rider(e.type_id,id)))
+                        .map(|p| p.rate_vs(armor)).sum::<i64>();
+                }
+                damage
+            }).max().unwrap_or(0);
+            // A second battery can cover the first through the whole charge.
+            if e.id != post.id && e.kind.building() && range >= tower.ground_range - 2 && rate > 0 {
+                incoming = i64::MAX;
+                break;
+            }
+            incoming = incoming.saturating_add(rate.max(0));
+        }
+        let frames = i64::from(closing) + 60 + (i64::from(post.hp)*1000 + fire - 1) / fire;
+        if incoming.saturating_mul(frames) > hp * 300 { continue; }
+        orders.attack(state, &team, post);
+        for u in team { orders.hold(u.id); }
+        return;
+    }
+}
