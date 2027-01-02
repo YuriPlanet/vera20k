@@ -2,21 +2,25 @@
 //! Fullscreen and tactical radar callers own their respective continuations.
 //! Existing 4326C0/432E40 playback port; physical rodio/GPU timing is a
 //! cross-platform substitute, not an executed DirectSound/Bink timing proof.
-//! A `.webm` replacement (docs/en/webm-movies.md) plays its Opus track here
-//! on the same clock.
+//! WebM and MP4 replacements play their Opus and AAC tracks on the same clock.
 use crate::app::movie_subtitles::{Subtitle, SubtitleTrack};
 use crate::assets::bink_audio::BinkAudioDecoder;
 use crate::assets::movie_media::MovieMedia;
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+use crate::assets::movie_media::h264::{AAC_CHANNELS, AAC_SAMPLE_RATE, AacDecoder};
 use crate::assets::webm_file::{OPUS_SAMPLE_RATE, OpusPacketDecoder};
 use crate::audio::movie_stream::MovieAudioStream;
 use crate::render::bink_movie::{BinkMovieStep, BinkMovieSurface, MovieSoundTiming};
 use crate::util::time::Instant;
 use anyhow::Result;
 
-/// How far a `.webm` soundtrack is decoded ahead of the picture. A Bink file
-/// interleaves its audio about this far ahead (A00_F00E's preload holds
-/// 783 ms), which keeps the mixer fed through a slow frame.
-const OPUS_LEAD_NS: u128 = 750_000_000;
+/// Decode through the end of the last displayed frame plus 750 ms, about
+/// the preload of a Bink movie. Use the absolute frame number so fractional
+/// frame rates do not accumulate rounding errors between calls.
+fn audio_horizon(until: usize, fps_num: u32, fps_den: u32, units_per_second: u128) -> u128 {
+    until as u128 * units_per_second * u128::from(fps_den) / u128::from(fps_num.max(1))
+        + 3 * units_per_second / 4
+}
 
 enum SoundSource {
     /// Bink audio track 0, fed frame by frame from the interleaved packets.
@@ -25,6 +29,13 @@ enum SoundSource {
     Opus {
         decoder: OpusPacketDecoder,
         next_packet: usize,
+    },
+    /// MP4 audio in sample frames per channel. Release the decoder at EOF,
+    /// leaving the stream to play out the queued audio.
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    Aac {
+        decoder: Option<AacDecoder>,
+        queued: u128,
     },
 }
 
@@ -56,10 +67,22 @@ impl Soundtrack {
                     .ok()?,
                 next_packet: 0,
             },
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            MovieMedia::Mp4(movie) => {
+                if !movie.has_audio {
+                    return None;
+                }
+                SoundSource::Aac {
+                    decoder: Some(AacDecoder::new(movie).map_err(unavailable).ok()?),
+                    queued: 0,
+                }
+            }
         };
         let (sample_rate, channels) = match &source {
             SoundSource::Bink(decoder) => (decoder.sample_rate(), decoder.channels()),
             SoundSource::Opus { decoder, .. } => (OPUS_SAMPLE_RATE, decoder.channels()),
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            SoundSource::Aac { .. } => (AAC_SAMPLE_RATE, AAC_CHANNELS),
         };
         let stream =
             MovieAudioStream::connect_with_activity(mixer, sample_rate, channels, volume, active)?;
@@ -97,6 +120,8 @@ impl Soundtrack {
                 .audio
                 .as_ref()
                 .is_some_and(|track| *next_packet < track.packet_count()),
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            (SoundSource::Aac { decoder, .. }, MovieMedia::Mp4(_)) => decoder.is_some(),
             _ => false,
         };
         if refills {
@@ -106,10 +131,12 @@ impl Soundtrack {
         }
     }
 
-    /// Queue the audio of every frame before `until`: a Bink file's packets
-    /// of those frames, or a `.webm` file's Opus packets up to their end time
-    /// plus [`OPUS_LEAD_NS`].
+    /// Queue Bink packets for every frame before `until`, or a replacement's
+    /// soundtrack up to the matching [`audio_horizon`].
     fn feed(&mut self, media: &MovieMedia, until: usize) {
+        if until <= self.next_frame {
+            return;
+        }
         match (&mut self.source, media) {
             (SoundSource::Bink(decoder), MovieMedia::Bink(file)) => {
                 while self.next_frame < until {
@@ -142,16 +169,11 @@ impl Soundtrack {
                 },
                 MovieMedia::Webm(movie),
             ) => {
-                if until <= self.next_frame {
-                    return;
-                }
                 self.next_frame = until;
                 let Some(track) = movie.audio.as_ref() else {
                     return;
                 };
-                let horizon = until as u128 * 1_000_000_000 * u128::from(movie.fps_den)
-                    / u128::from(movie.fps_num.max(1))
-                    + OPUS_LEAD_NS;
+                let horizon = audio_horizon(until, movie.fps_num, movie.fps_den, 1_000_000_000);
                 while let Some(time) = track.packet_time_ns(*next_packet)
                     && (time.max(0) as u128) < horizon
                 {
@@ -162,6 +184,39 @@ impl Soundtrack {
                         Err(err) => log::warn!("Movie audio decode error: {err}"),
                     }
                     *next_packet += 1;
+                }
+            }
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            (SoundSource::Aac { decoder, queued }, MovieMedia::Mp4(movie)) => {
+                self.next_frame = until;
+                let horizon = audio_horizon(
+                    until,
+                    movie.fps_num,
+                    movie.fps_den,
+                    u128::from(AAC_SAMPLE_RATE),
+                );
+                const BLOCK_FRAMES: usize = 2048;
+                let mut samples = [0.0; BLOCK_FRAMES * AAC_CHANNELS as usize];
+                let Some(mut reader) = decoder.as_mut().map(AacDecoder::begin_feed) else {
+                    return;
+                };
+                while *queued < horizon {
+                    let frames = (horizon - *queued).min(BLOCK_FRAMES as u128) as usize;
+                    match reader.read_samples(&mut samples[..frames * usize::from(AAC_CHANNELS)]) {
+                        Ok(0) => {
+                            *decoder = None;
+                            break;
+                        }
+                        Ok(n) => {
+                            self.stream.push(&samples[..n]);
+                            *queued += (n / usize::from(AAC_CHANNELS)) as u128;
+                        }
+                        Err(err) => {
+                            log::warn!("Movie audio decode error: {err}");
+                            *decoder = None;
+                            break;
+                        }
+                    }
                 }
             }
             _ => {}
@@ -396,7 +451,7 @@ mod tests {
     fn bink(media: &MovieMedia) -> &BinkFile {
         match media {
             MovieMedia::Bink(file) => file,
-            MovieMedia::Webm(_) => panic!("Bink media expected"),
+            _ => panic!("Bink media expected"),
         }
     }
     use rodio::Source;
@@ -528,6 +583,47 @@ mod tests {
         let rms = (middle.iter().map(|s| s * s).sum::<f32>() / middle.len() as f32).sqrt();
         assert!((rms - 0.5 * 0.031_9).abs() < 0.000_5, "RMS {rms}");
         assert!(samples[queued..].iter().all(|&s| s == 0.0));
+    }
+
+    #[test]
+    fn replacement_audio_lead_tracks_fractional_frames() {
+        assert_eq!(audio_horizon(1, 30_000, 1001, 48_000), 36_000 + 1601);
+        assert_eq!(audio_horizon(5, 30_000, 1001, 48_000), 36_000 + 8008);
+        assert_eq!(audio_horizon(15, 15, 1, 1_000_000_000), 1_750_000_000);
+    }
+
+    /// The 440 Hz stereo sine fits in the first preload. Its middle decodes
+    /// at RMS 0.06248 in each channel before the player's voice volume.
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[test]
+    #[ignore = "requires ffmpeg and ffprobe with fd support"]
+    fn mp4_soundtrack_plays_once_and_releases_the_aac_decoder_at_eof() {
+        let bytes = crate::test_fixture::bytes("tests/fixtures/h264/solid_sine.mp4");
+        let media =
+            MovieMedia::Mp4(crate::assets::movie_media::h264::Mp4Movie::open(bytes).unwrap());
+        let (mixer, output) =
+            rodio::mixer::mixer(NonZero::new(2).unwrap(), NonZero::new(48_000).unwrap());
+        let mut soundtrack = Soundtrack::open(&media, &mixer, 0.5, true).unwrap();
+        soundtrack.feed(&media, 1);
+        soundtrack.feed(&media, 1);
+        let SoundSource::Aac { decoder, queued } = &soundtrack.source else {
+            panic!("AAC soundtrack expected");
+        };
+        assert!(decoder.is_none());
+        // FFmpeg versions can differ in whether they trim the final AAC frame.
+        assert!((32_000..=33_024).contains(queued));
+        let count = *queued as usize * 2;
+        let samples: Vec<_> = output.take(count + 4).collect();
+        for channel in 0..2 {
+            let middle = &samples[19_200 + channel..48_000];
+            let power = middle.iter().step_by(2).map(|s| s * s).sum::<f32>() / 14_400.0;
+            assert!((power.sqrt() - 0.5 * 0.062_48).abs() < 0.000_5);
+        }
+        assert_eq!(&samples[count..], &[0.0; 4]);
+        assert!(matches!(
+            soundtrack.timing(&media),
+            MovieSoundTiming::Playing
+        ));
     }
 
     #[test]

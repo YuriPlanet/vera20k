@@ -85,9 +85,9 @@ pub fn uncompared(name: &str) -> bool {
 /// WAV is there (`rules::theme_ini`), and whether a palette loads decides a
 /// building's death animation (`rules::effect_asset_catalog`). An archive
 /// can hold any file, so every archive counts whatever it is named for.
-const SHOWN_KINDS: [&str; 21] = [
-    "CSF", "FNT", "BIK", "WEBM", "VQA", "PCX", "PNG", "WEBP", "JPG", "JPEG", "BMP", "GIF", "ICO",
-    "TXT", "MD", "PDF", "RTF", "HTM", "HTML", "URL", "LOG",
+const SHOWN_KINDS: [&str; 22] = [
+    "CSF", "FNT", "BIK", "WEBM", "MP4", "VQA", "PCX", "PNG", "WEBP", "JPG", "JPEG", "BMP", "GIF",
+    "ICO", "TXT", "MD", "PDF", "RTF", "HTM", "HTML", "URL", "LOG",
 ];
 /// The mouse pointer's shapes, which only the screen draws: the one file
 /// among [`SHOWN_KINDS`] known by its whole name.
@@ -585,6 +585,7 @@ GUI:Ok=OK
             "game.fnt",
             "intro.bik",
             "intro.webm",
+            "Movies/intro.Mp4",
             "Movies/ending.VQA",
             "glsl.pcx",
             "Resources/logo.png",
@@ -598,7 +599,7 @@ GUI:Ok=OK
         let found = |folder: &str| checked(&root.join(folder)).found;
         assert_eq!(found("One").digest(), found("Two").digest());
         let listed = |folder: &str| found(folder).entries.len();
-        assert_eq!((listed("One"), listed("Two")), (2, 12));
+        assert_eq!((listed("One"), listed("Two")), (2, 13));
 
         for path in ["Two/theme.wav", "Two/unittem.pal", "Two/tank.sha"] {
             write(path, b"read");
