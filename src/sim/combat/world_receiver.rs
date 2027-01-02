@@ -1892,6 +1892,7 @@ fn commit_entity(
             && let Some(ping) = receiver_entry_stages::shield_response_attack(
                 &world.substrate.entities,
                 &world.interner,
+                &world.substrate.voxel_anims,
                 &world.terrain_objects,
                 world.map.resolved_terrain.as_ref(),
                 rules,

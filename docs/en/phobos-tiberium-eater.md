@@ -17,8 +17,8 @@ animations. The behavior is `FootExt::UpdateTiberiumEater`
 | `TiberiumEater.AmountPerCell=` | `Valueable<int>` | `0` |
 | `TiberiumEater.Cell0=`, `Cell1`, ... | `Nullable<Vector2D<int>>` list | one `(0,0)` cell |
 | `TiberiumEater.Display=` | `Valueable<bool>` | `yes` |
-| `TiberiumEater.DisplayToHouse=` | `Valueable<AffectedHouse>` | `all` |
-| `TiberiumEater.DisplayOffset=` | `Valueable<Point2D>` | `0,0` |
+| `TiberiumEater.Display.Houses=` | `Valueable<AffectedHouse>` | `all` |
+| `TiberiumEater.Display.Offset=` | `Valueable<Point2D>` | `0,0` |
 | `TiberiumEater.Anims=` | `ValueableVector<AnimTypeClass*>` | empty |
 | `TiberiumEater.Anims.Tiberium0=` ... `Tiberium3=` | `NullableVector<AnimTypeClass*>` | unset |
 | `TiberiumEater.AnimMove=` | `Valueable<bool>` | `yes` |
@@ -35,8 +35,8 @@ value (a fresh object starts at the defaults above).
 
 - `Cells` reads `Cell0`, `Cell1`, ... until the first unset index beyond the
   current vector length. A set element is stored in leptons as `x * 256,
-  y * 256`; `<default>`, `none` and `<none>` clear an existing slot and are
-  skipped, while an unset element past the end ends the scan. The constructor
+  y * 256`; `<default>`, blank, `none` and `<none>` read as unset and skip an
+  existing slot unchanged, while an unset element past the end ends the scan. The constructor
   starts with one `(0,0)` element.
 - `Anims` replaces the list when the key is present. Each
   `Anims.TiberiumN` is a nullable vector: an absent key keeps it, `<default>`
@@ -70,8 +70,8 @@ exposes the optional object as `ObjectType::phobos_tiberium_eater`.
   sets the active flag even when the rounded value is zero.
 - **Floating label.** When `Display=yes` and the label is visible to the local
   player, `FlyingStrings::AddMoneyString` emits a non-zero value at the cell's
-  world coordinates with `Z = max(object Z, cell Z)`, `TiberiumEater.DisplayToHouse`
-  and `TiberiumEater.DisplayOffset`. The simulation emits the formed `BountyText` with the house
+  world coordinates with `Z = max(object Z, cell Z)`, `TiberiumEater.Display.Houses`
+  and `TiberiumEater.Display.Offset`. The simulation emits the formed `BountyText` with the house
   filter, owner, offset and coordinates; the client `FlyingCredits` channel
   applies the shroud, house-filter and Hidden visual-character checks.
 - **Animations.** The list is `Anims.Tiberium<tiberium index>` when set, else

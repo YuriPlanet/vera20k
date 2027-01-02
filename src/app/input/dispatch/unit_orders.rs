@@ -496,7 +496,8 @@ pub(super) fn deploy_key_commands(
 /// (`Ext/Techno/Hooks.Misc.cpp:941-993`): for a multi-object selection, the
 /// whole raw selection gives every selected techno's `HighDeployPriority` /
 /// `LowDeployPriority` rank (high 1, normal 0, all-low -1). `DeployForbidTypes`
-/// always blocks an object when another selected type is listed. With
+/// always blocks an object when any selected type, including its own type, is
+/// listed. With
 /// `[Phobos] PriorityDeployFiltering=yes`, a high rank deploys only
 /// high-priority objects and any non-negative rank drops low-priority objects.
 /// A single-object selection is never filtered.

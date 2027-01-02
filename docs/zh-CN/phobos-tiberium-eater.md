@@ -16,8 +16,8 @@ Phobos 允许步兵（Foot）在运行任务时吞噬周围地块的泰伯利亚
 | `TiberiumEater.AmountPerCell=` | `Valueable<int>` | `0` |
 | `TiberiumEater.Cell0=`、`Cell1`…… | `Nullable<Vector2D<int>>` 列表 | 一个 `(0,0)` 地块 |
 | `TiberiumEater.Display=` | `Valueable<bool>` | `yes` |
-| `TiberiumEater.DisplayToHouse=` | `Valueable<AffectedHouse>` | `all` |
-| `TiberiumEater.DisplayOffset=` | `Valueable<Point2D>` | `0,0` |
+| `TiberiumEater.Display.Houses=` | `Valueable<AffectedHouse>` | `all` |
+| `TiberiumEater.Display.Offset=` | `Valueable<Point2D>` | `0,0` |
 | `TiberiumEater.Anims=` | `ValueableVector<AnimTypeClass*>` | 空 |
 | `TiberiumEater.Anims.Tiberium0=`……`Tiberium3=` | `NullableVector<AnimTypeClass*>` | 未设置 |
 | `TiberiumEater.AnimMove=` | `Valueable<bool>` | `yes` |
@@ -31,8 +31,8 @@ Phobos 允许步兵（Foot）在运行任务时吞噬周围地块的泰伯利亚
 语义读取其余键：缺省或无效读取保留当前值（新对象使用上面的默认值）。
 
 - `Cells` 依次读取 `Cell0`、`Cell1`……直到当前向量长度之外的首个未设置索引。
-  已设置的元素按 leptons 存为 `x * 256, y * 256`；`<default>`、`none` 与
-  `<none>` 清除已有元素并跳过；末尾之外的未设置元素结束扫描。构造函数初始包含
+  已设置的元素按 leptons 存为 `x * 256, y * 256`；`<default>`、空白、`none` 与
+  `<none>` 读取为未设置并跳过已有槽位（保留原值）；末尾之外的未设置元素结束扫描。构造函数初始包含
   一个 `(0,0)` 元素。
 - `Anims` 在键存在时替换列表。每个 `Anims.TiberiumN` 是可空向量：缺省时保留，
   `<default>` 清除（运行时回退到 `Anims`），其他文本存储新列表（可以为空）。
@@ -60,7 +60,7 @@ VERA20K 在 `rules::phobos_tiberium_eater::PhobosTiberiumEaterState::apply_pass`
   `TransactMoney` 发给所属方。即使舍入后的值为 0，成功吞噬仍会设置活动标志。
 - **漂浮文字。** 当 `Display=yes` 且文字对本地玩家可见时，
   `FlyingStrings::AddMoneyString` 在地块世界坐标处以 `Z = max(object Z, cell Z)`、
-  `TiberiumEater.DisplayToHouse` 与 `TiberiumEater.DisplayOffset` 显示非零数值。模拟端发出携带所属方
+  `TiberiumEater.Display.Houses` 与 `TiberiumEater.Display.Offset` 显示非零数值。模拟端发出携带所属方
   过滤、所有者、偏移与坐标的 `BountyText`；客户端 `FlyingCredits` 通道执行
   黑幕、所属方过滤与 Hidden 视觉角色检查。
 - **动画。** 列表优先使用已设置的 `Anims.Tiberium<泰伯利亚索引>`，否则使用

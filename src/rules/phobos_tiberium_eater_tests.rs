@@ -31,8 +31,8 @@ fn tiberium_eater_reads_every_field_and_defaults() {
          TiberiumEater.Cell0=2,3\n\
          TiberiumEater.Cell1=-1,4\n\
          TiberiumEater.Display=no\n\
-         TiberiumEater.DisplayToHouse=owner,enemies\n\
-         TiberiumEater.DisplayOffset=10,-20\n\
+         TiberiumEater.Display.Houses=owner,enemies\n\
+         TiberiumEater.Display.Offset=10,-20\n\
          TiberiumEater.Anims=EAT,SHAKE\n\
          TiberiumEater.Anims.Tiberium1=OREO\n\
          TiberiumEater.AnimMove=no\n\

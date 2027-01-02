@@ -91,9 +91,10 @@ impl PhobosTiberiumEaterType {
             section.read_phobos_int("TiberiumEater.AmountPerCell", self.amount_per_cell);
 
         // `Cells` is a Vector indexed until the first missing `Cell%d` key.
-        // Each `Nullable<Vector2D<int>>` keeps the old element on a failed
-        // read and clears to unset on `<default>`/blank; an unset entry is
-        // skipped, while a present one past the vector grows it.
+        // Each `Cell%d` is read into a fresh `Nullable<Vector2D<int>>`; a
+        // present value replaces the existing slot (or appends past the end),
+        // while an unset read (failed, blank, `<default>` or `none`) skips an
+        // existing slot unchanged and ends the scan once past the vector.
         let mut index = 0usize;
         loop {
             let key = format!("TiberiumEater.Cell{index}");
@@ -115,11 +116,11 @@ impl PhobosTiberiumEaterType {
         self.display = section.read_phobos_bool("TiberiumEater.Display", self.display);
         self.display_to_house = read_affected_house(
             section,
-            "TiberiumEater.DisplayToHouse",
+            "TiberiumEater.Display.Houses",
             self.display_to_house,
         );
         self.display_offset =
-            section.read_phobos_int_pair("TiberiumEater.DisplayOffset", self.display_offset);
+            section.read_phobos_int_pair("TiberiumEater.Display.Offset", self.display_offset);
 
         // `ValueableVector<AnimTypeClass*>`: a present read replaces the list
         // with the names `AnimTypeClass::Find` accepts; blank tokens are

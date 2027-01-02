@@ -601,11 +601,14 @@ pub(super) fn apply_shield(
 
 /// Phobos `ShieldClass::ResponseAttack` (`ShieldClass.cpp:337..357`): the
 /// building under-attack line or a harvester's radar/EVA warning when the
-/// shield absorbed a provocative packet. The app dispatches the event to the
-/// victim owner, which is the native `Owner == CurrentPlayer` gate's target.
+/// shield absorbed a provocative packet. The harvester branch reports
+/// `GetDestination(pUnit)` (the retained navigation coordinate), not the
+/// object's current position. The app dispatches the event to the victim
+/// owner, which is the native `Owner == CurrentPlayer` gate's target.
 pub(super) fn shield_response_attack(
     entities: &crate::sim::entity_store::EntityStore,
     interner: &crate::sim::intern::StringInterner,
+    voxel_anims: &crate::sim::voxel_anim::VoxelAnimStore,
     terrain_objects: &TerrainObjectStore,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     rules: &RuleSet,
@@ -633,9 +636,25 @@ pub(super) fn shield_response_attack(
             .object_type(target.type_ref(), rules)
             .is_some_and(|object| object.harvester)
     {
+        let destination = crate::sim::movement::nav_target_coordinate(
+            crate::sim::components::NavTargetRef::object(target_id),
+            Some(target_id),
+            entities,
+            voxel_anims,
+            terrain_objects,
+            terrain,
+            Some((rules, interner)),
+        );
+        // Keep the warning if no retained navigation coordinate is available.
+        let (rx, ry) = destination.map_or((target.position.rx(), target.position.ry()), |coord| {
+            (
+                crate::util::lepton::lepton_to_cell_packed(coord.x) as u16,
+                crate::util::lepton::lepton_to_cell_packed(coord.y) as u16,
+            )
+        });
         return Some(crate::sim::combat::UnderAttackEvent {
-            rx: target.position.rx(),
-            ry: target.position.ry(),
+            rx,
+            ry,
             owner: target.owner(),
             victim_type: target.type_ref(),
             own_alert: true,

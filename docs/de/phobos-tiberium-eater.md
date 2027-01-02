@@ -18,8 +18,8 @@ Reihenfolge dort ist `UpdateWarpInDelay` (in VERA20K der Zeitprolog),
 | `TiberiumEater.AmountPerCell=` | `Valueable<int>` | `0` |
 | `TiberiumEater.Cell0=`, `Cell1`, ... | `Nullable<Vector2D<int>>`-Liste | eine `(0,0)`-Zelle |
 | `TiberiumEater.Display=` | `Valueable<bool>` | `yes` |
-| `TiberiumEater.DisplayToHouse=` | `Valueable<AffectedHouse>` | `all` |
-| `TiberiumEater.DisplayOffset=` | `Valueable<Point2D>` | `0,0` |
+| `TiberiumEater.Display.Houses=` | `Valueable<AffectedHouse>` | `all` |
+| `TiberiumEater.Display.Offset=` | `Valueable<Point2D>` | `0,0` |
 | `TiberiumEater.Anims=` | `ValueableVector<AnimTypeClass*>` | leer |
 | `TiberiumEater.Anims.Tiberium0=` ... `Tiberium3=` | `NullableVector<AnimTypeClass*>` | ungesetzt |
 | `TiberiumEater.AnimMove=` | `Valueable<bool>` | `yes` |
@@ -37,9 +37,9 @@ aktuellen Wert (ein neues Objekt beginnt mit den obigen Standards).
 
 - `Cells` liest `Cell0`, `Cell1`, ... bis zum ersten ungesetzten Index hinter
   der aktuellen Vektorlänge. Ein gesetzter Eintrag wird in Leptons als
-  `x * 256, y * 256` gespeichert; `<default>`, `none` und `<none>` leeren einen
-  vorhandenen Eintrag und werden übersprungen, ein ungesetzter Eintrag hinter
-  dem Ende beendet den Scan. Der Konstruktor beginnt mit einem `(0,0)`-Eintrag.
+  `x * 256, y * 256` gespeichert; `<default>`, Leerwert, `none` und `<none>`
+  lesen ungesetzt und überspringen einen vorhandenen Eintrag unverändert, ein
+  ungesetzter Eintrag hinter dem Ende beendet den Scan. Der Konstruktor beginnt mit einem `(0,0)`-Eintrag.
 - `Anims` ersetzt die Liste, wenn der Schlüssel vorhanden ist. Jedes
   `Anims.TiberiumN` ist ein nullable Vektor: Fehlen behält ihn, `<default>`
   setzt ihn zurück (die Laufzeit fällt auf `Anims` zurück), jeder andere Text
@@ -73,7 +73,7 @@ das optionale Objekt über `ObjectType::phobos_tiberium_eater` bereit.
 - **Schwebende Anzeige.** Bei `Display=yes` und Sichtbarkeit für den lokalen
   Spieler zeigt `FlyingStrings::AddMoneyString` einen von null verschiedenen
   Wert an den Weltkoordinaten der Zelle mit `Z = max(object Z, cell Z)`,
-  `TiberiumEater.DisplayToHouse` und `TiberiumEater.DisplayOffset`. Die Simulation emittiert den geformten
+  `TiberiumEater.Display.Houses` und `TiberiumEater.Display.Offset`. Die Simulation emittiert den geformten
   `BountyText` mit Hausfilter, Besitzer, Offset und Koordinaten; der
   Client-Kanal `FlyingCredits` wendet Nebel-, Hausfilter- und Hidden-Prüfungen
   an.
