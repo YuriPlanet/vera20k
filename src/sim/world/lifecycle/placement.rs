@@ -305,16 +305,7 @@ impl Simulation {
         put: BuildingPut,
         context: UninitContext<'_>,
     ) -> bool {
-        let cells = put.cells.clone();
-        let obstacle = set_destroyable_obstacle_cells_on_put(
-            &self.substrate.entities,
-            &self.interner,
-            context.rules(),
-            &mut self.map.resolved_terrain,
-            stable_id,
-            &cells,
-        );
-        let finished = finish_building_put(
+        finish_building_put(
             self.playfield_bounds(),
             &mut self.substrate.raw_cell_occupation,
             &mut self.substrate.hidden_occupation,
@@ -327,7 +318,7 @@ impl Simulation {
             &mut self.map.zone_grid,
             &mut self.map.path_grid,
             &mut self.map.structure_navigation_cells,
-            self.map.resolved_terrain.as_ref(),
+            &mut self.map.resolved_terrain,
             self.map.bridge_state.as_ref(),
             self.map.overlay_grid.as_ref(),
             &mut self.map.smudge_grid,
@@ -335,18 +326,7 @@ impl Simulation {
             stable_id,
             put,
             context,
-        );
-        if finished && obstacle {
-            repair_destroyable_obstacle_zones(
-                self.playfield_bounds(),
-                &mut self.map.zone_grid,
-                self.map.path_grid.as_deref(),
-                self.map.resolved_terrain.as_ref(),
-                self.map.bridge_state.as_ref(),
-                &cells,
-            );
-        }
-        finished
+        )
     }
 }
 
@@ -540,16 +520,7 @@ pub(crate) fn mark_entity_put_leaving_discovery(
             );
         }
     }
-    let obstacle = set_destroyable_obstacle_cells_on_put(
-        &substrate.entities,
-        interner,
-        context.rules(),
-        resolved_terrain,
-        stable_id,
-        &put.cells,
-    );
-    let cells = put.cells.clone();
-    let finished = finish_building_put(
+    finish_building_put(
         playfield_bounds,
         &mut substrate.raw_cell_occupation,
         &mut substrate.hidden_occupation,
@@ -562,7 +533,7 @@ pub(crate) fn mark_entity_put_leaving_discovery(
         &mut *zone_grid_slot,
         &mut *path_grid_slot,
         &mut *structure_navigation_cells,
-        resolved_terrain.as_ref(),
+        resolved_terrain,
         bridge_state,
         overlay_grid.as_ref(),
         &mut *smudge_grid_slot,
@@ -570,18 +541,7 @@ pub(crate) fn mark_entity_put_leaving_discovery(
         stable_id,
         put,
         context,
-    );
-    if finished && obstacle {
-        repair_destroyable_obstacle_zones(
-            playfield_bounds,
-            zone_grid_slot,
-            path_grid_slot.as_deref(),
-            resolved_terrain.as_ref(),
-            bridge_state,
-            &cells,
-        );
-    }
-    finished
+    )
 }
 
 /// The building transaction's rest after its cells link
@@ -600,7 +560,7 @@ fn finish_building_put(
     zone_grid_slot: &mut Option<ZoneGrid>,
     path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
     structure_navigation_cells: &mut StructureNavigationCells,
-    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    resolved_terrain: &mut Option<ResolvedTerrainGrid>,
     bridge_state: Option<&BridgeRuntimeState>,
     overlays: Option<&OverlayGrid>,
     smudge_grid_slot: &mut Option<SmudgeGrid>,
@@ -621,6 +581,14 @@ fn finish_building_put(
         height,
         ..
     } = put;
+    let obstacle = set_destroyable_obstacle_cells_on_put(
+        &*entities,
+        interner,
+        context.rules(),
+        resolved_terrain,
+        stable_id,
+        &cells,
+    );
     if let Some(layer) = layer {
         #[cfg(any(test, feature = "test-support"))]
         trace_lifecycle_for_test(
@@ -668,7 +636,7 @@ fn finish_building_put(
         &mut *zone_grid_slot,
         &mut *path_grid_slot,
         &mut *structure_navigation_cells,
-        resolved_terrain,
+        resolved_terrain.as_ref(),
         bridge_state,
         overlays,
         context.rules(),
@@ -682,11 +650,11 @@ fn finish_building_put(
         interner,
         building_upgrade_art_names,
         session,
-        resolved_terrain,
+        resolved_terrain.as_ref(),
         stable_id,
         context.rules(),
     );
-    if let (Some(grid), Some(terrain)) = (smudge_grid_slot.as_mut(), resolved_terrain) {
+    if let (Some(grid), Some(terrain)) = (smudge_grid_slot.as_mut(), resolved_terrain.as_ref()) {
         // BuildingMark43F79B..43F91E follows PlaceDown, visits the full
         // rectangle (including refinery holes), and clears by current
         // SmudgeData/Width rather than a placement-time origin cache.
@@ -720,9 +688,20 @@ fn finish_building_put(
             }
         }
     }
-    entities
+    let finished = entities
         .status(stable_id)
-        .is_some_and(|status| status.cell_marked())
+        .is_some_and(|status| status.cell_marked());
+    if finished && obstacle {
+        repair_destroyable_obstacle_zones(
+            playfield_bounds,
+            zone_grid_slot,
+            path_grid_slot.as_deref(),
+            resolved_terrain.as_ref(),
+            bridge_state,
+            &cells,
+        );
+    }
+    finished
 }
 
 /// Outcome of [`begin_mark_entity_put`].

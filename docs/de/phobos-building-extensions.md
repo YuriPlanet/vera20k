@@ -24,7 +24,7 @@ EngineerRepairAmount=0             ; 0 = vollständig, >0 Trefferpunkte, <0 Proz
 BuildingRepairedSound=             ; Sound-Eintrag; Rückfall auf [AudioVisual]
 PowersUp.Owner=owner               ; none|owner/self|allies/ally|team|enemies/enemy|all
 PowersUp.Buildings=                ; Liste der Gebäudetypen, auf die der Aufsatz passt
-SpyEffect.Custom=no                ; aktiviert die Ares/Phobos-Infiltrationslogik
+SpyEffect.Custom=yes               ; aktiviert die Ares/Phobos-Infiltrationslogik
 SpyEffect.VictimSuperWeapon=       ; Superwaffe des Opfers am infiltrierten Gebäude
 SpyEffect.InfiltratorSuperWeapon=  ; Superwaffe des Spions am infiltrierten Gebäude
 

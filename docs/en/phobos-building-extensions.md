@@ -24,7 +24,7 @@ EngineerRepairAmount=0             ; 0 = full repair, >0 hit points, <0 percent
 BuildingRepairedSound=             ; Sound entry; falls back to [AudioVisual]
 PowersUp.Owner=owner               ; none|owner/self|allies/ally|team|enemies/enemy|all
 PowersUp.Buildings=                ; list of BuildingTypes this upgrade may power up
-SpyEffect.Custom=no                ; enables the Ares/Phobos infiltration logic
+SpyEffect.Custom=yes               ; enables the Ares/Phobos infiltration logic
 SpyEffect.VictimSuperWeapon=       ; fired at the infiltrated building by its owner
 SpyEffect.InfiltratorSuperWeapon=  ; fired at the infiltrated building by the spy
 

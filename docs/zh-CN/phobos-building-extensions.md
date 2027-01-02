@@ -24,7 +24,7 @@ EngineerRepairAmount=0             ; 0 为修满，正数为生命值，负数�
 BuildingRepairedSound=             ; 音效条目；默认继承 [AudioVisual]
 PowersUp.Owner=owner               ; none|owner/self|allies/ally|team|enemies/enemy|all
 PowersUp.Buildings=                ; 该建筑加载物可以放置的建筑类型列表
-SpyEffect.Custom=no                ; 启用 Ares/Phobos 渗透逻辑
+SpyEffect.Custom=yes               ; 启用 Ares/Phobos 渗透逻辑
 SpyEffect.VictimSuperWeapon=       ; 被渗透方在建筑处发射的超武
 SpyEffect.InfiltratorSuperWeapon=  ; 渗透方在建筑处发射的超武
 
