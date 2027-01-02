@@ -85,6 +85,7 @@ pub(super) mod salvage;
 mod shore;
 pub(crate) mod reach;
 pub(crate) mod spy_watch;
+mod uniform;
 pub(crate) mod rewards;
 mod staging;
 pub(crate) mod insertion;
@@ -1546,6 +1547,9 @@ pub(crate) fn think_keeping(
     // Land units on the ground, fliers that stay with the army, aircraft
     // that strike from airfields, ships, and transports.
     let shuttle = state.tech_ride.map(|r| r.carrier);
+    // Offer the first available empty cars to staged agents before
+    // patrols, air guards, hunting and ordinary crew assignment.
+    let pickups = insertion::pickup_pool(sim, rules, view, profiles, state, orders, tuning, &resting);
     let mut walkers = Vec::new();
     let mut fliers = Vec::new();
     let mut naval = Vec::new();
@@ -1557,7 +1561,7 @@ pub(crate) fn think_keeping(
             continue;
         }
         // A charging crew cannot also board a transport this turn.
-        if resting.contains(&unit.id)
+        if pickups.contains(&unit.id) || resting.contains(&unit.id)
             || insertion::reserved(state, unit.id)
             || (orders.held(unit.id) && profiles.get(unit.type_id).is_some_and(|p| p.charges_buildings))
         {
@@ -2424,10 +2428,23 @@ pub(crate) fn think_keeping(
     let free: Vec<&Own> = free
         .into_iter()
         .filter(|unit| !hunting.contains(&unit.id))
+        .chain(pickups.iter().filter_map(|&id| view.unit(id)))
         .collect();
     insertion::manage_raids(
         sim, rules, view, profiles, dangers, state, orders, &free, tuning, !raided && !threatened,
     );
+    // If the approach closed, keep the driver local without recalling
+    // the passenger. The pool is rebuilt from live goals on every pass.
+    for id in pickups {
+        if !orders.held(id) && !insertion::reserved(state, id)
+            && view.unit(id).is_some_and(|u| u.mission == Some(MissionType::Move))
+            && state.orders.get(&id).is_some_and(|last| last.kind == MOVE)
+        {
+            orders.push([Command::Stop { entity_id: id }]);
+            state.orders.remove(&id);
+        }
+        orders.hold(id);
+    }
     let free: Vec<_> = free.into_iter().filter(|u| !orders.held(u.id)).collect();
     // A turtle (`Turtle=`) keeps every unit home.
     transports.retain(|unit| !orders.held(unit.id));

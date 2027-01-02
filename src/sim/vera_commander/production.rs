@@ -148,6 +148,8 @@ pub(crate) struct Situation {
     /// A drop would pay with a flying transport the army lacks.
     pub lift_wanted: bool,
     pub raid_carrier: Option<InternedId>,
+    /// A live spy has a target and there is no usable seat or order for it.
+    pub spy_pickup: bool,
     /// A type that can actually carry the engineer to the island.
     pub tech_shuttle: Option<InternedId>,
     /// Open seats across staged flying transports waiting at home for combat
@@ -514,7 +516,7 @@ fn enough_on_foot(
 /// The mobile core can both break a base and survive the approach. A
 /// specialist may rate highly against one target but cannot do that job.
 fn line_vehicle(p: &Profile) -> bool {
-    p.kind == Kind::Vehicle
+    p.kind == Kind::Vehicle && !gun_carrier(p)
         && !p.parasite
         && p.hp >= 250
         && p.ground_range >= 4
@@ -569,6 +571,26 @@ fn ambush_choice(score: i128, line: i128) -> i128 {
     score.max(line.saturating_mul(NEAR_UNIT_PERCENT).saturating_add(99) / 100)
 }
 
+// One common budget for gunner chassis. Leave room for a specialist and
+// one armed vehicle per small column. Expand the screen under real air pressure.
+fn support_room(armor: i32, total: usize, assigned: bool, exposed: bool, urgent: bool) -> bool {
+    let patrol = ((armor.max(1) as usize).div_ceil(5)).max(1);
+    let extra = usize::from(assigned || exposed) + usize::from(urgent);
+    total < patrol + extra
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn patrols_grow_with_armor_and_air_pressure_without_duplicate_specialist_budgets() {
+    assert!(support_room(0, 0, false, false, false));
+    assert!(!support_room(4, 1, false, false, false));
+    assert!(support_room(4, 1, true, false, false));
+    assert!(!support_room(4, 2, true, true, false));
+    assert!(support_room(4, 2, false, true, true));
+    assert!(support_room(16, 3, false, false, false));
+    assert!(!support_room(16, 5, true, true, false));
+}
+
 fn balance_armor(carriers: i32, armor: i32, support: bool, line: bool) -> i128 {
     // When air cover is adequate, taper the score above one support
     // vehicle per four fighting vehicles. This never removes a choice.
@@ -584,7 +606,7 @@ fn balance_armor(carriers: i32, armor: i32, support: bool, line: bool) -> i128 {
 /// Training improves fragile long-range and ambush vehicles too. They
 /// need not meet the armor threshold for a front-line tank.
 fn trained_vehicle(score: i128, ty: &ObjectType, p: &Profile) -> i128 {
-    if !ty.trainable || p.naval || p.flies || p.kind != Kind::Vehicle {
+    if !ty.trainable || ty.naval || ty.category != crate::rules::object_type::ObjectCategory::Vehicle {
         return score;
     }
     if p.chrono_striker || (ty.disguise_when_still && p.speed > 0
@@ -594,7 +616,7 @@ fn trained_vehicle(score: i128, ty: &ObjectType, p: &Profile) -> i128 {
     } else if line_vehicle(p) {
         score.saturating_mul(3) / 2
     } else {
-        score
+        score.saturating_mul(5) / 4
     }
 }
 
@@ -902,7 +924,12 @@ pub(crate) fn plan_with_roster(
             continue;
         };
         let c = i64::from(p.cost);
-        if p.hits_air() && !p.airport_bound {
+        // Count the weapon currently fitted. A repair kit or a passenger
+        // awaiting a drop does not supply the empty hull's air defense.
+        if !object.docked && !object.cargo.iter().any(|&id| profiles.get(id).is_some_and(|t| t.spy))
+            && super::army::fighting_profile(profiles, object)
+                .is_some_and(|q| q.hits_air() && !q.airport_bound && !q.repairs())
+        {
             aa_cover_cost += c;
         }
         if tuning.next_gen && gun_carrier(p) {
@@ -1050,6 +1077,19 @@ pub(crate) fn plan_with_roster(
         .iter()
         .filter_map(|name| sim.interner().get(name))
         .collect();
+    let support_stock = super::supply::supplied(sim, view, profiles, |_| true)
+        .filter(|&id| profiles.get(id).is_some_and(gun_carrier)).count();
+    let can_field_armor = tuning.next_gen && situation.land_reach && factories.war_factories > 0
+        && profiles.production_candidates(UnitChoiceKind::Unit).iter().any(|&(_, id, idx)| {
+            let p = profiles.profile_at(idx);
+            line_vehicle(p) && sim.interner().object_type(id, rules).is_some_and(|ty|
+                !super::national::skip(rules, ty, p) && can_build_obj(ty))
+        });
+    let active_screen = view.army().filter(|u| !u.docked
+        && profiles.get(u.type_id).is_some_and(gun_carrier)
+        && !u.cargo.iter().any(|&id| profiles.get(id).is_some_and(|p| p.spy))
+        && super::army::fighting_profile(profiles, u).is_some_and(|p| p.hits_air() && !p.repairs()))
+        .count();
     let mut best_vehicle: i128 = 0;
     let mut best_vehicle_saving_cost: i32 = 0;
     // `SaveForBest=`: not while defending, making a last stand, or without
@@ -1178,13 +1218,34 @@ pub(crate) fn plan_with_roster(
             if tuning.next_gen && super::national::skip(rules, object, profile) {
                 continue;
             }
+            if can_field_armor && gun_carrier(profile) {
+                let assigned = situation.raid_carrier == Some(type_id) || situation.repair_carrier == Some(type_id);
+                let exposed = needs_cover || active_screen == 0;
+                // Leave a slot for an actual mobile patrol when the first
+                // two chassis are both specialists. Pending orders still count.
+                let unarmed = carriers as usize > active_screen;
+                // Large incoming raids can exceed the peacetime allowance.
+                // Scale it by missing air cover, counting queued replacements.
+                let gap = local_air.saturating_sub(aa_cover_cost.saturating_mul(2));
+                let relief = if urgent_air {
+                    (gap.max(0) / (2 * i64::from(profile.cost.max(1)))).min(6) as usize
+                } else { 0 };
+                let dedicated = situation.spy_pickup && situation.raid_carrier == Some(type_id)
+                    && money.saturating_sub(situation.building_reserve) >= profile.cost.saturating_add(1500);
+                if !dedicated && !support_room(armor, support_stock.saturating_sub(relief),
+                    assigned, exposed, urgent_air || exposed && unarmed) { continue; }
+            }
             if situation.raid_carrier == Some(type_id) && kind == UnitChoiceKind::Unit
                 && !situation.wants_mcv && !situation.save_for_mcv
                 && cost_of(sim.interner(), sim.houses(), owner, object, rules)
                     <= money.saturating_sub(situation.building_reserve)
                 && can_build_obj(object)
             {
-                raid_carrier = Some(index as i32);
+                if situation.repair_carrier == Some(type_id) {
+                    repairer = Some(index as i32);
+                } else {
+                    raid_carrier = Some(index as i32);
+                }
                 continue;
             }
             if profile.kind == Kind::Engineer {
@@ -1301,11 +1362,26 @@ pub(crate) fn plan_with_roster(
             if profile.kind == Kind::Naval && !situation.naval_reach && !(Some(type_id) == raider) {
                 continue;
             }
+            // Fund one available temporal raider only for a real opening.
+            // A collector or an occupied transport seat cannot take the raid.
+            let erasure = tuning.next_gen && !tuning.turtle && profile.teleport_move
+                && profile.kind == Kind::Infantry && profile.speed > 0 && profile.hits_land
+                && !profile.only_submerged && !needs_cover && !situation.incoming_siege
+                && !situation.income_inactive && !situation.save_for_mcv && !situation.wants_mcv
+                && money.saturating_sub(situation.building_reserve)
+                    >= 1500i32.saturating_add(cost_of(sim.interner(),sim.houses(),owner,object,rules))
+                && super::model::raid_weapon(object,rules).and_then(|w|rules.weapon_warhead(w))
+                    .is_some_and(|wh|wh.temporal)
+                && !view.own.iter().any(|u| !u.in_team && u.type_id == type_id)
+                && !super::supply::pending(sim,view).any(|id|id==type_id)
+                && can_build_obj(object)
+                && super::army::specialists::temporal_opening(sim,rules,view,profiles,profile);
             // Land units only where they reach the enemy or transports carry
             // them, or to defend. A unit that swims or hovers over the water
             // (a Navy SEAL, a Robot Tank) gets there by itself.
             if matches!(profile.kind, Kind::Infantry | Kind::Vehicle)
                 && !situation.land_reach
+                && !erasure
                 && !(prep && profile.chrono_striker)
                 && !(tuning.next_gen && profile.teleport_move && profile.speed > 0
                     && crate::sim::commander_bridge::lab_infantry(rules,object)
@@ -1483,6 +1559,10 @@ pub(crate) fn plan_with_roster(
             {
                 let factor = balance_armor(carriers, armor, gun_carrier(profile), line_vehicle(profile));
                 entry.0 = entry.0.saturating_mul(factor) / 100;
+            }
+            if erasure {
+                raiders.insert(type_id);
+                unlocked.insert(type_id);
             }
             if tuning.next_gen && crate::sim::commander_bridge::lab_infantry(rules, object)
                 && let Some(h) = house
@@ -1703,10 +1783,10 @@ pub(crate) fn plan_with_roster(
             .chain(field_guard)
             .chain(line_guard)
             .chain(repairer)
+            .chain(raid_carrier)
             .chain(transport)
             .chain(first_ship.filter(|_| kind == UnitChoiceKind::NavalUnit))
             .chain(lift)
-            .chain(raid_carrier)
             .collect();
         plan.lead[kind_slot(kind)] = list.len() as u8;
         plan.near[kind_slot(kind)] = scored

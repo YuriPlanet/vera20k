@@ -698,7 +698,7 @@ fn temporal_warp_start_notice(
 /// `UNWARPABLE` rank ability, a building must not be AboutToChronoshift
 /// (registered with an Ares ChronoWarp), and only a Unit in a war factory
 /// that is not Naval stays (GetWarFactoryOf `10045580`, excludeNaval).
-fn can_warp_target(
+pub fn can_warp_target(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
     interner: &StringInterner,

@@ -1707,7 +1707,7 @@ fn a_spy_can_request_a_compatible_lift_across_water_before_one_exists() {
 
 #[test]
 fn spy_prefers_training_then_the_lab_that_unlocks_a_buildable_raider() {
-    use super::super::army::rewards::{follow_up, score};
+    use super::super::army::rewards::score;
     let (rules, mut sim, owner) = arena_with(18000,
         "[SKY]\nAA=yes\nAG=no\n[AirGun]\nDamage=80\nROF=5\nRange=6\nProjectile=SKY\nWarhead=SA\n[GAPILE]\nOwner=Russians\n[AI]\nBuildTech=ALPHA,BETA,GAMMA\n\
          [BuildingTypes]\n3=ALPHA\n4=BETA\n5=GAMMA\n\
@@ -1719,7 +1719,7 @@ fn spy_prefers_training_then_the_lab_that_unlocks_a_buildable_raider() {
          [DISABLED]\nStrength=125\nCost=200\nSpeed=4\nTechLevel=-1\nOwner=Russians\nPrerequisite=GAPILE\nPrimary=Rifle\nRequiresStolenThirdTech=yes\n");
     let rival = sim.interner().get("Americans").unwrap();
     let rank = |s: &Simulation, name: &str, d| {
-        score(s, &rules, owner, rival, rules.object(name).unwrap(), false, d)
+        score(s, &rules, owner, rival, rules.object(name).unwrap(), d)
     };
     assert_eq!(rank(&sim,"BETA",0), None);
     sim.spawn_object("GAPILE","Russians",10,12,0,&rules).unwrap();
@@ -1733,7 +1733,6 @@ fn spy_prefers_training_then_the_lab_that_unlocks_a_buildable_raider() {
     house.grant_veteran_units();
     assert_eq!(rank(&sim,"GAPILE",1),None);
     assert_eq!(rank(&sim,"GAWEAP",1),None);
-    assert!(follow_up(&sim,&rules,owner,rules.object("BETA").unwrap()));
     assert_eq!(rank(&sim,"BETA",0),Some(raid));
 }
 
@@ -1751,7 +1750,7 @@ fn spy_retail_lab_rewards_follow_the_unlocked_weapon() {
     house.set_difficulty_for_test(HouseDifficulty::Hard);
     house.play_ai_profile(AiProfile::Adaptive,rules,0,0);
     sim.spawn_object("GAPILE","Americans",8,8,0,rules).unwrap();
-    let rank = |id: &str| score(&sim,rules,owner,victim,rules.object(id).unwrap(),false,25);
+    let rank = |id: &str| score(&sim,rules,owner,victim,rules.object(id).unwrap(),25);
     let raid = rank("GATECH").unwrap();
     assert!(rank("GAPILE").unwrap()>raid && rank("GAWEAP").unwrap()>raid);
     assert!(raid>rank("YATECH").unwrap());

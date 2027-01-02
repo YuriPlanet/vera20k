@@ -206,6 +206,11 @@ pub(crate) fn scan(
     if !sim.substrate.entities.contains(id) {
         return false;
     }
+    if sim.substrate.entities.get(id).is_some_and(|e| {
+        crate::sim::commander_bridge::raid_controls_fire(e, &sim.interner, &sim.houses, rules, &*sim.team_script_vm)
+    }) {
+        return false;
+    }
     // Kratos `Wreck` (`kratos_freeze`): a frozen object neither scans for a
     // target nor retaliates, the target half of `OnUpdate_Freeze`'s clear.
     if rules.kratos()
@@ -673,6 +678,9 @@ fn passive_acquire_gate(
     mission: MissionType,
     target: Option<TargetKind>,
 ) -> bool {
+    if crate::sim::commander_bridge::raid_controls_fire(entity, interner, houses, rules, teams) {
+        return false;
+    }
     let id = entity.stable_id();
     let is_foot = matches!(
         entity.category(),

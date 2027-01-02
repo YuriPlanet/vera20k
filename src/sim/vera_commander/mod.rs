@@ -241,9 +241,11 @@ pub fn run_vera_commanders(
         .iter()
         .filter_map(|&owner| {
             let house = sim.houses().get(&owner)?;
+            let state = house.vera_commander()?;
             if house.is_defeated()
                 || !house.plays_commander()
-                || house.vera_commander()?.next_think > frame
+                || (state.next_think > frame
+                    && !army::insertion::just_delivered(sim, owner, &state.army))
             {
                 return None;
             }
@@ -1660,21 +1662,18 @@ fn think_with_cache(
             || !state.army.stalled.is_empty()
             || state.army.doubt > 0
             || state.army.distrust >= 20);
-    let spy_window = tuning.multi_tactics
-        && !tuning.turtle
-        && factories.barracks > 0
-        && !state.army.insertions.iter().any(|r| r.spy)
-        && frame >= 3600
-        && own_army_value >= 5000
+    // Look for permanent training as soon as the roster permits it. Keep
+    // the old cadence for the earlier commander and for cash-only raids.
+    let spy_window = tuning.multi_tactics && !tuning.turtle && factories.barracks > 0
         && money >= 1500
-        && !has_live_spy
-        && ((frame % 4500) < 900 || (tuning.next_gen && (2250..3150).contains(&(frame % 4500))
-            && state.memory.objects.values().any(|object| {
-                object.building && !object.lost && view.enemies.contains(&object.owner)
-                    && profiles.get(object.type_id).is_some_and(|p| p.spyable)
-                    && sim.interner().object_type(object.type_id, rules)
-                        .is_some_and(|ty| army::rewards::follow_up(sim, rules, owner, ty))
-            })));
+        && !module_claims(sim.houses(), sim.ext_modules(), owner, vera20k_wasm_ext_abi::DOMAIN_ABILITIES)
+        && if tuning.next_gen {
+            !replace_yard && (own_army_value >= 5000 || money >= 4000)
+                && army::rewards::demand(sim, rules, &view, &state.memory, profiles, &state.army, money)
+        } else {
+            !has_live_spy && frame >= 3600 && own_army_value >= 5000 && frame % 4500 < 900
+                && !state.army.insertions.iter().any(|r| r.spy)
+        };
     let spy_passenger = if spy_window && !land_reach && raids_enabled {
         army::insertion::spy_for_ride(sim, rules, &view, profiles, &state.army, &roster)
     } else {
@@ -1685,22 +1684,9 @@ fn think_with_cache(
             sim.interner().object_type(type_id, rules)
                 .is_some_and(|object| roster.can_build(sim, rules, object))
         })))
-        && state.memory.objects.values().any(|object| {
-            object.building
-                && profiles
-                    .get(object.type_id)
-                    .is_some_and(|profile| profile.spyable)
-                && (!tuning.next_gen || sim.interner().object_type(object.type_id,rules)
-                    .is_some_and(|ty| (rules.ares_form() && ty.infiltration_rules().custom) || army::rewards::score(sim,rules,owner,object.owner,ty,
-                        state.army.mode==army::Mode::Advance,0).is_some()))
-        })
-        && !supply::pending(sim, &view).any(|id| profiles.get(id).is_some_and(|p| p.spy))
-        && !module_claims(
-            sim.houses(),
-            sim.ext_modules(),
-            owner,
-            vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
-        );
+        && (tuning.next_gen || (state.memory.objects.values().any(|b| b.building
+            && profiles.get(b.type_id).is_some_and(|t| t.spyable))
+            && !supply::pending(sim, &view).any(|id| profiles.get(id).is_some_and(|p| p.spy))));
     let mut situation = production::Situation {
         building_reserve: 0,
         approach: state.army.strategy.approach,
@@ -1738,6 +1724,7 @@ fn think_with_cache(
         lift_wanted: state.army.lift_wanted,
         tech_shuttle: None,
         raid_carrier: None,
+        spy_pickup: false,
         lift_seats: army::lift_seats_needed(&view, &state.memory, profiles, tuning, &state.army),
         balance: tuning.balance_fronts,
         incoming_siege: tuning.next_gen && groups::siege_inbound(&view, profiles, &state.army.groups),
@@ -1791,20 +1778,36 @@ fn think_with_cache(
         && army::tech_rides::request_shuttle(
             sim, rules, &view, profiles, &roster, &state.army, &factories, &mut situation,
         );
-    let prepare_spy = spy_window && spy_passenger.is_none();
+    let waiting_spy = tuning.next_gen && has_live_spy && view.own.iter().any(|u|
+        !u.in_team && !u.docked && profiles.get(u.type_id).is_some_and(|p| p.spy)
+            && !state.army.insertions.iter().any(|r| r.passenger == u.id)
+            && (!land_reach || state.army.spy_goals.contains_key(&u.id))
+            && army::insertion::needs_new_ride(sim, rules, &view, profiles, &state.army, u)
+            && model::distance_sq(u.cell, view.base_center) <= 24 * 24);
+    let prepare_spy = waiting_spy || (spy_window && spy_passenger.is_none())
+        || (tuning.next_gen && has_live_spy && money > 0
+            && view.own.iter().any(|u|
+                profiles.get(u.type_id).is_some_and(|ty| ty.spy)
+                && (u.mission != Some(crate::rules::mission_data::MissionType::Capture)
+                    || state.army.spy_goals.get(&u.id).is_some_and(|&site|
+                        army::insertion::retry_by_car(&view, &state.army, site)))
+                && !state.army.insertions.iter().any(|r| r.passenger == u.id)));
     let prepare_capture = !has_live_spy && free_engineers == 0 && frame >= 3600
         && frame % 4500 < 900 && own_army_value >= 5000 && money >= 2000;
     if raids_enabled && factories.war_factories > 0 && factories.barracks > 0
-        && frame >= state.army.insertion_retry && state.army.mode != army::Mode::Retreat
-        && state.army.insertions.is_empty() && !situation.incoming_siege && !situation.income_inactive
-        && !situation.lift_wanted && situation.transports_wanted == 0 && situation.repair_carrier.is_none()
-        && !situation.wants_mcv && !situation.save_for_mcv && !situation.wants_engineer
+        && (waiting_spy || frame >= state.army.insertion_retry) && state.army.mode != army::Mode::Retreat
+        && (state.army.insertions.is_empty() || (tuning.next_gen && prepare_spy)) && !situation.incoming_siege && !situation.income_inactive
+        && (waiting_spy || (!situation.lift_wanted && situation.transports_wanted == 0))
+        && (waiting_spy || situation.repair_carrier.is_none())
+        && !situation.wants_mcv && !situation.save_for_mcv && (waiting_spy || !situation.wants_engineer)
     {
-        let request = |spy| army::insertion::request_carrier(
-            sim, rules, &view, profiles, &state.army, &roster, spy,
+        let request = |spy| army::insertion::book_carrier(
+            sim, rules, &view, profiles, &state.army, &roster, spy, situation.repair_carrier,
         );
-        situation.raid_carrier = prepare_spy.then(|| request(true)).flatten()
-            .or_else(|| prepare_capture.then(|| request(false)).flatten());
+        let requested = prepare_spy.then(|| request(true)).flatten();
+        situation.spy_pickup = waiting_spy && requested.is_some();
+        situation.raid_carrier = requested
+            .or_else(|| (prepare_capture && state.army.insertions.is_empty()).then(|| request(false)).flatten());
     }
     // More refineries as the match goes on, what an island base needs, and
     // a radar, battle lab and economy multipliers once the base has its

@@ -206,6 +206,9 @@ pub(crate) struct Profile {
     pub spyable: bool,
     /// Spots disguised spies (`DetectDisguise=`: Attack Dog, Psychic Sensor).
     pub detect_disguise: bool,
+    /// Effective ground mind-control reach by target armor. A zero means
+    /// that damage or speed alone cannot make this weapon a controller.
+    pub control_range: [i32; ARMORS],
     pub teleport_move: bool,
     /// Building that a `DrainWeapon=yes` unit (Floating Disc) can drain (`Drainable=`).
     pub drainable: bool,
@@ -342,34 +345,20 @@ fn spawn_blows(
     })
 }
 
-/// Whether `weapon`'s projectile reaches aircraft (`AA=`) and the ground
-/// (`AG=`).
-fn reach_of(weapon: &crate::rules::weapon_type::WeaponType, rules: &RuleSet) -> (bool, bool) {
-    weapon
-        .projectile
-        .as_deref()
-        .and_then(|name| rules.projectile(name))
-        .map_or((false, true), |projectile| (projectile.aa, projectile.ag))
+use crate::sim::commander_bridge::reach_of;
+
+/// One special effect wins. Copying infantry must not issue a different attack.
+pub(super) fn copies_disguise(wh: &crate::rules::warhead_type::WarheadType) -> bool {
+    use crate::sim::projectile::{
+        SpecialDetonationAction, SpecialDetonationFlags, SpecialDetonationTarget,
+        projectile_special_detonation_action,
+    };
+    wh.makes_disguise && projectile_special_detonation_action(
+        SpecialDetonationFlags::of(wh), SpecialDetonationTarget::default(),
+    ) == SpecialDetonationAction::MakesDisguise
 }
 
-/// Keep the projectile, effect and reach from the same mobile weapon.
-/// Some units force slot two on land or have an anti-air primary.
-pub(crate) fn raid_weapon<'a>(
-    unit: &ObjectType,
-    rules: &'a RuleSet,
-) -> Option<&'a crate::rules::weapon_type::WeaponType> {
-    if unit.land_targeting == 1 || unit.is_gattling || unit.uses_multi_weapon(rules.phobos()) {
-        return None;
-    }
-    unit.weapon_list.iter().take(2)
-        .skip(usize::from(unit.land_targeting == 2))
-        .filter_map(|name| rules.weapon(name.as_deref()?))
-        .find(|w| !w.never_use && !w.suicide && !w.spawner && w.range_leptons > 0
-            && w.minimum_range_leptons <= 0 && reach_of(w, rules).1
-            && rules.weapon_warhead(w).is_some_and(|wh|
-                wh.verses_f64.iter().any(|&v| v > 0.0)
-                    && (w.damage > 0 || wh.mind_control || wh.ivan_bomb)))
-}
+pub(crate) use crate::sim::commander_bridge::raid_weapon;
 
 // The deployed infantry guard handler always fires slot 1 at the current cell.
 pub(super) const FIELD_SLOT: usize = 1;
@@ -529,6 +518,9 @@ impl Profile {
         if profile.ground_range > 0 {
             profile.ground_range += bonus;
         }
+        for r in profile.control_range.iter_mut().chain(&mut profile.damaging_range).filter(|r| **r > 0) {
+            *r = r.saturating_add(bonus);
+        }
         profile.crushable = false;
         profile.deploys = false;
         profile.refresh_cached_rates();
@@ -600,6 +592,9 @@ impl Profile {
         profile.range = reach;
         if profile.ground_range > 0 {
             profile.ground_range = reach;
+        }
+        for r in profile.control_range.iter_mut().chain(&mut profile.damaging_range).filter(|r| **r > 0) {
+            *r = reach;
         }
         profile.speed = 0;
         profile.crushable = false;
@@ -716,6 +711,7 @@ impl Profile {
             can_c4: object.category == ObjectCategory::Building && object.can_c4,
             spyable: object.category == ObjectCategory::Building && object.spyable,
             detect_disguise: object.detect_disguise,
+            control_range: [0; ARMORS],
             teleport_move: object.locomotor == crate::rules::locomotor_type::LocomotorKind::Teleport,
             drainable: object.category == ObjectCategory::Building && object.drainable,
             organic: object.organic,
@@ -837,18 +833,8 @@ impl Profile {
             };
             // Disguise selection consumes the shot without dealing its
             // nominal damage. Do not extend the range of the real weapon.
-            if warhead.makes_disguise {
-                use crate::sim::projectile::{
-                    SpecialDetonationAction, SpecialDetonationFlags, SpecialDetonationTarget,
-                    projectile_special_detonation_action,
-                };
-                if projectile_special_detonation_action(
-                    SpecialDetonationFlags::of(warhead),
-                    SpecialDetonationTarget::default(),
-                ) == SpecialDetonationAction::MakesDisguise
-                {
-                    continue;
-                }
+            if copies_disguise(warhead) {
+                continue;
             }
             let rof = i64::from(weapon.rof.max(1));
             let mut rate = match &spawns {
@@ -964,6 +950,9 @@ impl Profile {
                 if ag {
                     if ground > 0 {
                         profile.damaging_range[armor] = profile.damaging_range[armor].max(range);
+                        if warhead.mind_control {
+                            profile.control_range[armor] = profile.control_range[armor].max(range);
+                        }
                     }
                     profile.vs_ground[armor] = profile.vs_ground[armor].max(ground);
                     if !warhead.mind_control {

@@ -598,6 +598,10 @@ impl Simulation {
         self.super_weapons.as_map()
     }
 
+    pub fn chrono_warps(&self) -> &crate::sim::superweapon::chronosphere::AresChronoWarps {
+        &self.ares_chrono_warps
+    }
+
     pub fn lightning_storm(&self) -> &crate::sim::superweapon::lightning_storm::LightningStorm {
         &self.lightning_storm
     }

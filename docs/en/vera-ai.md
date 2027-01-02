@@ -627,8 +627,14 @@ In a LAN game, turns between command frames run at the next one.
   (shielding advancing armored spearheads or threatened key buildings, never
   hitting friendly infantry) and Chronosphere (sinking enemy armor clusters into
   water or warping friendly armored strike groups onto clear backdoor landing
-  zones). For Allies it also disguises and infiltrates a Spy around enemy
-  detectors and orders `C4=` commandos to sabotage adjacent buildings.
+  zones). It orders `C4=` commandos to sabotage adjacent buildings.
+- **Sends spies for lasting upgrades.** When technology and funds allow,
+  VERA AI can send separate spies for vehicle training, infantry training
+  and useful lab technology, in that order. An extra spy may try another
+  factory or a second entrance to a guarded building. Each rider needs
+  a separate transport. Before unloading, the driver checks whether the
+  spy can beat the patrol to the door. Cash raids require more than
+  4,000 enemy credits.
 - **Varies its play.** Where two choices are about as good (the target, the
   way there, when to set out, where to gather, which unit to build), it rolls
   between them with the match's own random numbers, so the same match

@@ -72,7 +72,7 @@ impl Threat {
     }
 
     /// How far its fire carries, in cells.
-    fn range(&self, profiles: &Profiles) -> i32 {
+    pub(super) fn range(&self, profiles: &Profiles) -> i32 {
         let own = profiles
             .get(self.type_id)
             .map_or(0, |profile| profile.range);

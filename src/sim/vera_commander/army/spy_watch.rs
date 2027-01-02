@@ -222,7 +222,7 @@ fn is_key_profile(profile: &crate::sim::vera_commander::model::Profile) -> bool 
 /// `size` cells, where a spy stands as it goes in: the four corners and the
 /// middle of each side. The farthest from `center` (the base's middle) is
 /// first.
-fn entries(
+pub(super) fn entries(
     origin: (u16, u16),
     size: (u16, u16),
     center: (u16, u16),
