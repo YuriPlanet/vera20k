@@ -32,39 +32,84 @@ pub(crate) struct AirPose {
     pub(crate) ground_y: f32,
 }
 
-fn quantize_screen_axis(at: f64, axis: usize, camera_origin: f32, zoom: f32) -> f32 {
-    // On 2:1 isometric diagonals (`y = ±0.5 * x + C`), flooring X (`bias = 0`)
-    // and rounding Y (`bias = 0.5`) puts X and Y pixel crossings in phase on
-    // all four diagonals (0.5 px vertical band instead of 1.0 px), absorbs
-    // sub-half-pixel vertical turn overshoots on horizontal roads, and leaves
-    // every integer cell center exact.
-    let bias = if axis == 0 { 0.0 } else { 0.5 };
+fn quantize_screen_axis(at: f64, camera_origin: f32, zoom: f32) -> f32 {
     if zoom > 1.0 && zoom.is_finite() {
-        // Quantize the shared unit anchor once to an exact physical target
-        // pixel so the whole unit (body, turret, barrel, shadow, overlays)
-        // glides 1 physical pixel at a time without pixel crawl or relative
-        // part jitter at fractional zooms.
         let cam = f64::from(camera_origin);
         let z = f64::from(zoom);
-        let target_px = ((at - cam) * z + bias).floor();
+        let target_px = ((at - cam) * z + 0.5).floor();
         (cam + target_px / z) as f32
     } else {
-        // At zoom <= 1.0, snap the shared anchor to whole world pixels so all
-        // pieces of a unit share one depth row.
-        (at + bias).floor() as f32
+        (at + 0.5).floor() as f32
     }
 }
 
-fn screen_axis(
-    from: f32,
-    to: f32,
-    fraction: f32,
-    axis: usize,
-    camera_origin: f32,
-    zoom: f32,
-) -> f32 {
+fn screen_axis(from: f32, to: f32, fraction: f32, camera_origin: f32, zoom: f32) -> f32 {
     let at = f64::from(from) + (f64::from(to) - f64::from(from)) * f64::from(fraction);
-    quantize_screen_axis(at, axis, camera_origin, zoom)
+    quantize_screen_axis(at, camera_origin, zoom)
+}
+
+/// Quantize a 2D interpolated screen anchor onto physical target pixels.
+///
+/// - When stationary (`from == to`), returns the exact native `committed`
+///   screen pixel so static units, subcells, negative Z, and pause/unpause
+///   transitions never shift by a pixel.
+/// - When moving, snaps the major motion axis first and evaluates the minor
+///   axis on the motion line at that snapped coordinate before rounding. Across
+///   all four 2:1 isometric diagonals, every fractional zoom, and any camera
+///   origin, this bounds vertical deviation to `<= 0.5` physical pixels and
+///   prevents vertical steps in place, while absorbing sub-half-pixel turn
+///   overshoots on horizontal roads.
+fn quantize_screen_point(
+    from: [f32; 2],
+    to: [f32; 2],
+    fraction: f32,
+    committed: [f32; 2],
+    camera_origin: [f32; 2],
+    zoom: f32,
+) -> [f32; 2] {
+    if from == to {
+        return committed;
+    }
+    let f = f64::from(fraction.clamp(0.0, 1.0));
+    let x = f64::from(from[0]) + (f64::from(to[0]) - f64::from(from[0])) * f;
+    let y = f64::from(from[1]) + (f64::from(to[1]) - f64::from(from[1])) * f;
+    let dx = f64::from(to[0]) - f64::from(from[0]);
+    let dy = f64::from(to[1]) - f64::from(from[1]);
+    let scale = if zoom > 1.0 && zoom.is_finite() {
+        f64::from(zoom)
+    } else {
+        1.0
+    };
+    let cam_x = if scale > 1.0 {
+        f64::from(camera_origin[0])
+    } else {
+        0.0
+    };
+    let cam_y = if scale > 1.0 {
+        f64::from(camera_origin[1])
+    } else {
+        0.0
+    };
+    let px = (x - cam_x) * scale;
+    let py = (y - cam_y) * scale;
+    let (qx, qy) = if dx.abs() >= dy.abs() {
+        let qx = (px + 0.5).floor();
+        let line_y = if dx.abs() > 1e-6 {
+            py + (dy / dx) * (qx - px)
+        } else {
+            py
+        };
+        (qx, (line_y + 0.5).floor())
+    } else {
+        let qy = (py + 0.5).floor();
+        let line_x = if dy.abs() > 1e-6 {
+            px + (dx / dy) * (qy - py)
+        } else {
+            px
+        };
+        ((line_x + 0.5).floor(), qy)
+    };
+    [(cam_x + qx / scale) as f32, (cam_y + qy / scale) as f32]
 }
 
 /// Untruncated world-pixel screen anchor for a mobile unit, matching
@@ -184,32 +229,22 @@ impl Transform {
         }
     }
 
-    fn between(self, to: Self, fraction: f32, camera_origin: [f32; 2], zoom: f32) -> Self {
-        let anchor = if fraction <= 0.0 {
-            std::array::from_fn(|axis| {
-                quantize_screen_axis(
-                    f64::from(self.anchor[axis]),
-                    axis,
-                    camera_origin[axis],
-                    zoom,
-                )
-            })
-        } else if fraction >= 1.0 || self.anchor == to.anchor {
-            std::array::from_fn(|axis| {
-                quantize_screen_axis(f64::from(to.anchor[axis]), axis, camera_origin[axis], zoom)
-            })
-        } else {
-            std::array::from_fn(|axis| {
-                screen_axis(
-                    self.anchor[axis],
-                    to.anchor[axis],
-                    fraction,
-                    axis,
-                    camera_origin[axis],
-                    zoom,
-                )
-            })
-        };
+    fn between(
+        self,
+        to: Self,
+        fraction: f32,
+        committed: [f32; 2],
+        camera_origin: [f32; 2],
+        zoom: f32,
+    ) -> Self {
+        let anchor = quantize_screen_point(
+            self.anchor,
+            to.anchor,
+            fraction,
+            committed,
+            camera_origin,
+            zoom,
+        );
         if fraction <= 0.0 {
             return Self { anchor, ..self };
         }
@@ -255,6 +290,10 @@ pub(crate) struct UnitSample {
     parasite_infested: bool,
     /// Independent hull and turret choices. Keep the transforms above raw.
     voxel: [VoxelFacing; 2],
+    /// Last actually presented voxel facing steps (`[body, turret]`), preserved
+    /// untouched across skipped-tick bridges so reversal hysteresis never
+    /// mistakes an unpresented tick for a displayed heading.
+    displayed_voxel: [Option<u8>; 2],
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -263,6 +302,16 @@ struct ProjectileSample {
     current: [i32; 3],
     previous_screen: [f32; 2],
     current_screen: [f32; 2],
+}
+
+/// Read-only interpolated pose for a projectile candidate prior to admission
+/// and viewport-visibility confirmation (`UnitMotion::drawn_projectile`).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ProjectilePreview {
+    sample: ProjectileSample,
+    pub(crate) point: [f32; 2],
+    pub(crate) coord: [i32; 3],
+    pub(crate) subpixel: bool,
 }
 
 impl ProjectileSample {
@@ -368,6 +417,10 @@ impl UnitSample {
             && a.z.abs_diff(b.z) <= MAX_STEP_LEPTONS
     }
 
+    pub(crate) fn is_translating(&self) -> bool {
+        self.previous.anchor != self.current.anchor
+    }
+
     fn moved(&self) -> bool {
         self.previous != self.current
             || self.air_previous != self.air_current
@@ -437,6 +490,7 @@ impl Picture {
         sample.previous.between(
             sample.current,
             fraction,
+            sample.committed_screen,
             self.camera_origin,
             self.zoom,
         )
@@ -451,13 +505,16 @@ impl Picture {
     fn fly_body_y(&self, sample: UnitSample) -> f32 {
         let from = sample.previous.anchor[1] + sample.air_previous.body_offset_y;
         let to = sample.current.anchor[1] + sample.air_current.body_offset_y;
+        if from == to {
+            return sample.committed_screen[1] + sample.air_current.body_offset_y;
+        }
         let fraction = self.fraction.unwrap_or(1.);
         if fraction <= 0. {
-            quantize_screen_axis(f64::from(from), 1, self.camera_origin[1], self.zoom)
-        } else if fraction >= 1. || from == to {
-            quantize_screen_axis(f64::from(to), 1, self.camera_origin[1], self.zoom)
+            quantize_screen_axis(f64::from(from), self.camera_origin[1], self.zoom)
+        } else if fraction >= 1. {
+            quantize_screen_axis(f64::from(to), self.camera_origin[1], self.zoom)
         } else {
-            screen_axis(from, to, fraction, 1, self.camera_origin[1], self.zoom)
+            screen_axis(from, to, fraction, self.camera_origin[1], self.zoom)
         }
     }
 }
@@ -520,10 +577,15 @@ impl UnitMotion {
         self.drawing.borrow().subpixel()
     }
 
-    /// Whether `id` was recorded on this draw with subpixel placement active.
+    /// Whether `id` was recorded on this draw as a translating unit with
+    /// subpixel placement active.
     pub(crate) fn has_subpixel(&self, id: u64) -> bool {
         let drawing = self.drawing.borrow();
-        drawing.subpixel() && drawing.units.contains_key(&id)
+        drawing.subpixel()
+            && drawing
+                .units
+                .get(&id)
+                .is_some_and(UnitSample::is_translating)
     }
 
     pub fn commit_presented(&mut self) {
@@ -532,10 +594,40 @@ impl UnitMotion {
         self.painted_anchors
             .units
             .reserve(self.presented.units.len());
-        for (&id, &row) in &self.presented.units {
-            let mut anchor = self.presented.transform(row).anchor;
+        let fraction = self.presented.fraction.unwrap_or(1.0);
+        let camera_origin = self.presented.camera_origin;
+        let zoom = self.presented.zoom;
+        for (&id, row) in &mut self.presented.units {
+            let shown = row.previous.between(
+                row.current,
+                fraction,
+                row.committed_screen,
+                camera_origin,
+                zoom,
+            );
+            if !row.shp {
+                row.displayed_voxel = [
+                    Some(crate::render::vxl_raster::voxel_facing_step_u16(
+                        row.voxel[0].facing(shown.body),
+                    )),
+                    Some(crate::render::vxl_raster::voxel_facing_step_u16(
+                        row.voxel[1].facing(shown.turret),
+                    )),
+                ];
+            }
+            let mut anchor = shown.anchor;
             if row.locomotor == LocomotorKind::Fly {
-                anchor[1] = self.presented.fly_body_y(row);
+                let from = row.previous.anchor[1] + row.air_previous.body_offset_y;
+                let to = row.current.anchor[1] + row.air_current.body_offset_y;
+                anchor[1] = if from == to {
+                    row.committed_screen[1] + row.air_current.body_offset_y
+                } else if fraction <= 0. {
+                    quantize_screen_axis(f64::from(from), camera_origin[1], zoom)
+                } else if fraction >= 1. {
+                    quantize_screen_axis(f64::from(to), camera_origin[1], zoom)
+                } else {
+                    screen_axis(from, to, fraction, camera_origin[1], zoom)
+                };
             }
             self.painted_anchors.units.insert(id, anchor);
         }
@@ -565,6 +657,8 @@ impl UnitMotion {
         }
         let terrain = sim.resolved_terrain();
         let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::isolated);
+        let mut moving = 0usize;
+        let mut planar_moves = 0usize;
         self.presented.units.retain(|&id, old| {
             let Some((entity, hot)) = sim.entities().get_with_hot(id) else {
                 return false;
@@ -574,7 +668,12 @@ impl UnitMotion {
             let Some(locomotor) = entity.locomotor.as_ref().map(|l| l.active_kind()) else {
                 return false;
             };
-            if !lifecycle.object_alive()
+            // Fly and Jumpjet units can change DisplayLayer, Fly wobble
+            // offset, or flight tilt on an unpresented tick; drop them from
+            // the bridge so their next draw starts cleanly from their live
+            // band and air pose rather than reusing stale airborne state.
+            if matches!(locomotor, LocomotorKind::Fly | LocomotorKind::Jumpjet)
+                || !lifecycle.object_alive()
                 || hot.health().current() <= 0
                 || entity.passenger_role().is_inside_transport()
                 || lifecycle.in_limbo()
@@ -603,26 +702,14 @@ impl UnitMotion {
             let primary = hot.body_facing().current(committed_frame);
             let secondary = entity.barrel_facing.as_ref();
             let turret = secondary.map_or(primary, |f| f.current(committed_frame));
-            let fly = locomotor == LocomotorKind::Fly;
-            let body = if fly { turret } else { primary };
+            let body = primary;
             let barrel = entity.barrel_elevation().current(committed_frame);
             let on_bridge = status.on_bridge();
-            let mut slope = crate::sim::movement::slope_transition::phase_for_entity(
+            let slope = crate::sim::movement::slope_transition::phase_for_entity(
                 entity,
                 on_bridge,
                 committed_frame,
             );
-            if rules.phobos()
-                && entity.is_voxel()
-                && let Some(stance) = crate::sim::movement::jumpjet_movement::JumpjetStance::of(
-                    entity,
-                    cells.as_ref(),
-                    primary,
-                    committed_frame,
-                )
-            {
-                slope = Some(SlopeRenderPhase::Stable(stance.slope));
-            }
             let location =
                 crate::sim::movement::ground_pose::object_location(entity, on_bridge, terrain);
             let infantry_doing = old.infantry_doing.and_then(|_| {
@@ -648,13 +735,8 @@ impl UnitMotion {
                 slope,
             };
             let mut air_current = old.air_current;
-            if matches!(
-                locomotor,
-                LocomotorKind::Fly
-                    | LocomotorKind::Jumpjet
-                    | LocomotorKind::Hover
-                    | LocomotorKind::Ship
-            ) || old.infantry_doing.is_some()
+            if matches!(locomotor, LocomotorKind::Hover | LocomotorKind::Ship)
+                || old.infantry_doing.is_some()
             {
                 air_current.ground_y = crate::util::lepton::absolute_leptons_to_screen_continuous(
                     location.x, location.y, 0,
@@ -685,6 +767,9 @@ impl UnitMotion {
                 hover_slope,
                 parasite_infested: sim.entities().parasite(id).is_infested(),
                 voxel: [VoxelFacing::default(); 2],
+                // Preserve the last actually displayed voxel steps untouched so
+                // an unpresented tick is never mistaken for a shown heading.
+                displayed_voxel: old.displayed_voxel,
             };
             if old.continuous_with(&next) {
                 next.previous = old.current;
@@ -695,20 +780,20 @@ impl UnitMotion {
                     old.location.z - next.location.z,
                 ];
                 if !next.shp {
-                    let moving =
+                    let is_moving =
                         old.location.x != next.location.x || old.location.y != next.location.y;
                     next.voxel = [
                         old.voxel[0].advance(
                             old.previous.body,
                             old.current.body,
                             current.body,
-                            moving,
+                            is_moving,
                         ),
                         old.voxel[1].advance(
                             old.previous.turret,
                             old.current.turret,
                             current.turret,
-                            moving,
+                            is_moving,
                         ),
                     ];
                 }
@@ -719,9 +804,12 @@ impl UnitMotion {
                     ..current
                 };
             }
+            moving += usize::from(next.moved());
+            planar_moves += usize::from(next.planar_sort_delta() != 0);
             *old = next;
             true
         });
+        let _ = rules;
         self.presented.projectiles.retain(|&id, old| {
             let Some(proj) = sim.projectiles().get(id) else {
                 return false;
@@ -734,7 +822,7 @@ impl UnitMotion {
             let continuous = old.current[0].abs_diff(coord[0]) <= MAX_PROJECTILE_STEP_LEPTONS
                 && old.current[1].abs_diff(coord[1]) <= MAX_PROJECTILE_STEP_LEPTONS
                 && old.current[2].abs_diff(coord[2]) <= MAX_PROJECTILE_STEP_LEPTONS;
-            *old = ProjectileSample {
+            let next = ProjectileSample {
                 previous: if continuous { old.current } else { coord },
                 current: coord,
                 previous_screen: if continuous {
@@ -744,27 +832,13 @@ impl UnitMotion {
                 },
                 current_screen: [sx, sy],
             };
+            moving += usize::from(next.moved());
+            *old = next;
             true
         });
         self.presented.frame = committed_frame;
-        self.presented.moving = self
-            .presented
-            .units
-            .values()
-            .filter(|row| row.moved())
-            .count()
-            + self
-                .presented
-                .projectiles
-                .values()
-                .filter(|row| row.moved())
-                .count();
-        self.presented.planar_moves = self
-            .presented
-            .units
-            .values()
-            .filter(|row| row.planar_sort_delta() != 0)
-            .count();
+        self.presented.moving = moving;
+        self.presented.planar_moves = planar_moves;
     }
 
     pub fn needs_redraw(&self, frame: u32, fraction: Option<f32>) -> bool {
@@ -903,6 +977,7 @@ impl UnitMotion {
             },
             parasite_infested: entity.parasite_infested,
             voxel: [VoxelFacing::default(); 2],
+            displayed_voxel: [None; 2],
         };
         if let Some(old) = self.presented.units.get(&entity.stable_id())
             && old.continuous_with(&next)
@@ -958,16 +1033,23 @@ impl UnitMotion {
                 next.air_previous = old.air_previous;
                 next.previous_delta = old.previous_delta;
             }
-            // Check the actual last picture on each redraw. A crossing
-            // missed by the previous draw can still appear part way
-            // through this tick, at the ordinary interpolation time.
+            // Check the actual last presented picture on each redraw (never a
+            // skipped unpresented bridge tick). A crossing missed by the
+            // previous draw can still appear part way through this tick.
             if next.voxel.iter().any(|face| face.hold) {
-                let shown = self.presented.transform(*old);
-                for (i, raw) in [shown.body, shown.turret].into_iter().enumerate() {
-                    let last = old.voxel[i].facing(raw);
+                let fallback_shown = old
+                    .displayed_voxel
+                    .iter()
+                    .any(Option::is_none)
+                    .then(|| self.presented.transform(*old));
+                for i in 0..2 {
                     let face = &mut next.voxel[i];
-                    face.waiting = face.hold
-                        && crate::render::vxl_raster::voxel_facing_step_u16(last) != face.step;
+                    let last_step = old.displayed_voxel[i].unwrap_or_else(|| {
+                        let shown = fallback_shown.expect("fallback computed");
+                        let raw = if i == 0 { shown.body } else { shown.turret };
+                        crate::render::vxl_raster::voxel_facing_step_u16(old.voxel[i].facing(raw))
+                    });
+                    face.waiting = face.hold && last_step != face.step;
                 }
             }
         }
@@ -1010,26 +1092,17 @@ impl UnitMotion {
         let drawing = self.drawing.borrow();
         let fraction = drawing.fraction.unwrap_or(1.);
         let (from, to) = (sample.air_previous, sample.air_current);
-        let ground_y = if fraction <= 0. {
-            quantize_screen_axis(
-                f64::from(from.ground_y),
-                1,
-                drawing.camera_origin[1],
-                drawing.zoom,
-            )
-        } else if fraction >= 1.0 || from.ground_y == to.ground_y {
-            quantize_screen_axis(
-                f64::from(to.ground_y),
-                1,
-                drawing.camera_origin[1],
-                drawing.zoom,
-            )
+        let ground_y = if from.ground_y == to.ground_y {
+            (to.ground_y + 0.5).floor() as f32
+        } else if fraction <= 0. {
+            quantize_screen_axis(f64::from(from.ground_y), drawing.camera_origin[1], drawing.zoom)
+        } else if fraction >= 1.0 {
+            quantize_screen_axis(f64::from(to.ground_y), drawing.camera_origin[1], drawing.zoom)
         } else {
             screen_axis(
                 from.ground_y,
                 to.ground_y,
                 fraction,
-                1,
                 drawing.camera_origin[1],
                 drawing.zoom,
             )
@@ -1137,18 +1210,21 @@ impl UnitMotion {
         ])
     }
 
-    /// Interpolated screen anchor, world coordinate (leptons), and subpixel
-    /// placement flag for a visible flying projectile on this draw.
-    pub(crate) fn sample_projectile(
+    /// Read-only interpolated pose for a projectile candidate on this draw.
+    /// Does not record motion until the caller confirms piece admission and
+    /// viewport visibility via [`Self::drawn_projectile`].
+    pub(crate) fn preview_projectile(
         &self,
         id: u64,
         coord: [i32; 3],
-    ) -> Option<([f32; 2], [i32; 3], bool)> {
-        let mut drawing = self.drawing.borrow_mut();
+    ) -> Option<ProjectilePreview> {
+        let drawing = self.drawing.borrow();
         let fraction = drawing.fraction?;
         let (sx, sy) = crate::util::lepton::absolute_leptons_to_screen_continuous(
             coord[0], coord[1], coord[2],
         );
+        let (nx, ny) =
+            crate::util::lepton::absolute_leptons_to_screen(coord[0], coord[1], coord[2]);
         let current_screen = [sx, sy];
         let mut sample = ProjectileSample {
             previous: coord,
@@ -1169,36 +1245,14 @@ impl UnitMotion {
                 sample.previous_screen = old.previous_screen;
             }
         }
-        let anchor = if fraction <= 0.0 {
-            std::array::from_fn(|axis| {
-                quantize_screen_axis(
-                    f64::from(sample.previous_screen[axis]),
-                    axis,
-                    drawing.camera_origin[axis],
-                    drawing.zoom,
-                )
-            })
-        } else if fraction >= 1.0 || sample.previous_screen == sample.current_screen {
-            std::array::from_fn(|axis| {
-                quantize_screen_axis(
-                    f64::from(sample.current_screen[axis]),
-                    axis,
-                    drawing.camera_origin[axis],
-                    drawing.zoom,
-                )
-            })
-        } else {
-            std::array::from_fn(|axis| {
-                screen_axis(
-                    sample.previous_screen[axis],
-                    sample.current_screen[axis],
-                    fraction,
-                    axis,
-                    drawing.camera_origin[axis],
-                    drawing.zoom,
-                )
-            })
-        };
+        let point = quantize_screen_point(
+            sample.previous_screen,
+            sample.current_screen,
+            fraction,
+            [nx, ny],
+            drawing.camera_origin,
+            drawing.zoom,
+        );
         let interp_coord = if fraction >= 1.0 || sample.previous == sample.current {
             coord
         } else {
@@ -1211,11 +1265,45 @@ impl UnitMotion {
                 )
             })
         };
-        let subpixel = drawing.subpixel();
-        let old = drawing.projectiles.insert(id, sample);
-        drawing.moving += usize::from(sample.moved());
+        let subpixel = drawing.subpixel() && sample.moved();
+        Some(ProjectilePreview {
+            sample,
+            point,
+            coord: interp_coord,
+            subpixel,
+        })
+    }
+
+    /// Project a projectile's ground shadow directly from its interpolated
+    /// planar position and sampled `surface_z`, avoiding discrete height-lift
+    /// rounding jumps during continuous climbs.
+    pub(crate) fn projectile_shadow_point(
+        &self,
+        preview: &ProjectilePreview,
+        surface_z: i32,
+    ) -> [f32; 2] {
+        let drawing = self.drawing.borrow();
+        let (_, sy) = crate::util::lepton::absolute_leptons_to_screen_continuous(
+            preview.coord[0],
+            preview.coord[1],
+            surface_z,
+        );
+        let shadow_y = if preview.sample.moved() {
+            quantize_screen_axis(f64::from(sy), drawing.camera_origin[1], drawing.zoom)
+        } else {
+            let height = preview.coord[2].wrapping_sub(surface_z);
+            preview.point[1] + crate::util::native_x87::adjust_for_z_standard(height) as f32
+        };
+        [preview.point[0], shadow_y]
+    }
+
+    /// Record a visible, submitted projectile so the next frame interpolates
+    /// from it and requests redraws while it moves.
+    pub(crate) fn drawn_projectile(&self, id: u64, preview: &ProjectilePreview) {
+        let mut drawing = self.drawing.borrow_mut();
+        let old = drawing.projectiles.insert(id, preview.sample);
+        drawing.moving += usize::from(preview.sample.moved());
         drawing.moving -= usize::from(old.is_some_and(ProjectileSample::moved));
-        Some((anchor, interp_coord, subpixel))
     }
 
     /// Added to an attached graphic's native screen point in the current draw.
@@ -1767,31 +1855,68 @@ mod tests {
 
     #[test]
     fn diagonal_quantization_steps_in_phase_and_absorbs_horizontal_turn_overshoot() {
-        // All four 2:1 isometric diagonals keep quantized Y within 0.5 px of
-        // the true diagonal line (no 1 px up/down wobble).
-        for sign in [-1.0_f64, 1.0] {
-            for step in 0..=40 {
-                let x = step as f64 * 0.25;
-                let y = sign * 0.5 * x + 200.0;
-                let qx = f64::from(quantize_screen_axis(x, 0, 0.0, 1.0));
-                let qy = f64::from(quantize_screen_axis(y, 1, 0.0, 1.0));
-                let ideal_y = sign * 0.5 * qx + 200.0;
-                assert!(
-                    (qy - ideal_y).abs() <= 0.5,
-                    "sign={sign} x={x} -> ({qx},{qy}) vs ideal_y={ideal_y}"
-                );
+        // All four 2:1 isometric diagonals at zoom 1.0 and fractional zooms
+        // with shifted camera origins stay within 0.5 physical pixels of the
+        // diagonal evaluated at snapped X (never stepping vertically in place).
+        for (zoom, cam) in [
+            (1.0_f32, [0.0_f32, 0.0_f32]),
+            (1.5, [1.0, 200.0]),
+            (1.25, [3.0, 17.0]),
+            (2.0, [5.0, 11.0]),
+        ] {
+            let scale = f64::from(zoom);
+            for sign in [-1.0_f64, 1.0] {
+                let from = [10.0_f32, (sign * 0.5 * 10.0 + 200.0) as f32];
+                let to = [20.0_f32, (sign * 0.5 * 20.0 + 200.0) as f32];
+                let mut prev_qx = None;
+                let mut prev_qy = None;
+                for step in 0..=40 {
+                    let frac = step as f32 / 40.0;
+                    let q = quantize_screen_point(from, to, frac, to, cam, zoom);
+                    let qx = (f64::from(q[0]) - f64::from(cam[0])) * scale;
+                    let qy = (f64::from(q[1]) - f64::from(cam[1])) * scale;
+                    let ideal_y = (sign * 0.5 * f64::from(q[0]) + 200.0 - f64::from(cam[1])) * scale;
+                    assert!(
+                        (qy - ideal_y).abs() <= 0.5 + 1e-4,
+                        "zoom={zoom} cam={cam:?} sign={sign} frac={frac} -> ({qx},{qy}) vs ideal={ideal_y}"
+                    );
+                    if prev_qx == Some(qx.round() as i64) {
+                        assert_eq!(prev_qy, Some(qy.round() as i64), "no vertical step in place");
+                    }
+                    prev_qx = Some(qx.round() as i64);
+                    prev_qy = Some(qy.round() as i64);
+                }
             }
         }
+        // Stationary subcells preserve exact native integer placement (no 1 px shift).
+        let mut gi = placed_unit("E1", EntityCategory::Infantry, LocomotorKind::Walk, 0);
+        gi.set_is_voxel_for_test(false);
+        gi.mission_leaf.set_infantry_doing_verified(3).unwrap();
+        gi.position.put_location(DriveCoord {
+            x: 2624,
+            y: 2624,
+            z: 0,
+        });
+        let parked = record_of(&gi);
+        let mut motion = UnitMotion::default();
+        motion.begin_draw(1, Some(1.0), 1.0);
+        let sample = motion
+            .sample(&parked, EntityDrawBand::Ground, AirPose::default())
+            .unwrap();
+        assert_eq!(motion.pose(sample, parked.pose).screen, parked.pose.screen);
+        assert!(!sample.is_translating());
         // A ±0.18 px turn overshoot on a flat horizontal road stays flat.
-        for dy in [-0.18_f64, 0.0, 0.18] {
-            assert_eq!(quantize_screen_axis(200.0 + dy, 1, 0.0, 1.0), 200.0);
+        for dy in [-0.18_f32, 0.0, 0.18] {
+            let q = quantize_screen_point(
+                [100.0, 200.0],
+                [104.0, 200.0 + dy],
+                0.5,
+                [104.0, 200.0],
+                [0.0, 0.0],
+                1.0,
+            );
+            assert_eq!(q[1], 200.0);
         }
-        // At zoom > 1.0, anchors snap to exact physical target pixels.
-        let zoom = 1.5_f32;
-        let cam = 100.0_f32;
-        let snapped = quantize_screen_axis(110.2, 0, cam, zoom);
-        let target_px = (f64::from(snapped) - f64::from(cam)) * f64::from(zoom);
-        assert!((target_px - target_px.round()).abs() < 1e-4);
     }
 
     #[test]
@@ -1822,22 +1947,90 @@ mod tests {
     }
 
     #[test]
-    fn projectile_motion_interpolates_and_requests_redraws() {
+    fn projectile_motion_interpolates_with_steady_climb_shadow_and_visibility_gating() {
         let mut motion = UnitMotion::default();
         motion.begin_draw(20, Some(1.0), 2.0);
         motion.set_draw_camera([0.0, 0.0], 2.0);
-        let (p0, c0, sub0) = motion.sample_projectile(99, [2560, 2560, 104]).unwrap();
-        assert_eq!(c0, [2560, 2560, 104]);
-        assert!(sub0);
+        let p0 = motion.preview_projectile(99, [2560, 2560, 720]).unwrap();
+        assert_eq!(p0.coord, [2560, 2560, 720]);
+        assert!(!p0.subpixel, "spawn tick without prior sample uses native placement");
+        // Previewing without drawn_projectile must not request redraws.
+        motion.commit_presented();
+        assert!(!motion.needs_redraw(20, Some(0.5)));
+
+        // Re-draw and confirm submission so the next tick interpolates.
+        motion.begin_draw(20, Some(1.0), 2.0);
+        motion.set_draw_camera([0.0, 0.0], 2.0);
+        let p0 = motion.preview_projectile(99, [2560, 2560, 720]).unwrap();
+        motion.drawn_projectile(99, &p0);
         motion.commit_presented();
 
         motion.begin_draw(21, Some(0.5), 2.0);
         motion.set_draw_camera([0.0, 0.0], 2.0);
-        let (p_mid, c_mid, sub_mid) = motion.sample_projectile(99, [2816, 2560, 208]).unwrap();
-        assert!(sub_mid);
-        assert_eq!(c_mid, [2688, 2560, 156]);
-        assert!(p_mid[0] > p0[0]);
+        let p_mid = motion.preview_projectile(99, [2560, 2560, 736]).unwrap();
+        assert!(p_mid.subpixel);
+        assert_eq!(p_mid.coord, [2560, 2560, 728]);
+        // Pure climb over level ground leaves the ground shadow stationary across Z=727..729.
+        let s0 = motion.projectile_shadow_point(&p_mid, 0);
+        let mut p_hi = p_mid;
+        p_hi.coord[2] = 729;
+        let s1 = motion.projectile_shadow_point(&p_hi, 0);
+        assert_eq!(s0[1], s1[1]);
+        motion.drawn_projectile(99, &p_mid);
         motion.commit_presented();
         assert!(motion.needs_redraw(21, Some(0.75)));
+    }
+
+    #[test]
+    fn unpresented_bridge_preserves_displayed_voxel_step_against_flicker() {
+        use crate::render::vxl_raster::voxel_facing_step_u16 as step;
+        let tank = placed_unit("MTNK", EntityCategory::Unit, LocomotorKind::Drive, 0);
+        let id = tank.stable_id();
+        let mut sim = crate::sim::world::Simulation::new();
+        *sim.interner_mut_for_test() = crate::sim::intern::test_interner();
+        let needed = tank.type_ref().index().max(tank.owner().index()) as usize + 1;
+        while sim.interner_mut_for_test().len() < needed {
+            let filler = sim.interner_mut_for_test().len();
+            sim.interner_mut_for_test()
+                .intern(&format!("BRIDGE-FILLER-{filler}"));
+        }
+        sim.entities_mut_for_test().insert(tank.clone());
+        *sim.entities_mut_for_test()
+            .status_mut_for_test(id)
+            .unwrap() = placed_status();
+        let rules = crate::rules::ruleset::RuleSet::empty_for_test();
+        let mut motion = UnitMotion::default();
+
+        // Tick 1: display heading 23456 (sector 11).
+        let mut f1 = crate::sim::movement::FacingClass::default();
+        f1.snap(23456, 1);
+        *sim.entities_mut_for_test()
+            .body_facing_mut_for_test(id)
+            .unwrap() = f1;
+        let rec1 = record_of_with_body_facing(&tank, f1);
+        motion.begin_draw(1, Some(1.0), 1.0);
+        let s1 = motion
+            .sample(&rec1, EntityDrawBand::Ground, AirPose::default())
+            .unwrap();
+        assert_eq!(step(motion.pose(s1, rec1.pose).body), 11);
+        motion.drawn(id, s1);
+        motion.commit_presented();
+
+        // Tick 2 (skipped / never displayed): heading briefly crosses to 23600 (sector 12).
+        let mut f2 = crate::sim::movement::FacingClass::default();
+        f2.snap(23600, 2);
+        *sim.entities_mut_for_test()
+            .body_facing_mut_for_test(id)
+            .unwrap() = f2;
+        assert!(motion.needs_unpresented_bridge(2));
+        motion.advance_unpresented_frame(&sim, &rules, 2);
+
+        // Tick 3: heading returns to 23456 (sector 11). Must NOT flicker to sector 12.
+        let rec3 = record_of_with_body_facing(&tank, f1);
+        motion.begin_draw(3, Some(1.0), 1.0);
+        let s3 = motion
+            .sample(&rec3, EntityDrawBand::Ground, AirPose::default())
+            .unwrap();
+        assert_eq!(step(motion.pose(s3, rec3.pose).body), 11);
     }
 }

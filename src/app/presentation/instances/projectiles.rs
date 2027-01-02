@@ -47,7 +47,15 @@ fn geometry(
     shadow: bool,
 ) -> BulletGeometry {
     let (x, y) = absolute_leptons_to_screen(coord.x, coord.y, coord.z);
-    geometry_at([x, y], coord.z, ground_z, structural_deck_z, on_bridge, shadow)
+    geometry_at(
+        [x, y],
+        coord.z,
+        ground_z,
+        structural_deck_z,
+        on_bridge,
+        shadow,
+        None::<fn(i32) -> [f32; 2]>,
+    )
 }
 
 fn geometry_at(
@@ -57,6 +65,7 @@ fn geometry_at(
     structural_deck_z: Option<i32>,
     on_bridge: bool,
     shadow: bool,
+    shadow_point: Option<impl FnOnce(i32) -> [f32; 2]>,
 ) -> BulletGeometry {
     let body = BulletPieceGeometry {
         point,
@@ -73,7 +82,10 @@ fn geometry_at(
     // Bullet468090 keeps the floor for the shadow Z argument on its OnBridge arm.
     let surface_z = if on_bridge { ground_z } else { height_surface };
     let shadow = (shadow && height > 0).then(|| BulletPieceGeometry {
-        point: [point[0], point[1] + adjust_for_z_standard(height) as f32],
+        point: shadow_point.map_or_else(
+            || [point[0], point[1] + adjust_for_z_standard(height) as f32],
+            |project| project(height_surface),
+        ),
         z_adjust: (-10i32).wrapping_sub(adjust_for_z_standard(surface_z)),
     });
     BulletGeometry { body, shadow }
@@ -332,16 +344,34 @@ pub(crate) fn projectile_draw_instance_for_frame(
         return None;
     }
     let position = projectile.position();
-    let (point, coord, subpixel) = unit_motion
-        .and_then(|motion| motion.sample_projectile(projectile.id(), [position.x, position.y, position.z]))
-        .unwrap_or_else(|| {
+    let preview = unit_motion.and_then(|motion| {
+        motion.preview_projectile(projectile.id(), [position.x, position.y, position.z])
+    });
+    let (point, coord, subpixel) = preview.map_or_else(
+        || {
             let (x, y) = absolute_leptons_to_screen(position.x, position.y, position.z);
             ([x, y], [position.x, position.y, position.z], false)
-        });
+        },
+        |p| (p.point, p.coord, p.subpixel),
+    );
     let subpixel_flags = if subpixel {
         crate::render::draw_state::FX_SUBPIXEL
     } else {
         0
+    };
+    let (view_corner, view_size) = admission.corner_and_size();
+    let piece_visible = |p: &ObjectPieceInstance| {
+        super::helpers::in_view(
+            p.instance.position[0],
+            p.instance.position[1],
+            p.instance.size[0],
+            p.instance.size[1],
+            view_corner[0],
+            view_corner[1],
+            view_size[0],
+            view_size[1],
+            0.0,
+        )
     };
     let depth = crate::render::native_z::depth_for_row(
         point[1] + adjust_for_z_standard(coord[2]) as f32,
@@ -403,6 +433,11 @@ pub(crate) fn projectile_draw_instance_for_frame(
                 ..Default::default()
             },
         };
+        if let (Some(motion), Some(preview)) = (unit_motion, preview.as_ref())
+            && piece_visible(&piece)
+        {
+            motion.drawn_projectile(projectile.id(), preview);
+        }
         objects.object(parent, [piece]);
         return Some(());
     }
@@ -410,6 +445,9 @@ pub(crate) fn projectile_draw_instance_for_frame(
     let entry = atlas?.projectile_sprite(type_id, kind, frame, scheme)?;
     let (ground_z, deck_z) = super::foot_depth::floor_probe(terrain, coord[0], coord[1])
         .or_else(|| super::foot_depth::floor_probe(terrain, position.x, position.y))?;
+    let shadow_projector = unit_motion
+        .zip(preview)
+        .map(|(motion, preview)| move |surface_z| motion.projectile_shadow_point(&preview, surface_z));
     let geometry = geometry_at(
         point,
         coord[2],
@@ -417,42 +455,54 @@ pub(crate) fn projectile_draw_instance_for_frame(
         deck_z,
         projectile.on_bridge(),
         kind.shadow,
+        shadow_projector,
     );
-    let pieces = geometry
+    let mut visible = false;
+    let pieces: Vec<ObjectPieceInstance> = geometry
         .shadow
         .map(|shadow| (TerrainPiece::Shadow, shadow))
         .into_iter()
         .chain(std::iter::once((TerrainPiece::Body, geometry.body)))
-        .map(|(piece, geometry)| ObjectPieceInstance {
-            target: ObjectTexture::SpriteAtlasEdit(entry.page as usize, piece),
-            render_z: RenderZPolicy::ReadOnly,
-            instance: SpriteInstance {
-                position: [
-                    geometry.point[0] + entry.offset_x,
-                    geometry.point[1] + entry.offset_y,
-                ],
-                size: entry.pixel_size,
-                uv_origin: entry.uv_origin,
-                uv_size: entry.uv_size,
-                source_palette: entry.source_palette,
-                depth,
-                tint: crate::map::lighting::DEFAULT_TINT,
-                // The shadow darkens through the theater Convert (`0x00468308..
-                // 0x00468374`); only the body takes the type's Convert.
-                palette_light: match piece {
-                    TerrainPiece::Shadow => PaletteLight::plain(53, 1000),
-                    _ => bullet_shp_palette_light(kind, scheme_rgb),
-                },
-                alpha: 1.0,
-                draw_state: crate::render::draw_state::DrawState {
-                    fx_flags: subpixel_flags,
+        .map(|(piece, geometry)| {
+            let built = ObjectPieceInstance {
+                target: ObjectTexture::SpriteAtlasEdit(entry.page as usize, piece),
+                render_z: RenderZPolicy::ReadOnly,
+                instance: SpriteInstance {
+                    position: [
+                        geometry.point[0] + entry.offset_x,
+                        geometry.point[1] + entry.offset_y,
+                    ],
+                    size: entry.pixel_size,
+                    uv_origin: entry.uv_origin,
+                    uv_size: entry.uv_size,
+                    source_palette: entry.source_palette,
+                    depth,
+                    tint: crate::map::lighting::DEFAULT_TINT,
+                    // The shadow darkens through the theater Convert (`0x00468308..
+                    // 0x00468374`); only the body takes the type's Convert.
+                    palette_light: match piece {
+                        TerrainPiece::Shadow => PaletteLight::plain(53, 1000),
+                        _ => bullet_shp_palette_light(kind, scheme_rgb),
+                    },
+                    alpha: 1.0,
+                    draw_state: crate::render::draw_state::DrawState {
+                        fx_flags: subpixel_flags,
+                        ..Default::default()
+                    },
+                    z_adjust: geometry.z_adjust as f32,
+                    z_gradient: 0,
                     ..Default::default()
                 },
-                z_adjust: geometry.z_adjust as f32,
-                z_gradient: 0,
-                ..Default::default()
-            },
-        });
+            };
+            visible |= piece_visible(&built);
+            built
+        })
+        .collect();
+    if let (Some(motion), Some(preview)) = (unit_motion, preview.as_ref())
+        && visible
+    {
+        motion.drawn_projectile(projectile.id(), preview);
+    }
     objects.object(parent, pieces);
     Some(())
 }

@@ -1075,6 +1075,18 @@ impl LocalFramePacer {
         }
     }
 
+    /// Whether recently measured ticks are lightweight enough to finish inline
+    /// after VSync acquire without risking a main-thread stall: requires at
+    /// least one measurement and checks the worst (max) of recent inline and
+    /// worker tick times against `limit`.
+    pub fn lightweight_inline_fits(&self, limit: Duration) -> bool {
+        let worst = match (self.inline_frame_cost, self.lent_frame_cost) {
+            (Some(inline), Some(lent)) => Some(inline.max(lent)),
+            (inline, lent) => inline.or(lent),
+        };
+        worst.is_some_and(|cost| cost <= limit)
+    }
+
     pub fn debug_speed(&self) -> u8 {
         self.debug_speed
     }
@@ -1774,6 +1786,13 @@ mod tests {
         );
         let second = pacer.motion_interval(3).expect("chained interval");
         assert_eq!(second.start, first.start + first.duration);
+        // Lightweight post-acquire inline guard requires measurements and checks max cost.
+        let limit = Duration::from_millis(8);
+        assert!(!pacer.lightweight_inline_fits(limit));
+        pacer.record_frame_cost(Duration::from_millis(4), true);
+        assert!(pacer.lightweight_inline_fits(limit));
+        pacer.record_frame_cost(Duration::from_millis(20), false);
+        assert!(!pacer.lightweight_inline_fits(limit));
     }
 
     fn push_receipt(at: Instant, frame: u32) -> SequencedTiming {

@@ -687,8 +687,10 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
         // (`NormalZAdjust - AdjustForZ(Z)`), so its body, bib, anims and
         // turret sort and clip against the height they are drawn at.
         let lift_px = crate::render::locomotor_visual::screen_lift_px(entity, high_terrain);
-        let subpixel =
-            placement.is_some() && input.motion.is_some_and(|motion| motion.uses_subpixel());
+        let subpixel = placement
+            .as_ref()
+            .is_some_and(|p| p.sample.is_translating())
+            && input.motion.is_some_and(|motion| motion.uses_subpixel());
         let mut draw_decision = draw_decision;
         if subpixel {
             draw_decision.state.fx_flags |= crate::render::draw_state::FX_SUBPIXEL;
@@ -1827,8 +1829,12 @@ fn shp_shadow_half(
     instance.uv_size = shadow_entry.uv_size;
     instance.source_palette = shadow_entry.source_palette;
     // Both ordinary shadow arms clear body translucency and use intensity
-    // 1000/colour word0 (706490..7064AC,706568..70657F).
-    instance.draw_state = DrawState::default();
+    // 1000/colour word0 (706490..7064AC,706568..70657F), while preserving
+    // subpixel placement so embedded shadows move in lockstep with the body.
+    instance.draw_state = DrawState {
+        fx_flags: body_instance.draw_state.fx_flags & crate::render::draw_state::FX_SUBPIXEL,
+        ..Default::default()
+    };
     instance.palette_light = instance
         .palette_light
         .with_brightness(1000)

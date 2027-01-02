@@ -1216,7 +1216,10 @@ pub(crate) fn unit_visitor<'a>(
                 };
                 let interp_z = pos.z();
                 let mut draw_state = draw_decision.state;
-                let subpixel = geometry.sample.is_some() && motion.uses_subpixel();
+                let subpixel = geometry
+                    .sample
+                    .is_some_and(|sample| sample.is_translating())
+                    && motion.uses_subpixel();
                 if subpixel {
                     draw_state.fx_flags |= crate::render::draw_state::FX_SUBPIXEL;
                 }
@@ -3095,9 +3098,11 @@ fn composite_draw_bounds(
         top = top.min(anchor[1] + entry.offset_y);
         bottom = bottom.max(anchor[1] + entry.offset_y + entry.pixel_size[1]);
         if let Some(mut bounds) = entry.native_draw_bounds {
-            // Draw anchors are integer pixels in the native cached blit.
-            bounds[0] += anchor[0].round() as i32;
-            bounds[1] += anchor[1].round() as i32;
+            // Draw anchors are integer pixels in the native cached blit;
+            // use floor(v + 0.5) so individual and grouped voxel bounds match
+            // on half-pixel ties.
+            bounds[0] += (anchor[0] + 0.5).floor() as i32;
+            bounds[1] += (anchor[1] + 0.5).floor() as i32;
             crate::util::rect::union_native_draw_bounds(&mut native, bounds);
         } else {
             all_native = false;

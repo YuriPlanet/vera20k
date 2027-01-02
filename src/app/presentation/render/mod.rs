@@ -299,16 +299,12 @@ pub fn render_game<S>(
                 .sampling()
         })
         .and_then(|follow_id| {
-            let rt = state.match_state.sim_runtime.presentation()?;
-            if !rt.simulation.entities().is_selected(follow_id) {
-                return None;
-            }
             let frame = state
                 .match_state
                 .match_presentation
                 .frame(state.match_state.sim_runtime)?;
             let entity = frame.object(follow_id)?;
-            if !entity.is_object_alive() {
+            if !entity.is_object_alive() || !entity.selected {
                 return None;
             }
             state

@@ -1456,8 +1456,7 @@ fn advance_in_game_runtime_mode(
         let post_acquire_inline = prefer_inline_lightweight
             && !hashes_state
             && !super::sim_host::sim_thread_always()
-            && pacer.expected_frame_cost()
-                <= state.platform.redraw_gate.picture_interval() / 2;
+            && pacer.lightweight_inline_fits(state.platform.redraw_gate.picture_interval() / 2);
         let inline = frame_ticks_inline(
             frame_stepping
                 || matches!(mode, RuntimeAdvanceMode::ExactOneStep)

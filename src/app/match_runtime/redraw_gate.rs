@@ -108,9 +108,17 @@ pub fn screen_picture_cadence(
         return (PICTURE_INTERVAL, Duration::ZERO);
     };
     let refresh = Duration::from_nanos(1_000_000_000_000 / u64::from(millihertz));
+    // Lock onto exact integer multiples of the display refresh only when a
+    // multiple falls cleanly near the ~60 Hz power cap (e.g., 60 Hz -> 1x,
+    // 120 Hz -> 2x, 180 Hz -> 3x, 240 Hz -> 4x). Rates like 90 Hz or 144 Hz
+    // without a ~60 Hz divisor keep `PICTURE_INTERVAL` rather than inflating
+    // draw rate above the cap or dropping to 45/48 FPS.
     let div = ((PICTURE_INTERVAL.as_nanos() + refresh.as_nanos() / 2) / refresh.as_nanos()).max(1)
         as u32;
     let target = refresh.saturating_mul(div);
+    if target < Duration::from_millis(15) || target > Duration::from_millis(18) {
+        return (PICTURE_INTERVAL, Duration::ZERO);
+    }
     if draw_work > target / 2 {
         return (PICTURE_INTERVAL, Duration::ZERO);
     }
@@ -262,6 +270,10 @@ pub enum ProbeVerdict {
 struct LastDraw {
     started: Instant,
     limits: DrawLimits,
+    /// Nominal cadence grid deadline advancing by `limits.picture` per draw,
+    /// independent of any early-wake VSync lead so immediate acquisition can
+    /// never exceed the intended draw rate.
+    nominal_due: Instant,
     /// The earliest the next draw of a changed picture may start. Under the
     /// same picture limit draws keep a grid of that limit: a draw that
     /// started late does not push the next one back, which would hold a
@@ -273,17 +285,30 @@ struct LastDraw {
 }
 
 /// When the draw after one that started at `started` under `limits` may
-/// start, following `previous`'s grid ([`LastDraw::picture_due`]).
-fn next_picture_due(previous: Option<LastDraw>, started: Instant, limits: DrawLimits) -> Instant {
-    let fresh = started + limits.picture;
-    match previous {
+/// start, following `previous`'s nominal grid ([`LastDraw::nominal_due`]),
+/// with optional VSync early-wake `vsync_lead` applied only to the wake time.
+fn next_picture_due(
+    previous: Option<LastDraw>,
+    started: Instant,
+    limits: DrawLimits,
+    vsync_lead: Duration,
+) -> (Instant, Instant) {
+    let lead = vsync_lead.min(limits.picture / 2);
+    let fresh_nominal = started + limits.picture;
+    let nominal_due = match previous {
         Some(previous)
             if previous.limits.picture == limits.picture && !limits.picture.is_zero() =>
         {
-            (previous.picture_due + limits.picture).clamp(started + limits.picture / 2, fresh)
+            (previous.nominal_due + limits.picture)
+                .clamp(started + limits.picture / 2, fresh_nominal + lead)
         }
-        _ => fresh,
-    }
+        _ => fresh_nominal,
+    };
+    let picture_due = nominal_due
+        .checked_sub(lead)
+        .unwrap_or(started)
+        .max(started + limits.picture / 2);
+    (nominal_due, picture_due)
 }
 
 #[derive(Debug, Default)]
@@ -399,14 +424,11 @@ impl RedrawGate {
         self.pointer_since_present = false;
         self.redraw_held = false;
         self.presented = still;
-        let picture_due = if !vsync_lead.is_zero() {
-            started + limits.picture.saturating_sub(vsync_lead)
-        } else {
-            next_picture_due(self.last_draw, started, limits)
-        };
+        let (nominal_due, picture_due) = next_picture_due(self.last_draw, started, limits, vsync_lead);
         self.last_draw = Some(LastDraw {
             started,
             limits,
+            nominal_due,
             picture_due,
         });
     }
@@ -500,11 +522,15 @@ impl RedrawGate {
             .pointer
             .filter(|_| self.pointer_since_present)
             .map(|limit| last.started + limit);
-        [Some(last.picture_due), pointer]
+        let wake = [Some(last.picture_due), pointer]
             .into_iter()
             .flatten()
             .filter(|at| *at > now)
-            .fold(service, Instant::min)
+            .fold(service, Instant::min);
+        if wake < service {
+            self.next_probe = Some(wake);
+        }
+        wake
     }
 }
 
@@ -769,30 +795,50 @@ mod tests {
     }
 
     #[test]
-    fn vsync_cadence_locks_120hz_to_steady_two_refresh_steps() {
+    fn vsync_cadence_locks_120hz_without_exceeding_60fps_or_missing_probe_wake() {
         let profile = RetailOptionsProfile::default();
         let refresh = Duration::from_nanos(1_000_000_000_000 / 120_000);
         let (interval, lead) =
             screen_picture_cadence(&profile, false, Duration::from_millis(2), || Some(120_000));
         assert_eq!(interval, refresh * 2);
         assert_eq!(lead, refresh / 4);
+        // Non-60Hz-divisor high refresh rates (90 Hz, 144 Hz) keep PICTURE_INTERVAL
+        // instead of exceeding the 60 Hz cap or dropping to 45/48 FPS.
+        assert_eq!(
+            screen_picture_cadence(&profile, false, Duration::from_millis(2), || Some(90_000)),
+            (PICTURE_INTERVAL, Duration::ZERO)
+        );
+        assert_eq!(
+            screen_picture_cadence(&profile, false, Duration::from_millis(2), || Some(144_000)),
+            (PICTURE_INTERVAL, Duration::ZERO)
+        );
 
         let mut gate = RedrawGate::default();
         let limits = DrawLimits {
             picture: interval,
             pointer: None,
         };
-        let mut t = Instant::now();
-        for _ in 0..20 {
-            gate.record_presented_with_lead(None, t, limits, lead);
-            // Still blocked at 1 refresh (8.33 ms) so it cannot alternate 1/2 refreshes.
-            assert_eq!(gate.next_pass(t + refresh), NextPass::Probe);
-            // Ready slightly before 2 refreshes so VSync lands cleanly on every 2nd refresh.
-            assert_eq!(
-                gate.next_pass(t + interval - lead),
-                NextPass::Draw
-            );
-            t += interval;
-        }
+        // Even if surface acquisition returns immediately at the early wake
+        // (no VSync block), the nominal grid holds steady at 60 FPS (2*refresh)
+        // instead of shrinking to (2*refresh - lead) on every frame.
+        let t0 = Instant::now();
+        gate.record_presented_with_lead(None, t0, limits, lead);
+        let first_wake = gate.probe_wake(t0 + refresh, None);
+        assert_eq!(first_wake, t0 + interval - lead);
+        assert!(
+            gate.probe_due(first_wake),
+            "early picture wake must also advance next_probe"
+        );
+        gate.record_presented_with_lead(None, first_wake, limits, lead);
+        // Next draw is held for a full `interval` after `first_wake` (60 FPS),
+        // never shrinking to `interval - lead` on repeated immediate acquires.
+        assert_eq!(
+            gate.next_pass(first_wake + interval - Duration::from_micros(1)),
+            NextPass::Probe
+        );
+        assert_eq!(gate.next_pass(first_wake + interval), NextPass::Draw);
+        let second_wake = gate.probe_wake(first_wake + interval - Duration::from_millis(2), None);
+        assert_eq!(second_wake, first_wake + interval);
+        assert!(gate.probe_due(second_wake));
     }
 }

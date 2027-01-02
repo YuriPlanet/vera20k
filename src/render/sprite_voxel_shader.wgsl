@@ -201,7 +201,7 @@ fn group_vertex(idx: u32, group: GroupInstance) -> VertexOutput {
     } else {
         sprite.position = group.center + geom.xy;
         sprite.fx_flags = subpixel_flag;
-        sprite.z_rect = vec2f(round(group.center.y) + rects.x, rects.y);
+        sprite.z_rect = vec2f(floor(group.center.y + 0.5) + rects.x, rects.y);
     }
     // Leave boundary pixels to the normal projection and scissor.
     let corner = sprite.position - camera.camera_pos;

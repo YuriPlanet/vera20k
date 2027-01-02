@@ -2859,6 +2859,7 @@ impl App {
         // lurch forward on the next one.
         let post_acquire_due = !unchanged
             && !focus_frozen
+            && !state.platform.window_events_held()
             && hidden_run.is_none()
             && shell_capture.is_none()
             && !shell_capture_owns_simulation
