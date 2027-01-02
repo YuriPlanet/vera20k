@@ -1085,12 +1085,14 @@ pub(crate) fn plan_with_roster(
         && money.saturating_sub(situation.building_reserve) >= 5000;
     let mut wing = 0;
     let mut air_screen_count = 0;
+    let mut answers = [0i64; 2];
     let mut hunters = 0;
     if reserve_for_counters {
         for id in super::supply::supplied(sim, view, profiles, |u| u.kind.fights()) {
             let Some(p) = profiles.get(id) else { continue };
             wing += i64::from(p.sustained_raider()
                 && sim.interner().object_type(id, rules).is_some_and(|ty| ty.ammo <= 0));
+            if let Some(role) = land_answer(p, &controllers) { answers[role] += 1; }
             hunters += i64::from(drone(p) && p.immune_psionics);
             air_screen_count += i64::from(p.kind == Kind::Vehicle && p.hits_air());
         }
@@ -1505,7 +1507,8 @@ pub(crate) fn plan_with_roster(
             {
                 let applied = if entry.3.is_some() { 100 } else { siege_applied };
                 entry.0 = siege_opportunity(entry.0, applied);
-            } else if needs_armor && kind == UnitChoiceKind::Unit && line_vehicle(profile) {
+            } else if needs_armor && kind == UnitChoiceKind::Unit && line_vehicle(profile)
+                && (!pressure || land_answer(profile, &controllers).is_some()) {
                 entry.0 = entry.0.saturating_mul(2);
             }
             if prep && profile.chrono_striker && money >= cost {
@@ -1544,8 +1547,7 @@ pub(crate) fn plan_with_roster(
             }
             if pressure && entry.0>0 && (profile.hits_ground() || drone(profile)) {
                 let immune = profile.immune_psionics;
-                let favorable = controllers.iter().any(|q| profile.rate_vs(q)>0
-                    && (immune || profile.ground_range>q.ground_range));
+                let favorable = land_answer(profile, &controllers).is_some();
                 let fast_wing = airborne_infantry(profile) && profile.speed > 6
                     && profile.ground_range > 3;
                 let factor = if fast_wing && air_gap && mobile_air_count < 24 { 190 }
@@ -1652,6 +1654,11 @@ pub(crate) fn plan_with_roster(
                             ).admits(false))
                     }).count() as i64;
                     counter_share(hunters, hosts.min(drones_most))
+                } else if let Some(role) = land_answer(p, &controllers) {
+                    // A small ranged battery and an immune screen can
+                    // share the queue with air cover and airborne raiders.
+                    let need = (slots + captures).clamp(3, 10);
+                    counter_share(answers[role], if role == 0 { need } else { (need + 1) / 2 })
                 } else if p.sustained_raider() && ty.ammo <= 0 {
                     counter_share(wing, wing_goal)
                 } else { None };
@@ -2154,6 +2161,18 @@ mod tests;
 #[path = "raid_land_first_tests.rs"]
 mod raid_land_first_tests;
 
+// Separate a land gun's actual reach against each controller from
+// its best weapon against unrelated armor. Immunity also lets it close.
+fn land_answer(gun: &Profile, controllers: &[&Profile]) -> Option<usize> {
+    if gun.kind != Kind::Vehicle || gun.flies || gun.naval || gun.parasite || gun.speed <= 0
+        || gun.repairs() || gun.gunner || gun.open_topped || !gun.hits_land {
+        return None;
+    }
+    controllers.iter().any(|c| gun.vs_plain[c.armor] > 0
+        && (gun.immune_psionics || gun.damaging_range[c.armor] >= c.ground_range.saturating_add(2)))
+        .then_some(usize::from(gun.immune_psionics))
+}
+
 fn control_pressure(slots: i64, captives: i64) -> bool {
     slots + captives >= 3
 }
@@ -2219,4 +2238,23 @@ fn gunship_wing_grows_past_a_third_without_crowding_out_the_army() {
     assert!(wing_room(20, 22000, 50000, true));
     assert!(wing_room(24, 26400, 60000, false));
     assert!(!wing_room(36, 39600, 90000, false));
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn counter_armor_uses_actual_reach_or_immunity_and_drops_lost_capabilities() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else { return };
+    let rules = &retail.rules;
+    let profile = |id| Profile::of(rules.object(id).unwrap(), rules);
+    let control = profile("YURI");
+    let targets = [&control];
+    assert_eq!(land_answer(&profile("MTNK"), &targets), None);
+    let mut ranged = profile("SREF");
+    assert_eq!(land_answer(&ranged, &targets), Some(0));
+    ranged.damaging_range[control.armor] = control.ground_range + 1;
+    assert_eq!(land_answer(&ranged, &targets), None);
+    ranged.immune_psionics = true;
+    assert_eq!(land_answer(&ranged, &targets), Some(1));
+    ranged.vs_plain[control.armor] = 0;
+    assert_eq!(land_answer(&ranged, &targets), None);
 }
