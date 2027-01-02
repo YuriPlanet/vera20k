@@ -758,16 +758,7 @@ fn compute_one_mover(
             .terrain
             .and_then(|t| t.bridge_spans())
             .is_some_and(|spans| {
-                (-2..=2).any(|dx| {
-                    (-2..=2).any(|dy| {
-                        !spans
-                            .column((
-                                entity.position.rx().wrapping_add_signed(dx),
-                                entity.position.ry().wrapping_add_signed(dy),
-                            ))
-                            .is_empty()
-                    })
-                })
+                spans.within_two_cells((entity.position.rx(), entity.position.ry()))
             })
     {
         return Decision::Ordered(MovePlan::Deferred);
