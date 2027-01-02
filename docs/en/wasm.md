@@ -93,10 +93,11 @@ subfolders. Browsers with only a directory input provide the file list up front.
 Click Play game to copy game resources. An online host can share the selected map
 and its preview with the room. Other game resources stay on this device.
 Audio is prepared in that click to satisfy browser autoplay
-policy. At each start the page copies the chosen files into its origin private
-file system and the engine reads them from there as the game asks
-([Game files](#game-files)), so an installation needs as much free disk space
-and no more memory than the game uses.
+policy. On first start (or after choosing a different folder) the page copies the
+chosen files into its origin private file system and records a completion marker so
+subsequent visits can launch directly in one click without re-copying. The engine
+reads them from browser storage on demand ([Game files](#game-files)), so an
+installation needs as much free disk space and no more memory than the game uses.
 
 The host installs `Maps/Arctic_Circle_16_Ice_Passages.map` into the browser
 profile on first use. Serve the `Maps/` and `assets/` folders beside the page. Players' edits
@@ -112,7 +113,8 @@ and keeps only the latest closed diagnostic replay segment in a separate Indexed
 database on this origin. Download the latest from **Local diagnostic replays**;
 these files are never restored into the engine or uploaded. Normal exit waits
 for both queues. A custom host that does not register a replay callback discards
-these segments. The copied retail files are replaced at each start.
+these segments. Imported retail copies stay in browser storage across visits until
+cleared or replaced by choosing a different folder.
 
 On browsers that support the File System Access API, **Remember this folder on
 this device** saves a read handle in a separate `vera20k-wasm-launcher` database.

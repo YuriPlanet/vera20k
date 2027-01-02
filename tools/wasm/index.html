@@ -4,6 +4,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <title>VERA20K</title>
+<link rel="icon" href="./assets/favicon.png" type="image/png">
 <style>
   @font-face {
     font-family: "Chakra Petch";
@@ -464,11 +465,14 @@
     color: #160c02;
     font-size: 15px;
     letter-spacing: 0.04em;
+    text-decoration: none;
   }
   .btn-primary:hover:not(:disabled) {
     filter: brightness(1.07);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), 0 8px 24px rgba(234, 176, 73, 0.28);
     transform: translateY(-1px);
+    color: #160c02;
+    text-decoration: none;
   }
   .btn-secondary {
     padding: 0 19px;
@@ -808,11 +812,12 @@
 
           <button class="btn-secondary" id="where-link" type="button" data-i18n="helpHeading">Where is my folder?</button>
           <button class="btn-secondary" id="change-folder" type="button" hidden data-i18n="changeFolder">Change folder</button>
+          <a class="btn-primary" id="download-app" href="https://vera20k.org/#download" target="_blank" rel="noopener" hidden data-i18n="downloadApp">Download desktop / Android app</a>
         </div>
 
         <div class="progress-panel" id="progress-panel" hidden>
           <div class="prog-top">
-            <strong data-i18n="copyingTitle">Copying to browser storage</strong>
+            <strong id="progress-title" data-i18n="copyingTitle">Copying to browser storage</strong>
             <span id="progress-count"></span>
           </div>
           <div class="progress" id="progress"><div></div></div>
@@ -857,6 +862,7 @@
       <ul>
         <li data-i18n-html="help1">Pick the Yuri’s Revenge install folder: the one that contains <code>ra2md.mix</code> and <code>ra2.mix</code>.</li>
         <li data-i18n-html="help2">Steam / EA app installs usually live under <code>Command and Conquer Red Alert II</code> in the library folder.</li>
+        <li data-i18n-html="helpStore">Need the game files? <em>Command &amp; Conquer: The Ultimate Collection</em> is available on Steam and the EA app. Extract any <code>.zip</code> archive first before choosing the folder.</li>
         <li data-i18n="help3">Choose just the game folder. The launcher reads game resources from it and its subfolders and copies them into browser storage when you start.</li>
         <li data-i18n="help4">Online hosts can share the selected map and its preview with the room. Other game resources stay on this device.</li>
         <li data-i18n="helpPrivacy">Remembering a folder is optional. You can clear imported copies here and revoke folder permissions in your browser’s site settings.</li>

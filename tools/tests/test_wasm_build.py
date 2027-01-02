@@ -34,6 +34,7 @@ class WasmBuildTests(unittest.TestCase):
             referenced = set(re.findall(r'\./(assets/[^"\')]+)', page))
             self.assertTrue(referenced)
             expected_assets = {
+                'assets/favicon.png',
                 'assets/hero.webp', 'assets/logo.webp', 'assets/yuriplanet.svg',
                 'assets/fonts/chakra-petch-700-latin.woff2',
                 'assets/fonts/chakra-petch-700-latin-ext.woff2',
@@ -49,7 +50,8 @@ class WasmBuildTests(unittest.TestCase):
                 self.assertTrue((output / asset).is_file(), asset)
             self.assertFalse(any(p.name.startswith('.') for p in (output / 'assets').rglob('*')))
             host_js = (output / 'host.js').read_text(encoding='utf-8')
-            self.assertIn('try {\n    await init();\n    if (engine.initThreadPool) {', host_js)
+            self.assertEqual(host_js.count('await init();'), 1)
+            self.assertRegex(host_js, r'await init\(\);\n\s+if \(engine\.initThreadPool\) \{')
             self.assertFalse((output / 'lan_rtc.js').exists())
             package_host(network, output, True, lan=True)
             self.assertIn("import './lan_rtc.js';", (output / 'host.js').read_text())

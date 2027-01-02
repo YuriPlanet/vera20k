@@ -30,7 +30,7 @@ function fixture() {
         },
     });
     let source = readFileSync(path.join(__dirname, '../host.js'), 'utf8').replace(/\r\n/g, '\n').replace(/^import .*\n/gm, '');
-    source = source.slice(0, source.indexOf('try {\n    await init();'));
+    source = source.slice(0, source.indexOf('// --- Startup ---'));
     vm.runInContext(source + '\nglobalThis.api = {finishExit, show, persist, recordReplay, startReplayCapture, drainReplays() {return replayQueue;}, setDatabase(db) {database = db;}, setReplayDatabase(db) {replayDb = db;}};', context);
     context.api.setDatabase({transaction() {
         const tx = {objectStore: () => ({put() {}})};
