@@ -108,10 +108,11 @@ das optionale Objekt über `ObjectType::phobos_tiberium_eater` bereit.
   Saves migrieren mit ungesetztem optionalen Objekt, ohne letzte Waffe, mit
   ungesetzten Drop-Crate-Überschreibungen und ungestartetem Timer. Das
   zusammengeführte Layout `0xEA5A_0CDF` folgt sowohl diesem Writer als auch dem
-  Phobos-Warhead-Writer.
-- Der Digest-Teil `phobos-tiberium-eater-v1` hängt in Layout `0xB5A1_0EB6` am
-  Ende von `LATER_PARTS`, nennt die `TiberiumEater.*`-Schlüssel und faltet jeden
-  Typ mit optionalem Objekt, wenn Phobos spielt.
+  Phobos-Warhead-Writer; das aktuelle zusammengeführte Layout `0xBF13_C35D`
+  verbindet es mit den vorgelagerten Brücken- und Deck-Befehls-Layouts.
+- Der Digest-Teil `phobos-tiberium-eater-v1` hängt am Ende von `LATER_PARTS`
+  unter dem aktuellen Layout `0xBF13_C35D`, nennt die `TiberiumEater.*`-Schlüssel
+  und faltet jeden Typ mit optionalem Objekt, wenn Phobos spielt.
 - Regressionstests: `rules::phobos_tiberium_eater_tests` (Feldlesen,
   Erzeugen/Zerstören, geschichtete Durchgänge, Zellwachstum und Animationslisten)
   und `sim::phobos_tiberium_eater::tests` (Gutschrift, Anzeige, Animationsauswahl

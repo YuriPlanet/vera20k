@@ -163,7 +163,9 @@ fn state(sim: &Simulation) -> Value {
         .unwrap();
     let nav = actor.navigation.nav_com().map(|target| match target {
         NavTargetRef::Cell { rx, ry } => [rx, ry],
-        NavTargetRef::Object { .. } => panic!("Hunt's supplied base is a Cell"),
+        NavTargetRef::Object { .. } | NavTargetRef::Deck { .. } => {
+            panic!("Hunt's supplied base is a Cell")
+        }
     });
     let xyz = |coord: Option<DriveCoord>| {
         let coord = coord.unwrap_or(ZERO);

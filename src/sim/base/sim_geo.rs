@@ -615,6 +615,15 @@ pub fn query_surface_z(
     on_bridge: bool,
 ) -> Result<i32, String> {
     let cell = cells.lookup_world(point.x, point.y);
+    if on_bridge && let Some(spans) = cells.terrain().bridge_spans() {
+        let p = cells.coord(cell);
+        if spans
+            .level_at_z((p.0 as u16, p.1 as u16), point.z)
+            .is_some()
+        {
+            return Ok(point.z);
+        }
+    }
     if on_bridge && let Some(deck) = corrected_deck_z(cells.terrain(), cell) {
         return Ok(deck);
     }
@@ -643,6 +652,12 @@ pub fn query_object_cell_height(
     on_bridge: bool,
 ) -> i32 {
     let cell = query_object_cell(cells, physical);
+    if on_bridge && let Some(spans) = cells.terrain().bridge_spans() {
+        let p = cells.coord(cell);
+        if let Some(level) = spans.level_at_z((p.0 as u16, p.1 as u16), physical.z) {
+            return i32::from(level);
+        }
+    }
     if on_bridge && let Some(deck) = cells.terrain().corrected_high_bridge_deck_at(cell) {
         return i32::from(deck);
     }

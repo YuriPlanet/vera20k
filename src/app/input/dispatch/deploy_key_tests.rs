@@ -316,11 +316,12 @@ fn the_deploy_key_drops_a_low_priority_techno_beside_a_higher_one() {
 #[test]
 fn the_deploy_key_filters_high_priority_and_forbidden_types() {
     let rules = RuleSet::from_ini(&IniFile::from_str(
-        "[General]\nPhobos=yes\n[VehicleTypes]\n0=HIGH\n1=NORMAL\n2=LOW\n3=FORBID\n\
+        "[General]\nPhobos=yes\n[VehicleTypes]\n0=HIGH\n1=NORMAL\n2=LOW\n3=FORBID\n4=SELF\n\
          [HIGH]\nIsSimpleDeployer=yes\nHighDeployPriority=yes\n\
          [NORMAL]\nIsSimpleDeployer=yes\n\
          [LOW]\nIsSimpleDeployer=yes\nLowDeployPriority=yes\n\
-         [FORBID]\nIsSimpleDeployer=yes\nDeployForbidTypes=NORMAL\n",
+         [FORBID]\nIsSimpleDeployer=yes\nDeployForbidTypes=NORMAL\n\
+         [SELF]\nIsSimpleDeployer=yes\nDeployForbidTypes=SELF\n",
     ))
     .expect("deploy key rules");
     let mut sim = player_sim();
@@ -328,11 +329,13 @@ fn the_deploy_key_filters_high_priority_and_forbidden_types() {
         sim.spawn_object_limbo_at_height(type_id, "Americans", rx, 10, 0, 0, &rules)
             .expect("the deploy key fixture builds")
     };
-    let (high, normal, low, forbid) = (
+    let (high, normal, low, forbid, self_forbid, self_forbid_other) = (
         spawn("HIGH", 10),
         spawn("NORMAL", 11),
         spawn("LOW", 12),
         spawn("FORBID", 13),
+        spawn("SELF", 14),
+        spawn("SELF", 15),
     );
     let owner = sim.session().current_house();
     let filtered = |selection: &[u64], on: bool| {
@@ -373,6 +376,16 @@ fn the_deploy_key_filters_high_priority_and_forbidden_types() {
         filtered(&[forbid], false),
         [Command::DeployMcv { entity_id: forbid }],
         "a single-object selection is never filtered"
+    );
+    assert_eq!(
+        filtered(&[self_forbid, self_forbid_other], false),
+        [],
+        "a type whose DeployForbidTypes names itself is forbidden by its own selected type"
+    );
+    assert_eq!(
+        filtered(&[self_forbid, normal], false),
+        [Command::DeployMcv { entity_id: normal }],
+        "the self-forbidden type is skipped without filtering the other selected type"
     );
 }
 

@@ -78,7 +78,9 @@ pub(crate) fn set_walk_destination_coord(
         .as_mut()
         .expect("installed Move_To receiver");
     let mut coord = coord;
-    if (kind == LocomotorKind::Mech || coord != super::foot_coordinate::NULL_COORD)
+    if let Some(z) = ordered_deck_z(entity.navigation.nav_com(), coord) {
+        coord.z = z;
+    } else if (kind == LocomotorKind::Mech || coord != super::foot_coordinate::NULL_COORD)
         && let Some(terrain) = terrain
     {
         let cell = terrain.native_cell_identity(((coord.x / 256) as i16, (coord.y / 256) as i16));
@@ -127,16 +129,24 @@ pub(crate) fn retained_cell_coord(
     crate::sim::cell_rect::native_cell_ref(cells, identity).get_coords()
 }
 
+fn ordered_deck_z(target: Option<NavTargetRef>, coord: DriveCoord) -> Option<i32> {
+    let cell = ((coord.x / 256) as u16, (coord.y / 256) as u16);
+    Some(i32::from(target?.deck_level_at(cell)?) * crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS)
+}
+
 /// Shared destination-setter adjustment (Drive4AFD40 / Ship69F450). Each call
 /// receives raw caller XYZ, including already elevated Infantry GetCoords.
 pub(super) fn adjusted_destination(
+    target: Option<NavTargetRef>,
     mut coord: DriveCoord,
     terrain: Option<&ResolvedTerrainGrid>,
 ) -> Option<DriveCoord> {
     if coord == (DriveCoord { x: 0, y: 0, z: 0 }) {
         return None;
     }
-    if let Some(terrain) = terrain {
+    if let Some(z) = ordered_deck_z(target, coord) {
+        coord.z = z;
+    } else if let Some(terrain) = terrain {
         let rx = (coord.x / 256) as i16;
         let ry = (coord.y / 256) as i16;
         let cell = terrain.native_cell_identity((rx, ry));
@@ -267,7 +277,7 @@ pub fn nav_target_coordinate(
     )>,
 ) -> Result<DriveCoord, String> {
     let id = match target {
-        NavTargetRef::Cell { rx, ry } => {
+        NavTargetRef::Cell { rx, ry } | NavTargetRef::Deck { rx, ry, .. } => {
             return Ok(retained_cell_coord(
                 rx,
                 ry,
@@ -523,7 +533,7 @@ fn set_track_destination(
     {
         return false;
     }
-    let destination = adjusted_destination(destination, terrain);
+    let destination = adjusted_destination(entity.navigation.nav_com(), destination, terrain);
     let Some(loco) = entity.locomotor.as_mut() else {
         return false;
     };

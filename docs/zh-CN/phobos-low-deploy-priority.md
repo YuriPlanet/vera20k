@@ -1,7 +1,7 @@
 # 部署过滤（`LowDeployPriority`、`HighDeployPriority`、`DeployForbidTypes`）
 
-Phobos 的部署过滤让多选部署只保留最高优先级的类型，或让某类型在选中列表包含
-其禁止类型时跳过部署。
+Phobos 的部署过滤让多选部署只保留最高优先级的类型，或在某类型的
+`DeployForbidTypes` 包含选中列表中的任意类型（包括自身类型）时跳过该类型的部署。
 
 ```ini
 [Phobos]
@@ -40,8 +40,8 @@ Phobos 生效时所有单位类别都会读取这些键。`DeployForbidTypes` �
 否则任意选中类型没有 `LowDeployPriority=yes` 时为 `0`；否则为 `-1`（全部低
 优先级）。对每个当前对象：
 
-- 若另一个选中类型出现在其 `DeployForbidTypes` 中，不论客户端开关如何都跳过
-  部署事件；
+- 若任意选中类型（包括当前对象自身的类型）出现在其 `DeployForbidTypes` 中，
+  不论客户端开关如何都跳过部署事件；
 - `PriorityDeployFiltering=yes` 时，等级 `1` 会跳过没有 `HighDeployPriority=yes`
   的对象，等级 `>= 0` 会跳过 `LowDeployPriority=yes` 的对象。
 

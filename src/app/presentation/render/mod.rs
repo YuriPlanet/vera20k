@@ -1186,6 +1186,7 @@ pub fn render_game<S>(
             smudge_cuts: &world.smudge_cuts,
             smudge_pages: &world.smudge_pages,
             bridge_shadows: &world.bridge_body_shadow,
+            projected_bridge_shadow_count: world.projected_bridge_shadow_count,
             object_layers: &world.object_layers,
             fogged_objects: &world.fogged_objects,
             building_status_text: &world.building_status_text,

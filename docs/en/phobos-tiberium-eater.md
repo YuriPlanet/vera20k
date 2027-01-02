@@ -103,10 +103,12 @@ exposes the optional object as `ObjectType::phobos_tiberium_eater`.
   `Seldom::tiberium_eater_timer` (filled unstarted); older saves migrate with
   the optional object unset, no last weapon, drop-crate overrides unset and an
   unstarted timer. The merged layout `0xEA5A_0CDF` follows both this writer and
-  the Phobos warhead writer.
-- Digest part `phobos-tiberium-eater-v1` is appended to `LATER_PARTS` under
-  layout `0xB5A1_0EB6`, names the `TiberiumEater.*` keys and folds every type
-  carrying the optional object while Phobos plays.
+  the Phobos warhead writer; the current merged layout `0xBF13_C35D` combines
+  it with the upstream bridge and deck-order layouts.
+- Digest part `phobos-tiberium-eater-v1` is appended to the end of
+  `LATER_PARTS` under the current layout `0xBF13_C35D`, names the
+  `TiberiumEater.*` keys and folds every type carrying the optional object
+  while Phobos plays.
 - Regression tests: `rules::phobos_tiberium_eater_tests` (field reads,
   create/destroy state, layered passes, cell growth and animation lists) and
   `sim::phobos_tiberium_eater::tests` (credit, label, animation picks and RNG,

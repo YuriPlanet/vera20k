@@ -1,7 +1,8 @@
 # Deploy filtering (`LowDeployPriority`, `HighDeployPriority`, `DeployForbidTypes`)
 
 Phobos' deploy filter keeps a multi-object deploy selection to its highest
-priority types or skips types forbidden by another selected type.
+priority types or skips a type whose `DeployForbidTypes=` names any selected
+type, including its own.
 
 ```ini
 [Phobos]
@@ -43,8 +44,8 @@ any selected type has `HighDeployPriority=yes`, else `0` when any selected type
 does not have `LowDeployPriority=yes`, else `-1` (all low priority). For each
 current object:
 
-- if another selected type appears in its `DeployForbidTypes`, skip its deploy
-  event regardless of the client switch;
+- if any selected type (including the current object's own type) appears in its
+  `DeployForbidTypes`, skip its deploy event regardless of the client switch;
 - with `PriorityDeployFiltering=yes`, rank `1` skips objects without
   `HighDeployPriority=yes`, and any rank `>= 0` skips `LowDeployPriority=yes`
   objects.

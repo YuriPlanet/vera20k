@@ -88,8 +88,9 @@ VERA20K 在 `rules::phobos_tiberium_eater::PhobosTiberiumEaterState::apply_pass`
   `Seldom::phobos_drop_crate_type`（两者填充 `-1`）与
   `Seldom::tiberium_eater_timer`（填充未启动计时器）；旧存档迁移后可选对象未设置、
   无上一武器、掉箱覆盖未设置且计时器未启动。合并布局 `0xEA5A_0CDF` 同时位于
-  此 Writer 与 Phobos 弹头 Writer 之后。
-- 规则摘要部分 `phobos-tiberium-eater-v1` 追加在布局 `0xB5A1_0EB6` 的
+  此 Writer 与 Phobos 弹头 Writer 之后；当前合并布局 `0xBF13_C35D` 再将它与
+  上游桥梁及甲板指令布局合并。
+- 规则摘要部分 `phobos-tiberium-eater-v1` 追加在当前布局 `0xBF13_C35D` 的
   `LATER_PARTS` 末尾，覆盖 `TiberiumEater.*` 键，并在 Phobos 生效时折叠每个
   携带可选对象的类型。
 - 回归测试：`rules::phobos_tiberium_eater_tests`（字段读取、创建/销毁状态、

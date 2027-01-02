@@ -495,8 +495,9 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
         // the two zeroed parasite rules scalars, and the one-byte `None` tags for
         // that type's detached anim report and selection priority, the
         // empty dropship loadouts with the map's three absent dropship keys,
-        // and that type's MultiWeapon default flag, absent SelectCount, and
-        // three empty vectors (IsSecondary, base/elite Burst.FLH), plus its
+        // and that type's MultiWeapon default flag, absent SelectCount,
+        // three empty vectors (IsSecondary, base/elite Burst.FLH), and its
+        // absent Phobos infantry prone/deployed FLH table, plus its
         // PhobosWeaponSelection defaults (13 four-byte IDs, five empty vectors,
         // four absent option tags, three flags and two four-byte NoAmmo values),
         // ReadMultiWeapon flag, two empty voice tables, and the type
@@ -512,6 +513,8 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
         // no player sign and Computer Takeover off, the one-byte `None`
         // tag for the absent saved LaserTrail payload, and the one-byte empty
         // Phobos TiberiumEater processed-type state.
+        // The terrain has no explicit spans and the occupation grid has
+        // no elevated cells. This fixture has no live bridge runtime.
         let loadouts = crate::sim::dropship_loadout::DropshipLoadouts::default();
         assert_eq!(
             bytes.len(),
@@ -549,8 +552,18 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
                 + NONE_OPTION.len()
                 + 4
                 + 1
+                + NONE_OPTION.len()
+                + NONE_OPTION.len()
+                + EMPTY_MAP.len()
         );
-        GameSnapshot::load_with_resources(&bytes).unwrap();
+        let restored = GameSnapshot::load_with_resources(&bytes).unwrap();
+        assert!(restored.sim.bridge_state().is_none());
+        assert!(
+            restored
+                .sim
+                .resolved_terrain()
+                .is_none_or(|t| t.bridge_spans().is_none())
+        );
     });
 }
 

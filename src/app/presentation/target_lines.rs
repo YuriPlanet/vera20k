@@ -419,7 +419,9 @@ pub(crate) fn action_line_endpoints(
     );
     // Foot4DC205..4DC27A keeps target+48 Z unless the in-Size cell has flag100.
     // Use the movement surface there, including the bridge correction over dips.
-    if sim.map_cell_in_bounds(end_cell)
+    if let Some(ordered) = crate::sim::movement::ground_pose::deck_destination(nav_target) {
+        end = ordered;
+    } else if sim.map_cell_in_bounds(end_cell)
         && let Some(cells) = cells
         && cells.flags(cells.lookup_world(end.x, end.y)) & 0x100 != 0
     {
@@ -726,6 +728,36 @@ mod tests {
     use crate::sim::combat::TargetKind;
     use crate::sim::components::NavTargetRef;
     use crate::sim::game_entity::GameEntity;
+
+    #[test]
+    fn bridge_action_line_ends_on_the_ordered_deck() {
+        let (mut sim, rules, _) = crate::sim::world::entry_test_fixture::crossing_fixture();
+        let id = sim
+            .spawn_object("MTNK", "Americans", 12, 18, 0, &rules)
+            .unwrap();
+        let mut ends = Vec::new();
+        for level in [4, 8] {
+            let order = crate::sim::command::Command::MoveToDeck {
+                entity_id: id,
+                target_rx: 16,
+                target_ry: 18,
+                level,
+            };
+            assert!(sim.apply_command("Americans", &order, Some(&rules)));
+            let cells = sim.resolved_terrain().map(NativeCellQuery::isolated);
+            let line = action_line_endpoints(
+                sim.entities().get(id).unwrap(),
+                false,
+                &sim,
+                Some(&rules),
+                cells.as_ref(),
+            )
+            .unwrap();
+            ends.push(line.end);
+        }
+        assert_eq!(ends[0].x, ends[1].x);
+        assert_eq!(ends[0].y - ends[1].y, 60.);
+    }
 
     fn sim_with_selected_unit_that_has_attack_and_move() -> Simulation {
         let mut sim = Simulation::new();

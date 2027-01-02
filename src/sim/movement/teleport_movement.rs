@@ -697,7 +697,8 @@ pub(crate) fn teleport_move_to(
                 };
                 let target_id = match reference {
                     crate::sim::components::NavTargetRef::Object { id } => id,
-                    crate::sim::components::NavTargetRef::Cell { .. } => return false,
+                    crate::sim::components::NavTargetRef::Cell { .. }
+                    | crate::sim::components::NavTargetRef::Deck { .. } => return false,
                 };
                 let Some(target) = substrate.entities.get(target_id) else {
                     return false;

@@ -116,7 +116,8 @@ fn manual_hold(command: &Command) -> ManualHold<'_> {
         | C::SetGameSpeed { .. } | C::LiveGameSpeed { .. } | C::SetLatencyFudge { .. } | C::OpenOptions
         | C::Cheer | C::ModuleMessage { .. } | C::Ally { .. } | C::RemovePlayer { .. }
         | C::HandOver { .. } | C::Presence { .. } => ManualHold::Nothing,
-        C::Move { entity_id, .. } | C::MoveToObject { entity_id, .. } | C::Stop { entity_id }
+        C::Move { entity_id, .. } | C::MoveToDeck { entity_id, .. }
+        | C::MoveToObject { entity_id, .. } | C::Stop { entity_id }
         | C::AttackMove { entity_id, .. } | C::Guard { entity_id, .. } | C::DeployMcv { entity_id }
         | C::UndeployBuilding { entity_id } | C::SellBuilding { entity_id } | C::ToggleRepair { entity_id }
         | C::ToggleInfantryDeploy { entity_id } | C::Scatter { entity_id }

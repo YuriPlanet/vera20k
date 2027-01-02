@@ -356,6 +356,70 @@ fn move_together_keeps_click_and_distinct_members_on_the_wire() {
 }
 
 #[test]
+fn crossing_moves_preserve_distinct_levels_through_compression_and_cache_reuse() {
+    use crate::sim::command::{MegaMissionOrder, MegaMissionRecord, MegaMissionTarget};
+    let mut sender = EventPacketCodec::default();
+    let mut receiver = EventPacketCodec::default();
+    for frame in 42..45 {
+        let levels = if frame == 43 {
+            [8, 8, 4, 4]
+        } else {
+            [4, 4, 8, 8]
+        };
+        let orders = std::array::from_fn::<_, 4, _>(|i| MegaMissionRecord {
+            house_id: 1,
+            frame,
+            source_id: 5 + i as i32,
+            order: MegaMissionOrder::MoveToDeck {
+                target_x: 16,
+                target_y: 18,
+                level: levels[i],
+            },
+            auxiliary: MegaMissionTarget::Null,
+        });
+        let records = orders.map(|order| {
+            let mut record = CommandRecord::encode(0, 0, 0, &[]).unwrap();
+            order.write_into(&mut record).unwrap();
+            record
+        });
+        let header = EventPacketHeader::Vera {
+            frame_info: FrameInfo {
+                house_id: 1,
+                event_frame: frame,
+                checksum: 0,
+                timing_word: 0,
+                delay: 0,
+            },
+            command_frontier: frame as u64,
+        };
+        let packet = sender
+            .encode_packet(
+                &records.each_ref(),
+                header,
+                frame,
+                NATIVE_EVENT_PACKET_CAPACITY,
+            )
+            .unwrap();
+        let mut remote = Vec::new();
+        receiver
+            .decode_packet(&packet.bytes, |record| {
+                remote.extend(MegaMissionRecord::decode(&record));
+                true
+            })
+            .unwrap();
+        assert_eq!(remote, orders);
+        assert_eq!(
+            packet
+                .mirrors
+                .iter()
+                .filter_map(MegaMissionRecord::decode)
+                .collect::<Vec<_>>(),
+            orders
+        );
+    }
+}
+
+#[test]
 fn colossal_moves_keep_their_destination_through_group_compression_and_cache_reuse() {
     use crate::sim::command::{MegaMissionOrder, MegaMissionRecord, MegaMissionTarget};
 

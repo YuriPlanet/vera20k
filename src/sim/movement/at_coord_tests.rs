@@ -4,6 +4,26 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 
 #[test]
+fn explicit_deck_requires_exact_height_on_both_head_and_handoff() {
+    let head = DriveCoord::cell(15, 16, 416);
+    let handoff = DriveCoord::cell(15, 15, 416);
+    let query = AtCoordQuery {
+        head,
+        handoff: Some(handoff),
+        reject_null_head: true,
+    };
+    for point in [head, handoff] {
+        let below = DriveCoord {
+            z: point.z - GROUND_LEVEL_HEIGHT_LEPTONS,
+            ..point
+        };
+        assert!(query.matches_deck(point));
+        assert!(query.matches(below));
+        assert!(!query.matches_deck(below));
+    }
+}
+
+#[test]
 fn active_walk_and_hover_queries_retain_committed_xyz_after_other_coordinate_writes() {
     for family in [LocomotorKind::Walk, LocomotorKind::Hover] {
         let mut e =

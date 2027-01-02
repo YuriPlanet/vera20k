@@ -88,6 +88,7 @@ fn context_actor_viewer(
 }
 
 mod action;
+pub mod bridge_picker;
 mod building;
 mod click_command;
 mod entry;

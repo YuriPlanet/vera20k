@@ -17,6 +17,7 @@ use crate::map::tile_variant_selector::TileVariantSelector;
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SavedTerrainTemplate {
     land_role: SavedLandRole,
+    bridge_spans: Option<Box<crate::map::bridge_spans::SpanState>>,
     width: u16,
     height: u16,
     cells: Vec<ResolvedTerrainCell>,
@@ -51,6 +52,8 @@ pub struct SavedCellLandValues {
 pub enum SavedTerrainError {
     #[error("saved terrain has no captured live Cell Land values")]
     BaselineOnlyLand,
+    #[error("invalid saved bridge spans: {0}")]
+    BridgeSpans(String),
     #[error("live Cell Land dimensions or allocation differ from the saved terrain")]
     LiveLandShape,
     #[error("saved terrain cell {index} has invalid LandType {land}")]
@@ -281,7 +284,8 @@ impl SavedTerrainTemplate {
     ) -> Result<ResolvedTerrainGrid, SavedTerrainError> {
         self.validate()?;
         let damaged_radar_metadata = vec![None; self.cells.len()];
-        Ok(ResolvedTerrainGrid {
+        let mut grid = ResolvedTerrainGrid {
+            bridge_spans: None,
             width: self.width,
             height: self.height,
             level_span: LevelSpan::of_terrain(&self.cells),
@@ -316,7 +320,15 @@ impl SavedTerrainTemplate {
             deformation_enabled: false,
             bridge_recalc_catalog: None,
             allocation_caches: Default::default(),
-        })
+        };
+        if let Some(state) = self.bridge_spans {
+            let spans = crate::map::bridge_spans::BridgeSpans::build(*state, |(x, y)| {
+                grid.cell(x, y).is_some()
+            })
+            .map_err(SavedTerrainError::BridgeSpans)?;
+            grid.install_bridge_spans(spans);
+        }
+        Ok(grid)
     }
 }
 
@@ -324,6 +336,7 @@ impl ResolvedTerrainGrid {
     pub fn capture_saved_template(&self) -> Result<SavedTerrainTemplate, SavedTerrainError> {
         let saved = SavedTerrainTemplate {
             land_role: SavedLandRole::Baseline,
+            bridge_spans: self.bridge_spans().map(|s| Box::new(s.state().clone())),
             width: self.width,
             height: self.height,
             cells: self.cells.all().to_vec(),

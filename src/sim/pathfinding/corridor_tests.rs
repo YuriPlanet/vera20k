@@ -1037,6 +1037,167 @@ mod bridge {
         }
     }
 
+    fn stacked_crossings() -> ResolvedTerrainGrid {
+        use crate::map::{
+            bridge_spans::BridgeSpans, map_file::parse_header, resolved_terrain::test_grid,
+        };
+        use crate::rules::ini_parser::IniFile;
+
+        // A ground destination enables lane guidance. Two higher roads cross
+        // the direct route, and ramps on both banks offer a longer way down.
+        let ini = IniFile::from_str(
+            "[Map]\nSize=0,0,24,24\n[VERABridgeSpans]\n\
+             1=Concrete,X,14,24,34,24,4\n2=Concrete,Y,20,15,20,33,8\n3=Wood,Y,27,15,27,33,8",
+        );
+        let mut terrain = test_grid(48, 48, |x, y| {
+            let mut cell = test_flat_cell(x, y);
+            if !(14..=34).contains(&x) {
+                cell.level = y.saturating_sub(20).min(4) as u8;
+            }
+            cell
+        });
+        terrain.install_bridge_spans(
+            BridgeSpans::parse(&ini, &parse_header(&ini).unwrap())
+                .unwrap()
+                .unwrap(),
+        );
+        terrain
+    }
+
+    #[test]
+    fn lane_guidance_follows_the_deck_when_revisiting_the_same_cell() {
+        let terrain = stacked_crossings();
+        let grid = PathGrid::from_resolved_terrain(&terrain);
+        let driver = Traffic(Vec::new());
+        let mut guide = bridge_route::Guide::new(&grid, &terrain, &driver, (37, 37));
+        let crossing = (20, 24);
+        for (level, straight, sideways) in [
+            (4, (21, 24), (20, 25)),
+            (8, (20, 25), (21, 24)),
+            (4, (21, 24), (20, 25)),
+        ] {
+            assert_eq!(guide.cost(crossing, straight, true, true, level), 0.0);
+            assert!(guide.cost(crossing, sideways, true, true, level) > 0.0);
+        }
+    }
+
+    #[test]
+    fn a_parked_tank_at_a_crossing_only_blocks_its_own_deck() {
+        struct Parked(i16);
+        impl SearchFootEntry for Parked {
+            fn deck_peer(&self, at: Point, level: i16) -> Option<Point> {
+                (at == (20, 24) && level == self.0).then_some(at)
+            }
+            fn classify(&self, _: SearchEntryQuery) -> Result<u8, String> {
+                Ok(0)
+            }
+        }
+        let terrain = stacked_crossings();
+        let grid = PathGrid::from_resolved_terrain(&terrain);
+        for parked in [4, 8] {
+            let traffic = Parked(parked);
+            let mut guide = bridge_route::Guide::new(&grid, &terrain, &traffic, (37, 37));
+            for (level, from, side) in [(4, (19, 24), (20, 25)), (8, (20, 23), (21, 24))] {
+                let cost = guide.cost(from, (20, 24), true, true, level);
+                assert_eq!(cost > 0.0, level == parked);
+                let pass = guide.cost(from, side, true, true, level);
+                let merge = guide.cost(from, side, false, true, level);
+                assert_eq!(pass == merge, level == parked);
+            }
+        }
+    }
+
+    #[test]
+    fn a_parked_friend_between_crossings_keeps_drivers_on_the_lower_road() {
+        const BLOCKER: Point = (23, 24);
+        struct Driver<'a>(&'a ResolvedTerrainGrid);
+        impl SearchFootEntry for Driver<'_> {
+            fn corridor_driver(&self) -> bool {
+                true
+            }
+
+            fn deck_peer(&self, at: Point, level: i16) -> Option<Point> {
+                (at == BLOCKER && level == 4).then_some(at)
+            }
+
+            fn classify(&self, query: SearchEntryQuery) -> Result<u8, String> {
+                let SearchEntryCandidate::CopiedCoord(p) = query.candidate else {
+                    unreachable!()
+                };
+                let height = query.path_height as i16;
+                if self.0.deck_at_level(p, height) == Some(height) {
+                    return Ok(if p == BLOCKER { 2 } else { 0 });
+                }
+                // Bare Traffic allows driving straight off a four-level
+                // cliff next to the ramp. Keep the real valley approaches.
+                Ok(
+                    if self
+                        .0
+                        .cell(p.0, p.1)
+                        .is_some_and(|cell| height.abs_diff(i16::from(cell.level)) <= 1)
+                    {
+                        0
+                    } else {
+                        7
+                    },
+                )
+            }
+        }
+        let terrain = stacked_crossings();
+        let grid = PathGrid::from_resolved_terrain(&terrain);
+        let driver = Driver(&terrain);
+        let mut options = AStarOptions::new(&driver);
+        options.resolved_terrain = Some(&terrain);
+        for (x, goal) in [(11, 37), (37, 11)] {
+            let route =
+                astar_search(&grid, (x, 24), MovementLayer::Ground, (goal, 24), &options).unwrap();
+            assert_eq!(route.last().map(|s| (s.rx, s.ry)), Some((goal, 24)));
+            assert!(route.iter().all(|s| s.path_height() == 4), "{route:?}");
+            assert!(
+                route
+                    .iter()
+                    .any(|s| s.rx == 23 && s.layer == MovementLayer::Bridge)
+            );
+            assert!(!route.iter().any(|s| (s.rx, s.ry) == BLOCKER));
+        }
+    }
+
+    #[test]
+    fn drivers_take_the_lower_bridge_over_a_ground_detour_in_both_directions() {
+        let mut terrain = stacked_crossings();
+        let route = |terrain: &ResolvedTerrainGrid, x, goal| {
+            let grid = PathGrid::from_resolved_terrain(terrain);
+            let driver = Traffic(Vec::new());
+            let mut options = AStarOptions::new(&driver);
+            options.resolved_terrain = Some(terrain);
+            astar_search(&grid, (x, 24), MovementLayer::Ground, (goal, 24), &options).unwrap()
+        };
+        for (x, goal) in [(11, 37), (37, 11)] {
+            let path = route(&terrain, x, goal);
+            assert_eq!(path.len(), 27, "{path:?}");
+            assert!(path.iter().all(|s| s.ry == 24 && s.path_height() == 4));
+            assert!(path[3..24].iter().all(|s| s.layer == MovementLayer::Bridge));
+        }
+        let section = terrain
+            .bridge_spans()
+            .unwrap()
+            .at_level((20, 24), 4)
+            .unwrap()
+            .section;
+        assert!(terrain.damage_span_section(section, true));
+        assert!(
+            route(&terrain, 11, 37)
+                .iter()
+                .all(|s| s.layer == MovementLayer::Ground)
+        );
+        assert!(terrain.repair_span(section.span));
+        assert!(
+            route(&terrain, 11, 37)
+                .iter()
+                .all(|s| s.ry == 24 && s.path_height() == 4)
+        );
+    }
+
     fn crossing(vertical: bool) -> (PathGrid, ResolvedTerrainGrid) {
         crossing_on(vertical, 18, false)
     }
@@ -1245,17 +1406,47 @@ mod bridge {
     }
 
     #[test]
+    fn a_parked_friend_only_prompts_a_lane_change_with_room_to_pass() {
+        for vertical in [false, true] {
+            let (grid, terrain) = crossing(vertical);
+            let point = |a, b| if vertical { (b, a) } else { (a, b) };
+            for (before, after, goal) in [(8, 10, 15), (10, 8, 2)] {
+                let cost = |obstacles: &[(u16, u16)]| {
+                    let traffic = Traffic(
+                        obstacles
+                            .iter()
+                            .map(|&(a, b)| {
+                                let at = point(a, b);
+                                (at, MovementLayer::Bridge, at)
+                            })
+                            .collect(),
+                    );
+                    bridge_route::Guide::new(&grid, &terrain, &traffic, point(goal, 9)).cost(
+                        point(before, 9),
+                        (9, 9),
+                        true,
+                        true,
+                        4,
+                    )
+                };
+                assert!(cost(&[(9, 9)]) > cost(&[]));
+                assert_eq!(cost(&[(9, 9), (9, 8), (after, 10)]), cost(&[]));
+            }
+        }
+    }
+
+    #[test]
     fn lane_changes_cost_more_than_merging_and_do_not_close_a_blocked_lane() {
         let (grid, terrain) = crossing(true);
         let traffic = Traffic(Vec::new());
         let mut guide = bridge_route::Guide::new(&grid, &terrain, &traffic, (9, 15));
-        let straight = guide.cost((9, 8), (9, 9), true, true);
-        let merge = guide.cost((8, 4), (9, 5), false, true);
-        let change = guide.cost((8, 8), (9, 9), true, true);
+        let straight = guide.cost((9, 8), (9, 9), true, true, 4);
+        let merge = guide.cost((8, 4), (9, 5), false, true, 4);
+        let change = guide.cost((8, 8), (9, 9), true, true, 4);
         assert_eq!(straight, 0.0);
         assert!(straight < merge && merge < change);
         assert!(change < CODE2_MULT_ROUTE_AROUND as f32);
-        assert_eq!(guide.cost((9, 12), (10, 13), true, false), merge);
+        assert_eq!(guide.cost((9, 12), (10, 13), true, false, 4), merge);
     }
 
     #[test]
@@ -1354,6 +1545,7 @@ mod bridge {
                     p(9, 8),
                     true,
                     true,
+                    4,
                 )
             };
             assert_eq!(price(&row), 0.0);
@@ -1375,6 +1567,7 @@ mod bridge {
                         point(next),
                         false,
                         true,
+                        4,
                     )
                 };
                 assert!(score(near) > CODE2_MULT_ROUTE_AROUND as f32);

@@ -931,7 +931,8 @@ pub fn hover_native_screen(
     sidebar_layout_spec: &SidebarChromeLayoutSpec,
     settings: &RetailOptionsProfile,
 ) -> Option<[i32; 2]> {
-    if !input.planning().active() {
+    // An explicit Alt+wheel destination can be behind an existing node.
+    if !input.planning().active() || input.bridge_choice_active() {
         return None;
     }
     if !crate::app::input::camera::cursor_over_battlefield(

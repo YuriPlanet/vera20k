@@ -303,172 +303,6 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
         fold: fold_phobos_build_limit_group,
     },
     DigestPart {
-        tag: "phobos-autofire-revenge-v1",
-        under: 0x89A5_B05D,
-        keys: &[
-            "AutoFire",
-            "AutoTargetOwnPosition",
-            "AutoFire.TargetSelf",
-            "AutoTargetOwnPosition.Self",
-            "RevengeWeapon",
-            "RevengeWeapon.AffectsHouses",
-            "RevengeWeapon.AffectsHouse",
-            "SuppressRevengeWeapons",
-            "SuppressRevengeWeapons.Types",
-        ],
-        fold: fold_phobos_autofire_revenge,
-    },
-    DigestPart {
-        tag: "phobos-berzerk-targeting-v1",
-        under: 0x89A5_B05D,
-        keys: &["BerzerkTargeting"],
-        fold: fold_phobos_berzerk_targeting,
-    },
-    DigestPart {
-        tag: "phobos-ignore-for-base-center-v1",
-        under: 0x89A5_B05D,
-        keys: &["IgnoreForBaseCenter"],
-        fold: fold_phobos_ignore_for_base_center,
-    },
-    DigestPart {
-        tag: "phobos-no-threat-buildings-v1",
-        under: 0x89A5_B05D,
-        keys: &[
-            "AutoTarget.NoThreatBuildings",
-            "AutoTargetAI.NoThreatBuildings",
-            "AttackNoThreatBuildings",
-        ],
-        fold: fold_phobos_no_threat_buildings,
-    },
-    DigestPart {
-        tag: "phobos-veteran-reload-v1",
-        under: 0x89A5_B05D,
-        keys: &["VeteranReload", "VeteranEmptyReload"],
-        fold: fold_phobos_veteran_reload,
-    },
-    DigestPart {
-        tag: "phobos-low-deploy-priority-v1",
-        under: 0x89A5_B05D,
-        keys: &[
-            "LowDeployPriority",
-            "HighDeployPriority",
-            "DeployForbidTypes",
-        ],
-        fold: fold_phobos_low_deploy_priority,
-    },
-    DigestPart {
-        tag: "phobos-berzerk-mission-v1",
-        under: 0x89A5_B05D,
-        keys: &["BerzerkMission"],
-        fold: fold_phobos_berzerk_mission,
-    },
-    DigestPart {
-        tag: "phobos-recount-burst-v1",
-        under: 0x89A5_B05D,
-        keys: &["RecountBurst"],
-        fold: fold_phobos_recount_burst,
-    },
-    DigestPart {
-        tag: "phobos-no-rearm-v1",
-        under: 0x89A5_B05D,
-        keys: &[
-            "NoRearm.UnderEMP",
-            "NoRearm.Temporal",
-            "NoReload.UnderEMP",
-            "NoReload.Temporal",
-        ],
-        fold: fold_phobos_no_rearm,
-    },
-    DigestPart {
-        tag: "phobos-promote-v1",
-        under: 0x89A5_B05D,
-        keys: &[
-            "Promote.IncludeSpawns",
-            "Promote.VeteranAnimation",
-            "Promote.EliteAnimation",
-        ],
-        fold: fold_phobos_promote,
-    },
-    DigestPart {
-        tag: "phobos-driver-killed-v1",
-        under: 0x89A5_B05D,
-        keys: &["DriverKilled.KeptPassengers", "DriverKilled.KillPassengers"],
-        fold: fold_phobos_driver_killed,
-    },
-    DigestPart {
-        tag: "phobos-convert-auto-v1",
-        under: 0x89A5_B05D,
-        keys: &[
-            "Convert.HumanToComputer",
-            "Convert.ComputerToHuman",
-            "Convert.Health",
-            "Convert.Health.AbovePercent",
-            "Convert.Health.BelowPercent",
-            "Ammo.AutoConvertType",
-            "Ammo.AutoConvertMinimumAmount",
-            "Ammo.AutoConvertMaximumAmount",
-        ],
-        fold: fold_phobos_convert_auto,
-    },
-    DigestPart {
-        tag: "phobos-eva-sold-v1",
-        under: 0x89A5_B05D,
-        keys: &["EVA.Sold"],
-        fold: fold_phobos_eva_sold,
-    },
-    DigestPart {
-        tag: "phobos-voice-created-v1",
-        under: 0x89A5_B05D,
-        keys: &["IsVoiceCreatedGlobal", "VoiceCreated"],
-        fold: fold_phobos_voice_created,
-    },
-    DigestPart {
-        tag: "phobos-drop-crate-v1",
-        under: 0x89A5_B05D,
-        keys: &["DropCrate"],
-        fold: fold_phobos_drop_crate,
-    },
-    DigestPart {
-        tag: "phobos-tiberium-eater-v1",
-        under: 0xB5A1_0EB6,
-        keys: &[
-            "TiberiumEater.TransDelay",
-            "TiberiumEater.CashMultiplier",
-            "TiberiumEater.AmountPerCell",
-            "TiberiumEater.Cell0",
-            "TiberiumEater.Cell1",
-            "TiberiumEater.Cell2",
-            "TiberiumEater.Cell3",
-            "TiberiumEater.Display",
-            "TiberiumEater.DisplayToHouse",
-            "TiberiumEater.DisplayOffset",
-            "TiberiumEater.Anims",
-            "TiberiumEater.Anims.Tiberium0",
-            "TiberiumEater.Anims.Tiberium1",
-            "TiberiumEater.Anims.Tiberium2",
-            "TiberiumEater.Anims.Tiberium3",
-            "TiberiumEater.AnimMove",
-            "TiberiumEater.UnderEMP",
-        ],
-        fold: fold_phobos_tiberium_eater,
-    },
-    DigestPart {
-        tag: "phobos-transport-fire-while-moving-v1",
-        under: 0xB5A1_0EB6,
-        keys: &[
-            "OpenTopped.FireWhileMoving",
-            "OpenTopped.FireWhileMoving.BasedOnDestination",
-            "OpenTransport.FireWhileMoving",
-        ],
-        fold: fold_phobos_transport_fire_while_moving,
-    },
-    DigestPart {
-        tag: "phobos-default-to-guard-area-v1",
-        under: 0xB5A1_0EB6,
-        keys: &["DefaultToGuardArea"],
-        fold: fold_phobos_default_to_guard_area,
-    },
-    DigestPart {
         tag: "phobos-warhead-extensions-v1",
         under: 0xB43D_EA87,
         keys: &[
@@ -543,6 +377,183 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
             "UnlimboDetonate.KeepTarget",
         ],
         fold: fold_phobos_warhead_extensions,
+    },
+    DigestPart {
+        tag: "phobos-infantry-flh-v1",
+        under: 0x8C50_A6B2,
+        keys: &[
+            "PronePrimaryFireFLH",
+            "ProneSecondaryFireFLH",
+            "DeployedPrimaryFireFLH",
+            "DeployedSecondaryFireFLH",
+        ],
+        fold: fold_phobos_infantry_flh,
+    },
+    DigestPart {
+        tag: "phobos-autofire-revenge-v1",
+        under: 0xBF13_C35D,
+        keys: &[
+            "AutoFire",
+            "AutoTargetOwnPosition",
+            "AutoFire.TargetSelf",
+            "AutoTargetOwnPosition.Self",
+            "RevengeWeapon",
+            "RevengeWeapon.AffectsHouses",
+            "RevengeWeapon.AffectsHouse",
+            "SuppressRevengeWeapons",
+            "SuppressRevengeWeapons.Types",
+        ],
+        fold: fold_phobos_autofire_revenge,
+    },
+    DigestPart {
+        tag: "phobos-berzerk-targeting-v1",
+        under: 0xBF13_C35D,
+        keys: &["BerzerkTargeting"],
+        fold: fold_phobos_berzerk_targeting,
+    },
+    DigestPart {
+        tag: "phobos-ignore-for-base-center-v1",
+        under: 0xBF13_C35D,
+        keys: &["IgnoreForBaseCenter"],
+        fold: fold_phobos_ignore_for_base_center,
+    },
+    DigestPart {
+        tag: "phobos-no-threat-buildings-v1",
+        under: 0xBF13_C35D,
+        keys: &[
+            "AutoTarget.NoThreatBuildings",
+            "AutoTargetAI.NoThreatBuildings",
+            "AttackNoThreatBuildings",
+        ],
+        fold: fold_phobos_no_threat_buildings,
+    },
+    DigestPart {
+        tag: "phobos-veteran-reload-v1",
+        under: 0xBF13_C35D,
+        keys: &["VeteranReload", "VeteranEmptyReload"],
+        fold: fold_phobos_veteran_reload,
+    },
+    DigestPart {
+        tag: "phobos-low-deploy-priority-v1",
+        under: 0xBF13_C35D,
+        keys: &[
+            "LowDeployPriority",
+            "HighDeployPriority",
+            "DeployForbidTypes",
+        ],
+        fold: fold_phobos_low_deploy_priority,
+    },
+    DigestPart {
+        tag: "phobos-berzerk-mission-v1",
+        under: 0xBF13_C35D,
+        keys: &["BerzerkMission"],
+        fold: fold_phobos_berzerk_mission,
+    },
+    DigestPart {
+        tag: "phobos-recount-burst-v1",
+        under: 0xBF13_C35D,
+        keys: &["RecountBurst"],
+        fold: fold_phobos_recount_burst,
+    },
+    DigestPart {
+        tag: "phobos-no-rearm-v1",
+        under: 0xBF13_C35D,
+        keys: &[
+            "NoRearm.UnderEMP",
+            "NoRearm.Temporal",
+            "NoReload.UnderEMP",
+            "NoReload.Temporal",
+        ],
+        fold: fold_phobos_no_rearm,
+    },
+    DigestPart {
+        tag: "phobos-promote-v1",
+        under: 0xBF13_C35D,
+        keys: &[
+            "Promote.IncludeSpawns",
+            "Promote.VeteranAnimation",
+            "Promote.EliteAnimation",
+        ],
+        fold: fold_phobos_promote,
+    },
+    DigestPart {
+        tag: "phobos-driver-killed-v1",
+        under: 0xBF13_C35D,
+        keys: &["DriverKilled.KeptPassengers", "DriverKilled.KillPassengers"],
+        fold: fold_phobos_driver_killed,
+    },
+    DigestPart {
+        tag: "phobos-convert-auto-v1",
+        under: 0xBF13_C35D,
+        keys: &[
+            "Convert.HumanToComputer",
+            "Convert.ComputerToHuman",
+            "Convert.Health",
+            "Convert.Health.AbovePercent",
+            "Convert.Health.BelowPercent",
+            "Ammo.AutoConvertType",
+            "Ammo.AutoConvertMinimumAmount",
+            "Ammo.AutoConvertMaximumAmount",
+        ],
+        fold: fold_phobos_convert_auto,
+    },
+    DigestPart {
+        tag: "phobos-eva-sold-v1",
+        under: 0xBF13_C35D,
+        keys: &["EVA.Sold"],
+        fold: fold_phobos_eva_sold,
+    },
+    DigestPart {
+        tag: "phobos-voice-created-v1",
+        under: 0xBF13_C35D,
+        keys: &["IsVoiceCreatedGlobal", "VoiceCreated"],
+        fold: fold_phobos_voice_created,
+    },
+    DigestPart {
+        tag: "phobos-drop-crate-v1",
+        under: 0xBF13_C35D,
+        keys: &["DropCrate"],
+        fold: fold_phobos_drop_crate,
+    },
+    DigestPart {
+        tag: "phobos-tiberium-eater-v1",
+        under: 0xBF13_C35D,
+        keys: &[
+            "TiberiumEater.TransDelay",
+            "TiberiumEater.CashMultiplier",
+            "TiberiumEater.AmountPerCell",
+            "TiberiumEater.Cell0",
+            "TiberiumEater.Cell1",
+            "TiberiumEater.Cell2",
+            "TiberiumEater.Cell3",
+            "TiberiumEater.Display",
+            "TiberiumEater.DisplayToHouse",
+            "TiberiumEater.DisplayOffset",
+            "TiberiumEater.Anims",
+            "TiberiumEater.Anims.Tiberium0",
+            "TiberiumEater.Anims.Tiberium1",
+            "TiberiumEater.Anims.Tiberium2",
+            "TiberiumEater.Anims.Tiberium3",
+            "TiberiumEater.AnimMove",
+            "TiberiumEater.UnderEMP",
+        ],
+        fold: fold_phobos_tiberium_eater,
+    },
+    DigestPart {
+        tag: "phobos-transport-fire-while-moving-v1",
+        under: 0xBF13_C35D,
+        keys: &[
+            "OpenTopped.FireWhileMoving",
+            "OpenTopped.FireWhileMoving.BasedOnDestination",
+            "OpenTransport.FireWhileMoving",
+        ],
+        fold: fold_phobos_transport_fire_while_moving,
+    },
+    DigestPart {
+        tag: "phobos-default-to-guard-area-v1",
+        under: 0xBF13_C35D,
+        keys: &["DefaultToGuardArea"],
+        fold: fold_phobos_default_to_guard_area,
     },
 ];
 
@@ -1788,6 +1799,23 @@ fn warhead_extension_is_default(wh: &crate::rules::warhead_type::WarheadType) ->
         && wh.penetrates_transport_fatal_rate == 0.0
         && wh.penetrates_transport_damage_multiplier == 1.0
         && !wh.penetrates_transport_damage_all
+}
+
+/// Phobos `InfantryTypeExt` prone/deployed simple and per-burst FLH overrides.
+fn fold_phobos_infantry_flh(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let mut entries = Vec::new();
+    for object in &rules.object_list {
+        if let Some(flh) = object.infantry_phobos_flh() {
+            entries.push((object.id.to_ascii_uppercase(), flh));
+        }
+    }
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    if !entries.is_empty() {
+        entries.hash(hasher);
+    }
 }
 
 /// The hasher a [`DigestPart`] folds into. The part's tag goes in before its

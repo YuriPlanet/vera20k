@@ -1,8 +1,8 @@
 # Einsatzfilter (`LowDeployPriority`, `HighDeployPriority`, `DeployForbidTypes`)
 
 Der Phobos-Einsatzfilter beschränkt eine Mehrfachauswahl auf die Typen mit der
-höchsten Priorität oder überspringt Typen, die ein anderer ausgewählter Typ
-verbietet.
+höchsten Priorität oder überspringt einen Typ, dessen `DeployForbidTypes` einen
+beliebigen ausgewählten Typ nennt, einschließlich seines eigenen Typs.
 
 ```ini
 [Phobos]
@@ -44,8 +44,9 @@ ein Typ `HighDeployPriority=yes` hat; sonst `0`, wenn ein Typ kein
 `LowDeployPriority=yes` hat; sonst `-1` (alle niedrig). Für jedes aktuelle
 Objekt:
 
-- steht ein anderer ausgewählter Typ in seinen `DeployForbidTypes`, wird sein
-  Einsatzereignis unabhängig vom Client-Schalter übersprungen;
+- steht ein beliebiger ausgewählter Typ (einschließlich des eigenen Typs des
+  aktuellen Objekts) in seinen `DeployForbidTypes`, wird sein Einsatzereignis
+  unabhängig vom Client-Schalter übersprungen;
 - bei `PriorityDeployFiltering=yes` überspringt Rang `1` Objekte ohne
   `HighDeployPriority=yes`, und jeder Rang `>= 0` überspringt Objekte mit
   `LowDeployPriority=yes`.
