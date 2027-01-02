@@ -22,6 +22,7 @@ fn surface_window(gun: &Profile, target: &Profile, submerged: bool) -> bool {
 
 fn clearer_lane(
     sim: &Simulation,
+    rules: &crate::rules::ruleset::RuleSet,
     view: &View,
     profiles: &Profiles,
     grid: &formation::Bombardment,
@@ -54,7 +55,7 @@ fn clearer_lane(
             if risk * 2 > current
                 || best.is_some_and(|old| old <= key)
                 || !reaches(sim, reach, at, 0)
-                || !strikes::safe_post(view, profiles, ship, at)
+                || !strikes::safe_post(sim, rules, view, profiles, ship, at)
             {
                 continue;
             }
@@ -273,7 +274,7 @@ pub(super) fn engage(
                 && !forming
                 && let Some(grid) = &sites
                 && let Some(weapon) = strikes::selected_weapon(sim, rules, ship, enemy).filter(|w| w.spawner)
-                && let Some(at) = clearer_lane(sim, view, profiles, grid, ship, enemy.cell, weapon)
+                && let Some(at) = clearer_lane(sim, rules, view, profiles, grid, ship, enemy.cell, weapon)
             {
                 orders.move_to_exact(state, ship, at);
             } else if !strikes::clear_shot(sim, rules, view, profiles, state, orders, ship, enemy) {
@@ -389,7 +390,7 @@ fn a_dual_role_hull_uses_torpedoes_in_passing_and_missiles_ashore() {
     let grid = formation::Bombardment::read(&off_axis, &profiles);
     let weapon = strikes::selected_weapon(&sim, rules, &ship, &view.seen[2]).unwrap();
     let goal = view.seen[2].cell;
-    let lane = clearer_lane(&sim, &off_axis, &profiles, &grid, &ship, goal, weapon).unwrap();
+    let lane = clearer_lane(&sim, rules, &off_axis, &profiles, &grid, &ship, goal, weapon).unwrap();
     assert!(grid.exposure(lane, goal) * 2 <= grid.exposure(ship.cell, goal));
     assert!(in_range(Some(weapon), &Own {cell: lane, ..ship.clone()}, &view.seen[2]));
     view.seen[2].invulnerable = true;

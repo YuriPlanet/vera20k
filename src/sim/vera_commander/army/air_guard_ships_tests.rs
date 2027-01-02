@@ -269,6 +269,7 @@ impl Arena {
         let mut orders = Orders::new(view.owner, u64::from(view.frame), view.frame);
         let kept = post_air_guard_ships(
             &self.sim,
+            &self.rules,
             view,
             memory,
             &self.profiles,
@@ -570,7 +571,7 @@ fn aa_ships_intercept_and_break_off_under_surface_fire() {
     let mut naval = vec![&view.own[2], hybrid];
     let mut orders = Orders::new(view.owner, 1, view.frame);
     super::super::strikes::screen_air(
-        &arena.sim, &view, &arena.profiles, &mut ArmyState::default(), &mut orders, &mut naval,
+        &arena.sim, &arena.rules, &view, &arena.profiles, &mut ArmyState::default(), &mut orders, &mut naval,
     );
     assert_eq!(naval.iter().map(|u| u.id).collect::<Vec<_>>(), [4]);
     assert!(orders.into_groups().into_iter().flatten().any(|order| {
@@ -617,7 +618,7 @@ fn a_routine_post_must_not_undo_the_surface_escape() {
     let a = arena();
     let mut v = a.view();
     let ship = a.own(4, "HYD", Kind::Naval, (45, 16));
-    let safe = |v: &View, dest| super::super::strikes::safe_post(v, &a.profiles, &ship, dest);
+    let safe = |v: &View, dest| super::super::strikes::safe_post(&a.sim, &a.rules, v, &a.profiles, &ship, dest);
     assert!(safe(&v, (45, 48)));
     v.seen.push(Seen {
         id: 61, owner: a.enemy, type_id: a.key("DEST"), kind: Kind::Naval,
@@ -625,8 +626,8 @@ fn a_routine_post_must_not_undo_the_surface_escape() {
     });
     assert!(!safe(&v, (45, 48)));
     let fleet = [&ship];
-    assert!(super::super::strikes::safe_advance(&v, &a.profiles, &fleet, (45,48), true).is_empty());
-    assert_eq!(super::super::strikes::safe_advance(&v, &a.profiles, &fleet, (45,48), false).len(), 1);
+    assert!(super::super::strikes::safe_advance(&a.sim, &a.rules, &v, &a.profiles, &fleet, (45,48), true).is_empty());
+    assert_eq!(super::super::strikes::safe_advance(&a.sim, &a.rules, &v, &a.profiles, &fleet, (45,48), false).len(), 1);
     assert!(safe(&v, (45, 10)));
     v.seen.last_mut().unwrap().type_id = a.key("ZEP");
     assert!(safe(&v, (45, 48)));

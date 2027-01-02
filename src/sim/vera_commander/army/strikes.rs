@@ -813,18 +813,55 @@ pub(super) fn hunt_with_drones(
     sent.into_iter().map(|(drone, _)| drone).collect()
 }
 
+const SCREEN_MARGIN: i32 = 2;
+
+/// A ship's shore launcher and its anti-ship weapon can have very different
+/// ranges. A screen can also engage incoming spawns before they reach it.
+fn screen_threat(
+    sim: &Simulation,
+    rules: &RuleSet,
+    ship: &Own,
+    hull: &Profile,
+    enemy: &Seen,
+    gun: &Profile,
+) -> Option<((u16, u16), i32)> {
+    if enemy.hp <= 0 || gun.flies || !gun.hits_ships || gun.ground_range <= 0 || gun.rate_vs(hull) <= 0 {
+        return None;
+    }
+    let mut reach = gun.ground_range.min(64);
+    if let Some(w) = weapon_between(sim, rules, enemy.id, ship.id) {
+        if w.never_use {
+            return None;
+        }
+        if w.spawner
+            && let Some(child) = rules
+                .object(sim.interner().resolve(enemy.type_id))
+                .and_then(|ty| ty.spawns.as_deref())
+                .and_then(|name| rules.object(name))
+            && hull
+                .vs_air
+                .get(crate::rules::armor::armor_index(&child.armor).index())
+                .is_some_and(|&rate| rate > 0)
+        {
+            return None;
+        }
+        if w.range_leptons > 0 {
+            reach = (w.range_leptons.saturating_add(255) / 256).clamp(1, 64);
+        }
+    }
+    Some((enemy.cell, reach + SCREEN_MARGIN))
+}
+
 /// A routine post must not draw an air screen back across the very
 /// anti-ship fire it just escaped. Combat orders can still take risks.
-pub(super) fn safe_post(view: &View, profiles: &Profiles, ship: &Own, goal: (u16,u16)) -> bool {
+pub(super) fn safe_post(sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles, ship: &Own, goal: (u16,u16)) -> bool {
     let Some(hull) = profiles.get(ship.type_id) else {return true;};
     if !hull.hits_air() || hull.air_range <= 0 {
         let guns = firing_arcs(view, profiles, hull, true);
         return clear_water(goal, &guns) && safe_course(ship.cell, goal, &guns, |_|true);
     }
     let threats: Vec<_> = view.contacts().filter_map(|e| {
-        let p = profiles.get(e.type_id)?;
-        (!p.flies && p.ground_range > 0 && p.hits_ships && p.rate_vs(hull) > 0)
-            .then(|| (e.cell, p.ground_range.min(64) + 2))
+        screen_threat(sim, rules, ship, hull, e, profiles.get(e.type_id)?)
     }).collect();
     safe_course(ship.cell, goal, &threats, |_| true)
 }
@@ -832,9 +869,9 @@ pub(super) fn safe_post(view: &View, profiles: &Profiles, ship: &Own, goal: (u16
 // A routine fleet waypoint can also send a picket straight back into
 // the surface fire it just escaped. Direct attacks have their own checks.
 pub(super) fn safe_advance<'a>(
-    view: &View, profiles: &Profiles, ships: &[&'a Own], water: (u16,u16), screen: bool,
+    sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles, ships: &[&'a Own], water: (u16,u16), screen: bool,
 ) -> Vec<&'a Own> {
-    ships.iter().copied().filter(|ship| !screen || safe_post(view, profiles, ship, water)).collect()
+    ships.iter().copied().filter(|ship| !screen || safe_post(sim, rules, view, profiles, ship, water)).collect()
 }
 
 /// Check each cell on the intended course. A ship already under fire can
@@ -872,6 +909,7 @@ fn a_safe_endpoint_across_a_gun_is_not_a_retreat() {
 /// shore target. Retreat has precedence even during an interception.
 pub(super) fn screen_air(
     sim: &Simulation,
+    rules: &RuleSet,
     view: &View,
     profiles: &Profiles,
     state: &mut ArmyState,
@@ -909,9 +947,10 @@ pub(super) fn screen_air(
                 air.push((enemy, p));
             }
         } else if p.ground_range > 0 && p.hits_ships {
-            guns.push((enemy.cell, p));
+            guns.push((enemy, p));
         }
     }
+    let mut stations = std::collections::BTreeSet::new();
     let mut escorts = std::collections::BTreeSet::new();
     let protect: Vec<_> = view.own.iter().filter(|u| u.kind == Kind::Naval && !u.docked
         && profiles.get(u.type_id).is_some_and(|p| !p.hits_air() && p.speed > 0
@@ -956,13 +995,9 @@ pub(super) fn screen_air(
         let wet = |cell: (u16, u16)| {
             water.stands(map, cell.0, cell.1) && !orders.blocks_ground_cell(cell, false)
         };
-        let threats: Vec<_> = guns
-            .iter()
-            .filter_map(|&(at, gun)| {
-                let reach = gun.ground_range.clamp(1, 64) + 2;
-                (distance_sq(ship.cell, at) <= (reach + 40).pow(2) && gun.rate_vs(p) > 0)
-                    .then_some((at, reach))
-            })
+        let threats: Vec<_> = guns.iter()
+            .filter(|&&(e, g)| distance_sq(ship.cell, e.cell) <= (g.ground_range.min(64) + 42).pow(2))
+            .filter_map(|&(e, gun)| screen_threat(sim, rules, ship, p, e, gun))
             .collect();
         let exposure = |cell| {
             threats
@@ -1016,13 +1051,12 @@ pub(super) fn screen_air(
                 orders.attack(state, &[ship], enemy);
                 return false;
             }
-            if let Some(at) = firing_water(ship.cell, enemy.cell, (p.air_range - 1).max(1), |at| {
-                wet(at) && exposure(at) == 0
-            }) {
-                // A safe endpoint beyond a shore gun is a bad intercept.
-                if !safe_course(ship.cell, at, &threats, wet) {
-                    continue;
-                }
+            let station = |at| wet(at) && !stations.contains(&at) && exposure(at) == 0
+                && safe_course(ship.cell, at, &threats, wet);
+            if let Some(at) = firing_water(ship.cell, enemy.cell, (radius - 1).max(1), station)
+                .or_else(|| firing_water(ship.cell, enemy.cell, radius, station))
+            {
+                stations.insert(at);
                 orders.attack_move(state, &[ship], at);
                 return false;
             }
@@ -1038,8 +1072,10 @@ pub(super) fn screen_air(
                 return false;
             }
             if let Some(at) = firing_water(ship.cell, u.cell, leash - 1, |at| {
-                at != u.cell && wet(at) && exposure(at) == 0
-            }) && safe_course(ship.cell, at, &threats, wet) {
+                at != u.cell && wet(at) && !stations.contains(&at) && exposure(at) == 0
+                    && safe_course(ship.cell, at, &threats, wet)
+            }) {
+                stations.insert(at);
                 orders.move_to_exact(state, ship, at);
                 escorts.insert(u.id);
                 return false;
@@ -2100,7 +2136,7 @@ fn eyes_on(ships: impl IntoIterator<Item = ((u16, u16), i32)>, cell: (u16, u16))
 )]
 pub(super) fn lead_navy(
     sim: &Simulation,
-    _rules: &RuleSet,
+    rules: &RuleSet,
     view: &View,
     memory: &Memory,
     profiles: &Profiles,
@@ -2112,7 +2148,7 @@ pub(super) fn lead_navy(
     log: &mut Vec<String>,
 ) {
     if !tuning.next_gen {
-        lead_component(sim, _rules, view, memory, profiles, tuning, state, orders, naval, buildings, log);
+        lead_component(sim, rules, view, memory, profiles, tuning, state, orders, naval, buildings, log);
         return;
     }
     // Only combine firepower and issue movement orders within one sea.
@@ -2126,7 +2162,7 @@ pub(super) fn lead_navy(
     let mut selected = None;
     for fleet in fleets.values() {
         state.naval_target = previous;
-        lead_component(sim, _rules, view, memory, profiles, tuning, state, orders, fleet, buildings, log);
+        lead_component(sim, rules, view, memory, profiles, tuning, state, orders, fleet, buildings, log);
         selected = selected.or(state.naval_target);
     }
     state.naval_target = selected;
@@ -2135,7 +2171,7 @@ pub(super) fn lead_navy(
 #[allow(clippy::too_many_arguments)]
 fn lead_component(
     sim: &Simulation,
-    _rules: &RuleSet,
+    rules: &RuleSet,
     view: &View,
     memory: &Memory,
     profiles: &Profiles,
@@ -2195,7 +2231,7 @@ fn lead_component(
             if naval.len() == 1 {
                 state.naval_target = Some(id);
             }
-            if at == unit.cell && selected_weapon(sim, _rules, unit, target).map_or_else(
+            if at == unit.cell && selected_weapon(sim, rules, unit, target).map_or_else(
                 || distance_sq(unit.cell, target.cell) <= ship.ground_range.pow(2),
                 |gun| contacts::in_range(Some(gun), unit, target),
             ) {
@@ -2203,7 +2239,7 @@ fn lead_component(
             } else if at == unit.cell {
                 // The profile can include a second weapon unavailable
                 // against this armor. Use the actual selected gun.
-                if let Some(gun) = selected_weapon(sim,_rules,unit,target)
+                if let Some(gun) = selected_weapon(sim,rules,unit,target)
                     && gun.range_leptons >= 256
                     && let Some(post) = opening(unit.cell,target.cell,gun.range_leptons / 256,
                         &coastal_fire(view,profiles,ship), &taken, |c| counterbattery::same_sea(sim,unit.cell,c))
@@ -2425,15 +2461,15 @@ fn lead_component(
                                 && distance_sq(water, contact.cell) <= radius * radius
                         })
                     });
-                let sieging = safe_advance(view, profiles, &sieging, water, tuning.next_gen);
+                let sieging = safe_advance(sim, rules, view, profiles, &sieging, water, tuning.next_gen);
                 for unit in sieging {
                     // Attack from outside gun range can repeatedly fall
                     // back to guard without moving a ship off the coast.
                     if tuning.next_gen && profiles.get(unit.type_id).is_some_and(raider)
-                        && !contacts::in_range(selected_weapon(sim,_rules,unit,contact),unit,contact)
+                        && !contacts::in_range(selected_weapon(sim,rules,unit,contact),unit,contact)
                     {
                         if let Some(p) = profiles.get(unit.type_id)
-                            && let Some(gun) = selected_weapon(sim,_rules,unit,contact)
+                            && let Some(gun) = selected_weapon(sim,rules,unit,contact)
                             && gun.range_leptons >= 256
                             && let Some(goal) = opening(unit.cell, contact.cell, gun.range_leptons/256,
                                 &coastal_fire(view,profiles,p), &claimed_water(sim, view, profiles, orders, unit),
@@ -2445,10 +2481,10 @@ fn lead_component(
                         orders.attack(state, &[unit], contact);
                     }
                 }
-                let sailing = safe_advance(view, profiles, &others, water, tuning.next_gen && tuning.air_guard_ships);
+                let sailing = safe_advance(sim, rules, view, profiles, &others, water, tuning.next_gen && tuning.air_guard_ships);
                 orders.attack_move(state, &sailing, water);
             } else {
-                let sailing = safe_advance(view, profiles, naval, water, tuning.next_gen && tuning.air_guard_ships);
+                let sailing = safe_advance(sim, rules, view, profiles, naval, water, tuning.next_gen && tuning.air_guard_ships);
                 orders.attack_move(state, &sailing, water);
             }
         }
@@ -2483,7 +2519,7 @@ fn lead_component(
                 .iter()
                 .copied()
                 .filter(|unit| distance_sq(unit.cell, home) > 64)
-                .filter(|unit| !tuning.next_gen || safe_post(view, profiles, unit, home))
+                .filter(|unit| !tuning.next_gen || safe_post(sim, rules, view, profiles, unit, home))
                 .collect();
             orders.attack_move(state, &away, home);
         }
@@ -2760,6 +2796,14 @@ fn sea_pressure(
         if e.invulnerable
             || !counterbattery::hunter(hull, gun)
             || crate::sim::commander_bridge::strike_sheltered(sim, rules, e.id)
+        {
+            continue;
+        }
+        // A launch order is not a close-range duel. The wing can
+        // finish its pass while the hull leaves direct fire. A launcher
+        // selecting its own direct weapon can still stand and fight.
+        if battery && selected_weapon(sim, rules, ship, e).is_some_and(|w| w.spawner)
+            && !w.spawner && (aimed || d <= r * r)
         {
             continue;
         }
@@ -3483,4 +3527,351 @@ fn lost_surface_contact_allows_one_local_salvo_or_a_short_approach() {
             "{name} at {x} against {hull}"
         );
     }
+}
+/// Prefer a clear course. During a live raid accept limited direct fire
+/// when it costs less than letting the attacker keep shooting the ward.
+fn rescue_course(
+    ship: &Own,
+    hull: &Profile,
+    asset: &Profile,
+    incoming: i64,
+    goal: (u16, u16),
+    guns: &[((u16, u16), i32, i64)],
+    wet: impl Fn((u16, u16)) -> bool,
+) -> bool {
+    let from = ship.cell;
+    let n = u32::from(from.0.abs_diff(goal.0).max(from.1.abs_diff(goal.1)));
+    let pace = i64::from(vera20k_util::util::fixed_math::ra2_speed_to_leptons_per_frame(hull.speed));
+    if n == 0 || pace <= 0 {
+        return false;
+    }
+    let mut loss = 0i64;
+    for i in 1..=n {
+        let axis = |a: u16, b: u16| ((u32::from(a) * (n - i) + u32::from(b) * i + n / 2) / n) as u16;
+        let at = (axis(from.0, goal.0), axis(from.1, goal.1));
+        if !wet(at) {
+            return false;
+        }
+        for &(pos, r, rate) in guns {
+            // The posting margin is not weapon range.
+            if distance_sq(at, pos) <= (r - SCREEN_MARGIN).max(1).pow(2) {
+                // Include the time to fire and clear the exposed station.
+                let frames = (362 + pace - 1) / pace + if i == n { 90 } else { 0 };
+                loss = loss.saturating_add(rate.saturating_mul(frames));
+            }
+        }
+    }
+    loss < i64::from(ship.hp.max(1)) * 400
+        && loss.saturating_mul(i64::from(hull.cost.max(1))) / i64::from(hull.hp.max(1))
+            < incoming.saturating_mul(120).saturating_mul(i64::from(asset.cost.max(1)))
+                / i64::from(asset.hp.max(1))
+}
+
+/// A raid at a remote production site may be outside every home patrol.
+/// Reserve only the nearest useful responders before routine fleet orders.
+pub(super) fn relief(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    profiles: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    assigned: &mut BTreeSet<u64>,
+) {
+    let mut covered = BTreeSet::new();
+    let mut occupied = BTreeSet::new();
+    for e in view.contacts() {
+        let Some(air) = profiles.get(e.type_id).filter(|p| p.flies && e.hp > 0 && !e.invulnerable) else {
+            continue;
+        };
+        let Some(ward) = sim.entities().attack_target_of(e.id).and_then(|t| view.unit(t.object_id()?))
+        else {
+            continue;
+        };
+        let Some(asset) = profiles.get(ward.type_id) else { continue };
+        if !(ward.kind == Kind::Naval || asset.refinery || asset.construction_yard || asset.naval_factory)
+            || air.rate_vs(asset) <= 0
+            || covered.contains(&ward.id)
+            || distance_sq(e.cell, ward.cell) > (air.ground_range.clamp(1, 64) + 6).pow(2)
+        {
+            continue;
+        }
+        // The cost of waiting is the combined fire on this asset.
+        // Discount neither the escorts nor the rest of a coordinated raid.
+        let incoming = view.contacts().filter_map(|other| {
+            let gun = profiles.get(other.type_id)?;
+            (gun.flies && other.hp > 0 && !other.invulnerable
+                && distance_sq(other.cell, ward.cell) <= (gun.ground_range.clamp(1, 64) + 6).pow(2)
+                && sim.entities().attack_target_of(other.id).and_then(|t|t.object_id()) == Some(ward.id))
+                .then(|| gun.rate_vs(asset))
+        }).fold(0i64, i64::saturating_add);
+        let mut ready: Vec<_> = view
+            .army()
+            .filter_map(|u| {
+                let d = distance_sq(u.cell, e.cell);
+                if d > 56 * 56
+                    || u.docked
+                    || u.in_team
+                    || u.deploy_transitioning
+                    || u.hp <= 0
+                    || assigned.contains(&u.id)
+                    || orders.held(u.id)
+                    || insertion::reserved(state, u.id)
+                    || matches!(u.mission, Some(MissionType::Enter | MissionType::Unload))
+                    || state.tech_ride.is_some_and(|r| r.carrier == u.id)
+                    || state.trips.iter().any(|r| r.transport == u.id)
+                {
+                    return None;
+                }
+                let p = fighting_profile(profiles, u)?;
+                if !p.hits_air()
+                    || p.air_range <= 0
+                    || p.rate_vs(air) <= 0
+                    || p.repairs()
+                    || p.airport_bound
+                    || (u.passengers > 0 && !p.gunner)
+                {
+                    return None;
+                }
+                let r = p.air_range.clamp(1, 64);
+                if d > r * r
+                    && (p.speed <= 0
+                        || u.deployed
+                        || u.hp < p.hp / 2
+                        || sim
+                            .entities()
+                            .attack_target_of(u.id)
+                            .and_then(|t| view.contact(t.object_id()?))
+                            .is_some_and(|other| {
+                                distance_sq(u.cell, other.cell) <= r * r
+                                    && profiles
+                                        .get(other.type_id)
+                                        .is_some_and(|q| q.flies && q.rate_vs(p) > 0)
+                            }))
+                {
+                    return None;
+                }
+                Some(((d > r * r, !p.naval, d, u.id), u, p, r))
+            })
+            .collect();
+        ready.sort_by_key(|x| x.0);
+        let mut count = 0;
+        for ((far, _, _, _), u, p, r) in ready {
+            if !far {
+                orders.attack(state, &[u], e);
+            } else if p.naval {
+                let Some(grid) = sim.zone_grid().and_then(|g| g.map_for(MovementZone::Water)) else {
+                    continue;
+                };
+                let Some(sea) = reach_at(sim, MovementZone::Water, u.cell) else { continue };
+                let wet =
+                    |at: (u16, u16)| sea.stands(grid, at.0, at.1) && !orders.blocks_ground_cell(at, false);
+                let clear = |at| !occupied.contains(&at) && wet(at);
+                let guns: Vec<_> = view
+                    .contacts()
+                    .filter_map(|g| {
+                        let gun = profiles.get(g.type_id)?;
+                        let (pos, reach) = screen_threat(sim, rules, u, p, g, gun)?;
+                        Some((pos, reach, gun.rate_vs(p)))
+                    })
+                    .collect();
+                let arcs: Vec<_> = guns.iter().map(|&(at, r, _)| (at, r)).collect();
+                let at = firing_water(u.cell, e.cell, (r - 1).max(1), |at| {
+                    clear(at) && clear_water(at, &arcs) && safe_course(u.cell, at, &arcs, wet)
+                })
+                .or_else(|| {
+                    firing_water(u.cell, e.cell, r, |at| {
+                        clear(at) && rescue_course(u, p, asset, incoming, at, &guns, wet)
+                    })
+                });
+                let Some(at) = at else { continue };
+                occupied.insert(at);
+                // Do not let an unrelated passing aircraft redirect the
+                // emergency approach. Recheck the live contact on arrival.
+                orders.move_to_exact(state, u, at);
+            } else if p.flies {
+                let at = approach_cell(u.cell, e.cell, (r - 1).max(1));
+                if air_screen::arcs(view, profiles, p)
+                    .iter()
+                    .any(|&(g, reach)| distance_to_way_sq(g, u.cell, at) <= reach * reach)
+                {
+                    continue;
+                }
+                orders.attack(state, &[u], e);
+            } else {
+                let Some(at) = reachable_near(sim, p.zone, u.cell, ward.cell, r.min(6)) else { continue };
+                if distance_sq(at, e.cell) > r * r || occupied.contains(&at) {
+                    continue;
+                }
+                occupied.insert(at);
+                orders.move_to_exact(state, u, at);
+            }
+            orders.hold(u.id);
+            assigned.insert(u.id);
+            count += 1;
+            if count == 2 {
+                break;
+            }
+        }
+        if count > 0 {
+            covered.insert(ward.id);
+        }
+    }
+}
+
+/// Leave one spare ship near an exposed coastal economy before the
+/// bombers arrive. A base with its own air cover does not tie up a ship.
+pub(super) fn coastal_picket(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    profiles: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    assigned: &mut BTreeSet<u64>,
+) {
+    let mut screens: Vec<_> = view
+        .army()
+        .filter_map(|u| {
+            if u.kind != Kind::Naval
+                || u.docked
+                || assigned.contains(&u.id)
+                || orders.held(u.id)
+                || matches!(u.mission, Some(MissionType::Enter | MissionType::Unload))
+            {
+                return None;
+            }
+            let p = profiles.get(u.type_id)?;
+            (p.hits_air() && p.air_range > 0 && p.speed > 0 && u.hp > p.hp / 2).then_some((u, p))
+        })
+        .collect();
+    if screens.len() < 2 {
+        return;
+    }
+    let Some(map) = sim.zone_grid().and_then(|g| g.map_for(MovementZone::Water)) else { return };
+    let site = view
+        .own
+        .iter()
+        .filter_map(|u| {
+            let p = profiles.get(u.type_id)?;
+            if !u.kind.building() || !p.refinery || distance_sq(u.cell, view.base_center) < 24 * 24 {
+                return None;
+            }
+            let raid = view
+                .contacts()
+                .filter_map(|e| {
+                    let air = profiles.get(e.type_id)?;
+                    (air.flies && air.rate_vs(p) > 0 && e.hp > 0).then_some((
+                        distance_sq(u.cell, e.cell),
+                        e.id,
+                        e,
+                        air,
+                    ))
+                })
+                .min_by_key(|&(d, id, _, _)| (d, id))?;
+            if raid.0 > 44 * 44
+                || view.own.iter().any(|guard| {
+                    guard.kind.building()
+                        && profiles.get(guard.type_id).is_some_and(|g| {
+                            g.hits_air()
+                                && g.rate_vs(raid.3) > 0
+                                && distance_sq(u.cell, guard.cell) <= g.air_range.clamp(0, 64).pow(2)
+                        })
+                })
+            {
+                return None;
+            }
+            Some((raid.0, u.id, u.cell, raid.2, raid.3))
+        })
+        .min_by_key(|&(d, id, ..)| (d, id));
+    let Some((_, _, post, enemy, air)) = site else { return };
+    screens.sort_by_key(|(u, _)| (distance_sq(u.cell, post), u.id));
+    for (u, p) in screens {
+        let r = p.air_range.clamp(1, 64);
+        if distance_sq(u.cell, post) > 48 * 48 || p.rate_vs(air) <= 0 {
+            continue;
+        }
+        if view.contacts().any(|e| {
+            sim.entities().attack_target_of(e.id).and_then(|t| t.object_id()) == Some(u.id)
+                && profiles
+                    .get(e.type_id)
+                    .and_then(|g| screen_threat(sim, rules, u, p, e, g))
+                    .is_some_and(|(at, r)| distance_sq(at, u.cell) <= r * r)
+        }) {
+            continue;
+        }
+        // Fire without leaving the post. An unrelated aircraft must
+        // not pull every screen away from this coast.
+        if let Some(contact) = view
+            .contacts()
+            .filter(|e| {
+                !e.invulnerable
+                    && e.hp > 0
+                    && distance_sq(u.cell, e.cell) <= r * r
+                    && profiles.get(e.type_id).is_some_and(|g| g.flies && p.rate_vs(g) > 0)
+            })
+            .min_by_key(|e| (e.id != enemy.id, distance_sq(post, e.cell), e.id))
+            && distance_sq(u.cell, post) <= (r + 2) * (r + 2)
+        {
+            orders.attack(state, &[u], contact);
+            orders.hold(u.id);
+            assigned.insert(u.id);
+            return;
+        }
+        let Some(sea) = reach_at(sim, MovementZone::Water, u.cell) else { continue };
+        let wet = |at: (u16, u16)| sea.stands(map, at.0, at.1) && !orders.blocks_ground_cell(at, false);
+        let arcs: Vec<_> = view
+            .contacts()
+            .filter_map(|g| screen_threat(sim, rules, u, p, g, profiles.get(g.type_id)?))
+            .collect();
+        let front = toward(post, enemy.cell, isqrt(distance_sq(post, enemy.cell)).min(5));
+        let open = |at| {
+            distance_sq(post, at) <= r * r
+                && wet(at)
+                && clear_water(at, &arcs)
+                && safe_course(u.cell, at, &arcs, wet)
+        };
+        let Some(at) = firing_water(u.cell, front, (r / 2).max(2), open)
+            .or_else(|| firing_water(u.cell, front, r, open))
+        else {
+            continue;
+        };
+        if distance_sq(u.cell, at) > 1 {
+            orders.move_to_exact(state, u, at);
+        } else if u.mission == Some(MissionType::Move) {
+            orders.push([Command::Stop { entity_id: u.id }]);
+            state.orders.remove(&u.id);
+        }
+        orders.hold(u.id);
+        assigned.insert(u.id);
+        return;
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn rescue_accepts_brief_crossfire_but_not_a_lethal_trip_or_an_inlet() {
+    use super::tests::engineer_at;
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else { return };
+    let r = &retail.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(r, 7, 96);
+    sim.intern_rule_type_ids(r);
+    sim.resolve_type_handles(r);
+    let ps = Profiles::new(sim.interner(), r);
+    let profile = |name| ps.get(sim.interner().get(name).unwrap()).unwrap();
+    let ship = Own { hp: 800, ..engineer_at(20, (40, 40)) };
+    let risk = |rate, open| {
+        rescue_course(
+            &ship,
+            profile("AEGIS"),
+            profile("CARRIER"),
+            profile("DISK").rate_vs(profile("CARRIER")),
+            (40, 48),
+            &[((40, 44), 2 + SCREEN_MARGIN, rate)],
+            |at| open || at != (40, 43),
+        )
+    };
+    assert!(risk(100, true));
+    assert!(!risk(100, false));
+    assert!(!risk(100_000, true));
 }

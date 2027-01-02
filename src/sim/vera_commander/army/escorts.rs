@@ -407,10 +407,14 @@ pub(super) fn screen(
         let Some(hull) = profiles.get(ship.type_id) else {
             continue;
         };
-        if ship.docked || !battery(hull) || hull.hits_submerged || strikes::evading(state, ship, view.frame)
+        if ship.docked || !battery(hull) || hull.hits_submerged
         {
             continue;
         }
+        // An active pursuer is more urgent than a passing ship. Keep
+        // calling for cover while the launcher is opening the distance.
+        let pursuing = |e: &Seen| sim.entities().attack_target_of(e.id)
+            .and_then(|t| t.object_id()) == Some(ship.id);
         let threat = view
             .contacts()
             .filter(|e| {
@@ -421,7 +425,11 @@ pub(super) fn screen(
                     && counterbattery::same_sea(sim, ship.cell, e.cell)
                     && !crate::sim::commander_bridge::strike_sheltered(sim, rules, e.id)
             })
-            .min_by_key(|e| (distance_sq(ship.cell, e.cell), e.id));
+            .min_by_key(|e| (!pursuing(e), distance_sq(ship.cell, e.cell), e.id));
+        let urgent = threat.is_some_and(pursuing);
+        if !urgent && strikes::evading(state, ship, view.frame) {
+            continue;
+        }
         let goal = threat
             .map(|e| e.cell)
             .or_else(|| {
@@ -456,8 +464,9 @@ pub(super) fn screen(
                 !u.docked
                     && !orders.held(u.id)
                     && u.id != ship.id
-                    && distance_sq(ship.cell, u.cell) <= if station_only { 5 * 5 } else { 20 * 20 }
-                    && !state.naval_waves.iter().any(|w| w.ships.contains(&u.id))
+                    && distance_sq(ship.cell, u.cell) <= if station_only { 5 * 5 } else if urgent { 56 * 56 } else { 20 * 20 }
+                    && !strikes::evading(state, u, view.frame)
+                    && (urgent || !state.naval_waves.iter().any(|w| w.ships.contains(&u.id)))
                     && !matches!(u.mission, Some(MissionType::Enter | MissionType::Attack))
                     && profiles.get(u.type_id).is_some_and(|p| {
                         counterbattery::specialist(p)
@@ -481,7 +490,10 @@ pub(super) fn screen(
                 && distance_sq(ship.cell, e.cell) <= 14 * 14
                 && !strikes::shore_blocked(view, profiles, p, u.cell, e.cell)
             {
-                if !strikes::clear_shot(sim, rules, view, profiles, state, orders, u, e) {
+                if distance_sq(u.cell, e.cell) > 20 * 20 {
+                    // Close on the fight, not a stale pursuit into the enemy base.
+                    orders.attack_move(state, &[u], ship.cell);
+                } else if !strikes::clear_shot(sim, rules, view, profiles, state, orders, u, e) {
                     orders.attack(state, &[u], e);
                 }
                 orders.hold(u.id);

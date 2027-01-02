@@ -1541,6 +1541,8 @@ pub(crate) fn think_keeping(
         // Bomb avoidance and escape from naval AA take the first move.
         counterbattery::defend_sites(sim, rules, view, profiles, state, orders, &mut resting, tuning.base_radius, true);
         air_alarm::intercept(sim, view, profiles, state, orders, &mut resting);
+        strikes::relief(sim, rules, view, profiles, state, orders, &mut resting);
+        strikes::coastal_picket(sim, rules, view, profiles, state, orders, &mut resting);
     }
     tactics::manage_siege_choppers(sim, view, profiles, tuning, state, orders, log);
     // The enemy fire its units go around (`Routes=`).
@@ -2835,7 +2837,7 @@ pub(crate) fn think_keeping(
             dangers, log,
         );
         if tuning.next_gen && tuning.air_guard_ships {
-            strikes::screen_air(sim, view, profiles, state, orders, &mut naval);
+            strikes::screen_air(sim, rules, view, profiles, state, orders, &mut naval);
         }
         if tuning.next_gen && !tuning.turtle {
             counterbattery::respond(sim,rules,view,profiles,state,orders,&mut naval);
@@ -2844,7 +2846,7 @@ pub(crate) fn think_keeping(
         // remembers enemy aircraft (`AirGuardShips=`); the navy goes on
         // without them.
         let ship_guard = post_air_guard_ships(
-            sim, view, memory, profiles, tuning, state, orders, &naval, log,
+            sim, rules, view, memory, profiles, tuning, state, orders, &naval, log,
         );
         let naval: Vec<&Own> = naval
             .into_iter()

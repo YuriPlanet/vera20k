@@ -510,7 +510,7 @@ fn a_passing_cruiser_is_a_target_and_a_friendly_carrier_gets_cover() {
     let mut view = huts_view(1000, vec![aa.clone(), hull], vec![]);
     let mut state = ArmyState::default();
     let mut orders = Orders::new(view.owner, 0, view.frame);
-    strikes::screen_air(&sim, &view, &ps, &mut state, &mut orders, &mut vec![&aa]);
+    strikes::screen_air(&sim, r, &view, &ps, &mut state, &mut orders, &mut vec![&aa]);
     assert_eq!(state.orders[&21].kind, MOVE);
     view.own.clear();
     view.seen.push(Seen { id: 100, type_id: key("AEGIS"), kind: Kind::Naval,
@@ -943,5 +943,59 @@ fn idle_intruders_at_outposts_draw_only_available_guards_with_a_working_weapon()
         assert_eq!(check(&v, true), None);
         v.own[0].mission = Some(MissionType::Enter);
         assert_eq!(check(&v, false), None);
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_screen_can_fire_over_a_torpedo_arc_even_inside_the_shore_launcher_range() {
+    use super::tests::{engineer_at, huts_view};
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else { return };
+    let r = &retail.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(r, 7, 96);
+    sim.intern_rule_type_ids(r);
+    sim.resolve_type_handles(r);
+    crate::sim::arena_fixture::flood(&mut sim, r, 96, (32..64).flat_map(|x| (32..64).map(move |y| (x, y))));
+    let sub = sim.spawn_object("BSUB", "Russians", 40, 56, 0, r).unwrap();
+    let first = sim.spawn_object("AEGIS", "Americans", 40, 33, 0, r).unwrap();
+    let second = sim.spawn_object("AEGIS", "Americans", 41, 33, 0, r).unwrap();
+    let ps = Profiles::new(sim.interner(), r);
+    let key = |name| sim.interner().get(name).unwrap();
+    let picket =
+        |id, x| Own { type_id: key("AEGIS"), kind: Kind::Naval, hp: 800, ..engineer_at(id, (x, 33)) };
+    let mut v = huts_view(1000, vec![picket(first, 40), picket(second, 41)], vec![]);
+    v.seen.push(Seen {
+        id: sub,
+        type_id: key("BSUB"),
+        kind: Kind::Naval,
+        owner: key("Russians"),
+        hp: 1000,
+        cell: (40, 56),
+        cargo: vec![],
+        invulnerable: false,
+        on_bridge: false,
+    });
+    v.seen.push(Seen {
+        id: 99999,
+        type_id: key("DISK"),
+        kind: Kind::Air,
+        owner: key("Russians"),
+        hp: 400,
+        cell: (40, 54),
+        cargo: vec![],
+        invulnerable: false,
+        on_bridge: false,
+    });
+    assert!(strikes::safe_post(&sim, r, &v, &ps, &v.own[0], (40, 44)));
+    assert!(!strikes::safe_post(&sim, r, &v, &ps, &v.own[0], (40, 50)));
+    let mut state = ArmyState::default();
+    let mut orders = Orders::new(v.owner, 0, v.frame);
+    strikes::screen_air(&sim, r, &v, &ps, &mut state, &mut orders, &mut v.own.iter().collect());
+    assert_ne!(state.orders[&first].target, state.orders[&second].target);
+    for o in state.orders.values() {
+        assert_eq!(o.kind, ATTACK_MOVE);
+        let at = decode_cell_key(o.target);
+        assert!(distance_sq(at, (40, 54)) <= 12 * 12);
+        assert!(distance_sq(at, (40, 56)) > 7 * 7);
     }
 }
