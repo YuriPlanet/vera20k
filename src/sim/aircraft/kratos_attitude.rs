@@ -357,6 +357,7 @@ pub(crate) fn on_update(
         clear_attitude(entities, id);
         return;
     }
+    let blocks_landing = entities.flight_attitude(id).blocks_landing();
     let Some((entity, status)) = entities.get_with_status(id) else {
         return;
     };
@@ -390,7 +391,7 @@ pub(crate) fn on_update(
         clear_attitude(entities, id);
         return;
     };
-    let dest = motion_query::destination(entity).unwrap_or(crate::sim::components::DriveCoord {
+    let dest = motion_query::destination(entity, blocks_landing).unwrap_or(crate::sim::components::DriveCoord {
         x: 0,
         y: 0,
         z: 0,
@@ -401,7 +402,7 @@ pub(crate) fn on_update(
     let flight_level = fly.flight_level();
     let current_speed = fly.current_speed();
     let apparent_speed = current_fly_speed(type_speed, current_speed);
-    let is_moving = motion_query::is_moving(entity) == Some(true);
+    let is_moving = motion_query::is_moving(entity, blocks_landing) == Some(true);
 
     let mut att = entities
         .kratos_aircraft_attitude(id)

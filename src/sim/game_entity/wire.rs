@@ -54,7 +54,7 @@ pub struct GameEntityWireRef<'a> {
     locomotor: &'a Option<LocomotorState>,
     navigation: &'a NavigationState,
     foot_speed: &'a crate::sim::components::FootSpeedState,
-    flight_attitude: &'a crate::sim::movement::fly_height::FlightAttitude,
+    flight_attitude: crate::sim::movement::fly_height::FlightAttitude,
     ion_blast_lift: i8,
     foot_occupation_enabled: crate::sim::movement::state::OccupationEnable,
     lift: &'a Sparse<crate::sim::locomotor_lift_state::LocomotorLift>,
@@ -146,9 +146,9 @@ impl<'a> GameEntityWireRef<'a> {
         berserk: crate::sim::combat::BerserkState,
         low_bridge_tube_state: Option<&'a LowBridgeTubeMovementState>,
         gattling: &'a Sparse<crate::sim::combat::gattling_state::GattlingState>,
-        kratos_aircraft_attitude: Option<
-            &'a crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude,
-        >,
+        flight_attitude: crate::sim::movement::fly_height::FlightAttitude,
+        kratos_aircraft_attitude:
+            Option<&'a crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>,
         rare_links: &'a Sparse<RareEntityLinks>,
         invulnerability: Option<&'a InvulnerabilityState>,
         foot_air: Option<&'a crate::sim::game_entity::foot_air_state::FootAirState>,
@@ -184,7 +184,7 @@ impl<'a> GameEntityWireRef<'a> {
             locomotor: &entity.locomotor,
             navigation: &entity.navigation,
             foot_speed: &entity.foot_speed,
-            flight_attitude: &attachments.flight_attitude,
+            flight_attitude,
             ion_blast_lift: hot.ion_blast_lift_pixels(),
             foot_occupation_enabled: hot.foot_occupation_enabled(),
             lift: &attachments.lift,
@@ -438,6 +438,7 @@ impl GameEntityWire {
         crate::sim::combat::BerserkState,
         Option<Box<LowBridgeTubeMovementState>>,
         Sparse<crate::sim::combat::gattling_state::GattlingState>,
+        crate::sim::movement::fly_height::FlightAttitude,
         Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
         Sparse<RareEntityLinks>,
         Option<InvulnerabilityState>,
@@ -508,16 +509,21 @@ impl GameEntityWire {
         let foot_air = (self.foot_air
             != crate::sim::game_entity::foot_air_state::FootAirState::new(self.stable_id))
         .then(|| Box::new(self.foot_air));
+        // Flight attitude is a store column, transferred by move below:
+        // take it out before the `Attachments` literal is built.
+        let flight_attitude = self.flight_attitude;
         // A rare state at its default keeps no storage, so an ordinary
-        // object loads without attachments.
-        // Loading a store column alone must leave attachments empty.
-        // Rare links now live in the store column, so a rare-links-only
+        // object loads without attachments. Voxel recoil, rocking, berserk,
+        // low-bridge tube, gattling, flight attitude, parasite and
+        // invulnerability are store columns, not attachments: a load of
+        // only one of them must not materialise an otherwise-empty
+        // `Attachments`. Loading a store column alone must leave attachments
+        // empty; rare links now live in the store column, so a rare-links-only
         // load installs no `Attachments` box.
         let linked = self.emp.is_stored()
             || self.passenger_role.is_stored()
             || self.pending_entry.get().is_some()
             || self.capture_manager.is_some()
-            || self.flight_attitude != crate::sim::movement::fly_height::FlightAttitude::LEVEL
             || !self.sinking.is_default()
             || self.fall.is_stored()
             || self.lift.is_stored()
@@ -528,7 +534,6 @@ impl GameEntityWire {
                 passenger_role: self.passenger_role,
                 pending_entry: self.pending_entry,
                 capture_manager: self.capture_manager,
-                flight_attitude: self.flight_attitude,
                 sinking: self.sinking,
                 fall: self.fall,
                 lift: self.lift,
@@ -574,6 +579,7 @@ impl GameEntityWire {
             self.berserk,
             self.low_bridge_tube_state,
             self.gattling,
+            flight_attitude,
             self.kratos_aircraft_attitude,
             rare_links,
             self.invulnerability,
@@ -608,6 +614,8 @@ mod tests {
                 crate::sim::combat::BerserkState::CALM,
                 None,
                 &Sparse::EMPTY,
+                // Bare `GameEntity`: no store column to read from.
+                crate::sim::movement::fly_height::FlightAttitude::LEVEL,
                 None,
                 &Sparse::EMPTY,
                 None,
@@ -708,6 +716,8 @@ mod tests {
                 crate::sim::combat::BerserkState::CALM,
                 None,
                 &Sparse::EMPTY,
+                // Bare `GameEntity`: no store column to read from.
+                crate::sim::movement::fly_height::FlightAttitude::LEVEL,
                 None,
                 &Sparse::EMPTY,
                 None,
@@ -727,20 +737,17 @@ mod tests {
 
     #[test]
     fn rare_states_left_at_their_defaults_need_no_storage() {
-        use crate::sim::movement::fly_height::FlightAttitude;
         use crate::sim::temporal_state::TemporalState;
         use crate::sim::world::sinking_state::SinkingState;
 
         let mut entity = GameEntity::test_default(17, "MTNK", "Americans", 8, 8);
         // Writers that leave each rare state at its default.
         entity.set_temporal(TemporalState::default());
-        assert!(entity.flight_attitude_if_stored_mut().is_none());
         assert!(entity.lift_if_stored_mut().is_none());
         assert!(entity.temporal_if_stored_mut().is_none());
         assert!(entity.attachments.is_none());
 
         // Readers see each default without storage.
-        assert_eq!(*entity.flight_attitude(), FlightAttitude::LEVEL);
         assert_eq!(entity.sinking(), SinkingState::AFLOAT);
         assert!(!entity.is_falling_down() && !entity.was_dropped_as_bomb());
         assert!(!entity.attachments().lift.is_stored() && entity.lift().target().is_none());
@@ -758,15 +765,11 @@ mod tests {
 
         let plain = GameEntity::test_default(17, "MTNK", "Americans", 8, 8);
         let (plain_bytes, _) = round_trip_bytes(&plain);
-        // The store tests cover fields that have their own columns.
-        let cases: [(&str, fn(&mut GameEntity)); 5] = [
-            ("flight attitude", |e| {
-                e.approach_flight_attitude_for_test(
-                    1,
-                    100,
-                    crate::util::fixed_math::SimFixed::lit("0.5"),
-                );
-            }),
+        // Rocking, berserk, low-bridge tube, gattling, flight attitude,
+        // parasite and invulnerability are store columns, not attachments:
+        // their round trips are covered by the store tests
+        // (`entity_store_tests.rs`), which serialise through `EntityStore`.
+        let cases: [(&str, fn(&mut GameEntity)); 4] = [
             ("sinking", |e| {
                 *e.sinking_mut() =
                     crate::sim::world::sinking_state::SinkingState::active_for_test();

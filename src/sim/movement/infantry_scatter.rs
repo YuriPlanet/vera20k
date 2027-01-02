@@ -218,6 +218,7 @@ pub(super) fn infantry_scatter_admitted(
     flags: ScatterFlags,
     rules: &RuleSet,
 ) -> Result<bool, String> {
+    let blocks_landing = substrate.entities.flight_attitude(id).blocks_landing();
     let (infantry, status) = substrate
         .entities
         .get_with_status(id)
@@ -275,7 +276,7 @@ pub(super) fn infantry_scatter_admitted(
         .ok_or("Scatter requires an Infantry type")?;
     // Is_Moving only matters to a forced call; the query has no effect.
     let moving = flags.forced
-        && super::motion_query::is_moving(infantry)
+        && super::motion_query::is_moving(infantry, blocks_landing)
             .ok_or("Scatter requires an active locomotor Is_Moving")?;
     let facts = InfantryScatterFacts {
         doing: infantry
@@ -718,6 +719,7 @@ pub(crate) fn infantry_destination_inputs_available(
     use crate::map::cell_index::NativeCellIdentity;
     use crate::rules::locomotor_type::LocomotorKind;
 
+    let blocks_landing = entities.flight_attitude(id).blocks_landing();
     let Some(actor) = entities.get(id) else {
         return false;
     };
@@ -783,7 +785,7 @@ pub(crate) fn infantry_destination_inputs_available(
             }
         }
     }
-    let Some(moving) = super::motion_query::is_moving(actor) else {
+    let Some(moving) = super::motion_query::is_moving(actor, blocks_landing) else {
         return false;
     };
     // 51ABA2 asks the current Cell, which needs only the map cells.
@@ -853,6 +855,7 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<bool, String> {
+        let blocks_landing = self.substrate.entities.flight_attitude(id).blocks_landing();
         let actor = self
             .substrate
             .entities
@@ -899,7 +902,7 @@ impl Simulation {
         }
         let speed_type = object.speed_type;
         let type_allows_up = !object.fraidycat && !object.cyborg;
-        let moving = super::motion_query::is_moving(actor) == Some(true);
+        let moving = super::motion_query::is_moving(actor, blocks_landing) == Some(true);
         // 51ABA2 invokes the shared Cell leaf BEFORE the JumpJet and
         // Attack/same-NavCom tests. The current physical coordinate owns this
         // lookup.

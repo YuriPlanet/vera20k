@@ -252,6 +252,14 @@ fn retail_dustbowl_battle_fortress_orders_reach_its_riders() {
     for frame in 0..600 {
         retail_frame(&mut fortress.scenario, Vec::new());
         let now = distance(&fortress, bfrt, apocalypse);
+        let blocks_landing = fortress
+            .scenario
+            .sim()
+            .test_parts()
+            .substrate
+            .entities
+            .flight_attitude(bfrt)
+            .blocks_landing();
         let transport = fortress
             .scenario
             .sim()
@@ -259,7 +267,8 @@ fn retail_dustbowl_battle_fortress_orders_reach_its_riders() {
             .entities
             .get(bfrt)
             .unwrap();
-        let moving = crate::sim::movement::motion_query::is_moving(&transport) == Some(true);
+        let moving = crate::sim::movement::motion_query::is_moving(&transport, blocks_landing)
+            == Some(true);
         moved |= moving;
         passed_own_range |= moving && now < 1408;
         if moved && !moving {

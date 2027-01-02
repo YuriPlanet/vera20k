@@ -1213,9 +1213,11 @@ fn deploy_refused_for_a_computer_owner_clears_the_site() {
         let mut told_to_leave = false;
         for _ in 0..300 {
             team.tick();
+            let blocks_landing = team.sim.entities().flight_attitude(e1).blocks_landing();
             told_to_leave |= team.sim.entities().get(e1).is_some_and(|entity| {
                 entity.navigation.nav_com().is_some()
-                    || crate::sim::movement::motion_query::is_moving(&entity) == Some(true)
+                    || crate::sim::movement::motion_query::is_moving(&entity, blocks_landing)
+                        == Some(true)
             });
             if !team.yards().is_empty() {
                 break;

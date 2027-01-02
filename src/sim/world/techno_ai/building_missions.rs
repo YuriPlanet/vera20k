@@ -1132,7 +1132,11 @@ fn restart_stopped_product(
         sim.substrate
             .entities
             .get(product)
-            .is_some_and(|unit| unit.category().is_unit() && has_no_destination(unit))
+            .is_some_and(|unit| {
+                let blocks_landing =
+                    sim.substrate.entities.flight_attitude(product).blocks_landing();
+                unit.category().is_unit() && has_no_destination(unit, blocks_landing)
+            })
     }) else {
         return;
     };
@@ -1224,13 +1228,14 @@ fn stuck_vehicle(
     let (exit_x, y) = movement::coord_cell(exit);
     let door_x = location.x / 256 + crate::sim::ai_base_site::foundation_size(ty).0 - 2;
     let is_stuck = |&unit: &u64| {
+        let blocks_landing = substrate.entities.flight_attitude(unit).blocks_landing();
         let Some((unit, status)) = substrate.entities.get_with_status(unit) else {
             return false;
         };
         let height = movement::air_movement::current_fly_height(unit, status.on_bridge(), terrain);
         unit.category().is_unit()
             && unit.owner() == factory.owner()
-            && has_no_destination(unit)
+            && has_no_destination(unit, blocks_landing)
             && (0..=crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS).contains(&height)
     };
     // The door's Cell is read even where the exit lies beyond it.
@@ -1247,8 +1252,11 @@ fn stuck_vehicle(
 
 /// Whether the locomotor's `Destination` (ILocomotion+14) is null. A Teleport
 /// one at rest answers its own place, so a resting Chrono Miner never counts.
-fn has_no_destination(unit: &crate::sim::game_entity::GameEntity) -> bool {
-    crate::sim::movement::motion_query::destination(unit)
+fn has_no_destination(
+    unit: &crate::sim::game_entity::GameEntity,
+    blocks_landing: bool,
+) -> bool {
+    crate::sim::movement::motion_query::destination(unit, blocks_landing)
         .is_some_and(|to| (to.x, to.y, to.z) == (0, 0, 0))
 }
 

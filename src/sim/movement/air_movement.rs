@@ -89,13 +89,13 @@ pub(crate) fn fly_coordinate_admitted(
 /// `FlyLocomotionClass::Get_Status @ 0x004CFE50` (ILocomotion `+0x90`): 1
 /// while descending, 0 while ascending, else 2 moving (`Is_Moving`) or 3.
 /// `None` without a Fly locomotor.
-pub(crate) fn fly_status(entity: &crate::sim::game_entity::GameEntity) -> Option<i32> {
+pub(crate) fn fly_status(entity: &crate::sim::game_entity::GameEntity, blocks_landing: bool) -> Option<i32> {
     let state = entity.locomotor.as_ref()?.fly_runtime()?;
     Some(if state.landing() {
         1
     } else if state.taking_off() {
         0
-    } else if super::motion_query::is_moving(entity) == Some(true) {
+    } else if super::motion_query::is_moving(entity, blocks_landing) == Some(true) {
         2
     } else {
         3
@@ -485,9 +485,10 @@ pub(crate) mod tests {
         )
         .expect("the Unit setter takes the cell");
 
+        let blocks_landing = sim.substrate.entities.flight_attitude(id).blocks_landing();
         let e = sim.substrate.entities.get(id).expect("has entity");
         assert_eq!(
-            crate::sim::movement::motion_query::is_moving(e),
+            crate::sim::movement::motion_query::is_moving(e, blocks_landing),
             Some(true),
             "the order itself is accepted"
         );

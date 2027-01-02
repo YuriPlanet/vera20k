@@ -201,10 +201,11 @@ impl SimTeamFollowFriendlies for Simulation {
             let Some(target) = self.entities().attack_target_of(friendly) else {
                 continue;
             };
+            let blocks_landing = self.entities().flight_attitude(id).blocks_landing();
             let Some((entity, hot)) = self.entities().get_with_hot(id) else {
                 continue;
             };
-            if is_moving(entity) == Some(false)
+            if is_moving(entity, blocks_landing) == Some(false)
                 && self
                     .object_type(entity.type_ref(), rules)
                     .is_some_and(|object| {

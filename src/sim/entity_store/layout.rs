@@ -13,6 +13,7 @@ use crate::sim::combat::BerserkState;
 use crate::sim::game_entity::voxel_recoil_state::VoxelRecoil;
 use crate::sim::game_entity_state::{GameEntityWire, GameEntityWireRef};
 use crate::sim::movement::state::LowBridgeTubeMovementState;
+use crate::sim::movement::fly_height::FlightAttitude;
 use crate::util::sparse::Sparse;
 
 impl Columns {
@@ -30,6 +31,7 @@ impl Columns {
         self.berserk.reserve(additional);
         self.low_bridge_tube_state.reserve(additional);
         self.gattling.reserve(additional);
+        self.flight_attitude.reserve(additional);
         self.kratos_aircraft_attitude.reserve(additional);
         self.rare_links.reserve(additional);
         self.invulnerability.reserve(additional);
@@ -53,6 +55,7 @@ impl Columns {
         berserk: BerserkState,
         low_bridge_tube_state: Option<Box<LowBridgeTubeMovementState>>,
         gattling: Sparse<crate::sim::combat::gattling_state::GattlingState>,
+        flight_attitude: FlightAttitude,
         kratos_aircraft_attitude:
             Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
         rare_links: Sparse<crate::sim::game_entity_state::RareEntityLinks>,
@@ -105,6 +108,7 @@ impl Columns {
         edit.write(&mut self.berserk, berserk);
         edit.write(&mut self.low_bridge_tube_state, low_bridge_tube_state);
         edit.write(&mut self.gattling, gattling);
+        edit.write(&mut self.flight_attitude, flight_attitude);
         edit.write(&mut self.kratos_aircraft_attitude, kratos_aircraft_attitude);
         edit.write(&mut self.rare_links, rare_links);
         edit.write(&mut self.invulnerability, invulnerability);
@@ -160,6 +164,7 @@ impl EntityStore {
             BerserkState::CALM,
             None,
             Sparse::EMPTY,
+            FlightAttitude::LEVEL,
             None,
             // No construction installs rare links; a fresh actor reads
             // the all-`None` sparse default.
@@ -219,6 +224,9 @@ impl EntityStore {
         // Reset gattling before any compaction can shift the hole, so
         // a deferred hole never resurrects a stored value.
         let _ = std::mem::replace(&mut cols.gattling[slot], Sparse::EMPTY);
+        // Reset flight attitude before any compaction can shift the
+        // hole, so a deferred hole never resurrects a stored pitch.
+        cols.flight_attitude[slot] = FlightAttitude::LEVEL;
         // Reset kratos aircraft attitude before any compaction can shift
         // the hole, so a deferred hole never resurrects a stored attitude.
         let _ = std::mem::replace(&mut cols.kratos_aircraft_attitude[slot], None);
@@ -271,6 +279,10 @@ impl EntityStore {
             cols.low_bridge_tube_state[dest] =
                 std::mem::take(&mut cols.low_bridge_tube_state[src]);
             cols.gattling[dest] = std::mem::take(&mut cols.gattling[src]);
+            // `FlightAttitude` is not `Copy`: move the value with
+            // `mem::replace`, leaving `LEVEL` in the source row.
+            cols.flight_attitude[dest] =
+                std::mem::replace(&mut cols.flight_attitude[src], FlightAttitude::LEVEL);
             cols.kratos_aircraft_attitude[dest] =
                 std::mem::take(&mut cols.kratos_aircraft_attitude[src]);
             cols.rare_links[dest] = std::mem::take(&mut cols.rare_links[src]);
@@ -294,6 +306,7 @@ impl EntityStore {
         cols.berserk.truncate(kept);
         cols.low_bridge_tube_state.truncate(kept);
         cols.gattling.truncate(kept);
+        cols.flight_attitude.truncate(kept);
         cols.kratos_aircraft_attitude.truncate(kept);
         cols.rare_links.truncate(kept);
         cols.invulnerability.truncate(kept);
@@ -327,6 +340,7 @@ impl serde::Serialize for EntityStore {
                     self.berserk_at(slot),
                     self.low_bridge_tube_slot_at(slot).as_deref(),
                     self.gattling_sparse_at(slot),
+                    self.flight_attitude_at(slot),
                     self.kratos_aircraft_attitude_slot_at(slot).as_deref(),
                     self.rare_links_sparse_at(slot),
                     self.invulnerability_slot_at(slot).as_ref(),
@@ -357,6 +371,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 berserk,
                 low_bridge_tube_state,
                 gattling,
+                flight_attitude,
                 kratos_aircraft_attitude,
                 rare_links,
                 invulnerability,
@@ -376,6 +391,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 berserk,
                 low_bridge_tube_state,
                 gattling,
+                flight_attitude,
                 kratos_aircraft_attitude,
                 rare_links,
                 invulnerability,

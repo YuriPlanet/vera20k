@@ -928,8 +928,9 @@ fn stop_if_moving(
     rules: &RuleSet,
     id: u64,
 ) {
+    let blocks_landing = substrate.entities.flight_attitude(id).blocks_landing();
     if let Some(entity) = substrate.entities.get(id)
-        && crate::sim::movement::motion_query::is_moving(entity).unwrap_or(false)
+        && crate::sim::movement::motion_query::is_moving(entity, blocks_landing).unwrap_or(false)
         && let Err(cause) = locomotor_stop_moving(
             playfield_bounds,
             playfield_size_height,

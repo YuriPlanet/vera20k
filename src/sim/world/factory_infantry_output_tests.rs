@@ -568,6 +568,7 @@ fn ground_command_fixture(
         sim.substrate
             .mission_commence_exact(target, sim.session.binary_frame())
             .unwrap();
+        let blocks_landing = sim.substrate.entities.flight_attitude(target).blocks_landing();
         let (target_actor, target_hot) = sim
             .substrate
             .entities
@@ -618,7 +619,7 @@ fn ground_command_fixture(
             assert_eq!(ambient["foot"]["nav"], 0);
             assert!(target_actor.navigation.nav_com().is_none());
             assert_eq!(
-                crate::sim::movement::motion_query::is_moving(target_actor),
+                crate::sim::movement::motion_query::is_moving(target_actor, blocks_landing),
                 Some(false)
             );
         }

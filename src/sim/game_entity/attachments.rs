@@ -10,7 +10,6 @@ impl Attachments {
         passenger_role: Sparse::EMPTY,
         pending_entry: crate::sim::docking::building_dock_state::PendingEntry::EMPTY,
         capture_manager: None,
-        flight_attitude: FlightAttitude::LEVEL,
         sinking: SinkingState::AFLOAT,
         fall: Sparse::EMPTY,
         lift: Sparse::EMPTY,
@@ -51,24 +50,6 @@ impl GameEntity {
 /// `*_if_stored_mut` lends it only once it exists, for a writer that leaves
 /// the default unchanged (a clear, a stop or a count-down).
 impl GameEntity {
-    /// The approach pitch.
-    #[inline]
-    pub fn flight_attitude(&self) -> &FlightAttitude {
-        &self.attachments().flight_attitude
-    }
-
-    #[inline]
-    pub fn flight_attitude_mut(&mut self) -> &mut FlightAttitude {
-        &mut self.attachments_mut().flight_attitude
-    }
-
-    #[inline]
-    pub fn flight_attitude_if_stored_mut(&mut self) -> Option<&mut FlightAttitude> {
-        self.attachments
-            .as_deref_mut()
-            .map(|fields| &mut fields.flight_attitude)
-    }
-
     /// The sinking lifetime and its sound edge.
     #[inline]
     pub fn sinking(&self) -> SinkingState {

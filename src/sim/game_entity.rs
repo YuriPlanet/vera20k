@@ -519,6 +519,7 @@ mod mission_shadow_tests {
             crate::sim::combat::BerserkState::CALM,
             None,
             &crate::util::sparse::Sparse::EMPTY,
+            crate::sim::movement::fly_height::FlightAttitude::LEVEL,
             None,
             &crate::util::sparse::Sparse::EMPTY,
             None,

@@ -104,11 +104,12 @@ pub(crate) fn unit_update_visceroid(
     } else {
         value
     };
+    let blocks_landing = entities.flight_attitude(id).blocks_landing();
     let Some((entity, stage)) = entities.get_mut_with_stage(id) else {
         return;
     };
     stage.restart(value, now, 1);
-    if crate::sim::movement::motion_query::is_moving(entity) != Some(false) {
+    if crate::sim::movement::motion_query::is_moving(entity, blocks_landing) != Some(false) {
         return;
     }
     let cell = (

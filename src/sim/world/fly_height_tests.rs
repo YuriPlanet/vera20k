@@ -1009,13 +1009,16 @@ fn fly_landing_state_hashes_and_restores_active_and_stashed_instances() {
             let row = destination_vectors().remove(0);
             let (mut before, _) = destination_fixture(&row);
             let (mut changed, _) = destination_fixture(&row);
-            let e = changed.substrate.entities.get_mut(1).unwrap();
             if field == "pitch" {
-                *e.flight_attitude_mut() = serde_json::from_value(serde_json::json!({
-                    "pitch": SimFixed::lit("0.25")
-                }))
-                .unwrap();
+                assert!(changed.substrate.entities.set_flight_attitude_for_test(
+                    1,
+                    serde_json::from_value(serde_json::json!({
+                        "pitch": SimFixed::lit("0.25")
+                    }))
+                    .unwrap(),
+                ));
             } else {
+                let e = changed.substrate.entities.get_mut(1).unwrap();
                 let state = e.locomotor.as_mut().unwrap().fly_runtime_mut().unwrap();
                 let mut data = serde_json::to_value(&*state).unwrap();
                 data[field] = serde_json::json!(true);
@@ -1076,7 +1079,10 @@ fn fly_landing_state_hashes_and_restores_active_and_stashed_instances() {
             }
             let source = changed.substrate.entities.get(1).unwrap();
             let copy = restored.substrate.entities.get(1).unwrap();
-            assert_eq!(source.flight_attitude(), copy.flight_attitude());
+            assert_eq!(
+                changed.substrate.entities.flight_attitude(1),
+                restored.substrate.entities.flight_attitude(1)
+            );
             assert_eq!(
                 source.locomotor.as_ref().unwrap().fly_runtime(),
                 copy.locomotor.as_ref().unwrap().fly_runtime()

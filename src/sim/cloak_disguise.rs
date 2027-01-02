@@ -112,7 +112,10 @@ pub(crate) fn vera_recognizes_motion_or_fire(
     vera_reads_stationary_disguises(house, human, source, ty)
         && source.active_disguise().is_some_and(|d| {
             d.blink_remaining(frame) > 0
-                || crate::sim::movement::motion_query::is_moving(source) == Some(true)
+                // No store here: `blocks_landing` only affects Fly, and
+                // the guard above requires `is_unit()` (Unit, never
+                // Aircraft), so `false` preserves the old behaviour.
+                || crate::sim::movement::motion_query::is_moving(source, false) == Some(true)
         })
 }
 
@@ -404,6 +407,7 @@ pub(crate) fn unit_disguise_step(
     if !entities.category_of(id).is_some_and(|c| c.is_unit()) {
         return Ok(None);
     }
+    let blocks_landing = entities.flight_attitude(id).blocks_landing();
     let Some(entity) = entities.get(id) else {
         return Ok(None);
     };
@@ -417,7 +421,7 @@ pub(crate) fn unit_disguise_step(
     let worn = entity.disguise_state();
     // Both original calls ask ILoco+10, not the queued Move/NavCom. The
     // predicate has no intervening simulation writer on this route.
-    let moving = crate::sim::movement::motion_query::is_moving(entity)
+    let moving = crate::sim::movement::motion_query::is_moving(entity, blocks_landing)
         .ok_or_else(|| format!("UpdateDisguise7468C0: Unit {id} has no locomotor"))?;
     if moving {
         let wears =

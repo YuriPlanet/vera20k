@@ -955,6 +955,7 @@ fn compute_pure_unit(
     prepare_shots: bool,
 ) -> PostTurnPlan {
     let world = &view.world;
+    let blocks_landing = world.entities.flight_attitude(stable_id).blocks_landing();
     let status = world.entities.status_at(slot);
     let health = world.entities.health_at(slot);
     let mission = world.entities.mission_at(slot);
@@ -1021,7 +1022,11 @@ fn compute_pure_unit(
     let reload_writes = if locomotor_rests {
         entity.reload_unit_ammo_writes_when_locomotor_rests(obj, now)
     } else {
-        entity.reload_unit_ammo_writes(obj, now, crate::sim::movement::motion_query::is_moving)
+        entity.reload_unit_ammo_writes(
+            obj,
+            now,
+            |entity| is_moving(entity, blocks_landing),
+        )
     };
     if reload_writes || queued_mission_commences_after_move(view, mission, stable_id) {
         return PostTurnPlan::Deferred;
@@ -1059,7 +1064,7 @@ fn compute_pure_unit(
             .get(&entity.owner())
             .is_some_and(|house| !house.is_controlled_by_human(world.session.rule_policy()))
         && now.wrapping_sub(mission.mission_start_frame() as i32) > 300
-        && is_moving(entity) == Some(false)
+        && is_moving(entity, blocks_landing) == Some(false)
     {
         return PostTurnPlan::Deferred;
     }
@@ -1226,7 +1231,7 @@ fn compute_pure_unit(
                         }
                     } else if !obj.has_turret
                         && entity.navigation.nav_com().is_none()
-                        && is_moving(entity) != Some(true)
+                        && is_moving(entity, blocks_landing) != Some(true)
                     {
                         // The non-locomotor arm of the same hook writes the
                         // body and the secondary only while stationary with
@@ -1351,6 +1356,7 @@ fn compute_pure_infantry(
     prepare_shots: bool,
 ) -> PostTurnPlan {
     let world = &view.world;
+    let blocks_landing = world.entities.flight_attitude(stable_id).blocks_landing();
     let status = world.entities.status_at(slot);
     let health = world.entities.health_at(slot);
     let mission = world.entities.mission_at(slot);
@@ -1439,6 +1445,7 @@ fn compute_pure_infantry(
         world.houses,
         world.terrain,
         ares_form,
+        world.entities.flight_attitude(stable_id).blocks_landing(),
     ) else {
         return PostTurnPlan::Deferred;
     };
@@ -1623,6 +1630,7 @@ fn compute_pure_infantry(
             entity,
             world.entities.attack_target_at(slot).target().is_some(),
             doing,
+            blocks_landing,
         ) else {
             return PostTurnPlan::Deferred;
         };
@@ -1639,13 +1647,13 @@ fn compute_pure_infantry(
     }
 
     // `infantry_movement_actions` (`infantry_action.rs:1739-1999`).
-    if mission.effective().known() == Some(MissionType::Move) && is_moving(entity) == Some(false) {
+    if mission.effective().known() == Some(MissionType::Move) && is_moving(entity, blocks_landing) == Some(false) {
         return PostTurnPlan::Deferred;
     }
     if entity.navigation.nav_com().is_some()
         && ((!switches.blocked_entry && infantry.cell_entry_blocked())
             || view
-                .drops_destination(stable_id, entity, status.in_playfield(), mission)
+                .drops_destination(stable_id, entity, status.in_playfield(), mission, blocks_landing)
                 .unwrap_or(true))
     {
         return PostTurnPlan::Deferred;
@@ -3792,15 +3800,16 @@ mod tests {
         let slot = sim.substrate.entities.get_in_hot_slot(id).expect("slot").0;
         assert!(sim.substrate.entities.is_quiet_at(slot));
         assert!(!sim.substrate.entities.is_locomotor_resting_at(slot));
+        let blocks_landing = sim.substrate.entities.flight_attitude(id).blocks_landing();
         let entity = sim.substrate.entities.get(id).expect("tank");
         assert_eq!(
-            crate::sim::movement::motion_query::is_moving(entity),
+            crate::sim::movement::motion_query::is_moving(entity, blocks_landing),
             Some(true)
         );
         assert!(entity.reload_unit_ammo_writes(
             obj,
             now,
-            crate::sim::movement::motion_query::is_moving
+            |entity| crate::sim::movement::motion_query::is_moving(entity, blocks_landing)
         ));
 
         let dummy = crate::sim::world::effective_shared_cell_dummy(

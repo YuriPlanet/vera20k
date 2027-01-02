@@ -19,6 +19,7 @@ fn round_trip_bytes(entity: &GameEntity) -> (Vec<u8>, GameEntity) {
             crate::sim::combat::BerserkState::CALM,
             None,
             &Sparse::EMPTY,
+            crate::sim::movement::fly_height::FlightAttitude::LEVEL,
             None,
             &Sparse::EMPTY,
             None,
@@ -105,7 +106,7 @@ fn ordinary_ground_units_keep_attachments_none_through_movement_and_combat() {
                 "{label}: berserk calm"
             );
             assert_eq!(
-                *entity.flight_attitude(),
+                entities.flight_attitude(entity.stable_id()),
                 FlightAttitude::LEVEL,
                 "{label}: flight level"
             );

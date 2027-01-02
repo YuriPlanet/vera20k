@@ -1747,6 +1747,7 @@ fn unit_docking(
     rules: &RuleSet,
     effects: &mut FrameEffects<'_>,
 ) -> RadioResponse {
+    let blocks_landing = sim.substrate.entities.flight_attitude(unit).blocks_landing();
     let Some((transport, sender)) = sim
         .substrate
         .entities
@@ -1761,7 +1762,7 @@ fn unit_docking(
     else {
         return RadioResponse::None;
     };
-    let moving = crate::sim::movement::motion_query::is_moving(transport) == Some(true);
+    let moving = crate::sim::movement::motion_query::is_moving(transport, blocks_landing) == Some(true);
     if (moving || transport.navigation.nav_com().is_some())
         && sim
             .substrate
@@ -1862,10 +1863,11 @@ fn unit_docking(
         rules,
         effects,
     );
+    let blocks_landing = sim.substrate.entities.flight_attitude(unit).blocks_landing();
     let Some((transport_slot, transport)) = sim.substrate.entities.get_in_hot_slot(unit) else {
         return RadioResponse::Roger;
     };
-    if crate::sim::movement::motion_query::is_moving(transport) == Some(true)
+    if crate::sim::movement::motion_query::is_moving(transport, blocks_landing) == Some(true)
         || sim
             .substrate
             .entities
@@ -2094,10 +2096,11 @@ fn unit_prepare_to_dock(
         }
         return RadioResponse::Roger;
     }
+    let blocks_landing = sim.substrate.entities.flight_attitude(unit).blocks_landing();
     let Some(entity) = sim.substrate.entities.get(unit) else {
         return RadioResponse::Roger;
     };
-    if crate::sim::movement::motion_query::is_moving(entity).unwrap_or(false) {
+    if crate::sim::movement::motion_query::is_moving(entity, blocks_landing).unwrap_or(false) {
         return RadioResponse::Roger;
     }
     let dock = entity
@@ -2532,10 +2535,11 @@ fn aircraft_docking(
         rules,
         effects,
     );
+    let blocks_landing = sim.substrate.entities.flight_attitude(aircraft).blocks_landing();
     let Some(entity) = sim.substrate.entities.get(aircraft) else {
         return RadioResponse::Roger;
     };
-    if crate::sim::movement::motion_query::is_moving(entity) == Some(true) {
+    if crate::sim::movement::motion_query::is_moving(entity, blocks_landing) == Some(true) {
         return RadioResponse::Roger;
     }
     let ticks = entity_object_type(&sim.interner, entity, rules)
@@ -2684,10 +2688,11 @@ fn aircraft_need_to_move(
     aircraft: u64,
     rules: &RuleSet,
 ) -> RadioResponse {
+    let blocks_landing = entities.flight_attitude(aircraft).blocks_landing();
     let Some(entity) = entities.get(aircraft) else {
         return RadioResponse::None;
     };
-    if !crate::sim::movement::motion_query::is_moving(entity).unwrap_or(false) {
+    if !crate::sim::movement::motion_query::is_moving(entity, blocks_landing).unwrap_or(false) {
         return RadioResponse::Roger;
     }
     let Some(nav_com) = entity.navigation.nav_com() else {
@@ -3133,11 +3138,12 @@ fn foot_run_away(sim: &mut Simulation, foot: u64, rules: &RuleSet, effects: &mut
 /// stopped locomotor, NEGATORY while moving to one. The `*P = NavCom` write
 /// has no represented reader (the DOCKING caller overwrites it).
 fn foot_need_to_move(entities: &EntityStore, foot: u64) -> RadioResponse {
+    let blocks_landing = entities.flight_attitude(foot).blocks_landing();
     let Some(entity) = entities.get(foot) else {
         return RadioResponse::None;
     };
     if entity.navigation.nav_com().is_some()
-        && crate::sim::movement::motion_query::is_moving(entity).unwrap_or(false)
+        && crate::sim::movement::motion_query::is_moving(entity, blocks_landing).unwrap_or(false)
     {
         RadioResponse::Negatory
     } else {

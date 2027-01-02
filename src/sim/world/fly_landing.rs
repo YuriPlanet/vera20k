@@ -312,7 +312,6 @@ impl Simulation {
             true,
         );
         let object = self.interner.object_type(entity.type_ref(), rules);
-        let dropship = object.is_some_and(|o| o.is_dropship);
         let landing_animation = object
             .and_then(|o| rules.landing_anim_for(o))
             .map(str::to_owned);
@@ -324,13 +323,11 @@ impl Simulation {
             .unwrap()
             .airport_bound();
         let sound = object.and_then(|o| o.aux_sound2.clone());
+        // Unconditional: `settle_flight_attitude` wakes via
+        // `prepare_actor_edit` regardless, and the pure `settle` is a no-op
+        // at `LEVEL`; the `get_mut` below wakes again, idempotently.
+        let _ = self.substrate.entities.settle_flight_attitude(id);
         let entity = self.substrate.entities.get_mut(id).unwrap();
-        if dropship
-            && height == 0
-            && let Some(attitude) = entity.flight_attitude_if_stored_mut()
-        {
-            attitude.settle();
-        }
         entity
             .locomotor
             .as_mut()
@@ -466,10 +463,15 @@ impl Simulation {
                     .emit(super::SimSoundEvent::AircraftPhase { sound_id, world });
             }
         }
+        let blocks_landing = self
+            .substrate
+            .entities
+            .flight_attitude(id)
+            .blocks_landing();
         let Some(entity) = self.substrate.entities.get(id) else {
             return;
         };
-        if height > base || entity.flight_attitude().blocks_landing() {
+        if height > base || blocks_landing {
             return;
         }
         let coord = ground_pose::position_world_coord(&entity.position);
@@ -1037,6 +1039,10 @@ mod tests {
         let id = sim.substrate.allocate_stable_id();
         assert_eq!(id, 1);
         insert_entity(&mut sim, id, EntityCategory::Aircraft);
+        assert!(sim.substrate.entities.set_flight_attitude_for_test(
+            id,
+            serde_json::from_value::<FlightAttitude>(serde_json::json!({"pitch":SimFixed::from_num(input["owner_float_2e8"].as_f64().unwrap_or(0.0))})).unwrap(),
+        ));
         let before = &row["before"];
         let (e, mut hot) = sim
             .substrate
@@ -1064,7 +1070,6 @@ mod tests {
         let fly = l.fly_runtime_mut().unwrap();
         fly.set_target_speed_for_test(SimFixed::lit("0.75"));
         fly.set_current_speed_for_test(SimFixed::lit("0.5"));
-        *e.flight_attitude_mut()=serde_json::from_value::<FlightAttitude>(serde_json::json!({"pitch":SimFixed::from_num(input["owner_float_2e8"].as_f64().unwrap_or(0.0))})).unwrap();
         e.navigation.set_neighbor_state_for_test(
             serde_json::from_value(serde_json::json!({"cell": before["neighbor_cell"]})).unwrap(),
         );

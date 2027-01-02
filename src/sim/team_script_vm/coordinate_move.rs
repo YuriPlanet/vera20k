@@ -95,6 +95,7 @@ impl SimTeamCoordinateMove for Simulation {
                 let Some(team) = vm.teams.get(&team_id) else {
                     break 'walk;
                 };
+                let blocks_landing = self.entities().flight_attitude(member).blocks_landing();
                 let Some((mut entity, mut core, mut mission)) =
                     self.entities().get_with_core_and_mission(member)
                 else {
@@ -222,8 +223,9 @@ impl SimTeamCoordinateMove for Simulation {
                                 entity,
                                 Some(nav_target(nav)),
                             ) > rules.general.close_enough
-                                || crate::sim::movement::motion_query::is_moving(entity)
-                                    == Some(true)
+                                || crate::sim::movement::motion_query::is_moving(
+                                    entity, blocks_landing,
+                                ) == Some(true)
                         });
                         if !still_moving && core.attack_target().target().is_none() {
                             self.team_member_set_destination(member, None, rules);

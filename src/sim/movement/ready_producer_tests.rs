@@ -226,7 +226,7 @@ fn retained_motion_and_walk_readiness_match_original_queries() {
                 );
             }
             assert_eq!(
-                crate::sim::movement::motion_query::is_moving(&entity),
+                crate::sim::movement::motion_query::is_moving(&entity, false),
                 Some(row["moving"].as_bool().unwrap()),
                 "{row}"
             );

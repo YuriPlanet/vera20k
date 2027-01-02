@@ -117,11 +117,12 @@ fn wait_for(
             entity.owner() == owner && sim.test_parts().interner.resolve(entity.type_ref()) == "AMCV"
         })
         .map(|(id, entity)| {
+            let blocks_landing = sim.entities().flight_attitude(id).blocks_landing();
             let mission = sim.entities().mission(id).unwrap();
             (
                 id,
                 position_world_coord(&entity.position),
-                motion_query::is_moving(entity),
+                motion_query::is_moving(entity, blocks_landing),
                 mission.current(),
                 mission.queued(),
                 entity.navigation.nav_com(),
@@ -463,7 +464,10 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
     eprintln!(
         "MOON_STAGING tick={} mover={mover} from={from:?} source={source:?} moving={:?} mission={:?} queued={:?} nav={:?}",
         sim.test_parts().session.tick(),
-        motion_query::is_moving(sim.entities().get(mover).unwrap()),
+        motion_query::is_moving(
+            sim.entities().get(mover).unwrap(),
+            sim.entities().flight_attitude(mover).blocks_landing(),
+        ),
         sim.entities().mission(mover).unwrap().current(),
         sim.entities().mission(mover).unwrap().queued(),
         sim.entities().get(mover).unwrap().navigation.nav_com()
@@ -477,9 +481,10 @@ fn paid_moon_amcv_on_concrete_wall_sinks_alive_then_cleans_up() {
         }),
     );
     wait_for(&mut scene, 2400, "paid AMCV reaches source", |scene| {
+        let blocks_landing = scene.sim().entities().flight_attitude(mover).blocks_landing();
         scene.sim().entities().get(mover).is_some_and(|entity| {
             (entity.position.rx(), entity.position.ry()) == source
-                && motion_query::is_moving(entity) == Some(false)
+                && motion_query::is_moving(entity, blocks_landing) == Some(false)
         })
     });
     let sphere = scene.sim().test_parts().interner.get("ChronoSphereSpecial").unwrap();

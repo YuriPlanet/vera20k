@@ -291,6 +291,8 @@ fn retail_gi_and_guardian_gi_deploy_then_team_move_in_bound_runtime() {
             if arrived[index] {
                 continue;
             }
+            let blocks_landing =
+                runtime.simulation.entities().flight_attitude(id).blocks_landing();
             let actor = runtime.simulation.entities().get(id).unwrap();
             let doing = actor.mission_leaf.as_infantry().unwrap().doing();
             if doing == 31 {
@@ -314,7 +316,9 @@ fn retail_gi_and_guardian_gi_deploy_then_team_move_in_bound_runtime() {
             if completed_undeploy[index] {
                 let at_destination =
                     (actor.position.rx(), actor.position.ry()) == (20 + index as u16 * 2, 10);
-                let stopped = crate::sim::movement::motion_query::is_moving(actor) == Some(false);
+                let stopped =
+                    crate::sim::movement::motion_query::is_moving(actor, blocks_landing)
+                        == Some(false);
                 arrived[index] = at_destination
                     && stopped
                     && actor.navigation.nav_com().is_none()
@@ -352,6 +356,7 @@ fn retail_gi_and_guardian_gi_deploy_then_team_move_in_bound_runtime() {
         "both walked to their team's waypoint, cleared NavCom and returned to Guard: {:?}",
         [gi, guardian].map(|id| {
             let sim = &runtime.simulation;
+            let blocks_landing = sim.entities().flight_attitude(id).blocks_landing();
             let (actor, actor_hot) = sim.entities().get_with_hot(id).unwrap();
             let loco = actor.locomotor.as_ref().unwrap();
             let team = sim.team_script_vm().team_for_member(id).and_then(|(team, _)| sim.team_script_vm().vm().team(team)).map(|team| (team.id(), team.cursor(), team.advance_pending(), team.formed(), team.refusal()));
@@ -365,7 +370,7 @@ fn retail_gi_and_guardian_gi_deploy_then_team_move_in_bound_runtime() {
                 actor.navigation.nav_com(),
                 loco.walk_destination(),
                 loco.step_head(),
-                crate::sim::movement::motion_query::is_moving(actor),
+                crate::sim::movement::motion_query::is_moving(actor, blocks_landing),
                 actor.native_crush_immunity_for_test(),
             )
         })

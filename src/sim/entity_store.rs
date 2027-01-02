@@ -46,6 +46,7 @@ mod damage_fires;
 mod fixtures;
 mod foot_air;
 mod gattling;
+mod flight_attitude;
 mod ground_motion;
 mod hot_status;
 pub mod hot_status_state;
@@ -91,6 +92,7 @@ use crate::sim::game_entity::voxel_recoil_state::VoxelRecoil;
 use crate::sim::game_entity_state::GameEntity;
 use crate::sim::intern::InternedId;
 use crate::sim::movement::state::LowBridgeTubeMovementState;
+use crate::sim::movement::fly_height::FlightAttitude;
 use crate::sim::rocking::rocking_state::RockingState;
 use crate::sim::touch_log::{TouchLog, Touched};
 use crate::util::sparse::Sparse;
@@ -201,6 +203,12 @@ struct Columns {
     /// reads as the default; `insert` stores `Sparse::EMPTY` and a load
     /// transfers the wire's value by move.
     gattling: Vec<Sparse<GattlingState>>,
+    /// Approach pitch, slot-aligned with `slots.ids()`. `FlightAttitude`
+    /// is a dense value: `LEVEL` (pitch 0) is a real value, not absence.
+    /// `insert` installs `LEVEL` and a load transfers the wire's value
+    /// by move. Reads clone the 4-byte value; `FlightAttitude` is not
+    /// `Copy`.
+    flight_attitude: Vec<FlightAttitude>,
     /// Kratos aircraft attitude, slot-aligned with `slots.ids()`.
     /// `None` until a producer's first write materialises a `Box`;
     /// `Some` (even level pitch and target) is a real saved state,

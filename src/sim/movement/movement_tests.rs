@@ -90,7 +90,7 @@ fn test_drive_arrival_clears_navcom_same_tick() {
         &mut sound_events,
     );
     let entity = entities.get(1).expect("entity exists");
-    assert!(crate::sim::movement::motion_query::is_moving(&entity) != Some(true));
+    assert!(crate::sim::movement::motion_query::is_moving(&entity, false) != Some(true));
     assert_eq!(entity.navigation.nav_com(), None);
     assert!(!entity.navigation.pending_destination_setter());
     let drive = entity
@@ -634,7 +634,7 @@ fn walk_arrival_keeps_list_order_and_snapshot_continuation() {
             entity.locomotor.as_ref().and_then(|l| l.step_head()),
             entity.navigation.path_replay().clone(),
         ));
-        if crate::sim::movement::motion_query::is_moving(&entity) != Some(true) {
+        if crate::sim::movement::motion_query::is_moving(&entity, false) != Some(true) {
             break;
         }
     }
@@ -644,7 +644,7 @@ fn walk_arrival_keeps_list_order_and_snapshot_continuation() {
     );
     assert_eq!(previous_cell, (4, 1), "trace={trace:#?}");
     assert_ne!(
-        crate::sim::movement::motion_query::is_moving(sim.substrate.entities.get(walker).unwrap()),
+        crate::sim::movement::motion_query::is_moving(sim.substrate.entities.get(walker).unwrap(), false),
         Some(true)
     );
     println!("cell-arrival Infantry frames: {trace:?}");

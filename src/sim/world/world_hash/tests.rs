@@ -34,6 +34,7 @@ fn live_column_digests_match_individual_reads_with_holes_and_live_mission_clocks
                 store.berserk(id),
                 store.low_bridge_tube_state(id),
                 store.gattling(id),
+                store.flight_attitude(id),
                 store.kratos_aircraft_attitude(id),
                 store.rare_links(id),
                 store.invulnerability(id),
@@ -2423,8 +2424,10 @@ mod infantry_hash_tests {
         let loaded = crate::sim::snapshot::GameSnapshot::load(&bytes)
             .unwrap()
             .sim;
+        let blocks_landing = loaded.entities().flight_attitude(1).blocks_landing();
         let actor = loaded.entities().get(1).unwrap();
-        assert!(crate::sim::movement::motion_query::is_moving(&actor) != Some(true));
+        assert!(crate::sim::movement::motion_query::is_moving(&actor, blocks_landing)
+            != Some(true));
         assert_eq!(actor.navigation.path_runtime().clone(), retained);
     }
 
@@ -2600,8 +2603,10 @@ mod infantry_hash_tests {
             let mut restored = crate::sim::snapshot::GameSnapshot::load(&bytes)
                 .unwrap()
                 .sim;
+            let blocks_landing = restored.substrate.entities.flight_attitude(1).blocks_landing();
             let actor = restored.substrate.entities.get(1).unwrap();
-            assert!(crate::sim::movement::motion_query::is_moving(&actor) != Some(true));
+            assert!(crate::sim::movement::motion_query::is_moving(&actor, blocks_landing)
+                != Some(true));
             assert_eq!(
                 u64::from(actor.navigation.path_runtime().scold_latch_raw()),
                 row["after_original_noinit_constructor"].as_u64().unwrap()

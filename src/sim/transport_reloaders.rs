@@ -172,7 +172,12 @@ pub(crate) fn reload_unit_ammo_with_shared(
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return Ok(());
     };
-    if !entity.reload_unit_ammo_writes(object, now, crate::sim::movement::motion_query::is_moving) {
+    let blocks_landing = entities.flight_attitude(id).blocks_landing();
+    if !entity.reload_unit_ammo_writes(
+        object,
+        now,
+        |entity| crate::sim::movement::motion_query::is_moving(entity, blocks_landing),
+    ) {
         return Ok(());
     }
     let Some(entity) = entities.get_mut(id) else {
@@ -181,7 +186,7 @@ pub(crate) fn reload_unit_ammo_with_shared(
     entity.reanchor_unit_reload_for_motion(
         object,
         now,
-        crate::sim::movement::motion_query::is_moving,
+        |entity| crate::sim::movement::motion_query::is_moving(entity, blocks_landing),
     )?;
     let reloaded = entity.reload_techno_ammo_round(object, now, rules.ares());
     if reloaded {

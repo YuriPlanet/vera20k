@@ -322,7 +322,7 @@ fn drawing_fixture(
         .foot_speed
         .set_speed_fraction_native_bits(speed["applied"].as_f64().unwrap().to_bits());
     assert_eq!(
-        crate::sim::movement::motion_query::is_moving(&target),
+        crate::sim::movement::motion_query::is_moving(&target, false),
         input["target_moving"].as_bool()
     );
     sim.entities_mut_for_test().insert(target);

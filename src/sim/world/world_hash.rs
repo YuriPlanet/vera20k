@@ -550,6 +550,7 @@ impl Simulation {
                 slot.berserk(),
                 slot.low_bridge_tube_state(),
                 entities.gattling(slot.id()),
+                slot.flight_attitude(),
                 slot.kratos_aircraft_attitude(),
                 slot.rare_links(),
                 slot.invulnerability(),
@@ -1639,6 +1640,7 @@ fn entity_digest(
     berserk: vera20k_sim_world::sim::combat::BerserkState,
     low_bridge_tube_state: Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
     gattling: &vera20k_sim_world::sim::combat::gattling_state::GattlingState,
+    flight_attitude: crate::sim::movement::fly_height::FlightAttitude,
     kratos_aircraft_attitude: Option<
         vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude
     >,
@@ -1665,6 +1667,7 @@ fn entity_digest(
         berserk,
         low_bridge_tube_state,
         gattling,
+        flight_attitude,
         kratos_aircraft_attitude,
         rare_links,
         invulnerability,

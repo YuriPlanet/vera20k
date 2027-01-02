@@ -435,10 +435,11 @@ impl Simulation {
         let Some(terrain) = self.map.resolved_terrain.as_ref() else {
             return false;
         };
+        let blocks_landing = self.substrate.entities.flight_attitude(id).blocks_landing();
         let Some((entity, hot)) = self.substrate.entities.get_with_hot(id) else {
             return false;
         };
-        if super::motion_query::is_moving(entity) != Some(false) {
+        if super::motion_query::is_moving(entity, blocks_landing) != Some(false) {
             return false;
         }
         let status = hot.status();
@@ -825,11 +826,12 @@ impl Simulation {
                     id,
                 );
             }
+            let blocks_landing = self.substrate.entities.flight_attitude(id).blocks_landing();
             let stopped = self
                 .substrate
                 .entities
                 .get(id)
-                .is_some_and(|unit| super::motion_query::is_moving(unit) == Some(false));
+                .is_some_and(|unit| super::motion_query::is_moving(unit, blocks_landing) == Some(false));
             if stopped && self.unit_per_cell_own_cell_refusal(id, rules, registry, effects) {
                 return;
             }
@@ -1917,13 +1919,14 @@ impl Simulation {
             }
             let mut alive_for_foot = true;
             if reason == PerCellReason::Arrival {
+                let blocks_landing = self.substrate.entities.flight_attitude(id).blocks_landing();
                 let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
                     return Ok(());
                 };
                 if !status.is_object_alive() {
                     return Ok(());
                 }
-                if super::motion_query::is_moving(entity) != Some(true)
+                if super::motion_query::is_moving(entity, blocks_landing) != Some(true)
                     && infantry_arrival_drowns(
                         &self.substrate.entities,
                         &mut self.substrate.call_follow_ups,
@@ -2577,11 +2580,12 @@ fn infantry_arrival_drowns(
     if !per_cell_owner_alive(entities, id) {
         return false;
     }
+    let blocks_landing = entities.flight_attitude(id).blocks_landing();
     let Some((entity, core)) = entities.get_with_core(id) else {
         return false;
     };
     let status = core.status();
-    if super::motion_query::is_moving(entity) == Some(true)
+    if super::motion_query::is_moving(entity, blocks_landing) == Some(true)
         || interner
             .object_type(entity.type_ref(), rules)
             .is_none_or(|object| {

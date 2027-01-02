@@ -1636,11 +1636,12 @@ impl SimTeamActions for Simulation {
         let mut finished = true;
         // The walk only turns members' bodies; nothing in it reaches the team.
         for member in members {
+            let blocks_landing = self.entities().flight_attitude(member).blocks_landing();
             let Some(entity) = self.entities().get(member) else {
                 finished = false;
                 continue;
             };
-            match crate::sim::movement::motion_query::is_moving(entity) {
+            match crate::sim::movement::motion_query::is_moving(entity, blocks_landing) {
                 Some(true) => finished = false,
                 Some(false) => {
                     if self.entities().body_facing_current(member, frame) != Some(desired) {

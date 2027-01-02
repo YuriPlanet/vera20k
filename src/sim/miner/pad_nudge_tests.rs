@@ -222,8 +222,12 @@ fn a_moving_miner_on_the_pad_is_left_alone() {
         &rules,
         &mut FrameEffects::default(),
     );
+    let blocks_landing = sim.substrate.entities.flight_attitude(miner).blocks_landing();
     assert_eq!(
-        crate::sim::movement::motion_query::is_moving(sim.substrate.entities.get(miner).unwrap()),
+        crate::sim::movement::motion_query::is_moving(
+            sim.substrate.entities.get(miner).unwrap(),
+            blocks_landing,
+        ),
         Some(true)
     );
     sim.session.set_binary_frame_for_test(401);

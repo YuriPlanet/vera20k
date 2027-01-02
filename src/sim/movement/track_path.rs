@@ -634,8 +634,9 @@ fn finish_track_path_tail(
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
 ) -> Result<FootPathOutcome, String> {
+    let blocks_landing = entities.flight_attitude(id).blocks_landing();
     let actor = entities.get(id).ok_or("retired Drive/Ship path owner")?;
-    if !super::motion_query::is_moving(actor).unwrap_or(false) {
+    if !super::motion_query::is_moving(actor, blocks_landing).unwrap_or(false) {
         drop_unfireable_target(
             playfield_bounds,
             occupancy,

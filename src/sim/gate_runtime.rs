@@ -804,6 +804,7 @@ mod tests {
                 sim.substrate.entities.berserk(GATE),
                 None,
                 &gattling,
+                sim.substrate.entities.flight_attitude(GATE),
                 None,
                 // A gate carries no rare links.
                 &crate::util::sparse::Sparse::EMPTY,

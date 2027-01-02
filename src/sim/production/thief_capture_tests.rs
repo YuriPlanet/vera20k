@@ -307,8 +307,12 @@ fn thief_capture_keeps_the_original_role_alliance_and_distance_gates() {
             .unwrap()
             .consumed
     );
+    let blocks_landing = sim.substrate.entities.flight_attitude(actor).blocks_landing();
     assert_eq!(
-        crate::sim::movement::motion_query::destination(sim.substrate.entities.get(actor).unwrap(),),
+        crate::sim::movement::motion_query::destination(
+            sim.substrate.entities.get(actor).unwrap(),
+            blocks_landing,
+        ),
         Some(retained),
         "128 away does not capture; a request 128 from the target is retained"
     );
@@ -319,9 +323,10 @@ fn thief_capture_keeps_the_original_role_alliance_and_distance_gates() {
         ),
     );
     let actor_id = actor;
+    let blocks_landing = sim.substrate.entities.flight_attitude(actor_id).blocks_landing();
     let (actor, actor_status) = sim.substrate.entities.get_with_status(actor_id).unwrap();
     assert_eq!(
-        crate::sim::movement::motion_query::destination(actor),
+        crate::sim::movement::motion_query::destination(actor, blocks_landing),
         Some(crate::sim::movement::ground_pose::object_get_coords(
             actor,
             actor_status.on_bridge(),
@@ -329,6 +334,7 @@ fn thief_capture_keeps_the_original_role_alliance_and_distance_gates() {
         ),),
         "a stopped Teleport destination is Location, not NullCoord"
     );
+    let blocks_landing = sim.substrate.entities.flight_attitude(actor_id).blocks_landing();
     let actor = sim.substrate.entities.get_mut(actor_id).unwrap();
     actor.install_teleport_state_for_test(Some(
         crate::sim::movement::teleport_movement::TeleportState::for_test(
@@ -346,7 +352,7 @@ fn thief_capture_keeps_the_original_role_alliance_and_distance_gates() {
         .unwrap()
         .set_resolved_destination(DriveCoord::cell(20, 15, 0));
     assert_eq!(
-        crate::sim::movement::motion_query::destination(actor),
+        crate::sim::movement::motion_query::destination(actor, blocks_landing),
         Some(DriveCoord::cell(16, 15, 0)),
         "moving Teleport reads the armed request, not its reservation"
     );

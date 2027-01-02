@@ -135,6 +135,7 @@ pub(super) fn turn_to_refused_target(
     dir: u16,
     binary_frame: u32,
 ) -> Option<u16> {
+    let blocks_landing = entities.flight_attitude(firer_id).blocks_landing();
     let (firer, body) = entities.get_mut_with_body_facing(firer_id)?;
     let mut hull = None;
     // `Turret && !HasTurret` is every `Turret=yes` unit:
@@ -177,7 +178,7 @@ pub(super) fn turn_to_refused_target(
                 }
             }
         } else if firer.navigation.nav_com().is_none()
-            && crate::sim::movement::motion_query::is_moving(firer) != Some(true)
+            && crate::sim::movement::motion_query::is_moving(firer, blocks_landing) != Some(true)
         {
             // The ordinary turretless arm writes body and
             // secondary only while stationary with no

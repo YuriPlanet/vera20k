@@ -89,10 +89,11 @@ pub fn led_target_coordinate(
     let target_coord = ProjectileCoord::new(target_coords.x, target_coords.y, target_coords.z);
     // Only a Unit can reach 70BD44's moving-target lead. A resolved Terrain
     // Object returns its +58 point without asking for a locomotor or weapon.
+    let blocks_landing = entities.flight_attitude(target_id).blocks_landing();
     let Some((target_slot, target)) = entities.get_in_hot_slot(target_id) else {
         return target_coord;
     };
-    if !target.category().is_unit() || motion_query::is_moving(target) != Some(true) {
+    if !target.category().is_unit() || motion_query::is_moving(target, blocks_landing) != Some(true) {
         return target_coord;
     }
 

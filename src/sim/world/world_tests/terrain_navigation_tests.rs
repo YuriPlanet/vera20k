@@ -270,6 +270,7 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
         sim.advance_tick(&[], Some(&rules), Some(&path), None, 67);
 
         {
+            let blocks_landing = sim.substrate.entities.flight_attitude(1).blocks_landing();
             let (entity, hot) = sim
                 .substrate
                 .entities
@@ -317,7 +318,7 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
                         .unwrap()
                         .acquired()
                 );
-                assert!(crate::sim::movement::motion_query::is_moving(&entity) != Some(true));
+                assert!(crate::sim::movement::motion_query::is_moving(&entity, blocks_landing) != Some(true));
                 assert_eq!(
                     entity.seldom.mega_mission.destination(),
                     Some(crate::sim::combat::TargetKind::Cell(2, 0))
@@ -341,7 +342,7 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
                     "Tube final retains the authoritative building destination"
                 );
                 assert!(
-                    crate::sim::movement::motion_query::is_moving(&entity) != Some(true),
+                    crate::sim::movement::motion_query::is_moving(&entity, blocks_landing) != Some(true),
                     "Tube final does not walk into the adjacent building"
                 );
                 assert_eq!(

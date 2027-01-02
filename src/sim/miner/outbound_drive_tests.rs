@@ -446,7 +446,10 @@ fn assert_command_state(sim: &Simulation, entity_id: u64, target: (u16, u16)) {
     assert_eq!(route.first().copied(), Some(START));
     assert_eq!(route.last().copied(), Some(target));
     assert_eq!(
-        crate::sim::movement::movement_goal_cell(entity),
+        crate::sim::movement::movement_goal_cell(
+            entity,
+            sim.substrate.entities.flight_attitude(entity_id).blocks_landing()
+        ),
         Some(target)
     );
     assert_eq!(
@@ -582,6 +585,7 @@ fn production_harv_outbound_drive_uses_rule_profile() {
     // The epilogue paces the next dispatch 14-16 frames out, so this tick moves
     // the hull one more accel step without running a Harvest dispatch at all.
     advance(&mut sim, &oracle, &grid);
+    let blocks_landing = sim.substrate.entities.flight_attitude(entity_id).blocks_landing();
     let entity = sim.substrate.entities.get(entity_id).expect("HARV");
     assert!(
         entity
@@ -592,7 +596,7 @@ fn production_harv_outbound_drive_uses_rule_profile() {
             .is_some()
     );
     assert!(
-        crate::sim::movement::motion_query::is_moving(&entity) == Some(true),
+        crate::sim::movement::motion_query::is_moving(&entity, blocks_landing) == Some(true),
         "movement"
     );
     assert_eq!(
@@ -719,6 +723,7 @@ fn check_far_return(oracle: &OutboundContractOracle) {
     }
     assert!(departed, "stock HARV must physically leave {start:?}");
 
+    let blocks_landing = sim.substrate.entities.flight_attitude(entity_id).blocks_landing();
     let entity = sim.substrate.entities.get(entity_id).expect("HARV");
     assert!(
         entity
@@ -729,7 +734,7 @@ fn check_far_return(oracle: &OutboundContractOracle) {
             .is_some()
     );
     assert!(
-        crate::sim::movement::motion_query::is_moving(&entity) == Some(true),
+        crate::sim::movement::motion_query::is_moving(&entity, blocks_landing) == Some(true),
         "under way"
     );
     assert!(
@@ -1012,8 +1017,9 @@ fn production_cmin_unreachable_outbound_drive_returns_to_teleport() {
     arm_dispatch_now(&mut sim, entity_id);
     let scenario_after_retry = scenario_after_one_epilogue_draw(&mut sim);
     advance(&mut sim, &oracle, &grid);
+    let blocks_landing = sim.substrate.entities.flight_attitude(entity_id).blocks_landing();
     let entity = sim.substrate.entities.get(entity_id).expect("CMIN");
-    assert!(crate::sim::movement::motion_query::is_moving(&entity) != Some(true));
+    assert!(crate::sim::movement::motion_query::is_moving(&entity, blocks_landing) != Some(true));
     assert_eq!(entity.navigation.nav_com(), None);
     assert_eq!(locomotor_tuple(&sim, entity_id), before);
     let rng_after_retry = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);

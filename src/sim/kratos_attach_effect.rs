@@ -7778,6 +7778,11 @@ impl Simulation {
                     .entities
                     .hot_of(action.host)
                     .map(|hot| hot.current_mission());
+                let host_blocks_landing =
+                    self.substrate
+                        .entities
+                        .flight_attitude(action.host)
+                        .blocks_landing();
                 let host_is_moving = !host_is_building
                     && (matches!(
                         host_mission,
@@ -7790,7 +7795,10 @@ impl Simulation {
                         .entities
                         .get(action.host)
                         .is_some_and(|entity| {
-                            crate::sim::movement::motion_query::is_moving(entity) == Some(true)
+                            crate::sim::movement::motion_query::is_moving(
+                                entity,
+                                host_blocks_landing,
+                            ) == Some(true)
                         }));
                 let low_power = self
                     .power_states

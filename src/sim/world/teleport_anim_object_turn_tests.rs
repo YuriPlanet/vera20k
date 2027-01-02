@@ -595,12 +595,13 @@ fn a_warp_arrival_skips_the_units_own_cell_arm() {
     sim.advance_live_object_turn(1, &rules, &mut techno_ai::ObjectAiCtx::default())
         .unwrap();
 
+    let blocks_landing = sim.substrate.entities.flight_attitude(1).blocks_landing();
     let (unit, unit_core) = sim.substrate.entities.get_with_core(1).unwrap();
     assert_eq!((unit.position.rx(), unit.position.ry()), (8, 9));
     assert_eq!(unit_core.health().current(), 100);
     assert!(sim.combat_light_requests.as_slice().is_empty());
     assert_eq!(
-        crate::sim::movement::motion_query::is_moving(unit),
+        crate::sim::movement::motion_query::is_moving(unit, blocks_landing),
         Some(false)
     );
 }
@@ -678,10 +679,11 @@ fn a_restored_destination_warps_at_the_teleport_process_entry() {
     sim.advance_live_object_turn(1, &rules, &mut techno_ai::ObjectAiCtx::default())
         .unwrap();
 
+    let blocks_landing = sim.substrate.entities.flight_attitude(1).blocks_landing();
     let mover = sim.substrate.entities.get(1).unwrap();
     assert_eq!((mover.position.rx(), mover.position.ry()), (8, 9));
     assert!(!mover.navigation.pending_destination_setter());
-    assert!(crate::sim::movement::motion_query::is_moving(&mover) != Some(true));
+    assert!(crate::sim::movement::motion_query::is_moving(&mover, blocks_landing) != Some(true));
 }
 
 /// Level the fixture's unit at ground Z so warp distance is pure cell

@@ -1053,10 +1053,12 @@ impl BlockerFacts {
         mission: crate::sim::mission::MissionCom,
         foot_occupation_enabled: bool,
         frame: u32,
+        blocks_landing: bool,
         invulnerability: Option<crate::sim::superweapon::invulnerability::InvulnerabilityState>,
     ) -> Self {
         let crush = CrushTarget::from_entity(b, mover_facts, frame, invulnerability);
-        let (moving, slot_a4) = crate::sim::movement::motion_query::blocker_motion_and_slot_a4(b);
+        let (moving, slot_a4) =
+            crate::sim::movement::motion_query::blocker_motion_and_slot_a4(b, blocks_landing);
         let moving_bits = match moving {
             None => Self::MOVING_NONE,
             Some(false) => Self::MOVING_FALSE,
@@ -1337,6 +1339,7 @@ mod tests {
                     mission,
                     foot_occ,
                     frame,
+                    false,
                     invulnerability,
                 );
                 assert_eq!(kept.category, entity.category());
@@ -1361,7 +1364,7 @@ mod tests {
                 assert_eq!(kept.facing, body_facing.current(frame));
                 assert_eq!(
                     kept.moving(),
-                    crate::sim::movement::motion_query::is_moving(entity)
+                    crate::sim::movement::motion_query::is_moving(entity, false)
                 );
                 assert_eq!(kept.nav_com(), entity.navigation.nav_com().is_some());
                 assert_eq!(kept.rotating(), body_facing.is_rotating(frame));
@@ -1422,6 +1425,7 @@ mod tests {
                 default_mission,
                 false,
                 100,
+                false,
                 None,
             )
             .moving(),
@@ -1462,6 +1466,7 @@ mod tests {
             default_mission,
             true,
             100,
+            false,
             rich_invulnerability,
         );
         assert_eq!(rich_facts.moving(), Some(false));
@@ -1502,6 +1507,7 @@ mod tests {
                 default_mission,
                 false,
                 10,
+                false,
                 None,
             )
             .moving(),
@@ -1519,6 +1525,7 @@ mod tests {
             crate::sim::mission::MissionCom::default(),
             true,
             0,
+            false,
             None,
         )
     }
@@ -1892,6 +1899,7 @@ mod tests {
             crate::sim::mission::MissionCom::default(),
             false,
             10,
+            false,
             None,
         );
         assert_eq!(kept.occupant_slot_a4(), live_a4);
@@ -1967,6 +1975,7 @@ mod tests {
         let cells_gen = facts.cells.generation;
         let blockers_gen = facts.blockers.generation;
         let read_blocker = |sim: &crate::sim::world::Simulation, id| {
+            let blocks_landing = sim.substrate.entities.flight_attitude(id).blocks_landing();
             let e = sim.substrate.entities.get(id).unwrap();
             let slot = sim.substrate.entities.slot_of(id).unwrap();
             BlockerFacts::of(
@@ -1978,6 +1987,7 @@ mod tests {
                 sim.substrate.entities.mission_at(slot),
                 sim.substrate.entities.foot_occupation_enabled_at(slot),
                 sim.session.binary_frame(),
+                blocks_landing,
                 sim.substrate.entities.invulnerability_at(slot),
             )
         };

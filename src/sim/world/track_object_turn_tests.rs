@@ -201,11 +201,12 @@ fn terminal_sensor_receiver_finishes_before_shp_and_is_not_deferred_to_cell_chan
         .set_for_test(5);
     sim.advance_live_object_turn(1, &rules, &mut techno_ai::ObjectAiCtx::default())
         .expect("fixture object turn must complete");
+    let blocks_landing = sim.substrate.entities.flight_attitude(1).blocks_landing();
     let entity = sim.substrate.entities.get(1).unwrap();
     assert!(!sim.fog.has_sensor_for_house(owner, 5, 10));
     assert!(sim.fog.has_sensor_for_house(owner, 10, 10));
     assert!(entity.navigation.nav_com().is_none());
-    assert!(crate::sim::movement::motion_query::is_moving(&entity) != Some(true));
+    assert!(crate::sim::movement::motion_query::is_moving(&entity, blocks_landing) != Some(true));
     assert_eq!(
         sim.substrate.entities.body_frame_counter(1).unwrap().get(),
         5,

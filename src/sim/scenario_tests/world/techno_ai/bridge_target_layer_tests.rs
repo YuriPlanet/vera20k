@@ -437,6 +437,13 @@ fn move_retail_fv(
                 &mut crate::sim::world::FrameEffects::default(),
             )
             .unwrap();
+        let blocks_landing = runtime
+            .simulation
+            .test_parts()
+            .substrate
+            .entities
+            .flight_attitude(id)
+            .blocks_landing();
         let (entity, status) = runtime
             .simulation
             .test_parts()
@@ -445,7 +452,8 @@ fn move_retail_fv(
             .get_with_status(id)
             .unwrap();
         if (entity.position.rx(), entity.position.ry()) == stop_at
-            && crate::sim::movement::motion_query::is_moving(&entity) != Some(true)
+            && crate::sim::movement::motion_query::is_moving(&entity, blocks_landing)
+                != Some(true)
         {
             assert_eq!(
                 status.on_bridge(),

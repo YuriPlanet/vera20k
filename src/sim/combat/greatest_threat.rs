@@ -2016,6 +2016,7 @@ pub(crate) fn greatest_threat(
                     scanner,
                     attacker_obj,
                     rules.ares(),
+                    entities.flight_attitude_at(scanner_slot).blocks_landing(),
                 )
                 .unwrap_or(false)
                     || crate::sim::combat::veterancy::has_weapon_ability(

@@ -195,6 +195,7 @@ fn capture_foot_mission_input(
     id: u64,
     rules: &RuleSet,
 ) -> Option<MissionHandlerInput> {
+    let blocks_landing = entities.flight_attitude(id).blocks_landing();
     let (slot, entity) = entities.get_in_hot_slot(id)?;
     let entity_mission = entities.mission_at(slot);
     let category = entity.category();
@@ -211,7 +212,7 @@ fn capture_foot_mission_input(
     // NavCom is set (`0x004D4203`) or the locomotor's `Is_Moving` holds
     // (`0x004D422A`); the order itself is not an input.
     let moving = entity.navigation.nav_com().is_some()
-        || crate::sim::movement::motion_query::is_moving(entity) == Some(true);
+        || crate::sim::movement::motion_query::is_moving(entity, blocks_landing) == Some(true);
     Some(MissionHandlerInput {
         category,
         mission,
@@ -1730,6 +1731,7 @@ pub(in crate::sim::world) fn steady_due_handler(
         world.alliances,
     );
     let id = entity.stable_id();
+    let blocks_landing = entities.flight_attitude(id).blocks_landing();
     let entity_mission = entities.mission_at(slot);
     if entity_mission.queued() != MissionId::NONE {
         return None;
@@ -1780,7 +1782,7 @@ pub(in crate::sim::world) fn steady_due_handler(
     match entity_mission.current().known()? {
         MissionType::Move => {
             if !(entity.navigation.nav_com().is_some()
-                || crate::sim::movement::motion_query::is_moving(entity) == Some(true))
+                || crate::sim::movement::motion_query::is_moving(entity, blocks_landing) == Some(true))
             {
                 return None;
             }
@@ -2131,6 +2133,7 @@ fn infantry_automatic_guard_delay(
     rules: &RuleSet,
     mission: MissionType,
 ) -> i32 {
+    let blocks_landing = substrate.entities.flight_attitude(id).blocks_landing();
     let Some((actor, actor_hot)) = substrate.entities.get_with_hot(id) else {
         return -1;
     };
@@ -2196,7 +2199,7 @@ fn infantry_automatic_guard_delay(
     if deploy_shim_desolator(object, rules.ares()) {
         return -1;
     }
-    let Some(moving) = crate::sim::movement::motion_query::is_moving(actor) else {
+    let Some(moving) = crate::sim::movement::motion_query::is_moving(actor, blocks_landing) else {
         return -1;
     };
     if !moving {
@@ -4243,6 +4246,7 @@ fn harvester_guard_override_requeues_harvest(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
+    let blocks_landing = entities.flight_attitude(id).blocks_landing();
     let Some(entity) = entities.get(id) else {
         return false;
     };
@@ -4306,7 +4310,7 @@ fn harvester_guard_override_requeues_harvest(
         }
     }
     // The active locomotor's `Is_Moving`; on Teleport the Relocate tick only.
-    miner.is_full() && crate::sim::movement::motion_query::is_moving(entity) == Some(true)
+    miner.is_full() && crate::sim::movement::motion_query::is_moving(entity, blocks_landing) == Some(true)
 }
 
 /// Which committed missions still sit on the un-overridden base handler for a

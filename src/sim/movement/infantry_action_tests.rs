@@ -721,7 +721,7 @@ fn retail_teleport_default_action_matches_the_native_sequencer() {
         );
         let native_moving = row["before"]["request_byte"].as_u64().unwrap() != 0;
         assert_eq!(
-            super::super::motion_query::is_moving(actor),
+            super::super::motion_query::is_moving(actor, false),
             Some(native_moving),
             "{name}: original ILocomotion+10 input"
         );
@@ -852,6 +852,7 @@ fn a_default_arm_refusal_answers_as_the_sequencer_acts() {
                 let Some((mut sim, rules, id)) = finished_loop(doing, prone, fear) else {
                     continue;
                 };
+                let blocks_landing = sim.substrate.entities.flight_attitude(id).blocks_landing();
                 let (actor, status) = sim.substrate.entities.get_with_status(id).unwrap();
                 let sequences = sim.interner.animation_sequence_in_category(
                     actor.type_ref(),
@@ -863,6 +864,7 @@ fn a_default_arm_refusal_answers_as_the_sequencer_acts() {
                     actor,
                     sim.substrate.entities.attack_target_of(id).is_some(),
                     doing,
+                    blocks_landing,
                 ) else {
                     panic!("Doing {doing}: no designator here");
                 };

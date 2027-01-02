@@ -261,6 +261,7 @@ impl<'a> EntryReadContext<'a> {
 
     /// A slot emptied since the last grid update has no occupant.
     fn blocker_facts(&self, slot: EntitySlot, frame: u32) -> Option<BlockerFacts> {
+        let blocks_landing = self.entities.flight_attitude_at(slot).blocks_landing();
         let entity = self.entities.get_slot(slot)?;
         let core = self.entities.core_at(slot);
         Some(BlockerFacts::of(
@@ -272,6 +273,7 @@ impl<'a> EntryReadContext<'a> {
             self.entities.mission_at(slot),
             core.foot_occupation_enabled().get(),
             frame,
+            blocks_landing,
             self.entities.invulnerability_at(slot),
         ))
     }

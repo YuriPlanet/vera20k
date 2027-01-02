@@ -3321,11 +3321,12 @@ impl Simulation {
             }
             return false;
         }
+        let blocks_landing = self.substrate.entities.flight_attitude(stable_id).blocks_landing();
         let Some(source) = self.substrate.entities.get(stable_id) else {
             return false;
         };
         if source.navigation.nav_com().is_some()
-            || crate::sim::movement::motion_query::is_moving(source) == Some(true)
+            || crate::sim::movement::motion_query::is_moving(source, blocks_landing) == Some(true)
         {
             return false;
         }

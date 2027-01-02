@@ -156,6 +156,8 @@ pub(super) struct SleepCheck {
         Option<vera20k_sim_world::sim::game_entity::foot_air_state::FootAirState>,
     /// The object's gattling column value the turn must leave.
     expected_gattling: vera20k_sim_world::sim::combat::gattling_state::GattlingState,
+    /// The object's flight-attitude column value the turn must leave.
+    expected_flight_attitude: crate::sim::movement::fly_height::FlightAttitude,
     /// The object's rare-links column value the turn must leave.
     expected_rare_links: vera20k_sim_world::sim::game_entity_state::RareEntityLinks,
     /// The object's invulnerability column value the turn must leave.
@@ -508,6 +510,7 @@ impl Simulation {
             expected_nominal_survivor: self.substrate.entities.nominal_survivor(id),
             expected_foot_air: self.substrate.entities.foot_air(id).copied(),
             expected_gattling,
+            expected_flight_attitude: self.substrate.entities.flight_attitude(id),
             expected_rare_links: *self.substrate.entities.rare_links(id),
             expected_invulnerability: self.substrate.entities.invulnerability(id),
             hash,
@@ -572,6 +575,7 @@ pub(super) fn finish_sleep_check(
         check.expected_berserk,
         check.expected_low_bridge_tube_state.as_ref(),
         &before_gattling,
+        check.expected_flight_attitude,
         check.expected_kratos_aircraft_attitude.as_ref(),
         &before_rare_links,
         check.expected_invulnerability.as_ref(),
@@ -594,6 +598,7 @@ pub(super) fn finish_sleep_check(
         store.berserk_at(slot),
         store.low_bridge_tube_slot_at(slot).as_deref(),
         &after_gattling,
+        store.flight_attitude_at(slot),
         store.kratos_aircraft_attitude_slot_at(slot).as_deref(),
         &after_rare_links,
         store.invulnerability_slot_at(slot).as_ref(),

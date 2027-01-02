@@ -30,6 +30,7 @@ impl TacticalCaptureSession {
         let mut actors = Vec::new();
         if !profile.observe_owners().is_empty() {
             for (id, entity, hot) in sim.entities().iter_with_hot() {
+                let blocks_landing = sim.entities().flight_attitude(id).blocks_landing();
                 let owner_key = sim.interner().resolve(entity.owner());
                 let owner = sim.house_display_name(entity.owner());
                 let type_name = sim.interner().resolve(entity.type_ref());
@@ -325,7 +326,7 @@ impl TacticalCaptureSession {
                             "turret_facing": entity.barrel_facing.as_ref()
                                 .map(|facing| facing.current(sim.session().binary_frame())),
                             "locomotor": entity.locomotor.as_ref().map(|loco| loco.active_kind()),
-                            "is_moving": crate::sim::movement::motion_query::is_moving(entity),
+                            "is_moving": crate::sim::movement::motion_query::is_moving(entity, blocks_landing),
                             "applied_speed_fraction_fixed_bits": entity.foot_speed.applied_fraction().to_bits(),
                             "crate_speed_multiplier_f64_bits": entity.foot_speed.crate_multiplier().bits(),
                             "house_speed_bonus_f32_bits": crate::sim::movement::owner_speed_bonus(

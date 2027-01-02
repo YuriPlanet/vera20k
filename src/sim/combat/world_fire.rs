@@ -3165,6 +3165,7 @@ fn fireat_estimate_debit(
     obj: &ObjectType,
     weapon: &WeaponType,
 ) {
+    let blocks_landing = entities.flight_attitude(firer_id).blocks_landing();
     let Some(firer) = entities.get_if_object_alive(firer_id) else {
         return;
     };
@@ -3173,7 +3174,7 @@ fn fireat_estimate_debit(
         EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
     );
     let marked = foot
-        && crate::sim::movement::motion_query::is_moving(firer).unwrap_or(false)
+        && crate::sim::movement::motion_query::is_moving(firer, blocks_landing).unwrap_or(false)
         && !obj.jumpjet;
     let inaccurate = rules
         .weapon_projectile(weapon)

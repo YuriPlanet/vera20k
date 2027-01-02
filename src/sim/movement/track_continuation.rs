@@ -86,6 +86,7 @@ pub(crate) fn begin_track_end_continuation(
     family: TrackFamily,
     rules: &RuleSet,
 ) -> Result<bool, String> {
+    let blocks_landing = entities.flight_attitude(id).blocks_landing();
     let Some((entity, status)) = entities.get_with_status(id) else {
         return Ok(false);
     };
@@ -128,7 +129,7 @@ pub(crate) fn begin_track_end_continuation(
         return Ok(false);
     };
     // 4B059B..4B05AE: Is_Moving (4AFB80 / 69F290) or a Foot+5E0 head.
-    if !super::motion_query::is_moving(entity).unwrap_or(false)
+    if !super::motion_query::is_moving(entity, blocks_landing).unwrap_or(false)
         && entity
             .navigation
             .path_replay()

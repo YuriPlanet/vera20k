@@ -256,6 +256,7 @@ fn cross_repaired_road(scene: &mut HeadlessScenario) {
                 SIM_TICK_MS,
             )
             .unwrap();
+        let blocks_landing = runtime.simulation.entities().flight_attitude(fv).blocks_landing();
         let (actor, actor_status) = runtime.simulation.entities().get_with_status(fv).unwrap();
         assert!(
             !actor_status.on_bridge(),
@@ -264,7 +265,8 @@ fn cross_repaired_road(scene: &mut HeadlessScenario) {
         assert!(runtime.simulation.entities().low_bridge_tube_state(fv).is_none());
         crossed_gap |= (114..=116).contains(&actor.position.rx()) && actor.position.ry() == 59;
         if (actor.position.rx(), actor.position.ry()) == (115, 63)
-            && crate::sim::movement::motion_query::is_moving(&actor) != Some(true)
+            && crate::sim::movement::motion_query::is_moving(&actor, blocks_landing)
+                != Some(true)
         {
             assert!(crossed_gap, "the FV must physically cross the repaired row");
             assert_eq!(actor.position.exact_z_leptons(), Some(208));

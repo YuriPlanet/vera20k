@@ -398,17 +398,6 @@ impl GameEntity {
             .set_crushable_for_test(crushable);
     }
 
-    /// The flight attitude's approach toward `angle` (`Fly4CE2E5`).
-    pub fn approach_flight_attitude_for_test(
-        &mut self,
-        distance: i32,
-        slowdown: i32,
-        angle: crate::util::fixed_math::SimFixed,
-    ) {
-        self.flight_attitude_mut()
-            .approach(distance, slowdown, angle);
-    }
-
     pub fn install_infantry_for_test(
         &mut self,
         infantry: Option<crate::sim::infantry_state::InfantryRuntime>,

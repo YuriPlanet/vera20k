@@ -33,13 +33,14 @@ impl DebugObservation {
         entity: &crate::sim::game_entity::GameEntity,
         mission: crate::sim::mission::MissionCom,
         has_miner: bool,
+        blocks_landing: bool,
     ) -> Option<Self> {
         entity.seldom.debug_log.as_ref()?;
         Some(Self {
             mission: mission.effective().raw(),
             handler: mission.handler_state(),
             miner: has_miner,
-            moving: crate::sim::movement::motion_query::is_moving(entity) == Some(true),
+            moving: crate::sim::movement::motion_query::is_moving(entity, blocks_landing) == Some(true),
             blocked: entity.navigation.path_runtime().path_blocked(),
             destination: entity.navigation.nav_com(),
             locomotor: entity.locomotor.as_ref().map(|l| l.active_kind()),
@@ -59,8 +60,9 @@ impl DebugObservation {
         mission: crate::sim::mission::MissionCom,
         tick: u32,
         has_miner: bool,
+        blocks_landing: bool,
     ) {
-        let Some(after) = Self::capture(entity, mission, has_miner) else {
+        let Some(after) = Self::capture(entity, mission, has_miner, blocks_landing) else {
             return;
         };
         if self.mission != after.mission {

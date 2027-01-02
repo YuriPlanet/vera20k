@@ -1210,7 +1210,13 @@ fn naval_delivery_success_uses_producer_rally_then_move_and_recentres() {
     // The Ship setter accepts the rally without a route; its first Process
     // requests one.
     assert_eq!(
-        crate::sim::movement::movement_goal_cell(produced),
+        crate::sim::movement::movement_goal_cell(
+            produced,
+            sim.substrate
+                .entities
+                .flight_attitude(produced.stable_id())
+                .blocks_landing()
+        ),
         Some((20, 10)),
         "selected producer's rally target owns the destination"
     );

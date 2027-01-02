@@ -60,7 +60,8 @@ fn a_moving_carrier_turns_passengers_away() {
         Some(&rules),
     ));
     let moving = |sim: &Simulation| {
-        crate::sim::movement::motion_query::is_moving(sim.entities().get(ifv).unwrap())
+        let blocks_landing = sim.entities().flight_attitude(ifv).blocks_landing();
+        crate::sim::movement::motion_query::is_moving(sim.entities().get(ifv).unwrap(), blocks_landing)
             == Some(true)
     };
     for _ in 0..30 {

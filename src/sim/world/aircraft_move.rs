@@ -450,7 +450,8 @@ impl move_mission::MoveHost for WorldMove<'_> {
     }
 
     fn is_moving(&mut self) -> bool {
-        motion_query::is_moving(self.sim.substrate.entities.get(self.id).unwrap()) == Some(true)
+        let blocks_landing = self.sim.substrate.entities.flight_attitude(self.id).blocks_landing();
+        motion_query::is_moving(self.sim.substrate.entities.get(self.id).unwrap(), blocks_landing) == Some(true)
     }
 
     fn nav_cell_is_own(&mut self) -> bool {
@@ -721,8 +722,10 @@ impl crate::sim::aircraft::carryall::CarryallMoveHost for WorldMove<'_> {
     }
 
     fn descending(&mut self) -> bool {
+        let blocks_landing = self.sim.substrate.entities.flight_attitude(self.id).blocks_landing();
         crate::sim::movement::air_movement::fly_status(
             self.sim.substrate.entities.get(self.id).unwrap(),
+            blocks_landing,
         ) == Some(1)
     }
 
@@ -749,7 +752,8 @@ impl crate::sim::aircraft::carryall::CarryallMoveHost for WorldMove<'_> {
     }
 
     fn is_moving(&mut self) -> bool {
-        motion_query::is_moving(self.sim.substrate.entities.get(self.id).unwrap()) == Some(true)
+        let blocks_landing = self.sim.substrate.entities.flight_attitude(self.id).blocks_landing();
+        motion_query::is_moving(self.sim.substrate.entities.get(self.id).unwrap(), blocks_landing) == Some(true)
     }
 
     fn loaded(&mut self) -> bool {

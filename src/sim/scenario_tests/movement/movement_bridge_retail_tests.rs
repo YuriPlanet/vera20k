@@ -541,11 +541,16 @@ fn cross_past_a_deck_blocker(blocker_type: &str, batched: bool) {
         "the crosser's ordinary Move across the span was refused"
     );
     scenario.tick();
+    let crosser_blocks_landing =
+        scenario.sim().entities().flight_attitude(crosser).blocks_landing();
     let planned = scenario
         .sim()
         .entities()
         .get(crosser)
-        .filter(|entity| crate::sim::movement::motion_query::is_moving(&entity) == Some(true))
+        .filter(|entity| {
+            crate::sim::movement::motion_query::is_moving(&entity, crosser_blocks_landing)
+                == Some(true)
+        })
         // The route the first Process installed from the near approach.
         .map(|entity| {
             entity
@@ -609,6 +614,7 @@ fn cross_past_a_deck_blocker(blocker_type: &str, batched: bool) {
     for _ in 0..MAX_TICKS {
         scenario.tick();
         let sim = scenario.sim();
+        let crosser_blocks_landing = sim.entities().flight_attitude(crosser).blocks_landing();
         let Some(entity) = sim.entities().get(crosser) else {
             panic!("the crosser vanished");
         };
@@ -635,10 +641,12 @@ fn cross_past_a_deck_blocker(blocker_type: &str, batched: bool) {
             prefix_z: facts.effective_cell_z_for_layer(loco_layer),
         };
         rows.push(row);
+        let blocker_blocks_landing = sim.entities().flight_attitude(blocker).blocks_landing();
         if blocker_parked.is_none()
             && let Some(parked) = sim.entities().get(blocker).filter(|parked| {
                 (parked.position.rx(), parked.position.ry()) == park_cell
-                    && crate::sim::movement::motion_query::is_moving(&parked) != Some(true)
+                    && crate::sim::movement::motion_query::is_moving(&parked, blocker_blocks_landing)
+                        != Some(true)
             })
         {
             let deck = sim
@@ -665,7 +673,9 @@ fn cross_past_a_deck_blocker(blocker_type: &str, batched: bool) {
         {
             ground_layer_deck_frames.push(row);
         }
-        if crate::sim::movement::motion_query::is_moving(&entity) == Some(true) {
+        if crate::sim::movement::motion_query::is_moving(&entity, crosser_blocks_landing)
+            == Some(true)
+        {
             let route = entity.navigation.path_replay();
             if route_reinstalled(&previous_route, route) {
                 path_rebuilds += 1;
@@ -940,6 +950,7 @@ fn record_until(
     for _ in 0..MAX_TICKS {
         scenario.tick();
         let sim = scenario.sim();
+        let blocks_landing = sim.entities().flight_attitude(entity_id).blocks_landing();
         let Some(entity) = sim.entities().get(entity_id) else {
             panic!("the mover vanished mid-run");
         };
@@ -1000,7 +1011,7 @@ fn record_until(
             loco_layer,
             prefix_z: facts.effective_cell_z_for_layer(loco_layer),
         });
-        if crate::sim::movement::motion_query::is_moving(&entity) != Some(true) {
+        if crate::sim::movement::motion_query::is_moving(&entity, blocks_landing) != Some(true) {
             idle_frames += 1;
             if idle_frames >= 30 {
                 break;

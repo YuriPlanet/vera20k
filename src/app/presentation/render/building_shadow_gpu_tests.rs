@@ -70,6 +70,7 @@ fn assert_retail_embedded_shadow(expected_type: &str, expected_frame_count: u16)
 
     let sim = scene.sim();
     let rules = &scene.runtime.resources.rules;
+    let blocks_landing = sim.entities().flight_attitude(actor_id).blocks_landing();
     let (entity, entity_status) = sim
         .entities()
         .get_with_status(actor_id)
@@ -112,7 +113,8 @@ fn assert_retail_embedded_shadow(expected_type: &str, expected_frame_count: u16)
                 hot.body_frame_counter().get(),
                 hot.unit_firing_counter().get(),
                 hot.unit_death_counter().get(),
-                crate::sim::movement::motion_query::is_moving(entity) == Some(true),
+                crate::sim::movement::motion_query::is_moving(entity, blocks_landing)
+                    == Some(true),
                 hot.foot_occupation_enabled_flag(),
             )
             .expect("admitted retail Unit body frame"),

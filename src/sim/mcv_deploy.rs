@@ -519,11 +519,12 @@ pub(crate) fn mission_unload(
     match state {
         Some(0 | 1) => {
             // The locomotor's Is_Moving (vt+0x10 at `0x0073DDBD`).
+            let blocks_landing = sim.substrate.entities.flight_attitude(id).blocks_landing();
             let moving = sim
                 .substrate
                 .entities
                 .get(id)
-                .is_some_and(|e| movement::motion_query::is_moving(e) == Some(true));
+                .is_some_and(|e| movement::motion_query::is_moving(e, blocks_landing) == Some(true));
             if moving {
                 // 0x0073DE20..0x0073DE34: a queued mission other than Unload
                 // commences while the unit still drives.

@@ -131,7 +131,7 @@ fn drive_end_admitted(entity: &GameEntity) -> bool {
         locomotor.active_kind() == LocomotorKind::Drive
             && locomotor.piggyback().is_some()
             && locomotor.drive_end_permitted()
-    }) && super::motion_query::is_moving(entity) != Some(true)
+    }) && super::motion_query::is_moving(entity, false) != Some(true)
         && !entity.lift().swap_active()
 }
 
@@ -140,7 +140,7 @@ fn ship_end_admitted(entity: &GameEntity) -> bool {
         locomotor.active_kind() == LocomotorKind::Ship
             && locomotor.piggyback().is_some()
             && locomotor.ship_end_permitted()
-    }) && super::motion_query::is_moving(entity) != Some(true)
+    }) && super::motion_query::is_moving(entity, false) != Some(true)
         && !entity.lift().swap_active()
 }
 

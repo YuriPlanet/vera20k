@@ -681,6 +681,7 @@ pub(crate) fn stop_ares_deactivated_unit_driving(
     id: u64,
     rules: &RuleSet,
 ) {
+    let blocks_landing = entities.flight_attitude(id).blocks_landing();
     let Some((entity, status)) = entities.get_with_status(id) else {
         return;
     };
@@ -688,7 +689,7 @@ pub(crate) fn stop_ares_deactivated_unit_driving(
         || !entity.category().is_unit()
         || entity.navigation.nav_com().is_none()
         || entity.lift().source().is_some()
-        || crate::sim::movement::motion_query::is_moving(entity) != Some(true)
+        || crate::sim::movement::motion_query::is_moving(entity, blocks_landing) != Some(true)
     {
         return;
     }

@@ -405,6 +405,8 @@ fn saved_form_is_the_ordered_map_form() {
                     None,
                     // This store never installed gattling.
                     &crate::util::sparse::Sparse::EMPTY,
+                    // This store never pitched an actor.
+                    crate::sim::movement::fly_height::FlightAttitude::LEVEL,
                     // This store never installed kratos aircraft attitude.
                     None,
                     // This store never installed rare links.
@@ -3835,6 +3837,224 @@ fn gattling_idle_decay_drops_stage_and_reports_positive_value() {
     );
     assert!(!store.idle_decay_gattling(42, &table, false));
     assert!(!store.contains(42));
+}
+
+/// A `FlightAttitude` pitched to `angle`: `approach(0, 100, angle)`
+/// caps the computed pitch at `angle`, so the row holds exactly it.
+fn flight_attitude_at_pitch(angle: &str) -> crate::sim::movement::fly_height::FlightAttitude {
+    use crate::sim::movement::fly_height::FlightAttitude;
+    use crate::util::fixed_math::SimFixed;
+    let mut attitude = FlightAttitude::LEVEL;
+    attitude.approach(0, 100, SimFixed::lit(angle));
+    attitude
+}
+
+#[test]
+fn flight_attitude_interleaved_level_and_pitched_and_middle_insert() {
+    use crate::sim::movement::fly_height::FlightAttitude;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(5));
+    assert_eq!(store.flight_attitude(1), FlightAttitude::LEVEL);
+    assert_eq!(store.flight_attitude(5), FlightAttitude::LEVEL);
+    assert_eq!(store.flight_attitude(42), FlightAttitude::LEVEL, "absent reads as LEVEL");
+    assert!(store.flight_attitude(1).is_level());
+    assert!(!store.flight_attitude(1).blocks_landing());
+    assert!(!store.set_flight_attitude_for_test(42, FlightAttitude::LEVEL));
+
+    assert!(store.set_flight_attitude_for_test(1, flight_attitude_at_pitch("0.5")));
+    assert!(store.set_flight_attitude_for_test(5, flight_attitude_at_pitch("0.1")));
+    assert_eq!(store.flight_attitude(1), flight_attitude_at_pitch("0.5"));
+    assert!(store.flight_attitude(1).blocks_landing());
+    assert_eq!(store.flight_attitude(5), flight_attitude_at_pitch("0.1"));
+
+    // Middle-row insert keeps the column aligned.
+    store.insert(make_entity(3));
+    assert_eq!(store.flight_attitude(3), FlightAttitude::LEVEL);
+    assert!(store.set_flight_attitude_for_test(3, flight_attitude_at_pitch("0.25")));
+    assert_eq!(store.slot_ids(), [1, 3, 5]);
+    assert_eq!(store.flight_attitude(1), flight_attitude_at_pitch("0.5"));
+    assert_eq!(store.flight_attitude(3), flight_attitude_at_pitch("0.25"));
+    assert_eq!(store.flight_attitude(5), flight_attitude_at_pitch("0.1"));
+    let slot = store.slot_of(3).unwrap();
+    assert_eq!(store.flight_attitude_at(slot), flight_attitude_at_pitch("0.25"));
+    // `LiveSlot` delegates to the same column.
+    let live = store.live_slot(1).unwrap();
+    assert_eq!(live.id(), 3);
+    assert_eq!(live.flight_attitude(), flight_attitude_at_pitch("0.25"));
+}
+
+#[test]
+fn flight_attitude_replace_resets_and_remove_deferred_compaction() {
+    use crate::sim::movement::fly_height::FlightAttitude;
+
+    let mut store = EntityStore::new();
+    for id in [1, 2, 3, 4] {
+        store.insert(make_entity(id));
+    }
+    assert!(store.set_flight_attitude_for_test(2, flight_attitude_at_pitch("0.5")));
+    assert!(store.set_flight_attitude_for_test(4, flight_attitude_at_pitch("0.25")));
+    assert!(store.flight_attitude(2).blocks_landing());
+
+    // Replacement overwrites the column wholesale.
+    store.insert(make_entity(2));
+    assert_eq!(store.flight_attitude(2), FlightAttitude::LEVEL, "replace resets to LEVEL");
+    assert_eq!(store.flight_attitude(4), flight_attitude_at_pitch("0.25"));
+
+    store.set_defer_compaction(true);
+    assert!(store.remove(4).is_some());
+    assert_eq!(store.flight_attitude(4), FlightAttitude::LEVEL, "hole reads as LEVEL");
+    assert!(store.slot_ids().contains(&4), "deferred hole stays in slot_ids");
+    assert_eq!(store.flight_attitude(1), FlightAttitude::LEVEL);
+    assert_eq!(store.flight_attitude(3), FlightAttitude::LEVEL);
+
+    store.set_defer_compaction(false);
+    store.compact();
+    assert_eq!(store.slot_ids(), [1, 2, 3]);
+    assert_eq!(store.flight_attitude(4), FlightAttitude::LEVEL);
+
+    // Re-inserting a removed id starts from `LEVEL`, not the hole.
+    store.insert(make_entity(4));
+    assert_eq!(store.flight_attitude(4), FlightAttitude::LEVEL);
+}
+
+#[test]
+fn flight_attitude_follows_live_rows_through_holes_and_compaction() {
+    use crate::sim::movement::fly_height::FlightAttitude;
+
+    let mut store = store_of([1, 2, 3, 4, 5]);
+    assert!(store.set_flight_attitude_for_test(3, flight_attitude_at_pitch("0.5")));
+    assert!(store.set_flight_attitude_for_test(5, flight_attitude_at_pitch("0.25")));
+
+    store.set_defer_compaction(true);
+    assert!(store.remove(2).is_some());
+    assert!(store.remove(4).is_some());
+    assert_eq!(store.flight_attitude(3), flight_attitude_at_pitch("0.5"), "holes keep live rows aligned");
+    assert_eq!(store.flight_attitude(5), flight_attitude_at_pitch("0.25"));
+
+    store.set_defer_compaction(false);
+    store.compact();
+    assert_eq!(store.slot_ids(), [1, 3, 5]);
+    assert_eq!(store.flight_attitude(1), FlightAttitude::LEVEL);
+    assert_eq!(store.flight_attitude(3), flight_attitude_at_pitch("0.5"), "compaction moves the column with its row");
+    assert_eq!(store.flight_attitude(5), flight_attitude_at_pitch("0.25"));
+}
+
+#[test]
+fn flight_attitude_clone_is_independent() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    assert!(store.set_flight_attitude_for_test(1, flight_attitude_at_pitch("0.5")));
+    let mut clone = store.clone();
+    assert!(clone.set_flight_attitude_for_test(1, flight_attitude_at_pitch("0.25")));
+    assert_eq!(store.flight_attitude(1), flight_attitude_at_pitch("0.5"));
+    assert_eq!(clone.flight_attitude(1), flight_attitude_at_pitch("0.25"));
+    assert!(store.flight_attitude(2).is_level());
+    assert!(clone.flight_attitude(2).is_level());
+}
+
+#[test]
+fn flight_attitude_round_trip_level_and_pitched_without_attachments() {
+    use crate::sim::movement::fly_height::FlightAttitude;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.insert(make_entity(3));
+    // 1 stays LEVEL.
+    assert!(store.set_flight_attitude_for_test(2, flight_attitude_at_pitch("0.5")));
+    assert!(store.set_flight_attitude_for_test(3, flight_attitude_at_pitch("0.1")));
+
+    let bytes = save(&store);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    assert_eq!(restored.flight_attitude(1), FlightAttitude::LEVEL);
+    assert_eq!(restored.flight_attitude(2), flight_attitude_at_pitch("0.5"));
+    assert_eq!(restored.flight_attitude(3), flight_attitude_at_pitch("0.1"));
+    assert!(restored.flight_attitude(2).blocks_landing());
+    // A flight-attitude-only load materialises no Attachments box.
+    for id in [1, 2, 3] {
+        assert!(!restored.get(id).unwrap().has_attachments(), "id {id}");
+        assert!(!store.get(id).unwrap().has_attachments(), "id {id}");
+    }
+    assert_eq!(save(&restored), bytes, "decode re-serialises byte-identically");
+}
+
+#[test]
+fn flight_attitude_approach_wakes_on_no_op_and_applies_pitch() {
+    use crate::sim::movement::fly_height::FlightAttitude;
+    use crate::util::fixed_math::SimFixed;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.sleep_until(1, 50, 0);
+    store.sleep_until(2, 50, 0);
+    let hand_outs = store.hand_outs();
+
+    // Reads wake nothing.
+    let _ = store.flight_attitude(1);
+    let _ = store.flight_attitude_at(store.slot_of(1).unwrap());
+    assert_eq!(store.hand_outs(), hand_outs, "reads hand nothing out");
+    assert_eq!(store.sleeps_until(1), Some((50, 0)));
+
+    // A no-op approach (distance >= slowdown) still wakes, like the old
+    // `hot_slot_mut` hand-out, and leaves the pitch unchanged.
+    assert!(store.approach_flight_attitude(1, 100, 100, SimFixed::lit("0.5")));
+    assert_eq!(store.flight_attitude(1), FlightAttitude::LEVEL);
+    assert_eq!(store.hand_outs(), hand_outs + 1);
+    assert_eq!(store.sleeps_until(1), None);
+
+    // slowdown <= 0 wakes too.
+    assert!(store.approach_flight_attitude(2, 0, 0, SimFixed::lit("0.5")));
+    assert_eq!(store.flight_attitude(2), FlightAttitude::LEVEL);
+    assert_eq!(store.sleeps_until(2), None);
+
+    // Absent id: no wake.
+    let hand_outs = store.hand_outs();
+    assert!(!store.approach_flight_attitude(42, 0, 100, SimFixed::lit("0.5")));
+    assert_eq!(store.hand_outs(), hand_outs);
+
+    // A real approach pitches the row and allocates no Attachments.
+    assert!(store.approach_flight_attitude(1, 0, 100, SimFixed::lit("0.5")));
+    assert_eq!(store.flight_attitude(1), flight_attitude_at_pitch("0.5"));
+    assert!(!store.get(1).unwrap().has_attachments());
+}
+
+#[test]
+fn flight_attitude_settle_wakes_at_level_and_decrements_pitch() {
+    use crate::sim::movement::fly_height::FlightAttitude;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    assert!(store.set_flight_attitude_for_test(1, flight_attitude_at_pitch("0.5")));
+    store.sleep_until(1, 50, 0);
+    store.sleep_until(2, 50, 0);
+    let hand_outs = store.hand_outs();
+
+    // Settle at LEVEL wakes (the old `get_mut` ran before the
+    // `if_stored` check) and changes nothing.
+    assert!(store.settle_flight_attitude(2));
+    assert_eq!(store.flight_attitude(2), FlightAttitude::LEVEL);
+    assert_eq!(store.hand_outs(), hand_outs + 1);
+    assert_eq!(store.sleeps_until(2), None);
+
+    // Absent id: no wake.
+    let hand_outs = store.hand_outs();
+    assert!(!store.settle_flight_attitude(42));
+    assert_eq!(store.hand_outs(), hand_outs);
+
+    // A pitched row settles by one 0.02 step, still without Attachments.
+    assert!(store.settle_flight_attitude(1));
+    assert!(store.flight_attitude(1).blocks_landing());
+    assert_ne!(store.flight_attitude(1), flight_attitude_at_pitch("0.5"));
+    // A row pitched to exactly one settle step floors at LEVEL.
+    let mut small = flight_attitude_at_pitch("0.02");
+    small.settle();
+    assert_eq!(small, FlightAttitude::LEVEL, "settle floors at zero");
+    assert!(!store.get(1).unwrap().has_attachments());
 }
 
 /// Phobos `0x412B40` reads each bucket of the square once, clamped to the

@@ -152,12 +152,18 @@ fn begin_native_aim_motion(duel: &mut Duel, target_id: u64) {
         true,
         &mut crate::sim::world::FrameEffects::default(),
     ));
+    let blocks_landing = duel
+        .sim
+        .substrate
+        .entities
+        .flight_attitude(target_id)
+        .blocks_landing();
     let target = duel.sim.substrate.entities.get_mut(target_id).unwrap();
     target
         .foot_speed
         .set_speed_fraction(crate::util::fixed_math::SIM_ONE);
     assert_eq!(
-        crate::sim::movement::motion_query::is_moving(target),
+        crate::sim::movement::motion_query::is_moving(target, blocks_landing),
         Some(true)
     );
 }
@@ -576,6 +582,7 @@ impl Duel {
     }
 
     fn actor_state(&self, id: u64) -> String {
+        let blocks_landing = self.sim.substrate.entities.flight_attitude(id).blocks_landing();
         let Some((actor, hot)) = self.sim.substrate.entities.get_with_hot(id) else {
             return format!("{id}: retired");
         };
@@ -586,7 +593,7 @@ impl Duel {
             hot.mission(),
             hot.attack_target(),
             actor.navigation.nav_com(),
-            crate::sim::movement::motion_query::is_moving(actor),
+            crate::sim::movement::motion_query::is_moving(actor, blocks_landing),
             actor.foot_speed.applied_fraction(),
             hot.last_fire_frame().frame(),
         )
@@ -634,13 +641,20 @@ fn a_moving_rhino_is_led() {
     );
     let mut moving_frames = 0;
     for _ in 0..240 {
+        let blocks_landing = duel
+            .sim
+            .substrate
+            .entities
+            .flight_attitude(rhino)
+            .blocks_landing();
         let moving = duel
             .sim
             .substrate
             .entities
             .get(rhino)
             .is_some_and(|entity| {
-                crate::sim::movement::motion_query::is_moving(entity) == Some(true)
+                crate::sim::movement::motion_query::is_moving(entity, blocks_landing)
+                    == Some(true)
             });
         moving_frames += u32::from(moving);
         duel.tick();
@@ -730,8 +744,14 @@ fn shot_at_a_crossing_airship(veteran: bool) -> (f64, ProjectileCoord, u32) {
             continue;
         };
         let actor = duel.sim.substrate.entities.get(airship).unwrap();
+        let blocks_landing = duel
+            .sim
+            .substrate
+            .entities
+            .flight_attitude(airship)
+            .blocks_landing();
         assert_eq!(
-            crate::sim::movement::motion_query::is_moving(actor),
+            crate::sim::movement::motion_query::is_moving(actor, blocks_landing),
             Some(true),
             "{}",
             duel.actor_state(airship)

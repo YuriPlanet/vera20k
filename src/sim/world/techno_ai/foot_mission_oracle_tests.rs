@@ -1143,6 +1143,7 @@ pub(in crate::sim::world::techno_ai) fn assert_foot_projection(
 ) {
     let name = row["input"]["name"].as_str().unwrap();
     let expected = &row["after"];
+    let blocks_landing = fixture.sim.substrate.entities.flight_attitude(fixture.actor).blocks_landing();
     let (actor, actor_hot) = fixture
         .sim
         .substrate
@@ -1281,7 +1282,7 @@ pub(in crate::sim::world::techno_ai) fn assert_foot_projection(
         }
         if expected["walk_moving"].is_object() {
             assert_eq!(
-                crate::sim::movement::motion_query::is_moving(actor),
+                crate::sim::movement::motion_query::is_moving(actor, blocks_landing),
                 Some(expected["walk_moving"]["value"] != 0),
                 "{name}: actual Walk IsMoving"
             );

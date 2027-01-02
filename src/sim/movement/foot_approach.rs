@@ -1100,6 +1100,7 @@ fn approach_infantry_deploy_arm(
     id: u64,
     rules: &RuleSet,
 ) {
+    let blocks_landing = substrate.entities.flight_attitude(id).blocks_landing();
     let Some(actor) = substrate.entities.get(id) else {
         return;
     };
@@ -1186,7 +1187,7 @@ fn approach_infantry_deploy_arm(
     if !in_reach {
         return;
     }
-    if !crate::sim::movement::motion_query::is_moving(actor).unwrap_or(false) {
+    if !crate::sim::movement::motion_query::is_moving(actor, blocks_landing).unwrap_or(false) {
         // A deploy the Wasm module `DeployAllowed` refuses leaves him
         // standing; the next Approach asks again.
         let deploy = crate::sim::deploy::infantry_request_deploy(
