@@ -242,6 +242,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Driver-killed passenger handling](phobos-driver-killed.md) (`[CombatDamage]`/`[TechnoType]` `DriverKilled.*`)
 - [Health and ammo auto-conversion](phobos-convert-auto.md) (`[TechnoType]` `Convert.Health.*`, `Ammo.AutoConvert*`)
 - [Owner-change conversion](phobos-convert-owner.md) (`[TechnoType]` `Convert.HumanToComputer`, `Convert.ComputerToHuman`)
+- [Sold EVA cue](phobos-eva-sold.md) (`[TechnoType]` `EVA.Sold`)
 
 ## Reference only
 

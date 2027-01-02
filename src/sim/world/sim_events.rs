@@ -378,6 +378,11 @@ pub enum SimSoundEvent {
         owner: InternedId,
         event: &'static str,
     },
+    /// The same `PlayEVA` sites with a cue the type authored (`EVA.Sold=`,
+    /// Phobos `Ext/Building/Hooks.Selling.cpp:18,73`): the name is a
+    /// `[DialogList]` identity resolved at rules-read time, so it cannot be a
+    /// `&'static str`. The app applies the same local-owner test.
+    HouseEvaNamed { owner: InternedId, event: String },
     /// `BuildingClass::Mission_Selling @ 0x00449C30`'s completing stage-2 visit
     /// (`0x00449CC1..0x00449CE5`, once the pack-up animation has set
     /// `+0x6DD`): `TechnoClass+0x41A` (owner is the local player) and no

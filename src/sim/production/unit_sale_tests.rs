@@ -3,11 +3,12 @@
 //! FootClass_CanBeSold_Dock (1005CA30, hook 0x4D9EE1), and the SELL event's
 //! unit arm (0x004C6F5A..0x004C6F96) into On_Sold (0x004D9F70).
 
-use super::foot_can_be_sold;
+use super::{foot_can_be_sold, foot_on_sold};
 use crate::rules::art_data::ArtRegistry;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::world::Simulation;
+use crate::sim::intern::InternedId;
+use crate::sim::world::{SimSoundEvent, Simulation, UninitContext};
 
 /// A 1x1 depot at (14, 10) and a tank in radio contact with it, standing
 /// `dx` leptons east of the depot's dock coordinate for it.
@@ -71,4 +72,88 @@ fn a_unit_on_a_depot_can_be_sold_within_0x80_leptons_of_its_dock() {
             "dx {dx}"
         );
     }
+}
+
+fn eva_sold_scene(unit_keys: &str, owner: &str) -> (Simulation, RuleSet, u64, InternedId) {
+    let ini = crate::sim::arena_fixture::clear_ground_ini(&format!(
+        "[General]\nPhobos=yes\n[VehicleTypes]\n0=SOLD_UNIT\n\
+         [SOLD_UNIT]\nStrength=100\nCost=100\n{unit_keys}\n"
+    ));
+    let rules = RuleSet::from_ini(&ini).unwrap();
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
+    let id = sim
+        .spawn_object("SOLD_UNIT", owner, 10, 10, 0, &rules)
+        .expect("SOLD_UNIT spawns");
+    sim.sound_events.take_for_test();
+    let owner = sim.intern(owner);
+    (sim, rules, id, owner)
+}
+
+/// Phobos `FootClass_Sell` hook 0x4D9F7B
+/// (`Ext/Building/Hooks.Selling.cpp:18-21`): the unit type's `EVA.Sold`
+/// replaces the stock `EVA_UnitSold` line for the owner's player.
+#[test]
+fn a_sold_unit_uses_its_types_eva_sold_line() {
+    let (mut sim, rules, id, owner) = eva_sold_scene("EVA.Sold=EVA_CustomSold", "Americans");
+    assert!(foot_on_sold(
+        &mut sim,
+        &rules,
+        id,
+        UninitContext::new(&rules)
+    ));
+    let events = sim.sound_events.take_for_test();
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            SimSoundEvent::HouseEvaNamed { owner: actual, event }
+                if *actual == owner && event == "EVA_CustomSold"
+        )),
+        "the replacement cue is emitted for the local owner: {events:?}"
+    );
+    assert!(!events.iter().any(|event| matches!(
+        event,
+        SimSoundEvent::HouseEva { event, .. } if *event == "EVA_UnitSold"
+    )));
+}
+
+/// An absent `EVA.Sold` keeps the stock `EVA_UnitSold` line.
+#[test]
+fn a_sold_unit_without_eva_sold_keeps_the_stock_line() {
+    let (mut sim, rules, id, owner) = eva_sold_scene("", "Americans");
+    assert!(foot_on_sold(
+        &mut sim,
+        &rules,
+        id,
+        UninitContext::new(&rules)
+    ));
+    let events = sim.sound_events.take_for_test();
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            SimSoundEvent::HouseEva { owner: actual, event }
+                if *actual == owner && *event == "EVA_UnitSold"
+        )),
+        "the stock line is emitted: {events:?}"
+    );
+}
+
+/// A computer-owned unit's sale emits no EVA line even when its type sets
+/// `EVA.Sold`.
+#[test]
+fn another_houses_sold_unit_stays_silent() {
+    let (mut sim, rules, id, _owner) = eva_sold_scene("EVA.Sold=EVA_CustomSold", "Russians");
+    assert!(foot_on_sold(
+        &mut sim,
+        &rules,
+        id,
+        UninitContext::new(&rules)
+    ));
+    let events = sim.sound_events.take_for_test();
+    assert!(
+        !events.iter().any(|event| matches!(
+            event,
+            SimSoundEvent::HouseEvaNamed { .. } | SimSoundEvent::HouseEva { .. }
+        )),
+        "a non-player owner hears no sale line: {events:?}"
+    );
 }

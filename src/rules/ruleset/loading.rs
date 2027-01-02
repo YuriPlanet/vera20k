@@ -151,6 +151,9 @@ impl RuleSet {
                 object.subterranean_height = None;
                 object.subterranean_speed = None;
                 object.build_limit_group = Default::default();
+                // Phobos `EVA.Sold=` only replaces a sale line while Phobos
+                // plays; with the switch off the stock line stays.
+                object.phobos_eva_sold = None;
             }
             // `Jumpjet*=` warhead overrides and `SuppressRevengeWeapons*`
             // only apply while Phobos is on; with the switch off the target's
@@ -1586,6 +1589,16 @@ impl RuleSet {
                         "EVA_TechBuildingLost",
                     ));
                 }
+            }
+        }
+        if self.phobos() {
+            for object in &mut self.object_list {
+                // Phobos `TechnoTypeExt::EVA.Sold` (`Ext/TechnoType/Body.cpp:844`):
+                // a nullable `[DialogList]` index resolved against the fixed
+                // catalog after the type readers ran.
+                let resolved =
+                    eva.read_phobos_nullable_reference(ini.section(&object.id), "EVA.Sold");
+                object.bind_phobos_eva_sold(resolved);
             }
         }
     }

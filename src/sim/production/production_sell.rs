@@ -177,7 +177,14 @@ pub fn prospective_refund(
     house: &crate::sim::house_state::HouseState,
     policy: RulePolicy,
 ) -> i32 {
-    type_refund(rules, object, house, &house.cost_factors_for(object), policy, false)
+    type_refund(
+        rules,
+        object,
+        house,
+        &house.cost_factors_for(object),
+        policy,
+        false,
+    )
 }
 
 /// `TechnoClass::GetRefund @ 0x0070ADA0` (vt+0x2BC) for object `id`: its
@@ -197,10 +204,17 @@ pub fn techno_refund(
     let house = houses.get(&owner)?;
     // A free copy has no paid principal. This also covers the native
     // grinder/repair sale receiver, even after an ownership change.
-    if rules.match_cheat().is_some_and(|p|p.any_mobile_clones()) && entities.is_match_free_clone(id) {
+    if rules.match_cheat().is_some_and(|p| p.any_mobile_clones())
+        && entities.is_match_free_clone(id)
+    {
         return Some(0);
     }
-    Some(prospective_refund(rules, object, house, session.rule_policy()))
+    Some(prospective_refund(
+        rules,
+        object,
+        house,
+        session.rule_policy(),
+    ))
 }
 
 /// Emit the exact StandardPlayer sale facts at the native refund credit:
@@ -221,13 +235,17 @@ fn raise_sale_events(
     use crate::sim::ext_modules::ModuleEvent;
     use vera20k_wasm_ext_abi::triggers::{EVENT_SALE_REFUND, EVENT_SOLD};
     for kind in [EVENT_SOLD, EVENT_SALE_REFUND] {
-        sim.raise_module_event(rules, frame_effects, ModuleEvent {
-            house: Some(house),
-            value: i64::from(refund),
-            value2: reason,
-            id: product_type,
-            ..ModuleEvent::new(kind, subject)
-        });
+        sim.raise_module_event(
+            rules,
+            frame_effects,
+            ModuleEvent {
+                house: Some(house),
+                value: i64::from(refund),
+                value2: reason,
+                id: product_type,
+                ..ModuleEvent::new(kind, subject)
+            },
+        );
     }
 }
 
@@ -291,10 +309,27 @@ pub(crate) fn foot_on_sold(
         return false;
     };
     if house_is_human_player(&sim.session, &sim.houses, owner) {
-        sim.sound_events.emit(SimSoundEvent::HouseEva {
-            owner,
-            event: "EVA_UnitSold",
-        });
+        // Phobos `FootClass_Sell` hook 0x4D9F7B
+        // (`Ext/Building/Hooks.Selling.cpp:18-21`) replaces the stock
+        // `EVA_UnitSold` with the type's `EVA.Sold` when set: a named cue, or
+        // native's -1 (silence) for an explicit none.
+        let sold_eva = sim
+            .substrate
+            .entities
+            .get(id)
+            .and_then(|entity| crate::sim::world::entity_object_type(&sim.interner, entity, rules))
+            .and_then(|object| object.phobos_eva_sold())
+            .map(|cue| cue.map(str::to_owned));
+        match sold_eva {
+            Some(Some(cue)) => sim
+                .sound_events
+                .emit(SimSoundEvent::HouseEvaNamed { owner, event: cue }),
+            Some(None) => {}
+            None => sim.sound_events.emit(SimSoundEvent::HouseEva {
+                owner,
+                event: "EVA_UnitSold",
+            }),
+        }
         if rules.general.sell_sound.is_some() {
             // VocClass::PlayGlobal(SellSound) for that player: the same
             // global cue a wall sale plays.
@@ -480,10 +515,9 @@ pub(crate) fn sell_after_owner_change(
     let owner = building.owner();
     let initial_owner = building.initial_owner();
     if owner == initial_owner
-        || sim
-            .houses
-            .get(&owner)
-            .is_none_or(|house| house.uses_player_economy_or_combat_rules(sim.session.rule_policy()))
+        || sim.houses.get(&owner).is_none_or(|house| {
+            house.uses_player_economy_or_combat_rules(sim.session.rule_policy())
+        })
         || sim
             .houses
             .get(&initial_owner)

@@ -1593,6 +1593,12 @@ pub struct ObjectType {
     /// (`Ext/TechnoType/Body.cpp:1155,1193-1197`): a Foot converts when its
     /// health ratio or instance ammo enters the configured band.
     pub phobos_convert: crate::rules::phobos_convert::PhobosConvert,
+    /// Phobos `EVA.Sold` (`Ext/TechnoType/Body.cpp:844`): unset keeps the
+    /// stock sale line, `Some(None)` is explicit silence, and
+    /// `Some(Some(name))` replaces the cue. `None` when absent or Phobos is
+    /// off; `RuleSet::bind_type_eva_references` canonicalizes the name
+    /// against the fixed EVA catalog.
+    pub phobos_eva_sold: Option<Option<String>>,
 
     // -- Phobos custom Chrono/Teleport settings --
     /// Phobos `TechnoTypeExt::WarpOut` (`ValueableVector<AnimTypeClass*>`):

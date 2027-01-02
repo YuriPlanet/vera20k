@@ -175,6 +175,9 @@ pub mod phobos_convert;
 #[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_convert_tests.rs"]
 mod phobos_convert_tests;
+#[cfg(all(test, tests_rules_o_z))]
+#[path = "phobos_eva_sold_tests.rs"]
+mod phobos_eva_sold_tests;
 pub mod phobos_dropship_loadout;
 pub mod phobos_driver_killed;
 #[cfg(all(test, tests_rules_o_z))]

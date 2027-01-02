@@ -406,7 +406,35 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
         ],
         fold: fold_phobos_convert_auto,
     },
+    DigestPart {
+        tag: "phobos-eva-sold-v1",
+        under: 0x89A5_B05D,
+        keys: &["EVA.Sold"],
+        fold: fold_phobos_eva_sold,
+    },
 ];
+
+/// Phobos `EVA.Sold`: per-type sale-line override (a cue name or explicit
+/// silence), folded when Phobos plays and any type sets the key.
+fn fold_phobos_eva_sold(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let mut types: Vec<(String, Option<Option<String>>)> = rules
+        .object_list
+        .iter()
+        .filter_map(|object| {
+            object
+                .phobos_eva_sold
+                .as_ref()
+                .map(|value| (object.id.to_ascii_uppercase(), Some(value.clone())))
+        })
+        .collect();
+    types.sort();
+    if !types.is_empty() {
+        types.hash(hasher);
+    }
+}
 
 /// Phobos `Convert.HumanToComputer`, `Convert.ComputerToHuman`,
 /// `Convert.Health*` and `Ammo.AutoConvert*`: per-type conversion targets and

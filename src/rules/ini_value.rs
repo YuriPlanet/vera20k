@@ -1366,6 +1366,17 @@ impl IniSection {
         Some(strtrim_ascii(truncate_native_bytes(raw, payload)))
     }
 
+    /// ReadString when presence matters (`NullableIdx` style readers):
+    /// `None` when no rules pass holds the key, `Some("")` when a pass holds a
+    /// present value that trims to nothing, otherwise the cut-and-trimmed
+    /// value. Same copy and trim as [`Self::read_string`].
+    pub(crate) fn read_string_presence(&self, key: &str, capacity: usize) -> Option<String> {
+        let payload = capacity.checked_sub(1)?;
+        self.fold_rules_values(key, None, |_, raw| {
+            Some(strtrim_ascii(truncate_native_bytes(raw, payload)).to_string())
+        })
+    }
+
     /// `ObjectTypeClass::ReadINI @ 0x005F92D0` reads AlphaImage into its
     /// 25-byte field with the current text as default; missing/empty reads
     /// retain it, while literals such as `NONE` remain ordinary names.

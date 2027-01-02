@@ -17,6 +17,17 @@ use super::{BuildCategory, DOCK_CONTACT_LIMIT, FactoryType, HouseMasks, Infantry
 use super::{InfantryInfiltration, InfantryPips, ObjectCategory, ObjectType, PipScale};
 
 impl ObjectType {
+    /// Phobos `EVA.Sold=` (`Ext/TechnoType/Body.cpp:844`): unset keeps the
+    /// stock sale line, `Some(None)` is explicit silence, and
+    /// `Some(Some(name))` is the replacement cue.
+    pub fn phobos_eva_sold(&self) -> Option<Option<&str>> {
+        self.phobos_eva_sold.as_ref().map(|value| value.as_deref())
+    }
+
+    pub(crate) fn bind_phobos_eva_sold(&mut self, value: Option<Option<String>>) {
+        self.phobos_eva_sold = value;
+    }
+
     /// A storage building has capacity but no production or field pump.
     pub fn is_fuel_reserve(&self) -> bool {
         self.category == ObjectCategory::Building
@@ -319,9 +330,7 @@ impl ObjectType {
     }
 
     /// Kratos AE assignment keys and passenger groups for this type.
-    pub fn kratos_attach_effect(
-        &self,
-    ) -> &crate::rules::kratos_attach_effect::KratosAeAssign {
+    pub fn kratos_attach_effect(&self) -> &crate::rules::kratos_attach_effect::KratosAeAssign {
         &self.kratos_attach_effect
     }
 
@@ -2457,11 +2466,7 @@ impl ObjectType {
             .and_then(|section| sounds.read_rules_reference(section, "MindClearedSound", None));
         self.overload_death_sound = section.and_then(|section| {
             crate::rules::phobos_switch::phobos_read(|| {
-                SoundRegistry::read_nullable_reference(
-                    Some(sounds),
-                    section,
-                    "Overload.DeathSound",
-                )
+                SoundRegistry::read_nullable_reference(Some(sounds), section, "Overload.DeathSound")
             })
         });
         if self.category == ObjectCategory::Building {

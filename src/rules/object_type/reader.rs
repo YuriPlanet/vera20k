@@ -921,6 +921,11 @@ impl ObjectType {
             phobos_convert: phobos_read(|| {
                 crate::rules::phobos_convert::PhobosConvert::from_section(section)
             }),
+            phobos_eva_sold: phobos_read(|| {
+                section
+                    .read_string_presence("EVA.Sold", 2048)
+                    .map(|name| if name.is_empty() { None } else { Some(name) })
+            }),
             phobos_invulnerability: crate::rules::phobos_switch::phobos_read(|| {
                 crate::rules::invulnerability_rules::PhobosInvulnerability::parse(section)
             }),

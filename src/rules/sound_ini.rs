@@ -1289,6 +1289,22 @@ impl EvaRegistry {
         self.entry_by_index(self.index_of(event_name)?)
     }
 
+    /// Phobos `NullableIdx<VoxClass>::Read`: `None` when the key is absent or
+    /// names nothing (the field keeps its constructor unset state),
+    /// `Some(None)` when a present blank stores native `-1` (silence), and
+    /// `Some(Some(name))` for a registered `[DialogList]` identity.
+    pub(crate) fn read_phobos_nullable_reference(
+        &self,
+        section: Option<&IniSection>,
+        key: &str,
+    ) -> Option<Option<String>> {
+        let raw = section?.read_string_presence(key, 2048)?;
+        if raw.is_empty() {
+            return Some(None);
+        }
+        self.entry(&raw).map(|entry| Some(entry.name.clone()))
+    }
+
     /// VoxClass::FindIndex753250. The action reader's operand is not trimmed;
     /// a missing name is the native -1 sentinel. Evidence: the full retail
     /// Read753000 and action21 histories in trigger_action_values.json.
