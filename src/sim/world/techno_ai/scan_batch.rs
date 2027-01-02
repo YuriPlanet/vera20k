@@ -122,7 +122,7 @@ use crate::rules::object_type::ObjectType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::combat_weapon::{
-    AttackerFacts, attacker_facts, is_ally_by_object, weapon_range,
+    AttackerFacts, attacker_facts_with_gattling_stage, is_ally_by_object, weapon_range,
 };
 use crate::sim::combat::fire_error::FireError;
 use crate::sim::combat::greatest_threat::{RetargetAfterStop, ScanWorld, ThreatScanOutcome};
@@ -288,7 +288,12 @@ impl ScannerKey {
         let position = &entity.position;
         let house = houses.get(&entity.owner());
         let entity_mission = entities.mission_at(slot);
-        let facts = attacker_facts(entity, entity_mission, obj);
+        let facts = attacker_facts_with_gattling_stage(
+            entity,
+            entity_mission,
+            obj,
+            entities.gattling_at(slot).stage(),
+        );
         Self {
             owner: entity.owner(),
             type_ref: entity.type_ref(),
@@ -300,7 +305,7 @@ impl ScannerKey {
             barrel_facing: entity.barrel_facing,
             mission: entity_mission.current(),
             retarget_after_stop: entity.seldom.foot_retarget_after_stop,
-            berserk: entity.berserk().is_active(),
+            berserk: entities.berserk_is_active_at(slot),
             facts,
             ranges: [0, 1].map(|index| weapon_range(entity, obj, index, entities, rules, interner)),
             team: teams.team_for_member(entity.stable_id()),
@@ -326,6 +331,7 @@ fn independent_scanner(
     rules: &RuleSet,
 ) -> bool {
     !obj.distributed_fire
+        && !obj.auto_target_own_position_enabled(rules.phobos())
         && TargetGate::independent(spawn_managers, entity)
         && (waves.is_empty() || waves.wave_of(entity.stable_id()).is_none())
         && (!rules.ares()
@@ -701,6 +707,7 @@ fn scan_ahead(
 ) -> Option<(ScanMission, Option<[i32; 3]>)> {
     let id = entity.stable_id();
     let status = core.status();
+    let in_tube = reads.world.entities.active_tube(id).is_some();
     let ScanWorld {
         occupancy,
         entities,
@@ -730,7 +737,7 @@ fn scan_ahead(
             || (matches!(
                 entity.category(),
                 EntityCategory::Unit | EntityCategory::Infantry
-            ) && entity.active_tube().is_some()))
+            ) && in_tube))
     {
         return None;
     }

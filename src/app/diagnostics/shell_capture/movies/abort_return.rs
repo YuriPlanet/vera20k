@@ -361,6 +361,7 @@ impl AbortReturnInput {
                     let owners = host.owners();
                     ensure!(
                         crate::app::input::pause_menu::button_states(
+                            owners.platform,
                             owners.match_state.sim_runtime,
                             owners.match_state.match_presentation,
                             owners.match_state.live_network,
@@ -382,6 +383,7 @@ impl AbortReturnInput {
                     ensure!(
                         owners.match_state.menus.in_game_menu() == InGameMenuState::Menu
                             && crate::app::input::pause_menu::button_states(
+                                owners.platform,
                                 owners.match_state.sim_runtime,
                                 owners.match_state.match_presentation,
                                 owners.match_state.live_network,

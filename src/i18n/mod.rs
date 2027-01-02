@@ -925,7 +925,24 @@ impl ModStrings {
                         );
                         return None;
                     }
-                    Some((entry.key(), entry.text))
+                    // A mod cannot relabel the controls that give it network
+                    // access or replace the room's local invitation notices.
+                    let key = entry.key();
+                    if matches!(
+                        key.as_str(),
+                        "VERA:COPYADDRESS"
+                            | "VERA:COPYADDRESSTOOLTIP"
+                            | "VERA:CONNECTUSINGTRANSPORT"
+                            | "VERA:CONNECTUSINGTRANSPORTTOOLTIP"
+                            | "VERA:LANMODOFFER"
+                            | "VERA:LANMODPREPARING"
+                            | "VERA:LANMODREADY"
+                            | "VERA:LANMODFAILED"
+                            | "VERA:LANMODINUSE"
+                    ) {
+                        return None;
+                    }
+                    Some((key, entry.text))
                 })
                 .collect();
             log::info!("{name}: {} labels", labels.len());
@@ -1184,6 +1201,27 @@ fn catalog_plural(catalog: &Catalog, key: &str, count: PluralOperands) -> Option
 /// lines, whose sender's own text stands in for an unknown key.
 pub fn find(key: &str) -> Option<String> {
     lookup_text(key)
+}
+
+/// A translation of an author's external text is valid only while the
+/// original still matches. A revised description should speak for itself.
+pub fn translate_if_unchanged(key: &str, original: &str) -> Option<String> {
+    translated_original(&catalog(), key, original, show_string_keys())
+}
+
+fn translated_original(
+    catalog: &Catalog,
+    key: &str,
+    original: &str,
+    show_keys: bool,
+) -> Option<String> {
+    if catalog.english().strings.get(&key.to_ascii_uppercase())? != original {
+        return None;
+    }
+    if show_keys {
+        return Some(key.to_ascii_uppercase());
+    }
+    catalog_text(catalog, key)
 }
 
 /// [`tr_count`]'s form for `count` before any value is filled in, or `None`
@@ -1833,6 +1871,30 @@ mod tests {
         catalog
     }
 
+    #[test]
+    fn a_catalog_translation_needs_the_exact_original_even_in_string_key_mode() {
+        let catalog = shipped_catalog("zh-CN");
+        let key = "VERA:AutoCommanderSettings";
+        assert_eq!(
+            translated_original(&catalog, key, "Settings", false).as_deref(),
+            Some("设置")
+        );
+        assert_eq!(
+            translated_original(&catalog, key, "Settings", true),
+            Some(key.to_ascii_uppercase())
+        );
+        for show_keys in [false, true] {
+            assert_eq!(
+                translated_original(&catalog, key, "Preferences", show_keys),
+                None
+            );
+            assert_eq!(
+                translated_original(&catalog, "Unknown", "Settings", show_keys),
+                None
+            );
+        }
+    }
+
     /// With a game in Traditional Chinese, 简体中文 shows the game's own names
     /// in Simplified characters instead of the file's translations of the
     /// English ones, and 繁體中文 shows them as they are. VERA's own labels,
@@ -1909,6 +1971,18 @@ mod tests {
             csf.text("MSG:PLANNINGMODEHETEROSEL"),
             "所有选择部队必须于相同路径点路线"
         );
+    }
+
+    #[test]
+    fn mods_cannot_replace_the_network_access_prompt_or_actions() {
+        let catalog = thai_with_mod_strings(&[
+            ("strings.ini", "[Strings]\nVERA:CopyAddress=custom\nVERA:LanModOffer=custom\n"),
+            ("strings.th.ini", "[Strings]\nvera:connectusingtransport=custom\nVERA:ChooseMap=custom\n"),
+        ]);
+        for key in ["VERA:CopyAddress", "VERA:LanModOffer", "VERA:ConnectUsingTransport"] {
+            assert!(catalog_text(&catalog, key).is_none());
+        }
+        assert_eq!(catalog_text(&catalog, "VERA:ChooseMap").as_deref(), Some("custom"));
     }
 
     /// A mod can rename VERA's own labels too, including counted labels.

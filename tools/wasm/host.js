@@ -11,6 +11,7 @@ const resume = $('#resume');
 const resumeLabel = $('#resume-label');
 const fullscreen = $('#fullscreen');
 const diagnostics = $('#diagnostics');
+const downloadLog = $('#download-log');
 const drop = $('#drop');
 const start = $('#start');
 const canvas = $('#game');
@@ -71,6 +72,7 @@ const TEXT = {
         resumeGone: 'The remembered folder is no longer there. Choose it again.',
         fullscreen: 'Start in full screen',
         diagnostics: 'Copy diagnostics', copied: 'Copied', copyFailed: 'Copy failed; see the browser console',
+        downloadLog: 'Download log',
     },
     zh: {
         tagline: '尤里的复仇 · 网页版',
@@ -118,6 +120,7 @@ const TEXT = {
         resumeGone: '上次记住的文件夹已不存在，请重新选择。',
         fullscreen: '以全屏模式开始',
         diagnostics: '复制诊断信息', copied: '已复制', copyFailed: '复制失败，请查看浏览器控制台',
+        downloadLog: '下载日志',
     },
 };
 let lang = 'en';
@@ -203,6 +206,10 @@ async function diagnosticReport() {
     const checks = [...document.querySelectorAll('#checks div')].map(row => `${row.firstElementChild.textContent} ${row.lastElementChild.textContent}`);
     lines.push(`Game files: ${checks.join(', ')}`, `Status: ${status.textContent}`);
     if (folderDetail.textContent) lines.push(`Folder: ${folderDetail.textContent}`);
+    try {
+        const engineLog = engine.wasm_log_text?.();
+        if (engineLog) lines.push('', 'Engine log:', engineLog.trimEnd());
+    } catch {}
     return lines.join('\n');
 }
 diagnostics.addEventListener('click', async () => {
@@ -212,6 +219,19 @@ diagnostics.addEventListener('click', async () => {
     catch { console.info(report); key = 'copyFailed'; }
     diagnostics.textContent = TEXT[lang][key];
     setTimeout(() => { diagnostics.textContent = TEXT[lang].diagnostics; }, 2500);
+});
+downloadLog?.addEventListener('click', () => {
+    let log = '';
+    try { log = engine.wasm_log_text?.() ?? ''; } catch (error) { console.error(error); }
+    const url = URL.createObjectURL(new Blob([log], {type: 'text/plain'}));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'vera20k-browser-log.txt';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    // Keep the object URL alive until the browser has started the download.
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 
 function setStatus(tone, key, ...args) {

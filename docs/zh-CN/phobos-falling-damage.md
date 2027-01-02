@@ -36,6 +36,10 @@ FallingDownDamage.AllowEMP=        ; 默认继承 [CombatDamage]
 
 Phobos 开关关闭时，原版落地伤害不变：通过 C4 弹头扣除当前生命值。
 
+## 高架桥的外侧车道
+
+每座高架桥都有一条边缘车道只属于桥体，任何单位都开不上去。开启 Phobos 后，通行检查会拒绝这条车道的桥面（`CellClass_IsClearToMove_BridgeEdges`，hook `0x4834E5`）。桥上的单位散开时不再选它；坠落到上面的物体会坠毁，和落在其他无法进入的格子上一样，在它上方被转换成地面类型的飞行单位也是如此。
+
 ## 原生位置
 
 Phobos 的 `ObjectClass_Update_FallingDown_ToDead`（`0x5F4021`，`src/Ext/Techno/Hooks.cpp`）替换 `ObjectClass::AI` 下落更新中的落地段。类型键在 `src/Ext/TechnoType/Body.cpp` 读取，`[CombatDamage]` 键在 `src/Ext/Rules/Body.cpp` 读取；`Rules/Body.h` 将全局默认初始化为 1.0、`Nullable<double>{}` 和 true，类型值初始化为 null。

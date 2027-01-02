@@ -70,10 +70,11 @@ impl<'a> BounceTerrain for ResolvedBounceTerrain<'a> {
 
     fn ramp(&self, coord: IVec3) -> u8 {
         // 6D6AD0 performs its own565730 lookup before reading slope11C.
-        match self.select_cell(coord) {
+        let slope = match self.select_cell(coord) {
             CellRef::Real(cell) => cell.slope_type,
             CellRef::Dummy { cell } => cell.snapshot().slope_type,
-        }
+        };
+        crate::map::voxel_slope::ramp_row(slope, self.rules.phobos())
     }
 
     fn cliff_face_direction(&self, coord: IVec3, previous: IVec3) -> Option<u8> {

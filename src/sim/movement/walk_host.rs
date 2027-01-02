@@ -15,7 +15,7 @@ use crate::sim::movement::track_host::track_survives;
 use crate::sim::movement::walk_head::walk_find_sub_cell_dest;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::trigger_runtime::TriggerRuntime;
@@ -37,6 +37,7 @@ fn walk_arrived(
     terrain: Option<&ResolvedTerrainGrid>,
     id: u64,
 ) -> Result<bool, String> {
+    let active_tube = entities.active_tube(id);
     let Some((actor, status)) = entities.get_with_status(id) else {
         return Ok(false);
     };
@@ -55,7 +56,7 @@ fn walk_arrived(
     let destination = loco.walk_destination();
     let arrived = if let Some(destination) = destination {
         // A retained step head or tube exit can still supply the navigation height.
-        let current = super::foot_coordinate::navigation_coordinate(actor, terrain)?;
+        let current = super::foot_coordinate::navigation_coordinate(actor, active_tube, terrain)?;
         let position = if loco.active_kind() == crate::rules::locomotor_type::LocomotorKind::Mech {
             // A mech compares its physical cell and its navigation height.
             ground_pose::position_world_coord(&actor.position)
@@ -235,11 +236,11 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
-    ) -> Result<bool, FrameAdvanceError> {
+    ) -> Result<(), FrameAdvanceError> {
         self.foot_mark_remove(id, rules, registry);
         let entities = &mut self.substrate.entities;
         let Some(actor) = entities.get_mut(id) else {
-            return Ok(false);
+            return Ok(());
         };
         let head = actor
             .locomotor
@@ -251,7 +252,7 @@ impl Simulation {
         // the actor settles onto the bridge or terrain.
         ground_pose::foot_set_location(entities, id, head, rules, &self.interner);
         let Some((actor, status)) = entities.get_mut_with_status(id) else {
-            return Ok(false);
+            return Ok(());
         };
         let pos = &mut actor.position;
         actor
@@ -311,7 +312,7 @@ impl Simulation {
             self.substrate.entities.resume_foot_occupation(id);
             self.finish_walk_navigation(id, rules, effects)?;
         }
-        let changed = self.per_cell_process(
+        self.per_cell_process(
             id,
             super::per_cell::PerCellReason::Arrival,
             rules,
@@ -319,7 +320,7 @@ impl Simulation {
             effects,
         )?;
         if !track_survives(&self.substrate.entities, id) {
-            return Ok(changed);
+            return Ok(());
         }
         if mech {
             mech_crush_ahead(
@@ -343,6 +344,6 @@ impl Simulation {
         {
             e.navigation.path_runtime_mut().clear_scold_latch();
         }
-        Ok(changed)
+        Ok(())
     }
 }

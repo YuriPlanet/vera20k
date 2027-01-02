@@ -15,7 +15,7 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::StringInterner;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 
 /// The cells one marked structure blocks for movement: its base foundation
 /// with the bib edge relaxed. Every structure-presence reader uses this rule.
@@ -32,7 +32,7 @@ fn marked_structure_movement_cells<'a>(
     interner: &StringInterner,
     rules: &'a RuleSet,
 ) -> impl Iterator<Item = (u16, u16)> + 'a {
-    let marked = entity.category() == EntityCategory::Structure && status.cell_marked();
+    let marked = entity.category().is_structure() && status.cell_marked();
     marked
         .then(|| {
             let object_type = interner.object_type(entity.type_ref(), rules);

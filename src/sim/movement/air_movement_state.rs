@@ -1,6 +1,5 @@
 //! State that `movement::air_movement` owns.
 
-use crate::map::entities::EntityCategory;
 use crate::sim::components::DriveCoord;
 
 /// Shared Object virtual+50/+54 (5F6B60/5F6B90), after class overrides.
@@ -174,7 +173,7 @@ pub fn missile_flight_override(
         &crate::sim::intern::StringInterner,
     )>,
 ) -> Option<bool> {
-    if entity.category() == EntityCategory::Aircraft
+    if entity.category().is_aircraft()
         && rules_context.is_some_and(|(rules, interner)| {
             // By name: the rules hold `V3RocketType=` and `DMislType=` as
             // names, and `interner.get` would cost a hash probe each. A

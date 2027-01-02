@@ -29,6 +29,56 @@ const MANIFEST: &str = "mod.ini";
 const FILE_LIMIT: u64 = 64 * 1024;
 const TEXT_LIMIT: usize = 300;
 
+/// Optional `[NetTransport]` declaration in `mod.ini`: a self-contained Wasm
+/// network transport module (`net.wasm`) run outside the simulation sandbox.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NetTransportDecl {
+    /// Plain basename ending in `.wasm` inside the mod folder.
+    pub module: String,
+    /// Display name shown in Direct Connect (`Connect using {name}`).
+    pub name: String,
+    /// Optional ASCII prefix hint for auto-selecting the transport checkbox on paste.
+    pub address_prefix: Option<String>,
+}
+
+impl NetTransportDecl {
+    pub fn validate(&self) -> Result<(), String> {
+        let m = self.module.as_str();
+        let device = m.split('.').next().unwrap_or_default().trim_end();
+        if !m.is_ascii()
+            || m.len() > 255
+            || m.contains("..")
+            || m.bytes().any(|b| b.is_ascii_control())
+            || crate::util::ini_roots::validate_basename("[NetTransport]", m, ".wasm").is_err()
+            || crate::util::archive_names::reserved_device(device)
+            || m.eq_ignore_ascii_case("rules.wasm")
+            || m.eq_ignore_ascii_case("ui.wasm")
+        {
+            return Err(format!(
+                "[NetTransport] Module must be a separate, plain .wasm filename, found {m:?}"
+            ));
+        }
+        let name = self.name.trim();
+        if name.is_empty() || name.chars().count() > 32 || self.name.chars().any(char::is_control) {
+            return Err(format!(
+                "[NetTransport] Name must be 1..=32 characters, found {name:?}"
+            ));
+        }
+        if let Some(prefix) = &self.address_prefix {
+            if prefix.is_empty()
+                || !prefix.is_ascii()
+                || prefix.len() > 16
+                || prefix.bytes().any(|b| b.is_ascii_control())
+            {
+                return Err(format!(
+                    "[NetTransport] AddressPrefix must be 1..=16 ASCII characters, found {prefix:?}"
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// The launch's resource choices. Retained by the process asset owner after
 /// selection, so recovery does not read a changed manifest.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -38,6 +88,8 @@ pub struct ResourceConfig {
     pub requires_ares: bool,
     pub requires_kratos: bool,
     pub requires_phobos: bool,
+    /// Optional pluggable Wasm network transport declared by the active mod.
+    pub net_transport: Option<NetTransportDecl>,
     /// The existing launcher catalog of an imported client folder, shared
     /// with the provider and retained if its archive stack is recovered.
     pub client_install: Option<Arc<ClientInstall>>,
@@ -118,6 +170,7 @@ pub struct ModDefinition {
     requires_ares: bool,
     requires_kratos: bool,
     requires_phobos: bool,
+    pub net_transport: Option<NetTransportDecl>,
     explicit_loading: bool,
 }
 
@@ -145,6 +198,10 @@ impl ModDefinition {
 
     pub fn parse(text: &str) -> Result<Self, String> {
         let mut definition = Self::default();
+        let mut net_module: Option<String> = None;
+        let mut net_name: Option<String> = None;
+        let mut net_prefix: Option<String> = None;
+        let mut saw_net_transport = false;
         let mut section = String::new();
         for line in text.trim_start_matches('\u{feff}').lines() {
             let line = line.split(';').next().unwrap_or_default().trim();
@@ -157,13 +214,19 @@ impl ModDefinition {
                 if section == "files" {
                     definition.files.get_or_insert_with(stock_files);
                 }
+                if section == "nettransport" {
+                    saw_net_transport = true;
+                }
                 definition.explicit_loading |=
                     matches!(section.as_str(), "files" | "archives" | "extensions");
                 continue;
             }
             let Some((key, value)) = line.split_once('=') else {
                 if !line.is_empty()
-                    && matches!(section.as_str(), "files" | "archives" | "extensions")
+                    && matches!(
+                        section.as_str(),
+                        "files" | "archives" | "extensions" | "nettransport"
+                    )
                 {
                     return Err(format!("[{section}] expected Key=value, found {line:?}"));
                 }
@@ -236,6 +299,18 @@ impl ModDefinition {
                         ));
                     }
                 }
+                "nettransport" => match key.as_str() {
+                    "module" => net_module = Some(value.to_owned()),
+                    "name" => net_name = Some(value.to_owned()),
+                    "addressprefix" => {
+                        net_prefix = (!value.is_empty()).then(|| value.to_owned());
+                    }
+                    _ => {
+                        return Err(format!(
+                            "[NetTransport] unknown key '{key}'"
+                        ));
+                    }
+                },
                 _ => {}
             }
         }
@@ -248,6 +323,19 @@ impl ModDefinition {
             .archives
             .validate()
             .map_err(|error| format!("[Archives]: {error}"))?;
+        if saw_net_transport {
+            let module = net_module
+                .ok_or_else(|| "[NetTransport] Module is required".to_owned())?;
+            let name = net_name
+                .ok_or_else(|| "[NetTransport] Name is required".to_owned())?;
+            let decl = NetTransportDecl {
+                module,
+                name,
+                address_prefix: net_prefix,
+            };
+            decl.validate()?;
+            definition.net_transport = Some(decl);
+        }
         Ok(definition)
     }
 
@@ -282,6 +370,7 @@ impl ModDefinition {
             requires_ares: self.requires_ares,
             requires_kratos: self.requires_kratos,
             requires_phobos: self.requires_phobos,
+            net_transport: self.net_transport.clone(),
             client_install: None,
             mod_folder: None,
         }
@@ -375,6 +464,34 @@ mod tests {
             definition
                 .resources(&IniRootConfig::default())
                 .requires_ares
+        );
+    }
+
+    #[test]
+    fn net_transport_section_parses_and_validates() {
+        let ok = ModDefinition::parse(
+            "[Mod]\nName=Tailcat\n[NetTransport]\nModule=net.wasm\nName=Tailcat\nAddressPrefix=tc\n",
+        )
+        .unwrap();
+        let decl = ok.net_transport.as_ref().expect("net_transport");
+        assert_eq!(decl.module, "net.wasm");
+        assert_eq!(decl.name, "Tailcat");
+        assert_eq!(decl.address_prefix.as_deref(), Some("tc"));
+        assert!(!ok.declares_loading());
+
+        assert!(ModDefinition::parse("[NetTransport]\nName=Tailcat\n").is_err());
+        assert!(ModDefinition::parse("[NetTransport]\nModule=../evil.wasm\nName=Bad\n").is_err());
+        assert!(ModDefinition::parse("[NetTransport]\nModule=net.dll\nName=Bad\n").is_err());
+        for field in ["Name=Bad\tnetwork", "AddressPrefix=ov\tx"] {
+            let ini = format!("[NetTransport]\nModule=custom.wasm\nName=Network mod\n{field}\n");
+            assert!(ModDefinition::parse(&ini).is_err(), "{field:?}");
+        }
+        for file in ["C:net.wasm", "con.wasm", ".wasm", "rules.WASM", "UI.wasm", "x\t.wasm"] {
+            let ini = format!("[NetTransport]\nModule={file}\nName=Network mod\n");
+            assert!(ModDefinition::parse(&ini).is_err(), "{file:?}");
+        }
+        assert!(
+            ModDefinition::parse("[NetTransport]\nModule=net.wasm\nName=Ok\nExtra=1\n").is_err()
         );
     }
 }

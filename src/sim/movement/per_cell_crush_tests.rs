@@ -304,16 +304,14 @@ fn retail_crush_releases_captives_before_destroyed_tag_changes_house() {
     }
     panic!(
         "ordinary Move must crush the hostile controller: crusher={:?}, controller={:?}",
-        sim.substrate.entities.get_with_hot(crusher).map(|(entity, hot)| (
-            &entity.position,
-            entity.owner(),
-            hot.mission().current()
-        )),
-        sim.substrate.entities.get_with_hot(controller).map(|(entity, hot)| (
-            &entity.position,
-            entity.owner(),
-            hot.mission().current()
-        ))
+        sim.substrate
+            .entities
+            .get_with_hot(crusher)
+            .map(|(entity, hot)| (&entity.position, entity.owner(), hot.mission().current())),
+        sim.substrate
+            .entities
+            .get_with_hot(controller)
+            .map(|(entity, hot)| (&entity.position, entity.owner(), hot.mission().current()))
     );
 }
 
@@ -378,13 +376,7 @@ fn a_battle_fortress_crushing_a_tank_plays_its_death_explosion() {
     assert_eq!(played, [(expected, (location.x, location.y, location.z))]);
     assert_eq!(sim.scenario_rng.state(), replay.state());
     // The crush tail (`0x00741939..0x00741954`): the level fortress tilts.
-    let rocking = sim
-        .substrate
-        .entities
-        .get(fortress)
-        .unwrap()
-        .rocking()
-        .unwrap();
+    let rocking = sim.substrate.entities.rocking(fortress).unwrap();
     assert_eq!(rocking.native_bits()[3], 0xbd4c_cccd);
 }
 

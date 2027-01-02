@@ -37,6 +37,7 @@ wasm = [
     "dep:web-sys",
     "getrandom/wasm_js",
 ]
+wasm-net = ["wasm"]
 wasm-threads = ["wasm", "vera20k-sim/wasm-threads", "vera20k-render/wasm-threads", "dep:rayon"]
 ui-fonts = ["vera20k-render/ui-fonts"]
 dev-overlays = ["vera20k-sim/dev-overlays"]
@@ -121,6 +122,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 
 [target.'cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))'.dependencies]
 arboard = { version = "3.7", default-features = false }
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 
 [target.'cfg(windows)'.dependencies.windows]
 version = "0.62"

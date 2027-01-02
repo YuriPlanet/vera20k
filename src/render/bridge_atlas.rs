@@ -9,7 +9,7 @@ use crate::render::atlas_growth;
 #[cfg(all(test, tests_render_a_r))]
 use crate::render::atlas_mips::MAX_MIP_LEVELS;
 use crate::render::atlas_mips::{self, SlotMipScratch, SlotMipSource, SlotMipTarget, SrgbTables};
-use crate::render::batch::{BatchRenderer, BatchTexture};
+use crate::render::batch::BatchRenderer;
 use crate::render::cell_window::ArtExtent;
 use crate::render::overlay_atlas::{OverlaySpriteEntry, stored_frame_offset};
 use crate::rules::effect_asset_catalog::load_overlay_shape;
@@ -31,7 +31,7 @@ pub struct BridgeAtlasKey {
 }
 
 pub struct BridgeAtlas {
-    pub texture: BatchTexture,
+    pub texture: crate::render::batch::MapTexture,
     mip_levels: u32,
     entries: HashMap<String, HashMap<(BridgeFrameKind, u16), OverlaySpriteEntry>>,
     /// Union of every shadow entry's rectangle, fixed with `entries` at
@@ -41,6 +41,11 @@ pub struct BridgeAtlas {
     /// the pack has an `objects` folder; made once a map has shown a bridge,
     /// which most never do.
     hd: Option<crate::render::hd_terrain::RgbaTwin>,
+    /// Compact 4x HD page (`OverlayHd4x`) for high-bridge body frames whose
+    /// pack file in `objects/<hash>.png` is `4*w x 4*h`. Lazily scanned and
+    /// allocated only when HD Art is turned ON and a bridge is shown.
+    hd4x: Option<crate::render::hd_terrain::OverlayHd4x<u32, OverlaySpriteEntry>>,
+    hd4x_ids: HashMap<String, HashMap<u16, u32>>,
     shown: std::sync::atomic::AtomicBool,
 }
 
@@ -55,22 +60,60 @@ impl BridgeAtlas {
         far: bool,
     ) {
         let shown = *self.shown.get_mut();
-        let Some(twin) = self.hd.as_mut().filter(|_| shown) else {
+        if !shown {
             return;
-        };
-        let (on, own_cover) = (twin.draws(on, far), twin.own_cover());
-        let indices = &self.texture.source_indices;
-        let bound = twin.bind(device, queue, &mut self.texture.bind_group, on, |hd| {
-            batch.create_twin_binding(device, hd, indices, own_cover)
-        });
-        self.texture.own_cover = bound && own_cover;
+        }
+        if let Some(twin) = self.hd.as_mut() {
+            let (draws, own_cover) = (twin.draws(on, far), twin.own_cover());
+            let texture = self.texture.for_twin();
+            let indices = &texture.source_indices;
+            let bound = twin.bind(device, queue, &mut texture.bind_group, draws, |hd| {
+                batch.create_twin_binding(device, hd, indices, own_cover)
+            });
+            texture.own_cover = bound && own_cover;
+        }
+        if let Some(hd4x) = self.hd4x.as_mut() {
+            let draws_4x = on || far;
+            hd4x.bind(
+                device,
+                queue,
+                batch,
+                draws_4x,
+                |base, origin, size, page_size| {
+                    let pw = page_size[0] as f32;
+                    let ph = page_size[1] as f32;
+                    OverlaySpriteEntry {
+                        uv_origin: [origin[0] as f32 / pw, origin[1] as f32 / ph],
+                        uv_size: [size[0] as f32 / pw, size[1] as f32 / ph],
+                        page: 1,
+                        ..*base
+                    }
+                },
+            );
+        }
+    }
+
+    /// Texture page for a bridge body entry (`0` = primary 1x/2x page,
+    /// `1` = compact 4x HD page when active).
+    pub fn page(&self, page: u8) -> Option<&crate::render::batch::BatchTexture> {
+        match page {
+            0 => Some(self.texture.for_draw()),
+            1 => self.hd4x.as_ref().and_then(|hd4x| hd4x.texture()),
+            _ => None,
+        }
     }
 
     /// `OverlayAtlas::hd_generation` for the bridges.
     pub fn hd_generation(&self) -> u64 {
-        self.hd
+        let gen2 = self
+            .hd
             .as_ref()
-            .map_or(0, crate::render::hd_terrain::RgbaTwin::generation)
+            .map_or(0, crate::render::hd_terrain::RgbaTwin::generation);
+        let gen4 = self
+            .hd4x
+            .as_ref()
+            .map_or(0, crate::render::hd_terrain::OverlayHd4x::generation);
+        gen2.wrapping_add(gen4.rotate_left(17))
     }
 
     /// The union of every shadow sprite's rectangle; bounds the cells whose
@@ -85,6 +128,13 @@ impl BridgeAtlas {
     }
 
     pub fn body_entry(&self, name: &str, frame: u16) -> Option<&OverlaySpriteEntry> {
+        if let Some(hd4x) = self.hd4x.as_ref().filter(|h| h.is_active())
+            && let Some(&id) = self.hd4x_ids.get(name).and_then(|frames| frames.get(&frame))
+            && let Some(entry) = hd4x.entry(&id)
+        {
+            self.shown.store(true, std::sync::atomic::Ordering::Relaxed);
+            return Some(entry);
+        }
         let entry = self.entries.get(name)?.get(&(BridgeFrameKind::Body, frame));
         if entry.is_some() {
             self.shown.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -93,9 +143,14 @@ impl BridgeAtlas {
     }
 
     pub fn shadow_entry(&self, name: &str, frame: u16) -> Option<&OverlaySpriteEntry> {
-        self.entries
+        let entry = self
+            .entries
             .get(name)?
-            .get(&(BridgeFrameKind::Shadow, frame))
+            .get(&(BridgeFrameKind::Shadow, frame));
+        if entry.is_some() {
+            self.shown.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        entry
     }
 }
 
@@ -698,6 +753,7 @@ fn pack_bridge_pixels(
                 // Bridge bodies/proxies use their independent draw path.
                 draw_point_offset: [0; 2],
                 extended: false,
+                page: 0,
             },
         );
     }
@@ -816,30 +872,64 @@ fn pack_bridge_sprites(
         sprites.len(),
     );
 
-    let texture = if mip_levels > 1 {
-        batch.create_mip_texture_on_device(
-            device,
-            queue,
-            &rgba,
-            &mip_chain_rgba,
-            [atlas_width, atlas_height],
-            mip_levels,
-            Some(&source_indices),
-        )
-    } else {
-        batch.create_texture_on_device(
-            device,
-            queue,
-            &rgba,
-            atlas_width,
-            atlas_height,
-            Some(&source_indices),
-        )
-    };
+    let texture = crate::render::batch::MapTexture::new(
+        device,
+        queue,
+        batch,
+        &rgba,
+        &mip_chain_rgba,
+        &source_indices,
+        [atlas_width, atlas_height],
+        mip_levels,
+    );
     drop((mip_chain_rgba, source_indices));
     dump_sprites(sprites);
     let page = [atlas_width, atlas_height];
-    let hd = crate::render::hd_terrain::twin_available(device)
+    let twin_ok = crate::render::hd_terrain::twin_available(device);
+    let mut hd4x_ids: HashMap<String, HashMap<u16, u32>> = HashMap::new();
+    let hd4x = if twin_ok {
+        let names = crate::render::hd_terrain::pack_object_names();
+        if names.is_empty() {
+            None
+        } else {
+            let mut candidates = Vec::new();
+            for spr in sprites {
+                if spr.key.kind != BridgeFrameKind::Body || spr.width == 0 || spr.height == 0 {
+                    continue;
+                }
+                let hash = crate::render::hd_terrain::tile_hash(spr.width, spr.height, &spr.rgba);
+                if !names.contains(&hash) {
+                    continue;
+                }
+                let Some(entry) = entries
+                    .get(&spr.key.name)
+                    .and_then(|frames| frames.get(&(BridgeFrameKind::Body, spr.key.frame)))
+                    .copied()
+                else {
+                    continue;
+                };
+                let id = candidates.len() as u32;
+                hd4x_ids
+                    .entry(spr.key.name.clone())
+                    .or_default()
+                    .insert(spr.key.frame, id);
+                candidates.push(crate::render::hd_terrain::Overlay4xCandidate {
+                    key: id,
+                    entry,
+                    hash,
+                    size: [spr.width, spr.height],
+                    indices: spr.source_indices.clone(),
+                });
+            }
+            crate::render::hd_terrain::OverlayHd4x::new(candidates, [255, 0, 255])
+        }
+    } else {
+        None
+    };
+    if hd4x.is_none() {
+        hd4x_ids.clear();
+    }
+    let hd = twin_ok
         .then(|| hd_twin(&entries, rgba, page, mip_levels))
         .flatten()
         // Only the `objects` folder has pictures of bridges.
@@ -856,6 +946,8 @@ fn pack_bridge_sprites(
         entries,
         shadow_extent,
         hd,
+        hd4x,
+        hd4x_ids,
         shown: Default::default(),
     }
 }
@@ -1009,6 +1101,7 @@ fn pack_bridge_sprites(
             // Bridge bodies/proxies use their independent draw path.
             draw_point_offset: [0; 2],
             extended: false,
+            page: 0,
         }
     };
     let mut origins: Vec<Option<[u32; 2]>> = vec![None; packed.len()];
@@ -1128,11 +1221,13 @@ fn pack_bridge_sprites(
             .map(|(_, entry)| entry)
     }));
     BridgeAtlas {
-        texture,
+        texture: texture.into(),
         mip_levels,
         entries,
         shadow_extent,
         hd: None,
+        hd4x: None,
+        hd4x_ids: HashMap::new(),
         shown: Default::default(),
     }
 }
@@ -1462,6 +1557,8 @@ mod tests {
             &batch,
             &[body_spr, neighbor_spr, shadow_spr],
         );
+        let shadow_indices = atlas.texture.for_shadow().source_indices.clone();
+        assert_eq!(atlas.texture.for_draw().source_indices, shadow_indices);
         assert_eq!(atlas.mip_level_count(), MAX_MIP_LEVELS);
         let body_entry = atlas.body_entry("BRIDGE1", 0).expect("bridge body entry");
         assert!(atlas.shadow_entry("BRIDGE1", 0).is_some());
@@ -1557,7 +1654,7 @@ mod tests {
                     });
                     batch.draw_zsprite_range(
                         &mut pass,
-                        &atlas.texture,
+                        atlas.texture.for_draw(),
                         batch.default_zshape_bind_group(),
                         &buffer,
                         0,

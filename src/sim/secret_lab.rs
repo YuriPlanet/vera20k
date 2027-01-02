@@ -4,7 +4,6 @@
 //! When Ares plays, a lab also rolls its reward when it is placed (Ares 3.0
 //! UpdateSecretLab 10013700, hook 0x445F80): docs/en/ares-reverse-engineering.md.
 
-use crate::map::entities::EntityCategory;
 use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::ruleset::RuleSet;
 #[cfg(all(test, tests_sim_p_s))]
@@ -65,7 +64,7 @@ impl Simulation {
         rules: &RuleSet,
     ) {
         let labs = substrate.entities.par_select(|_, entity| {
-            entity.category() == EntityCategory::Structure
+            entity.category().is_structure()
                 && interner
                     .object_type(entity.type_ref(), rules)
                     .is_some_and(|object| object.secret_lab().enabled())
@@ -169,7 +168,7 @@ pub(crate) fn ares_update_secret_lab(
     let Some(lab) = entities.get(id) else {
         return;
     };
-    if lab.category() != EntityCategory::Structure {
+    if !lab.category().is_structure() {
         return;
     }
     let Some(object) = interner.object_type(lab.type_ref(), rules) else {

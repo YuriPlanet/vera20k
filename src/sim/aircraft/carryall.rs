@@ -55,7 +55,7 @@ use crate::sim::passenger::{
     DepartureFailure, DepartureRoute, depart_cargo_head, release_unloading_passenger,
 };
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::production::production_spawn::is_weapons_factory;
 use crate::sim::radio::{RadioMessage, RadioResponse};
@@ -260,7 +260,7 @@ pub(crate) fn is_carryall(
     rules: &RuleSet,
 ) -> bool {
     entities.get(aircraft).is_some_and(|entity| {
-        entity.category() == crate::map::entities::EntityCategory::Aircraft
+        entity.category().is_aircraft()
             && entity_object_type(interner, entity, rules).is_some_and(|object| object.carryall)
     })
 }
@@ -339,7 +339,7 @@ pub(crate) fn ares_carryall_can_lift(
     ) else {
         return false;
     };
-    if unit.parasite().eater().is_some() {
+    if entities.parasite(target).eater().is_some() {
         return false;
     }
     let liftable = unit_type
@@ -385,7 +385,7 @@ pub(crate) fn carryall_tote_ready(
     };
     is_carryall(entities, interner, aircraft, rules)
         && carrier.passenger_role().passenger_count() == 0
-        && unit.category() == crate::map::entities::EntityCategory::Unit
+        && unit.category().is_unit()
         && mutually_allied(interner, alliances, carrier.owner(), unit.owner())
 }
 
@@ -430,7 +430,7 @@ pub(crate) fn carryall_tote_target(
     let unit = entities.get(target)?;
     if carrier.passenger_role().passenger_count() != 0
         || !mutually_allied(interner, alliances, carrier.owner(), unit.owner())
-        || unit.category() != crate::map::entities::EntityCategory::Unit
+        || !unit.category().is_unit()
     {
         return None;
     }

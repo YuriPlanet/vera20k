@@ -11,15 +11,19 @@
 //! of the configured weapon's reach, or, while the Unit has stopped on Guard
 //! with `NoMorePursuit=no`, an Attack mission is queued so it resumes pursuit.
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::mission_data::MissionType;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::bomb::BombList;
 use crate::sim::combat::combat_weapon;
 use crate::sim::combat::in_range;
 use crate::sim::combat::line_of_fire::{CellBuildings, LineOfFireInputs};
+use crate::sim::combat::phobos_multiweapon::{
+    WeaponSelectionWorld, select_weapon_against_with_world,
+};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
@@ -38,6 +42,8 @@ pub(crate) fn keep_target_on_move_keeps_move_target(
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     alliances: &HouseAlliances,
+    houses: &Houses,
+    bombs: &BombList,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     binary_frame: u32,
@@ -47,7 +53,7 @@ pub(crate) fn keep_target_on_move_keeps_move_target(
     let Some(entity) = entities.get(id) else {
         return false;
     };
-    if entity.category() != EntityCategory::Unit {
+    if !entity.category().is_unit() {
         return false;
     }
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
@@ -59,7 +65,12 @@ pub(crate) fn keep_target_on_move_keeps_move_target(
     let Some(target) = entities.attack_target_of(id) else {
         return false;
     };
-    in_range::techno_can_fire_at_target(
+    let selection_world = WeaponSelectionWorld {
+        houses,
+        bombs,
+        occupancy: Some(occupancy),
+    };
+    in_range::techno_can_fire_at_target_with_world(
         occupancy,
         entities,
         interner,
@@ -72,6 +83,7 @@ pub(crate) fn keep_target_on_move_keeps_move_target(
         target,
         rules,
         Some(rules.overlay_registry()),
+        Some(&selection_world),
     )
 }
 
@@ -94,6 +106,8 @@ pub(crate) fn update_keep_target_on_move(
     terrain_objects: &TerrainObjectStore,
     occupancy: &OccupancyGrid,
     house_alliances: &HouseAlliances,
+    houses: &Houses,
+    bombs: &BombList,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     overlay_grid: Option<&OverlayGrid>,
     binary_frame: u32,
@@ -103,7 +117,7 @@ pub(crate) fn update_keep_target_on_move(
     let Some((entity, core, orders)) = entities.get_with_core_and_mission(id) else {
         return KeepTargetAction::Keep;
     };
-    if !entity.keep_target_on_move || entity.category() != EntityCategory::Unit {
+    if !entity.keep_target_on_move || !entity.category().is_unit() {
         return KeepTargetAction::Keep;
     }
     let mission = orders.effective().known();
@@ -133,8 +147,18 @@ pub(crate) fn update_keep_target_on_move(
     let weapon = if weapon_index >= 0 {
         combat_weapon::get_weapon(entity, object, weapon_index, entities, rules, interner).cloned()
     } else {
-        let facts = combat_weapon::attacker_facts(entity, *orders, object);
-        combat_weapon::select_weapon_against(
+        let facts = combat_weapon::attacker_facts_with_gattling_stage(
+            entity,
+            *orders,
+            object,
+            entities.gattling(id).stage(),
+        );
+        let selection_world = WeaponSelectionWorld {
+            houses,
+            bombs,
+            occupancy: Some(occupancy),
+        };
+        select_weapon_against_with_world(
             rules,
             entity,
             object,
@@ -147,6 +171,7 @@ pub(crate) fn update_keep_target_on_move(
             interner,
             resolved_terrain,
             Some(house_alliances),
+            Some(&selection_world),
         )
         .and_then(|(_, selected)| selected)
         .map(|selected| selected.weapon.clone())

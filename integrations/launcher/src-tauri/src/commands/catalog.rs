@@ -29,6 +29,33 @@ pub async fn list_local_mods(vera_bin: Option<String>) -> Result<LocalModCatalog
 }
 
 #[tauri::command]
+pub async fn import_mod(
+    app: tauri::AppHandle,
+    vera_bin: Option<String>,
+    directory: bool,
+) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+
+    // Only import a source the player picked in the native dialog.
+    tauri::async_runtime::spawn_blocking(move || {
+        let dialog = app.dialog().file();
+        let selected = if directory {
+            dialog.blocking_pick_folder()
+        } else {
+            dialog.add_filter("ZIP", &["zip"]).blocking_pick_file()
+        };
+        let Some(selected) = selected else {
+            return Ok(None);
+        };
+        let source = selected.into_path().map_err(|err| err.to_string())?;
+        let mods = crate::config::vera_profile_dir(vera_bin.as_deref()).join("Mods");
+        catalog::install_mod(&mods, &source).map(Some)
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
 pub async fn list_local_replays(vera_bin: Option<String>) -> Result<LocalReplayCatalog, String> {
     tauri::async_runtime::spawn_blocking(move || scan_local_replays(vera_bin.as_deref()))
         .await
@@ -104,4 +131,13 @@ pub fn rename_replay(
 #[tauri::command]
 pub fn delete_replay(vera_bin: Option<String>, replay_path: String) -> Result<(), String> {
     delete_replay_file(vera_bin.as_deref(), &replay_path)
+}
+
+#[tauri::command]
+pub async fn get_classic_menu_preview(ra2_dir: String) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::classic_menu_preview::get_classic_menu_preview_blocking(&ra2_dir)
+    })
+    .await
+    .map_err(|e| format!("get_classic_menu_preview worker failed: {e}"))?
 }

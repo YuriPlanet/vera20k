@@ -203,7 +203,7 @@ pub fn object_distance_to(
     let foundation = match *target {
         TargetKind::Entity(id) => entities
             .get(id)
-            .filter(|building| building.category() == EntityCategory::Structure)
+            .filter(|building| building.category().is_structure())
             .map(|building| {
                 let (width, height) = building.seldom.type_facts.foundation().dimensions();
                 (i32::from(width), i32::from(height))
@@ -212,6 +212,39 @@ pub fn object_distance_to(
     };
     Some(crate::util::native_x87::object_planar_distance(
         from, to, foundation,
+    ))
+}
+
+/// Planar `ObjectClass::Distance_To5F6440` from `source` to an exact world
+/// point (`[x, y, z]` leptons), as Kratos `AutoWeapon::MakeFakeTarget`'s
+/// hidden overlay target. The point has no building foundation discount.
+pub fn object_distance_to_point(
+    source: u64,
+    point: [i32; 3],
+    entities: &crate::sim::entity_store::EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    projectiles: &ProjectileStore,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+) -> Option<i32> {
+    let from = if let Some(bullet) = projectiles.get(source) {
+        let coord = bullet.position();
+        [coord.x, coord.y]
+    } else {
+        let (rx, ry, sx, sy) = resolve_target_coords(
+            &TargetKind::Entity(source),
+            entities,
+            terrain_objects,
+            terrain,
+        )?;
+        [
+            i32::from(rx) * 256 + sx.to_num::<i32>(),
+            i32::from(ry) * 256 + sy.to_num::<i32>(),
+        ]
+    };
+    Some(crate::util::native_x87::object_planar_distance(
+        from,
+        [point[0], point[1]],
+        None,
     ))
 }
 
@@ -330,7 +363,9 @@ pub(super) fn attack_world_z_leptons(
         // FireAt6FE1FF and Get_Led_Target_Coords70BCB0 read Cell+58;
         // Bullet::Fire468707 freezes that same unled aim. The flight/impact
         // owners separately resolve ground contact and the final detonation.
-        TargetKind::Cell(..) => crate::sim::combat::target_cell_target_coord(target, terrain).map_or(0, |coord| coord.z),
+        TargetKind::Cell(..) => {
+            crate::sim::combat::target_cell_target_coord(target, terrain).map_or(0, |coord| coord.z)
+        }
     }
 }
 
@@ -357,7 +392,11 @@ mod tests {
         ));
         let target = TargetKind::Cell(40, 41);
         assert_eq!(
-            crate::sim::combat::target_projectile_target(target, &sim.terrain_objects, sim.map.resolved_terrain.as_ref()),
+            crate::sim::combat::target_projectile_target(
+                target,
+                &sim.terrain_objects,
+                sim.map.resolved_terrain.as_ref()
+            ),
             ProjectileTarget::DummyCell
         );
         assert_eq!(

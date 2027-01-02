@@ -382,6 +382,9 @@ pub struct WolVisit {
     /// [`ShellLayout::wide`], for the layouts that see the visit alone.
     wide_menus: bool,
     live_service: Option<live_service::LiveService>,
+    /// VERA: the report of a match that failed while the poll starting it had
+    /// the service out ([`keep_network_report`]).
+    start_report: Option<serde_json::Value>,
     requests: Vec<WolServiceRequest>,
     /// Latest account form submission, including one still queued for the next poll.
     account_attempt: u64,
@@ -416,6 +419,9 @@ pub struct WolVisit {
     /// VERA: the lobby takes the host's Auto-ready in a room's options, as
     /// its sign-in answered (docs/en/lobby-protocol.md "Auto-ready").
     lobby_auto_ready_option: bool,
+    /// VERA: the lobby takes Computer Takeover in a room's options, as its
+    /// sign-in answered (docs/en/lobby-protocol.md "Computer Takeover").
+    lobby_computer_takeover: bool,
     /// VERA: the lobby turns the in-match chat box on in its matches, as
     /// its sign-in answered (docs/en/lobby-protocol.md "Chat box").
     lobby_chat_box: bool,
@@ -500,6 +506,7 @@ impl WolVisit {
             legacy_ui: false,
             wide_menus: false,
             live_service: None,
+            start_report: None,
             requests: Vec::new(),
             account_attempt: 0,
             credentials: Vec::new(),
@@ -514,6 +521,7 @@ impl WolVisit {
             lobby_campaign_rooms: false,
             lobby_official_rulesets: false,
             lobby_auto_ready_option: false,
+            lobby_computer_takeover: false,
             lobby_chat_box: false,
             lobby_start_prompt: false,
             connected: false,
@@ -724,7 +732,13 @@ impl WolVisit {
     }
 
     pub fn take_live_service(&mut self) -> Option<live_service::LiveService> {
+        self.start_report = None;
         self.live_service.take()
+    }
+
+    /// The report of a start that failed since the service was taken.
+    pub fn take_start_report(&mut self) -> Option<serde_json::Value> {
+        self.start_report.take()
     }
 
     pub fn set_live_service(&mut self, service: live_service::LiveService) {
@@ -828,15 +842,20 @@ pub fn relay_pass_lapsed(wol: Option<&WolVisit>, now_ms: u32) -> bool {
 }
 
 /// The report of the online match whose transport just returned, for that
-/// match's `finish` (docs/en/lobby-protocol.md).
+/// match's `finish` (docs/en/lobby-protocol.md). The poll that starts a match
+/// has the service out and holds the match only afterwards: a start that
+/// fails there leaves its report to [`WolVisit::take_start_report`].
 pub fn keep_network_report(
     wol: Option<&mut WolVisit>,
     report: &crate::app::match_runtime::network_quality::NetworkQualityReport,
 ) {
-    if let Some(service) = wol.and_then(|visit| visit.live_service.as_mut())
+    if let Some(visit) = wol
         && let Ok(report) = serde_json::to_value(report)
     {
-        service.keep_network_report(report);
+        match visit.live_service.as_mut() {
+            Some(service) => service.keep_network_report(report),
+            None => visit.start_report = Some(report),
+        }
     }
 }
 
@@ -929,6 +948,12 @@ impl WolVisit {
 /// options (`auto_ready_option`).
 pub fn lobby_auto_ready_option(wol: Option<&WolVisit>) -> bool {
     wol.is_some_and(|visit| visit.lobby_auto_ready_option)
+}
+
+/// VERA: whether the online lobby takes Computer Takeover in a room's options
+/// (`computer_takeover`).
+pub fn lobby_computer_takeover(wol: Option<&WolVisit>) -> bool {
+    wol.is_some_and(|visit| visit.lobby_computer_takeover)
 }
 
 /// VERA: whether the online lobby carries the host's call for Accept to the

@@ -70,7 +70,10 @@ LaserTrail.Type=                    ; 保留；尚无 LaserTrail 所有者
 ExpireWeapon=                       ; 效果结束时发射的 WeaponType；
                                     ; ExpireWeapon.TriggerOn=expire/remove/
                                     ; death/discard（逗号分隔标志）
+ExpireWeapon.UseInvokerAsOwner=no   ; 活 invoker 的当前所有者，否则回退 InvokerHouse
 RevengeWeapon=                      ; 对造成伤害的开火者反击的 WeaponType
+RevengeWeapon.AffectsHouse=         ; 所有者/盟友/敌人/中立标志
+RevengeWeapon.UseInvokerAsOwner=no  ; 先判活 invoker 当前所有者，再回退 InvokerHouse
 ReflectDamage=yes/no                ; 把命中反射回开火者
 ReflectDamage.Warhead=              ; 反射时使用的弹头
 ReflectDamage.Override=             ; 固定伤害，而不是镜像
@@ -214,6 +217,7 @@ BunkerWallsDownSound=                ; 缺省继承 [AudioVisual]
 - `sim/combat/world_receiver.rs`：伤害时的分支——死亡时的到期/复仇武器（`0x702050`）、伤害反射，以及在原生范围伤害之前运行 AttachEffect 列表与暴击的逐目标趟（`BulletClass_Detonate 0x46920B`、`MapClass_DamageArea 0x489286`）。
 - `sim/combat/fire_error.rs` 与武器侧门控：`Required`/`Disallowed` 的类型与组、计数、`CheckOnFirer`、`IgnoreFromSameSource`、`SameSourceOnly`、`Required.Any`/`Disallowed.Any`、`Required.Houses`/`Disallowed.Houses`（`TechnoClass_CanFire 0x6FC339`）；`DisableWeapons` 返回 Rearm（`0x6FC0C5`），`OpenTopped.CheckTransportDisableWeapons` 在 T32/T33 之后、T34 之前返回 OutOfRange（`0x6FC5C7`）。
 - 表现层：色调块接入现有的受击色调通道；载体的 `ForceDecloak` 走原版隐形切换。
+- `sim/world/fly_process.rs`：战机的速度。与 Phobos（`0x4CDA78`）一致，`SpeedMultiplier`、阵营速度加成、加速箱和带 `FASTER` 的军衔对战机同样生效。加速箱只有在 Ares 也开启时才会给战机倍率；原版把战机排除在外。
 
 开启 `ApplyPerTargetEffectsOnDetonate=yes` 后，精神控制等特殊弹头会先逐个施加效果，再执行主要作用。`CellSpread` 大于零时，范围内的每个地面和空中目标只检查一次。
 
@@ -221,5 +225,5 @@ BunkerWallsDownSound=                ; 缺省继承 [AudioVisual]
 
 - `LaserTrail.Type` 只保留原始键文本：VERA20K 还没有 LaserTrail 目录或尾迹所有者，因此不绘制尾迹。
 - `AllowTransfer` 和 `AllowTransfer.Convert` 只作用于类型转换：旧类型自带的效果会移除，除非该键要求保留，或新类型也附加它；其他来源的效果会保留，除非该键或 `AffectTypes`/`IgnoreTypes`/`AffectsTarget` 排除了新类型；随后附加新类型的 `AttachEffect.AttachTypes` 列表。效果还不会从一个单位转移到另一个单位。
-- `Duration.ApplyFirepowerMult` 与 `Duration.ApplyArmorMultOnTarget` 会把调用者当前火力与目标当前护甲折算进 `RefreshDuration`（包括覆盖 Duration）。刷新后的动画遵循 `Animation.ResetOnReapply`；被超时空冻结的目标在其 temporal 趟应用 `Animation.TemporalAction`；`CumulativeAnimations.RestartOnChange=no` 的累积列表会原地修改现有 AnimClass 的类型，并保留穿过 `End` 的百分比。`DiscardOn.OwnerChange.IgnoreRevertOnExit` 读取运输卸载回退闩锁，但 VERA20K 目前还没有设置 `Passengers.SyncOwner_RevertOnExit` 的位置，因此在生产者落地前该分支保持休眠。
+- `Duration.ApplyFirepowerMult` 与 `Duration.ApplyArmorMultOnTarget` 会把调用者当前火力与目标当前护甲折算进 `RefreshDuration`（包括覆盖 Duration）。刷新后的动画遵循 `Animation.ResetOnReapply`；被超时空冻结的目标在其 temporal 趟应用 `Animation.TemporalAction`；`CumulativeAnimations.RestartOnChange=no` 的累积列表会原地修改现有 AnimClass 的类型，并保留穿过 `End` 的百分比。`DiscardOn.OwnerChange.IgnoreRevertOnExit` 读取运输卸载回退闩锁；乘客离开运输载具时，`Passengers.SyncOwner` 在恢复原所属期间持有该闩锁。
 - 时长护甲因子现在折入实体护甲、所属国家的类别护甲、无条件附着护甲与 STRONGER 等级；构造时还会把新类型自身非受限的 `ArmorMultiplier` 乘进该除数，重挂载时本次 `DurationOverrides` 覆盖值生效。受限附着的护甲分支（按弹头与来源阵营逐个抽取机会）仍未建模。火力因子现在折入驻军建筑、地堡与按类型开顶/运输阶段及其全局默认。

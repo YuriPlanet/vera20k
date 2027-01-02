@@ -55,6 +55,34 @@ fn a_turn_finds_its_own_object_without_the_id_index() {
     );
 }
 
+/// A unit without a cloak needs only the entity lookup in each step.
+/// The two steps run on opposite sides of the spawn manager's turn.
+#[test]
+fn idle_cloak_checks_reuse_the_entity_slot() {
+    use crate::sim::world::FrameEffects;
+    use crate::sim::world::techno_ai_cloak::{cloak_field_ai_step, tick_stock_cloak_producer};
+
+    let (mut sim, rules, tank, _) = scene();
+    let (producer, _) = lookups_during(&mut sim, |sim| {
+        tick_stock_cloak_producer(sim, tank, &rules, None, &mut FrameEffects::default());
+    });
+    let (field, _) = lookups_during(&mut sim, |sim| {
+        cloak_field_ai_step(
+            &mut sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.session,
+            &sim.fog,
+            &mut sim.lifecycle_outputs,
+            &sim.houses,
+            tank,
+            None,
+        );
+    });
+    assert!(producer <= 1, "idle cloak producer took {producer} lookups");
+    assert!(field <= 1, "idle cloak field check took {field} lookups");
+    assert!(sim.substrate.entities.cloak(tank).is_none());
+}
+
 /// Walk and Mech have no Drive/Ship slope state, so their Process must not
 /// take the sampler's second entity lookup.
 #[test]
@@ -111,10 +139,16 @@ fn a_tanks_turn_and_a_load_store_no_building_state() {
     for tank in [tank, &loaded_tank] {
         assert!(!tank.building.is_stored());
         assert!(!tank.building_art.is_stored());
-        assert!(!tank.damage_fires_is_stored());
         assert!(!tank.seldom.crate_multipliers.is_stored());
         assert!(!tank.phobos_attach_effects_is_stored());
     }
+    // Damage fires live in the store column, not on the record: a tank's
+    // turn writes none of it.
+    assert!(
+        !sim.substrate
+            .entities
+            .damage_fires_is_stored(tank.stable_id())
+    );
     let (plant, loaded_plant) = reloaded(plant);
     assert!(plant.building.is_stored());
     assert_eq!(*loaded_plant.building, *plant.building);
@@ -278,13 +312,14 @@ fn a_fire_visit_without_a_target_keeps_its_deliveries() {
         smudges.test_force_set(cell.0, cell.1, Default::default());
         sim.map.smudge_grid = Some(smudges);
         sim.dirty_cells.clear_tactical_for_test();
-        let receipt = sim.commit_fire_visit(
+        sim.commit_fire_visit(
             visit,
             &rules,
             None,
             &mut crate::sim::world::FrameEffects::default(),
         );
-        assert!(!receipt.bridge_state_changed && !receipt.structure_destroyed);
+        assert!(!sim.navigation_requests_bridges_for_test());
+        assert!(!sim.navigation_requests_structures_for_test());
         assert!(
             sim.map
                 .smudge_grid

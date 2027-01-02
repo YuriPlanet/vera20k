@@ -156,6 +156,7 @@ pub(crate) use phobos::finish_phobos_map_objects;
 pub(crate) use phobos::phobos_tracking_before_limbo;
 pub(crate) use phobos::phobos_tracking_before_unlimbo;
 pub(crate) use phobos::phobos_tracking_change_owner;
+pub(crate) use phobos::phobos_limbo_keep_alive_count;
 pub(crate) use phobos::settle_phobos_limbo_control;
 
 /// House counts and the infantry latches that gate them are written together.
@@ -272,9 +273,10 @@ impl HouseState {
         self.tracking_mut(WRITE).limbo_airport_docks(docks);
     }
 
-    pub(super) fn add_to_game_tracking(&mut self, entity: &GameEntity) {
+    pub(super) fn add_to_game_tracking(&mut self, entity: &GameEntity, nominal_survivor: bool) {
         let factors = self.cost_factors();
-        self.tracking_mut(WRITE).added_to_game(entity, &factors);
+        self.tracking_mut(WRITE)
+            .added_to_game(entity, &factors, nominal_survivor);
     }
 
     pub(super) fn remove_from_game_tracking_prefix(&mut self, entity: &GameEntity) {
@@ -382,7 +384,7 @@ impl HouseTracking {
         // set it ([`TrackingFacts::of`]).
         if facts.keep_alive() {
             self.keep_alive = self.keep_alive.wrapping_add(delta);
-            if entity.category() == EntityCategory::Structure {
+            if entity.category().is_structure() {
                 self.keep_alive_buildings = self.keep_alive_buildings.wrapping_add(delta);
             }
         }
@@ -427,7 +429,7 @@ impl HouseTracking {
     /// `InfantryClass::PerCellProcess @ 0x00519630`'s absorber entry
     /// (`0x0051A327..0x0051A348`): a set `+0x438` lowers the total and clears.
     fn absorber_entry(&mut self, entity: &mut GameEntity) {
-        if entity.category() == EntityCategory::Infantry
+        if entity.category().is_infantry()
             && entity.house_tracking_latches_mut(WRITE).remove_total()
         {
             self.infantry = self.infantry.wrapping_sub(1);
@@ -437,7 +439,7 @@ impl HouseTracking {
     /// A reveal's restore (Mission_Unload `0x0044DBEA..0x0044DC02`, SpawnSurvivors
     /// `0x00442F6D..0x00442FA1`, Mission_Selling `0x0044A510..0x0044A548`).
     fn restore_absorbed_infantry(&mut self, entity: &mut GameEntity) {
-        if entity.category() == EntityCategory::Infantry
+        if entity.category().is_infantry()
             && entity.house_tracking_latches_mut(WRITE).restore_absorbed()
         {
             self.infantry = self.infantry.wrapping_add(1);
@@ -495,7 +497,7 @@ impl HouseTracking {
     /// Both test What_Am_I for a building first (`0x004FF98B`,
     /// `0x004FFA5B`).
     fn count_factory(&mut self, entity: &GameEntity, delta: i32) {
-        if entity.category() != EntityCategory::Structure {
+        if !entity.category().is_structure() {
             return;
         }
         if let Some(slot) = entity.tracking_facts().factory() {
@@ -711,7 +713,12 @@ impl HouseTracking {
 
     /// `HouseClass::Added_To_Game @ 0x00502A80`, pricing with this house's
     /// `factors`.
-    fn added_to_game(&mut self, entity: &GameEntity, factors: &HouseCostFactors) {
+    fn added_to_game(
+        &mut self,
+        entity: &GameEntity,
+        factors: &HouseCostFactors,
+        nominal_survivor: bool,
+    ) {
         let facts = entity.tracking_facts();
         if facts.resource_gatherer() {
             self.resource_gatherers = self.resource_gatherers.wrapping_add(1);
@@ -725,7 +732,7 @@ impl HouseTracking {
         // Added502B57..502B78: independent of DontScore/Insignificant.
         // Current Added's live power/COM prelude remains deferred to the
         // existing power owner; no callback occurs inside this counter phase.
-        if entity.category() == EntityCategory::Structure {
+        if entity.category().is_structure() {
             self.storage_capacity = self
                 .storage_capacity()
                 .wrapping_add(facts.storage_capacity());
@@ -743,7 +750,7 @@ impl HouseTracking {
             EntityCategory::Structure if !dont_score => &mut self.active_building_types,
             //502C3C..502C7A: force value above still changes. Removed does
             //not test6D9, so repeated placement can retain negative counts.
-            EntityCategory::Infantry if !dont_score && !entity.is_nominal_survivor() => {
+            EntityCategory::Infantry if !dont_score && !nominal_survivor => {
                 &mut self.active_infantry_types
             }
             _ => return,
@@ -775,7 +782,7 @@ impl HouseTracking {
         }
         //502801..502815 SUB32 of the live BuildingType.Storage. No clamp
         // or per-object contribution latch; DontScore does not skip it.
-        if entity.category() == EntityCategory::Structure {
+        if entity.category().is_structure() {
             self.storage_capacity = self
                 .storage_capacity()
                 .wrapping_sub(facts.storage_capacity());
@@ -903,7 +910,7 @@ impl Simulation {
         let Some(owner) = substrate
             .entities
             .get(stable_id)
-            .filter(|entity| entity.category() == EntityCategory::Infantry)
+            .filter(|entity| entity.category().is_infantry())
             .map(GameEntity::owner)
         else {
             return;
@@ -930,7 +937,7 @@ impl Simulation {
         let Some(owner) = substrate
             .entities
             .get(stable_id)
-            .filter(|entity| entity.category() == EntityCategory::Infantry)
+            .filter(|entity| entity.category().is_infantry())
             .map(GameEntity::owner)
         else {
             return;
@@ -953,7 +960,7 @@ impl crate::sim::world::ObjectSubstrate {
         if let Some(entity) = self
             .entities
             .get_mut(stable_id)
-            .filter(|entity| entity.category() == EntityCategory::Infantry)
+            .filter(|entity| entity.category().is_infantry())
         {
             entity
                 .house_tracking_latches_mut(WRITE)

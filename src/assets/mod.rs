@@ -23,6 +23,7 @@
 pub mod asset_manager;
 pub mod aud_file;
 pub mod audio_bag;
+#[cfg(feature = "modern-media")]
 pub mod av1_decode;
 pub mod bink_audio;
 pub mod bink_audio_data;
@@ -45,11 +46,15 @@ pub mod mix_crypto;
 pub mod mix_hash;
 mod mod_filenames;
 mod numbered_mod_resources;
+#[cfg(feature = "modern-media")]
 pub mod model_file;
+#[cfg(feature = "modern-media")]
 pub mod movie_media;
+#[cfg(feature = "modern-media")]
 pub mod opus_file;
 pub mod pal_file;
 pub mod pcx_file;
+#[cfg(feature = "modern-media")]
 pub mod picture_file;
 mod resource_filename_patch;
 pub mod shp_decode;
@@ -60,5 +65,6 @@ pub mod vpl_file;
 pub mod vxl_decode;
 pub mod vxl_file;
 pub mod wav_file;
+#[cfg(feature = "modern-media")]
 pub mod webm_file;
 pub mod xcc_database;

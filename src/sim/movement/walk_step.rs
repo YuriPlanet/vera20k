@@ -1,7 +1,8 @@
 //! Paid Walk75BFA9..75C0CB step, between admission/completion and placement.
 //!
 //! RESIDUAL: the EMP term of the gate in front of it is not ported. With the
-//! head still 17 leptons or more away (0x75BD70), an owner under EMP (vt+0x37C,
+//! head still 17 leptons or more away (0x75BD70; with Phobos, farther than
+//! this frame's step), an owner under EMP (vt+0x37C,
 //! Techno 0x0070EFD0: +0x504 > 0) clears Walk +0x36 and Foot +0x68A and
 //! returns without stepping (0x75BF85..0x75BFA6). The movement tick holds a
 //! webbed walker there (Firestorm's Is_Immobilized, `docs/en/ts-webs.md`).
@@ -56,6 +57,27 @@ pub(super) struct PureWalkStep {
     pub(super) same_cell: bool,
 }
 
+/// `FootClass::GetCurrentSpeed` as Walk reads it at `fraction` of the owner's
+/// speed: the prone multiplier is part of that getter, while group pace is
+/// applied only to the paid step, not to the completion threshold.
+pub(super) fn walk_speed(
+    entity: &GameEntity,
+    fraction: crate::util::native_x87::NativeF64Bits,
+    adjusted_speed: SimFixed,
+    prone_crawls: Option<bool>,
+    prone_multiplier: Option<f64>,
+) -> i32 {
+    let speed = super::foot_speed::owner_current_speed_from_native_fraction(
+        adjusted_speed,
+        fraction,
+        entity.effect_speed_multiplier(),
+    );
+    prone_crawls.map_or(speed, |crawls| {
+        crate::sim::infantry::apply_prone_speed(SimFixed::from_num(speed), crawls, prone_multiplier)
+            .to_num::<i32>()
+    })
+}
+
 /// Pure read-only evaluation of one paid Walk step for parallel movement.
 pub(super) fn advance_pure(
     entity: &GameEntity,
@@ -76,15 +98,14 @@ pub(super) fn advance_pure(
         .expect("paid Walk requires its admitted head");
     let mut foot_speed = entity.foot_speed.clone();
     foot_speed.set_speed_fraction(SIM_ONE);
-    let speed = super::foot_speed::owner_current_speed_from_native_fraction(
-        adjusted_speed,
+    let speed = walk_speed(
+        entity,
         foot_speed.native_applied_fraction(),
-        entity.effect_speed_multiplier(),
-    );
-    let speed = prone_crawls.map_or(speed, |crawls| {
-        crate::sim::infantry::apply_prone_speed(SimFixed::from_num(speed), crawls, prone_multiplier)
-            .to_num::<i32>()
-    });
+        adjusted_speed,
+        prone_crawls,
+        prone_multiplier,
+    )
+    .min(speed_limit);
     let current = super::ground_pose::position_world_xy(&entity.position);
     let desired = crate::util::direction_tables::facing16_from_delta(
         head.x.wrapping_sub(current[0]),
@@ -92,8 +113,7 @@ pub(super) fn advance_pure(
     );
     let mut new_facing = body_facing;
     new_facing.snap(desired, native_frame);
-    let proposed =
-        crate::util::native_trig::facing_step_world_xy(current, desired, speed.min(speed_limit));
+    let proposed = crate::util::native_trig::facing_step_world_xy(current, desired, speed);
     let mut new_pos = entity.position;
     new_pos.put_cell_offset(
         SimFixed::from_num(proposed[0] - i32::from(new_pos.rx()) * 256),

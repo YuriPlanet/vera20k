@@ -241,7 +241,7 @@ pub(crate) fn launch_nuke_payload_at_cell(
     warning_house: Option<InternedId>,
 ) -> Option<DriveCoord> {
     let location = direct_strike_coord(resolved_terrain.as_ref(), cell)?;
-    let weapon = rules.weapon("NukePayload")?;
+    let weapon = rules.weapon(crate::sim::combat::world_receiver::NUKE_PAYLOAD_WEAPON)?;
     let warhead = rules.weapon_warhead(weapon)?;
     // 6E34D3's Map565730 looks up world XY again. Preserve truncation
     // and the retained Dummy rather than assuming the packed waypoint

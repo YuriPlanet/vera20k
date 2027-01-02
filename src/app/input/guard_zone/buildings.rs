@@ -88,7 +88,7 @@ pub(super) fn guard_factory_alive<'a>(
 ) -> Option<(&'a GameEntity, &'a ObjectType, GuardKind)> {
     let (entity, core) = sim.entities().get_with_core(id)?;
     let status = core.status();
-    if entity.category() != EntityCategory::Structure
+    if !entity.category().is_structure()
         || !core.is_alive()
         || status.is_dying()
         || status.in_limbo()
@@ -209,7 +209,7 @@ pub(super) fn guard_support_building_alive<'a>(
 ) -> Option<SupportBuilding<'a>> {
     let (entity, core) = sim.entities().get_with_core(id)?;
     let status = core.status();
-    if entity.category() != EntityCategory::Structure
+    if !entity.category().is_structure()
         || !core.is_alive()
         || status.is_dying()
         || status.in_limbo()
@@ -291,7 +291,7 @@ pub(super) fn find_support_strike_cell(
             }
             continue;
         }
-        if infantry_only && entity.category() != EntityCategory::Infantry {
+        if infantry_only && !entity.category().is_infantry() {
             continue;
         }
         let Some((obj, cell)) = visible_hostile_in_radius(ctx, entity, center, GUARD_RADIUS_CELLS)

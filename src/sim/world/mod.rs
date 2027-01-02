@@ -47,7 +47,11 @@ mod disk_laser;
 pub use disk_laser::DiskLaserObservation;
 pub(crate) use disk_laser::{DiskLasers, construct_disk_laser, fire_disk_laser};
 #[cfg(all(test, tests_sim_world_c_o))]
+mod casualty_cell_tests;
+#[cfg(all(test, tests_sim_world_c_o))]
 mod disk_laser_tests;
+#[cfg(all(test, tests_sim_world_c_o))]
+mod falling_radiation_tests;
 #[cfg(any(test, feature = "test-support"))] // shared by test groups
 pub mod entry_test_fixture;
 use vera20k_sim_world::sim::world::frame_channel;
@@ -120,6 +124,7 @@ pub(crate) use vera20k_sim_world::sim::world::ares_prism_forwarding_state::AresP
 #[cfg(test)]
 pub(crate) use vera20k_sim_world::sim::world::sinking_state::SinkingState;
 mod atlas_world;
+pub(crate) mod cloak_generator;
 pub mod edge_cell;
 mod gap_generator;
 pub(crate) use gap_generator::{GapGeneratorRuntime, create_building_gap_on_grand_opening};
@@ -152,7 +157,7 @@ mod display_registry;
 mod expiry_listeners;
 mod fly_landing;
 mod fly_orders;
-mod fly_process;
+pub(crate) mod fly_process;
 mod follow_ups;
 mod frame_error;
 #[cfg(all(test, tests_sim_world_c_o))]
@@ -281,13 +286,19 @@ mod house_ai_activation_tests;
 #[cfg(any(test, feature = "test-support"))]
 pub mod lifecycle_tests;
 #[cfg(all(test, tests_sim_world_p_s))]
+mod phobos_death_weapon_tests;
+#[cfg(all(test, tests_sim_world_p_s))]
 mod projectile_degenerates_tests;
 #[cfg(all(test, tests_sim_world_p_s))]
 mod projectile_trailer_tests;
 #[cfg(all(test, tests_sim_world_p_s))]
+mod shore_shot_tests;
+#[cfg(all(test, tests_sim_world_p_s))]
 mod squid_grapple_tests;
 #[cfg(all(test, tests_sim_world_p_s))]
 mod suicide_fire_tests;
+#[cfg(all(test, tests_sim_world_p_s))]
+mod phobos_second_death_tests;
 #[cfg(any(test, feature = "test-support"))]
 pub use lifecycle_tests::common_raw_terrain_cell as common_raw_test_terrain_cell;
 #[cfg(all(test, tests_sim_world_c_o))]
@@ -305,6 +316,7 @@ pub use test_hooks::{
 pub(in crate::sim) mod voxel_meteor_tests;
 pub(crate) use display_registry::entity_layer;
 pub use lifecycle::LifecycleOutput;
+pub use lifecycle::ProjectileLaserTrailSample;
 pub(crate) use lifecycle::object_get_coords_cell;
 pub use lifecycle::{
     BuildingLight, ConcealOutcome, ObjectLifecycle, PlacementEvidence, RemovalFacts, RevealOutcome,
@@ -351,11 +363,11 @@ use crate::sim::overlay_grid::{
     OverlayGrid, WallDamageTransactionHost, WallDirtyStep, WallPointerTarget,
 };
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::terrain_speed;
-use crate::sim::pathfinding::zone_incremental::{
+use crate::sim::pathfinding::TerrainSpeedConfig;
+use crate::sim::pathfinding::zone::{
     PackedZoneCoord, ZoneRepairKind, repair_zone_cell,
 };
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 #[cfg(test)]
 use crate::sim::power_system;
 use crate::sim::production::{self, ProductionState};
@@ -394,15 +406,14 @@ pub struct TickResult {
     pub terminal_score_finalized: bool,
     pub spawned_entities: bool,
     /// A structure was destroyed (combat, sell, crush). Its Mark(REMOVE)
-    /// already released its footprint; the frame finalizer republishes every
-    /// structure's cells.
+    /// already released its footprint, and the navigation owner publishes
+    /// the affected cells itself.
     pub destroyed_structure: bool,
     /// An entity's owner changed (garrison reconciliation, engineer capture).
     /// The atlases learn of it from [`Simulation::take_looks`].
     pub ownership_changed: bool,
     /// Bridge state changed this tick. Mutation owners publish navigation at
-    /// their synchronous reader boundary; the frame finalizer also rebuilds
-    /// the projection before committing the frame for subsequent ticks.
+    /// their synchronous reader boundary and record it in `NavigationRequests`.
     pub bridge_state_changed: bool,
 }
 
@@ -498,7 +509,14 @@ struct FrameCompletion {
     spawned_entities: bool,
     destroyed_structure: bool,
     ownership_changed: bool,
+    /// Kept in the saved schema so older frozen saves and their layouts keep
+    /// the same fields. New frames record bridge changes in
+    /// `navigation_requests`; a resumed older continuation folds this flag in.
     bridge_state_changed: bool,
+    /// Frame-end navigation work owned before a suspension; a snapshot keeps
+    /// it with the frame continuation.
+    #[serde(default)]
+    navigation_requests: NavigationRequests,
 }
 
 enum FrameTailResult {
@@ -624,6 +642,7 @@ pub use cell_content::cell_objects;
 pub use cell_content::cell_overlay;
 pub(crate) use cell_content::first_ground_cell_object;
 pub(crate) use cell_content::native_cell_content;
+pub(crate) use cell_content::native_cell_has_techno_content;
 pub(crate) use cell_content::next_cell_object;
 pub(crate) use cell_content::remove_exploding_overlay;
 pub(crate) use crash::ares_kill_cargo;
@@ -660,11 +679,13 @@ pub(crate) use house_base::house_grinders;
 pub(crate) use house_base::house_occupiables;
 pub(crate) use house_base::house_random_cell_in_zone;
 pub(crate) use house_base::house_return_cell;
+pub(crate) use house_base::plan_standing_base;
 pub use house_defeat::civilian_side_house;
 #[cfg(test)]
 pub(crate) use house_defeat::flag_house_to_die;
 pub(crate) use house_defeat::house_kind;
-pub(crate) use house_defeat::house_type_is_civilian;
+pub(crate) use house_defeat::house_holds_nothing;
+pub use house_defeat::house_type_is_civilian;
 pub use house_defeat::last_civilian_side_house;
 pub(crate) use house_defeat::local_player_defeated;
 pub(crate) use house_defeat::only_ai_play;
@@ -878,6 +899,7 @@ pub(crate) use track_cell_recalc::{recalculate_track_cell, track_cell_recalc_is_
 pub(crate) use trigger_camera::trigger_cell_coord;
 pub(crate) use trigger_camera::trigger_waypoint_coord;
 pub use trigger_camera::trigger_waypoint_location;
+pub use trigger_explosion::InPlaceDetonation;
 pub(crate) use trigger_explosion::trigger_explosion_at_waypoint;
 pub(crate) use trigger_strikes::launch_nuke_payload_at_cell;
 pub use trigger_strikes::trigger_chemical_strike;
@@ -886,6 +908,7 @@ pub(crate) use voxel_anim_effects::trigger_play_voxel_anim_at_waypoint;
 pub(crate) use voxel_anim_effects::voxel_type_damage;
 pub(crate) use voxel_anim_effects::write_voxel_type_damage;
 pub(crate) use world_commands::begin_wall_sale;
+pub(crate) use world_commands::command_sender;
 #[cfg(test)]
 pub(crate) use world_commands::decode_native_command_record;
 #[cfg(test)]
@@ -913,8 +936,17 @@ pub use world_commands::encode_stop_record;
 pub(crate) use world_commands::house_cheer;
 pub(crate) use world_commands::house_record_command;
 pub(crate) use world_commands::object_deselect;
-#[cfg(test)]
-pub(crate) use world_commands::order_actor_admits;
+/// Narrow public read-only order-admission facade for the separate
+/// `vera20k-sim-ext` crate. It forwards to the same private native predicate
+/// (alive, positive health, not in limbo) used by the synchronized command
+/// path; it does not mutate state, expose internals, or grant command
+/// authority. Keep this signature aligned with standard_reads.rs callers.
+pub fn order_actor_admits(
+    entities: &crate::sim::entity_store::EntityStore,
+    stable_id: u64,
+) -> bool {
+    world_commands::order_actor_admits(entities, stable_id)
+}
 #[cfg(test)]
 pub(crate) use world_commands::order_object_token_admits;
 pub(crate) use world_commands::resolve_event_token;
@@ -923,6 +955,7 @@ pub(crate) use world_commands::techno_select;
 pub(crate) use world_hash::owned_object_counts;
 pub(crate) use world_orders::announce_building_capture;
 pub(crate) use world_orders::control_projection;
+pub use world_orders::engineer_entry_repairs_house;
 #[cfg(test)]
 pub(crate) use world_orders::entry_click_action;
 pub(crate) use world_orders::house_is_human_player;
@@ -935,8 +968,7 @@ pub(crate) use world_orders::techno_is_active;
 pub(crate) use world_orders::techno_player_controllable;
 pub(crate) use world_spawn::building_enter_idle_mode;
 pub(crate) use world_spawn::building_upgrade_host_at;
-#[cfg(test)]
-pub(crate) use world_spawn::can_undeploy_building_runtime;
+pub use world_spawn::can_undeploy_building_runtime;
 pub(crate) use world_spawn::construct_resolved_object_limbo_at_height;
 pub(crate) use world_spawn::construction_yard_redeploy_core_gate;
 pub use world_spawn::entity_object_type;
@@ -1124,10 +1156,13 @@ pub struct Simulation {
     /// gameplay state; saves occur at frame boundaries.
     #[serde(skip)]
     mission_spawned_entities: bool,
-    /// What the frame's end owes navigation: an ice run's Recalc_Ice changed
-    /// land (`ice`, docs/en/ts-ice.md), a damage commit destroyed a structure, or
-    /// a bridge changed state. The frame tail rebuilds or publishes once.
-    /// Derived frame output, like `mission_spawned_entities`.
+    /// What this frame owes navigation: an ice run's Recalc_Ice changed land
+    /// (`ice`, docs/en/ts-ice.md), a structure was destroyed, or a bridge
+    /// changed state. Bridge drivers and structure removals publish their own
+    /// cells synchronously; the frame end rebuilds zones/paths only for
+    /// `land` and reports the bridge/structure notices in the tick result. A
+    /// suspended frame carries the requests in `FrameCompletion`. Derived
+    /// frame output, like `mission_spawned_entities`.
     #[serde(skip)]
     navigation_requests: NavigationRequests,
     /// The shared ownership chokepoint's report, drained into the tick's
@@ -1222,6 +1257,11 @@ pub struct Simulation {
     /// visits them each frame. Saved and hashed.
     #[serde(default)]
     pub(crate) auto_death_objects: crate::sim::auto_death::AutoDeathObjects,
+    /// Phobos `ScenarioExt::TransportReloaders`: ordered boarding registrations
+    /// of `ReloadInTransport=yes` passengers; duplicates are allowed. Saved
+    /// and hashed.
+    #[serde(default)]
+    pub(crate) transport_reloaders: crate::sim::transport_reloaders::TransportReloaders,
     /// The HouseClass array: each House's state and registration order.
     pub(crate) houses: crate::sim::houses::Houses,
     /// Derived movement inputs reused across object turns (blocker plane).
@@ -1388,7 +1428,7 @@ pub struct Simulation {
     /// Per-cell terrain speed modifier config (slope climb/descend).
     /// Built from [General] rules at map load.
     #[serde(skip)]
-    terrain_speed_config: terrain_speed::TerrainSpeedConfig,
+    terrain_speed_config: TerrainSpeedConfig,
     /// Negotiated lockstep ahead window. Offline producers stamp the current
     /// raw issue ordinal; a network transfer owner overwrites that stamp with
     /// `send_current + MaxAhead` before synchronized dispatch.
@@ -1994,6 +2034,7 @@ const WAKE_DRAW_FLAGS: u32 = 0x600;
 /// `TechnoTypeExt::Wake`, else `[General] Wake`.
 pub(crate) fn wake_anchor_for<'a>(
     entity: &crate::sim::game_entity::GameEntity,
+    active_tube: Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
     body_facing: crate::sim::movement::FacingClass,
     on_bridge: bool,
     object: &'a crate::rules::object_type::ObjectType,
@@ -2014,7 +2055,7 @@ pub(crate) fn wake_anchor_for<'a>(
         // Hover Process 514705..514717 exits before its wake on entering
         // a tube. The Drive/Ship tails have no such check.
         crate::rules::locomotor_type::LocomotorKind::Hover => {
-            binary_frame.is_multiple_of(10) && entity.active_tube().is_none()
+            binary_frame.is_multiple_of(10) && active_tube.is_none()
         }
         crate::rules::locomotor_type::LocomotorKind::Ship => {
             binary_frame.is_multiple_of(8) && !underwater

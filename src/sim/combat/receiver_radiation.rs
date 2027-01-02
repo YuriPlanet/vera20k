@@ -14,7 +14,6 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::radiation::{RadSiteId, RadiationState};
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
-use crate::sim::world::damage_consequences::DamageCommitReceipt;
 use crate::sim::world::gated::ReceiverFixture;
 use crate::sim::world::{ObjectSubstrate, WorldMap};
 
@@ -71,7 +70,7 @@ pub(crate) fn foot_radiation_dose(
     // TechnoClass::ReceiveDamage reports Dead again (0x0070202E), so
     // radiation re-ran the death ladder. The corpse takes no radiation.
     if rules.spares_dead_infantry_from_radiation()
-        && entity.category() == EntityCategory::Infantry
+        && entity.category().is_infantry()
         && !core.is_alive()
     {
         return None;
@@ -160,7 +159,7 @@ pub(crate) fn building_radiation_dose<'r>(
         return None;
     }
     let (entity, status) = entities.get_with_status(stable_id)?;
-    if entity.category() != EntityCategory::Structure
+    if !entity.category().is_structure()
         || !status.is_object_alive()
         || status.in_limbo()
         || status.is_warped_out()
@@ -247,6 +246,100 @@ fn cell_radiation_groups<'r>(
     groups
 }
 
+/// The live sim interns radiation warheads on the first hit. Keep the same
+/// ids for known names and add any unseen ones to a private copy only.
+pub(crate) fn radiation_names<'a>(
+    names: &'a StringInterner,
+    radiation: &RadiationState,
+    rules: &RuleSet,
+) -> std::borrow::Cow<'a, StringInterner> {
+    let mut names = std::borrow::Cow::Borrowed(names);
+    let mut register = |wh: &WarheadType| {
+        if names.get(&wh.id).is_none() {
+            names.to_mut().intern(&wh.id);
+        }
+    };
+    if rules.phobos() {
+        for site in radiation.sites() {
+            let settings = effective_radiation(rules, site.rad_type());
+            if let Some(wh) = site_warhead(rules, settings.site_warhead) {
+                register(wh);
+            }
+        }
+    } else if let Some(wh) = rules.radiation_site_warhead() {
+        register(wh);
+    }
+    names
+}
+
+/// Test a future Foot position between damage pulses. Frame zero admits
+/// every enabled type's cadence, independent of when the planner runs.
+pub(crate) fn radiation_hazard(
+    radiation: &RadiationState,
+    rules: &RuleSet,
+    names: &StringInterner,
+    entities: &EntityStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    cell: (u16, u16),
+    hurts: impl Fn(&EntityDamageEvent) -> bool,
+) -> bool {
+    let harmful = |wh: &WarheadType, damage, site: Option<&crate::sim::radiation::RadSite>| {
+        let Some(unit) = entities.get(id) else {
+            return false;
+        };
+        let Some(ty) = names.object_type(unit.type_ref(), rules) else {
+            return false;
+        };
+        if unit.immunity_flags(ty, rules) & (1_i64 << (Radiation as u32)) != 0 {
+            return false;
+        }
+        let Some(wh_id) = names.get(&wh.id) else {
+            return false;
+        };
+        let hit = radiation_hit(
+            id,
+            damage,
+            site.and_then(|s| s.invoker()).unwrap_or(RAD_NO_ATTACKER),
+            site.and_then(|s| s.firing_house()),
+            wh_id,
+        );
+        let hit = receiver_call::prepare_infantry_receiver(&hit, entities, rules, names, terrain);
+        hurts(&hit)
+    };
+    if !rules.phobos() {
+        let level = radiation.damaging_level(cell, rules.radiation.level_max);
+        return level > 0
+            && rules.radiation_site_warhead().is_some_and(|wh| {
+                harmful(
+                    wh,
+                    scale_rad_level(level, rules.radiation.level_factor),
+                    None,
+                )
+            });
+    }
+    cell_radiation_groups(radiation, rules, 0, cell, false)
+        .into_iter()
+        .any(|group| {
+            let settings = group.effective;
+            let Some(wh) = site_warhead(rules, settings.site_warhead) else {
+                return false;
+            };
+            let mut remain = settings.level_max;
+            for (id, level) in group.sites {
+                let (used, damage) = rad_damage(level, remain, settings.level_factor);
+                if harmful(wh, damage, radiation.site(id)) {
+                    return true;
+                }
+                if used >= remain {
+                    break;
+                }
+                remain -= used;
+            }
+            false
+        })
+}
+
 /// One site's share of the damage, by the warhead of its type.
 struct SiteHit<'r> {
     warhead: &'r WarheadType,
@@ -306,13 +399,18 @@ fn radiation_hit(
     )
 }
 
-/// Commit `dose` to `stable_id`.
+/// Commit `dose` to `stable_id`, forwarding each direct hit's frame
+/// notifications. Return true when Phobos ends the unit's turn before
+/// movement because a direct hit killed it. One that was already falling or
+/// sinking goes on: Phobos (hook `0x004D7431`) answers such a hit as one on a
+/// dead unit. The sites that follow still detonate, but their direct hits do
+/// nothing to a unit without Health (hook `0x005F53AA`).
 ///
 /// Each type's sites sort by level descending, the summed level caps at the
 /// type's `RadLevelMax`, and each site commits `min(level, remain) ×
-/// RadLevelFactor` through the type's own `RadSiteWarhead`. A commit that
-/// kills the target ends the whole loop, as native's `ApplyRadiationDamage`
-/// returning false does. For a building, a positive
+/// RadLevelFactor` through the type's own `RadSiteWarhead`. Stop when the
+/// object becomes inactive. A lethal direct hit also ends a unit's pass
+/// while its death animation is still active. For a building, a positive
 /// `RadBuildingDamageMaxCount` stops one site after that many accepted hits
 /// in this pass, across all foundation cells.
 pub(crate) fn apply_radiation(
@@ -322,15 +420,13 @@ pub(crate) fn apply_radiation(
     dose: RadiationDose<'_>,
     overlay_registry: Option<&OverlayTypeRegistry>,
     effects: &mut FrameEffects<'_>,
-) -> Option<DamageCommitReceipt> {
+    mut on_hit: impl FnMut(),
+) -> bool {
     let (own_cell, foundation) = match dose {
         RadiationDose::Total(hit) => {
-            return Some(world.commit_direct_damage_receiver(
-                rules,
-                overlay_registry,
-                hit,
-                effects,
-            ));
+            world.commit_direct_damage_receiver(rules, overlay_registry, hit, effects);
+            on_hit();
+            return false;
         }
         RadiationDose::Cell(cell) => (Some(cell), None),
         RadiationDose::Foundation { origin, foundation } => (None, Some((origin, foundation))),
@@ -342,8 +438,8 @@ pub(crate) fn apply_radiation(
             .flat_map(|((rx, ry), foundation)| foundation_cells(rx, ry, foundation)),
     );
     let frame = world.session.binary_frame();
-    let mut last_receipt = None;
     let mut building_site_hits: BTreeMap<RadSiteId, i32> = BTreeMap::new();
+    let mut spent = false;
     for cell in cells {
         for group in cell_radiation_groups(&world.radiation, rules, frame, cell, building) {
             let effective = &group.effective;
@@ -381,7 +477,7 @@ pub(crate) fn apply_radiation(
                         effective.site_warhead_detonate_full,
                         effects,
                     );
-                } else {
+                } else if !spent {
                     let hit = radiation_hit(
                         stable_id,
                         hit.damage,
@@ -389,15 +485,21 @@ pub(crate) fn apply_radiation(
                         hit.source_house,
                         hit.warhead_id,
                     );
-                    last_receipt = Some(world.commit_direct_damage_receiver(
-                        rules,
-                        overlay_registry,
-                        hit,
-                        effects,
-                    ));
+                    // Check only this hit. A later blast can kill a unit
+                    // that survived it and leave the object active.
+                    let alive = !building && world.substrate.entities.is_alive(stable_id);
+                    let goes_on = falls_or_sinks(&world.substrate.entities, stable_id);
+                    world.commit_direct_damage_receiver(rules, overlay_registry, hit, effects);
+                    on_hit();
+                    if alive && !world.substrate.entities.is_alive(stable_id) {
+                        if !goes_on {
+                            return true;
+                        }
+                        spent = true;
+                    }
                 }
                 if !world.substrate.entities.is_object_alive(stable_id) {
-                    return last_receipt;
+                    return false;
                 }
                 if building && effective.building_damage_max_count > 0 {
                     let hits = building_site_hits.entry(site_id).or_default();
@@ -410,7 +512,14 @@ pub(crate) fn apply_radiation(
             }
         }
     }
-    last_receipt
+    false
+}
+
+/// Whether the unit is sinking, or falling with no Magnetron holding it.
+fn falls_or_sinks(entities: &EntityStore, stable_id: u64) -> bool {
+    entities.get(stable_id).is_some_and(|unit| {
+        unit.sinking().is_active() || (unit.crash.is_crashing() && !unit.lift().swap_active())
+    })
 }
 
 /// Phobos `RadSiteWarhead.Detonate`: the site detonates its warhead at the

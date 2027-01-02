@@ -295,19 +295,22 @@ pub(super) fn controls(
                 next_y += 50;
             }
             slider(&mut row, Slider::EvaNotificationCompensation, x, next_y, width);
+            // The right column is free beside the last slider.
+            check(&mut row, Check::DistanceSound, right, next_y + 22);
         }
         Category::Experimental => {
             // Enhancements' heading place, with its rows 28 pixels under it.
             heading(&mut row, "VERA:ExperimentalHeading", 46);
             let top = 74;
             for (i, id) in [
-                Check::SmoothSidebar,
                 Check::SmoothOnlineMenus,
                 Check::ShowStringKeys,
                 Check::PerformanceStats,
                 #[cfg(target_os = "android")]
                 Check::Ra2Mode,
                 Check::WideMainMenu,
+                #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+                Check::DiscordPresence,
             ]
             .into_iter()
             .filter(|&id| preference_visible(plan, id))
@@ -406,6 +409,22 @@ pub(super) fn controls(
             // VERA's HD art switch (`render::hd_switch`).
             let hd_y = lower + 34 + touch_checks.len() as i32 * pitch;
             combo(&mut row, Combo::HdLook, right, hd_y);
+            // The co-pilot and its permission to give orders, beside Phobos.
+            row(
+                Control::Label(PageLabel::Localized("VERA:Copilot")),
+                RectPx::new(right, under_npatch, OPTIONS_COMBO_W, 17),
+            );
+            row(
+                Control::Setting(Setting::List(Combo::Copilot)),
+                RectPx::new(right, under_npatch + 28, OPTIONS_COMBO_W, COMBO_FACE_H),
+            );
+            check_with_width(
+                &mut row,
+                Check::AutomationAllowed,
+                right - 7,
+                under_npatch + 60,
+                OPTIONS_COMBO_W,
+            );
             #[cfg(target_os = "android")]
             {
                 // Start under Phobos's open three-row dropdown and keep the

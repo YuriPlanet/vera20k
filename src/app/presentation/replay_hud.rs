@@ -41,8 +41,33 @@ pub(super) fn draw(
     let handle = bar.x_at(time.shown, time.total);
     panel(x, y, bar.width, bar.height, [12, 19, 23], 0.000219);
     panel(x, y, bar.width, 1, [126, 142, 145], 0.000218);
-    for (left, width, _) in bar.buttons() {
-        panel(left, y + 4, width, height, [47, 61, 66], 0.000218);
+    // Left grip moves the bar. The right grip resizes it.
+    for dx in [6, 10, 14] {
+        panel(x + dx, y + 8, 2, height - 8, [142, 164, 170], 0.000217);
+    }
+    for n in 0..3 {
+        panel(
+            right - 14 + n * 4,
+            y + height - 2 - n * 4,
+            2,
+            5 + n * 4,
+            ACCENT,
+            0.000217,
+        );
+    }
+    for (left, width, button) in bar.buttons() {
+        panel(
+            left,
+            y + 4,
+            width,
+            height,
+            if button == ReplayButton::Speed(time.speed) {
+                [95, 79, 39]
+            } else {
+                [47, 61, 66]
+            },
+            0.000218,
+        );
     }
     panel(x + 10, line - 2, bar.width - 20, 4, [84, 95, 99], 0.000218);
     if time.can_seek {
@@ -83,13 +108,16 @@ pub(super) fn draw(
     };
     for (left, w, button) in bar.buttons() {
         let label = match button {
+            ReplayButton::Speed(i) => ReplayTime::speed_label(i).to_owned(),
+            ReplayButton::Cycle => ReplayTime::speed_label(time.speed).to_owned(),
             ReplayButton::Back => "-60s".to_owned(),
             ReplayButton::Forward => "+60s".to_owned(),
             _ if time.paused => crate::i18n::tr("VERA:ReplayPlay"),
             _ => crate::i18n::tr("VERA:ReplayPause"),
         };
         let color = match button {
-            ReplayButton::PlayPause => ACCENT,
+            ReplayButton::Speed(i) if i != time.speed => LIGHT,
+            ReplayButton::Speed(_) | ReplayButton::Cycle | ReplayButton::PlayPause => ACCENT,
             _ if time.can_seek => LIGHT,
             _ => [110, 118, 120],
         };
@@ -106,22 +134,30 @@ pub(super) fn draw(
     } else {
         format!("{} / {}", time.clock(time.shown), time.clock(time.total))
     };
-    let end = right - 11 - width(&clock);
-    text(
-        &clock,
-        end,
-        if time.seeking || time.dragging {
-            ACCENT
-        } else {
-            LIGHT
-        },
-    );
+    let start = bar.buttons().last().map_or(x, |(left, w, _)| left + w + 7);
+    let clock = if width(&clock) <= right - 20 - start {
+        clock
+    } else {
+        time.clock(time.shown)
+    };
+    let end = right - 20 - width(&clock);
+    if end >= start {
+        text(
+            &clock,
+            end,
+            if time.seeking || time.dragging {
+                ACCENT
+            } else {
+                LIGHT
+            },
+        );
+    }
     if let &[(first, a), (second, b)] = names {
         let separator = "  vs  ";
         let middle = width(first) + width(second) + width(separator);
-        let room = end - x - 171;
+        let room = end - start;
         if middle + 10 <= room {
-            let left = x + 168 + (room - middle) / 2;
+            let left = start + (room - middle) / 2;
             text(first, left, a);
             text(separator, left + width(first), [154, 168, 170]);
             text(second, left + width(first) + width(separator), b);

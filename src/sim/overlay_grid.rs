@@ -14,7 +14,7 @@ use crate::rules::overlay_types::{
     NO_OVERLAY_ID, OverlayId, OverlayTypeRegistry, clears_tiberium_on_slope,
 };
 use crate::sim::intern::InternedId;
-use crate::sim::pathfinding::zone_incremental::ZoneRepairKind;
+use crate::sim::pathfinding::zone::ZoneRepairKind;
 use crate::util::direction::DIRECTION_DELTAS;
 use crate::util::native_x87::object_distance;
 
@@ -2040,7 +2040,7 @@ fn recompute_wall_connectivity_target(
             continue;
         };
         let neighbor_id = native_runtime_overlay_target_state(grid, resolved_terrain, neighbor).0;
-        let connects = match crate::sim::sim_geo::wall_connection_step(
+        let step = crate::sim::sim_geo::wall_connection_step(
             neighbor_id.map_or(-1, i32::from),
             i32::from(overlay_id),
             Some(registry),
@@ -2048,13 +2048,22 @@ fn recompute_wall_connectivity_target(
             // `requested == -1` query, and this one names its own overlay.
             false,
             None,
-        ) {
-            crate::sim::sim_geo::WallConnectionStep::Return(connected) => connected,
-            crate::sim::sim_geo::WallConnectionStep::Buildings(family) => match neighbor {
-                NativeRuntimeOverlayCell::Real(rx, ry) => buildings
-                    .is_some_and(|buildings| buildings.connects((rx, ry), family, *dx != 0)),
-                NativeRuntimeOverlayCell::Dummy => false,
-            },
+        );
+        // Without the same overlay next door, the buildings there decide. A
+        // wall of no family asks too, for the gates only Phobos joins to it.
+        let family = match step {
+            crate::sim::sim_geo::WallConnectionStep::Return(true) => {
+                connectivity |= 1 << bit;
+                continue;
+            }
+            crate::sim::sim_geo::WallConnectionStep::Return(false) => None,
+            crate::sim::sim_geo::WallConnectionStep::Buildings(family) => Some(family),
+        };
+        let connects = match neighbor {
+            NativeRuntimeOverlayCell::Real(rx, ry) => {
+                buildings.is_some_and(|buildings| buildings.connects((rx, ry), family, *dx != 0))
+            }
+            NativeRuntimeOverlayCell::Dummy => false,
         };
         if connects {
             connectivity |= 1 << bit;

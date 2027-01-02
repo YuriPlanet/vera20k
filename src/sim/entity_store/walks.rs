@@ -88,6 +88,77 @@ impl<'a> LiveSlot<'a> {
     pub fn rearm_timer(&self) -> RearmTimer {
         self.store.rearm_timer_at(self.slot)
     }
+
+    /// The object's body-rocking state, once a producer has created it.
+    #[inline]
+    pub fn rocking(&self) -> Option<&crate::sim::rocking::rocking_state::RockingState> {
+        self.store.rocking_at(self.slot)
+    }
+
+    /// The object's berserk status and countdown.
+    #[inline]
+    pub fn berserk(&self) -> crate::sim::combat::BerserkState {
+        self.store.berserk_at(self.slot)
+    }
+
+    /// The object's raw low-bridge tube state, by value, once a
+    /// producer has created it.
+    #[inline]
+    pub fn low_bridge_tube_state(
+        &self,
+    ) -> Option<crate::sim::movement::state::LowBridgeTubeMovementState> {
+        self.store.low_bridge_tube_state_at(self.slot)
+    }
+
+    /// The object's raw Kratos aircraft attitude, by value, once a
+    /// producer has created it.
+    #[inline]
+    pub fn kratos_aircraft_attitude(
+        &self,
+    ) -> Option<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude> {
+        self.store.kratos_aircraft_attitude_at(self.slot)
+    }
+
+    /// The object's rare Ares / Behind-indicator links, the all-`None`
+    /// default when unwritten.
+    #[inline]
+    pub fn rare_links(&self) -> &crate::sim::game_entity_state::RareEntityLinks {
+        self.store.rare_links_at(self.slot)
+    }
+
+    /// The object's Iron Curtain / Force Shield state, by value, once a
+    /// producer has created it.
+    #[inline]
+    pub fn invulnerability(
+        &self,
+    ) -> Option<crate::sim::superweapon::invulnerability_state::InvulnerabilityState> {
+        self.store.invulnerability_at(self.slot)
+    }
+
+    /// The object's effective foot-air state: the stored value, or
+    /// `FootAirState::new(stable_id)` when its row is unwritten.
+    #[inline]
+    pub fn foot_air(&self) -> crate::sim::game_entity::foot_air_state::FootAirState {
+        self.store.foot_air_value_at(self.slot)
+    }
+
+    /// The object's parasite record.
+    #[inline]
+    pub fn parasite(&self) -> &crate::sim::combat::parasite_state::FootParasite {
+        self.store.parasite_at(self.slot)
+    }
+
+    /// The object's production start price (Techno+300).
+    #[inline]
+    pub fn production_start_price(&self) -> i32 {
+        self.store.production_start_price_at(self.slot)
+    }
+
+    /// Whether the object is a nominal survivor.
+    #[inline]
+    pub fn nominal_survivor(&self) -> bool {
+        self.store.nominal_survivor_at(self.slot)
+    }
 }
 
 impl EntityStore {

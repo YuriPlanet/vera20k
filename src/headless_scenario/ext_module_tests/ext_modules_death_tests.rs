@@ -8,7 +8,6 @@ use vera20k_wasm_ext::triggers::EVENT_FATAL_DAMAGE;
 use super::ModuleSource;
 use super::{ExtModulesSlotExt, SimExtModulesExt};
 use crate::headless_scenario::HeadlessScenario;
-use crate::map::entities::EntityCategory;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::world::FrameEffects;
 
@@ -63,7 +62,7 @@ fn power_plant(scene: &HeadlessScenario) -> u64 {
     sim.entities()
         .iter_sorted()
         .find(|(_, e)| {
-            e.category() == EntityCategory::Structure
+            e.category().is_structure()
                 && sim
                     .interner()
                     .object_type(e.type_ref(), &scene.runtime.resources.rules)
@@ -77,7 +76,7 @@ fn infantry(scene: &HeadlessScenario) -> usize {
     let entities = scene.sim().entities();
     entities
         .iter_sorted()
-        .filter(|&(id, e)| e.category() == EntityCategory::Infantry && entities.is_object_alive(id))
+        .filter(|&(id, e)| e.category().is_infantry() && entities.is_object_alive(id))
         .count()
 }
 

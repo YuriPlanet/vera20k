@@ -48,7 +48,6 @@
 //! - Part of sim/ — sim/radio, sim/mission, sim/movement, sim/world.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
-use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::components::BaleDepositEvent;
@@ -63,7 +62,6 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::ares_tiberium_storage::ares_deposit_tiberium;
-use crate::sim::ares_tiberium_storage::give_tiberium;
 use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::building_art::clear_building_anim_slot;
 use crate::sim::building_upgrades::BuildingUpgradeArtNames;
@@ -83,7 +81,7 @@ use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
@@ -747,7 +745,7 @@ pub(crate) fn per_cell_release_dock_contact(
                 .radio_contacts
                 .slot(0)
                 .and_then(|contact| substrate.entities.get(contact))
-                .filter(|contact| contact.category() == EntityCategory::Structure)
+                .filter(|contact| contact.category().is_structure())
                 .and_then(|contact| interner.object_type(contact.type_ref(), rules))
                 .is_some_and(|building| {
                     if weeder {
@@ -1011,9 +1009,8 @@ fn epilogue(
 /// drained slot, paid to the unload building's owner (`vt+0x3C`): the
 /// slot's amount, then the purifier bonus
 /// `P × PurifierBonus × amount` when it is above zero, where P counts the
-/// owner's purifiers plus `AIVirtualPurifiers[difficulty]` for a computer
-/// house outside the campaign (`0x0073E3D5..0x0073E408`) — or `[VeraAIBrain]
-/// VirtualPurifiers=` for a Brutal VERA commander (`effective_purifier_count`).
+/// owner's purifiers and any Original AI difficulty bonus. The recorded
+/// economy is resolved by `effective_purifier_count`.
 /// A slave's deposit pays its master the same way (`0x00522D71..0x00522E36`).
 ///
 /// A `Weeder=` unloader takes the other arm (`0x0073E474`): `GiveWeed` adds
@@ -1110,11 +1107,11 @@ pub(crate) fn pay_refinery_owner(
     } else {
         use crate::util::native_x87::MaskedX87Ordering;
         let slot = usize::from(slot.0);
-        give_tiberium(
+        crate::sim::ares_tiberium_storage::give_stock_harvest(
             entities, interner, session, houses, owner, amount, slot, rules,
         );
         if X87::compare(X87::load_f32(bonus), X87::load_i32(0)) == MaskedX87Ordering::Greater {
-            give_tiberium(
+            crate::sim::ares_tiberium_storage::give_stock_harvest(
                 entities, interner, session, houses, owner, bonus, slot, rules,
             );
         }

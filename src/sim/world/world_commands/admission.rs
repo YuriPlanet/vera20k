@@ -277,6 +277,15 @@ pub fn can_issue_local_command_with(
     command: &Command,
     rules: &RuleSet,
 ) -> bool {
+    // VERA: the computer plays this player's House, and they look on.
+    if control
+        .local_command_house()
+        .and_then(|house| houses.get(&house))
+        .is_some_and(|house| house.stand_in().is_some())
+        && !crate::sim::stand_in::player_still_gives(command)
+    {
+        return false;
+    }
     if !session.has_custom_control_grants()
         || matches!(
             command,
@@ -596,7 +605,9 @@ fn resolve_command_subject<'a>(
         | Command::Cheer
         | Command::ModuleMessage { .. }
         | Command::DropshipLoadout { .. }
-        | Command::DropshipDraft { .. } => CommandSubject::Primary(PrimaryHouse),
+        | Command::DropshipDraft { .. }
+        | Command::HandOver { .. }
+        | Command::Presence { .. } => CommandSubject::Primary(PrimaryHouse),
         Command::SellBuilding { entity_id }
         | Command::ToggleRepair { entity_id }
         | Command::SetBuildingOnLine { entity_id, .. }
@@ -726,7 +737,9 @@ fn resolve_native_command_subject(
         | crate::sim::command::VERA_CYCLE_PRODUCER_OPCODE
         | SpecialPlaceRecord::OPCODE => CommandSubject::Primary(FullControl),
         crate::sim::command::VERA_DROPSHIP_LOADOUT_OPCODE
-        | crate::sim::command::VERA_DROPSHIP_DRAFT_OPCODE => CommandSubject::Primary(PrimaryHouse),
+        | crate::sim::command::VERA_DROPSHIP_DRAFT_OPCODE
+        | crate::sim::command::VERA_HAND_OVER_OPCODE
+        | crate::sim::command::VERA_PRESENCE_OPCODE => CommandSubject::Primary(PrimaryHouse),
         // Only decoded receivers above may execute synchronized records.
         _ => CommandSubject::Refused,
     }

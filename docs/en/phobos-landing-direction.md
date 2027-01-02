@@ -40,6 +40,10 @@ AircraftDockingDir.DefaultToPoseDir=no
 
 ## Behaviour
 
+An aircraft that belongs to a spawner, such as a Carrier's Hornet or a
+Destroyer's Osprey, lands facing the way the spawner faces at that moment. This
+comes before every key on this page.
+
 A building's dock heading wins over the aircraft's `LandingDir`. VERA finds
 the dock slot from the aircraft's slot-0 radio contact and the building's contact
 slot for that aircraft; a missing or unknown slot reads the building's slot-0
@@ -129,6 +133,8 @@ Regression tests: `phobos_reads_landing_and_docking_directions`,
 `nonpositive_docks_leave_no_docking_direction`,
 `aircraft_docking_dir_alone_is_slot_zero`,
 `building_slot_direction_overrides_the_aircraft_landing_dir`,
+`a_spawned_aircraft_lands_facing_as_its_spawner_does`,
+`a_returning_hornet_lands_facing_as_its_carrier_does_with_phobos`,
 `aircraft_landing_dir_is_a_256_way_heading`,
 `positive_landing_dir_applies_to_non_airport_bound_aircraft`,
 `negative_landing_dir_on_a_non_airport_bound_aircraft_keeps_current_heading`,
@@ -149,7 +155,6 @@ Regression tests: `phobos_reads_landing_and_docking_directions`,
 - `AircraftDockingDir.DefaultToPoseDir` is read only while Phobos is on. An
   ART-only override does not enable Phobos by itself; the mod needs the global
   key or `[General] Phobos=yes`, as with other ART-only Phobos keys.
-- The spawner-owner branch of `AircraftExt::GetLandingDir` is not ported.
 - Production exit and Grand Opening run before HELLO links the new aircraft, so
   they see the slot-0 fallback; per-slot `AircraftDockingDirN` applies once the
   aircraft has a dock slot.

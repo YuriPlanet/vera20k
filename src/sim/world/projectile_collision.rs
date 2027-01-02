@@ -234,7 +234,7 @@ impl ProjectileCollisionWorld<'_> {
                             distance: self
                                 .target_distance(location, projectile.target())
                                 .expect("represented impact target"),
-                            building_offset: target.category() == EntityCategory::Structure
+                            building_offset: target.category().is_structure()
                                 && object_type
                                     .is_some_and(|kind| kind.target_coord_offset() != [0; 3]),
                         }
@@ -423,7 +423,7 @@ impl ProjectileCollisionWorld<'_> {
                     // as it was.
                     if let Some(reflected) = crate::sim::projectile::projectile_slope_reflect_double(
                         motion.velocity,
-                        slope,
+                        crate::map::voxel_slope::ramp_row(slope, self.rules.phobos()),
                         projectile.collision().elasticity_bits,
                     ) {
                         motion.velocity = reflected;
@@ -594,6 +594,14 @@ impl ProjectileCollisionWorld<'_> {
             return true;
         }
         if projectile.collision().level {
+            // `0x00468D08` asks the cell the shot enters. Phobos
+            // `BulletClass_ShouldExplode_Obstacles` (hook `0x00468C86`) asks
+            // the cell the shot was in, so it bursts one step later.
+            let cell = if self.rules.phobos() {
+                self.previous_cell(projectile)
+            } else {
+                cell
+            };
             // Cell ctor47BC11 stores DWORD 0xFFFF; ordinary IsoMap loading
             // rejects/reconstructs the dummy, and Recalc skips it entirely.
             let tile = match &cell {
@@ -626,7 +634,7 @@ impl ProjectileCollisionWorld<'_> {
         let (location, building) = match target {
             ProjectileTarget::Entity(id) => {
                 let target = self.entities.get(id)?;
-                let building = (target.category() == EntityCategory::Structure)
+                let building = (target.category().is_structure())
                     .then(|| self.interner.object_type(target.type_ref(), self.rules))
                     .flatten()
                     .map(|kind| {
@@ -645,16 +653,9 @@ impl ProjectileCollisionWorld<'_> {
         ))
     }
 
-    fn cliff_wall(&self, projectile: &Projectile, candidate: ProjectileCoord) -> bool {
-        use crate::sim::combat::line_of_fire::{
-            CellObstructionProbe, LineOfFireInputs, LineOfFireParties, LineOfFireShot,
-            cell_blocks_line_of_fire,
-        };
-        // Shared468BB0 resolves the three retained inputs before4CC360.
-        // Source/target use565730; previous and sampled queries use5657A0.
-        let source = self.cell(projectile.launch_origin());
-        let target = self.cell(projectile.launch_target());
-        let previous = if self.terrain.is_some() {
+    /// The cell `projectile` was in before this step.
+    fn previous_cell(&self, projectile: &Projectile) -> CellRef<'_> {
+        if self.terrain.is_some() {
             get_cellclass_fallback(
                 self.terrain,
                 i32::from(projectile.previous_cell().0),
@@ -668,7 +669,19 @@ impl ProjectileCollisionWorld<'_> {
             CellRef::Dummy {
                 cell: self.dummy.clone(),
             }
+        }
+    }
+
+    fn cliff_wall(&self, projectile: &Projectile, candidate: ProjectileCoord) -> bool {
+        use crate::sim::combat::line_of_fire::{
+            CellObstructionProbe, LineOfFireInputs, LineOfFireParties, LineOfFireShot,
+            cell_blocks_line_of_fire,
         };
+        // Shared468BB0 resolves the three retained inputs before4CC360.
+        // Source/target use565730; previous and sampled queries use5657A0.
+        let source = self.cell(projectile.launch_origin());
+        let target = self.cell(projectile.launch_target());
+        let previous = self.previous_cell(projectile);
         let los = LineOfFireInputs {
             overlay_grid: self.overlays,
             overlay_registry: Some(self.rules.overlay_registry()),
@@ -929,6 +942,69 @@ mod tests {
         }
     }
 
+    /// A shell asks a cell for its building (`0x0047C520`) and its nearest
+    /// object (`0x0047C3D0`) through one list, so a wreck or body that
+    /// something stands before is found by neither.
+    #[test]
+    fn a_shell_meets_only_casualties_still_linked_in_their_cell() {
+        let (casualty, tank) = (1, 2);
+        for category in [EntityCategory::Structure, EntityCategory::Infantry] {
+            for (ahead, dead) in [(false, false), (false, true), (true, false), (true, true)] {
+                let mut sim = Simulation::new();
+                install_common_raw_terrain(&mut sim, 4, 4, 0, None);
+                insert_entity(&mut sim, casualty, category);
+                let position = &mut sim.substrate.entities.get_mut(casualty).unwrap().position;
+                position.set_sub_x_for_test(SimFixed::from_num(8));
+                position.set_sub_y_for_test(SimFixed::from_num(8));
+                insert_entity(&mut sim, tank, EntityCategory::Unit);
+                let mut list = |id, category| {
+                    let order = CellListInsertion::from_category(category);
+                    let ground = MovementLayer::Ground;
+                    sim.substrate.occupancy.add(2, 3, id, ground, None, order);
+                };
+                list(casualty, category);
+                if ahead {
+                    list(tank, EntityCategory::Unit);
+                }
+                if dead {
+                    sim.substrate
+                        .entities
+                        .health_mut_for_test(casualty)
+                        .unwrap()
+                        .set_for_test(0);
+                    let rules = RuleSet::empty_for_test();
+                    sim.notify_pointer_expired(casualty, UninitContext::new(rules));
+                }
+                let collision = world(
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.house_alliances,
+                    sim.map.resolved_terrain.as_ref(),
+                    &sim.map.shared_cell_dummy,
+                    sim.map.overlay_grid.as_ref(),
+                    &sim.ares_firestorm,
+                );
+                let cell = collision.cell(ProjectileCoord::new(2 * 256 + 128, 3 * 256 + 128, 0));
+                let found = if category.is_structure() {
+                    collision.building(&cell)
+                } else {
+                    collision
+                        .nearest(&cell)
+                        .map(|(id, _)| id)
+                        .filter(|&id| id == casualty)
+                };
+                let linked = !(ahead && dead);
+                assert_eq!(
+                    found,
+                    linked.then_some(casualty),
+                    "{category:?} ahead={ahead} dead={dead}"
+                );
+            }
+        }
+    }
+
     fn coord(row: &Value, key: &str, default: [i32; 3]) -> ProjectileCoord {
         let values = row
             .get(key)
@@ -1173,7 +1249,7 @@ mod tests {
                     coord(target, "coord", [640, 640, 500]),
                     category,
                 );
-                let name = if category == EntityCategory::Structure {
+                let name = if category.is_structure() {
                     "BUILD"
                 } else if target["rocket"].as_bool().unwrap_or(false) {
                     if target["dmisl"].as_bool().unwrap_or(false) {
@@ -1191,7 +1267,7 @@ mod tests {
                     .get_mut_with_status_for_test(2)
                     .unwrap();
                 entity.set_type_ref_for_test(type_ref);
-                if category == EntityCategory::Structure {
+                if category.is_structure() {
                     // Construction stamps the type's ART `Foundation=`.
                     entity
                         .seldom
@@ -1399,7 +1475,7 @@ mod tests {
             .unwrap();
             // Construction stamps the type's foundation on each building.
             for entity in sim.substrate.entities.values_mut() {
-                if entity.category() == EntityCategory::Structure {
+                if entity.category().is_structure() {
                     entity
                         .seldom
                         .type_facts
@@ -1854,7 +1930,7 @@ mod tests {
                 &mut restored.metallic_debris,
                 &mut restored.terrain_speed_config,
                 terrain_template,
-                crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
+                crate::sim::pathfinding::TerrainSpeedConfig::default(),
                 &runtime.resources.rules,
             );
             restored
@@ -2008,6 +2084,51 @@ mod tests {
         }
     }
 
+    /// A shell falling onto a straight ramp leaves its surface as a mirror
+    /// would send it, so Phobos' flatter ramp throws it higher.
+    #[test]
+    fn a_shell_leaves_a_ramp_at_the_phobos_angle() {
+        use crate::util::native_x87::NativeF64Bits;
+        let mut sim = Simulation::new();
+        install_common_raw_terrain(&mut sim, 8, 8, 0, None);
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+        terrain.cell_mut_for_test(2, 2).unwrap().slope_type = 1;
+        let mut shot = gsi_05_02_projectile(1, None);
+        shot.origin = ProjectileCoord::new(640, 640, 500);
+        shot.collision.elasticity_bits = 1.0_f64.to_bits();
+        sim.projectiles.spawn(100, shot);
+        let shot = sim.projectiles.get(100).unwrap();
+        let bits = |v: f64| NativeF64Bits::from_bits(v.to_bits());
+        let bounce = |phobos: bool| {
+            let mut rules = RuleSet::empty_for_test().clone();
+            rules.set_phobos_for_test(phobos);
+            let mut world = world(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.house_alliances,
+                sim.map.resolved_terrain.as_ref(),
+                &sim.map.shared_cell_dummy,
+                sim.map.overlay_grid.as_ref(),
+                &sim.ares_firestorm,
+            );
+            world.rules = &rules;
+            let motion = ProjectileCollisionMotion {
+                candidate: [bits(640.0), bits(640.0), bits(0.0)],
+                velocity: [bits(0.0), bits(0.0), bits(-100.0)],
+            };
+            let (motion, impact) = world.ordinary_geometry(shot, motion);
+            assert!(impact);
+            motion
+                .velocity
+                .map(|v| f64::from_bits(v.bits()).round() as i32)
+        };
+        // 100 along twice the ramp's angle: 29.3 and 21.4 degrees.
+        assert_eq!(bounce(false), [-85, 0, 52]);
+        assert_eq!(bounce(true), [-68, 0, 73]);
+    }
+
     #[test]
     fn ordinary_geometry_uses_native_double_and_integer_boundaries() {
         use crate::util::native_x87::NativeF64Bits;
@@ -2125,6 +2246,60 @@ mod tests {
                 row["result_velocity_bits"],
                 "native reflection{index}: {row}"
             );
+        }
+    }
+
+    /// A `Level=` shot on its way from land to water and back: the original
+    /// asks the cell it is entering (`0x00468D08`), Phobos the cell it was in
+    /// (hook `0x00468C86`).
+    #[test]
+    fn a_level_shot_asks_the_cell_it_leaves_with_phobos() {
+        const WATER: (u16, u16) = (4, 2);
+        const LAND: (u16, u16) = (3, 2);
+        let mut sim = Simulation::new();
+        install_common_raw_terrain(&mut sim, 8, 8, 0, None);
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+        terrain.set_projectile_water_set_base(500);
+        for x in 0..8 {
+            for y in 0..8 {
+                let water = (x, y) == WATER;
+                terrain.cell_mut_for_test(x, y).unwrap().final_tile_index =
+                    if water { 500 } else { 0 };
+            }
+        }
+        sim.projectiles.spawn(100, gsi_05_02_projectile(1, None));
+        let mut projectile = sim.projectiles.get(100).unwrap().clone();
+        for (level, phobos) in [(true, false), (true, true), (false, false), (false, true)] {
+            projectile.collision_mut_for_test().level = level;
+            let mut rules = crate::rules::ruleset::RuleSet::empty_for_test().clone();
+            rules.set_phobos_for_test(phobos);
+            for (from, to) in [(LAND, WATER), (WATER, LAND), (WATER, WATER), (LAND, LAND)] {
+                let candidate = ProjectileCoord::new(
+                    i32::from(to.0) * 256 + 128,
+                    i32::from(to.1) * 256 + 128,
+                    100,
+                );
+                projectile.set_position_for_test(candidate);
+                projectile.set_previous_cell_for_test((from.0 as i16, from.1 as i16));
+                let mut world = world(
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.house_alliances,
+                    sim.map.resolved_terrain.as_ref(),
+                    &sim.map.shared_cell_dummy,
+                    sim.map.overlay_grid.as_ref(),
+                    &sim.ares_firestorm,
+                );
+                world.rules = &rules;
+                let asked = if phobos { from } else { to };
+                assert_eq!(
+                    world.shared(&projectile, candidate),
+                    level && asked != WATER,
+                    "Level {level} Phobos {phobos} {from:?} to {to:?}"
+                );
+            }
         }
     }
 }

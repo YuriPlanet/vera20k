@@ -73,11 +73,11 @@ use std::collections::BTreeMap;
 
 use crate::sim::world::FrameEffects;
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::spawn_named_anim;
 use crate::sim::combat::TargetKind;
+use crate::sim::combat::in_range::RangeMemo;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::kamikaze::KamikazeTracker;
@@ -104,6 +104,9 @@ pub use vera20k_sim_world::sim::spawn_manager_state::{
     SpawnManagerMode, SpawnManagerState, SpawnSlot, SpawnSlotState,
 };
 
+#[cfg(all(test, tests_sim_p_s))]
+#[path = "spawn_manager_bridge_tests.rs"]
+mod bridge_tests;
 #[cfg(all(test, tests_sim_p_s))]
 #[path = "spawn_manager_oracle_tests.rs"]
 mod oracle_tests;
@@ -263,7 +266,7 @@ impl ObjectSubstrate {
         let Some(entity) = self
             .entities
             .get(child)
-            .filter(|entity| entity.category() == EntityCategory::Aircraft)
+            .filter(|entity| entity.category().is_aircraft())
         else {
             return;
         };
@@ -299,6 +302,21 @@ impl ObjectSubstrate {
     }
 }
 
+/// The `Spawns=` aircraft of a type that is built with a SpawnManager.
+pub(crate) fn manager_spawn_type<'r>(
+    obj: &'r crate::rules::object_type::ObjectType,
+    rules: &RuleSet,
+) -> Option<&'r str> {
+    let spawns = obj.spawns.as_deref()?;
+    if obj.spawns_number <= 0 {
+        return None;
+    }
+    // TechnoType ReadINI714E9E resolves Spawns through AircraftType67BD30; an unresolved
+    // name leaves the pointer null and no manager is created.
+    rules.object_in_category(crate::rules::object_type::ObjectCategory::Aircraft, spawns)?;
+    Some(spawns)
+}
+
 /// Build the manager state for a freshly constructed parent.
 ///
 /// Mirrors `TechnoClass::Init_Managers` (`0x006F3FF4`): the manager exists iff
@@ -314,16 +332,7 @@ pub fn init_spawn_manager(
     interner: &mut crate::sim::intern::StringInterner,
     frame: u32,
 ) -> Option<Box<SpawnManagerState>> {
-    let spawn_type_name = obj.spawns.as_deref()?;
-    if obj.spawns_number <= 0 {
-        return None;
-    }
-    // TechnoType ReadINI714E9E resolves Spawns through AircraftType67BD30; an unresolved
-    // name leaves the pointer null and no manager is created.
-    rules.object_in_category(
-        crate::rules::object_type::ObjectCategory::Aircraft,
-        spawn_type_name,
-    )?;
+    let spawn_type_name = manager_spawn_type(obj, rules)?;
 
     let missile_family = rules.missile_spawn.family_of(spawn_type_name);
     // The node flag and the post-launch wait: the three Rules families, and
@@ -372,7 +381,7 @@ pub(crate) fn phobos_powered_kill_spawns(
         return;
     }
     let applies = match sim.substrate.entities.get(owner_id) {
-        Some(entity) if entity.category() == EntityCategory::Structure => {
+        Some(entity) if entity.category().is_structure() => {
             let Some(object) = sim.interner.object_type(entity.type_ref(), rules) else {
                 return;
             };
@@ -409,6 +418,8 @@ pub(crate) fn spawn_manager_ai(
         // The native range check (0x006B7B43) runs only on leaving Idle.
         // Check again before the wing can renew a pursuit or turn back
         // from its return flight. A cleared target uses the normal recall.
+        // Only the distance counts: a carrier that passes a bridge does not
+        // call its wing back.
         let manager = host.manager_ref();
         if rules.general.fix_original_bugs
             && manager.update_timer().expired(host.frame())
@@ -420,9 +431,9 @@ pub(crate) fn spawn_manager_ai(
                 .substrate
                 .entities
                 .get(id)
-                .is_some_and(|entity| entity.category() != EntityCategory::Structure)
+                .is_some_and(|entity| !entity.category().is_structure())
             && !host.pool_is_spawn_missile()
-            && !host.can_fire_at(target)
+            && !host.wing_reaches(target)
         {
             clear_all_targets(&mut host);
         }
@@ -755,6 +766,48 @@ impl<'a, 'c> WorldSpawn<'a, 'c> {
         let owner = self.sim.substrate.entities.get(self.owner_id)?;
         self.sim.object_type(owner.type_ref(), rules)
     }
+
+    /// Whether the target is still in the carrier's range for aircraft that
+    /// are out.
+    fn wing_reaches(&self, target: TargetKind) -> bool {
+        self.selected_weapon_reaches(target, &mut RangeMemo::for_launched_wing(), None)
+    }
+
+    fn selected_weapon_reaches(
+        &self,
+        target: TargetKind,
+        memo: &mut RangeMemo,
+        world: Option<&crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld<'_>>,
+    ) -> bool {
+        let rules = self.context.rules();
+        let Some(terrain) = self.sim.map.resolved_terrain.as_ref() else {
+            return false;
+        };
+        let sim = &*self.sim;
+        crate::sim::combat::in_range::can_fire_at_target_kept(
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.map.overlay_grid.as_ref(),
+            sim.session.binary_frame(),
+            rules,
+            &sim.interner,
+            self.owner_id,
+            &target,
+            terrain,
+            Some(&sim.house_alliances),
+            &crate::sim::combat::line_of_fire::LineOfFireInputs {
+                overlay_grid: sim.map.overlay_grid.as_ref(),
+                overlay_registry: self.context.registry(),
+                alliances: Some(&sim.house_alliances),
+                buildings: Some(crate::sim::combat::line_of_fire::CellBuildings::of(
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                )),
+            },
+            memo,
+            world,
+        )
+    }
 }
 
 impl SpawnPool for WorldSpawn<'_, '_> {
@@ -828,6 +881,10 @@ impl SpawnFill for WorldSpawn<'_, '_> {
 }
 
 impl SpawnHost for WorldSpawn<'_, '_> {
+    fn holds_at_launch_cell(&self) -> bool {
+        self.context.rules().phobos()
+    }
+
     fn pool_is_cmisl(&self) -> bool {
         let rules = self.context.rules();
         cmisl_pool(&self.sim.interner, rules, self.manager_ref().spawn_type())
@@ -907,32 +964,13 @@ impl SpawnHost for WorldSpawn<'_, '_> {
     fn can_fire_at(&mut self, target: TargetKind) -> bool {
         // Unit's vt+0x3AC is `TechnoClass::CanFireAtTarget @ 0x006F7780`
         // (InRange with the selected weapon).
-        let rules = self.context.rules();
-        let Some(terrain) = self.sim.map.resolved_terrain.as_ref() else {
-            return false;
-        };
         let sim = &*self.sim;
-        crate::sim::combat::can_fire_at_target(
-            &sim.substrate.entities,
-            &sim.terrain_objects,
-            sim.map.overlay_grid.as_ref(),
-            sim.session.binary_frame(),
-            rules,
-            &sim.interner,
-            self.owner_id,
-            &target,
-            terrain,
-            Some(&sim.house_alliances),
-            &crate::sim::combat::line_of_fire::LineOfFireInputs {
-                overlay_grid: sim.map.overlay_grid.as_ref(),
-                overlay_registry: self.context.registry(),
-                alliances: Some(&sim.house_alliances),
-                buildings: Some(crate::sim::combat::line_of_fire::CellBuildings::of(
-                    &sim.substrate.occupancy,
-                    &sim.substrate.entities,
-                )),
-            },
-        )
+        let selection_world = crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+            houses: &sim.houses,
+            bombs: &sim.bombs,
+            occupancy: Some(&sim.substrate.occupancy),
+        };
+        self.selected_weapon_reaches(target, &mut RangeMemo::default(), Some(&selection_world))
     }
 
     fn child_ammo(&self, child: u64) -> i32 {
@@ -1022,9 +1060,10 @@ impl SpawnHost for WorldSpawn<'_, '_> {
         // (`0x00414310`) reaches Object's class +1AC query (`0x005F4F1B`),
         // AircraftClass::Can_Enter_Cell, which can refuse it. The request
         // keeps the owner's coarse level; a `MissileSpawn=` type keeps its Z
-        // whole (`unlimbo_z`), an aircraft's is replaced. A placed child snaps
-        // its body to the direction (`0x006F6DAA`). The original ignores the
-        // answer: a refused child stays in limbo where it was.
+        // whole (`unlimbo_z`), an aircraft's is replaced unless Ares is on. A
+        // placed child snaps its body to the direction (`0x006F6DAA`). The
+        // original ignores the answer: a refused child stays in limbo where it
+        // was.
         let Some(mut requested) = self
             .sim
             .substrate
@@ -1045,7 +1084,8 @@ impl SpawnHost for WorldSpawn<'_, '_> {
             self.sim.object_placement_scope_depth(),
             &self.sim.substrate.occupancy,
             &self.sim.substrate.raw_cell_occupation,
-            &mut self.sim.substrate.entities, &mut self.sim.substrate.slave_managers,
+            &mut self.sim.substrate.entities,
+            &mut self.sim.substrate.slave_managers,
             &self.sim.interner,
             &self.sim.terrain_objects,
             &self.sim.session,
@@ -1157,14 +1197,14 @@ impl SpawnHost for WorldSpawn<'_, '_> {
                         return requested;
                     };
                     if let Some(entity) = self.sim.substrate.entities.get(id) {
-                        if entity.category() == EntityCategory::Structure {
+                        if entity.category().is_structure() {
                             return requested;
                         }
                         // A moving Foot can supply its next waypoint, and
                         // a departing plane can reject the object order
                         // altogether, leaving Retreat to aim the rocket.
                         if !attack_cell
-                            && entity.category() != EntityCategory::Aircraft
+                            && !entity.category().is_aircraft()
                             && !entity.locomotor.as_ref().is_some_and(|loco| {
                                 loco.jumpjet_runtime().is_some()
                                     && entity.navigation.nav_com().is_some()
@@ -1191,10 +1231,31 @@ impl SpawnHost for WorldSpawn<'_, '_> {
                 let (rx, ry) = adjacent_cell(owner.position.rx(), owner.position.ry(), direction);
                 Some(crate::sim::components::NavTargetRef::cell(rx, ry))
             }
-            // The NavCom is the owner itself, so the child heads for the
-            // owner's vt+0x4C: a moving carrier's destination, a standing
-            // one's center.
-            SpawnDestination::Owner => Some(TargetKind::Entity(self.owner_id).into()),
+            SpawnDestination::Owner => {
+                let Some((owner, status)) =
+                    self.sim.substrate.entities.get_with_status(self.owner_id)
+                else {
+                    return;
+                };
+                // An aircraft rejects an airborne object as a destination.
+                // Ares recalls it to the carrier's current cell instead.
+                // Each recall follows the carrier as it moves.
+                if rules.ares()
+                    && crate::sim::movement::air_movement::is_high_flying(
+                        owner,
+                        status,
+                        self.sim.map.resolved_terrain.as_ref(),
+                        Some((rules, &self.sim.interner)),
+                    )
+                {
+                    Some(crate::sim::components::NavTargetRef::cell(
+                        owner.position.rx(),
+                        owner.position.ry(),
+                    ))
+                } else {
+                    Some(TargetKind::Entity(self.owner_id).into())
+                }
+            }
         };
         self.sim
             .assign_aircraft_destination(child, destination, rules, self.context.effects());

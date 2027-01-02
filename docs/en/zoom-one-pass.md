@@ -262,9 +262,11 @@ Left:
 
 The `hd_art` / `hd_terrain` / `hd_voxel` redraws over the magnified frame are
 gone (pipelines, piece types, colour-match gates, inferred light); the world
-blitters sample the HD art themselves. The pack, its loading, `HdArt=` and
-`hd_switch` stay. Light, Z, palette rows, house ramps and silhouettes are
-the 1x pixel's in every case; only the colour (or voxel index) is HD.
+blitters sample the HD art themselves. The pack, its loading, `HdArtWithPack=`
+and `hd_switch` stay. Light, Z, palette rows and house ramps are the 1x pixel's
+in every case; the colour (or voxel index) is HD, and so are the outlines of
+SHP frames, of pack pictures that bring their own and of voxel units, and
+their shadows (docs/en/hd-art.md "Outlines and shadows", "HD voxels").
 
 - **One hook.** `hd_art::bind_hd_twins(device, queue, batch, sprites, tiles,
   overlays, camera_zoom, hd_art_on)`, once a frame before the world's
@@ -272,7 +274,7 @@ the 1x pixel's in every case; only the colour (or voxel index) is HD.
   is on and the device is not the WebGL2 fallback (`hd_art::twins_on`); off,
   every page has its 1x binding back. Picture twins keep
   `SpriteAtlas::bind_one_pass_hd`.
-- **Twins.** Every twin has two levels, 2x and 1x (box-filtered,
+- **Twins.** An RGBA twin has two levels, 2x and 1x (box-filtered,
   premultiplied by the 1x coverage), sampled linearly at
   lod = log2(twin texels per target pixel) from the UV derivatives, so a zoom
   between 1 and 2 blends them and 2 or more magnifies level 0 bilinearly.
@@ -283,17 +285,21 @@ the 1x pixel's in every case; only the colour (or voxel index) is HD.
   demand list from `SpriteAtlas::get`), read from `<pack>/<hash>.png` by the
   pack reader threads (`render::hd_loader`, 256 in flight; at once in a
   capture), and once back (32 MiB of pictures a frame) put on an HD page of
-  the sprite atlas
-  (at most 4 of 2048 px, each with a 4096 twin): the 1x indices at its place,
-  bound like an indexed page (palette rows at 0, indices at 3) with the twin
-  at 4 and a linear sampler (`BatchRenderer::create_shp_hd_binding`).
+  the sprite atlas (at most 5 of 2048 px): two planes of 4096, a palette
+  index and a colour for each 2x texel, which the readers make from the frame
+  and its picture (`hd_outline::compose`). It is bound like an indexed page
+  (palette rows at 0, indices at 3) with the colours at 4
+  (`BatchRenderer::create_shp_hd_binding`).
   `SpriteAtlas::get` then hands out the 1x entry moved to that page, so every
-  draw that binds a page reads it. The twin stores the art against the
-  pack's `reference.pal` at each texel's 1x index (`compose_shp_twin`):
-  difference halved around 128, or for 16..31 the peak ratio over 2.5;
-  `sprite_source.wgsl` `shp_hd_color` adds it to (or scales) the row's own
-  colour, the old redraw's theater/house correction. Frames never move once
-  placed; past 4 pages they stay 1x.
+  draw that binds a page reads it. The colours are the art against the
+  pack's `reference.pal` at each texel's own index: difference halved around
+  128, or for 16..31 the peak ratio over 2.5, with the frame's smooth cover
+  for alpha; `sprite_source.wgsl` `shp_hd_texel` adds it to (or scales) the
+  row's own colour, the old redraw's theater/house correction, and
+  `shp_hd_color` averages the texels under a target pixel. Shadow frames have
+  pages of their own, with their cover alone (at most 5, 16 MiB each). When
+  all are full, frames not drawn for ten seconds give up their room
+  (`hd_shelves::Shelves`).
 - **Tiles and overlays** (`hd_terrain::RgbaTwin`): with a pack, each atlas
   keeps its 1x RGBA and makes a same-layout twin the first frame it is on
   (each picture doubled, nearest), then every picture takes its
@@ -305,24 +311,21 @@ the 1x pixel's in every case; only the colour (or voxel index) is HD.
   atlas binds the twin as an RGBA HD binding (`create_picture_hd_binding`
   with its own index plane and the page as the 1x page). A twin past the
   device's texture limit is left out (logged); the page stays 1x.
-- **Voxels**: the unit atlas and the pose cache bind their HD index pages
-  (`VxlHd`) at group 1 binding 1 beside the 1x page once they exist
-  (`BatchRenderer::bind_unit_atlas_hd`); `sprite_voxel_shader.wgsl`
-  `voxel_byte_at` (also the packed voxel raster) reads the HD index while
-  `camera.zoom > 1`, the 1x one where the HD index is 0 or the 1x one is.
-  Not tied to the HD switch, and no hook.
+- **Voxels** use group 1 binding 1 for double-resolution indices.
+  Above 100% zoom the ordinary and packed paths use the same coverage.
+  A zero index in an HD image is transparent. A native-only draw binds
+  a one-pixel placeholder, so the shader reads its native image at every
+  zoom. See [HD voxels](hd-art.md#hd-voxels).
 - **Packed SHP sources** sample the twin texel under their UV
-  (`source_color_at`); other texel-load callers (`terrain_edit`) read the
-  twin texel at the index texel's top-left.
+  (`source_color_at`); an SHP HD page's texels are averaged there too
+  (`shp_hd_color`, or four of them in a windowed replay).
 
 Visible differences from the redraw: HD art shows wherever the 1x frame
 draws, also under units, effects and fog edges that the colour gate used to
 skip; light comes from the blit's own palette light, not a ratio inferred
 from the composed pixel (so cell light and shadows step per world pixel, not
-between HD pixels); silhouettes are the 1x ones at HD resolution; no debug
-tint on voxels. Residuals: bilinear filtering mixes neighbouring 1x indices'
-differences at index edges; overlay alpha is taken as coverage (opaque
-above half).
+between HD pixels); no debug tint on voxels. Residual: overlay alpha is taken
+as coverage (opaque above half).
 
 ## Status: phase 1 composition
 
@@ -423,7 +426,7 @@ Left:
   `picture_hd_pages`, so `bind_one_pass_hd` leaves its binding alone.
   `PictureHdPage::from_views` and `SpriteAtlas::set_picture_hd_page` have no
   caller left (owned by the picture pages' change).
-- **Posed voxels** (`unit_pose_cache`, its `HdSwitches::poses`) keep their
+- **Posed voxels** (`unit_pose_cache`) keep their
   2x CPU raster. The same approach would fit them: the GPU voxel raster
   (`voxel_gpu`) already draws posed images every frame onto frame pages;
   drawing them at `ceil(zoom)` into an index page bound at group 1
@@ -558,13 +561,22 @@ pictures stream like a 3D game's textures (`render::picture_stream`):
   `PictureHdPage::empty` (colour with `page_levels(scale)` mips, R8 index
   plane, RG8 house layer, `COPY_DST`) and bound through
   `create_picture_hd_binding` as new pages among the atlas's pages (and in
-  `picture_pages`). Budget 1 GiB (`VERA_PICTURE_HD_BUDGET_MB`), about 36
-  MiB a page. Full: the page whose last use is oldest, and not this or the
-  last frame, is emptied (its frames idle again, their keys back on their
-  game-pixel entries) and reused, made again for another scale if need be;
-  a tile with no evictable page waits until the next eviction or summary.
-  A frame wider or taller than a page (512 game pixels at 4x, 256 at 8x)
-  stays at game pixels (logged once per file).
+  `picture_pages`). Every HD picture stream (this one and the HD voxel
+  pictures) shares a combined budget: 512 MiB on desktop (256 MiB on a
+  shared-memory desktop GPU), 512 MiB Android, 384 MiB Horizon. Each stream
+  is capped at 512 MiB on desktop, 256 MiB on shared-memory desktop or
+  Android, 192 MiB Horizon; `VERA_PICTURE_HD_BUDGET_MB` overrides both caps
+  with that many MiB per stream and in total, about 36 MiB a page. Full: the
+  page whose last use is
+  oldest, and not this or the last frame, is emptied (its frames idle again,
+  their keys back on their game-pixel entries) and reused, made again for
+  another scale if need be; a tile with no evictable page waits until the
+  next eviction or summary. Page creation runs in a wgpu `OutOfMemory` error
+  scope; an OOM releases the stream's HD pages, keeps the game-pixel entries
+  and never reaches the fatal uncaptured-error handler, and a one-time silent
+  in-match message tells the player. A frame wider or
+  taller than a page (512 game pixels at 4x, 256 at 8x) stays at game pixels
+  (logged once per file).
 - **Summary**: every 600 frames while anything is held or waiting, one
   line: pages, MiB of the budget, frames HD, decoding, wanted.
 - **Capture** (`VERA20K_HD_CAPTURE_ZOOM`): the hook waits for the frame's
@@ -573,13 +585,16 @@ pictures stream like a 3D game's textures (`render::picture_stream`):
   at every zoom.
 - **Tests**: `a_4x_picture_keeps_game_pixels_and_streams_its_own_resolution`
   (picture_atlas), `a_4x_picture_is_paged_at_game_pixels_and_streams_its_resolution`
-  (sprite atlas prepare), `a_full_pool_evicts_its_least_recently_drawn_page`
-  and `a_drawn_frame_is_wanted_then_redirected_with_its_own_offsets`
+  (sprite atlas prepare), `a_full_pool_evicts_its_least_recently_drawn_page`,
+  `a_drawn_frame_is_wanted_then_redirected_with_its_own_offsets`, and the
+  ignored GPU test `hd_page_oom_through_upload_retires_pages_and_stops_stream`
   (picture_stream).
 
 Expected for the 4x pack: the resident pages are the HD pages' texels over
 16 (about 0.1 G texels, under 1 GB of GPU memory with mips and house
-layer) plus at most the 1 GiB HD budget; load decodes and shrinks each file
+layer) plus at most the 512 MiB desktop combined HD picture budget (256 MiB
+when desktop graphics shares system memory; 512 MiB Android, 384 MiB
+Horizon; shared with HD voxel pictures), which load decodes and shrinks each file
 once, a frame at a time, with no HD packing. Zoomed in, a frame shows its
 game-pixel page magnified until its tile arrives (a few frames for a
 building, longer for a late frame of a long animation, which is decoded

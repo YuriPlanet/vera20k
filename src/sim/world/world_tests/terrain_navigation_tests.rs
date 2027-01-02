@@ -82,7 +82,7 @@ fn dynamic_navigation_publication_composes_structures_bibs_and_bridges() {
         .expect("normal movement zones");
     assert_ne!(
         normal_zones.zone_at(0, 0, MovementLayer::Ground),
-        crate::sim::pathfinding::zone_map::ZONE_INVALID,
+        crate::sim::pathfinding::test_support::ZONE_INVALID,
         "canonical publication must assign a reachable ground cell"
     );
 
@@ -161,7 +161,7 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
             5,
             true,
         );
-        if category == EntityCategory::Unit {
+        if category.is_unit() {
             *entity.seldom.mega_mission =
                 crate::sim::mission::mega_mission::MegaMission::attack_move(Some(
                     crate::sim::combat::TargetKind::Cell(2, 0),
@@ -172,7 +172,7 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
             EntityCategory::Infantry => LocomotorKind::Walk,
             _ => unreachable!("fixture is Foot only"),
         }));
-        if category == EntityCategory::Unit {
+        if category.is_unit() {
             assert!(
                 entity
                     .locomotor
@@ -188,19 +188,22 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
         for _ in 0..41 {
             entity_hot.mission_mut_for_test().count_ai_visit();
         }
-        entity.set_low_bridge_tube_state(Some(LowBridgeTubeMovementState::for_test(
-            TubeId(0),
-            1,
-            DriveCoord {
-                x: 384,
-                y: 128,
-                z: 17,
-            },
-        )));
         let entity_id = entity.stable_id();
         sim.substrate
             .entities
             .insert_with_hot_for_test(entity, entity_hot);
+        sim.substrate.entities.set_low_bridge_tube_state(
+            entity_id,
+            Some(LowBridgeTubeMovementState::for_test(
+                TubeId(0),
+                1,
+                DriveCoord {
+                    x: 384,
+                    y: 128,
+                    z: 17,
+                },
+            )),
+        );
         let entity_status = sim
             .substrate
             .entities
@@ -212,7 +215,7 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
         entity_status
             .lifecycle_mut_for_test()
             .set_cell_marked_for_test(false);
-        if category != EntityCategory::Unit {
+        if !category.is_unit() {
             sim.substrate
                 .entities
                 .attack_target_mut_for_test(entity_id)
@@ -289,7 +292,10 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
                 "{category:?}"
             );
             assert_eq!(hot.mission().queued(), MissionId::NONE, "{category:?}");
-            assert!(entity.low_bridge_tube_state().is_none(), "{category:?}");
+            assert!(
+                sim.substrate.entities.low_bridge_tube_state(1).is_none(),
+                "{category:?}"
+            );
             assert!(status.cell_marked(), "{category:?}");
             assert!(
                 sim.substrate
@@ -297,7 +303,7 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
                     .contains_entity(1, 0, entity.stable_id()),
                 "{category:?} final Tube leaf runs exactly once and restores occupancy"
             );
-            if category == EntityCategory::Unit {
+            if category.is_unit() {
                 assert!(
                     sim.substrate
                         .entities
@@ -359,7 +365,7 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
                 );
             }
         }
-        if category == EntityCategory::Unit {
+        if category.is_unit() {
             // `TESTBUILD` carries `Primary=`/`ThreatPosed=30` so that it stays a
             // legal auto-acquire target: the human-attacker building gate in
             // `TechnoClass::Evaluate_Candidate @ 0x006F85AB` refuses an enemy
@@ -442,7 +448,7 @@ fn gsi_04_10_in_tick_refresh_updates_the_tail_path_before_consumers() {
 fn gsi_04_10_zero_occupation_removal_forces_ground_zone_with_same_walkability() {
     use crate::map::resolved_terrain::zone_class;
     use crate::rules::locomotor_type::MovementZone;
-    use crate::sim::pathfinding::zone_map::ZONE_INVALID;
+    use crate::sim::pathfinding::test_support::ZONE_INVALID;
     use crate::sim::terrain_object::{mark_terrain_occupation, unmark_terrain_occupation};
 
     let mut sim = Simulation::new();
@@ -579,16 +585,19 @@ fn unit_in_tunnel_tube_runs_death_countdown_before_tube_step() {
         true,
     );
     unit.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
-    unit.set_low_bridge_tube_state(Some(LowBridgeTubeMovementState::for_test(
-        TubeId(0),
-        1,
-        DriveCoord {
-            x: 384,
-            y: 128,
-            z: 17,
-        },
-    )));
     sim.substrate.entities.insert_with_hot_for_test(unit, hot);
+    sim.substrate.entities.set_low_bridge_tube_state(
+        1,
+        Some(LowBridgeTubeMovementState::for_test(
+            TubeId(0),
+            1,
+            DriveCoord {
+                x: 384,
+                y: 128,
+                z: 17,
+            },
+        )),
+    );
     sim.substrate
         .entities
         .status_mut_for_test(1)
@@ -651,16 +660,19 @@ fn unit_in_tunnel_tube_frozen_by_temporal_warp_does_not_step_tube() {
     );
     unit.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Teleport));
     unit.seldom.warp_in_extra_delay.keep_until(3);
-    unit.set_low_bridge_tube_state(Some(LowBridgeTubeMovementState::for_test(
-        TubeId(0),
-        1,
-        DriveCoord {
-            x: 384,
-            y: 128,
-            z: 17,
-        },
-    )));
     sim.substrate.entities.insert_with_hot_for_test(unit, hot);
+    sim.substrate.entities.set_low_bridge_tube_state(
+        1,
+        Some(LowBridgeTubeMovementState::for_test(
+            TubeId(0),
+            1,
+            DriveCoord {
+                x: 384,
+                y: 128,
+                z: 17,
+            },
+        )),
+    );
     sim.substrate
         .entities
         .status_mut_for_test(1)
@@ -673,12 +685,7 @@ fn unit_in_tunnel_tube_frozen_by_temporal_warp_does_not_step_tube() {
     sim.advance_tick(&[], Some(&rules), Some(&path), None, 67);
 
     assert!(
-        sim.substrate
-            .entities
-            .get(1)
-            .unwrap()
-            .low_bridge_tube_state()
-            .is_some(),
+        sim.substrate.entities.low_bridge_tube_state(1).is_some(),
         "temporally frozen unit inside a tunnel tube must not exit the tube while frozen"
     );
     assert!(

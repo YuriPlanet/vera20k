@@ -784,6 +784,28 @@ impl IniSection {
         self.read_comma_int_list(key)
     }
 
+    /// Phobos `NullableVector<int>::Read` (`Utilities/TemplateDef.h:2135..2145`):
+    /// `<default>` clears the override; any other present value replaces the
+    /// list, keeping only tokens [`parse_ares_int`] converts; an absent or
+    /// empty read keeps the current nullable.
+    pub(crate) fn read_phobos_nullable_int_list(
+        &self,
+        key: &str,
+        current: Option<Vec<i32>>,
+    ) -> Option<Vec<i32>> {
+        self.read_string_with(key, 2048, current, |_current, raw| {
+            if raw.eq_ignore_ascii_case("<default>") {
+                None
+            } else {
+                Some(
+                    raw.split(',')
+                        .filter_map(|token| parse_ares_int(token.trim()))
+                        .collect(),
+                )
+            }
+        })
+    }
+
     /// Phobos `ValueableVector<double>` (`detail::parse_values<double>`):
     /// comma split, each token through [`parse_phobos_double`], invalid
     /// tokens skipped. Absent/empty keeps `None` (caller falls back to its
@@ -1062,6 +1084,28 @@ impl IniSection {
         })
     }
 
+    /// Phobos `Valueable<PartialVector2D<double>>`
+    /// (`Utilities/TemplateDef.h:290..300`): ReadString(2048), then
+    /// `ReadMultipleDoubles(..., 2)`, whose `MultiParser<double>::Parse`
+    /// (`Utilities/Parser.h:368..407`) splits comma-separated tokens and stops
+    /// at the first token [`parse_phobos_double`] rejects. A one-token read
+    /// changes only X and stores `values = 1`; a rejected read keeps `current`.
+    pub fn read_phobos_partial_double_pair(
+        &self,
+        key: &str,
+        current: PartialDoublePair,
+    ) -> PartialDoublePair {
+        self.read_string_with(key, 2048, current, |current, raw| {
+            let mut fields = [current.low, current.high];
+            let values = scan_partial_double_fields(raw, &mut fields);
+            if values == 0 {
+                return current;
+            }
+            let [low, high] = fields;
+            PartialDoublePair { low, high, values }
+        })
+    }
+
     /// Phobos shares Ares's `Parser<int>::TryParse`, including `$%d`.
     pub fn read_phobos_nullable_int(&self, key: &str, current: Option<i32>) -> Option<i32> {
         self.read_phobos_nullable_with(key, current, parse_ares_int)
@@ -1103,10 +1147,12 @@ impl IniSection {
         })
     }
 
-    /// Phobos `Valueable<ColorStruct>` (`INI_EX::Read3Bytes`, then
-    /// `Parser<BYTE,3>` at `src/Utilities/TemplateDef.h`): a comma-separated
-    /// `R,G,B` needs all three channels inside `0..=255`. Absent, empty and
-    /// rejected text keep the current color.
+    /// Phobos `Valueable<ColorStruct>` (`INI_EX::Read3Bytes` at
+    /// `Utilities/TemplateDef.h:258..273`, then `Parser<BYTE,3>::Parse` at
+    /// `Utilities/Parser.h:70..106,307..337`): three comma-separated channels
+    /// parsed with the `Parser<BYTE>` forms (`$%hu`, `%hxh`, `%hu`) and
+    /// rejected above 255. Absent, empty and rejected text keep the current
+    /// color.
     pub(crate) fn read_phobos_color(&self, key: &str, current: [u8; 3]) -> [u8; 3] {
         self.read_string_with(key, 2048, current, |current, raw| {
             parse_phobos_color(raw).unwrap_or(current)
@@ -2163,6 +2209,17 @@ pub(crate) fn parse_leading_f32(s: &str) -> f32 {
         .unwrap_or(0.0)
 }
 
+/// Kratos `Parser<double>::TryParse`: CRT `sscanf("%f")` followed by a
+/// binary32 multiply by `0.01f` when the raw token contains `%`.
+pub(crate) fn parse_kratos_double(s: &str) -> Option<f64> {
+    let text = s.trim_start_matches(['\t', '\n', '\x0b', '\x0c', '\r', ' ']);
+    let mut value = leading_float_token(text)?.parse::<f32>().ok()?;
+    if s.as_bytes().contains(&b'%') {
+        value *= 0.01_f32;
+    }
+    Some(f64::from(value))
+}
+
 /// CRT `atof` (`0x007C9D66`), the Verses (`0x0075DE39`) and ReadPowerups
 /// (`0x00673FAA`, `0x00673FC2`) route: leading `isspace` bytes skipped, then
 /// the decimal/exponent prefix. Unlike ReadDouble's `%f` route, this retains
@@ -2278,6 +2335,66 @@ impl PartialIntPair {
     }
 }
 
+/// Phobos `PartialVector2D<double>` storage: the two scanned double slots plus
+/// how many the last successful read wrote. `values < 2` means the second slot
+/// is stale, so every ranged consumer must use [`Self::low`] and draw nothing.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PartialDoublePair {
+    pub low: f64,
+    pub high: f64,
+    pub values: u8,
+}
+
+impl PartialDoublePair {
+    /// A one-value spelling: Phobos' `PartialVector2D<double>{ 1.0 }`.
+    pub const fn single(value: f64) -> Self {
+        Self {
+            low: value,
+            high: 0.0,
+            values: 1,
+        }
+    }
+
+    /// `GeneralUtils::GetRangedRandomOrSingleValue`'s non-random arm: the
+    /// consumer takes `low` and draws nothing when this is true.
+    pub fn is_single(&self) -> bool {
+        self.values < 2 || self.low >= self.high
+    }
+}
+
+/// Phobos `MultiParser<double>::Parse` for `PartialVector2D<double>`:
+/// comma-separated tokens, CRTs whitespace trim, `parse_phobos_double` per
+/// token; stops at the first token that does not convert or whose
+/// `sscanf_s("%[^,]")` token reaches 128 bytes (its temporary buffer is 0x80).
+fn scan_partial_double_fields(value: &str, out: &mut [f64; 2]) -> u8 {
+    let mut rest = value;
+    for (index, slot) in out.iter_mut().enumerate() {
+        rest = rest.trim_start_matches(|c: char| c.is_ascii() && is_crt_space(c as u8));
+        let token_end = rest
+            .as_bytes()
+            .iter()
+            .position(|byte| *byte == b',')
+            .unwrap_or(rest.len());
+        if token_end == 0 || token_end >= 128 {
+            return index as u8;
+        }
+        let Some(token) = rest.get(..token_end) else {
+            return index as u8;
+        };
+        let token = token.trim_end_matches(|c: char| c.is_ascii() && is_crt_space(c as u8));
+        let Some(parsed) = parse_phobos_double(token) else {
+            return index as u8;
+        };
+        *slot = parsed;
+        rest = rest
+            .get(token_end..)
+            .unwrap_or("")
+            .strip_prefix(',')
+            .unwrap_or_else(|| rest.get(token_end..).unwrap_or(""));
+    }
+    out.len() as u8
+}
+
 /// Phobos `LandTypeFlags` token list (`none` or a comma list of `LandType`
 /// names). Unknown or blank text keeps the previous value.
 pub(crate) fn parse_phobos_land_type_flags(text: &str) -> Option<u16> {
@@ -2354,34 +2471,21 @@ pub(crate) fn parse_ares_int(value: &str) -> Option<i32> {
     }
 }
 
-/// Phobos `Parser<BYTE,3>::Parse`: three comma-separated channels, each
-/// converted with the `BYTE` scan that rejects values above 255. All three
-/// must convert; otherwise no color is produced.
+/// Phobos `Valueable<ColorStruct>` (`INI_EX::Read3Bytes` at
+/// `Utilities/TemplateDef.h:258..273`, then `Parser<BYTE,3>::Parse` at
+/// `Utilities/Parser.h:70..106,307..337`): MultiParser splits trimmed comma
+/// tokens and `Parser<BYTE>::TryParse` accepts `$%hu`, `%hxh` and `%hu`,
+/// rejecting a channel above 255. This is the same split and byte scan as
+/// Ares's `parse_ares_color`.
 fn parse_phobos_color(value: &str) -> Option<[u8; 3]> {
-    let mut channels = [0i32; 3];
-    (scan_int_fields(value, &mut channels) == 3
-        && channels.iter().all(|channel| (0..=255).contains(channel)))
-    .then(|| channels.map(|channel| channel as u8))
+    parse_ares_color(value)
 }
 
 /// Ares 3.0 `detail::parse<T>(value, out, count)` (1000C7E0 for int,
-/// 100089C0 for BYTE): [`scan_partial_int_fields`], except that NextToken's
-/// `sscanf_s("%[^,]")` into its 0x80-byte buffer fails on a token of 128
-/// bytes or more (after the leading spaces), which ends the scan there.
+/// 100089C0 for BYTE): the same 0x80-byte token-limited scan as Phobos
+/// `MultiParser<int>::Parse` (`scan_partial_int_fields`).
 fn scan_ares_fields(value: &str, out: &mut [i32]) -> u8 {
-    let limit = value
-        .split(',')
-        .take(out.len())
-        .position(|token| {
-            token
-                .as_bytes()
-                .iter()
-                .skip_while(|byte| is_crt_space(**byte))
-                .count()
-                >= 128
-        })
-        .unwrap_or(out.len());
-    scan_partial_int_fields(value, &mut out[..limit])
+    scan_partial_int_fields(value, out)
 }
 
 /// The three-value coordinate reader 100406D0, when all three convert.
@@ -2390,10 +2494,10 @@ fn parse_ares_coord3(value: &str) -> Option<[i32; 3]> {
     (scan_ares_fields(value, &mut fields) == 3).then_some(fields)
 }
 
-/// `detail::parse<unsigned char>` 100089C0 with three channels:
-/// `Parser<BYTE>::TryParse` (10076A10) scans the token like `Parser<int>`
-/// (`$%hu`, `%hxh`, `%hu`) into a WORD, keeping its low 16 bits, and accepts
-/// it only up to 255.
+/// `detail::parse<unsigned char>` 100089C0 with three channels, shared by
+/// Ares colors and Phobos `Parser<BYTE,3>`: `Parser<BYTE>::TryParse` (10076A10)
+/// scans each token like `Parser<int>` (`$%hu`, `%hxh`, `%hu`) into a WORD,
+/// keeping its low 16 bits, and accepts it only up to 255.
 fn parse_ares_color(value: &str) -> Option<[u8; 3]> {
     let mut fields = [0; 3];
     if scan_ares_fields(value, &mut fields) != 3 {
@@ -2409,9 +2513,11 @@ fn parse_ares_color(value: &str) -> Option<[u8; 3]> {
 
 /// `MultiParser<int>::Parse(pValue, outValue, count)`: for each slot skip the
 /// leading spaces, take everything up to the next comma (`%[^,]`, which needs
-/// at least one character), trim the token's trailing spaces and convert it
-/// with `Parser<int>::TryParse`. The scan returns at the first slot that yields
-/// no token or no conversion, so a trailing comma counts as one parsed value.
+/// at least one character and fails once the token reaches 128 bytes in the
+/// 0x80-byte buffer), trim the token's trailing spaces and convert it with
+/// `Parser<int>::TryParse`. The scan returns at the first slot that yields no
+/// token, no buffer fit or no conversion, so a trailing comma counts as one
+/// parsed value.
 fn scan_partial_int_fields(value: &str, out: &mut [i32]) -> u8 {
     let mut rest = value.as_bytes();
     for (index, slot) in out.iter_mut().enumerate() {
@@ -2422,7 +2528,7 @@ fn scan_partial_int_fields(value: &str, out: &mut [i32]) -> u8 {
             .iter()
             .position(|byte| *byte == b',')
             .unwrap_or(rest.len());
-        if token_end == 0 {
+        if token_end == 0 || token_end >= 128 {
             return index as u8;
         }
         let mut token = &rest[..token_end];

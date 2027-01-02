@@ -31,6 +31,8 @@ pub const WAIT_TEMPLATE: &str = "0xC4";
 /// VERA's readable notice box: `0xCE`'s retail margins and OK button with a
 /// taller natural-wrap body.
 pub const NOTICE_TEMPLATE: &str = "0xCE.Notice";
+/// [`NOTICE_TEMPLATE`]'s body over the two buttons of `0x120`.
+pub const QUESTION_TEMPLATE: &str = "0x120.Question";
 /// VERA's Esc menu: the three-button template, its buttons in a footer.
 pub const FOOTER_TEMPLATE: &str = "0x121.Footer";
 
@@ -182,7 +184,7 @@ fn parts_in(template: &str, area: RectPx) -> BoxParts {
         dialog,
         body: rects.next().map_or(dialog, |(_, rect)| rect),
         centred: template == WAIT_TEMPLATE,
-        natural_wrap: template == NOTICE_TEMPLATE,
+        natural_wrap: [NOTICE_TEMPLATE, QUESTION_TEMPLATE].contains(&template),
         buttons: rects.collect(),
         scale: geom::RETAIL_SCALE,
     }
@@ -270,6 +272,11 @@ impl ShellBox {
     /// prose and diagnostics never squeeze.
     pub fn readable_notice(body: String, ok: String) -> Self {
         Self::notice(body, ok).template(NOTICE_TEMPLATE)
+    }
+
+    /// [`Self::readable_notice`] with Cancel under OK (`0x120`).
+    pub fn readable_question(body: String, ok: String, cancel: String) -> Self {
+        Self::message(body, ok, cancel, String::new()).template(QUESTION_TEMPLATE)
     }
 
     pub fn button(mut self, id: u16, caption: impl Into<String>) -> Self {
@@ -748,6 +755,50 @@ pub fn lan_create_game_layout(screen_w: i32, screen_h: i32) -> LanCreateGameLayo
     }
 }
 
+/// VERA's Direct Connect box on the LAN lobby's shell mapping.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LanDirectConnectLayout {
+    pub scale: geom::ShellScale,
+    pub dialog: RectPx,
+    pub address_label: RectPx,
+    pub address: RectPx,
+    pub from_clipboard: RectPx,
+    pub use_transport: RectPx,
+    pub ok: RectPx,
+    pub cancel: RectPx,
+}
+
+vera20k_gui::scaled_rects!(LanDirectConnectLayout {
+    [scale] dialog, address_label, address, from_clipboard, use_transport, ok, cancel
+});
+
+/// The Direct Connect box drawn and hit on the LAN lobby's shell mapping.
+pub fn lan_direct_connect_layout_on(
+    screen_w: i32,
+    screen_h: i32,
+    scale: geom::ShellScale,
+) -> LanDirectConnectLayout {
+    geom::layout_on(scale, screen_w, screen_h, lan_direct_connect_layout)
+}
+
+pub fn lan_direct_connect_layout(screen_w: i32, screen_h: i32) -> LanDirectConnectLayout {
+    let native = wol_create_game_layout(screen_w, screen_h, false);
+    let label = modal_child(native.dialog, geom::child_window(34, 28, 234, 12));
+    let field = modal_child(native.dialog, geom::child_window(34, 47, 234, 14));
+    let from_clipboard = modal_child(native.dialog, geom::child_window(34, 68, 83, 15));
+    let use_transport = modal_child(native.dialog, geom::child_window(138, 69, 130, 14));
+    LanDirectConnectLayout {
+        scale: geom::RETAIL_SCALE,
+        dialog: native.dialog,
+        address_label: label,
+        address: new_edit_window(field),
+        from_clipboard,
+        use_transport,
+        ok: native.ok,
+        cancel: native.cancel,
+    }
+}
+
 /// The channel password popup `0xE1` (`0x0078E030`) on the lobby page's
 /// shell mapping, as [`wol_create_game_layout_on`].
 pub fn wol_channel_password_layout_on(w: i32, h: i32, scale: geom::ShellScale) -> WolPageLayout {
@@ -1141,6 +1192,26 @@ mod tests {
     }
 
     #[test]
+    fn readable_question_gives_its_text_the_room_above_the_buttons() {
+        let [ok, cancel] = ["Delete", "Cancel"].map(str::to_owned);
+        let question = ShellBox::readable_question("Detail".into(), ok.clone(), cancel.clone());
+        let retail = ShellBox::message("Detail".into(), ok, cancel, String::new());
+        assert_eq!(question.dialog, retail.dialog);
+        for (w, h) in [(640, 480), (800, 600), (1280, 720), (1920, 1080)] {
+            let scale = geom::shell_scale_for_window(w, h);
+            let (parts, retail) = (question.parts(w, h, scale), retail.parts(w, h, scale));
+            assert!(parts.natural_wrap && !retail.natural_wrap);
+            assert_eq!((parts.dialog, &parts.buttons), (retail.dialog, &retail.buttons));
+            assert_eq!(
+                (parts.body.x, parts.body.y, parts.body.w),
+                (retail.body.x, retail.body.y, retail.body.w)
+            );
+            assert!(parts.body.h > 2 * retail.body.h);
+            assert!(parts.body.y + parts.body.h < parts.rect_of(control::OK).unwrap().y);
+        }
+    }
+
+    #[test]
     fn readable_notice_keeps_retail_margins_and_dialog_id() {
         let notice = ShellBox::readable_notice("Detail".into(), "OK".into());
         assert_eq!(notice.dialog, DialogResourceId(0xCE));
@@ -1188,5 +1259,24 @@ mod tests {
                 geom::ShellAlign::NATURAL_WRAP.0
             ))))
         );
+    }
+
+    #[test]
+    fn lan_direct_connect_from_clipboard_fits_without_overlap() {
+        let layout = lan_direct_connect_layout(800, 600);
+        let clip = layout.from_clipboard;
+        let overlaps = |a: RectPx, b: RectPx| {
+            a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y
+        };
+        assert!(!overlaps(clip, layout.address));
+        assert!(!overlaps(clip, layout.address_label));
+        assert!(!overlaps(clip, layout.ok));
+        assert!(!overlaps(clip, layout.cancel));
+        assert!(!overlaps(clip, layout.use_transport));
+        assert!(!overlaps(layout.use_transport, layout.ok));
+        assert!(!overlaps(layout.use_transport, layout.cancel));
+        assert!(clip.y >= layout.address.y + layout.address.h);
+        assert!(layout.use_transport.x >= clip.x + clip.w);
+        assert!(layout.use_transport.y + layout.use_transport.h <= layout.ok.y);
     }
 }

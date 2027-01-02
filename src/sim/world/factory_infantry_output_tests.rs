@@ -436,11 +436,7 @@ fn ground_command_fixture(
             .unwrap()
             .set_cell_entry_blocked_for_test(state["entry_blocked"] != 0);
     }
-    if let Some(context) = context {
-        actor
-            .berserk_mut()
-            .set_active_for_test(context["berserk"] != 0);
-    }
+    let berserk_context = context.map(|context| context["berserk"] != 0);
     *actor_hot.stage_mut() = StageClass::from_native_fixture(
         state["stage_words"][0].as_i64().unwrap() as i32,
         state["stage_words"][1].as_u64().unwrap() as u8,
@@ -530,6 +526,12 @@ fn ground_command_fixture(
             loco.begin_walk_motion();
         }
         assert_eq!(loco.walk_is_moving(), Some(state["walk"]["moving"] != 0));
+    }
+    if let Some(berserk) = berserk_context {
+        sim.substrate.entities.set_berserk_for_test(
+            id,
+            vera20k_sim_world::sim::combat::BerserkState::for_test(berserk, 0),
+        );
     }
     if let Some(occupant) = row["ordered_calls"]
         .as_array()
@@ -646,7 +648,7 @@ fn ground_command_fixture(
         // This is an input/resolver comparison, not a map-load/zone-producer
         // parity claim. Actor/target Mark setup has completed before import.
         let navigation = &map["navigation"];
-        let mut zones: crate::sim::pathfinding::zone_map::ZoneGrid =
+        let mut zones: crate::sim::pathfinding::test_support::ZoneGrid =
             serde_json::from_value(json!({
                 "width": sim.session.map_width(),
                 "height": sim.session.map_height(),

@@ -18,6 +18,9 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 use crate::sim::world::gated::DebugTools;
 
+mod viewer_gifts;
+pub use viewer_gifts::ViewerReward;
+
 pub const MAX_MONEY_TARGET: i32 = 1_000_000_000;
 pub const MAX_DAMAGE_SCALE: u16 = 100;
 
@@ -274,7 +277,7 @@ fn promotion_targets(
                 entity.owner() == owner
                     && status.is_object_alive()
                     && !status.is_dying()
-                    && entity.category() != crate::map::entities::EntityCategory::Structure
+                    && !entity.category().is_structure()
                     && entity.veterancy.rank_kind()
                         != crate::sim::combat::veterancy::VeterancyRank::Elite
             })
@@ -924,7 +927,7 @@ impl Simulation {
                         let (entity, mut hot) = entry.into_hot_mut();
                         hot.health_mut().set(object.strength);
                         healed_structure |=
-                            entity.category() == crate::map::entities::EntityCategory::Structure;
+                            entity.category().is_structure();
                     }
                 },
             );
@@ -937,7 +940,7 @@ impl Simulation {
         }
         if pending & 2 != 0 {
             self.substrate.entities.for_each_entry_mut(
-                |cat| cat != crate::map::entities::EntityCategory::Structure,
+                |cat| !cat.is_structure(),
                 |entry| {
                     let status = entry.status();
                     let entity = entry.get();
@@ -983,15 +986,20 @@ impl Simulation {
 
     /// Called only from the master frame. Applying a chat setting immediately
     /// must not grant an extra repair between ticks.
-    pub(crate) fn apply_debug_tools_tick(&mut self, rules: &crate::rules::ruleset::RuleSet) {
+    pub(crate) fn apply_debug_tools_tick(
+        &mut self,
+        rules: &crate::rules::ruleset::RuleSet,
+        effects: &mut crate::sim::world::FrameEffects<'_>,
+    ) {
         let Some(owner) = self.trainer_auto_repair_owner() else {
             return;
         };
         let mut repaired = Vec::new();
         let mut stopped = false;
+        let mut stopped_repairs = Vec::new();
         let interner = &self.interner;
         self.substrate.entities.for_each_entry_mut(
-            |cat| cat == crate::map::entities::EntityCategory::Structure,
+            |cat| cat.is_structure(),
             |entry| {
                 let status = entry.status();
                 let health = entry.health();
@@ -1012,12 +1020,15 @@ impl Simulation {
                     return;
                 }
                 let id = entry.id();
+                let owner_at_switch = entity.owner();
+                let type_ref_at_switch = entity.type_ref();
                 let (entity, mut hot) = entry.into_hot_mut();
                 // A paid order from before the toggle could still charge this
                 // tick, including on a building that is already at full health.
                 if entity.building.repairing.is_on() {
                     entity.building.repairing.stop();
                     stopped = true;
+                    stopped_repairs.push((id, owner_at_switch, type_ref_at_switch));
                 }
                 if current < strength {
                     let step = (strength / 100).max(1);
@@ -1027,6 +1038,20 @@ impl Simulation {
                 }
             },
         );
+        // The debug trainer stop is a real repair-byte switch too: record it
+        // in the same queue and raise one exact event per transition.
+        for (id, owner_at_switch, type_ref) in stopped_repairs {
+            self.substrate
+                .repair_toggles
+                .record(crate::sim::production::RepairToggle {
+                    building: id,
+                    owner: owner_at_switch,
+                    type_ref,
+                    on: false,
+                    source: crate::sim::production::RepairToggleSource::DebugTrainer,
+                });
+        }
+        self.drain_repair_toggles(rules, effects);
         if stopped || !repaired.is_empty() {
             self.note_revision();
         }
@@ -1047,6 +1072,17 @@ impl Simulation {
             Self::retire_damage_smoke_after_heal(&self.interner, &mut self.substrate, id, rules);
         }
     }
+}
+
+/// Whether the active offline trainer grants this owner the native
+/// build-anywhere exception. This is a read-only mechanism predicate.
+pub fn placement_build_anywhere(
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &Houses,
+    owner: InternedId,
+) -> bool {
+    debug_flags_for(session, debug_tools, houses, owner).build_anywhere
 }
 
 pub(crate) fn debug_flags_for(
@@ -1294,7 +1330,7 @@ mod tests {
     #[test]
     fn invincibility_and_damage_scale_apply_at_receiver_without_timer_writes() {
         use crate::sim::combat::{EntityDamageEvent, Health, ReceiverCallFlags};
-        use crate::sim::superweapon::invulnerability::{InvulnKind, apply_invulnerability};
+        use crate::sim::superweapon::invulnerability::InvulnKind;
         let rules=crate::rules::ruleset::RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str("[InfantryTypes]\n0=E1\n[E1]\nStrength=100\nArmor=none\n[Warheads]\n0=SA\n[SA]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n")).unwrap();
         let (mut sim, owner) = offline();
         let other = sim.interner.intern("Enemy");
@@ -1347,7 +1383,7 @@ mod tests {
             &mut crate::sim::world::FrameEffects::default(),
         );
         assert_eq!(sim.entities().health(1).unwrap().current(), 100);
-        assert!(sim.entities().get(1).unwrap().invulnerability().is_none());
+        assert!(sim.entities().invulnerability(1).is_none());
         sim.commit_direct_damage_receiver(
             &rules,
             None,
@@ -1355,17 +1391,17 @@ mod tests {
             &mut crate::sim::world::FrameEffects::default(),
         );
         assert_eq!(sim.entities().health(2).unwrap().current(), 70);
-        let entity = sim.substrate.entities.get_mut(1).unwrap();
-        apply_invulnerability(entity, 0, 300, InvulnKind::IronCurtain);
-        let original =
-            crate::util::save_codec::serialize(&entity.invulnerability().copied()).unwrap();
+        sim.substrate
+            .entities
+            .apply_invulnerability(1, 0, 300, InvulnKind::IronCurtain);
+        let original = crate::util::save_codec::serialize(
+            &sim.substrate.entities.invulnerability(1),
+        )
+        .unwrap();
         sim.apply_debug_tools(&rules);
         sim.set_cheat_flags(CheatFlags::default()).unwrap();
         assert_eq!(
-            crate::util::save_codec::serialize(
-                &sim.entities().get(1).unwrap().invulnerability().copied(),
-            )
-            .unwrap(),
+            crate::util::save_codec::serialize(&sim.entities().invulnerability(1)).unwrap(),
             original
         );
     }
@@ -2258,6 +2294,194 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
         (sim, owner, computer)
     }
 
+    fn gift_match() -> (Simulation, InternedId, InternedId) {
+        let (mut sim, owner, ai) = with_computer();
+        sim.session
+            .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+        sim.install_resolved_terrain_for_new_map(
+            crate::map::resolved_terrain::test_retail_clear_grid(128, 128),
+        );
+        sim.set_playfield_bounds_for_test(Some(
+            crate::map::playfield::PlayfieldBounds::from_normalized_local_size(64, 2, 2, 60, 60),
+        ));
+        (sim, owner, ai)
+    }
+
+    #[test]
+    fn viewer_gifts_refuse_invalid_contexts_and_credit_the_selected_house_once() {
+        use ViewerReward::*;
+        let rules = superweapon_test_rules();
+        let (mut sim, owner, ai) = gift_match();
+        let computer = Some("Computer1");
+        assert!(
+            sim.apply_viewer_reward(Credits(5001), computer, None, &rules)
+                .is_err()
+        );
+        assert!(
+            sim.apply_viewer_reward(Nuke, None, Some((2, 2)), &rules)
+                .is_err()
+        );
+        assert!(
+            sim.apply_viewer_reward(IronCurtain, None, Some((64, 64)), &rules)
+                .is_err()
+        );
+        assert!(!sim.trainer_modified());
+        assert_eq!(
+            sim.apply_viewer_reward(Credits(250), computer, None, &rules),
+            Ok(250)
+        );
+        assert_eq!(sim.houses[&ai].economy().credits(), 250);
+        assert_eq!(sim.houses[&owner].economy().credits(), 500);
+        assert!(sim.trainer_modified());
+        assert_eq!(sim.debug_tools.owner, Some(owner));
+        sim.set_debug_session_context(DebugSessionContext::Replay);
+        assert!(
+            sim.apply_viewer_reward(Credits(1), computer, None, &rules)
+                .is_err()
+        );
+        sim.set_debug_session_context(DebugSessionContext::Offline);
+        sim.session
+            .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Lan);
+        assert!(
+            sim.apply_viewer_reward(Credits(1), computer, None, &rules)
+                .is_err()
+        );
+        assert_eq!(sim.houses[&ai].economy().credits(), 250);
+    }
+
+    #[test]
+    fn viewer_gifts_drop_one_payload_and_cannot_stack_weather_or_spend_existing_charges() {
+        use ViewerReward::*;
+        let mut rules = superweapon_test_rules();
+        rules.general.lightning_storm_duration = 180;
+        rules.general.lightning_deferment = 15;
+        let (mut sim, owner, _) = gift_match();
+        let weapon = sim
+            .trainer_grant_superweapon("NukeSpecial", false, &rules)
+            .unwrap();
+        let cell = Some((64, 64));
+        let before = sim.projectiles.len();
+        assert_eq!(
+            sim.apply_viewer_reward(Nuke, Some("Computer1"), cell, &rules),
+            Ok(1)
+        );
+        assert_eq!(sim.projectiles.len(), before + 1);
+        assert!(sim.super_weapons[&owner][&weapon].is_ready());
+        assert_eq!(sim.apply_viewer_reward(Storm, None, cell, &rules), Ok(1));
+        assert_eq!(sim.lightning_storm.count_occupied(), 1);
+        assert_eq!(
+            sim.apply_viewer_reward(Storm, None, cell, &rules),
+            Err("VERA:StreamStormActive")
+        );
+        assert_eq!(sim.lightning_storm.count_occupied(), 1);
+    }
+
+    fn gift_tank_rules() -> crate::rules::ruleset::RuleSet {
+        crate::rules::ruleset::RuleSet::from_ini(
+            &crate::rules::ini_parser::IniFile::from_str(
+                "[VehicleTypes]\n0=MTNK\n\
+                 [MTNK]\nPrimary=Gun\nStrength=300\nSpeed=5\nSpeedType=Track\nMovementZone=Normal\n\
+                 Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+                 [Gun]\nDamage=15\nROF=10\nRange=5\nWarhead=AP\n[Warheads]\n0=AP\n[AP]\nVerses=100%\n[Clear]\nTrack=100%\n",
+            ),
+        ).unwrap()
+    }
+
+    #[test]
+    fn viewer_gifts_each_team_attacks_the_other_base_and_manual_units_keep_their_orders() {
+        use crate::sim::combat::TargetKind;
+        use crate::sim::mission::mega_mission::mega_mission;
+        let rules = gift_tank_rules();
+        let (mut sim, owner, ai) = gift_match();
+        let tank = |rival| ViewerReward::Reinforcements {
+            unit: "MTNK",
+            count: 1,
+            rival,
+        };
+        let computer = Some("Computer1");
+        let home = Some((56, 56));
+        let away = Some((74, 74));
+        assert_eq!(
+            sim.apply_viewer_reward(tank(None), None, home, &rules),
+            Ok(1)
+        );
+        assert_eq!(
+            sim.apply_viewer_reward(tank(None), computer, away, &rules),
+            Ok(1)
+        );
+        let original: Vec<_> = sim
+            .entities()
+            .iter_with_core()
+            .map(|(id, _, _)| id)
+            .collect();
+        assert!(
+            sim.apply_viewer_reward(tank(Some("Allies")), None, None, &rules)
+                .is_err()
+        );
+        for side in [None, computer] {
+            assert_eq!(
+                sim.apply_viewer_reward(tank(computer), side, None, &rules),
+                Ok(1)
+            );
+        }
+        let mut attacked = 0;
+        for (id, entity, _) in sim.entities().iter_with_core() {
+            let order = mega_mission(sim.entities(), id);
+            if original.contains(&id) {
+                assert!(!order.is_attack_move());
+            } else {
+                let expected = if entity.owner() == owner {
+                    away
+                } else {
+                    assert_eq!(entity.owner(), ai);
+                    home
+                };
+                assert!(order.is_attack_move());
+                assert_eq!(
+                    order.destination(),
+                    expected.map(|(x, y)| TargetKind::Cell(x, y))
+                );
+                attacked += 1;
+            }
+        }
+        assert_eq!(attacked, 2);
+    }
+
+    #[test]
+    fn viewer_gifts_defensive_curtain_is_local_temporary_and_cannot_reset_a_timer() {
+        use ViewerReward::*;
+        let rules = gift_tank_rules();
+        let (mut sim, owner, _) = gift_match();
+        let cell = Some((64, 64));
+        let tank = Reinforcements {
+            unit: "MTNK",
+            count: 1,
+            rival: None,
+        };
+        assert_eq!(sim.apply_viewer_reward(tank, None, cell, &rules), Ok(1));
+        assert_eq!(
+            sim.apply_viewer_reward(tank, Some("Computer1"), cell, &rules),
+            Ok(1)
+        );
+        assert_eq!(
+            sim.apply_viewer_reward(IronCurtain, None, cell, &rules),
+            Ok(1)
+        );
+        assert_eq!(
+            sim.apply_viewer_reward(IronCurtain, None, cell, &rules),
+            Err("VERA:StreamNoShield")
+        );
+        use crate::sim::superweapon::invulnerability::is_invulnerable;
+        let frame = sim.session.binary_frame();
+        for slot in sim.entities().live_slots() {
+            let protection = slot.invulnerability();
+            let active = |at| is_invulnerable(protection.as_ref(), at);
+            assert_eq!(active(frame), slot.owner() == owner);
+            assert_eq!(active(frame + 149), slot.owner() == owner);
+            assert!(!active(frame + 150));
+        }
+    }
+
     #[test]
     fn trainer_ai_difficulty_switches_a_computer_house_live() {
         use crate::sim::house_state::HouseDifficulty;
@@ -2428,7 +2652,7 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
         // The immediate apply after a flag change is not a tick.
         sim.apply_debug_tools(&rules);
         assert_eq!((health(&sim, own), health(&sim, enemy)), (500, 500));
-        sim.apply_debug_tools_tick(&rules);
+        sim.apply_debug_tools_tick(&rules, &mut crate::sim::world::FrameEffects::default());
         assert_eq!((health(&sim, own), health(&sim, enemy)), (510, 500));
         let (building, hot) = sim.substrate.entities.get_with_hot(own).unwrap();
         assert!(!building.building_art.damage_state_active());
@@ -2442,7 +2666,7 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
         );
         assert_eq!(health(&sim, own), 510);
         for _ in 0..60 {
-            sim.apply_debug_tools_tick(&rules);
+            sim.apply_debug_tools_tick(&rules, &mut crate::sim::world::FrameEffects::default());
         }
         assert_eq!((health(&sim, own), health(&sim, enemy)), (1000, 500));
         assert_eq!(
@@ -2452,13 +2676,13 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
         assert_eq!(sim.houses[&owner].economy().credits(), credits);
         // A destroyed building cannot be revived by the trainer.
         damage(&mut sim, own, 0);
-        sim.apply_debug_tools_tick(&rules);
+        sim.apply_debug_tools_tick(&rules, &mut crate::sim::world::FrameEffects::default());
         assert_eq!(health(&sim, own), 0);
         // Switching the repair off stops the tick heal.
         sim.set_cheat_flags(CheatFlags::default()).unwrap();
         assert_eq!(sim.trainer_auto_repair_owner(), None);
         damage(&mut sim, own, 900);
-        sim.apply_debug_tools_tick(&rules);
+        sim.apply_debug_tools_tick(&rules, &mut crate::sim::world::FrameEffects::default());
         assert_eq!(health(&sim, own), 900);
         // Changing session context revokes a previously enabled repair.
         for context in [DebugSessionContext::Network, DebugSessionContext::Replay] {
@@ -2470,7 +2694,7 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
                 sim.set_cheat_flags(repair),
                 Err(DebugToolsError::Unavailable)
             );
-            sim.apply_debug_tools_tick(&rules);
+            sim.apply_debug_tools_tick(&rules, &mut crate::sim::world::FrameEffects::default());
             assert_eq!(health(&sim, own), 900);
         }
     }
@@ -2520,7 +2744,7 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
             ..Default::default()
         })
         .unwrap();
-        sim.apply_debug_tools_tick(&rules);
+        sim.apply_debug_tools_tick(&rules, &mut crate::sim::world::FrameEffects::default());
         paid_step(&mut sim);
         assert_eq!(sim.substrate.entities.health(1).unwrap().current(), 510);
         assert_eq!(sim.houses[&owner].economy().credits(), credits);

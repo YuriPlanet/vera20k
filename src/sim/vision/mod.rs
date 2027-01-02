@@ -850,11 +850,6 @@ pub struct FogState {
     /// Per-viewer hostile admission receipts; preserved across save/load so a
     /// continuing generator does not become a fresh write after restoration.
     gap_sources: BTreeMap<InternedId, std::collections::BTreeSet<GapGeneratorSource>>,
-    /// Synthetic input latches for tests that supply sources without Buildings.
-    /// Production admission remains Building+269; these drive its event owner.
-    #[cfg(any(test, feature = "test-support"))]
-    #[serde(skip)]
-    gap_source_inputs: BTreeMap<InternedId, std::collections::BTreeSet<GapGeneratorSource>>,
     /// Bumps each time presentation prepares a view (F10); the fog mask
     /// renderer and minimap dirty-gate on it. Runtime only: never saved or
     /// hashed, so it restarts at 0 after a load.
@@ -1465,7 +1460,10 @@ impl FogState {
             }
         } else {
             debug_assert!(
-                self.sight_admissions.range(source_keys(id)).next().is_none(),
+                self.sight_admissions
+                    .range(source_keys(id))
+                    .next()
+                    .is_none(),
                 "tracked sight admission left behind on forget_sight_source({id})"
             );
         }
@@ -1827,8 +1825,7 @@ impl FogState {
     }
 
     /// Recreate the serialized CellClass cloak-owner words for current map
-    /// bounds without inventing a cloak-generator mask producer.
-    #[cfg(any(test, feature = "test-support"))]
+    /// bounds.
     pub fn reset_cloaked_by_houses(&mut self) {
         self.cloaked_by_houses.clear();
         self.cloaked_by_houses
@@ -1836,7 +1833,6 @@ impl FogState {
     }
 
     /// Native `FUN_00487110 (unlabelled; name not a symbol)`.
-    #[cfg(any(test, feature = "test-support"))]
     pub fn set_cloaked_by_house(&mut self, house_index: u8, rx: u16, ry: u16) -> bool {
         let Some(word) = self.cloak_word_mut(rx, ry) else {
             return false;
@@ -1848,7 +1844,6 @@ impl FogState {
     }
 
     /// Native `FUN_00487130 (unlabelled; name not a symbol)`.
-    #[cfg(any(test, feature = "test-support"))]
     pub fn clear_cloaked_by_house(&mut self, house_index: u8, rx: u16, ry: u16) -> bool {
         let Some(word) = self.cloak_word_mut(rx, ry) else {
             return false;
@@ -1859,28 +1854,10 @@ impl FogState {
         changed
     }
 
-    /// Tests bit `house` of `CellClass+0x78` — the word
-    /// `CellClass::IsVisibleToHouse @ 0x004870B0` reads, whose body is exactly
-    /// `return (this->dwVisibleToHouses & 1 << (house & 0x1F)) != 0;`.
-    ///
-    /// **The Ghidra label is drift and the field is NOT shroud visibility.**
-    /// `get_xrefs_to 0x00487110 / 0x00487130` (the only OR/AND-NOT writers of
-    /// `+0x78`) returns exactly two callsites, both inside
-    /// `BuildingClass::UpdateGapGenerator_Tick @ 0x004551B9 / 0x004553B3`, and
-    /// that write branch is gated on `BuildingType+0x16C7`
-    /// (`BuildingTypeClass::ReadINI @ 0x00460C06`, key string `0x0081A998` =
-    /// `CloakGenerator`). This is YRpp's `CloakedByHouses` — the cloak-field
-    /// footprint of a `CloakGenerator=yes` building. **No stock YR building
-    /// sets `CloakGenerator=`** (`grep -c '^CloakGenerator' ini/rulesmd.ini`
-    /// is zero), so gamemd itself never sets the bit in an ordinary skirmish.
-    ///
-    /// VERA therefore keeps this plane write-dead ON PURPOSE — that is parity,
-    /// not a gap. Its three consumers (`TechnoClass::ShouldUncloak @
-    /// 0x006FBDA2`, `CanAutoCloak @ 0x006FBE90`, and the vt+0x420 cloak-field
-    /// entry hook at `0x006F4F46`) all read a constantly-false bit in stock,
-    /// and VERA's counterparts must read this and not cell visibility.
-    /// `cloaked_by_houses` is folded into the world hash, so wiring a producer
-    /// (a mod with a cloak generator) would shift every golden.
+    /// The cloak field covering a cell for this house is independent of
+    /// shroud visibility. Only a building with `CloakGenerator=yes` writes
+    /// these bits, so stock rules leave the plane empty. The world hash
+    /// includes the plane.
     pub fn is_cloaked_by_house(&self, house_index: u8, rx: u16, ry: u16) -> bool {
         let Some(word) = self.cloak_word(rx, ry) else {
             return false;
@@ -1897,7 +1874,6 @@ impl FogState {
         self.cloaked_by_houses.get(index).copied()
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     fn cloak_word_mut(&mut self, rx: u16, ry: u16) -> Option<&mut u32> {
         if rx >= self.width || ry >= self.height {
             return None;
@@ -2161,6 +2137,57 @@ impl FogState {
         // Cleared ground bits are restored by the sight that covers them.
         vis.tracked.complete = false;
         vis.publish_knowledge(index);
+    }
+
+    /// Phobos `CreateGap > 0` cell pass (`Detonate.cpp:60..66`): for `viewer`
+    /// only, clear revealed/clear bits, set the shroud counter to one and
+    /// zero the hostile gap counter over the `CellRangeIterator` circle of
+    /// radius `create_gap + 0.5` cells.
+    pub fn apply_create_gap_circle(
+        &mut self,
+        viewer: InternedId,
+        center: (i32, i32),
+        radius: f64,
+    ) -> bool {
+        if !radius.is_finite() || radius < 0.0 {
+            return false;
+        }
+        let half = (radius + 0.99).floor().min(f64::from(0x200)) as i32;
+        let Some(plane) = self.by_owner.get_mut(&viewer) else {
+            return false;
+        };
+        if plane.width == 0 || plane.height == 0 {
+            return false;
+        }
+        let left = center.0.saturating_sub(half).max(0);
+        let top = center.1.saturating_sub(half).max(0);
+        let right = center
+            .0
+            .saturating_add(half)
+            .min(i32::from(plane.width - 1));
+        let bottom = center
+            .1
+            .saturating_add(half)
+            .min(i32::from(plane.height - 1));
+        let radius_squared = radius * radius;
+        let mut changed = false;
+        for y in top..=bottom {
+            for x in left..=right {
+                let (dx, dy) = (f64::from(x - center.0), f64::from(y - center.1));
+                if dx * dx + dy * dy > radius_squared {
+                    continue;
+                }
+                let index = y as usize * usize::from(plane.width) + x as usize;
+                plane.shroud_knowledge[index].apply_create_gap();
+                plane.ground_flags[index] &= !(GROUND_VISIBLE | GROUND_OPEN);
+                plane.publish_knowledge(index);
+                changed = true;
+            }
+        }
+        if changed {
+            self.refresh_radar(viewer);
+        }
+        changed
     }
 
     /// The ground-visible bit (`Cell+0x12C & 0x08`) as [`GROUND_VISIBLE`]
@@ -2646,7 +2673,6 @@ impl FogState {
             #[cfg(any(test, feature = "test-support"))]
             {
                 frame.sized = true;
-                self.gap_source_inputs.clear();
             }
             self.by_owner.clear();
             self.gap_sources.clear();
@@ -3815,95 +3841,6 @@ pub fn allied_viewers(
     viewers.sort_unstable();
     viewers.dedup();
     viewers
-}
-
-/// Materialize selected GapGenerator coverage after ordinary sight.
-/// Native6FB170 preserves cells with a sustained reveal contribution; fire-only
-/// and Psychic-only mapping does not provide that immunity. Native6FB470 leaves
-/// already-concealed knowledge erased unless the House577A SpySatActive gate restores
-/// it. Leaving sight under a gap schedules the578100 periodic conceal instead of
-/// immediately destroying knowledge. See PHASE3_SHROUD_CURRENT_SIGHT_NATIVE_REPORT.
-///
-/// Radius/power/owner admission is supplied by the existing production collector;
-/// this does not certify its entire Building4555D0 operational policy. Friendly
-/// gap fog remains the existing separate projection of native Cell+13C.
-#[cfg(any(test, feature = "test-support"))]
-pub fn apply_gap_generators(
-    fog: &mut FogState,
-    alliances: &HouseAlliances,
-    gap_generators: &[(InternedId, u16, u16, i32)],
-    interner: &StringInterner,
-) {
-    let sources: Vec<_> = gap_generators
-        .iter()
-        .enumerate()
-        .map(|(index, &(owner, rx, ry, radius))| GapGeneratorSource {
-            stable_id: index as u64,
-            owner,
-            rx,
-            ry,
-            radius,
-        })
-        .collect();
-    apply_gap_generator_sources(fog, alliances, &sources, interner);
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub fn apply_gap_generator_sources(
-    fog: &mut FogState,
-    alliances: &HouseAlliances,
-    gap_generators: &[GapGeneratorSource],
-    interner: &StringInterner,
-) {
-    apply_gap_generator_sources_with_spy_sat(
-        fog,
-        alliances,
-        gap_generators,
-        interner,
-        &std::collections::BTreeSet::new(),
-        &std::collections::BTreeSet::new(),
-    );
-}
-
-/// Synthetic source edges use the same event owner as Building+269. A viewer's
-/// defeat alone is not an edge and must not reclassify an existing deposit.
-#[cfg(any(test, feature = "test-support"))]
-pub fn apply_gap_generator_sources_with_spy_sat(
-    fog: &mut FogState,
-    alliances: &HouseAlliances,
-    gap_generators: &[GapGeneratorSource],
-    interner: &StringInterner,
-    spy_sat_active_owners: &std::collections::BTreeSet<InternedId>,
-    defeated_viewers: &std::collections::BTreeSet<InternedId>,
-) {
-    let current: std::collections::BTreeSet<_> = gap_generators
-        .iter()
-        .copied()
-        .filter(|source| source.radius > 0)
-        .collect();
-    let viewers: Vec<_> = fog.by_owner.keys().copied().collect();
-    for viewer in viewers {
-        let previous = fog
-            .gap_source_inputs
-            .insert(viewer, current.clone())
-            .unwrap_or_default();
-        for (&source, active) in previous
-            .difference(&current)
-            .map(|source| (source, false))
-            .chain(current.difference(&previous).map(|source| (source, true)))
-        {
-            publish_gap_generator_event(
-                fog,
-                alliances,
-                viewer,
-                source,
-                active,
-                defeated_viewers.contains(&viewer),
-                interner,
-                spy_sat_active_owners,
-            );
-        }
-    }
 }
 
 impl GapGeneratorSource {

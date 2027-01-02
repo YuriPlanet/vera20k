@@ -8,7 +8,6 @@ use super::{
 };
 use crate::app::input::entity_pick::HoverTargetKindWithId;
 use crate::app::types::HoverTargetKind;
-use crate::map::entities::EntityCategory;
 use crate::sim::combat::TargetKind;
 use crate::sim::command::Command;
 use crate::sim::intern::InternedId;
@@ -45,7 +44,7 @@ pub(super) fn infantry_attack_action_with(
 ) -> Option<InfantryAttackAction> {
     use crate::sim::combat::combat_weapon;
     let actor = sim.entities().get(actor_id)?;
-    if actor.category() != EntityCategory::Infantry {
+    if !actor.category().is_infantry() {
         return None;
     }
     let object = sim.interner().object_type(actor.type_ref(), rules)?;
@@ -63,7 +62,7 @@ pub(super) fn infantry_attack_action_with(
     if let Some(target) = target {
         let hover = HoverTargetKindWithId {
             stable_id: target_id,
-            kind: if target.category() == EntityCategory::Structure {
+            kind: if target.category().is_structure() {
                 HoverTargetKind::EnemyStructure
             } else {
                 HoverTargetKind::EnemyUnit
@@ -79,29 +78,37 @@ pub(super) fn infantry_attack_action_with(
     let cells = sim
         .resolved_terrain()
         .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
-    let (_, weapon) = combat_weapon::select_weapon_against_in_query(
-        rules,
-        actor,
-        object,
-        &combat_weapon::attacker_facts(
+    let world = crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+        houses: sim.houses(),
+        bombs: sim.bombs(),
+        occupancy: Some(sim.occupancy()),
+    };
+    let (_, weapon) =
+        crate::sim::combat::phobos_multiweapon::select_weapon_against_in_query_with_world(
+            rules,
             actor,
-            sim.entities().mission(actor_id).unwrap_or_default(),
             object,
-        ),
-        Some(&TargetKind::Entity(target_id)),
-        sim.entities(),
-        sim.terrain_objects(),
-        sim.overlay_grid(),
-        sim.session().binary_frame(),
-        sim.interner(),
-        cells.as_ref(),
-        Some(sim.house_alliances()),
-    )?;
+            &combat_weapon::attacker_facts_with_gattling_stage(
+                actor,
+                sim.entities().mission(actor_id).unwrap_or_default(),
+                object,
+                sim.entities().gattling(actor_id).stage(),
+            ),
+            Some(&TargetKind::Entity(target_id)),
+            sim.entities(),
+            sim.terrain_objects(),
+            sim.overlay_grid(),
+            sim.session().binary_frame(),
+            sim.interner(),
+            cells.as_ref(),
+            Some(sim.house_alliances()),
+            Some(&world),
+        )?;
     let weapon = weapon?.weapon;
     if weapon.sabotage_cursor {
         return Some(
             if target.is_some_and(|target| {
-                target.category() == EntityCategory::Unit
+                target.category().is_unit()
                     && target.bunker.link().installed_in().is_some()
             }) {
                 InfantryAttackAction::Select
@@ -121,7 +128,7 @@ pub(super) fn infantry_attack_action_with(
             sim.interner()
                 .object_type(target.type_ref(), rules)
                 .is_some_and(|object| {
-                    let building = target.category() == EntityCategory::Structure;
+                    let building = target.category().is_structure();
                     if rules.phobos() {
                         object.allows_airstrike(building) && !(building && object.invisible_in_game)
                     } else {
@@ -195,8 +202,8 @@ pub(super) fn infantry_c4_action_with(
     let actor = sim.entities().get(actor_id)?;
     let target = sim.entities().get(hover.stable_id)?;
     let actor_obj = sim.interner().object_type(actor.type_ref(), rules)?;
-    if actor.category() != EntityCategory::Infantry
-        || target.category() != EntityCategory::Structure
+    if !actor.category().is_infantry()
+        || !target.category().is_structure()
         || !control.can_order(actor.owner())
         || !crate::sim::combat::veterancy::holds_c4(actor.veterancy.rank_kind(), actor_obj)
     {
@@ -293,7 +300,7 @@ pub(super) fn disarm_bomb_engineers(
         .filter(|&id| {
             id != target
                 && sim.entities().get(id).is_some_and(|e| {
-                    e.category() == EntityCategory::Infantry
+                    e.category().is_infantry()
                         && sim
                             .interner()
                             .object_type(e.type_ref(), rules)
@@ -473,7 +480,7 @@ pub(in crate::app::input) fn ares_ivan_grinds(
     sim.interner()
         .object_type(ivan.type_ref(), rules)
         .is_some_and(|object| object.ivan)
-        && target.category() == EntityCategory::Structure
+        && target.category().is_structure()
         && sim
             .interner()
             .object_type(target.type_ref(), rules)
@@ -571,13 +578,13 @@ pub(super) fn shot_is_illegal(
     let infiltrate_arm = sim
         .entities()
         .get(actor_id)
-        .filter(|actor| actor.category() == EntityCategory::Infantry)
+        .filter(|actor| actor.category().is_infantry())
         .and_then(|actor| sim.interner().object_type(actor.type_ref(), rules))
         .filter(|infantry| infantry.infiltrate)
         .zip(
             sim.entities()
                 .get(target_id)
-                .filter(|object| object.category() == EntityCategory::Structure)
+                .filter(|object| object.category().is_structure())
                 .and_then(|object| sim.interner().object_type(object.type_ref(), rules)),
         )
         .is_some_and(|(infantry, building)| {

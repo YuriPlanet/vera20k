@@ -660,7 +660,7 @@ impl Simulation {
                 .entities
                 .get_if_object_alive(actor)
                 .is_some_and(|entity| {
-                    entity.category() == crate::map::entities::EntityCategory::Infantry
+                    entity.category().is_infantry()
                         && self
                             .object_type(entity.type_ref(), rules)
                             .is_some_and(|ty| ty.agent)
@@ -789,10 +789,10 @@ impl Simulation {
                         )
                         .ok()?,
                     );
+                    let in_tube = self.substrate.entities.active_tube(actor).is_some();
                     let (entity, status) = self.substrate.entities.get_with_status(actor)?;
                     let current =
                         crate::sim::movement::ground_pose::position_world_coord(&entity.position);
-                    let in_tube = entity.active_tube().is_some();
                     let head = if in_tube {
                         current
                     } else {
@@ -821,8 +821,8 @@ impl Simulation {
                     let movement_zone = self.object_type(entity.type_ref(), rules)?.movement_zone;
                     self.map.zone_grid.as_ref()?.can_reach_native(
                         &cells,
-                        crate::sim::pathfinding::zone_map::ZoneQueryCell::Copied(attached),
-                        crate::sim::pathfinding::zone_map::ZoneQueryCell::Copied(destination),
+                        crate::sim::pathfinding::zone::ZoneQueryCell::Copied(attached),
+                        crate::sim::pathfinding::zone::ZoneQueryCell::Copied(destination),
                         movement_zone,
                         source_bridge,
                         destination_bridge,

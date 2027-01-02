@@ -5,7 +5,6 @@
 
 use super::{CrewUnlimbo, DyingTransport, Simulation, ares_techno_crew_type};
 use crate::map::cell_index::NativeCellIdentity;
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
@@ -15,7 +14,9 @@ use crate::sim::crew_survival::unlimbo_crew_request;
 use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::scatter_cell_objects;
-use crate::sim::movement::{ScatterFlags, ground_pose, locomotor::MovementLayer, walk_head};
+use crate::sim::movement::{
+    CellScatter, ScatterFlags, ground_pose, locomotor::MovementLayer, walk_head,
+};
 use crate::sim::passenger::clear_all_in_open_transport;
 use crate::sim::passenger::{DepartureRoute, depart_cargo_head};
 use crate::sim::rng::SimRng;
@@ -108,7 +109,7 @@ impl Simulation {
         };
         status.on_bridge_mut().store(on_bridge);
         let prior_carrier = entity.passenger_role().carrier_link();
-        let infantry = entity.category() == EntityCategory::Infantry;
+        let infantry = entity.category().is_infantry();
         let airborne = point.z.wrapping_sub(floor) > 0xd0;
         let placed = if airborne {
             let context = UninitContext::new(rules).with_effects(effects);
@@ -209,7 +210,7 @@ impl Simulation {
                     (retained.0 as u16, retained.1 as u16),
                     layer,
                     None,
-                    ScatterFlags::new(true, true),
+                    CellScatter::Insist,
                     rules,
                 );
                 self.apply_call_follow_ups(rules, effects);
@@ -299,7 +300,7 @@ impl Simulation {
         let open_topped = object.open_topped;
         let original_owner = unit.owner();
         let origin = ground_pose::position_world_coord(&unit.position);
-        if unit.category() == EntityCategory::Unit && open_topped {
+        if unit.category().is_unit() && open_topped {
             clear_all_in_open_transport(&mut self.substrate.entities, unit_id);
         }
         let release_crew = self
@@ -349,7 +350,9 @@ impl Simulation {
                             effects,
                         )
                     {
-                        if let Some((pilot, health)) = self.substrate.entities.get_mut_with_health(id) {
+                        if let Some((pilot, health)) =
+                            self.substrate.entities.get_mut_with_health(id)
+                        {
                             health.set(saved.health().max(10) / 2);
                             pilot.veterancy.inherit_raw(saved.experience());
                         }
@@ -429,6 +432,7 @@ impl Simulation {
                         let house = self.houses.get(&unit.owner())?;
                         ares_techno_crew_type(
                             &mut self.scenario_rng,
+                            &self.session,
                             rules,
                             unit,
                             object,
@@ -458,7 +462,9 @@ impl Simulation {
                             .entities
                             .get(unit_id)
                             .map(|unit| unit.veterancy.raw());
-                        if let Some((pilot, health)) = self.substrate.entities.get_mut_with_health(id) {
+                        if let Some((pilot, health)) =
+                            self.substrate.entities.get_mut_with_health(id)
+                        {
                             health.set(health.current() / 2);
                             if let Some(raw) = experience {
                                 pilot.veterancy.inherit_raw(raw);
@@ -499,7 +505,7 @@ impl Simulation {
             return;
         };
         let chance = crew_rules.passenger_chances()[rank_index(unit.veterancy.raw())];
-        let unit_fallback = unit.category() == EntityCategory::Unit;
+        let unit_fallback = unit.category().is_unit();
         let cell =
             self.map.resolved_terrain.as_ref().map(|terrain| {
                 NativeCellQuery::canonical(terrain).lookup_world(origin.x, origin.y)

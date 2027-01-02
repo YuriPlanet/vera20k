@@ -30,9 +30,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::ares_cell_spread_items;
 use crate::sim::intern::InternedId;
 use crate::sim::projectile::ProjectileCoord;
-use crate::sim::superweapon::invulnerability::{
-    InvulnKind, ares_curtain_duration, ares_curtain_time_left, ares_write_curtain_timer,
-};
+use crate::sim::superweapon::invulnerability::{InvulnKind, ares_curtain_duration};
 use crate::sim::world::Simulation;
 
 impl Simulation {
@@ -83,10 +81,7 @@ impl Simulation {
                 continue;
             };
             let status = core.status();
-            if status.in_limbo()
-                || !status.is_object_alive()
-                || core.health().current() == 0
-            {
+            if status.in_limbo() || !status.is_object_alive() || core.health().current() == 0 {
                 continue;
             }
             let allied = source_house.is_some_and(|source| {
@@ -118,12 +113,12 @@ impl Simulation {
                 duration
             };
             let frame = self.session.binary_frame();
-            let old = ares_curtain_time_left(victim, frame);
+            let old = self.substrate.entities.ares_curtain_time_left(target, frame);
             let new = crate::sim::timer::ares_capped_duration(old, duration, cap);
             if old > 0 {
-                if let Some(victim) = self.substrate.entities.get_mut(target) {
-                    ares_write_curtain_timer(victim, frame, (new > 0).then_some(new), new > 0);
-                }
+                self.substrate
+                    .entities
+                    .ares_write_curtain_timer(target, frame, (new > 0).then_some(new), new > 0);
                 continue;
             }
             if new <= 0 {
@@ -145,14 +140,8 @@ impl Simulation {
                 // The pings follow the receiver's effects in `effects`, so
                 // they gather apart first.
                 let mut pings = Vec::new();
-                let (death, _) = commit_receiver(
-                    self,
-                    run,
-                    event.into(),
-                    rules,
-                    overlay_registry,
-                    &mut pings,
-                );
+                let (death, _) =
+                    commit_receiver(self, run, event.into(), rules, overlay_registry, &mut pings);
                 effects.append(death);
                 effects.under_attack_events.append(&mut pings);
             }
@@ -176,9 +165,12 @@ impl Simulation {
                 new,
             );
             self.apply_call_follow_ups(rules, run.effects());
-            if let Some(victim) = self.substrate.entities.get_mut(target) {
-                ares_write_curtain_timer(victim, self.session.binary_frame(), Some(new), false);
-            }
+            self.substrate.entities.ares_write_curtain_timer(
+                target,
+                self.session.binary_frame(),
+                Some(new),
+                false,
+            );
         }
     }
 }

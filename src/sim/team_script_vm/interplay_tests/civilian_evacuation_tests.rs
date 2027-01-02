@@ -4,7 +4,6 @@
 //! House polling -> event18. The flat arena isolates this authored mission
 //! route; original gamemd.exe instructions establish the expected predicates.
 
-use crate::map::entities::EntityCategory;
 use crate::map::map_file::MapFile;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::overlay_types::OverlayTypeRegistry;
@@ -114,7 +113,7 @@ fn full_aircraft_evacuates_the_civilian_passenger_house_after_save_and_polling()
             if sim
                 .entities()
                 .values()
-                .any(|e| e.category() == EntityCategory::Aircraft)
+                .any(|e| e.category().is_aircraft())
             {
                 break;
             }
@@ -122,7 +121,7 @@ fn full_aircraft_evacuates_the_civilian_passenger_house_after_save_and_polling()
         let plane = sim
             .entities()
             .values()
-            .find(|e| e.category() == EntityCategory::Aircraft)
+            .find(|e| e.category().is_aircraft())
             .unwrap()
             .stable_id();
         let passenger = sim
@@ -154,10 +153,9 @@ fn full_aircraft_evacuates_the_civilian_passenger_house_after_save_and_polling()
         if survivor {
             // Existing crew-survival owner supplies this byte independently
             // of Civilian; this control changes only that input predicate.
-            sim.entities_mut_for_test()
-                .get_mut(passenger)
-                .unwrap()
-                .mark_nominal_survivor_for_test();
+            assert!(sim
+                .entities_mut_for_test()
+                .set_nominal_survivor_for_test(passenger, true));
         }
         assert_eq!(
             sim.is_evacuation_civilian_for_test(passenger, rules),

@@ -77,7 +77,6 @@
 
 use std::collections::BTreeMap;
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::object_type::ObjectType;
@@ -109,7 +108,7 @@ use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
@@ -221,7 +220,7 @@ pub(crate) fn deploy_center(
     foundation: Option<(u16, u16)>,
 ) -> Option<(i16, i16)> {
     let cell = owner_cell(owner);
-    if owner.category() != EntityCategory::Structure {
+    if !owner.category().is_structure() {
         return Some(cell);
     }
     let (width, height) = foundation?;
@@ -356,6 +355,12 @@ impl SlaveManagerPlan<'_> {
     /// keeps its node ([`SlaveManager::new`]).
     pub(crate) fn add_slave(&mut self, entities: &mut EntityStore, slave: Option<u64>) {
         if let Some(entity) = slave.and_then(|slave| entities.get_mut(slave)) {
+            // `0x006AF265` calls InfantryClass::Limbo on the slave it has just
+            // made, which has him stand (`0x0051DF49` writes Doing 0), so he
+            // can fidget in his first turn on the map.
+            if let Err(error) = entity.mission_leaf.set_infantry_doing_verified(DO_READY) {
+                log::debug!("new slave keeps his action: {error:?}");
+            }
             entity.set_slave_owner(Some(self.master));
         }
         self.slaves.push(slave);
@@ -837,8 +842,8 @@ impl Simulation {
             return Ok(());
         };
         let owner_mission = owner_hot.mission();
-        let building = owner.category() == EntityCategory::Structure;
-        let unit = owner.category() == EntityCategory::Unit;
+        let building = owner.category().is_structure();
+        let unit = owner.category().is_unit();
         let driving = owner.navigation.nav_com().is_some();
         let deploy_pending = owner.seldom.mcv_deploy_pending.is_pending();
         let unloading = owner_mission.effective().known() == Some(MissionType::Unload);
@@ -1745,12 +1750,12 @@ impl Simulation {
         let Some(owner) = self.substrate.entities.get(master) else {
             return;
         };
-        let building = owner.category() == EntityCategory::Structure;
+        let building = owner.category().is_structure();
         let destination = if building {
             owner
                 .archive_target()
                 .map(crate::sim::components::NavTargetRef::from)
-        } else if owner.category() == EntityCategory::Unit {
+        } else if owner.category().is_unit() {
             owner.navigation.nav_com()
         } else {
             None
@@ -1857,7 +1862,7 @@ fn find_deploy_cell(
     };
     let owner = entities.get(master)?;
     let object = interner.object_type(owner.type_ref(), rules)?;
-    let foundation = if owner.category() == EntityCategory::Structure {
+    let foundation = if owner.category().is_structure() {
         object.foundation.dimensions()
     } else if let Some(into) = object.deploys_into.as_deref().and_then(|n| rules.object(n)) {
         into.foundation.dimensions()
@@ -2644,7 +2649,7 @@ pub(crate) fn slave_deposit(
         && substrate
             .entities
             .get(master)
-            .is_some_and(|owner| owner.category() == EntityCategory::Structure)
+            .is_some_and(|owner| owner.category().is_structure())
     {
         crate::sim::world::building_anim::emit_refinery_smoke(
             substrate,
@@ -2682,6 +2687,40 @@ impl Simulation {
         if let Some(entity) = substrate.entities.get_mut(slave) {
             entity.set_slave_owner(None);
         }
+    }
+
+    /// With [`RuleSet::credits_freed_slaves`], frees `victim`'s slaves just
+    /// before the landing of the dropped vehicle `falling` removes it without
+    /// damage (`0x0054CD6E`, `0x00746381`). They go to whom that landing
+    /// credits with the kill: the Magnetron, else the house recorded with the
+    /// drop (the Magnetron's own side if it has died since), else, for a
+    /// crushed `victim`, the vehicle itself (`0x0054CD1E..0x0054CD4F`).
+    pub(crate) fn free_slaves_before_fall_removal(
+        &mut self,
+        victim: u64,
+        falling: u64,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        if !rules.credits_freed_slaves() || self.substrate.slave_manager(victim).is_none() {
+            return;
+        }
+        let Some(vehicle) = self.substrate.entities.get(falling) else {
+            return;
+        };
+        let credit = &vehicle.seldom.drop_credit;
+        let house = credit.warped_by_house();
+        let killer = credit
+            .manipulated_by()
+            .or_else(|| (house.is_none() && victim != falling).then_some(falling));
+        self.free_slaves(
+            victim,
+            killer,
+            house,
+            rules,
+            Some(rules.overlay_registry()),
+            effects,
+        );
     }
 
     /// FreeSlaves (`0x006B0AE0`, `killer`, `house`), last node first. Each
@@ -3446,5 +3485,37 @@ mod tests {
             before,
             "the write reuses the node buffer"
         );
+    }
+
+    /// A Slave Miner's slaves are made standing (`0x006AF265`, `0x0051DF49`),
+    /// ready to fidget in their first turn; no other new soldier is.
+    #[test]
+    fn new_slaves_stand_ready() {
+        let (mut sim, rules, _) = crate::sim::world::entry_test_fixture::fixture_with_rules(
+            "[CABHUT]\nEnslaves=ENGINEER\nSlavesNumber=2\n",
+        );
+        let mut construct = |kind| {
+            sim.construct_object_limbo_at_height(
+                kind,
+                "Americans",
+                15,
+                15,
+                0,
+                0,
+                &rules,
+                &mut crate::sim::world::FrameEffects::default(),
+            )
+            .unwrap()
+        };
+        let ordinary = construct("ENGINEER");
+        let master = construct("CABHUT");
+        let doing = |id| {
+            let man = sim.substrate.entities.get(id).unwrap();
+            man.mission_leaf.as_infantry().unwrap().doing()
+        };
+        assert_eq!(doing(ordinary), -1);
+        let manager = sim.substrate.slave_manager(master).unwrap();
+        assert_eq!(manager.slaves().count(), 2);
+        assert!(manager.slaves().all(|slave| doing(slave) == DO_READY));
     }
 }
