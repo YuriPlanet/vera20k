@@ -1312,7 +1312,7 @@ fn meet_ride(
     };
     let threat = guards.iter().filter(|&&(g,r)| distance_sq(spy.cell,g)<=(r+1).pow(2))
         .min_by_key(|&&(g,_)| distance_sq(g,spy.cell));
-    if distance_sq(spy.cell,post) <= 12*12 && threat.is_none() {
+    if distance_sq(spy.cell,post) <= 5*5 && threat.is_none() {
         wait_for_pickup(spy,state,orders);
         return;
     }
@@ -1627,6 +1627,23 @@ pub(super) fn manage_spies(
         let leave_span = |s: &mut ArmyState, o: &mut Orders<'_>| {
             tuning.next_gen && clear_crossing(sim, view, profiles, spy, &detectors, s, o)
         };
+        // Finish meeting an available car before reconsidering an
+        // approach on foot. A moving detector or an overflying jet can
+        // otherwise reverse this spy's order on every survey.
+        if tuning.next_gen && let Some(site) = old
+            && offers.get(&site).is_some_and(|kind| *kind != rewards::Reward::Cash)
+            && let Some(goal) = view.contact(site)
+            && distance_sq(spy.cell, goal.cell) > 8*8
+            && (insertion::retry_by_car(view,state,site)
+                || detectors.iter().any(|&(at,r)| distance_to_way_sq(at,spy.cell,goal.cell) <= r*r))
+            && let Some(post) = insertion::pickup_post(sim,rules,view,profiles,state,spy)
+            && insertion::can_drive(sim,rules,view,profiles,state,spy,site)
+        {
+            if !reserve(state,orders,site) {
+                meet_ride(sim,view,profiles,spy,post,&detectors,state,orders);
+            }
+            continue;
+        }
         // A loaded gunner vehicle already covering the entrance can
         // clear a detector even when the air route is unsafe. Wait for
         // confirmed clearance before asking the passenger to enter.
@@ -2039,5 +2056,15 @@ fn a_stranded_spy_moves_back_to_a_pickup_outside_the_patrol() {
     let last = &state.orders[&id];
     assert_eq!(last.kind, MOVE);
     assert!(distance_sq(decode_cell_key(last.target), post) < distance_sq(spy.cell, post));
+    // Ten cells is outside boarding distance. Close the gap even
+    // when the detector no longer forces a retreat.
+    let mut next = Orders::new(v.owner, 2, v.frame+30);
+    let mut pickup = ArmyState::default();
+    meet_ride(&sim,&v,&p,&spy,(30,20),&[],&mut pickup,&mut next);
+    assert_eq!(pickup.orders[&id].kind,MOVE);
+    let mut close = ArmyState::default();
+    let mut final_leg = Orders::new(v.owner,3,v.frame+60);
+    meet_ride(&sim,&v,&p,&spy,(36,20),&[],&mut close,&mut final_leg);
+    assert!(final_leg.held(id) && !close.orders.contains_key(&id));
     assert!(orders.held(id));
 }

@@ -759,6 +759,51 @@ fn staging_cells(from: Cell, goal: Cell, waypoint: Option<Cell>) -> impl Iterato
         })
 }
 
+fn safe_stage(
+    sim: &Simulation,
+    rules: &RuleSet,
+    v: &View,
+    p: &Profiles,
+    grid: &Dangers,
+    fire: &[i64],
+    car: &Own,
+    hull: &Profile,
+    site: &Seen,
+    orders: &Orders<'_>,
+    doors: &[Cell],
+) -> bool {
+    // Require a survivable complete route even for a staged attempt.
+    // Only moving patrols can vacate the lane before this car arrives.
+    let mut fixed = fire.to_vec();
+    let mut changed = false;
+    for (rate, threat) in fixed.iter_mut().zip(&grid.threats) {
+        if *rate > 0
+            && !threat.defense
+            && v.contacts().any(|e| {
+                e.cell == threat.cell
+                    && e.type_id == threat.type_id
+                    && sim
+                        .entities()
+                        .get(e.id)
+                        .is_some_and(|unit| unit.foot_speed.speed_fraction_is_positive())
+            })
+        {
+            *rate = 0;
+            changed = true;
+        }
+    }
+    if !changed || drive_to_door(sim, rules, v, p, grid, &fixed, car, hull, doors.iter().copied()).is_none()
+    {
+        return false;
+    }
+    let sites = staging_cells(car.cell, site.cell, None).filter(|&at| {
+        !orders.blocks_ground_cell(at, false)
+            && unit_reaches(sim, p, car, at, 0)
+            && !control_risk(v, p, hull, at, at)
+    });
+    drive_to_door(sim, rules, v, p, grid, fire, car, hull, sites).is_some_and(|way| way.lost == 0)
+}
+
 // An uninterrupted leg can take longer than the entire wait allowance.
 // Start the short wait once at the waypoint, retaining the overall deadline.
 fn wait_for_door(
@@ -1473,12 +1518,23 @@ pub(super) fn manage_raids(
                 let doors = site.into_iter().chain(alternatives.iter().copied().skip(1));
                 let fire = raid_fire(sim.entities(), sim.interner(), rules, grid, v, p, hull);
                 if drive_to_door(sim, rules, v, p, grid, &fire, u, hull, doors).is_none() {
-                    let Some((other, exit, _)) = alternate_drop(
+                    if let Some((other, exit, _)) = alternate_drop(
                         sim, rules, v, p, grid, u, r.target, pace, &exits,
-                    ) else { continue };
-                    r.target = other;
-                    site = Some(exit);
-                    exits.insert(other, exit);
+                    ) {
+                        r.target = other;
+                        site = Some(exit);
+                        exits.insert(other, exit);
+                    } else {
+                        // A mobile patrol at the far end can be gone by
+                        // arrival. Allow one scout car per objective on
+                        // a verified clear leg. Check the final dash again
+                        // in transit, with the normal deadline to turn back.
+                        let Some(e) = target else {continue};
+                        if site.is_none() || distance_sq(u.cell,e.cell) <= 20*20
+                            || s.insertions.iter().any(|other| other.spy && other.target==e.id)
+                            || !safe_stage(sim,rules,v,p,grid,&fire,u,hull,e,o,&alternatives)
+                        { continue; }
+                    }
                 }
             }
             // A controller may have moved into the pickup lane since dispatch.
