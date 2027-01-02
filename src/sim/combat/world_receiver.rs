@@ -1836,9 +1836,24 @@ fn commit_entity(
             // The class setter: Infantry's (`0x0051B1F0`) also resets its
             // action and path head.
             let _ = world.assign_target_represented(target.target_id, None, rules, run.effects());
+            let mission = if rules.phobos() {
+                // Phobos replaces the stock six-byte push Hunt / QueueMission
+                // at `0x701DAE` (`Ext/Techno/Hooks.ReceiveDamage.cpp:543-553`)
+                // with `SetDestination(NULL, false)` (vt+0x480 mode 0, which
+                // keeps the NavQueue) and `QueueMission(BerzerkMission, false)`.
+                let _ = world.assign_destination_keeping_queue(
+                    target.target_id,
+                    None,
+                    rules,
+                    run.effects(),
+                );
+                rules.phobos_globals.berzerk_mission
+            } else {
+                MissionType::Hunt
+            };
             let _ = world.mission_queue_exact(
                 target.target_id,
-                MissionId::from_known(MissionType::Hunt),
+                MissionId::from_known(mission),
                 0,
                 world.session.binary_frame(),
                 &crate::sim::mission::authority::LiveReadyInputProvider { rules },

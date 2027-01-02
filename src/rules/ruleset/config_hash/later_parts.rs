@@ -352,7 +352,26 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
         keys: &["LowDeployPriority"],
         fold: fold_phobos_low_deploy_priority,
     },
+    DigestPart {
+        tag: "phobos-berzerk-mission-v1",
+        under: 0x89A5_B05D,
+        keys: &["BerzerkMission"],
+        fold: fold_phobos_berzerk_mission,
+    },
 ];
+
+/// Phobos `[CombatDamage] BerzerkMission=`: folded when Phobos plays and the
+/// mission differs from the constructor default Hunt.
+fn fold_phobos_berzerk_mission(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    if rules.phobos_globals.berzerk_mission
+        != crate::rules::mission_data::MissionType::Hunt
+    {
+        rules.phobos_globals.berzerk_mission.hash(hasher);
+    }
+}
 
 /// Phobos `LowDeployPriority`: types marked low priority, folded when Phobos
 /// plays and at least one type sets it.

@@ -235,6 +235,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Auto-targeting non-threatening buildings](phobos-no-threat-buildings.md) (`[General] AutoTarget(.AI).NoThreatBuildings`, `[Weapon] AttackNoThreatBuildings`)
 - [Reload speed on promotion](phobos-veteran-reload.md) (`[General]`/`[TechnoType]` `VeteranReload`, `VeteranEmptyReload`)
 - [Low deploy priority](phobos-low-deploy-priority.md) (`[Phobos] PriorityDeployFiltering`, `[TechnoType] LowDeployPriority`)
+- [Berserk mission](phobos-berzerk-mission.md) (`[CombatDamage] BerzerkMission`)
 
 ## Reference only
 

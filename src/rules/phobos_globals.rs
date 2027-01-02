@@ -94,6 +94,10 @@ pub struct PhobosGlobals {
     /// removes vanilla's hard-coded ally rejection (`Ext/Techno/ReceiveDamage`
     /// hook `0x701D2E`). `AffectsAllies=no` still filters the target first.
     pub allow_berzerk_on_allies: bool,
+    /// `[CombatDamage] BerzerkMission=` (`Valueable<Mission>`, constructor
+    /// `Hunt`, `Ext/Rules/Body.cpp:615`, `Body.h:513,1010`): the mission the
+    /// berserk onset queues instead of stock's hard-coded Hunt.
+    pub berzerk_mission: crate::rules::mission_data::MissionType,
     /// `[CombatDamage] BerzerkTargeting=`, constructor default **all**
     /// (`Ext/Rules/Body.h:846`, read at `Body.cpp:420`): a berserk firer may
     /// target only the houses this `AffectedHouse` admits
@@ -184,6 +188,7 @@ impl Default for PhobosGlobals {
             build_limit_group_content_if_any_match: false,
             build_limit_group_not_buildable_if_queue_match: false,
             allow_berzerk_on_allies: false,
+            berzerk_mission: crate::rules::mission_data::MissionType::Hunt,
             berzerk_targeting: AffectedHouse::ALL,
             force_weapon_in_range_techno_only: true,
             force_weapon_in_range_apply_range_modifiers: false,
@@ -341,6 +346,9 @@ impl PhobosGlobals {
             ),
             allow_berzerk_on_allies: combat.map_or(defaults.allow_berzerk_on_allies, |section| {
                 section.read_phobos_bool("AllowBerzerkOnAllies", defaults.allow_berzerk_on_allies)
+            }),
+            berzerk_mission: combat.map_or(defaults.berzerk_mission, |section| {
+                section.read_phobos_mission("BerzerkMission", defaults.berzerk_mission)
             }),
             berzerk_targeting: combat.map_or(defaults.berzerk_targeting, |section| {
                 crate::rules::phobos_shields::read_affected_house(
@@ -529,6 +537,7 @@ impl PhobosGlobals {
         gameplay.build_limit_group_content_if_any_match = false;
         gameplay.build_limit_group_not_buildable_if_queue_match = false;
         gameplay.allow_berzerk_on_allies = false;
+        gameplay.berzerk_mission = crate::rules::mission_data::MissionType::Hunt;
         gameplay.berzerk_targeting = AffectedHouse::ALL;
         gameplay.force_weapon_in_range_techno_only = false;
         gameplay.force_weapon_in_range_apply_range_modifiers = false;

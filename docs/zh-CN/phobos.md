@@ -229,6 +229,7 @@ lang: zh-CN
 - [主动攻击无威胁建筑](phobos-no-threat-buildings.md)（`[General] AutoTarget(.AI).NoThreatBuildings`、`[Weapon] AttackNoThreatBuildings`）
 - [晋升后的装填速度](phobos-veteran-reload.md)（`[General]`/`[TechnoType]` `VeteranReload`、`VeteranEmptyReload`）
 - [低部署优先级](phobos-low-deploy-priority.md)（`[Phobos] PriorityDeployFiltering`、`[TechnoType] LowDeployPriority`）
+- [狂暴任务](phobos-berzerk-mission.md)（`[CombatDamage] BerzerkMission`）
 
 <a id="reference-only"></a>
 ## 仅供参考
