@@ -2206,7 +2206,7 @@ impl App {
                 }
             },
         );
-        let menu_cursor_scale = crate::app::shell_cursor_context::menu_cursor_scale(
+        let cursor_ctx = crate::app::shell_cursor_context::cursor_context(
             platform,
             renderer,
             shell_art,
@@ -2224,7 +2224,7 @@ impl App {
             renderer,
             frontend.chrome.screen(),
             match_state,
-            menu_cursor_scale,
+            cursor_ctx.scale,
             run,
             arrow,
         );
@@ -2938,10 +2938,7 @@ impl App {
         }
         // Input routes to these same pages (`input::precedence`).
         let rules = crate::app::shell_rules::active_rules(
-            crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            ),
+            state.frontend.chrome.rules_source(),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
         );
@@ -4152,34 +4149,22 @@ impl App {
                 // The fallback card's strings are copied out before the score
                 // render takes `state` mutably.
                 let (title, detail) = (title.clone(), detail.clone());
+                let score_cursor = || {
+                    crate::app::shell_cursor_context::menu_cursor_context(
+                        page,
+                        &state.renderer,
+                        &state.frontend,
+                        &state.shell_layout,
+                        &state.match_state,
+                    )
+                };
                 // A finished match presents the native score screen. Result
                 // screens with no native analogue (a load failure, a
                 // trigger-driven campaign end) carry no model and keep the
                 // non-art card.
                 let score_rendered = match screen_page {
                     ScreenPage::CoopScore => {
-                        let rules_source = crate::app::shell_rules::RulesSource::of(
-                            state.frontend.chrome.shell_route(),
-                            state.frontend.chrome.screen(),
-                        );
-                        let rules = crate::app::shell_rules::active_rules(
-                            rules_source,
-                            &state.shell_rules,
-                            state.match_state.sim_runtime.rules(),
-                        );
-                        let cursor_ctx = crate::app::shell_cursor_context::cursor_context(
-                            &state.platform,
-                            &state.renderer,
-                            &state.shell_art,
-                            &state.frontend,
-                            &state.movie_player,
-                            &state.movies,
-                            &state.shell_layout,
-                            &state.match_state,
-                            rules,
-                            &state.settings,
-                            &state.saved_games,
-                        );
+                        let cursor_ctx = score_cursor();
                         crate::app::frontend::online_shell_render::render_coop_score(
                             &mut state.platform,
                             &state.config,
@@ -4207,28 +4192,7 @@ impl App {
                         )?
                     }
                     ScreenPage::CampaignScore => {
-                        let rules_source = crate::app::shell_rules::RulesSource::of(
-                            state.frontend.chrome.shell_route(),
-                            state.frontend.chrome.screen(),
-                        );
-                        let rules = crate::app::shell_rules::active_rules(
-                            rules_source,
-                            &state.shell_rules,
-                            state.match_state.sim_runtime.rules(),
-                        );
-                        let cursor_ctx = crate::app::shell_cursor_context::cursor_context(
-                            &state.platform,
-                            &state.renderer,
-                            &state.shell_art,
-                            &state.frontend,
-                            &state.movie_player,
-                            &state.movies,
-                            &state.shell_layout,
-                            &state.match_state,
-                            rules,
-                            &state.settings,
-                            &state.saved_games,
-                        );
+                        let cursor_ctx = score_cursor();
                         let exit_wave = state
                             .frontend
                             .scores
@@ -4263,28 +4227,7 @@ impl App {
                         )?
                     }
                     ScreenPage::Score => {
-                        let rules_source = crate::app::shell_rules::RulesSource::of(
-                            state.frontend.chrome.shell_route(),
-                            state.frontend.chrome.screen(),
-                        );
-                        let rules = crate::app::shell_rules::active_rules(
-                            rules_source,
-                            &state.shell_rules,
-                            state.match_state.sim_runtime.rules(),
-                        );
-                        let cursor_ctx = crate::app::shell_cursor_context::cursor_context(
-                            &state.platform,
-                            &state.renderer,
-                            &state.shell_art,
-                            &state.frontend,
-                            &state.movie_player,
-                            &state.movies,
-                            &state.shell_layout,
-                            &state.match_state,
-                            rules,
-                            &state.settings,
-                            &state.saved_games,
-                        );
+                        let cursor_ctx = score_cursor();
                         let exit_wave = crate::app::frontend::shell_transition::shell_exit_wave(
                             &state.frontend.shell_exit,
                             crate::app::frontend::shell_chrome::ShellSlideKind::Score,

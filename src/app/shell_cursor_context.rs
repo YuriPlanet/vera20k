@@ -12,6 +12,7 @@ use crate::app::frontend::shell_layout::{
     ShellLayout, shell_scale_for_screen, shell_screen_size,
 };
 use crate::app::frontend::state::FrontendState;
+use crate::app::input::precedence::ModalPage;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
@@ -20,9 +21,8 @@ use crate::app::shell_route::ShellRoute;
 use crate::app::shell_wol::WolPage;
 use crate::app::state::PlatformState;
 
-/// The fitted shell sets the cursor scale. VERA's visible online lobby and
-/// rooms use a compact cursor. In-game shell cursors follow the match zoom.
-pub(crate) fn menu_cursor_scale<R>(
+/// Resolve the current modal when the caller has no page decision to reuse.
+pub(crate) fn cursor_context<R>(
     platform: &PlatformState,
     renderer: &RendererState,
     shell_art: &ShellArt,
@@ -34,12 +34,15 @@ pub(crate) fn menu_cursor_scale<R>(
     rules: Option<&crate::rules::ruleset::RuleSet>,
     settings: &RetailOptionsProfile,
     saved_games: &SavedGamesPage,
-) -> f32 {
+) -> ShellCursorContext {
+    // In-game cursors follow match zoom. Only the main menu hosts shell message boxes.
     if *frontend.chrome.screen() == crate::ui::game_screen::GameScreen::InGame {
-        return 1.0;
+        return ShellCursorContext {
+            scale: 1.0,
+            suppressed_by_message_box: false,
+        };
     }
-    let fitted = shell_scale_for_screen(shell_screen_size(&renderer.gpu)).factor();
-    if crate::app::input::precedence::modal_page(
+    let modal = crate::app::input::precedence::modal_page(
         platform,
         renderer,
         shell_art,
@@ -50,12 +53,37 @@ pub(crate) fn menu_cursor_scale<R>(
         rules,
         settings,
         saved_games,
-    )
-    .is_some()
-    {
-        return fitted;
-    }
+    );
+    menu_cursor_context(modal, renderer, frontend, shell_layout, match_state)
+}
 
+/// Use the modal already selected for this menu or score page.
+pub(crate) fn menu_cursor_context(
+    modal: Option<ModalPage>,
+    renderer: &RendererState,
+    frontend: &FrontendState,
+    shell_layout: &ShellLayout,
+    match_state: &MatchState,
+) -> ShellCursorContext {
+    let fitted = shell_scale_for_screen(shell_screen_size(&renderer.gpu)).factor();
+    let scale = if modal.is_some() {
+        fitted
+    } else {
+        page_cursor_scale(fitted, frontend, shell_layout, match_state)
+    };
+    ShellCursorContext {
+        scale,
+        suppressed_by_message_box: modal == Some(ModalPage::ShellMessageBox),
+    }
+}
+
+/// VERA's visible online lobby and rooms use a compact cursor.
+fn page_cursor_scale(
+    fitted: f32,
+    frontend: &FrontendState,
+    shell_layout: &ShellLayout,
+    match_state: &MatchState,
+) -> f32 {
     let route = frontend.chrome.shell_route();
     if route == ShellRoute::WolLobby
         && let Some(visit) = frontend.wol.as_ref()
@@ -89,51 +117,6 @@ fn wol_lobby_cursor_scale(fitted: f32, page: &WolPage, visible: bool, dialog: bo
         fitted * 0.5
     } else {
         fitted
-    }
-}
-
-/// Computes the shell cursor scale and suppression state for the current frame.
-pub(crate) fn cursor_context<R>(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    shell_art: &ShellArt,
-    frontend: &FrontendState,
-    movie_player: &MoviePlayer<R>,
-    movies: &MoviesPage,
-    shell_layout: &ShellLayout,
-    match_state: &MatchState,
-    rules: Option<&crate::rules::ruleset::RuleSet>,
-    settings: &RetailOptionsProfile,
-    saved_games: &SavedGamesPage,
-) -> ShellCursorContext {
-    let suppressed_by_message_box = crate::app::input::precedence::modal_page(
-        platform,
-        renderer,
-        shell_art,
-        frontend,
-        movie_player,
-        movies,
-        match_state,
-        rules,
-        settings,
-        saved_games,
-    ) == Some(crate::app::input::precedence::ModalPage::ShellMessageBox);
-    let scale = menu_cursor_scale(
-        platform,
-        renderer,
-        shell_art,
-        frontend,
-        movie_player,
-        movies,
-        shell_layout,
-        match_state,
-        rules,
-        settings,
-        saved_games,
-    );
-    ShellCursorContext {
-        scale,
-        suppressed_by_message_box,
     }
 }
 
