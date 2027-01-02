@@ -515,6 +515,28 @@ fn spread_armor_fills_the_square_and_releases_stalled_assemblies() {
     let main = view.army().collect::<Vec<_>>();
     let choice = find_friendly_chrono_cluster(&view, &profiles, &main, true).unwrap();
     assert_eq!((choice.0, choice.1.len()), ((25, 25), 9));
+    let mut reserve = huts_view(700, view.own.clone(), vec![]);
+    reserve.base_center = (25,25);
+    let ty = sim.interner().get("LANCE").unwrap();
+    reserve.own.push(Own {kind: Kind::Vehicle, category: EntityCategory::Unit,
+        type_id: ty, ..engineer_at(100, (28,25))});
+    for u in &mut reserve.own {u.type_id=ty;}
+    let mut raid=ArmyState::default();
+    raid.warp_plan=Some(crate::sim::commander_state::WarpPlan { net: 5000, eta: 600,
+        striker:Some(ty), ..Default::default() });
+    let reserved = |state: &ArmyState, eta| {
+        let mut o = Orders::new(reserve.owner, 700, 700);
+        super::countdown::claim_for(&sim, &reserve, &profiles, state, &mut o, eta);
+        reserve.own.iter().filter(|u| o.warp_member(u.id)).map(|u|u.id).collect::<Vec<_>>()
+    };
+    assert!(reserved(&raid, None).is_empty());
+    assert!(reserved(&raid, Some(6300)).is_empty());
+    assert_eq!(reserved(&raid, Some(600)).len(), 9);
+    assert!(!reserved(&raid, Some(600)).contains(&100));
+    mark_assembled(&mut raid, 100, choice.0, 699);
+    assert!(reserved(&raid, Some(0)).contains(&100));
+    raid.warp_plan=None;
+    assert!(reserved(&raid, Some(10)).is_empty());
     let mut complete = ArmyState::default();
     for &id in &choice.1 {
         mark_assembled(&mut complete, id, choice.0, 100);

@@ -367,7 +367,7 @@ impl<'a> Orders<'a> {
         });
     }
 
-    /// `unit` holds where it stands this think.
+    /// Check the job before allowing other planners to command the squad.
     pub(super) fn warp_member(&self, id: u64) -> bool {
         self.jobs.owner(id) == Some(super::jobs::Job::Warp)
     }

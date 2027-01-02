@@ -535,16 +535,16 @@ fn try_chronosphere(
         return Vec::new();
     };
 
-    let siege_at = |src| {
-        view.contacts().any(|e| grid::inside(e.cell, src) && siege_in_range(e, view, profiles))
-    };
-    let emergency_at = |src| {
-        siege_at(src) || (distance_sq(src, view.base_center) <= 16 * 16
-            && view.contacts().any(|e| grid::inside(e.cell, src) && e.kind.fights() && !e.invulnerable))
-    };
     // A vehicle can still be visible at its old coordinates for several
     // frames after the engine has committed it to another teleport.
     let available_now = |id| !tuning.next_gen || !relocation::in_transit(sim, id);
+    let siege_at = |src| {
+        view.contacts().any(|e| grid::inside(e.cell, src) && available_now(e.id) && siege_in_range(e, view, profiles))
+    };
+    let emergency_at = |src| {
+        siege_at(src) || (distance_sq(src, view.base_center) <= 16 * 16
+            && view.contacts().any(|e| grid::inside(e.cell, src) && e.kind.fights() && !e.invulnerable && available_now(e.id)))
+    };
     let armor = enemy_cluster(view, profiles, false, tuning.next_gen, available_now)
         .filter(|&(cell, _, _)| !tuning.next_gen || !pure_terrain(sim, cell, true));
     let navy = tuning.next_gen.then(|| enemy_cluster(view, profiles, true, true, available_now)).flatten();
@@ -1131,7 +1131,7 @@ fn find_chrono_landing(
     let protected = pair && allied::can_credit_curtain(sim, rules, view.owner);
     let mut blockers = BTreeSet::new();
     if pair {
-        for e in view.contacts().filter(|e| !e.kind.building()) {
+        for e in view.contacts().filter(|e| !e.kind.building() && !relocation::in_transit(sim, e.id)) {
             if sim.entities().get(e.id).is_some_and(|u| u.category() == EntityCategory::Unit)
                 && !profiles.get(e.type_id).is_some_and(|p| p.organic)
             {
@@ -1174,7 +1174,7 @@ fn find_chrono_landing(
         // A ring reaches seven cells on each axis. The score looks another
         // 32 cells out, so a 56-cell search covers even the opposite corners.
         let contacts = if tuning.next_gen {
-            view.nearby(std::iter::once((cell, 56)), |_| true)
+            view.nearby(std::iter::once((cell, 56)), |e| !relocation::in_transit(sim, e.id))
         } else {
             Vec::new()
         };

@@ -13,11 +13,32 @@ pub(in crate::sim::vera_commander) fn claim(
     state: &ArmyState,
     orders: &mut Orders<'_>,
 ) {
+    if state.warp_plan.is_none() {
+        return;
+    }
+    claim_for(
+        sim,
+        view,
+        profiles,
+        state,
+        orders,
+        sphere_eta(sim, rules, view.owner),
+    );
+}
+
+pub(super) fn claim_for(
+    sim: &Simulation,
+    view: &View,
+    profiles: &Profiles,
+    state: &ArmyState,
+    orders: &mut Orders<'_>,
+    eta: Option<i32>,
+) {
     if state.mode == Mode::Retreat
         || !state
             .warp_plan
             .is_some_and(|p| p.net > 0 && p.striker.is_some())
-        || !sphere_eta(sim, rules, view.owner).is_some_and(|left| left <= FINAL_APPROACH)
+        || !eta.is_some_and(|left| left <= FINAL_APPROACH)
     {
         return;
     }
