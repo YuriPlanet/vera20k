@@ -179,7 +179,7 @@ fn ares_no_manual_enter_excludes_gunner_carriers_from_repair_kit_and_free_seats(
     let seats = army::free_seats(&view, &profiles, &BrainTuning::default(), &army::ArmyState::default());
     assert_eq!(
         seats.gunners,
-        vec![id("FV")],
+        vec![(2, id("FV"))],
         "free_seats must exclude NoManualEnter=yes Gunner carriers"
     );
 }

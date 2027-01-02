@@ -222,7 +222,15 @@ pub(crate) fn unit_ai_seek_repair(
         || !(area_guard || current == MissionId::from_known(MissionType::Guard))
         || houses
             .get(&unit.owner())
-            .is_none_or(|house| house.is_controlled_by_human(session.rule_policy()))
+            .is_none_or(|house| {
+                house.is_controlled_by_human(session.rule_policy())
+                    // The commander assigns the bay, mechanic and waiting
+                    // position. A second seek every 16 frames sends everyone
+                    // back to a busy depot, even after explicit withdrawal.
+                    || (house.commander_controls_units(rules)
+                        && house.ai_rules(rules).vera_brain_tuning()
+                            .is_some_and(|tuning| tuning.next_gen))
+            })
         // A house whose `Forces` a Wasm module claims (RFC 0001 6i).
         || module_claims(houses, ext_modules, unit.owner(), vera20k_wasm_ext_abi::DOMAIN_FORCES)
         || mission.queued() != MissionId::NONE

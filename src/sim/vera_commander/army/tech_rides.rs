@@ -25,6 +25,88 @@ fn safe(view: &View, cell: Cell) -> bool {
     })
 }
 
+// Check the landing and the walk to the door separately. Passing
+// outside an escort's real arc should not recall a loaded carrier.
+fn approach_open(view: &View, profiles: &Profiles, drop: Cell, door: Cell, flies: bool) -> bool {
+    !view.contacts().any(|e| {
+        let Some(p) = profiles.get(e.type_id) else { return false };
+        let within = |distance: i32, range: i32| {
+            range > 0 && distance <= (range.min(64) + 1).pow(2)
+        };
+        (flies && p.hits_air() && within(distance_sq(e.cell, drop), p.air_range))
+            || (p.hits_land && p.hits_ground()
+                && within(distance_to_way_sq(e.cell, drop, door), p.ground_range))
+            || (!e.cargo.is_empty() && distance_to_way_sq(e.cell, drop, door) <= 49)
+    })
+}
+
+// A single mobile guard reaching the door is not enough to send a
+// committed ground carrier through the same fire all the way home.
+// Try a short drop on our side of the entrance, never across water.
+fn finish_delivery(
+    sim: &Simulation,
+    view: &View,
+    profiles: &Profiles,
+    car: &Own,
+    goal: Cell,
+) -> Option<Cell> {
+    if distance_sq(car.cell, goal) > 9 * 9
+        || profiles.get(car.type_id).is_none_or(|p| p.flies || p.naval)
+    {
+        return None;
+    }
+    let hull = profiles.get(car.type_id)?;
+    let pace = super::super::harvester_route::frames_per_cell(hull.speed);
+    let foot = site_reach(sim, MovementZone::Infantry, goal)?;
+    let road = reach_of(sim, profiles, car)?;
+    let distance = isqrt(distance_sq(goal, car.cell));
+    (2..=4)
+        .filter_map(|step| {
+            let at = toward(goal, car.cell, step.min(distance));
+            if distance < 1
+                || !reaches(sim, road, at, 0)
+                || reach_at(sim, MovementZone::Infantry, at) != Some(foot)
+                || view.own.iter().any(|u| u.kind.building() && distance_sq(u.cell, at) <= 4)
+            {
+                return None;
+            }
+            let mut guards = 0;
+            let mut damage = 0_i64;
+            let length = isqrt(distance_sq(car.cell, at));
+            // Estimate time under each gun through the ramp opening. A car on
+            // one hit point can still complete a run outside the firing arcs.
+            for e in view.contacts() {
+                let Some(p) = profiles.get(e.type_id) else { continue };
+                let d = distance_to_way_sq(e.cell, at, goal);
+                let range = p.ground_range.clamp(0, 64).pow(2);
+                let rate = p.rate_vs(hull);
+                if rate > 0 && distance_to_way_sq(e.cell, car.cell, at) <= range {
+                    let exposed = (0..length)
+                        .filter(|&i| distance_sq(e.cell, toward(car.cell, at, i)) <= range)
+                        .count() as i64;
+                    let frames = exposed * pace / 100
+                        + if distance_sq(e.cell, at) <= range { 10 } else { 0 };
+                    damage = damage.saturating_add(rate.saturating_mul(frames));
+                    if damage >= i64::from(car.hp) * 1000 {
+                        return None;
+                    }
+                }
+                if (!e.cargo.is_empty() && d <= 49)
+                    || (p.hits_land
+                        && p.hits_ground()
+                        && d <= (p.ground_range.clamp(1, 64) + 1).pow(2))
+                {
+                    guards += 1;
+                    if e.kind.building() || p.speed <= 0 || guards > 1 || d <= 4 {
+                        return None;
+                    }
+                }
+            }
+            Some(at)
+        })
+        .next()
+}
+
 fn priority(sim: &Simulation, rules: &RuleSet, owner: InternedId, id: u64) -> Option<u8> {
     let site = sim.interner().object_type_in_category(
         sim.entities().get(id)?.type_ref(),
@@ -264,9 +346,20 @@ fn landing(
     profiles: &Profiles,
     car: &Own,
     goal: Cell,
-) -> Option<Cell> {
+    previous: Option<Cell>,
+) -> Option<(Cell, Cell)> {
     let side = site_reach(sim, MovementZone::Infantry, goal)?;
-    landing_near(sim, view, profiles, car, (goal, side), None, None)
+    let flying = profiles.get(car.type_id)?.flies;
+    let next = |at| {
+        if flying {
+            transports::shuttle_leg(sim, view, profiles, car.cell, at, previous)
+        } else {
+            Some(at)
+        }
+    };
+    let pad = landing_near(sim, view, profiles, car, (goal, side), None, None,
+        |at| next(at).is_none())?;
+    Some((pad, next(pad)?))
 }
 
 fn landing_near(
@@ -277,6 +370,7 @@ fn landing_near(
     (goal, side): (Cell, Reach),
     preferred: Option<Cell>,
     blocked: Option<Cell>,
+    obstructed: impl Fn(Cell) -> bool,
 ) -> Option<Cell> {
     let road = reach_of(sim, profiles, car);
     let flying = profiles.get(car.type_id)?.flies;
@@ -303,7 +397,8 @@ fn landing_near(
                 .own
                 .iter()
                 .any(|u| u.kind.building() && distance_sq(u.cell, c) <= 4)
-            && safe(view, c)
+            && approach_open(view, profiles, c, goal, flying)
+            && !obstructed(c)
     };
     preferred
         .into_iter()
@@ -401,9 +496,17 @@ pub(super) fn return_passenger(
             (goal, side),
             previous.or_else(|| local.then_some(car.cell)),
             waiting.map(|_| car.cell),
+            |c| !safe(view, c) || orders.blocks_ground_cell(c,false),
         )
     });
-    let point = next.unwrap_or(goal);
+    // The base center often lies inside the construction yard. A cancelled
+    // raid may already be on a safe patch of the home bank. Unload there
+    // instead of driving between two edges of the same foundation.
+    let home_ramp = !local && waiting.is_none() && distance_sq(car.cell, home) <= 64
+        && !car.on_bridge && !orders.blocks_ground_cell(car.cell, false)
+        && !view.contacts().any(|e| staging::contact_range(e, profiles, true, false)
+            .is_some_and(|range| range > 0 && distance_sq(car.cell, e.cell) <= (range + 1).pow(2)));
+    let point = next.unwrap_or_else(|| orders.snap_rally_cell(goal, reach_of(sim, profiles, car)));
     let unload = if local {
         // The fallback must itself be safe, dry and clear of buildings.
         next == Some(car.cell)
@@ -415,7 +518,7 @@ pub(super) fn return_passenger(
             && distance_sq(car.cell, home) <= 64
             && (car.mission != Some(MissionType::Move) || previous.is_none());
         ashore
-            && (distance_sq(car.cell, point) <= 4
+            && (home_ramp || distance_sq(car.cell, point) <= 4
                 || (near && (waiting.is_none() || next.is_none())))
     };
     if unload {
@@ -430,7 +533,7 @@ pub(super) fn return_passenger(
                 frame: view.frame,
             },
         );
-    } else {
+    } else if !orders.blocks_ground_cell(point, false) && car.cell != point {
         orders.move_to_exact(state, car, point);
     }
 }
@@ -438,7 +541,8 @@ pub(super) fn return_passenger(
 // A vehicle can itself be a passenger. It can also be on its way
 // into a repair depot before the depot establishes radio contact.
 pub(super) fn committed_to_trip(view: &View, state: &ArmyState, unit: &Own) -> bool {
-    matches!(unit.mission, Some(MissionType::Enter | MissionType::Unload))
+    state.repair_queue.contains_key(&unit.id)
+        || matches!(unit.mission, Some(MissionType::Enter | MissionType::Unload))
         || state.orders.get(&unit.id).is_some_and(|last| {
             last.kind == ENTER
                 && view.frame.saturating_sub(last.frame) < 900
@@ -525,7 +629,10 @@ fn plan(
             let rank = priority(sim, rules, view.owner, id);
             if (walk && dist < 35 * 35)
                 || (!walk && rank.is_none())
+                // Starting a long trip requires a quiet destination.
+                // Once loaded, only actual firing arcs can force a recall.
                 || !safe(view, c)
+                || !approach_open(view, profiles, c, c, false)
                 || hut_given_up(state, id, view.frame)
                 || state.hut_trips.values().any(|t| t.hut == id)
                 || local_engineer(sim, view, state, id, c)
@@ -561,13 +668,14 @@ fn plan(
                 let pickup = distance_sq(eng.cell, car.cell);
                 if p.no_manual_enter
                     || p.passengers < 1
+                    || fire_team::carrier(p)
                     || !fits(sim, rules, car, eng)
                     || (walk && (pickup > 12 * 12 || p.flies || p.naval || p.speed <= 0))
                     || (!walk && (car.kind != Kind::Transport || !crosses(p)))
                     || (!p.flies
                         && !reach_of(sim, profiles, car)
                             .is_some_and(|r| reaches(sim, r, eng.cell, 1)))
-                    || landing(sim, view, profiles, car, c).is_none()
+                    || landing(sim, view, profiles, car, c, None).is_none()
                 {
                     continue;
                 }
@@ -609,7 +717,7 @@ pub(super) fn manage_tech_ride(
     let Some(car) = view.unit(ride.carrier).filter(|c| !c.in_team) else {
         return;
     };
-    if orders.held(car.id) || orders.held(ride.engineer) {
+    if state.repair_queue.contains_key(&car.id) || orders.held(car.id) || orders.held(ride.engineer) {
         state.tech_ride = Some(ride);
         return;
     }
@@ -618,20 +726,42 @@ pub(super) fn manage_tech_ride(
         .get(car.id)
         .and_then(|e| e.passenger_role().cargo())
         .is_some_and(|cargo| cargo.passengers().contains(&ride.engineer));
+    if !loaded && !ride.loaded && profiles.get(car.type_id).is_some_and(fire_team::carrier) {
+        fire_team::cancel_pickup(state, orders, view.unit(ride.engineer), car.id);
+        return;
+    }
     // Begin the sailing budget at pickup even when boarding took several turns.
     if loaded && !ride.loaded {
         ride.loaded = true;
         ride.since = view.frame;
     }
     let age = view.frame.saturating_sub(ride.since);
-    let goal = view
+    let site = view
         .tech
         .iter()
         .find(|t| t.0 == ride.target)
         .map(|t| t.1)
-        .filter(|&c| !ride.returning && age < 1800 && safe(view, c));
+        .filter(|_| !ride.returning && age < 1800);
+    let goal = site.filter(|&c| approach_open(view, profiles, c, c, false));
     if loaded {
-        let dest = goal.and_then(|c| landing(sim, view, profiles, car, c));
+        let dest = goal.and_then(|c| {
+            if car.mission == Some(MissionType::Unload)
+                && distance_sq(car.cell, c) <= 10 * 10
+                && reach_at(sim, MovementZone::Infantry, car.cell)
+                    .is_some_and(|r| site_reach(sim, r.zone(), c) == Some(r))
+                && approach_open(view, profiles, car.cell, c,
+                    profiles.get(car.type_id).is_some_and(|p| p.flies))
+            {
+                Some((car.cell, car.cell))
+            } else {
+                let previous = state.orders.get(&car.id).filter(|o| o.kind == MOVE)
+                    .map(|o| decode_cell_key(o.target));
+                landing(sim, view, profiles, car, c, previous)
+            }
+        }).or_else(|| {
+            let at = finish_delivery(sim, view, profiles, car, site?)?;
+            Some((at, at))
+        });
         // A contested door or landing cell can disappear for a few
         // observations. Keep the passenger aboard at a safe pickup point
         // instead of immediately unloading and boarding the same pair.
@@ -655,17 +785,17 @@ pub(super) fn manage_tech_ride(
                 state.hut_fails.push((ride.target, view.frame));
             }
         }
-        if let Some(point) = dest {
+        if let Some((point, next)) = dest {
             // Arrival tolerance must not permit an unload across the channel.
             let ashore = reach_at(sim, MovementZone::Normal, car.cell).is_some()
                 && reach_at(sim, MovementZone::Infantry, car.cell)
                     .is_some_and(|r| reaches(sim, r, point, 0));
-            if ashore && distance_sq(car.cell, point) <= 4 {
+            if next == point && ashore && distance_sq(car.cell, point) <= 4 {
                 if car.mission != Some(MissionType::Unload) {
                     orders.unload(car.id);
                 }
             } else {
-                orders.move_to_exact(state, car, point);
+                orders.move_to_exact(state, car, next);
             }
         } else {
             return_passenger(sim, view, profiles, car, state, orders, age > 2400);
@@ -675,7 +805,10 @@ pub(super) fn manage_tech_ride(
         .filter(|e| !e.in_team && !orders.held(e.id))
     {
         if ride.loaded {
-            if let Some(cell) = goal.filter(|&at| can_walk_to_site(sim, profiles, eng, at)) {
+            if let Some(cell) = site.filter(|&at| {
+                (goal.is_some() || distance_sq(eng.cell, at) <= 6 * 6)
+                    && can_walk_to_site(sim, profiles, eng, at)
+            }) {
                 orders.capture(state, eng, ride.target);
                 state.hut_trips.insert(
                     eng.id,
@@ -878,6 +1011,10 @@ fn remote_engineer_rides_cross_water_or_use_spare_ground_carriers() {
             assert!(state.tech_ride.is_none());
             assert_eq!(state.orders[&car].target, 991);
             state.orders.remove(&car);
+            state.repair_queue.insert(car, (991, view.frame, (24, 30)));
+            assert!(step(&sim, &view, &mut state).is_empty());
+            assert!(state.tech_ride.is_none());
+            state.repair_queue.clear();
             view.own.pop();
             let patient = view.own.iter_mut().find(|u| u.id == car).unwrap();
             patient.hp = 200;
@@ -1026,7 +1163,7 @@ pub(super) fn fits_type(
     accepts(sim, rules, carrier.type_id, passenger)
 }
 
-pub(super) fn accepts(sim: &Simulation, rules: &RuleSet, carrier: InternedId, passenger: InternedId) -> bool {
+pub(in super::super) fn accepts(sim: &Simulation, rules: &RuleSet, carrier: InternedId, passenger: InternedId) -> bool {
     use crate::sim::passenger::PassengerCargo;
     let Some(car) = sim.interner().object_type(carrier, rules) else {
         return false;
@@ -1084,7 +1221,10 @@ pub(super) fn secure_power(
         for &(_,u) in escort.iter().filter(|(_,u)|u.kind==kind).take(if kind==Kind::Vehicle {5} else {2}) {
             let at=toward(site,view.base_center,if kind==Kind::Vehicle {3} else {5});
             let Some(dest)=reach_of(sim,profiles,u).and_then(|r|reach_cell(sim,r,at,4)) else {continue};
-            if distance_sq(site,u.cell)>7*7 && !matches!(u.mission,Some(MissionType::Attack)) {
+            let radius = 7;
+            if distance_sq(site,u.cell) <= radius*radius {
+                intercept::guard_contact(sim,rules,view,profiles,state,orders,u,site,radius);
+            } else if !matches!(u.mission,Some(MissionType::Attack)) {
                 orders.attack_move(state,&[u],dest);
             }
             orders.hold(u.id);

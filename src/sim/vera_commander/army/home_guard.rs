@@ -10,6 +10,7 @@ use crate::rules::locomotor_type::MovementZone;
 use crate::rules::vera_ai::BrainTuning;
 use crate::sim::intern::InternedId;
 use crate::sim::vera_commander::model::{Force, Profile, Profiles, distance_sq};
+use crate::sim::vera_commander::route::{self, Dangers};
 use crate::sim::vera_commander::view::{Memory, Own, View};
 use crate::sim::world::Simulation;
 
@@ -175,8 +176,20 @@ pub(super) fn post_air_guard(
         .iter()
         .copied()
         .filter(|unit| distance_sq(unit.cell, post) > AIR_GUARD_STAND * AIR_GUARD_STAND)
+        // A remembered flier alone cannot pull a guard off a live post.
+        .filter(|unit| !tuning.next_gen
+            || !super::tasks::current(state, unit).keep_post(unit, view, tuning.guard_radius))
         .collect();
-    orders.attack_move(state, &away, post);
+    if tuning.next_gen && state.mode != super::Mode::Retreat {
+        // Remember the reason for moving. If the aircraft disappears
+        // before arrival, this is still a defensive post, not a rally.
+        let available: Vec<_> = away.into_iter()
+            .filter(|unit| !orders.in_transit(state, unit, post))
+            .collect();
+        orders.intercept(state, &available, post);
+    } else {
+        orders.during(super::Duty::AirGuard, |orders| orders.march(state, &away, post, tuning.next_gen));
+    }
     if !kept.is_empty() && view.frame % 900 < tuning.think_frames.max(1) as u32 {
         log.push(format!(
             "{} anti-aircraft units worth {} guard its base at {:?} against {} remembered enemy aircraft worth {}",
@@ -334,7 +347,16 @@ pub(super) fn post_air_guard_ships(
     }
     for &(ship, water) in &kept {
         if distance_sq(ship.cell, water) > AIR_GUARD_STAND * AIR_GUARD_STAND {
-            orders.attack_move(state, &[ship], water);
+            // Keep this ship assigned, but do not send it back through
+            // the same firing arc that just forced it away from its post.
+            let Some(leg) = (if tuning.next_gen {
+                post_leg(sim, view, memory, profiles, ship, water)
+            } else {
+                Some(water)
+            }) else {
+                continue;
+            };
+            orders.during(super::Duty::AirGuard, |orders| orders.march(state, &[ship], leg, tuning.next_gen));
         }
     }
     if !kept.is_empty() && view.frame % 900 < tuning.think_frames.max(1) as u32 {
@@ -350,6 +372,42 @@ pub(super) fn post_air_guard_ships(
     kept.into_iter().map(|(ship, _)| ship.id).collect()
 }
 
+/// Where a ship sails next on its way to its post at `water`: the post, or
+/// the next turn around the guns that cover the way there. None while every
+/// way passes one. A straight line over land says nothing about the channel
+/// the ship has to follow.
+fn post_leg(
+    sim: &Simulation,
+    view: &View,
+    memory: &Memory,
+    profiles: &Profiles,
+    ship: &Own,
+    water: (u16, u16),
+) -> Option<(u16, u16)> {
+    let Some(hull) = profiles.get(ship.type_id) else { return Some(water) };
+    let guns: Vec<((u16, u16), i32)> = view
+        .contacts()
+        .filter_map(|e| {
+            let gun = profiles.get(e.type_id)?;
+            (!gun.flies && gun.hits_ships && gun.ground_range > 0 && gun.rate_vs(hull) > 0)
+                .then(|| (e.cell, (gun.ground_range.min(64) + 2).pow(2)))
+        })
+        .collect();
+    if guns.is_empty() {
+        return Some(water);
+    }
+    let dangers = Dangers::new(view, memory, profiles, &[]);
+    let fire = dangers.fire_at(profiles, hull);
+    let sea = super::reach_at(sim, MovementZone::Water, ship.cell);
+    let hp = i64::from(ship.hp);
+    let way = route::find(sim, &dangers, &fire, hp, Some(sea?), ship.cell, water, &[])?;
+    // The tile it starts on is behind it once it moves.
+    let crossed = way.path.iter().skip(1).chain([&water]).any(|&at| {
+        guns.iter().any(|&(gun, reach)| distance_sq(gun, at) < reach)
+    });
+    if crossed { None } else { way.next_from(ship.cell, 4) }
+}
+
 /// How far from the building it guards, in cells, its anti-aircraft ships
 /// look for water.
 const AIR_GUARD_SHIPS_WATER: i32 = 14;
@@ -361,3 +419,112 @@ mod tests;
 #[cfg(all(test, tests_sim_commander))]
 #[path = "air_guard_ships_tests.rs"]
 mod ship_tests;
+fn separate(a: (u16, u16), b: (u16, u16)) -> bool {
+    a.0.abs_diff(b.0) > 2 || a.1.abs_diff(b.1) > 2
+}
+
+/// Leave a mixed reserve near the base while an enemy can teleport a raid.
+/// Keep the existing posts if possible, even as new units leave the factory.
+pub(super) fn screen<'a>(
+    sim: &Simulation,
+    view: &View,
+    profiles: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    available: impl Iterator<Item = &'a Own>,
+) -> Vec<&'a Own> {
+    use super::{Duty, Kind};
+    let mut pool: Vec<_> = available
+        .filter(|u| {
+            matches!(u.kind, Kind::Vehicle | Kind::Infantry)
+                && !u.in_team
+                && !u.docked
+                && !u.deployed
+                && !u.airborne
+                && !busy_with_task(state, u.id)
+                && !orders.held(u.id)
+                && orders.available_for(u.id, Duty::Guard)
+                && profiles
+                    .get(u.type_id)
+                    .is_some_and(|p| p.speed > 0 && !p.flies && p.hits_ground())
+        })
+        .collect();
+    let budget = (pool.len() / 5).clamp(1, 6);
+    let home = view.base_center;
+    pool.retain(|u| {
+        distance_sq(u.cell, home) <= 18 * 18 && sim.entities().attack_target_of(u.id).is_none()
+    });
+    pool.sort_by_key(|u| (orders.duty_of(state, u.id) != Some(Duty::Guard), u.id));
+    let mut posts = Vec::new();
+    let mut guards = Vec::new();
+    let ring = [
+        (6, 0),
+        (-6, 0),
+        (0, 6),
+        (0, -6),
+        (5, 5),
+        (-5, -5),
+        (-5, 5),
+        (5, -5),
+    ];
+    for slot in 0..budget {
+        let kind = if slot % 2 == 0 {
+            Kind::Vehicle
+        } else {
+            Kind::Infantry
+        };
+        while !pool.is_empty() {
+            let index = pool.iter().position(|u| u.kind == kind).unwrap_or(0);
+            let u = pool.remove(index);
+            let free = |cell| posts.iter().all(|&p| separate(cell, p));
+            let post = state.orders.get(&u.id)
+                .filter(|o| o.kind == super::MOVE && orders.duty_of(state, u.id) == Some(Duty::Guard))
+                .map(|o| super::decode_cell_key(o.target))
+                .filter(|&cell| distance_sq(cell, home) <= 10 * 10 && free(cell)
+                    && !orders.blocks_ground_cell(cell, u.kind == Kind::Infantry)
+                    && unit_reaches(sim, profiles, u, cell, 0));
+            let at = if let Some(post) = post {
+                post
+            } else if distance_sq(u.cell, home) <= 10 * 10 && free(u.cell) {
+                u.cell
+            } else {
+                let Some(cell) = ring
+                    .iter()
+                    .filter_map(|&(x, y)| {
+                        Some((home.0.checked_add_signed(x)?, home.1.checked_add_signed(y)?))
+                    })
+                    .filter(|&cell| {
+                        free(cell)
+                            && !orders.blocks_ground_cell(cell, u.kind == Kind::Infantry)
+                            && unit_reaches(sim, profiles, u, cell, 0)
+                    })
+                    .min_by_key(|&cell| (distance_sq(u.cell, cell), cell))
+                else {
+                    continue;
+                };
+                cell
+            };
+            if !orders.reserve(u.id, Duty::Guard) {
+                continue;
+            }
+            if u.cell != at {
+                orders.during(Duty::Guard, |o| o.move_to_exact(state, u, at));
+            } else if matches!(u.mission, Some(super::MissionType::Move | super::MissionType::AttackMove)) {
+                orders.during(Duty::Guard, |o| o.park(state, u, at));
+            }
+            orders.hold(u.id);
+            guards.push(u);
+            posts.push(at);
+            break;
+        }
+    }
+    guards
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn guard_posts_must_not_share_a_three_by_three_footprint() {
+    assert!(!separate((10, 10), (12, 12)));
+    assert!(separate((10, 10), (13, 12)));
+    assert!(separate((10, 10), (9, 7)));
+}

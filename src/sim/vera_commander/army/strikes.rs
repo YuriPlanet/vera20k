@@ -29,15 +29,23 @@ pub(super) fn priority(
     (tier, score)
 }
 
+pub(super) fn payload(jet: &Profile, victim: &Profile) -> i64 {
+    if victim.kind.building() {
+        if jet.rate_vs(victim) > 0 { i64::from(jet.direct_load[victim.armor]) } else { 0 }
+    } else { jet.sortie_vs(victim) }
+}
+
 // Direct flights can have independent targets. A detour still needs the
 // shared waypoint state. Never divide a flight relying on numbers to cross AA.
-fn flight_size(ready: &[&Own], target: &Seen, profiles: &Profiles, split: bool) -> usize {
+fn flight_size(sim: &Simulation, rules: &RuleSet, ready: &[&Own], target: &Seen, profiles: &Profiles, split: bool) -> usize {
     if split && let Some(profile) = profiles.get(target.type_id) {
-        let mut remaining = i64::from(target.hp.max(1));
+        let first = ready.first().and_then(|u| profiles.get(u.type_id))
+            .map_or(0, |p| i64::from(p.direct_hit[profile.armor]));
+        let mut remaining = super::super::national::strike_health(sim, rules, target, first);
         for (i, jet) in ready.iter().enumerate() {
             remaining -= profiles
                 .get(jet.type_id)
-                .map_or(0, |p| p.sortie_vs(profile));
+                .map_or(0, |p| payload(p, profile));
             if remaining <= 0 {
                 return i + 1;
             }
@@ -176,6 +184,7 @@ pub(super) fn strike_air(
         for object in &view.seen {
             let id = object.id;
             if claimed.contains(&id)
+                || (tuning.next_gen && air_pass::pending(state, object))
                 || (tuning.next_gen && bridges::spare_site(sim,rules,view,profiles,state,object))
                 || (tuning.next_gen && crate::sim::commander_bridge::strike_sheltered(sim, rules, id))
             {
@@ -184,6 +193,11 @@ pub(super) fn strike_air(
             let Some(profile) = profiles.get(object.type_id) else {
                 continue;
             };
+            if tuning.next_gen && profiles.get(ready[0].type_id).is_some_and(|jet|
+                sorties::out_of_reach(profile, jet, ready[0].cell, object.cell))
+            {
+                continue;
+            }
             if matches!(profile.kind, Kind::Other) || object.invulnerable {
                 continue;
             }
@@ -220,12 +234,19 @@ pub(super) fn strike_air(
             // takes, and all of its worth, and half again, when it destroys it.
             let sortie: i64 = ready
                 .iter()
-                .filter_map(|unit| Some(profiles.get(unit.type_id)?.sortie_vs(profile)))
+                .filter_map(|unit| {
+                    let p = profiles.get(unit.type_id)?;
+                    Some(if tuning.next_gen { payload(p, profile) } else { p.sortie_vs(profile) })
+                })
                 .sum();
             if sortie <= 0 {
                 continue;
             }
-            let hp = i64::from(object.hp.max(1));
+            let hp = if tuning.next_gen {
+                let first = ready.first().and_then(|u| profiles.get(u.type_id))
+                    .map_or(0, |p| i64::from(p.direct_hit[profile.armor]));
+                super::super::national::strike_health(sim, rules, object, first)
+            } else { i64::from(object.hp.max(1)) };
             let taken = worth * (sortie * 100 / hp).min(100) / 100;
             let taken = if sortie >= hp { taken * 3 / 2 } else { taken };
             // What the anti-air around it would take of the strike.
@@ -239,6 +260,13 @@ pub(super) fn strike_air(
             {
                 score = score * 3 / 2;
             }
+            if tuning.next_gen && let Some(jet) = profiles.get(ready[0].type_id) {
+                let chance = air_pass::estimate(sim, state, object, view.frame, profile, jet, ready[0].cell);
+                score = score * chance / 100;
+                if chance < 100 && (score <= 0 || i64::from(profile.cost.max(0)) * chance <= air.value * risk) {
+                    continue;
+                }
+            }
             let score = priority(
                 profile,
                 sim.interner().object_type(object.type_id, rules),
@@ -246,6 +274,10 @@ pub(super) fn strike_air(
                 hp,
                 score,
             );
+            let score = if tuning.next_gen && score.1 > 0
+                && sorties::blocks_advance(view, profiles, object, profile, sortie) {
+                (4, score.1)
+            } else { score };
             if best.is_none_or(|(s, other, _)| score > s || score == s && id < other.id) {
                 best = Some((score, object, anti_air == 0));
             }
@@ -262,7 +294,7 @@ pub(super) fn strike_air(
         {
             break;
         }
-        let count = flight_size(ready, target, profiles, tuning.next_gen && safe);
+        let count = flight_size(sim, rules, ready, target, profiles, tuning.next_gen && safe);
         let (flight, rest) = ready.split_at(count);
         {
             let id = target.id;
@@ -488,7 +520,7 @@ fn strike_by_ways(
             break;
         }
         let count = flight_size(
-            ready,
+            sim, rules, ready,
             plan.target,
             profiles,
             tuning.next_gen && direct && plan.loss == 0,
@@ -569,6 +601,9 @@ pub(super) fn hold_drones(
         .iter()
         .copied()
         .filter(|drone| distance_sq(drone.cell, spot) > 9)
+        .filter(|drone| covered(drone.cell) || !orders.in_transit(state,drone,spot)
+            || state.orders.get(&drone.id).is_some_and(|o|
+                o.kind == MOVE && covered(decode_cell_key(o.target))))
         .collect();
     orders.move_to(state, &away, spot);
 }
@@ -584,6 +619,7 @@ pub(super) fn hold_drones(
 )]
 pub(super) fn hunt_with_drones(
     sim: &Simulation,
+    rules: &RuleSet,
     view: &View,
     memory: &Memory,
     profiles: &Profiles,
@@ -613,11 +649,13 @@ pub(super) fn hunt_with_drones(
                     && !sim.entities().parasite(enemy.id).is_infested()
             })
         })
+        .filter(|enemy| !tuning.next_gen || drone_run::valid_parasite_victim(sim,rules,enemy))
         .filter(|enemy| profiles.get(enemy.type_id).is_some_and(|p| !p.naval))
         .collect();
     // Every drone and victim it may go after, best first.
     let mut pairs: Vec<(i64, u64, u64)> = Vec::new();
     for drone in drones {
+        if tuning.next_gen && (orders.held(drone.id) || drone.docked) {continue;}
         let Some(own) = profiles.get(drone.type_id) else {
             continue;
         };
@@ -645,6 +683,13 @@ pub(super) fn hunt_with_drones(
                 continue;
             };
             if own.rate_vs(their) <= 0 {
+                continue;
+            }
+            let armed = tuning.next_gen && drone_run::armed_miner(their, own);
+            let close = tuning.next_gen && drone_run::committed(sim,state,drone,victim,armed);
+            if close && keeps == Some(victim.id) {
+                // A live pounce should not depend on this turn's search budget.
+                pairs.push((i64::MAX,drone.id,victim.id));
                 continue;
             }
             // The fire it meets: what stands around the victim, the victim
@@ -684,7 +729,13 @@ pub(super) fn hunt_with_drones(
                     .filter_map(|object| Some(profiles.get(object.type_id)?.rate_vs(own)))
                     .sum::<i64>();
             }
-            if fire * DRONE_EXPOSURE_FRAMES / 1000 >= i64::from(drone.hp.max(1)) {
+            // A rear approach avoids the miner's gun until the last leg.
+            // Keep its escorts in the risk check. The route still checks the
+            // miner's own field of fire up to the release point.
+            if armed {
+                fire = fire.saturating_sub(their.rate_vs(own)).max(0);
+            }
+            if !close && fire * DRONE_EXPOSURE_FRAMES / 1000 >= i64::from(drone.hp.max(1)) {
                 continue;
             }
             let worth = i64::from(their.cost)
@@ -705,6 +756,7 @@ pub(super) fn hunt_with_drones(
     // One drone to a victim, best pair first; with ways around the known
     // fire, a drone takes a victim only by a way it lives through.
     let mut sent: Vec<(u64, u64)> = Vec::new();
+    let mut flanks = BTreeMap::new();
     let mut ways: BTreeMap<u64, Way> = BTreeMap::new();
     let mut fire_at: BTreeMap<InternedId, Vec<i64>> = BTreeMap::new();
     let mut searched = 0;
@@ -712,11 +764,24 @@ pub(super) fn hunt_with_drones(
         if sent.iter().any(|&(d, v)| d == drone || v == victim) {
             continue;
         }
-        if let Some(dangers) = dangers
-            && let Some(unit) = drones.iter().find(|unit| unit.id == drone)
-            && let Some(own) = profiles.get(unit.type_id)
-            && let Some(prey) = victims.iter().find(|enemy| enemy.id == victim)
-        {
+        let Some(unit)=drones.iter().find(|unit|unit.id==drone) else {continue};
+        let Some(own)=profiles.get(unit.type_id) else {continue};
+        let Some(prey)=victims.iter().find(|enemy|enemy.id==victim) else {continue};
+        let Some(their)=profiles.get(prey.type_id) else {continue};
+        let reach=reach_of(sim,profiles,unit);
+        let mut flank=None;
+        if tuning.next_gen {
+            if reach.is_some_and(|r| !reaches(sim,r,prey.cell,1)) {continue;}
+            let armed=drone_run::armed_miner(their,own);
+            if drone_run::committed(sim,state,unit,prey,armed) {
+                sent.push((drone,victim));
+                continue;
+            }
+            if armed && dangers.is_some() {
+                flank=drone_run::rear_approach(sim,state,unit,prey,their,reach);
+            }
+        }
+        if let Some(dangers) = dangers {
             if searched >= DRONE_WAYS {
                 continue;
             }
@@ -724,7 +789,7 @@ pub(super) fn hunt_with_drones(
             let fire = fire_at
                 .entry(unit.type_id)
                 .or_insert_with(|| dangers.fire_at(profiles, own));
-            let reach = reach_of(sim, profiles, unit);
+            let avoid=[(prey.cell,their.ground_range.clamp(2,8))];
             match route::find(
                 sim,
                 dangers,
@@ -732,10 +797,11 @@ pub(super) fn hunt_with_drones(
                 i64::from(unit.hp),
                 reach,
                 unit.cell,
-                prey.cell,
-                &[],
+                flank.unwrap_or(prey.cell),
+                if flank.is_some(){&avoid}else{&[]},
             ) {
                 Some(way) if way.lost < 1000 => {
+                    if let Some(at)=flank {flanks.insert(drone,at);}
                     ways.insert(drone, way);
                 }
                 _ => continue,
@@ -771,12 +837,36 @@ pub(super) fn hunt_with_drones(
         // Far from its victim, it goes by the turns of its way; near, it
         // jumps.
         let turn = ways.get(&drone).and_then(|way| {
+            if let Some(&at)=flanks.get(&drone) {
+                // Start the attack while rolling into the last turn.
+                let lead=drone_run::lead(profiles.get(unit.type_id)?.speed);
+                return (distance_sq(unit.cell,at)>lead*lead).then(||
+                    way.next_from(unit.cell,lead).unwrap_or(at));
+            }
             let end = *way.turns.last()?;
+            // If the miner briefly turns towards a blocked edge, keep
+            // approaching instead of toggling Attack and Move at long range.
+            if tuning.next_gen && distance_sq(unit.cell,end)>DRONE_JUMP_CELLS.pow(2)
+                && view.contact(victim).is_some_and(|v|profiles.get(v.type_id)
+                    .zip(profiles.get(unit.type_id)).is_some_and(|(p,g)|drone_run::armed_miner(p,g))) {
+                return way.next_from(unit.cell,ROUTE_NEAR);
+            }
             (distance_sq(unit.cell, end) > DRONE_JUMP_CELLS * DRONE_JUMP_CELLS)
                 .then(|| way.next_from(unit.cell, ROUTE_NEAR))
                 .flatten()
                 .filter(|&turn| turn != end)
         });
+        if tuning.next_gen {
+            orders.during(Duty::Engage,|o| {
+                if let Some(at)=turn {
+                    o.move_to_exact(state,unit,at);
+                } else if let Some(prey)=view.contact(victim) {
+                    o.attack(state,&[*unit],prey);
+                }
+            });
+            orders.hold(drone);
+            continue;
+        }
         match turn {
             Some(turn) => orders.move_to(state, &[*unit], turn),
             None => {
@@ -900,8 +990,19 @@ pub(super) fn screen_air(
                 .map(|&(at, r)| i64::from((r * r - distance_sq(cell, at)).max(0)))
                 .sum::<i64>()
         };
+        // Automatic area guard chases contacts from the edge of enemy
+        // range. Leave space for that chase and finish a safe escape leg.
         let here = exposure(ship.cell);
         if here > 0 {
+            if let Some(o) = state.orders.get(&ship.id)
+                && o.kind == MOVE && ship.mission == Some(MissionType::Move)
+                && view.frame.saturating_sub(o.frame) < 150
+                && let old = decode_cell_key(o.target)
+                && wet(old) && exposure(old) == 0 && safe_course(ship.cell,old,&threats,wet)
+            {
+                orders.reserve(ship.id,Duty::Evade);
+                return false;
+            }
             let (x, y) = ship.cell;
             let mut best = None;
             for row in y.saturating_sub(9)..=y.saturating_add(9) {
@@ -913,6 +1014,7 @@ pub(super) fn screen_air(
                     let danger = exposure(at);
                     let key = (
                         danger,
+                        threats.iter().any(|&(gun,r)| distance_sq(at,gun) < (r + 5).pow(2)),
                         distance_sq(at, view.base_center),
                         distance_sq(at, ship.cell),
                         at,
@@ -924,12 +1026,23 @@ pub(super) fn screen_air(
                     }
                 }
             }
-            if let Some((_, _, _, at)) = best {
-                orders.move_to_exact(state, ship, at);
+            if let Some((_, _, _, _, at)) = best {
+                orders.during(Duty::Evade, |orders| orders.move_to_exact(state, ship, at));
                 return false;
             }
         }
-        contacts.sort_by_key(|&(d, e)| (d, e.hp, e.id));
+        // Keep a legal firing target through small range fluctuations.
+        // Never chase a distant contact past one already in range.
+        let current = state.orders.get(&ship.id).filter(|o| o.kind == ATTACK);
+        let heading = state.orders.get(&ship.id)
+            .filter(|o| o.kind == ATTACK_MOVE && view.frame.saturating_sub(o.frame) < 240
+                && matches!(ship.mission, Some(MissionType::Move | MissionType::AttackMove)))
+            .map(|o| decode_cell_key(o.target));
+        contacts.sort_by_key(|&(d, e)| {
+            let keep = current.is_some_and(|o| o.target == e.id)
+                || heading.is_some_and(|at| distance_sq(at, e.cell) <= p.air_range.min(64).pow(2));
+            (d > p.air_range.min(64).pow(2), if keep { d * 4 } else { d * 5 }, e.hp, e.id)
+        });
         for (d, enemy) in contacts.into_iter().take(6) {
             if d <= p.air_range.min(64).pow(2) {
                 orders.attack(state, &[ship], enemy);
@@ -942,7 +1055,16 @@ pub(super) fn screen_air(
                 if !safe_course(ship.cell, at, &threats, wet) {
                     continue;
                 }
-                orders.attack_move(state, &[ship], at);
+                if let Some(old) = heading
+                    && distance_sq(ship.cell, old) > 9
+                    && distance_sq(old, enemy.cell) <= p.air_range.min(64).pow(2)
+                    && wet(old) && exposure(old) == 0
+                    && safe_course(ship.cell, old, &threats, wet)
+                    && !change_course(ship.cell, old, at, enemy.cell)
+                {
+                    return false;
+                }
+                orders.during(Duty::AirIntercept, |orders| orders.attack_move(state, &[ship], at));
                 return false;
             }
         }
@@ -950,8 +1072,19 @@ pub(super) fn screen_air(
     });
 }
 
+// Compare only candidates that still pass the reach and safety checks.
+// A challenger must pay a quarter of the current value plus a tie break.
+fn fleet_score(value: i64, current: bool) -> i64 {
+    if current { value * 5 + 1 } else { value * 4 }
+}
+
 /// An undefended building a single destroyer can hit from connected water.
 pub(crate) fn coastal_raid(sim:&Simulation,view:&View,profiles:&Profiles,ship:&Profile,origin:Option<(u16,u16)>)->Option<(u64,(u16,u16))> {
+    raid_target(sim, view, profiles, ship, origin, None)
+}
+
+fn raid_target(sim: &Simulation, view: &View, profiles: &Profiles, ship: &Profile,
+    origin: Option<(u16,u16)>, current: Option<u64>) -> Option<(u64, (u16,u16))> {
     if ship.kind != Kind::Naval || ship.underwater || !ship.hits_land
         || ship.rate_vs_buildings() <= 0 || !(4..14).contains(&ship.ground_range) {return None;}
     let from=origin.or_else(||view.own.iter().filter(|u|profiles.get(u.type_id).is_some_and(|p|p.naval_factory))
@@ -965,7 +1098,8 @@ pub(crate) fn coastal_raid(sim:&Simulation,view:&View,profiles:&Profiles,ship:&P
         let at=firing_water(from,target.cell,ship.ground_range,|(x,y)|map.zone_at(x,y,MovementLayer::Ground)==sea.component())?;
         if view.contacts().any(|e|profiles.get(e.type_id).is_some_and(|p|
             (p.rate_vs(ship)>0 || !e.cargo.is_empty()) && distance_to_way_sq(e.cell,from,at)<=(p.ground_range.clamp(7,64)+2).pow(2))) {return None;}
-        Some((building_worth(profiles,target.type_id)*100/(30+i64::from(isqrt(distance_sq(from,at)))),target.id,at))
+        let value = building_worth(profiles,target.type_id)*100/(30+i64::from(isqrt(distance_sq(from,at))));
+        Some((fleet_score(value, current == Some(target.id)),target.id,at))
     }).max_by_key(|(score,id,_)|(*score,std::cmp::Reverse(*id))).map(|(_,id,at)|(id,at))
 }
 
@@ -1122,12 +1256,12 @@ fn lead_component(
         && naval.len() == 1
         && let Some(ship) = profiles.get(naval[0].type_id)
         && !orders.held(naval[0].id)
-        && let Some((id,at))=coastal_raid(sim,view,profiles,ship,Some(naval[0].cell))
+        && let Some((id,at))=raid_target(sim,view,profiles,ship,Some(naval[0].cell),state.naval_target)
         && let Some(target)=view.contact(id)
     {
         state.naval_target=Some(id);
         if at==naval[0].cell {orders.attack(state,naval,target);}
-        else {orders.move_to_exact(state,naval[0],at);}
+        else {orders.during(Duty::FleetAdvance, |orders| orders.move_to_exact(state,naval[0],at));}
         return;
     }
     let Some(from) = naval.first().map(|unit| unit.cell) else {
@@ -1251,7 +1385,7 @@ fn lead_component(
             let mut combined = force.clone();
             combined.merge(&force_of(&nearby, profiles));
             if ratio(&combined, &defense, profiles) >= i64::from(tuning.attack_percent) {
-                let score = building_worth(profiles,type_id);
+                let score = fleet_score(building_worth(profiles,type_id), state.naval_target == Some(id));
                 if supporting.is_none_or(|(s,b,_)|score>s || (score==s && id<b)){
                     supporting=Some((score,id,water));
                 }
@@ -1259,13 +1393,12 @@ fn lead_component(
             continue;
         }
         let worth = building_worth(profiles, type_id);
-        let distance = i64::from(isqrt(distance_sq(cell, from)));
-        let weight = if tuning.next_gen && state.naval_target == Some(id) {
-            120
-        } else {
-            100
-        };
-        let score = worth * weight / (40 + distance);
+        // A screen joining or leaving the formation changes the first
+        // ship in the roster, even when the fleet has barely moved.
+        let origin = if tuning.next_gen { fleet_center } else { from };
+        let distance = i64::from(isqrt(distance_sq(cell, origin)));
+        let score = fleet_score(worth * 100 / (40 + distance),
+            tuning.next_gen && state.naval_target == Some(id));
         if best.is_none_or(|(s, b, _)| score > s || score == s && id < b) {
             best = Some((score, id, water));
         }
@@ -1309,9 +1442,9 @@ fn lead_component(
                         })
                     });
                 orders.attack(state, &sieging, contact);
-                orders.attack_move(state, &others, water);
+                orders.during(Duty::FleetAdvance, |orders| orders.march(state, &others, water, tuning.next_gen));
             } else {
-                orders.attack_move(state, naval, water);
+                orders.during(Duty::FleetAdvance, |orders| orders.march(state, naval, water, tuning.next_gen));
             }
         }
         _ => {
@@ -1335,7 +1468,7 @@ fn lead_component(
                 .copied()
                 .filter(|unit| distance_sq(unit.cell, home) > 64)
                 .collect();
-            orders.attack_move(state, &away, home);
+            orders.during(Duty::FleetPatrol, |orders| orders.march(state, &away, home, tuning.next_gen));
         }
     }
 }
@@ -1343,6 +1476,12 @@ fn lead_component(
 #[cfg(all(test, tests_sim_commander))]
 mod shore_tests {
     use super::*;
+
+    #[test]
+    fn changing_a_live_fleet_target_costs_more_than_a_tie() {
+        assert!(fleet_score(100, true) > fleet_score(125, false));
+        assert!(fleet_score(100, true) < fleet_score(126, false));
+    }
 
     #[test]
     fn next_gen_fleet_uses_its_actual_reach_and_stays_in_connected_water() {

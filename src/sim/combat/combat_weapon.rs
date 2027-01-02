@@ -656,6 +656,41 @@ pub fn controlled_transport_house(
         .map(|controller| controller.owner())
 }
 
+/// VERA uses the mounted gun or the commando's normal weapons. A
+/// sabotage charge does not make the accompanying rifle anti-armor.
+pub fn personnel_fire_only(obj: &ObjectType, rank: u16, slot: i32, rules: &RuleSet) -> bool {
+    if !(obj.gunner && slot > 0
+        || obj.category == crate::rules::object_type::ObjectCategory::Infantry)
+    {
+        return false;
+    }
+    let mut rifle = false;
+    for index in if obj.gunner { slot..=slot } else { 0..=1 } {
+        // Garrison profiles substitute a weapon name on a copy of the type.
+        let Some(gun) = weapon_for_index(obj, rank, index).and_then(|w| rules.weapon(w.weapon_id?))
+        else {
+            continue;
+        };
+        if gun.never_use || gun.sabotage_cursor {
+            continue;
+        }
+        let Some(wh) = rules.weapon_warhead(gun) else { return false };
+        let best = |skip, count| {
+            wh.verses_f64.iter().skip(skip).take(count).copied().fold(0.0_f64, f64::max)
+        };
+        let long = gun.range_leptons >= 8 * 256 || gun.range_leptons < 0;
+        if (!long && !obj.c4 && !obj.gunner)
+            || gun.damage <= 0
+            || projectile_aa(rules, gun)
+            || best(0, 3) <= (if long { 2.0 } else { 10.0 }) * best(3, 6)
+        {
+            return false;
+        }
+        rifle = true;
+    }
+    rifle
+}
+
 /// `TechnoClass::GetWeapon @ 0x0070E140`: `-1` → no weapon; elite objects use
 /// `EliteWeapon[idx]` when that slot names a weapon, else `Weapon[idx]`.
 /// Veteran tier does not swap. Indices outside the 18-slot array are treated

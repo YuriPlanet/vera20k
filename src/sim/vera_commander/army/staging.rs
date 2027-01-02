@@ -1,6 +1,81 @@
 //! Briefly close up a stretched column before the next step enters fire.
 use super::*;
 
+// Keep a few parallel lanes on open ground. Sort by lateral position so
+// units on opposite sides do not repeatedly cross through the column.
+pub(super) fn column(
+    sim: &Simulation,
+    profiles: &Profiles,
+    tuning: &BrainTuning,
+    dangers: Option<&Dangers>,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    units: &[&Own],
+) {
+    let step = state.step;
+    let ground = |u: &&Own| !u.airborne && matches!(u.kind, Kind::Infantry | Kind::Vehicle);
+    let mut line: Vec<_> = units.iter().copied().filter(ground)
+        .filter(|u| !orders.held(u.id) && !u.docked && !u.deployed).collect();
+    if tuning.next_gen && state.mode != Mode::Retreat && line.len() >= 6 {
+        // Keep the deck moving. Queue only the rear of the approaching
+        // column, never units already on a bridge or exchanging fire.
+        let deck: Vec<_> = line.iter().filter(|u| bridges::transit(sim,u.cell)).map(|u|u.cell).collect();
+        if deck.len() >= 4 {
+            let mut waiting: Vec<_> = line.iter().filter_map(|u| {
+                if orders.firing(u.id) || bridges::transit(sim,u.cell) {return None;}
+                let d = deck.iter().filter(|&&p| distance_to_way_sq(p,u.cell,step)<=9
+                    && distance_sq(p,step)<distance_sq(u.cell,step))
+                    .map(|&p| distance_sq(p,u.cell)).min()?;
+                (d<=144).then_some((d,u.id,*u))
+            }).collect();
+            waiting.sort_by_key(|&(d,id,_)|(d,id));
+            for (_,_,u) in waiting.into_iter().skip(6usize.saturating_sub(deck.len())) {
+                if matches!(u.mission,Some(MissionType::Move|MissionType::AttackMove)) {
+                    orders.push([Command::Stop{entity_id:u.id}]);
+                    state.orders.remove(&u.id);
+                }
+                orders.hold(u.id);
+            }
+            line.retain(|u|!orders.held(u.id));
+        }
+    }
+    let center = centroid(&line).unwrap_or(step);
+    if !tuning.next_gen || !tuning.group_forces || line.len() < 5
+        || distance_sq(center, step) <= 4
+    {
+        let free: Vec<_> = units.iter().copied().filter(|u|!orders.held(u.id)).collect();
+        orders.march(state, &free, step, tuning.next_gen);
+        return;
+    }
+    let dx = i64::from(step.0) - i64::from(center.0);
+    let dy = i64::from(step.1) - i64::from(center.1);
+    line.sort_by_key(|u| (dx * i64::from(u.cell.1) - dy * i64::from(u.cell.0), u.id));
+    let mut lanes = BTreeMap::<_, Vec<_>>::new();
+    let width = if line.len() < 9 { 3 } else { 5 };
+    let count = line.len();
+    for (i, u) in line.into_iter().enumerate() {
+        let side = (i * width / count) as i32 - (width / 2) as i32;
+        // place() points from its anchor to the second argument.
+        let at = place(step, center, 0, -side);
+        let goal = if at != step && distance_sq(at, step) <= tuning.leash.saturating_pow(2)
+            && !bridges::transit(sim, at)
+            && !orders.blocks_ground_cell(at, u.kind == Kind::Infantry)
+            && !dangers.is_some_and(|d| d.defended(at))
+            && reach_of(sim, profiles, u).is_some_and(|r| reaches(sim, r, at, 0))
+        {
+            at
+        } else {
+            step
+        };
+        lanes.entry(goal).or_default().push(u);
+    }
+    lanes.entry(step).or_default().extend(units.iter().copied()
+        .filter(|u| !ground(u) || u.deployed));
+    for (goal, members) in lanes {
+        orders.march(state, &members, goal, true);
+    }
+}
+
 /// Include the gunner, open-topped passengers and visible occupants
 /// when judging exposure to fire.
 pub(super) fn contact_range(e: &Seen, profiles: &Profiles, ground: bool, air: bool) -> Option<i32> {
@@ -34,8 +109,36 @@ pub(super) fn regroup(
     group: &[&Own],
     center: (u16, u16),
 ) -> bool {
-    if group.len() < 12
-        || view.frame.saturating_sub(state.step_frame) >= 180
+    use crate::sim::commander_state::Assembly;
+    let prior = state.assembly.filter(|plan|
+        plan.launch == state.mode_frame && plan.target == state.target);
+    if prior.is_some_and(|p| p.released) {
+        return false;
+    }
+    // The first safe approach fixes the line for this offensive. Later
+    // reinforcements cannot move it backwards or restart assembly.
+    let mut plan = prior.unwrap_or(Assembly {
+        launch: state.mode_frame, target: state.target, center,
+        step: state.step, started: view.frame, released: false,
+    });
+    let waiting = plan.step == state.step
+        && view.frame.saturating_sub(plan.started) < 180
+        && !group.iter().any(|u| orders.firing(u.id))
+        && orders.during(Duty::Assemble, |orders|
+            close_ranks(sim, view, profiles, state, orders, group, plan.center));
+    if prior.is_some() || waiting || group.iter().any(|u| orders.firing(u.id)) {
+        plan.released = !waiting;
+        state.assembly = Some(plan);
+    }
+    waiting
+}
+
+fn close_ranks(
+    sim: &Simulation, view: &View, profiles: &Profiles,
+    state: &mut ArmyState, orders: &mut Orders<'_>, group: &[&Own],
+    center: (u16,u16),
+) -> bool {
+    if group.len() < 8
         || group
             .iter()
             .filter(|u| distance_sq(u.cell, center) <= 36)
@@ -56,7 +159,8 @@ pub(super) fn regroup(
         .unwrap_or(6);
     // A deep rank can extend past every current unit. Bound both axes
     // by the last row, four sideways cells and the two-cell reach search.
-    let (depth, _) = slot(3, group.len() - 1);
+    let rows = group.len().div_ceil(9) as i32;
+    let depth = if air { rows * 4 } else { rows + 3 };
     let radius = radius.max((depth + 4 + 2) * 2);
     let guns: Vec<_> = view
         .contacts()
@@ -73,29 +177,66 @@ pub(super) fn regroup(
             distance_sq(at, cell) > reach.saturating_mul(reach)
         })
     };
-    if safe(state.step, 1) || !safe(center, 1) || group.iter().any(|u| !safe(u.cell, 0)) {
+    // Check the front before its first shot commits the whole column.
+    // Long-range attackers can open fire before any defender reaches
+    // the next waypoint. Form up before their first salvo as well.
+    let salvo = ground && group.iter().any(|unit| {
+        let Some(gun) = profiles.get(unit.type_id) else {return false};
+        if unit.airborne || gun.ground_range < crate::sim::ai_tower_caps::SIEGE_RANGE {
+            return false;
+        }
+        let reach = gun.ground_range.min(64) + 4;
+        view.contacts().any(|e| !e.invulnerable
+            && (e.kind.building() || e.kind.fights() || e.kind == Kind::Harvester)
+            && distance_sq(e.cell, state.step) <= reach * reach
+            && distance_sq(e.cell, state.step) < distance_sq(e.cell, center)
+            && profiles.get(e.type_id).is_some_and(|p|
+                !p.is_wall && !p.is_insignificant && gun.rate_vs(p) > 0))
+    });
+    let approaching = salvo || guns.iter().any(|&(gun, r)| {
+        in_range(gun, center, state.step, r.saturating_add(1))
+            || (ground && distance_sq(center, state.step) > 4
+                && distance_sq(gun, state.step) < distance_sq(gun, center)
+                && in_range(gun, center, state.step, r.saturating_add(6)))
+    });
+    if !approaching || !safe(center, 1) || group.iter().any(|u| !safe(u.cell, 0)) {
         return false;
     }
     let mut assigned = 0;
     // Keep the front on the safe centroid line. Count rows separately so
     // a single launcher never ends up at the exposed end of a tank rank.
+    // Pack successive rows together even when a column is mostly a
+    // single role. Leaving three empty rows per row of tanks would
+    // order the last tanks of a large force far back down the road.
+    let role = |u: &Own| {
+        let hull = profiles.get(u.type_id)?;
+        let p = u.cargo.first().filter(|_| hull.gunner)
+            .and_then(|&g| profiles.part(Part::Gunner(u.type_id, g))).unwrap_or(hull);
+        Some(rank(p.repairs, p.ground_range, p.hits_air()))
+    };
+    let mut sizes = [0usize; 4];
+    for rank in group.iter().filter_map(|u| role(u)) {
+        sizes[rank] += 1;
+    }
     let mut ranks = [0; 4];
     let mut occupied = BTreeSet::new();
     for &u in group {
         if orders.held(u.id) || u.docked || u.deployed || u.deploy_transitioning {
             continue;
         }
-        let Some(hull) = profiles.get(u.type_id) else {
+        if !u.airborne && bridges::transit(sim,u.cell) {
+            // Even the leading rank must clear a crossing before waiting.
+            if !orders.firing(u.id) && !bridges::transit(sim,state.step) {
+                orders.march(state, &[u], state.step, true);
+            }
             continue;
-        };
-        let p = u
-            .cargo
-            .first()
-            .filter(|_| hull.gunner)
-            .and_then(|&g| profiles.part(Part::Gunner(u.type_id, g)))
-            .unwrap_or(hull);
-        let rank = rank(p.repairs, p.ground_range, p.hits_air());
-        let (depth, offset) = slot(rank, ranks[rank]);
+        }
+        let Some(rank) = role(u) else { continue };
+        let (mut depth, offset) = packed_slot(&sizes, rank, ranks[rank]);
+        if u.airborne {
+            // Preserve the wider spacing and map-edge checks for air wings.
+            depth = rank as i32 + 4 * (ranks[rank] / 9) as i32;
+        }
         ranks[rank] += 1;
         let line = place(center, state.step, depth, offset);
         let goal = match reach_of(sim, profiles, u) {
@@ -107,12 +248,41 @@ pub(super) fn regroup(
         let goal = goal
             .filter(|&cell| {
                 (!u.airborne || air_slot_in_play(sim, view, cell))
+                    && (u.airborne || !bridges::transit(sim,cell))
                     && safe(cell, 1)
                     && !orders.blocks_ground_cell(cell, false)
                     && occupied.insert(cell)
             })
             .unwrap_or(u.cell);
-        if distance_sq(u.cell, goal) > 4 {
+        // A safe vanguard can wait for the column instead of reversing.
+        let dx = i64::from(u.cell.0) - i64::from(center.0);
+        let dy = i64::from(u.cell.1) - i64::from(center.1);
+        let ax = i64::from(state.step.0) - i64::from(center.0);
+        let ay = i64::from(state.step.1) - i64::from(center.1);
+        let ahead = dx * ax + dy * ay > (dx * ay - dy * ax).abs();
+        // So can one off to the side that is still in front: a closing move
+        // would turn it around, and the next step would turn it back again.
+        // Launchers and repairers still drop behind the screen.
+        let waits = orders::on_land(u)
+            && rank < 2
+            && dx * ax + dy * ay > 0
+            && safe(u.cell, 1)
+            && (orders.settled(state, u) || orders.reversing_march(state, u, goal));
+        // A casualty can change ranks. Finish the trip to a slot that
+        // is still safe instead of chasing each small shift.
+        let closing = orders::on_land(u)
+            && orders.current_leg(state, u, MOVE, goal).is_some_and(|cell| safe(cell, 1));
+        if orders.firing(u.id) {
+            assigned += 1;
+            continue;
+        }
+        if waits {
+            if !orders.settled(state, u) {
+                orders.move_to(state, &[u], u.cell);
+            }
+        } else if closing {
+            // Already on its way.
+        } else if distance_sq(u.cell, goal) > 4 && !(ahead && safe(u.cell, 1)) {
             orders.move_to(state, &[u], goal);
         } else if state
             .orders
@@ -161,9 +331,10 @@ fn rank(repair: bool, range: i32, aa: bool) -> usize {
     }
 }
 
-fn slot(rank: usize, index: usize) -> (i32, i32) {
-    let offset = [0, -1, 1, -2, 2, -3, 3, -4, 4][index % 9];
-    (rank as i32 + 4 * (index / 9) as i32, offset)
+fn packed_slot(sizes: &[usize; 4], rank: usize, index: usize) -> (i32, i32) {
+    let before: usize = sizes[..rank].iter().map(|n| n.div_ceil(9)).sum();
+    let side = [0, -1, 1, -2, 2, -3, 3, -4, 4][index % 9];
+    ((before + index / 9) as i32, side)
 }
 
 #[cfg(all(test, tests_sim_commander))]
@@ -176,9 +347,13 @@ fn assault_ranks_screen_support_and_use_distinct_slots() {
         rank(true, 0, false),
     ];
     assert_eq!(roles, [0, 1, 2, 3]);
+    let sizes = [45, 1, 12, 1];
+    assert_eq!(packed_slot(&sizes, 0, 44).0, 4);
+    assert_eq!(packed_slot(&sizes, 2, 0).0, 6);
+    assert_eq!(packed_slot(&sizes, 3, 0).0, 8);
     let slots: BTreeSet<_> = roles
         .into_iter()
-        .flat_map(|r| (0..18).map(move |i| slot(r, i)))
+        .flat_map(|r| (0..18).map(move |i| packed_slot(&[18;4], r, i)))
         .collect();
     assert_eq!(slots.len(), 72);
     let diagonal: BTreeSet<_> = slots
@@ -242,7 +417,7 @@ pub(super) fn spread(
         }) {
             return true;
         }
-        orders.attack_move(state, &[u], (x, y));
+        orders.march(state, &[u], (x, y), true);
         false
     });
 }

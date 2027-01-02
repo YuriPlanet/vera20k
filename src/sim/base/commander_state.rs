@@ -109,6 +109,9 @@ pub struct LastOrder {
     pub frame: u32,
 }
 
+/// A short, committed vehicle move onto a crushable target.
+pub const CRUSH_MOVE: u8 = 48;
+
 /// An engineer's way to a bridge repair hut: the hut, where it stands,
 /// since when the engineer goes there, and the nearest it came to it
 /// (squared cells) and when.
@@ -337,6 +340,45 @@ pub struct TechRide {
     pub returning: bool,
 }
 
+/// Why a unit owns its current orders. The command itself lives in LastOrder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Duty {
+    Rally, Assemble, Advance, Engage, Guard, Intercept, Defend,
+    Support, Transport, Objective, Service, Evade, Withdraw, Harvest,
+    FleetPatrol, FleetAdvance, AirGuard, AirIntercept, Escort, ReturnToPort, BerthAvoidance,
+    Crew, PowerAssembly, Reinforce, Recall, Infiltrate,
+}
+
+/// Remaining legs of one trip, in reverse order for advancing from the end.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Course {
+    pub goal: (u16,u16),
+    pub turns: Vec<(u16,u16)>,
+    pub duty: Duty,
+    pub started: u32,
+    pub progress: u32,
+    pub remaining: i32,
+}
+
+/// A temporary diversion remembers the launch, never a stale movement command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct UnitTask {
+    pub duty: Duty,
+    pub since: u32,
+    pub confirmed: u32,
+    pub resume_wave: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Assembly {
+    pub launch: u32,
+    pub target: Option<u64>,
+    pub center: (u16, u16),
+    pub step: (u16, u16),
+    pub started: u32,
+    pub released: bool,
+}
+
 /// One infiltrator per transport. The building ID stays fixed through capture.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Insertion {
@@ -374,6 +416,27 @@ impl ArmyState {
     }
 }
 
+/// One observed airfield attack on a moving target. A return without
+/// expending a round and a confirmed miss are separate outcomes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct AirPass {
+    pub target: u64,
+    pub hp: i32,
+    pub cell: (u16, u16),
+    pub ordered: u32,
+    pub released: Option<u32>,
+    pub approached: bool,
+    pub evaded: bool,
+}
+
+/// Skip a failed mobile strike while the same conditions still hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct MissedStrike {
+    pub hp: i32,
+    pub retry: u32,
+    pub escaped_from: Option<(u16, u16)>,
+}
+
 /// The army's state between thinks.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ArmyState {
@@ -386,6 +449,12 @@ pub struct ArmyState {
     pub step: (u16, u16),
     pub step_frame: u32,
     pub rally: (u16, u16),
+    /// Active pickup specialists and unfilled orders by type and expiry.
+    /// A production object keeps its ID when it leaves the factory.
+    #[serde(default)]
+    pub collectors: BTreeMap<u64, InternedId>,
+    #[serde(default)]
+    pub collector_orders: BTreeMap<InternedId, u32>,
     pub scout: Option<u64>,
     pub scout_cell: (u16, u16),
     pub scout_frame: u32,
@@ -403,6 +472,11 @@ pub struct ArmyState {
     pub naval_reach: Option<bool>,
     pub reach_frame: u32,
     pub reach_cell: (u16, u16),
+    /// Aircraft ID to its current pass.
+    #[serde(default)]
+    pub air_passes: BTreeMap<u64, AirPass>,
+    #[serde(default)]
+    pub missed_strikes: BTreeMap<u64, MissedStrike>,
     pub strike_target: Option<u64>,
     pub naval_target: Option<u64>,
     pub orders: BTreeMap<u64, LastOrder>,
@@ -524,6 +598,15 @@ pub struct ArmyState {
     pub drops: Vec<Drop>,
     #[serde(default)]
     pub tech_ride: Option<TechRide>,
+    #[serde(default)]
+    pub tasks: BTreeMap<u64, UnitTask>,
+    #[serde(default)]
+    pub assembly: Option<Assembly>,
+    #[serde(default)]
+    pub courses: BTreeMap<u64, Course>,
+    /// Patient -> (facility, arrival frame, waiting cell).
+    #[serde(default)]
+    pub repair_queue: BTreeMap<u64, (u64, u32, (u16, u16))>,
     /// Landings where a drop failed lately, and when (`DropLessons=`).
     #[serde(default)]
     pub drop_fails: Vec<((u16, u16), u32)>,
@@ -833,6 +916,39 @@ pub struct CommanderState {
 }
 
 impl CommanderState {
+    /// A delivery owns the hull from rendezvous through unloading. The
+    /// passenger can still enter the target and the escort can still fire.
+    fn delivery_carriers(&self) -> impl Iterator<Item = u64> + '_ {
+        self.army.insertions.iter()
+            .filter(|ride| ride.released.is_none())
+            .map(|ride| ride.carrier)
+    }
+
+    fn held_by_task(&self, id: u64) -> bool {
+        self.army.tasks.get(&id).is_some_and(|task| {
+            task.duty == Duty::Service
+                || (task.duty == Duty::Engage && self.army.orders.get(&id)
+                    .is_some_and(|o| o.kind == CRUSH_MOVE))
+                || (task.duty == Duty::Crew && self.army.crew_wait.contains_key(&id))
+        })
+    }
+
+    pub fn holds_vehicle(&self, id: u64) -> bool {
+        self.held_by_task(id) || self.delivery_carriers().any(|carrier| carrier == id)
+    }
+
+    pub fn held_vehicles(&self) -> impl Iterator<Item = u64> + '_ {
+        // A carrier can be waiting for a passenger without a movement
+        // task. Replay the same holds even during that gap.
+        let mut ids: Vec<_> = self.army.tasks.keys().copied()
+            .filter(|&id| self.held_by_task(id))
+            .chain(self.delivery_carriers())
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids.into_iter()
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn plan_mut_for_test(&mut self) -> &mut Plan {
         &mut self.plan

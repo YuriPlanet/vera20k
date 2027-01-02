@@ -151,6 +151,7 @@ pub(super) fn press(
             let primary = Some(site.id) == state.target;
             let economic = target.refinery || target.factory.is_some();
             let hp = orders.remaining_hp(site);
+            if hp <= 0 { return None; }
             let wounded = hp * 3 <= i64::from(target.hp);
             if target.mobile_refinery || !(primary || wounded && economic) {
                 return None;
@@ -259,6 +260,8 @@ fn target_value(
 /// once per group so a large map's distant contacts cost no work per unit.
 pub(super) fn engage<'a>(
     sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
     profiles: &Profiles,
     state: &mut ArmyState,
     orders: &mut Orders<'_>,
@@ -315,7 +318,8 @@ pub(super) fn engage<'a>(
                 }
                 let score = target_value(p, other, hp, damage, aimed_at(state, unit, enemy));
                 Some((
-                    (score, std::cmp::Reverse(d), std::cmp::Reverse(enemy.id)),
+                    (volley_priority(hp, damage, i64::from(enemy.hp)), score,
+                        std::cmp::Reverse(d), std::cmp::Reverse(enemy.id)),
                     enemy,
                     damage,
                 ))
@@ -325,9 +329,41 @@ pub(super) fn engage<'a>(
             if enemy.kind == Kind::Harvester {
                 miner_slots -= 1;
             }
+            if enemy.kind == Kind::Infantry && intercept::finishing_miner(sim, view, profiles, state, unit, p) {
+                orders.hold(unit.id);
+                continue;
+            }
+            if intercept::run_over(sim, rules, view, profiles, unit, p, enemy) {
+                orders.crush_move(state, unit, enemy.cell);
+                if state.orders.get(&unit.id).is_some_and(|o| o.kind == CRUSH_MOVE && o.target == cell_key(enemy.cell)) {
+                    orders.assign_damage(enemy, i64::from(enemy.hp));
+                    orders.hold(unit.id);
+                    continue;
+                }
+            }
             orders.assign_damage(enemy, damage);
             orders.attack(state, &[unit], enemy);
             orders.hold(unit.id);
         }
     }
+}
+
+
+// Keep comparable shooters on an unfinished target. A one-shot kill
+// still wins when it can remove another weapon immediately.
+fn volley_priority(remaining: i64, damage: i64, hp: i64) -> (bool, bool) {
+    (damage >= remaining, remaining < hp)
+}
+
+#[test]
+fn nine_equal_shots_finish_three_targets() {
+    let mut hp = [300; 9];
+    for shooter in 0..9 {
+        let i = (0..9).filter(|&i| hp[i] > 0).max_by_key(|&i| {
+            (volley_priority(hp[i],100,300), i == shooter)
+        }).unwrap();
+        hp[i] -= 100;
+    }
+    assert_eq!(hp.iter().filter(|&&n| n == 0).count(), 3);
+    assert_eq!(hp.iter().filter(|&&n| n == 300).count(), 6);
 }

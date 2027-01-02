@@ -1428,6 +1428,12 @@ const HISTORY: &[Writer] = &[
         after: &[0xC301_EB3F],
         adds: &[Fields("ArmyState", &["pending_sales"])],
     },
+    // Older commanders rebuild unit assignments and the next assembly on demand.
+    Writer {
+        layout: 0xA8BF_2081,
+        after: &[0x9AD2_E705],
+        adds: &[Fields("ArmyState", &["tasks", "assembly", "courses", "repair_queue"])],
+    },
     // Older saves have no stacked Multi-Mod rules.wasm layers or layer claims.
     Writer {
         layout: 0xEC49_47C1,
@@ -1436,6 +1442,12 @@ const HISTORY: &[Writer] = &[
             Variant("ModuleSource", "ModLayer"),
             Fields("HouseClaim", &["by_mod_layer"]),
         ],
+    },
+    // Both unit assignments and mod-layer claims can now be present.
+    Writer {
+        layout: 0xED77_ADE3,
+        after: &[0xA8BF_2081, 0xEC49_47C1],
+        adds: &[],
     },
     // Older worlds have no timed charges planted on frozen terrain.
     Writer {
@@ -1448,6 +1460,12 @@ const HISTORY: &[Writer] = &[
         layout: 0xBCC8_2534,
         after: &[0xB2CE_B846],
         adds: &[Fields("ProjectilePayload", &["ice_charge_cell"])],
+    },
+    // Merge saved unit assignments and ice charges.
+    Writer {
+        layout: 0xAE19_1FF5,
+        after: &[0xED77_ADE3, 0xBCC8_2534],
+        adds: &[],
     },
     // Phobos `TechnoExt::CanCloakDuringRearm`: older saves have no record of
     // whether the weapon behind the running rearm timer has DecloakToFire=no.
@@ -1462,6 +1480,12 @@ const HISTORY: &[Writer] = &[
         layout: 0x9AF0_7497,
         after: &[0xBCC8_2534],
         adds: &[Fields("PathBatch", &["trips", "standing"])],
+    },
+    // Retain unit assignments and vehicle progress through traffic jams.
+    Writer {
+        layout: 0x8046_DF88,
+        after: &[0xAE19_1FF5, 0x9AF0_7497],
+        adds: &[],
     },
     // No player in an older loadout phase has said that they still choose, so
     // it waits for all of them until its countdown ends, as it did.
@@ -1487,6 +1511,12 @@ const HISTORY: &[Writer] = &[
         after: &[0x9645_885F, 0x8702_DB0C],
         adds: &[],
     },
+    // Preserve unit assignments alongside current loadout and extension state.
+    Writer {
+        layout: 0x8167_B52C,
+        after: &[0x8046_DF88, 0xAF2F_5E5F],
+        adds: &[],
+    },
     // What this merges.
     Writer {
         layout: 0x97E3_04EA,
@@ -1498,6 +1528,18 @@ const HISTORY: &[Writer] = &[
         layout: 0xC0F5_D3D6,
         after: &[0xAF2F_5E5F, 0xEA5B_103E],
         adds: &[],
+    },
+    // Preserve commander assignments alongside current cloak and extension state.
+    Writer {
+        layout: 0xB899_E74A,
+        after: &[0x8167_B52C, 0xC0F5_D3D6],
+        adds: &[],
+    },
+    // Older commanders start without dedicated collectors or pending requests.
+    Writer {
+        layout: 0xC4A5_1C89,
+        after: &[0xB899_E74A],
+        adds: &[Fields("ArmyState", &["collectors", "collector_orders"])],
     },
     // The build version and main's later writers were added on separate branches.
     Writer {
@@ -1519,6 +1561,12 @@ const HISTORY: &[Writer] = &[
             Variant("Command", "HandOver"),
             Variant("Command", "Presence"),
         ],
+    },
+    // Preserve the commander state and the player takeover settings together.
+    Writer {
+        layout: 0x9D58_32F5,
+        after: &[0xC4A5_1C89, 0xE94A_E689],
+        adds: &[],
     },
     // The build version and Computer Takeover were added on separate branches.
     Writer {
@@ -1587,6 +1635,12 @@ const HISTORY: &[Writer] = &[
     Writer {
         layout: 0xB73C_7FE7,
         after: &[0xB6DD_0726, 0x9EB8_81AB],
+        adds: &[],
+    },
+    // Keep active unit assignments and main's new extension fields.
+    Writer {
+        layout: 0x9195_8859,
+        after: &[0x9D58_32F5, 0xB73C_7FE7],
         adds: &[],
     },
     // The Phobos Gattling rate-down and transport passenger branches were
@@ -1659,6 +1713,12 @@ const HISTORY: &[Writer] = &[
         after: &[0xC5D0_CA5C, 0xC227_B025],
         adds: &[],
     },
+    // Preserve commander orders alongside the current game rules.
+    Writer {
+        layout: 0xD0D7_0F33,
+        after: &[0x9195_8859, 0xB2FA_7556],
+        adds: &[],
+    },
     // Suspended-frame navigation requests and the later main branch were
     // added on separate branches.
     Writer {
@@ -1672,11 +1732,23 @@ const HISTORY: &[Writer] = &[
         after: &[0xE7D1_8C6C, 0xB2FA_7556],
         adds: &[],
     },
+    // Join the commander and Phobos superweapon layouts.
+    Writer {
+        layout: 0xF558_54FB,
+        after: &[0xD0D7_0F33, 0xC065_9263],
+        adds: &[],
+    },
     // Suspended-frame navigation requests and the superweapon branch were
     // added on separate branches.
     Writer {
         layout: 0xE15C_B71E,
         after: &[0xED02_FB2B, 0xC065_9263],
+        adds: &[],
+    },
+    // Preserve commander orders alongside suspended navigation requests.
+    Writer {
+        layout: 0x9A09_0C53,
+        after: &[0xF558_54FB, 0xE15C_B71E],
         adds: &[],
     },
     // Phobos AutoTargetOwnPosition and RevengeWeapon type keys. Older saves
@@ -1694,6 +1766,19 @@ const HISTORY: &[Writer] = &[
             ],
         )],
     },
+    // Combine commander orders and Phobos target rules.
+    Writer {
+        layout: 0x9FF6_06F3,
+        after: &[0x9A09_0C53, 0x89A5_B05D],
+        adds: &[],
+    },
+    // Track current aircraft assignments and missed strikes. Older saves
+    // resume without a pending shot or a penalty from an earlier pass.
+    Writer {
+        layout: 0xB7E5_0AF1,
+        after: &[0x9FF6_06F3],
+        adds: &[Fields("ArmyState", &["air_passes", "missed_strikes"])],
+    },
     // Phobos warhead extensions: ChangeOwner.SetAsMindControl's persistent
     // unit-mind-controlled flag and UnlimboDetonate.KeepSelected's hidden
     // limbo-launcher selection memo. Older saves begin with both false.
@@ -1704,6 +1789,12 @@ const HISTORY: &[Writer] = &[
             Fields("MindControlLink", &["unit_mind_controlled"]),
             Fields("FootParasite", &["limbo_selected"]),
         ],
+    },
+    // Preserve strike assignments and the Phobos warhead flags.
+    Writer {
+        layout: 0x80E1_3A63,
+        after: &[0xB7E5_0AF1, 0xB43D_EA87],
+        adds: &[],
     },
     // Phobos InfantryTypeExt prone/deployed simple and per-burst firing FLH
     // overrides. Older saves had none.
@@ -1747,6 +1838,12 @@ const HISTORY: &[Writer] = &[
     Writer {
         layout: 0x8D35_983E,
         after: &[0xFC30_B5E1, 0xCB16_8B2F],
+        adds: &[],
+    },
+    // Preserve strike assignments and overlapping bridge spans.
+    Writer {
+        layout: 0xBD9D_ACC5,
+        after: &[0x80E1_3A63, 0x8D35_983E],
         adds: &[],
     },
 ];

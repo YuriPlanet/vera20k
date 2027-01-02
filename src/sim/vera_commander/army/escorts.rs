@@ -183,6 +183,8 @@ pub(super) fn advance(
                 match action {
                     // Leave the place open for the next eligible escort.
                     Station::JoinFleet => continue,
+                    Station::Move(cell) if threats.is_empty() && u.kind != Kind::Naval
+                        && orders.in_transit(state, u, cell) => None,
                     Station::Move(cell) => Some(cell),
                     Station::Hold => {
                         if state
@@ -214,7 +216,7 @@ pub(super) fn advance(
         // A shared move lets the ordinary formation planner spread escorts
         // instead of having them compete for one destination.
         for (cell, escorts) in moving_to {
-            orders.move_to(state, &escorts, cell);
+            orders.during(Duty::Escort, |o| o.move_to(state, &escorts, cell));
             for escort in escorts {
                 orders.hold(escort.id);
             }

@@ -98,6 +98,7 @@ enum Input {
     },
     // Appended to preserve the tags of existing recordings.
     HoldConverter { owner: InternedId, weapon: InternedId },
+    VehicleHolds { owner: InternedId, ids: Vec<u64> },
 }
 
 /// What one frame's bots and computer players did.
@@ -123,6 +124,7 @@ impl Input {
             Self::LastStand { .. } => "last stand",
             Self::Orders(_) => "orders",
             Self::Rebuild { .. } => "economy rebuild",
+            Self::VehicleHolds { .. } => "vehicle holds",
             Self::HoldConverter { .. } => "reserve a charged converter",
         }
     }
@@ -460,6 +462,24 @@ impl Simulation {
         self.draw_commander_dice_seed()
     }
 
+    // A replay runs without the private task schedule. Record only a change
+    // to its public hold orders, including the release of the last vehicle.
+    pub fn record_vehicle_holds(
+        &mut self,
+        owner: InternedId,
+        next: &crate::sim::commander_state::CommanderState,
+    ) {
+        if self.computer_inputs.capturing()
+            && let Some(old) = self.houses.get(&owner).and_then(|h| h.vera_commander())
+            && !old.held_vehicles().eq(next.held_vehicles())
+        {
+            self.computer_inputs.push(Input::VehicleHolds {
+                owner,
+                ids: next.held_vehicles().collect(),
+            });
+        }
+    }
+
     pub fn record_commander_stance(&mut self, owner: InternedId, was: bool, active: bool) {
         if self.computer_inputs.capturing() && was != active {
             self.computer_inputs
@@ -598,6 +618,12 @@ impl Simulation {
                 {
                     thinkers.push(owner);
                     self.draw_commander_dice_seed();
+                }
+                Input::VehicleHolds { owner, ids } if thinkers.contains(&owner) => {
+                    if !self.houses.get_mut(&owner).is_some_and(|h| h.restore_vehicle_holds(ids)) {
+                        self.computer_inputs.reject("rejected computer input: vehicle holds");
+                        break;
+                    }
                 }
                 Input::LastStand { owner, active } if thinkers.contains(&owner) => {
                     if let Some(house) = self.houses.get_mut(&owner) {
@@ -1232,6 +1258,57 @@ mod tests {
     }
 
     #[test]
+    fn held_vehicles_survive_recording_boundaries_and_release_once() {
+        use crate::sim::commander_state::{Duty, UnitTask};
+        let (mut live, rules, owner) = scene();
+        let house = live.houses.get_mut(&owner).unwrap();
+        house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
+        house.play_ai_profile(crate::rules::vera_ai::AiProfile::Adaptive, &rules, 0, 0);
+        let mut viewer = live.clone();
+        live.begin_action_capture().unwrap();
+        viewer.play_computer_inputs().unwrap();
+        for (hold, changes, ride) in [
+            (true, 1, false), (true, 0, false), (false, 1, false),
+            (true, 1, true), (true, 0, true), (false, 1, true), (true, 1, true),
+        ] {
+            live.commander_turn_seed(owner);
+            let mut state = live.houses[&owner].vera_commander().unwrap().clone();
+            if ride {
+                state.army.insertions = vec![crate::sim::commander_state::Insertion {
+                    carrier: 7, passenger: 8, spy: true, boarded: true,
+                    released: (!hold).then_some(2), ..Default::default()
+                }];
+            } else if hold {
+                state.army.tasks.insert(7, UnitTask {
+                    duty: Duty::Service, since: 1, confirmed: 1, resume_wave: None,
+                });
+            } else {
+                state.army.tasks.remove(&7);
+            }
+            live.record_vehicle_holds(owner, &state);
+            let seat = live.houses.get_mut(&owner).unwrap();
+            *seat.vera_commander_mut().unwrap() = state;
+            let loan = seat.lend_commander().unwrap();
+            assert_eq!(seat.holds_vehicle(7), hold);
+            seat.return_commander(loan);
+            assert!(seat.recorded_holds().is_empty());
+            let actions = live.take_frame_actions().computers;
+            assert_eq!(actions.len(), 1 + changes);
+            viewer.queue_computer_inputs(&actions).unwrap();
+            viewer.run_vera_commanders(&rules, &mut FrameEffects::empty());
+            viewer.check_computer_inputs().unwrap();
+            assert_eq!(viewer.houses[&owner].holds_vehicle(7), hold);
+            assert_eq!(live.action_world_hash(), viewer.action_world_hash());
+        }
+        for sim in [&mut live, &mut viewer] {
+            assert!(sim.houses[&owner].holds_vehicle(7));
+            sim.claim_for_test("Computer1", vera20k_wasm_ext_abi::DOMAIN_FORCES as u8, &rules);
+            assert!(!sim.houses[&owner].holds_vehicle(7));
+        }
+        assert_eq!(live.action_world_hash(), viewer.action_world_hash());
+    }
+
+    #[test]
     fn a_recorded_commander_is_a_seat_without_a_brain() {
         let (mut sim, rules, owner) = scene();
         sim.play_computer_inputs().unwrap();
@@ -1245,6 +1322,7 @@ mod tests {
         rng.next_u32();
         let inputs = [
             RecordedComputerInput(Input::Think { owner }),
+            RecordedComputerInput(Input::VehicleHolds { owner, ids: vec![9] }),
             RecordedComputerInput(Input::LastStand {
                 owner,
                 active: true,
@@ -1254,6 +1332,12 @@ mod tests {
         sim.run_vera_commanders(&rules, &mut FrameEffects::empty());
         sim.check_computer_inputs().unwrap();
         assert!(sim.houses[&owner].commander_last_stand());
+        assert!(sim.houses[&owner].holds_vehicle(9));
+        assert!(!sim.houses[&owner].holds_vehicle(10));
+        let house = sim.houses.get_mut(&owner).unwrap();
+        assert!(!house.restore_vehicle_holds(vec![5, 5]));
+        assert!(!house.restore_vehicle_holds(vec![8, 5]));
+        assert_eq!(house.recorded_holds(), &[9]);
         assert!(rng.same_state_as(&sim.scenario_rng));
         // Another frame with no orders must not fall back to a native controller.
         sim.run_vera_commanders(&rules, &mut FrameEffects::empty());

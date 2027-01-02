@@ -301,6 +301,11 @@ pub(crate) fn unit_damage_response(
     {
         return;
     }
+    // Auto-crush queues a Move directly, bypassing retaliation and target
+    // acquisition. Keep the boarding post or service destination instead.
+    if houses.get(&owner).is_some_and(|house| house.holds_vehicle(id)) {
+        return;
+    }
     let now = session.binary_frame();
     if unit_should_crush(
         &substrate.entities,

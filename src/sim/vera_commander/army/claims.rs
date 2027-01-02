@@ -179,3 +179,13 @@ pub(super) fn sites(
 #[cfg(all(test, tests_sim_commander))]
 #[path = "claims_tests.rs"]
 mod tests;
+
+/// Do not send a distant volunteer through the reach of a known gun.
+pub(super) fn under_fire(view: &View, profiles: &Profiles, u: &super::Own, cell: (u16, u16)) -> bool {
+    let Some(foot) = profiles.get(u.type_id) else { return true };
+    view.contacts().any(|e| profiles.get(e.type_id).is_some_and(|gun| {
+        let range = gun.ground_range.clamp(0, 64);
+        range > 0 && gun.rate_vs(foot) > 0
+            && super::distance_to_way_sq(e.cell, u.cell, cell) <= range * range
+    }))
+}

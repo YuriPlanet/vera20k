@@ -1220,6 +1220,17 @@ fn hash_houses<'a>(
                 .commander_uses_player_rules(session.rule_policy())
                 .hash(hasher);
             house.commander_last_stand().hash(hasher);
+            // Match a replay's public holds without hashing private tasks.
+            let mut held = house.vera_commander().into_iter()
+                .flat_map(|brain| brain.held_vehicles())
+                .chain(house.recorded_holds().iter().copied())
+                .peekable();
+            if held.peek().is_some() {
+                b"vehicle-holds-v1".hash(hasher);
+                for id in held {
+                    id.hash(hasher);
+                }
+            }
         } else if let Some(commander) = house.vera_commander() {
             b"house-vera-commander-v1".hash(hasher);
             if house.commander_uses_player_rules(session.rule_policy()) {

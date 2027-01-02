@@ -134,8 +134,8 @@ pub(crate) struct Situation {
     /// Seats free in the army's carriers that infantry fires from
     /// ([`super::army::free_seats`]), by carrier type: each `Gunner=` carrier
     /// without its gunner, and each seat of `OpenTopped=` ones.
-    pub gunner_seats: Vec<InternedId>,
-    pub rider_seats: Vec<InternedId>,
+    pub gunner_seats: Vec<(u64, InternedId)>,
+    pub rider_seats: Vec<super::army::fire_team::Vacancy>,
     /// With `CrewPlan=`, one more `Gunner=` carrier would leave half of them
     /// or fewer empty past ten ([`super::army::free_seats`]): a new one
     /// counts empty.
@@ -170,6 +170,7 @@ pub(crate) struct Situation {
     /// Its fliers were lost lately at `AIR_LESSON_HOLD` places or more
     /// (`AirLessons=`): its airfields build no new aircraft.
     pub hold_jets: bool,
+    pub breach_armor: Option<usize>,
     /// With no way over the water for its land units (`StrandedArmy=`):
     /// what its army may be worth before its factories stop building land
     /// units that cannot cross. 0: the usual [`FERRY_ARMY`].
@@ -704,6 +705,8 @@ pub(crate) fn worth(
     reason = "a candidate's inputs, kept explicit"
 )]
 fn crewed_worth(
+    sim: &Simulation,
+    rules: &RuleSet,
     army: &Force,
     with: &mut Force,
     situation: &Situation,
@@ -738,7 +741,10 @@ fn crewed_worth(
             let Some(riding) = profiles.part(rider) else {
                 continue;
             };
-            let seats = profile.passengers / walking.size.max(1);
+            if !super::army::tech_rides::accepts(sim, rules, type_id, member) {
+                continue;
+            }
+            let seats = profile.passengers / super::army::fire_team::size(profile, profiles, member);
             if seats <= 0 {
                 continue;
             }
@@ -768,6 +774,9 @@ fn crewed_worth(
     reason = "a candidate's inputs, kept explicit"
 )]
 fn seat_worth(
+    view: &View,
+    sim: &Simulation,
+    rules: &RuleSet,
     army: &Force,
     with: &mut Force,
     situation: &Situation,
@@ -780,8 +789,19 @@ fn seat_worth(
 ) -> Option<(i128, InternedId)> {
     let mut best: Option<(i128, InternedId)> = None;
     let mut tried: Vec<InternedId> = Vec::new();
-    let seats = situation.gunner_seats.iter().chain(&situation.rider_seats);
-    for &carrier in seats {
+    // Check each hull before grouping by type. A promoted vehicle can
+    // decline a gunner that another vehicle of its type still needs.
+    let seats = situation.gunner_seats.iter().filter_map(|&(id, car)| {
+        if tuning.next_gen && tuning.crew_plan && view.unit(id).is_some_and(|unit| {
+            super::army::gunner_cover::keep_missiles(sim, rules, profiles, view, unit, type_id)
+        }) {
+            return None;
+        }
+        Some(car)
+    }).chain(
+        situation.rider_seats.iter().filter(|s| s.fits(sim, rules, profiles, type_id)).map(|s| s.car)
+    );
+    for carrier in seats {
         if tried.contains(&carrier) {
             continue;
         }
@@ -1155,9 +1175,11 @@ pub(crate) fn plan_with_roster(
         let mut unlocked = std::collections::BTreeSet::new();
         let mut raiders = std::collections::BTreeSet::new();
         let mut scored: Vec<(i128, i32, InternedId, Option<InternedId>, bool)> = Vec::new();
+        let mut air_rider = None;
         let mut field_guard = None;
         let mut line_guard = None;
         let mut engineer = None;
+        let mut can_mend = false;
         let mut spy = None;
         let mut detector = None;
         let mut repairer = None;
@@ -1187,12 +1209,26 @@ pub(crate) fn plan_with_roster(
                 raid_carrier = Some(index as i32);
                 continue;
             }
+            if seats && tuning.next_gen && tuning.crew_plan && kind == UnitChoiceKind::Infantry
+                && air_rider.is_none() && !situation.save_for_mcv
+                && situation.rider_seats.iter().any(|seat| seat.need & 2 != 0
+                    && super::army::fire_team::role(profiles, seat.car, type_id) == 2
+                    && seat.fits(sim, rules, profiles, type_id))
+                && super::army::fire_team::bomber_alert(profiles, view) && can_build_obj(object)
+                && cost_of(sim.interner(), sim.houses(), owner, object, rules)
+                    <= money.saturating_sub(situation.building_reserve)
+            {
+                air_rider = Some(index as i32);
+                continue;
+            }
             if profile.kind == Kind::Engineer {
-                if (situation.wants_engineer || situation.repair_engineer)
-                    && engineer.is_none()
-                    && can_build_obj(object)
+                let fits_kit = situation.repair_engineer && profiles.repair_kit()
+                    .is_some_and(|(car, _, _)| profiles.repairs_in(car, type_id));
+                if (fits_kit || situation.wants_engineer) && can_build_obj(object)
+                    && (engineer.is_none() || (fits_kit && !can_mend))
                 {
                     engineer = Some(index as i32);
+                    can_mend = fits_kit;
                 }
                 continue;
             }
@@ -1346,8 +1382,8 @@ pub(crate) fn plan_with_roster(
             // a `Gunner=` one empty where more than half must stay so.
             let crewed = (profile.gunner || profile.open_topped)
                 && !profile.no_manual_enter
-                && !situation.gunner_seats.contains(&type_id)
-                && !situation.rider_seats.contains(&type_id)
+                && !situation.gunner_seats.iter().any(|&(_, car)| car == type_id)
+                && !situation.rider_seats.iter().any(|s| s.car == type_id)
                 && !(profile.gunner && situation.gunners_full);
             let boarding;
             let crew_for: &[(InternedId, i32)] = if crewed && tuning.crew_plan {
@@ -1364,6 +1400,8 @@ pub(crate) fn plan_with_roster(
             };
             if crewed
                 && let Some((value, member)) = crewed_worth(
+                    sim,
+                    rules,
                     army,
                     &mut scratch_with,
                     situation,
@@ -1381,6 +1419,9 @@ pub(crate) fn plan_with_roster(
             if seats
                 && profile.kind == Kind::Infantry
                 && let Some((value, carrier)) = seat_worth(
+                    view,
+                    sim,
+                    rules,
                     army,
                     &mut scratch_with,
                     situation,
@@ -1468,7 +1509,11 @@ pub(crate) fn plan_with_roster(
                 entry.0 = entry.0.saturating_mul(3);
             }
             if tuning.next_gen && super::national::strike_jet(object,profile) && !needs_cover && !situation.hold_jets {
-                entry.0=entry.0.saturating_mul(3)/2;
+                if situation.breach_armor.is_some_and(|armor| profile.direct_load[armor] > 0) {
+                    entry.0 = entry.0.saturating_mul(3);
+                } else if !object.required_houses.is_empty() {
+                    entry.0 = entry.0.saturating_mul(3) / 2;
+                }
             }
             let speed = i128::from(profile.speed.clamp(3, 10) - 3);
             let bonus = match situation.approach {
@@ -1620,6 +1665,15 @@ pub(crate) fn plan_with_roster(
                     // Flying bypasses the foot quota only. Keep saving for
                     // vehicles and give waiting passengers their seats first.
                     scored.retain(|entry| entry.4);
+                    // Prefer a complementary weapon when a seat is already
+                    // being filled. A missing or locked role never stalls it.
+                    let supplies = |id| situation.rider_seats.iter().any(|s| {
+                        s.need & super::army::fire_team::role(profiles, s.car, id) != 0
+                            && s.fits(sim, rules, profiles, id)
+                    });
+                    if scored.iter().any(|e| supplies(e.2)) {
+                        scored.retain(|e| supplies(e.2));
+                    }
                 } else if enough {
                     scored.retain(|entry| {
                         unlocked.contains(&entry.2) || profiles.get(entry.2).is_some_and(|p| {
@@ -1700,6 +1754,7 @@ pub(crate) fn plan_with_roster(
             .chain(engineer)
             .chain(spy)
             .chain(detector)
+            .chain(air_rider)
             .chain(field_guard)
             .chain(line_guard)
             .chain(repairer)
@@ -1939,15 +1994,19 @@ pub(crate) fn plan_with_roster(
             }
         }
     }
-    // Advertise the first amphibious tank only when there is a factory,
-    // a surface target and enough money for the unlock and the tank.
-    // The chooser checks prerequisites again before starting production.
-    if tuning.next_gen && !situation.land_reach && !situation.wants_mcv && !situation.save_for_mcv
+    // Naval and factory orders can run in parallel. A real pickup
+    // opportunity can justify the unlock even during a naval campaign.
+    let assault = !situation.land_reach
+        && situation.enemy_static.value > 0 && plan.lead[0] == 0;
+    let collect = view.frame >= 5400 && !tuning.turtle
+        && money.saturating_sub(situation.building_reserve) >= 2500;
+    if tuning.next_gen && (assault || collect)
+        && !situation.wants_mcv && !situation.save_for_mcv
         && !needs_cover && !situation.income_inactive && factories.war_factories > 0
         && !matches!(situation.approach, Approach::Defend | Approach::LastStand)
-        && situation.enemy_static.value > 0 && plan.lead[0] == 0
         && let Some((ready, index)) = first_powered_tank(
             sim, rules, view, profiles, money, situation.building_reserve, can_build_obj,
+            assault, collect,
         )
     {
         plan.unit.retain(|&id| id != index);
@@ -1965,7 +2024,7 @@ pub(crate) fn plan_with_roster(
 
 /// Prefer an existing control center, then the least expensive pair.
 /// A missing center may be the only thing stopping a legal order.
-fn first_powered_tank(
+pub(super) fn first_powered_tank(
     sim: &Simulation,
     rules: &RuleSet,
     view: &View,
@@ -1973,6 +2032,8 @@ fn first_powered_tank(
     money: i32,
     reserve: i32,
     can_build: impl Fn(&ObjectType) -> bool,
+    assault: bool,
+    collect: bool,
 ) -> Option<(bool, i32)> {
     use crate::rules::object_type::ObjectCategory;
     let house = sim.houses().get(&view.owner)?;
@@ -1989,11 +2050,12 @@ fn first_powered_tank(
         {
             continue;
         }
-        if view.own.iter().any(|u| u.type_id == id)
-            || super::supply::pending(sim, view).any(|ordered| ordered == id)
-        {
-            return None;
-        }
+        let demand = if collect {
+            super::army::pickups::remote_pickups(sim, rules, view, profiles, id)
+        } else { 0 };
+        let have = view.own.iter().filter(|u| u.type_id == id).count()
+            + super::supply::pending(sim, view).filter(|&ordered| ordered == id).count();
+        if have >= demand.max(usize::from(assault)) { continue; }
         let Some(center_id) = sim.interner().get(&center.id) else { continue };
         let ready = view.own.iter().any(|u| u.kind.building() && u.type_id == center_id);
         let needed = cost(tank).saturating_add(if ready { reserve } else { reserve.max(cost(center)) });

@@ -79,6 +79,7 @@ pub(crate) struct Profile {
     pub ground_range: i32,
     /// The farthest reach of its weapons that hit aircraft, in cells.
     pub air_range: i32,
+    pub high_air_bonus: i32,
     /// The widest splash of its weapons that hit the ground, in cells,
     /// rounded up (`CellSpread=`).
     pub splash: i32,
@@ -100,9 +101,13 @@ pub(crate) struct Profile {
     pub sortie: [i32; ARMORS],
     /// Direct load on one target without incidental damage to neighbours.
     pub direct_load: [i32; ARMORS],
+    /// One projectile from an airfield aircraft, before subsequent shots.
+    pub direct_hit: [i32; ARMORS],
     /// Its weapon latches onto a vehicle and keeps hurting it from inside
     /// (a terror drone, `Parasite=`), out of reach of the victim's friends.
     pub parasite: bool,
+    /// Firing this loadout consumes the attacker.
+    pub expendable: bool,
     /// A vehicle that runs infantry over (`Crusher=`, `OmniCrusher=`), and
     /// infantry that can be run over (`Crushable=`).
     pub crusher: bool,
@@ -127,6 +132,7 @@ pub(crate) struct Profile {
     /// (`SizeLimit=`) and what it takes in a transport (`Size=`).
     pub passengers: i32,
     pub size_limit: i32,
+    pub count_heads: bool,
     pub size: i32,
     /// Ares `NoManualEnter=yes`: units cannot be ordered to board this carrier.
     pub no_manual_enter: bool,
@@ -140,6 +146,7 @@ pub(crate) struct Profile {
     pub occupy_fire: bool,
     pub occupants_most: i32,
     /// Where it moves (`MovementZone=`).
+    pub speed_type: crate::rules::locomotor_type::SpeedType,
     pub zone: MovementZone,
     /// The factory that builds it, for a building that is one.
     pub factory: Option<FactoryType>,
@@ -198,6 +205,10 @@ pub(crate) struct Profile {
     pub spy: bool,
     /// C4 sabotage commando (`C4=`: Tanya, Navy SEAL).
     pub c4: bool,
+    /// Ordinary fire has negligible effect on hard targets. A separate
+    /// demolition action must not make the rifle look like an anti-tank gun.
+    pub personnel_only: bool,
+    pub infantry: bool,
     /// This loaded carrier can fight with this passenger's weapon.
     combat_gunner: bool,
     /// A building that C4 can destroy (`CanC4=`).
@@ -447,7 +458,15 @@ impl Profile {
             .filter(|&slot| slot > 0)?;
         carrier.weapon_list.get(slot)?.as_ref()?;
         let mut profile = Self::arming(carrier, rules, Some(slot));
-        profile.kind = Self::of(carrier, rules).kind;
+        let empty = Self::of(carrier, rules);
+        profile.kind = empty.kind;
+        // Giving up AA for essentially the passenger's deployed gun costs
+        // two firing positions. Keep genuinely stronger or longer guns.
+        let redundant = empty.hits_air() && !profile.hits_air() && gunner.deployer && {
+            let foot = Self::of(gunner, rules);
+            foot.deploys && foot.deployed_range + 1 >= profile.ground_range
+                && profile.vs_ground.iter().zip(foot.deployed_vs).all(|(&mounted, dug_in)| mounted <= dug_in)
+        };
         // A crew can select a different slot on each carrier. Keep repair,
         // disguise and expendable weapons out of the regular combat plan.
         let usable = |name: &str| {
@@ -477,14 +496,15 @@ impl Profile {
         } else {
             PassengerCargo::size_fits_transport(0, gunner.size, carrier.passengers, carrier.size_limit)
         };
-        profile.combat_gunner = fits
-            && carrier.category == ObjectCategory::Vehicle
-            && (!rules.ares_form()
-                || carrier.techno_combat().movement().passenger_allowed(gunner.category, &gunner.id))
-            && !carrier.gunner_turrets.is_charge_turret()
-            && gunner.ifv_mode < limit
+        // The same transport restrictions apply to a repair kit and a gun.
+        profile.no_manual_enter |= !fits || carrier.category != ObjectCategory::Vehicle
+            || (rules.ares_form()
+                && !carrier.techno_combat().movement().passenger_allowed(gunner.category, &gunner.id))
+            || carrier.gunner_turrets.is_charge_turret() || gunner.ifv_mode >= limit;
+        profile.combat_gunner = !profile.no_manual_enter
             && !gunner.engineer
             && !gunner.balloon_hover
+            && !redundant
             && (profile.hits_ground() || profile.hits_air())
             && carrier.weapon_at(slot).is_some_and(usable)
             && carrier.elite_weapon_at(slot).is_none_or(usable);
@@ -528,6 +548,9 @@ impl Profile {
         profile.range += bonus;
         if profile.ground_range > 0 {
             profile.ground_range += bonus;
+            for r in profile.damaging_range.iter_mut().filter(|r| **r > 0) {
+                *r = r.saturating_add(bonus);
+            }
         }
         profile.crushable = false;
         profile.deploys = false;
@@ -600,6 +623,9 @@ impl Profile {
         profile.range = reach;
         if profile.ground_range > 0 {
             profile.ground_range = reach;
+            for r in profile.damaging_range.iter_mut().filter(|r| **r > 0) {
+                *r = reach;
+            }
         }
         profile.speed = 0;
         profile.crushable = false;
@@ -611,6 +637,25 @@ impl Profile {
     /// `object`'s profile, armed with its weapons or only the one in `only`
     /// of its weapon list.
     fn arming(object: &ObjectType, rules: &RuleSet, only: Option<usize>) -> Self {
+        Self::arm_with(object, rules, only, None)
+    }
+
+    /// Compare the weapons an actual carrier would use before and after boarding.
+    pub(super) fn live_gun(
+        object: &ObjectType,
+        rules: &RuleSet,
+        slot: usize,
+        weapon: &str,
+    ) -> Self {
+        Self::arm_with(object, rules, Some(slot), Some(weapon))
+    }
+
+    fn arm_with(
+        object: &ObjectType,
+        rules: &RuleSet,
+        only: Option<usize>,
+        selected: Option<&str>,
+    ) -> Self {
         let mut profile = Self {
             kind: Kind::Other,
             cost: object.cost.max(0),
@@ -621,6 +666,7 @@ impl Profile {
             range: 0,
             ground_range: 0,
             air_range: 0,
+            high_air_bonus: object.air_range_bonus.map_or(0, |v| v.to_num::<i32>()),
             splash: 0,
             air_splash: 0,
             vs_ground: [0; ARMORS],
@@ -631,7 +677,9 @@ impl Profile {
             vs_air: [0; ARMORS],
             sortie: [0; ARMORS],
             direct_load: [0; ARMORS],
+            direct_hit: [0; ARMORS],
             parasite: false,
+            expendable: false,
             crusher: object.category == ObjectCategory::Vehicle
                 && !object.naval
                 && (object.crusher || object.omni_crusher),
@@ -651,6 +699,7 @@ impl Profile {
             airport_bound: object.airport_bound && object.ammo > 0,
             passengers: object.passengers.max(0),
             size_limit: object.size_limit.round() as i32,
+            count_heads: rules.ares_form() && !object.ares_passengers_by_size,
             size: (object.size.round() as i32).max(1),
             no_manual_enter: rules.ares() && object.techno_combat().movement().no_manual_enter(),
             open_topped: object.open_topped && object.passengers > 0,
@@ -661,6 +710,7 @@ impl Profile {
                 && object.max_number_occupants > 0
                 && (!rules.ra2() || Self::ra2_garrison_gun_usable(object, rules)),
             occupants_most: i32::try_from(object.max_number_occupants).unwrap_or(0),
+            speed_type: object.speed_type,
             zone: object.movement_zone,
             factory: object.factory_type(),
             naval_factory: object.category == ObjectCategory::Building && object.naval,
@@ -711,6 +761,8 @@ impl Profile {
                 && object.agent
                 && object.infiltrate
                 && object.can_disguise,
+            personnel_only: false,
+            infantry: object.category == ObjectCategory::Infantry,
             c4: object.category == ObjectCategory::Infantry && object.c4,
             combat_gunner: false,
             can_c4: object.category == ObjectCategory::Building && object.can_c4,
@@ -801,7 +853,7 @@ impl Profile {
                 .collect(),
         };
         for (slot, weapon) in arms {
-            let Some(weapon) = weapon.as_ref().and_then(|weapon| rules.weapon(weapon)) else {
+            let Some(weapon) = selected.or(weapon.as_deref()).and_then(|name| rules.weapon(name)) else {
                 continue;
             };
             // A weapon it never fires (`NeverUse=`: the scanner that lets a
@@ -868,6 +920,7 @@ impl Profile {
                     / (i64::from(damage.ivan_timed_delay.max(0)) + rof);
             }
             if weapon.suicide {
+                profile.expendable |= weapon.damage > 0 && warhead.verses_f64.iter().any(|&v| v > 0.0);
                 // One blast in a fight of about `FIGHT_FRAMES`.
                 rate = i64::from(weapon.damage.max(0)) * 1000 / FIGHT_FRAMES;
             }
@@ -970,6 +1023,9 @@ impl Profile {
                         profile.vs_plain[armor] = profile.vs_plain[armor].max(ground);
                     }
                     if profile.airport_bound {
+                        let hit = (i64::from(weapon.damage.max(0)) * percent / 100).max(0);
+                        profile.direct_hit[armor] = profile.direct_hit[armor]
+                            .max(i32::try_from(hit).unwrap_or(i32::MAX));
                         let direct = (load * percent / 100).max(0);
                         profile.direct_load[armor] = profile.direct_load[armor]
                             .max(i32::try_from(direct).unwrap_or(i32::MAX));
@@ -1031,6 +1087,9 @@ impl Profile {
                 && object.elite_weapon_at(1).is_none_or(charges);
         }
         profile.siege_range = profile.ground_range.max(profile.deployed_range);
+        profile.personnel_only = crate::sim::combat::combat_weapon::personnel_fire_only(
+            object, 0, only.unwrap_or_default() as i32, rules,
+        );
         profile.refresh_cached_rates();
         let armed = profile.hits_ground() || profile.hits_air();
         let takes_manual_passengers = object.passengers > 0 && !profile.no_manual_enter;
@@ -1153,7 +1212,9 @@ impl Profile {
         hull.splash = 0;
         hull.siege_range = 0;
         hull.bridge_blow = 0;
+        hull.personnel_only = false;
         hull.parasite = false;
+        hull.expendable = false;
         hull.drains_buildings = false;
         hull.refresh_cached_rates();
         hull
@@ -1229,6 +1290,9 @@ impl Profile {
         if target.flies {
             return i64::from(self.vs_air[target.armor]);
         }
+        if self.personnel_only && !target.infantry {
+            return 0;
+        }
         let may = if target.underwater {
             self.hits_submerged
         } else if target.naval {
@@ -1262,7 +1326,7 @@ impl Profile {
     /// Damage per 1000 frames it deals buildings, concrete armor.
     #[inline]
     pub(crate) fn rate_vs_buildings(&self) -> i64 {
-        self.rate_vs_buildings_cached
+        if self.personnel_only { 0 } else { self.rate_vs_buildings_cached }
     }
 }
 
@@ -1664,7 +1728,10 @@ impl Profiles {
     #[inline]
     pub(crate) fn repairs_in(&self, carrier: InternedId, gunner: InternedId) -> bool {
         self.gunner_index(carrier, gunner)
-            .is_some_and(|idx| self.table.profiles[idx as usize].repairs())
+            .is_some_and(|idx| {
+                let kit = &self.table.profiles[idx as usize];
+                !kit.no_manual_enter && kit.repairs()
+            })
     }
 
     /// A `Gunner=` carrier and the gunner that make it mend vehicles (an
@@ -1711,6 +1778,29 @@ impl Profiles {
                 (idx != MISSING_PROFILE).then_some(idx)
             }
         }
+    }
+
+    /// The active gunner replaces the hull weapon. Open-topped passengers
+    /// contribute separately. High-altitude range belongs to the platform.
+    pub(crate) fn mounted_weapons<'a>(
+        &'a self,
+        id: InternedId,
+        hull: &'a Profile,
+        cargo: &'a [InternedId],
+    ) -> impl Iterator<Item = (&'a Profile, i32)> + 'a {
+        let primary = cargo.first().filter(|_| hull.gunner)
+            .and_then(|&gunner| self.part(Part::Gunner(id, gunner)))
+            .unwrap_or(hull);
+        let passengers = cargo.iter().filter(|_| hull.occupy_fire || hull.open_topped)
+            .filter_map(move |&rider| self.part(Part::Rider(id, rider)));
+        std::iter::once(primary).chain(passengers).map(|gun| {
+            let reach = if gun.air_range > 0 {
+                gun.air_range.saturating_add(hull.high_air_bonus).clamp(0, 128)
+            } else {
+                0
+            };
+            (gun, reach)
+        })
     }
 
     /// The profile `part` fights with.

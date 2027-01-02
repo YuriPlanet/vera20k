@@ -47,6 +47,7 @@ struct ViewerExtras {
     /// Each house's recorded last stand, in house order; `None` for a house
     /// no recorded commander plays.
     computers: Vec<Option<bool>>,
+    vehicle_holds: Vec<Vec<u64>>,
 }
 
 impl ReplayPoint {
@@ -174,6 +175,9 @@ impl Simulation {
             bot_seats: self.ext_modules.recorded_bots().seats().to_vec(),
             stopped_bots: self.ext_modules.recorded_bots().stopped().to_vec(),
             trips: self.commander_profiles_mut().copy_for_replay(),
+            vehicle_holds: self.houses.order().iter()
+                .map(|id| self.houses[id].recorded_holds().to_vec())
+                .collect(),
             computers: self
                 .houses
                 .order()
@@ -360,6 +364,13 @@ impl SimRuntime {
         if let Some(extra) = &mut viewer {
             if fresh.playing_computer_inputs() {
                 sim.resume_computers(fresh, &extra.computers)?;
+                let seats = sim.houses.order().to_vec();
+                ensure!(seats.len() == extra.vehicle_holds.len(), "vehicle hold seats differ");
+                for (owner, ids) in seats.into_iter().zip(std::mem::take(&mut extra.vehicle_holds)) {
+                    let house = sim.houses.get_mut(&owner).unwrap();
+                    ensure!((ids.is_empty() || house.plays_commander())
+                        && house.restore_vehicle_holds(ids), "invalid vehicle holds");
+                }
             }
             sim.ext_modules.recorded_bots_mut().resume(
                 fresh.ext_modules.recorded_bots(),
@@ -448,6 +459,12 @@ mod tests {
             .get_mut(&owner)
             .unwrap()
             .use_recorded_commander(true);
+        assert!(sim.houses.get_mut(&owner).unwrap().restore_vehicle_holds(vec![9]));
+        use crate::map::resolved_terrain::{test_flat_cell, test_grid};
+        sim.install_resolved_terrain_for_new_map(test_grid(20, 20, test_flat_cell));
+        *sim.overlay_grid_mut_for_test() = Some(crate::sim::overlay_grid::OverlayGrid::new(20, 20));
+        sim.rebuild_zone_grid(&crate::sim::pathfinding::PathGrid::new(20, 20));
+        sim.prepare_authored_replay_world();
         assert!(!sim.ext_modules.recorded_bots().playing());
         assert!(
             sim.skirmish_checkpoint()
@@ -469,6 +486,12 @@ mod tests {
             save_codec::deserialize_with_remainder(&extras).unwrap();
         assert!(tail.is_empty());
         assert_eq!(data.computers, [Some(true)]);
+        assert_eq!(data.vehicle_holds, [vec![9]]);
+        let resumed = viewer.restore_replay_payload(&world, &extras, tick, hash).unwrap();
+        assert!(resumed.simulation.houses[&owner].holds_vehicle(9));
+        let mut released = viewer.simulation.clone();
+        assert!(released.houses.get_mut(&owner).unwrap().restore_vehicle_holds(vec![]));
+        assert_ne!(released.state_hash(), hash);
         assert!(data.trips.is_empty());
         assert!(data.bot_seats.is_empty());
         for (changed, reason) in [

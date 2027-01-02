@@ -45,6 +45,32 @@ pub(super) struct StrikePlan<'a> {
     pub lethal: bool,
 }
 
+// Estimate where a moving engineer will meet a flight. Only use observed
+// heading and a nearby capture opportunity, never the enemy's orders.
+fn intercept_point(
+    sim: &Simulation, view: &View, from: (u16,u16), target: &Seen, p: &Profile,
+) -> Option<(u16,u16)> {
+    if target.kind != Kind::Engineer || p.flies || p.teleport_move || p.speed <= 0
+        || sim.entities().get(target.id)?.navigation.nav_com().is_none() {
+        return None;
+    }
+    let facing = sim.entities().body_facing_byte(target.id, sim.session().binary_frame())?;
+    let (dx,dy) = vera20k_util::util::direction::delta_from_facing(facing);
+    let ticks = i64::from(isqrt(distance_sq(from, target.cell))) * JET_TILE_FRAMES / 4;
+    let pace = super::super::harvester_route::frames_per_cell(p.speed);
+    let steps = (ticks * 100 / pace.max(1)).min(16) as i32;
+    let ahead = (target.cell.0.checked_add_signed((dx * steps) as i16)?,
+                 target.cell.1.checked_add_signed((dy * steps) as i16)?);
+    let at = toward(target.cell, ahead, steps);
+    let closer = view.tech.iter().any(|&(_, site)| {
+        let d = distance_sq(target.cell, site);
+        d <= 40 * 40 && distance_sq(at,site) < d
+    });
+    (steps >= 3 && closer && distance_sq(at,from) < distance_sq(target.cell,from)
+        && reach_at(sim, MovementZone::Infantry, target.cell)
+            .is_some_and(|r| reaches(sim, r, at, 0))).then_some(at)
+}
+
 /// The target of the strike `ready` makes from where they stand that pays
 /// best within its priority group: what it breaks, counting only the aircraft that live to fire, less
 /// the worth of the aircraft the anti-aircraft fire it knows of takes on the
@@ -84,6 +110,7 @@ pub(super) fn plan<'a>(
     let mut options = Vec::new();
     for object in &view.seen {
         if claimed.contains(&object.id)
+            || (tuning.next_gen && air_pass::pending(state, object))
             || (tuning.next_gen && bridges::spare_site(sim,rules,view,profiles,state,object))
             || (tuning.next_gen && crate::sim::commander_bridge::strike_sheltered(sim, rules, object.id))
         {
@@ -92,6 +119,12 @@ pub(super) fn plan<'a>(
         let Some(profile) = profiles.get(object.type_id) else {
             continue;
         };
+        // A distant teleporter can vanish several times before a jet
+        // reaches weapon range. Intercept it locally instead.
+        if tuning.next_gen && out_of_reach(profile, lead, from, object.cell)
+        {
+            continue;
+        }
         if matches!(profile.kind, Kind::Other) || object.invulnerable {
             continue;
         }
@@ -100,7 +133,10 @@ pub(super) fn plan<'a>(
         }
         let sortie: i64 = ready
             .iter()
-            .filter_map(|unit| Some(profiles.get(unit.type_id)?.sortie_vs(profile)))
+            .filter_map(|unit| {
+                let p = profiles.get(unit.type_id)?;
+                Some(if tuning.next_gen { strikes::payload(p, profile) } else { p.sortie_vs(profile) })
+            })
             .sum();
         if sortie <= 0 {
             continue;
@@ -117,7 +153,15 @@ pub(super) fn plan<'a>(
         {
             worth = worth * 3 / 2;
         }
-        let hp = i64::from(object.hp.max(1));
+        let hp = if tuning.next_gen {
+            let first = ready.first().and_then(|u| profiles.get(u.type_id))
+                .map_or(0, |p| i64::from(p.direct_hit[profile.armor]));
+            super::super::national::strike_health(sim, rules, object, first)
+        } else { i64::from(object.hp.max(1)) };
+        let chance = if tuning.next_gen {
+            air_pass::estimate(sim, state, object, view.frame, profile, lead, from)
+        } else { 100 };
+        worth = worth * chance / 100;
         let whole = broken(worth, sortie, hp);
         let distance = i64::from(isqrt(distance_sq(object.cell, from)));
         let rank = strikes::priority(
@@ -127,7 +171,11 @@ pub(super) fn plan<'a>(
             hp,
             whole * 100 / (60 + distance),
         );
-        options.push((rank, object, worth, sortie, profile));
+        let rank = if tuning.next_gen && rank.1 > 0
+            && blocks_advance(view, profiles, object, profile, sortie) {
+            (4, rank.1)
+        } else { rank };
+        options.push((rank, object, worth, sortie, profile, chance));
     }
     options.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.id.cmp(&b.1.id)));
     // Pre-collect remembered anti-aircraft objects once instead of scanning
@@ -145,7 +193,12 @@ pub(super) fn plan<'a>(
     let mut best: Option<((u8, i64), StrikePlan<'a>)> = None;
     let mut support_strike: Option<StrikePlan<'a>> = None;
     let push = support::Push::current(view,state,profiles,tuning);
-    for &(_, object, worth, sortie, profile) in options.iter().take(PLAN_TARGETS) {
+    for &(_, object, worth, sortie, profile, chance) in options.iter().take(PLAN_TARGETS) {
+        let meet = if tuning.next_gen {
+            intercept_point(sim, view, from, object, profile)
+                .filter(|&at| !strikes::strike_spared(view, at, splash, marks))
+                .unwrap_or(object.cell)
+        } else { object.cell };
         let around = || {
             route::find_paced(
                 sim,
@@ -155,9 +208,14 @@ pub(super) fn plan<'a>(
                 None,
                 JET_TILE_FRAMES,
                 from,
-                object.cell,
+                meet,
                 &[],
-            )
+            ).map(|mut way| {
+                // The prediction is for pricing the flight. The final
+                // order must still track the unit, not attack a map cell.
+                if let Some(end) = way.turns.last_mut() { *end = object.cell; }
+                way
+            })
         };
         let way = if object.kind.building() {
             around()
@@ -166,14 +224,18 @@ pub(super) fn plan<'a>(
             // fires on the way, else around the fire where a way is found.
             // Each turn aims at where the unit is by then.
             let straight = dangers
-                .lost_along(&fire, air_hp, JET_TILE_FRAMES, from, object.cell)
+                .lost_along(&fire, air_hp, JET_TILE_FRAMES, from, meet)
                 .map(|lost| Way {
                     turns: vec![object.cell],
                     lost,
                     ..Way::default()
                 });
             if tuning.next_gen && straight.as_ref().is_some_and(|way| way.lost > 0) {
-                around().or(straight)
+                if meet == object.cell {
+                    around().or(straight)
+                } else {
+                    straight.into_iter().chain(around()).min_by_key(|w| w.lost)
+                }
             } else {
                 straight
             }
@@ -186,14 +248,30 @@ pub(super) fn plan<'a>(
             profiles,
             &air,
             air_hp,
-            object.cell,
+            meet,
             tuning.air_lessons,
         );
-        let hp = i64::from(object.hp.max(1));
+        let hp = if tuning.next_gen {
+            let first = ready.first().and_then(|u| profiles.get(u.type_id))
+                .map_or(0, |p| i64::from(p.direct_hit[profile.armor]));
+            super::super::national::strike_health(sim, rules, object, first)
+        } else { i64::from(object.hp.max(1)) };
+        // Use the same mobile AA and garrison survey on the runway and
+        // over the target. Remembered static cover can only raise the risk.
+        let over = if tuning.next_gen {
+            over.max(terminal_fire(dangers, profiles, &fire, air_hp, meet))
+        } else {
+            over
+        };
         let (gain, loss, damage) = weigh(worth, sortie, hp, air.value, way.lost, over);
+        // A priority bonus can rank profitable strikes. It cannot pay
+        // for a lost airframe, especially on a partial hit.
+        if tuning.next_gen && !pays(profile.cost, damage, hp, loss.saturating_mul(100) / chance) {
+            continue;
+        }
         let required = loss.saturating_mul(1 + marks.len() as i64);
         if gain <= required {
-            if marks.is_empty() && profile.kind==Kind::Defense && profile.hits_ground()
+            if marks.is_empty() && profile.kind.building() && profile.hits_ground()
                 && support::breach(gain,loss,air.value,damage>=hp)
                 && let Some(push)=&push
             {
@@ -220,6 +298,10 @@ pub(super) fn plan<'a>(
             hp,
             net,
         );
+        let net = if tuning.next_gen && net.1 > 0
+            && blocks_advance(view, profiles, object, profile, damage) {
+            (4, net.1)
+        } else { net };
         if best
             .as_ref()
             .is_none_or(|(top, plan)| net > *top || net == *top && object.id < plan.target.id)
@@ -250,6 +332,135 @@ fn weigh(worth: i64, sortie: i64, hp: i64, value: i64, there: i64, over: i64) ->
     let gain = broken(worth, damage, hp.max(1));
     let loss = value * lost / 1000;
     (gain, loss, damage)
+}
+
+fn pays(cost: i32, damage: i64, hp: i64, loss: i64) -> bool {
+    damage > 0 && (loss == 0 || i64::from(cost.max(0)).saturating_mul(damage.min(hp)) / hp.max(1) > loss)
+}
+
+#[test]
+fn priority_does_not_pay_for_lost_airframes() {
+    assert!(!pays(2000, 0, 500, 0));
+    assert!(pays(2000, 500, 500, 1200));
+    assert!(!pays(2000, 200, 500, 1200));
+    assert!(!pays(500, 1000, 200, 600));
+}
+
+pub(super) fn out_of_reach(p: &Profile, jet: &Profile, from: (u16,u16), cell: (u16,u16)) -> bool {
+    p.teleport_move && p.speed > 0
+        && distance_sq(from, cell) > (jet.ground_range.clamp(0, 64) + TURN_NEAR).pow(2)
+}
+
+/// A gun engaging the column can be worth a second pass. A
+/// lone jet still needs a realistic finish within those two passes.
+pub(super) fn blocks_advance(view: &View, profiles: &Profiles, target: &Seen, gun: &Profile, damage: i64) -> bool {
+    damage.saturating_mul(2) >= i64::from(target.hp)
+        && super::super::national::blocks_column(view, profiles, target, gun)
+}
+
+fn terminal_fire(dangers: &Dangers, profiles: &Profiles, fire: &[i64], hp: i64, cell: (u16, u16)) -> i64 {
+    dangers
+        .threats
+        .iter()
+        .zip(fire)
+        .filter(|(threat, _)| {
+            let reach = if threat.cargo.is_empty() {
+                profiles.get(threat.type_id).map_or(0, |p| p.air_range)
+            } else { threat.range(profiles) };
+            reach > 0 && distance_sq(threat.cell, cell) <= (reach.min(64) + 1).pow(2)
+        })
+        .map(|(_, rate)| *rate)
+        .sum::<i64>()
+        * DWELL_FRAMES
+        / hp.max(1)
+}
+
+// A diversion or a shot for a spy has to work in one pass. Price
+// both legs against the same weapon coverage as the main flight.
+pub(super) struct DirectRun<'a> {
+    dangers: &'a Dangers,
+    profiles: &'a Profiles,
+    jet: &'a Profile,
+    fire: Vec<i64>,
+    hp: i64,
+    from: (u16, u16),
+    home: (u16, u16),
+}
+
+impl<'a> DirectRun<'a> {
+    pub(super) fn new(
+        dangers: &'a Dangers, profiles: &'a Profiles, jet: &'a Profile,
+        pilot: &Own, home: (u16, u16),
+    ) -> Self {
+        Self {
+            dangers, profiles, jet, home, from: pilot.cell,
+            hp: i64::from(pilot.hp.max(1)), fire: dangers.fire_at(profiles, jet),
+        }
+    }
+
+    pub(super) fn net(&self, target: &Seen, victim: &Profile) -> Option<i64> {
+        let risk = |a, b| self.dangers.lost_along(&self.fire, self.hp, JET_TILE_FRAMES, a, b);
+        let outbound = risk(self.from, target.cell)?;
+        let damage = i64::from(self.jet.direct_load[victim.armor]) * (1000 - outbound.min(1000)) / 1000;
+        if target.hp <= 0 || damage < i64::from(target.hp) { return None; }
+        let over = terminal_fire(self.dangers, self.profiles, &self.fire, self.hp, target.cell);
+        let inbound = risk(target.cell, self.home)?;
+        let loss = i64::from(self.jet.cost.max(0)) * (outbound + over + inbound).min(1000) / 1000;
+        let gain = i64::from(victim.cost.max(1)) - loss;
+        (gain > 0).then_some(gain)
+    }
+}
+
+fn bound_for(order: Option<&LastOrder>, shared: Option<u64>, target: u64) -> bool {
+    order.is_some_and(|o| match o.kind {
+        ATTACK | STRIKE_ATTACK => o.target == target,
+        MOVE | STRIKE_MOVE => shared == Some(target),
+        _ => false,
+    })
+}
+
+#[test]
+fn nearby_flights_only_share_their_payload_on_the_same_run() {
+    let order = |kind| LastOrder { kind, target: 11, frame: 90 };
+    assert!(bound_for(Some(&order(STRIKE_ATTACK)), Some(12), 11));
+    assert!(!bound_for(Some(&order(STRIKE_ATTACK)), Some(12), 12));
+    assert!(bound_for(Some(&order(STRIKE_MOVE)), Some(12), 12));
+    assert!(!bound_for(Some(&order(STRIKE_MOVE)), None, 11));
+    assert!(!bound_for(None, Some(12), 12));
+}
+
+/// Mobile AA can converge after takeoff. Count armed jets on this run
+/// that can arrive together, including each one's remaining health.
+fn costly_run(
+    dangers: &Dangers, profiles: &Profiles, state: &ArmyState,
+    unit: &Own, target: &Seen, group: &[&Own],
+) -> bool {
+    let (Some(jet), Some(victim)) = (profiles.get(unit.type_id), profiles.get(target.type_id)) else {
+        return false;
+    };
+    let mut hp = i64::from(unit.hp.max(1));
+    let mut nearby = 1;
+    for &j in group {
+        if j.id != unit.id && j.airborne && j.ammo_full && j.type_id == unit.type_id
+            && distance_sq(j.cell, unit.cell) <= 10 * 10
+            && bound_for(state.orders.get(&j.id), state.strike_target, target.id)
+        {
+            hp += i64::from(j.hp.max(1));
+            nearby += 1;
+        }
+    }
+    let fire = dangers.fire_at(profiles, jet);
+    let there = dangers.lost_along(&fire, hp, JET_TILE_FRAMES, unit.cell, target.cell).unwrap_or(0);
+    let over = terminal_fire(dangers, profiles, &fire, hp, target.cell);
+    let (_, loss, damage) = weigh(
+        i64::from(victim.cost),
+        strikes::payload(jet, victim) * nearby,
+        i64::from(target.hp),
+        i64::from(jet.cost) * nearby,
+        there,
+        over,
+    );
+    !pays(victim.cost, damage, i64::from(target.hp), loss)
 }
 
 /// What a strike that deals `sortie` breaks of a target worth `worth` with
@@ -384,7 +595,15 @@ pub(super) fn fly(
     }
     let mut ways = Ways::default();
     let mut recalled_shared = None;
+    let mut diverted = std::collections::BTreeSet::new();
     for &unit in strike.iter().filter(|unit| unit.airborne) {
+        // The engine can spend ammunition after it spawns the missile.
+        // Leave the pilot alone until the ammunition and mission catch up.
+        if tuning.next_gen && unit.ammo_full
+            && state.air_passes.get(&unit.id).is_some_and(|p| p.released.is_some())
+        {
+            continue;
+        }
         // Where the target is now: in sight, else where it was last seen
         // while it is not known to have moved off. It is attacked only in
         // sight or, a building, where it stands.
@@ -408,6 +627,16 @@ pub(super) fn fly(
         let recall = tuning.next_gen && unit.ammo_full && seen.is_some()
             && target.is_some_and(|id| crate::sim::commander_bridge::strike_sheltered(sim, rules, id)
                 || view.contact(id).is_some_and(|site| bridges::spare_site(sim,rules,view,profiles,state,site)));
+        let protected = recall;
+        let recall = recall || (tuning.next_gen && unit.ammo_full
+            && matches!(now, FlightLeg::Out | FlightLeg::Attacking)
+            && target.and_then(|id| view.contact(id)).is_some_and(|e| {
+                let d = distance_sq(unit.cell, e.cell);
+                profiles.get(e.type_id).zip(profiles.get(unit.type_id))
+                    .is_some_and(|(p, jet)| out_of_reach(p, jet, unit.cell, e.cell))
+                    || (d > 3 * 3 && d <= STRIKE_NEAR * STRIKE_NEAR
+                        && costly_run(dangers, profiles, state, unit, e, strike))
+            }));
         let redirect = recall && matches!(now, FlightLeg::Out | FlightLeg::Attacking);
         if recall {
             if target == state.strike_target {
@@ -415,6 +644,64 @@ pub(super) fn fly(
                 recalled_shared = state.strike_target.take();
             }
             now = FlightLeg::CalledOff;
+        }
+        // An aborted run gets one local alternative. Keep the existing
+        // return route if there is no clear, unclaimed one-pass kill.
+        // A moving ship can still be visible after the engine has dropped
+        // the attack and sent a loaded jet home. A live target lock or
+        // an unrelated return order must not be interrupted.
+        let returning = now == FlightLeg::CalledOff
+            && unit.mission == Some(MissionType::Enter)
+            && (cell.is_none() || (personal.is_some()
+                && sim.entities().attack_target_of(unit.id).is_none()));
+        if tuning.next_gen && unit.ammo_full && !protected && (redirect || returning)
+            && let Some(id) = personal
+        {
+            air_pass::diverted(view, state, unit.id, id);
+        }
+        if tuning.next_gen && unit.ammo_full && !protected
+            && (redirect || returning)
+            && let Some(jet) = profiles.get(unit.type_id)
+            && unit.hp >= jet.hp
+        {
+            let run = DirectRun::new(dangers, profiles, jet, unit, airfield(sim, view, unit));
+            let reach = jet.ground_range.clamp(1, 64) + TURN_NEAR;
+            let margin = (jet.splash.clamp(0, 64) + strikes::SPLASH_MARGIN).pow(2);
+            let alternative = view.seen.iter().filter_map(|e| {
+                let distance = distance_sq(unit.cell, e.cell);
+                if Some(e.id) == target || e.invulnerable || e.hp <= 0
+                    || distance > reach * reach || diverted.contains(&e.id)
+                    || strike.iter().any(|other| other.airborne && other.ammo_full
+                        && state.orders.get(&other.id).is_some_and(|o|
+                            matches!(o.kind, ATTACK | STRIKE_ATTACK) && o.target == e.id))
+                {
+                    return None;
+                }
+                let p = profiles.get(e.type_id)?;
+                if (p.teleport_move && p.speed > 0) || p.kind == Kind::Other || p.flies
+                    || air_pass::pending(state, e)
+                    || jet.rate_vs(p) <= 0 || jet.direct_load[p.armor] < e.hp
+                    || crate::sim::commander_bridge::strike_sheltered(sim, rules, e.id)
+                    || bridges::spare_site(sim, rules, view, profiles, state, e)
+                    || view.own.iter().any(|u| u.id != unit.id && !u.airborne
+                        && distance_sq(u.cell, e.cell) <= margin)
+                    || view.allies.iter().any(|u| distance_sq(u.cell, e.cell) <= margin)
+                    || strikes::air_marks(state, view.frame).any(|c|
+                        distance_sq(c, e.cell) <= DROP_FAIL_CELLS * DROP_FAIL_CELLS)
+                { return None; }
+                let chance = air_pass::estimate(sim, state, e, view.frame, p, jet, unit.cell);
+                let net = run.net(e, p)? - i64::from(p.cost.max(1)) * (100 - chance) / 100;
+                (net > 0).then_some((std::cmp::Reverse(net), distance, e.id))
+            }).min();
+            if let Some((_, _, id)) = alternative {
+                if tuning.air_lessons {
+                    orders.issue_strike(state, &[unit], id);
+                } else {
+                    orders.issue_attack(state, &[unit], id);
+                }
+                diverted.insert(id);
+                continue;
+            }
         }
         if now == FlightLeg::Out
             && let (Some(target), Some(cell)) = (target, cell)
@@ -541,7 +828,19 @@ impl Ways {
                 )
             })
             .as_ref()
-            .and_then(|way| way.next_from(unit.cell, TURN_NEAR))
+            .and_then(|way| {
+                let turn = way.next_from(unit.cell, TURN_NEAR)?;
+                // Skipping a nearby waypoint can cut across a gun the
+                // planned path avoided, especially on the way home.
+                if way.turns.first().is_some_and(|&first| first != turn)
+                    && let Some(p) = profiles.get(unit.type_id)
+                    && dangers.lost_along(&dangers.fire_at(profiles,p), i64::from(unit.hp.max(1)),
+                        JET_TILE_FRAMES, unit.cell, turn).is_some_and(|loss| loss > way.lost)
+                {
+                    return way.next_from(unit.cell, 3);
+                }
+                Some(turn)
+            })
             .unwrap_or(to)
     }
 }

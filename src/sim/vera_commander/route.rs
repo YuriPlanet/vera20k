@@ -72,7 +72,7 @@ impl Threat {
     }
 
     /// How far its fire carries, in cells.
-    fn range(&self, profiles: &Profiles) -> i32 {
+    pub(super) fn range(&self, profiles: &Profiles) -> i32 {
         let own = profiles
             .get(self.type_id)
             .map_or(0, |profile| profile.range);
@@ -145,6 +145,19 @@ impl Dangers {
             }
         }
         for enemy in &view.seen {
+            // A visible gun can precede its memory entry. Include its
+            // actual fire on this pass, but never count it twice.
+            if enemy.kind == Kind::Defense {
+                if !memory.objects.contains_key(&enemy.id) {
+                    let threat = Threat {
+                        cell: enemy.cell, type_id: enemy.type_id, hp: enemy.hp,
+                        defense: true, repulse: false, cargo: enemy.cargo.clone(),
+                    };
+                    let reach = threat.range(profiles) + MARGIN;
+                    self.add(threat, reach);
+                }
+                continue;
+            }
             // An aircraft that reloads at an airfield strikes where it is
             // sent, not where it was seen.
             if let Some(profile) = profiles.get(enemy.type_id)

@@ -382,3 +382,24 @@ fn the_air_guard_takes_at_most_a_third_of_the_army() {
     let (kept, _) = arena.guard(&view, &memory, &tuning, &mut ArmyState::default());
     assert_eq!(kept, vec![3, 4, 5, 11]);
 }
+
+#[test]
+fn a_remembered_air_raid_assigns_a_post_that_survives_routine_rallying() {
+    let arena = arena();
+    let view = arena.view(3000, base(&arena));
+    let tuning = BrainTuning {
+        air_guard_percent: 100,
+        next_gen: true,
+        ..quiet()
+    };
+    let mut state = ArmyState::default();
+    let (kept, _) = arena.guard(&view, &arena.jet_memory((31, 28)), &tuning, &mut state);
+    assert!(!kept.is_empty());
+    for id in kept {
+        let mut guard = view.unit(id).unwrap().clone();
+        guard.cell = (30, 26);
+        let assignment = super::super::tasks::current(&state, &guard);
+        assert!(assignment.keep_post(&guard, &view, 10));
+        assert!(!assignment.keep_post(&guard, &arena.view(3600, vec![]), 10));
+    }
+}

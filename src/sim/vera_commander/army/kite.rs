@@ -166,7 +166,7 @@ pub(super) fn evade_naval_aa(
             (p.hits_air() && p.rate_vs(own) > 0).then_some((e.cell, p.air_range.clamp(1, 64)))
         }).collect();
         if let Some(to) = escape(u.cell, view.map_size, &guns, |at| sim.playfield_bounds().is_none_or(|b| b.contains_geometry_packed(i32::from(at.0), i32::from(at.1)))) {
-            orders.move_to_exact(state, u, to);
+            orders.dodge(state, u, to);
             orders.hold(u.id);
         }
     }

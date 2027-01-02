@@ -697,6 +697,9 @@ pub struct HouseState {
     // last-stand order, with no private model, strategy or route history.
     #[serde(skip)]
     recorded_commander: Option<bool>,
+    // Replay counterpart of the live commander's public vehicle orders.
+    #[serde(skip)]
+    recorded_holds: Vec<u64>,
     // Action recordings predate player-style crate entry for VERA infantry.
     // Derived from the recording on both startup and checkpoint restore.
     #[serde(skip)]
@@ -2028,8 +2031,47 @@ impl HouseState {
 
     /// Plays this house's commander from a recording.
     pub(crate) fn use_recorded_commander(&mut self, last_stand: bool) {
-        self.vera_commander = None;
+        if let Some(brain) = self.vera_commander.take() {
+            self.recorded_holds = brain.held_vehicles().collect();
+        }
         self.recorded_commander = Some(last_stand);
+    }
+
+    pub(crate) fn holds_vehicle(&self, id: u64) -> bool {
+        self.plays_commander() && self.vera_commander.as_ref().map_or_else(
+            || self.recorded_holds.binary_search(&id).is_ok(),
+            |brain| brain.holds_vehicle(id),
+        )
+    }
+
+    /// An external Forces owner takes over even between commander turns.
+    /// Replay has only the public holds, with no private tasks to cancel.
+    pub(crate) fn release_commander_holds(&mut self) {
+        if let Some(brain) = self.vera_commander_mut() {
+            let army = &mut brain.army;
+            army.insertions.clear();
+            army.tasks.retain(|id, task| {
+                use crate::sim::commander_state::Duty;
+                task.duty != Duty::Service
+                    && !(task.duty == Duty::Crew && army.crew_wait.contains_key(id))
+            });
+        }
+        self.recorded_holds.clear();
+    }
+
+    pub(crate) fn recorded_holds(&self) -> &[u64] {
+        &self.recorded_holds
+    }
+
+    /// Input playback and checkpoint restore share the strict order needed
+    /// by holds_vehicle. Reject malformed recordings without losing prior holds.
+    #[must_use]
+    pub(crate) fn restore_vehicle_holds(&mut self, ids: Vec<u64>) -> bool {
+        if !ids.windows(2).all(|pair| pair[0] < pair[1]) {
+            return false;
+        }
+        self.recorded_holds = ids;
+        true
     }
 
     /// Hands over the live commander and leaves its recorded stand-in.
@@ -2041,6 +2083,7 @@ impl HouseState {
         }
         let last_stand = self.commander_last_stand();
         let live = self.vera_commander.take()?;
+        self.recorded_holds = live.held_vehicles().collect();
         self.recorded_commander = Some(last_stand);
         Some(live)
     }
@@ -2050,6 +2093,7 @@ impl HouseState {
         &mut self,
         live: Box<crate::sim::commander_state::CommanderState>,
     ) {
+        self.recorded_holds.clear();
         self.vera_commander = Some(live);
         self.recorded_commander = None;
     }
@@ -4051,6 +4095,7 @@ impl HouseState {
             ai_profile: crate::rules::vera_ai::AiProfile::Original,
             vera_commander: Default::default(),
             recorded_commander: None,
+            recorded_holds: Vec::new(),
             legacy_crate_entry: false,
             bench_handicap: BenchHandicap::default(),
             bot_seat: false,

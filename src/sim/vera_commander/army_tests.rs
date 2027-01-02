@@ -3229,6 +3229,7 @@ fn engineers_repair_filters_and_hunt_or_ifv_handoff() {
     let mut ifv_log = Vec::new();
     let _ = fill_carriers(
         &sim,
+        &rules,
         &ifv_view,
         &Memory::default(),
         &profiles,
@@ -3258,6 +3259,7 @@ fn engineers_repair_filters_and_hunt_or_ifv_handoff() {
     );
     let _ = fill_carriers(
         &sim,
+        &rules,
         &ifv_view,
         &Memory::default(),
         &profiles,
@@ -4190,6 +4192,26 @@ fn nighthawk_three_lift_team_undeploys_boarding_gis_waits_and_launches_together_
         .collect();
     assert_eq!(unload_ids, [1u64, 2, 3].into_iter().collect());
 
+    // The first infantryman is outside while the rest are still
+    // unloading. No main-army order should take the landing away.
+    let mut partial = state.clone();
+    let at = partial.drops[0].landing;
+    partial.drops[0].passengers.push(910);
+    view_arr.own.push(nighthawk_own(910, e1_ty, Kind::Infantry, at, 125, EntityCategory::Infantry));
+    let mut out = Orders::new(owner, 10_530, 10_530);
+    let newer = BrainTuning { next_gen: true, ..tuning.clone() };
+    let taken = transports::air_drops(
+        &sim, &rules, &view_arr, &mem, &profiles, &newer, Some(&dangers),
+        &mut partial, &mut out, &[], &arr_refs, &enemy_buildings,
+        true, false, 12_000, &mut Vec::new(),
+    );
+    assert!(taken.contains(&910));
+    assert_eq!(partial.raiders.get(&910), Some(&partial.drops[0].target));
+    assert_eq!(partial.drops[0].leg, Leg::Landing);
+    assert!(!partial.drops[0].passengers.contains(&910));
+    assert!(out.groups().iter().flatten().any(|e| matches!(e.payload,
+        Command::Attack { attacker_id: 910, .. }
+    )));
     for lift in &mut arrived_lifts {
         lift.passengers = 0;
     }
@@ -4197,7 +4219,7 @@ fn nighthawk_three_lift_team_undeploys_boarding_gis_waits_and_launches_together_
     view_arr.own = arrived_lifts.clone();
     let empty_refs: Vec<&Own> = arrived_lifts.iter().collect();
     let mut orders_done = Orders::new(owner, 10_600, 10_600);
-    transports::air_drops(
+    let claimed = transports::air_drops(
         &sim,
         &rules,
         &view_arr,
@@ -4216,6 +4238,7 @@ fn nighthawk_three_lift_team_undeploys_boarding_gis_waits_and_launches_together_
         &mut Vec::new(),
     );
     assert!(state.drops.iter().all(|d| d.leg == Leg::Returning));
+    assert!(state.raiders.keys().all(|id| claimed.contains(id)));
     assert_eq!(state.raiders.len(), 12, "all 12 dropped troops must enter state.raiders");
 
     // 4. A lone Ready lift (< MIN_TEAM_LIFTS) must NOT launch solo; it returns home.
@@ -4414,6 +4437,7 @@ fn nighthawk_raiders_plant_c4_and_deploy_against_buildings_while_boarding_gis_do
     let mut dep_orders = Orders::new(owner, 11_000, 11_000);
     deploy_infantry(
         &sim,
+        &rules,
         &view,
         &profiles,
         &tuning,
@@ -5577,6 +5601,14 @@ fn ferry_aborts_an_exposed_landing_and_selects_another_beach() {
         type_id:f.sim.interner().get("GUNNER").unwrap(),kind:Kind::Vehicle,cell:(44,30),hp:300,
         on_bridge:false,cargo:vec![],invulnerable:false});
     let shore=[(50,(52,30),f.refinery)];
+    // A safe boat without a course gets a bounded retry before it
+    // gives up on the beach. No unloading or retreat during the wait.
+    let first = f.think(&tuning,&mut state,&shore);
+    assert_eq!(state.trips[0].leg,Leg::Crossing);
+    assert!(!first.iter().any(|c| matches!(c, Command::UnloadPassengers { transport_id: 10 })));
+    assert!(first.iter().any(|c| matches!(c, Command::Stop { entity_id: 10 })));
+    let initial = f.view.frame;
+    f.view.frame = 950;
     f.think(&tuning,&mut state,&shore);
     assert_eq!(state.trips[0].leg,Leg::Returning);
     assert!(state.landing.is_none());
@@ -5584,6 +5616,16 @@ fn ferry_aborts_an_exposed_landing_and_selects_another_beach() {
     let at=state.landing.unwrap();
     assert!(distance_sq(at,(44,30))>13*13);
     assert!((40..=41).contains(&at.0));
+
+    f.view.frame = initial;
+    let mut sailing = f.crossing();
+    sailing.courses.insert(10, crate::sim::commander_state::Course {
+        duty: crate::sim::commander_state::Duty::Transport,
+        goal: (42, 30), turns: vec![(42, 30)], started: 500, progress: 570, remaining: 144,
+    });
+    f.think(&tuning, &mut sailing, &shore);
+    assert_eq!(sailing.trips[0].leg, Leg::Crossing);
+    assert!(distance_sq(sailing.landing.unwrap(), (44, 30)) > 13 * 13);
 }
 
 #[test]
@@ -6055,4 +6097,27 @@ fn engineers_walk_to_a_useful_airport_before_riding_to_oil() {
         &view,
         &ArmyState::default()
     ));
+}
+
+/// Two rivals nearly as far away, as each adds buildings: the distances of
+/// a recorded match, in which the army turned around at every step.
+#[test]
+fn the_army_keeps_its_front_until_another_is_clearly_nearer() {
+    let base = (57, 101);
+    let (north, south) = ((97, 57), (105, 140));
+    let faces_south = |cell: (u16, u16)| cell.1 > base.1;
+    assert_eq!(facing_front([south].into_iter(), base, |_| false), Some(south));
+    assert_eq!(facing_front([north, south].into_iter(), base, faces_south), Some(south));
+    // Its own front may still advance, and a tie break does not turn it.
+    let power = (101, 139);
+    let all = [north, (92, 55), south, power];
+    assert_eq!(facing_front(all.into_iter(), base, faces_south), Some(power));
+    // Without a front yet, or with one clearly nearer, it takes the nearest.
+    assert_eq!(facing_front(all.into_iter(), base, |_| false), Some((92, 55)));
+    let outpost = (75, 75);
+    let all = [north, south, power, outpost];
+    assert_eq!(facing_front(all.into_iter(), base, faces_south), Some(outpost));
+    // The front it faced is gone.
+    assert_eq!(facing_front([north].into_iter(), base, faces_south), Some(north));
+    assert_eq!(facing_front(std::iter::empty(), base, faces_south), None);
 }

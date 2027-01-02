@@ -148,12 +148,9 @@ fn force(interner: &StringInterner, profiles: &Profiles, mix: &[(&str, usize)]) 
     force
 }
 
-/// Against tanks, the old weighing kept a Sniper out of its IFV: from
-/// inside it trades the IFV's missiles for a rifle that hardly scratches a
-/// tank. Weighed against the IFV's hull, with the Sniper walking at its
-/// speed's share and run over by the tanks, it boards.
+/// Enemy infantry give the gunner targets even when tanks outnumber them.
 #[test]
-fn a_sniper_boards_its_ifv_against_tanks() {
+fn a_sniper_boards_its_ifv_against_a_mixed_force() {
     let (interner, profiles) = sniper_profiles();
     let id = |name: &str| interner.get(name).unwrap();
     let (snipe, fv) = (id("SNIPE"), id("FV"));
@@ -193,16 +190,15 @@ fn a_sniper_boards_its_ifv_against_tanks() {
     );
 }
 
-/// Against tanks alone, which its rifle hardly scratches from either place,
-/// the Sniper still boards: aboard, the tanks neither run it over nor leave
-/// it behind.
+/// Keep the missiles when no target is eligible for the gunner.
 #[test]
-fn a_sniper_boards_its_ifv_against_tanks_alone() {
+fn tanks_alone_do_not_call_for_a_sniper_crew() {
     let (interner, profiles) = sniper_profiles();
     let id = |name: &str| interner.get(name).unwrap();
     let army = force(&interner, &profiles, &[("HTNK", 2), ("FV", 1)]);
     let tanks = force(&interner, &profiles, &[("HTNK", 4)]);
-    assert!(would_board(&army, &tanks, &profiles, id("FV"), id("SNIPE")));
+    assert!(!would_board(&army, &tanks, &profiles, id("FV"), id("SNIPE")));
+    assert!(boarding_crew(&army, &tanks, &profiles, id("FV"), &[(id("SNIPE"), 600)]).is_empty());
 }
 
 /// Infantry as fast as the carrier that fires harder on foot than from
@@ -351,7 +347,7 @@ Warhead=SA
 /// sets its electric bolt against vehicles, a Navy SEAL with C4 that sets
 /// its submachine gun, an engineer that sets its repair gun for heavy
 /// armor; and a Battle Fortress whose passengers fire out of it.
-fn crew_rules() -> String {
+pub(in crate::sim::vera_commander) fn crew_rules() -> String {
     SNIPER_RULES
         .replace(
             "2=TANY\n",
@@ -900,7 +896,7 @@ fn plan_notes(
         land_reach: true,
         gunner_seats: gunner_seats
             .iter()
-            .map(|name| sim.interner().get(name).unwrap())
+            .map(|name| (0, sim.interner().get(name).unwrap()))
             .collect(),
         gunners_full,
         ..Situation::default()
@@ -1190,9 +1186,10 @@ fn a_renamed_rifleman_needs_a_combat_slot_on_the_actual_carrier() {
     let rules = RuleSet::from_ini(&IniFile::from_str(&units)).unwrap();
     let mut names = StringInterner::new();
     let [rifleman, good, bad, _] = ["MARKSMAN", "FV", "OTHER", "HTNK"].map(|id| names.intern(id));
+    names.intern("E1");
     let profiles = Profiles::new(&names, &rules);
     let army = force(&names, &profiles, &[("HTNK", 2)]);
-    let enemy = force(&names, &profiles, &[("HTNK", 4)]);
+    let enemy = force(&names, &profiles, &[("HTNK", 4), ("E1", 2)]);
     let crew = [(rifleman, 600)];
     assert!(profiles.part(Part::Gunner(bad, rifleman)).is_some());
     assert!(!profiles.combat_gunner(bad, rifleman));
@@ -1226,4 +1223,139 @@ fn repair_engineer_production_respects_the_current_fleets_crew_limit() {
             .unwrap();
         assert_eq!(next.plan.infantry.contains(&engineer), wants_engineer);
     }
+}
+
+#[test]
+fn a_held_carrier_accepts_every_assigned_rider_in_the_same_think() {
+    use crate::sim::combat::TargetKind;
+    use crate::sim::command::Command;
+    use crate::sim::mission::MissionType;
+    let units = crew_rules().replace("BFRT", "MobilePost");
+    let own = [
+        ("MobilePost", 14, 14),
+        ("GGI", 13, 14),
+        ("GGI", 14, 15),
+        ("GGI", 15, 14),
+    ];
+    let (rules, sim, owner, mut state, ids) = home_arena_vs(&units, &own, &FAR_TANKS);
+    for &id in &ids[1..] {
+        state.army.boarding.insert(id, (ids[0], 0));
+    }
+    let (orders, _) = think_with(&rules, &sim, owner, &state, true);
+    let mut entering = orders.iter().flatten().filter_map(|e| match e.payload {
+        Command::MegaMission {
+            entity_id,
+            mission: MissionType::Enter,
+            destination: Some(TargetKind::Entity(to)),
+            ..
+        } if to == ids[0] => Some(entity_id),
+        _ => None,
+    }).collect::<Vec<_>>();
+    entering.sort_unstable();
+    assert_eq!(entering, &ids[1..]);
+}
+
+#[test]
+fn a_larger_rider_consumes_two_places_before_it_boards() {
+    let units = crew_rules().replace("Passengers=5\nSizeLimit=1", "Passengers=3\nSizeLimit=2")
+        .replace("[GGI]\n", "[GGI]\nSize=2\n");
+    let own = [("BFRT", 14, 14), ("GGI", 13, 14), ("GGI", 14, 15)];
+    let (rules, sim, owner, state, ids) = home_arena_vs(&units, &own, &FAR_TANKS);
+    let tuning = crate::rules::vera_ai::BrainTuning {
+        fill_carriers: true, crew_plan: true, next_gen: true, ..Default::default()
+    };
+    let (_, next) = think_tuned(&rules, &sim, owner, &state, &tuning);
+    assert_eq!(next.army.boarding.values().filter(|&&(to,_)| to == ids[0]).count(),1);
+}
+
+#[test]
+fn a_home_alarm_cannot_redraft_an_assigned_open_top_crew() {
+    let units = crew_rules().replace("BFRT", "MobilePost");
+    let own = [("MobilePost", 14, 14), ("GGI", 13, 14), ("GGI", 14, 15)];
+    let (rules, sim, owner, mut state, ids) =
+        home_arena_vs(&units, &own, &[("HTNK", 18, 14)]);
+    for &id in &ids[1..] {
+        state.army.boarding.insert(id, (ids[0], 0));
+    }
+    let tuning = crate::rules::vera_ai::BrainTuning {
+        fill_carriers: true,
+        crew_plan: true,
+        deploy_infantry: true,
+        next_gen: true,
+        ..Default::default()
+    };
+    let (_, next) = think_tuned(&rules, &sim, owner, &state, &tuning);
+    assert_eq!(next.army.boarding, state.army.boarding);
+    let disabled = units.replace("OpenTopped=yes", "OpenTopped=no\nNoManualEnter=yes");
+    let (rules, sim, owner, _, _) =
+        home_arena_vs(&disabled, &own, &[("HTNK", 18, 14)]);
+    let (_, next) = think_tuned(&rules, &sim, owner, &state, &tuning);
+    assert!(next.army.boarding.is_empty());
+}
+
+#[test]
+fn production_fits_a_rider_in_one_legal_remaining_space() {
+    use super::super::army::fire_team::Vacancy;
+    for (by_size, excluded, fits) in [(true, false, false), (false, false, true), (false, true, false)] {
+        let _ares = crate::rules::ares_switch::read_ares_way(true);
+        let allow = if excluded { "Passengers.Disallowed=HeavyRifle" } else { "" };
+        let size = if by_size { "yes" } else { "no" };
+        let units = crew_rules().replace("BFRT", "Deck").replace("GGI", "HeavyRifle")
+            .replace("[HeavyRifle]\n", "[HeavyRifle]\nSize=2\n")
+            .replace("Passengers=5\nSizeLimit=1", &format!(
+                "Passengers=3\nSizeLimit=2\nPassengers.BySize={size}\n{allow}"));
+        let (rules, sim, _, _, _) = home_arena_vs(&units, &[("Deck", 14, 14), ("HeavyRifle", 13, 14)], &FAR_TANKS);
+        let profiles = Profiles::new(sim.interner(), &rules);
+        let car = sim.interner().get("Deck").unwrap();
+        let rider = sim.interner().get("HeavyRifle").unwrap();
+        let seat = Vacancy { car, room: 1, need: 0 };
+        assert_eq!(seat.fits(&sim, &rules, &profiles, rider), fits, "{by_size} {excluded}");
+    }
+}
+
+#[test]
+fn a_deployable_rifle_squad_keeps_its_aa_carrier_free_unless_the_fit_improves() {
+    for (range, damage, expected) in [(5, 25, false), (3, 25, true), (5, 10, true)] {
+        let units = SNIPER_RULES.replace("E1", "RENAMED")
+            .replace("[RENAMED]", "[RENAMED]\nDeployer=yes\nDeployFire=yes\nUndeployDelay=-1\nSecondary=Nest")
+            + &format!("[Nest]\nDamage={damage}\nROF=15\nRange={range}\nProjectile=InvisibleLow\nWarhead=SA\n");
+        let rules = RuleSet::from_ini(&IniFile::from_str(&units)).unwrap();
+        let mut names = StringInterner::new();
+        let [gunner, car] = ["RENAMED", "FV"].map(|id| names.intern(id));
+        let profiles = Profiles::new(&names,&rules);
+        assert_eq!(profiles.combat_gunner(car,gunner),expected);
+    }
+}
+
+#[test]
+fn an_oversized_mechanic_cannot_reserve_a_car() {
+    for (size, allowed) in [(1,true),(2,false)] {
+        let units = crew_rules().replace("ENGINEER","TECHNICIAN")
+            .replace("[TECHNICIAN]",&format!("[TECHNICIAN]\nSize={size}"));
+        let rules = RuleSet::from_ini(&IniFile::from_str(&units)).unwrap();
+        let mut names = StringInterner::new();
+        let [gunner, car] = ["TECHNICIAN", "FV"].map(|id| names.intern(id));
+        let profiles = Profiles::new(&names,&rules);
+        assert_eq!(profiles.repairs_in(car,gunner),allowed);
+        assert_eq!(profiles.repair_kit().is_some(),allowed);
+    }
+}
+
+#[test]
+fn declining_a_weaker_missile_does_not_send_the_promoted_car_back_to_barracks() {
+    let units = crew_rules()
+        .replace("Weapon1=HoverMissile", "Weapon1=HoverMissile\nEliteWeapon1=Salvo")
+        + "[Salvo]\nDamage=80\nROF=50\nBurst=4\nRange=6\nProjectile=AAHeatSeeker2\nWarhead=HE\n";
+    let (rules, mut sim, owner, state, ids) = home_arena_vs(
+        &units,
+        &[("FV", 14, 10), ("GGI", 14, 11), ("GAPILE", 12, 12)],
+        &FAR_TANKS,
+    );
+    let tuning = crate::rules::vera_ai::BrainTuning {
+        fill_carriers: true, crew_plan: true, next_gen: true, ..Default::default()
+    };
+    sim.entity_mut_for_test(ids[0]).unwrap().veterancy.set_elite();
+    let (_, next) = think_tuned(&rules, &sim, owner, &state, &tuning);
+    assert!(!next.army.boarding.contains_key(&ids[1]));
+    assert!(!next.army.crew_wait.contains_key(&ids[0]));
 }

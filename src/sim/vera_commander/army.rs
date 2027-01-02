@@ -37,11 +37,16 @@ pub(crate) mod island_ore;
 pub(crate) mod evacuation;
 pub(super) mod fields;
 mod transports;
+pub(super) use transports::receive_landing;
 pub(crate) mod tech_rides;
 use transports::{DROP_FAIL_CELLS, DROP_FAIL_FRAMES, air_drops, ferry};
 mod jet_repair;
+pub(super) mod air_pass;
 mod sorties;
 mod strikes;
+mod drone_run;
+mod control_screen;
+pub(super) mod fire_team;
 pub(super) mod shipyard;
 mod support;
 pub(crate) use strikes::{AIR_LESSON_HOLD, air_marks, coastal_raid};
@@ -52,6 +57,9 @@ mod claims;
 pub(crate) mod pickups;
 mod cooperation;
 mod formation;
+mod tasks;
+mod lifecycle;
+use crate::sim::commander_state::{CRUSH_MOVE, Duty};
 mod fronts;
 pub(super) mod oil_post;
 mod primary;
@@ -59,7 +67,8 @@ mod primary;
 use formation::gather;
 use formation::{choose_target, gather_with_team, propose_front};
 pub(crate) mod expand;
-mod sniper;
+pub(super) mod sniper;
+pub(super) mod gunner_cover;
 pub(super) mod specialists;
 mod kite;
 mod home_guard;
@@ -80,7 +89,7 @@ mod jobs;
 mod orders;
 pub(crate) use orders::Orders;
 pub(crate) mod obstacles;
-mod recovery;
+pub(super) mod recovery;
 pub(super) mod salvage;
 mod shore;
 pub(crate) mod reach;
@@ -126,6 +135,10 @@ pub(crate) use crate::sim::commander_state::{
 // progress, as they do for kill credit (`commander_bridge`).
 use crate::sim::commander_state::{Approach, PROGRESS_CELLS, TeamPosture, TeamReport, TeamRole};
 
+// Shared by the fleet planner and recovery. This is a formation order,
+// even while a ship at its station is in AreaGuard.
+const WAIT_FOR_FLEET: u8 = 32;
+
 const MOVE: u8 = 1;
 const ATTACK_MOVE: u8 = 2;
 const ATTACK: u8 = 3;
@@ -143,6 +156,9 @@ pub(super) const WATCH_MOVE: u8 = 13;
 pub(super) const STRIKE_ATTACK: u8 = 14;
 pub(super) const STRIKE_MOVE: u8 = 15;
 pub(super) const TEAM_RELIEF: u8 = 16;
+// Values 26 and 27 are reserved for mutation orders in commander_state.
+const INTERCEPT: u8 = 28;
+const WITHDRAW: u8 = 29;
 
 /// Frames after a retreat before the army sets out again.
 const RETREAT_COOLDOWN: u32 = 450;
@@ -778,9 +794,15 @@ fn man_bunkers(
     home_radius: i32,
     log: &mut Vec<String>,
 ) -> Vec<u64> {
+    if tuning.next_gen && state.mode == Mode::Retreat {
+        return Vec::new();
+    }
     let reach = tuning.base_radius + MANNED_REACH;
     let bunkers = if tuning.claim_each_garrison {
-        let sites = claims::sites(sim, rules, view, profiles, state, reach);
+        // Empty civilian buildings on the approaches are often beyond
+        // the construction radius. Keep the existing infantry budget.
+        let search = if tuning.next_gen { reach.saturating_mul(3) } else { reach };
+        let sites = claims::sites(sim, rules, view, profiles, state, search);
         claims::claim_order(&sites)
             .into_iter()
             .filter_map(|(index, free)| {
@@ -791,9 +813,16 @@ fn man_bunkers(
     } else {
         unclaimed_order(sim, view, profiles, reach)
     };
-    if bunkers.is_empty() {
-        return Vec::new();
-    }
+    // A site may fall off the shortlist as the base center changes or a
+    // patrol approaches. Check the live trip before releasing its passenger.
+    let continuing = |u: &Own, id| tuning.next_gen && tuning.claim_each_garrison
+        && u.kind == Kind::Infantry && u.mission == Some(MissionType::Capture)
+        && state.mode != Mode::Retreat
+        && crate::sim::commander_bridge::occupant_can_enter(sim, rules, id, u.id)
+        && sim.entities().get(id).is_some_and(|b| {
+            let cell = (b.position.rx(), b.position.ry());
+            distance_sq(u.cell, cell) <= 6 * 6 || !claims::under_fire(view, profiles, u, cell)
+        });
     let inside: usize = view
         .own
         .iter()
@@ -820,10 +849,10 @@ fn man_bunkers(
     for unit in walkers {
         if let Some(order) = state.orders.get(&unit.id)
             && order.kind == CAPTURE
-            && frame.saturating_sub(order.frame) < MAN_FRAMES
-            && bunkers
-                .iter()
-                .any(|(bunker, _, _)| bunker.stable_id() == order.target)
+            && (frame.saturating_sub(order.frame) < MAN_FRAMES
+                && bunkers.iter().any(|(bunker, _, _)| bunker.stable_id() == order.target)
+                || frame.saturating_sub(order.frame) < MAN_FRAMES * 3
+                    && continuing(unit, order.target))
         {
             coming.entry(order.target).or_default().push(*unit);
         }
@@ -845,6 +874,10 @@ fn man_bunkers(
             .copied()
             .filter(|unit| {
                 !unit.deployed
+                    && (!tuning.next_gen || (!out_with_attack(state, unit.id)
+                        && unit.mission != Some(MissionType::Attack)
+                        && (distance_sq(cell, view.base_center) <= reach * reach
+                            || !claims::under_fire(view, profiles, unit, cell))))
                     && !sent.contains(&unit.id)
                     && !orders.held(unit.id)
                     && !state.orders.get(&unit.id).is_some_and(|last| {
@@ -896,12 +929,20 @@ fn man_bunkers(
         // A player garrisons a building with the click that captures one.
         for unit in chosen {
             orders.capture(state, unit, bunker_id);
+            if tuning.next_gen { orders.hold(unit.id); }
         }
     }
     // Those already on their way keep going.
     for (&bunker, units) in &coming {
         for unit in units {
+            let started = state.orders[&unit.id].frame;
             orders.capture(state, unit, bunker);
+            if tuning.next_gen {
+                if let Some(order) = state.orders.get_mut(&unit.id) {
+                    order.frame = started;
+                }
+                orders.hold(unit.id);
+            }
         }
     }
     sent
@@ -1144,6 +1185,14 @@ fn army_way_with_fire(
     to: (u16, u16),
 ) -> Option<Way> {
     route::army(sim, dangers, fire, hp, reach, from, to)
+}
+
+// An in-progress leg already paid for its heading. A new turn must
+// save more than two cells plus one sixth of the remaining trip.
+fn change_course(from: (u16, u16), old: (u16, u16), new: (u16, u16), goal: (u16, u16)) -> bool {
+    let cost = |via| isqrt(distance_sq(from, via)) + isqrt(distance_sq(via, goal));
+    let remaining = cost(old);
+    cost(new) + 2 + remaining / 6 < remaining
 }
 
 /// The way's turns before its end: the cells an attack passes on its way.
@@ -1440,8 +1489,17 @@ pub(crate) fn think_keeping(
         state.doubt_frame = frame;
     }
     // Strike aircraft lost since the last think mark where (`AirLessons=`).
+    if tuning.next_gen {
+        air_pass::observe(view, profiles, state, |pilot, target| {
+            sim.projectiles().iter().any(|(_, p)| {
+                p.source_id() == pilot && p.target().object_id() == Some(target)
+            })
+        });
+    }
     note_strike_losses(view, memory, tuning, state, log);
-    state.orders.retain(|id, _| view.unit(*id).is_some());
+    state.orders.retain(|id, last| view.unit(*id).is_some_and(|u| {
+        last.kind != CRUSH_MOVE || intercept::active_crush(u, last, frame)
+    }));
     // A queued expansion vehicle gets first pick of unassigned landing
     // craft. A shuttle already boarding an engineer stays with that crew.
     let mut transports: Vec<&Own> = view
@@ -1467,6 +1525,9 @@ pub(crate) fn think_keeping(
         orders.hold(ship);
     }
     if tuning.next_gen && !tuning.turtle {
+        if let Some(reserved) = island_ore::retrieve(sim,rules,view,profiles,state,orders,&transports) {
+            transports.retain(|ship|ship.id!=reserved);
+        }
         tech_rides::manage_tech_ride(sim, rules, view, profiles, state, orders);
     }
     state.avoid.retain(|&(_, until)| frame < until);
@@ -1475,12 +1536,17 @@ pub(crate) fn think_keeping(
         .unreachable
         .retain(|id| memory.objects.contains_key(id));
     let mut resting = if tuning.next_gen {
-        recovery::pull_back(sim, rules, view, profiles, state, orders)
+        orders.during(Duty::Service, |orders| recovery::pull_back(sim, rules, view, profiles, state, orders))
     } else {
         BTreeSet::new()
     };
     if tuning.next_gen && !tuning.turtle {
         evacuation::spread(sim, rules, view, profiles, state, orders, &mut resting);
+    }
+    let mut pickups_left = Vec::new();
+    if tuning.next_gen && !tuning.turtle {
+        pickups_left = pickups::live(sim, rules);
+        pickups::collect_assigned(sim,rules,view,profiles,state,orders,&mut resting,&mut pickups_left);
     }
     let posts = sim.houses().get(&view.owner).filter(|_| tuning.next_gen).and_then(|house| {
         crate::sim::commander_bridge::IncomePosts::read(sim.entities(), sim.interner(), rules, house)
@@ -1495,6 +1561,9 @@ pub(crate) fn think_keeping(
         oil_post::defend(sim, view, profiles, posts, state, orders, &mut resting);
     }
     if tuning.next_gen {
+        if tuning.crew_plan && tuning.fill_carriers {
+            gunner_cover::respond(sim, rules, view, profiles, state, orders, &mut resting);
+        }
         lift::release(sim,rules,view,profiles,state,orders);
         charge_defenses(sim, view, profiles, state, orders);
     }
@@ -1502,19 +1571,22 @@ pub(crate) fn think_keeping(
         fields::guard(sim, rules, view, profiles, state, orders, &mut resting);
     }
     if tuning.deploy_infantry {
-        deploy_infantry(sim, view, profiles, tuning, state, orders, log);
+        deploy_infantry(sim, rules, view, profiles, tuning, state, orders, log);
+    }
+    if tuning.next_gen && !tuning.turtle && state.mode != Mode::Retreat {
+        control_screen::screen(sim, rules, view, profiles, state, orders, &mut resting);
     }
     if tuning.next_gen && state.mode != Mode::Retreat {
-        sniper::kite(sim, view, profiles, state, orders);
+        orders.during(Duty::Evade, |orders| sniper::kite(sim, view, profiles, state, orders));
     }
     if tuning.next_gen && !tuning.turtle {
-        specialists::act(sim, rules, view, profiles, state, orders, &mut resting);
+        orders.during(Duty::Engage, |orders| specialists::act(sim, rules, view, profiles, state, orders, &mut resting));
     }
     if tuning.next_gen && tuning.kite_air {
-        kite::evade_naval_aa(sim, view, profiles, state, orders);
+        orders.during(Duty::Evade, |orders| kite::evade_naval_aa(sim, view, profiles, state, orders));
     }
     if tuning.kite_air {
-        kite::kite_air(sim, tuning.next_gen, view, profiles, state, orders, log);
+        orders.during(Duty::Evade, |orders| kite::kite_air(sim, tuning.next_gen, view, profiles, state, orders, log));
     }
     tactics::manage_siege_choppers(sim, view, profiles, tuning, state, orders, log);
     // The enemy fire its units go around (`Routes=`).
@@ -1559,17 +1631,119 @@ pub(crate) fn think_keeping(
         // A charging crew cannot also board a transport this turn.
         if resting.contains(&unit.id)
             || insertion::reserved(state, unit.id)
+            || tuning.next_gen && !tuning.turtle && unit.kind == Kind::Infantry
+                && (state.raiders.contains_key(&unit.id)
+                    || state.drops.iter().any(|d| d.leg == Leg::Landing && d.passengers.contains(&unit.id)))
             || (orders.held(unit.id) && profiles.get(unit.type_id).is_some_and(|p| p.charges_buildings))
         {
             continue;
         }
         match unit.kind {
-            Kind::Infantry | Kind::Vehicle if shuttle != Some(unit.id) => walkers.push(unit),
+            Kind::Infantry | Kind::Vehicle if shuttle != Some(unit.id) => {
+                if tuning.next_gen && state.mode != Mode::Retreat
+                    && !unit.deployed && !unit.deploy_transitioning && !orders.held(unit.id)
+                    && let Some(id) = sim.entities().attack_target_of(unit.id).and_then(|t| t.object_id())
+                    && let Some(enemy) = view.contact(id)
+                    && tasks::engaged(sim, state, profiles, unit, enemy, view.frame)
+                {
+                    orders.sustain(unit.id);
+                }
+                walkers.push(unit);
+            }
             Kind::Air if airport_bound(profiles, unit) => strike.push(unit),
             Kind::Air => fliers.push(unit),
             Kind::Naval => naval.push(unit),
             _ => {}
         }
+    }
+    let mut forming = BTreeSet::new();
+    let mut crew_posts = BTreeSet::new();
+    if tuning.next_gen && tuning.fill_carriers && tuning.crew_plan {
+        for &unit in &walkers {
+            if !can_board(state, unit) || !profiles.get(unit.type_id).is_some_and(fire_team::carrier) {
+                continue;
+            }
+            if fire_team::waiting(sim, rules, profiles, unit) {
+                forming.insert(unit.id);
+                if !orders.held(unit.id)
+                    && let Some(at) = fire_team::meet_crew(sim, profiles, view, state, orders, unit, &crew_posts)
+                    && orders.reserve(unit.id, Duty::Crew)
+                {
+                    crew_posts.insert(at);
+                    orders.during(Duty::Crew, |o| o.move_to_exact(state, unit, at));
+                    orders.hold(unit.id);
+                    continue;
+                }
+                if !orders.held(unit.id) && orders.reserve(unit.id, Duty::Crew)
+                    && !unit.docked && (unit.mission == Some(MissionType::Attack) || orders.firing(unit.id))
+                {
+                    // The hull may already have a live target when its crew
+                    // first claims it. Stop that attack before boarding.
+                    orders.during(Duty::Crew, |o| o.push([Command::Stop { entity_id: unit.id }]));
+                    state.orders.remove(&unit.id);
+                    orders.hold(unit.id);
+                }
+                state.crew_wait.entry(unit.id).or_insert(view.frame);
+            } else {
+                state.crew_wait.remove(&unit.id);
+            }
+        }
+    }
+    if tuning.next_gen {
+        // Local orders hold the unit for this think. Keep it in the
+        // column so the last vehicle firing does not end the advance.
+        for &unit in &walkers {
+            if forming.contains(&unit.id) { continue; }
+            if !fire_team::overrun(sim, rules, view, profiles, state, orders, unit) {
+                fire_team::position::fight(sim, view, profiles, state, orders, unit);
+            }
+        }
+    }
+    // Hold both ends of an accepted boarding trip out of routine drafts.
+    // Recovery, evasion and scripted teams already had first choice.
+    let mut assembling = Vec::new();
+    if tuning.fill_carriers && state.mode != Mode::Retreat {
+        let reserved = fire_team::assemble(sim, rules, profiles, state, orders, &walkers, view, memory, tuning);
+        walkers.retain(|unit| {
+            if reserved.contains(&unit.id) || forming.contains(&unit.id) {
+                assembling.push(*unit);
+                false
+            } else {
+                true
+            }
+        });
+    } else if !forming.is_empty() {
+        // No boarding trips during withdrawal. Keep unfinished vehicles
+        // out of the emergency defense pool as well.
+        walkers.retain(|unit| !forming.contains(&unit.id));
+    }
+    // Prefer a delivered vehicle over a future one. Real danger releases
+    // the home reserve, as does suspending or cancelling the factory job.
+    if let Some(plan) = fire_team::muster::pending(sim, rules, profiles, view, state, tuning) {
+        let meeting = fire_team::muster::factory(sim, profiles, view);
+        walkers.retain(|u| {
+            if plan.soldiers.contains(&u.id) && !orders.held(u.id) && !orders.firing(u.id)
+                && !view.contacts().any(|e| distance_sq(e.cell,u.cell) <= 100)
+                && orders.reserve(u.id, Duty::Crew)
+            {
+                // Approach from the barracks side and leave the exit clear.
+                if let Some(site) = meeting
+                    && distance_sq(site, u.cell) > 6 * 6
+                    && distance_sq(site, u.cell) <= BOARD_CELLS * BOARD_CELLS
+                {
+                    let at = toward(site, u.cell, 4);
+                    if !orders.blocks_ground_cell(at, true)
+                        && !view.contacts().any(|e| distance_to_way_sq(e.cell, u.cell, at) <= 100)
+                        && unit_reaches(sim, profiles, u, at, 0)
+                    {
+                        orders.during(Duty::Crew, |o| o.move_to(state, &[u], at));
+                    }
+                }
+                orders.hold(u.id);
+                return false;
+            }
+            true
+        });
     }
     let (enemy_units, enemy_defenses) = view.known_enemy(memory, profiles);
 
@@ -1585,11 +1759,15 @@ pub(crate) fn think_keeping(
         })
         .map(|(&id, object)| (id, object.cell, object.type_id))
         .collect();
-    let enemy_home = enemy_buildings
-        .iter()
-        .min_by_key(|(_, cell, _)| distance_sq(*cell, view.base_center))
-        .map(|&(_, cell, _)| cell)
-        .or_else(|| view.rival_start());
+    let enemy_home = facing_front(
+        enemy_buildings.iter().map(|&(_, cell, _)| cell),
+        view.base_center,
+        |cell| {
+            tuning.next_gen
+                && distance_sq(rally_toward(view, tuning, state.lean, cell), state.rally) <= 36
+        },
+    )
+    .or_else(|| view.rival_start());
     if tuning.next_gen {
         fliers.retain(|unit| !orders.held(unit.id));
     }
@@ -1810,6 +1988,18 @@ pub(crate) fn think_keeping(
                 home, gates
             ));
         }
+        // Follow small changes in the approach without replacing its guard.
+        if tuning.next_gen {
+            for (_,post) in &mut state.pickets {
+                if beside_span(sim,*post) && !gates.contains(post)
+                    && let Some(&near) = gates.iter().filter(|&&g| beside_span(sim,g))
+                        .min_by_key(|&&g| distance_sq(g,*post))
+                    && distance_sq(near,*post) <= 4
+                {
+                    *post = near;
+                }
+            }
+        }
         state.gates = gates;
         state.gates_frame = frame.max(1);
     }
@@ -1824,23 +2014,17 @@ pub(crate) fn think_keeping(
         )),
         _ => enemy_home,
     };
-    let gather_distance = aim.map_or(tuning.rally_distance, |aim| {
-        self::rally_distance(view, tuning, aim)
-    });
-    let rally_goal = aim.map_or(view.base_center, |home| {
-        let shift = lean_pick(state.lean, 3, (2 * RALLY_SPREAD + 1) as u64) as i32 - RALLY_SPREAD;
-        sideways(
-            toward(view.base_center, home, gather_distance),
-            view.base_center,
-            home,
-            shift,
-        )
-    });
+    let rally_goal = aim.map_or(view.base_center, |aim| rally_toward(view, tuning, state.lean, aim));
     let rally = home_reach
         .and_then(|reach| reach_cell(sim, reach, rally_goal, 6))
         .unwrap_or(rally_goal);
     let rally = orders.snap_rally_cell(rally, home_reach);
-    if distance_sq(rally, state.rally) > 16 || orders.blocks_ground_cell(state.rally, true) {
+    let rally = if tuning.next_gen && bridges::transit(sim, rally) {
+        home_reach.and_then(|r| reach_cell(sim, r, view.base_center, 6))
+            .unwrap_or(view.base_center)
+    } else { rally };
+    if distance_sq(rally, state.rally) > 16 || orders.blocks_ground_cell(state.rally, true)
+        || (tuning.next_gen && bridges::transit(sim,state.rally)) {
         state.rally = rally;
     }
     // Keep the post's local rally separate from the army's common rally.
@@ -2170,6 +2354,14 @@ pub(crate) fn think_keeping(
             // there.
             pool.retain(|unit| {
                 !defenders.iter().any(|defender| defender.id == unit.id)
+                    && orders.available_for(unit.id, Duty::Defend)
+                    && (!tuning.next_gen || state.mode == Mode::Retreat
+                        || distance_sq(unit.cell, cell) <= 12 * 12
+                        || profiles.get(unit.type_id).is_none_or(|p| unit.hp * 5 > p.hp * 3)
+                        || unit.kind != Kind::Vehicle)
+                    && (!tuning.next_gen || alarm.approach.is_none() || state.mode == Mode::Retreat
+                        || (orders.available_for_approach(state, unit, cell)
+                            && profiles.get(unit.type_id).is_some_and(|p| unit.hp > p.hp / 2)))
                     && fighting_profile(profiles, unit).is_some_and(|p| {
                         alarm.enemies.iter().any(|enemy| {
                             profiles
@@ -2179,15 +2371,62 @@ pub(crate) fn think_keeping(
                     })
                     && unit_reaches(sim, profiles, unit, cell, 4)
             });
-            pool.sort_by_key(|unit| {
-                let already_sent = tuning.next_gen
+            let approaching = |unit: &Own, state: &ArmyState, cell| tuning.next_gen
                     && state.orders.get(&unit.id).is_some_and(|order| {
-                        order.kind == ATTACK_MOVE
+                        matches!(order.kind, ATTACK_MOVE | INTERCEPT)
                             && frame.saturating_sub(order.frame) < 300
                             && distance_sq(((order.target >> 16) as u16, order.target as u16), cell)
                                 <= 64
                     });
-                (!already_sent, distance_sq(unit.cell, cell), unit.id)
+            // Do not pull responders off a different live alarm merely
+            // because the two groups exchanged rank on this think.
+            if tuning.next_gen {
+                pool.retain(|unit| {
+                    if state.mode == Mode::Retreat && alarm.approach.is_some() && distance_sq(unit.cell,cell)>64 {
+                        return false;
+                    }
+                    if !formation::safe_return(view, profiles, unit, cell) {
+                        return false;
+                    }
+                    let Some(last) = state.orders.get(&unit.id) else { return true };
+                    let age = frame.saturating_sub(last.frame);
+                    // Local threats can always be engaged. A distant alarm
+                    // must not pull a defender out of a live engagement.
+                    if distance_sq(unit.cell, cell) <= 64 { return true; }
+                    if last.kind == ATTACK && age < 180
+                        && unit.mission == Some(MissionType::Attack)
+                        && view.contact(last.target).is_some_and(|e| distance_sq(unit.cell, e.cell) <= 144)
+                    {
+                        return false;
+                    }
+                    if last.kind != INTERCEPT || age >= 300 { return true; }
+                    let prior = decode_cell_key(last.target);
+                    let score = |a: &Alarm| {
+                        let asset = a.approach.map_or_else(|| {
+                            view.own.iter().filter(|b| b.kind.building()
+                                && distance_sq(b.cell, a.cell) <= 100)
+                                .map(|b| building_worth(profiles, b.type_id)).max().unwrap_or(0)
+                        }, |(ty,_)| building_worth(profiles, ty));
+                        let threat = a.force.value + a.raiders.value + asset;
+                        threat.saturating_mul(100) / (20 + i64::from(isqrt(distance_sq(unit.cell, a.cell))))
+                    };
+                    distance_sq(prior, cell) <= 100 || !alarms.iter().any(|other| {
+                        (other.approach.is_none() || alarm.approach.is_some())
+                            && distance_sq(prior, other.cell) <= 100
+                            && distance_sq(other.cell, cell) > 100
+                            && score(alarm).saturating_mul(4) <= score(other).saturating_mul(5)
+                    })
+                });
+            }
+            pool.sort_by_cached_key(|unit| {
+                    // A prediction may use another nearby responder instead
+                    // of turning a column around. Never veto the only unit.
+                    let distance = distance_sq(unit.cell, cell);
+                    let turn = tuning.next_gen && alarm.approach.is_some()
+                        && orders.reversing_march(state, unit, cell);
+                    let busy = tuning.next_gen && alarm.approach.is_some()
+                        && tasks::current(state, unit).defer_prediction(unit, cell);
+                    (busy, !approaching(unit, state, cell), distance + if turn { 100 } else { 0 }, unit.id)
             });
             let mut sent = static_defense.clone();
             let mut chosen: Vec<&Own> = Vec::new();
@@ -2258,9 +2497,15 @@ pub(crate) fn think_keeping(
                     .seen
                     .iter()
                     .filter(|e| e.kind.fights() || e.kind == Kind::Defense);
-                objective::engage(sim, profiles, state, orders, &chosen, threats);
+                objective::engage(sim, rules, view, profiles, state, orders, &chosen, threats);
             }
-            orders.attack_move(state, &chosen, cell);
+            if tuning.next_gen && alarm.approach.is_some() && state.mode != Mode::Retreat {
+                orders.intercept(state, &chosen, cell);
+            } else if tuning.next_gen && state.mode != Mode::Retreat {
+                orders.defend(state, &chosen, cell);
+            } else {
+                orders.attack_move(state, &chosen, cell);
+            }
             defenders.extend(chosen);
         }
     }
@@ -2272,12 +2517,12 @@ pub(crate) fn think_keeping(
         && brief.role == TeamRole::Responder
         && !raided
     {
-        // Pivot an outbound push immediately to stabilize a threatened ally
-        // when just launched or close enough to save a collapsing base.
+        // Interrupt an active push only for a nearby ally in serious trouble.
+        // Older profiles can still pivot a newly launched wave.
         if state.mode == Mode::Advance {
             let near_anchor = centroid(&land)
                 .is_none_or(|c| distance_sq(c, brief.defend_cell) <= 85 * 85);
-            if frame.saturating_sub(state.mode_frame) < 450
+            if (!tuning.next_gen && frame.saturating_sub(state.mode_frame) < 450)
                 || (brief.defend_need >= 3000 && near_anchor)
             {
                 log.push(format!(
@@ -2323,6 +2568,13 @@ pub(crate) fn think_keeping(
         ));
     }
 
+    // Respond to a live attack before posting idle AA against remembered aircraft.
+    if tuning.next_gen && state.mode != Mode::Retreat {
+        let spare: Vec<_> = walkers.iter().copied()
+            .filter(|u| !defenders.iter().any(|d| d.id == u.id))
+            .collect();
+        defenders.extend(intercept::protect_miners(sim, rules, view, profiles, state, orders, &spare));
+    }
     // Anti-aircraft units keep to the base while it remembers enemy
     // aircraft (`AirGuardPercent=`); they leave the army meanwhile.
     let air_guard = post_air_guard(
@@ -2340,7 +2592,8 @@ pub(crate) fn think_keeping(
 
     // Reserve an empty collector before assigning new ferry trips. Existing
     // trips, island expansion and home defense always keep their units.
-    if tuning.next_gen && !tuning.turtle && state.mode != Mode::Retreat {
+    if tuning.next_gen && !tuning.turtle {
+        let local = state.mode == Mode::Retreat;
         let collectors = pickups::dispatch_collectors(
             sim, view, profiles, state, orders,
             walkers.iter().chain(&transports).chain(&naval).copied()
@@ -2355,8 +2608,8 @@ pub(crate) fn think_keeping(
                             .get(u.id)
                             .is_some_and(|_| sim.entities().parasite(u.id).eater().is_none()))
                 })),
-            &pickups::live(sim, rules),
-            !alarms.is_empty(),
+            &pickups_left,
+            local || !alarms.is_empty(),
         );
         naval.retain(|ship| !collectors.contains(&ship.id));
         transports.retain(|ship| !collectors.contains(&ship.id));
@@ -2372,7 +2625,7 @@ pub(crate) fn think_keeping(
         .filter(|unit| Some(unit.id) != state.scout)
         .collect();
     let hunting = hunt_with_drones(
-        sim, view, memory, profiles, tuning, dangers, state, orders, &drones, log,
+        sim, rules, view, memory, profiles, tuning, dangers, state, orders, &drones, log,
     );
     defenders.extend(
         drones
@@ -2384,11 +2637,24 @@ pub(crate) fn think_keeping(
     if tuning.next_gen && state.mode != Mode::Retreat {
         reinforce(view,sim,profiles,state,orders,&walkers,&air_guard,&mut defenders);
     }
+    // A teleport raid has no approach warning. Reserve the local screen
+    // before assigning passengers and attacks, after responding to real raids.
+    if tuning.next_gen && tuning.guard && state.mode != Mode::Retreat
+        && view.enemies.iter().any(|&e| superweapons::imminent_sphere(sim, rules, e)
+            || superweapons::sphere_eta(sim, rules, e).is_some())
+    {
+        let free = walkers.iter().copied().filter(|u| !air_guard.contains(&u.id)
+            && !defenders.iter().any(|d| d.id == u.id)
+            && !fronts::committed(state, u.id)).collect::<Vec<_>>();
+        let screen = home_guard::screen(sim, view, profiles, state, orders, free.into_iter());
+        defenders.extend(screen);
+    }
     // Transports carry land units over the water.
     let free: Vec<&Own> = walkers
         .iter()
         .copied()
         .filter(|unit| !defenders.iter().any(|defender| defender.id == unit.id))
+        .filter(|unit| orders.available_for(unit.id, Duty::Advance))
         .filter(|unit| !air_guard.contains(&unit.id))
         .filter(|unit| Some(unit.id) != state.scout)
         .filter(|unit| {
@@ -2490,13 +2756,21 @@ pub(crate) fn think_keeping(
             log,
         )
     };
+    // Add assembling units only to the boarding estimate. They were not
+    // available to earlier planners, and board() replaces their walking value.
+    let mut boarding_force = army_force;
+    if !assembling.is_empty() {
+        boarding_force.merge(&force_of(&assembling, profiles));
+    }
     // Infantry boards the carriers it fires from.
     let free: Vec<&Own> = free
         .into_iter()
         .filter(|unit| !dropping.contains(&unit.id))
+        .chain(assembling)
         .collect();
     let crewing = fill_carriers(
         sim,
+        rules,
         view,
         memory,
         profiles,
@@ -2504,7 +2778,7 @@ pub(crate) fn think_keeping(
         state,
         orders,
         &free,
-        &army_force,
+        &boarding_force,
         barracks,
         log,
     );
@@ -2519,7 +2793,7 @@ pub(crate) fn think_keeping(
         .filter(|unit| !hunting.contains(&unit.id))
         .collect();
     // Repairers keep with the vehicles and mend them.
-    let repairers = repair_vehicles(sim, view, profiles, state, orders, &free, &main, log);
+    let repairers = orders.during(Duty::Support, |orders| repair_vehicles(sim, rules, view, profiles, state, orders, &free, &main, tuning.next_gen, log));
     let main: Vec<&Own> = main
         .into_iter()
         .filter(|unit| !repairers.contains(&unit.id))
@@ -2533,7 +2807,13 @@ pub(crate) fn think_keeping(
     });
     hold_drones(memory, profiles, state, orders, &held, &main);
 
-    // Units called away leave the attack.
+    // Patients are absent from the active wave and its strength estimates.
+    // Carry only membership through the interruption, never old waypoints.
+    let paused_launch=state.mode_frame;
+    let paused: Vec<_> = state.wave.iter().chain(&state.relief).copied()
+        .filter(|&id| tuning.next_gen && (tasks::resume(state, view, &resting, id)
+            || orders.returning(state, id) && view.unit(id).is_some_and(|u| u.hp > 0 && !u.in_team)))
+        .collect();
     state.wave.retain(|id| main.iter().any(|unit| unit.id == *id));
     state.relief.retain(|id| main.iter().any(|unit| unit.id == *id));
 
@@ -2558,6 +2838,7 @@ pub(crate) fn think_keeping(
         &enemy_buildings,
         log,
     );
+    orders.finish_assembly();
     if !chrono_taken.is_empty() {
         main.retain(|unit| !chrono_taken.contains(&unit.id));
         state.wave.retain(|id| !chrono_taken.contains(id));
@@ -2685,7 +2966,8 @@ pub(crate) fn think_keeping(
             log,
         ),
         Mode::Retreat => {
-            let (back, away) = split_by_rally(sim, profiles, state, &main);
+            let (mut back, away) = split_by_rally(sim, profiles, state, &main);
+            if tuning.next_gen { back.retain(|u| formation::safe_return(view,profiles,u,state.rally)); }
             orders.move_to(state, &back, state.rally);
             hold_elsewhere(sim, profiles, state, orders, &away, tuning);
             let center = centroid(&back);
@@ -2694,6 +2976,16 @@ pub(crate) fn think_keeping(
             });
             if home || frame.saturating_sub(state.mode_frame) > 900 {
                 set_mode(state, Mode::Gather, frame);
+            }
+        }
+    }
+
+    // Advance rebuilds both lists. Rejoin as reinforcements so a distant
+    // patient cannot drag the column center back to its repair site.
+    if state.mode == Mode::Advance && !state.wave.is_empty() && state.mode_frame == paused_launch {
+        for id in paused {
+            if !state.wave.contains(&id) && !state.relief.contains(&id) {
+                state.relief.push(id);
             }
         }
     }
@@ -2751,7 +3043,11 @@ pub(crate) fn think_keeping(
 
     if !tuning.turtle {
         if tuning.next_gen {
-            jet_repair::route(sim, rules, view, state, orders, &mut strike);
+            orders.during(Duty::Service, |orders| jet_repair::route(sim, rules, view, state, orders, &mut strike));
+            // A radio disconnect or a wrecked bay must not clear a critical
+            // plane for a fresh sortie. Leave live attack runs alone.
+            strike.retain(|u| u.airborne || profiles.get(u.type_id)
+                .is_none_or(|p| u.hp.saturating_mul(2) > p.hp));
         }
         let mut priority = intruders.clone();
         if tuning.next_gen {
@@ -2763,11 +3059,14 @@ pub(crate) fn think_keeping(
             sim, rules, view, memory, profiles, tuning, state, orders, &strike, &priority,
             dangers, log,
         );
+        if tuning.next_gen {
+            air_pass::remember(view, profiles, state, &strike);
+        }
         if tuning.next_gen && tuning.air_guard_ships {
             strikes::screen_air(sim, view, profiles, state, orders, &mut naval);
         }
         if tuning.next_gen && !tuning.turtle {
-            counterbattery::respond(sim,view,profiles,state,orders,&mut naval);
+            orders.during(Duty::BerthAvoidance, |orders| counterbattery::respond(sim,view,profiles,state,orders,&mut naval));
         }
         // Ships that hit aircraft keep to the water by the base while it
         // remembers enemy aircraft (`AirGuardShips=`); the navy goes on
@@ -3018,6 +3317,45 @@ fn near_base(view: &View, cell: (u16, u16)) -> bool {
     distance_sq(view.base_center, cell) <= 16 * 16
 }
 
+/// The enemy building the army faces: the nearest to `base`, unless the
+/// front it gathers towards now (`current`) is nearly as near. Two rivals
+/// about as far away would otherwise turn the whole army around with each
+/// building either of them adds.
+fn facing_front(
+    buildings: impl Iterator<Item = (u16, u16)>,
+    base: (u16, u16),
+    current: impl Fn((u16, u16)) -> bool,
+) -> Option<(u16, u16)> {
+    let mut nearest: Option<(i32, (u16, u16))> = None;
+    let mut faced: Option<(i32, (u16, u16))> = None;
+    for cell in buildings {
+        let distance = distance_sq(cell, base);
+        if nearest.is_none_or(|(d, _)| distance < d) {
+            nearest = Some((distance, cell));
+        }
+        if faced.is_none_or(|(d, _)| distance < d) && current(cell) {
+            faced = Some((distance, cell));
+        }
+    }
+    let (near, cell) = nearest?;
+    // Another front has to be a fifth nearer to turn the army around.
+    faced
+        .filter(|&(d, _)| i64::from(d) * 16 <= i64::from(near) * 25)
+        .map(|(_, cell)| cell)
+        .or(Some(cell))
+}
+
+/// Where the army gathers to face `aim`, before it is fitted to the ground.
+fn rally_toward(view: &View, tuning: &BrainTuning, lean: u32, aim: (u16, u16)) -> (u16, u16) {
+    let shift = lean_pick(lean, 3, (2 * RALLY_SPREAD + 1) as u64) as i32 - RALLY_SPREAD;
+    sideways(
+        toward(view.base_center, aim, rally_distance(view, tuning, aim)),
+        view.base_center,
+        aim,
+        shift,
+    )
+}
+
 /// How far from the base center towards `home` the army rallies: at least
 /// `RallyDistance=`, past the building farthest towards the enemy, and at
 /// most half of the way. With `HomeRally=`, at the edge of the base:
@@ -3119,6 +3457,7 @@ pub(crate) fn trust_after(trust: i64, record: &AttackRecord, lost: i64, destroye
 }
 
 fn set_mode(state: &mut ArmyState, mode: Mode, frame: u32) {
+    state.assembly = None;
     state.mode = mode;
     state.mode_frame = frame;
     if mode != Mode::Advance {
@@ -3174,7 +3513,7 @@ fn hold_elsewhere(
         .filter(|unit| distance_sq(unit.cell, landing) > tuning.rally_radius * tuning.rally_radius)
         .filter(|unit| unit_reaches(sim, profiles, unit, landing, 4))
         .collect();
-    orders.attack_move(state, &away, landing);
+    orders.march(state, &away, landing, tuning.next_gen);
 }
 
 /// The target the leaning picks among those scoring at least
@@ -3647,7 +3986,9 @@ fn advance_with_team(
     for unit in fresh {
         if distance_sq(unit.cell, wave_center) <= JOIN_CELLS * JOIN_CELLS {
             state.wave.push(unit.id);
-            if let Some(record) = state.attack.as_mut() {
+            if let Some(record) = state.attack.as_mut()
+                && !record.units.contains(&unit.id)
+            {
                 record.units.push(unit.id);
                 record.value += super::model::unit_value(profiles, unit.type_id, unit.hp, &unit.cargo);
             }
@@ -3683,7 +4024,23 @@ fn advance_with_team(
         }
         _ => wave_center,
     };
-    orders.attack_move(state, &relief, relief_to);
+    if tuning.next_gen {
+        // A moving wave shifts the join point on every think. Keep a safe
+        // unfinished leg unless the new route saves a meaningful detour.
+        relief.retain(|u| {
+            if !formation::safe_return(view, profiles, u, relief_to) { return false; }
+            let Some(last) = state.orders.get(&u.id) else { return true };
+            if last.kind != ATTACK_MOVE || view.frame.saturating_sub(last.frame) >= 180
+                || !matches!(u.mission,Some(MissionType::Move | MissionType::AttackMove)) { return true; }
+            let old = decode_cell_key(last.target);
+            distance_sq(u.cell,old) <= 16 || old == relief_to
+                || change_course(u.cell,old,relief_to,wave_center)
+                || dangers.is_some_and(|d| d.threats.iter().any(|e|
+                    profiles.get(e.type_id).is_some_and(|p| p.ground_range > 0
+                        && distance_to_way_sq(e.cell,u.cell,old) <= (p.ground_range.min(64)+3).pow(2))))
+        });
+    }
+    orders.march(state, &relief, relief_to, tuning.next_gen);
     let rest: Vec<&Own> = main
         .iter()
         .copied()
@@ -3699,7 +4056,9 @@ fn advance_with_team(
         })
         .filter(|unit| !tuning.next_gen || !keep_heading(state, unit, state.rally, frame))
         .collect();
-    orders.attack_move(state, &away, state.rally);
+    let away: Vec<_> = away.into_iter().filter(|u| !tuning.next_gen
+        || formation::safe_return(view, profiles, u, state.rally)).collect();
+    orders.during(Duty::Rally, |o| o.march(state, &away, state.rally, tuning.next_gen));
     hold_elsewhere(sim, profiles, state, orders, &elsewhere, tuning);
     let center = column_center(&group, state, on_route).unwrap_or(wave_center);
     if new_way
@@ -3900,7 +4259,7 @@ fn advance_with_team(
                     && (e.kind.fights() || e.kind == Kind::Defense)
                     && (!on_site || objective::threatens(e, &force, profiles)))
         });
-        objective::engage(sim, profiles, state, orders, &group, contacts);
+        objective::engage(sim, rules, view, profiles, state, orders, &group, contacts);
     }
     // Close to the target: break it, defenses first, fighting what comes.
     if close {
@@ -3952,9 +4311,9 @@ fn advance_with_team(
                             .is_some_and(|p| p.rate_vs_buildings() > 0)
                     });
                 orders.attack(state, &sieging, focus);
-                orders.attack_move(state, &others, target_cell);
+                orders.march(state, &others, target_cell, tuning.next_gen);
             }
-            None => orders.attack_move(state, &group, target_cell),
+            None => orders.march(state, &group, target_cell, tuning.next_gen),
         }
         return;
     }
@@ -4034,6 +4393,7 @@ fn advance_with_team(
                 // keep chasing after its target leaves range, so explicitly
                 // end it unless this decision renewed the assignment.
                 if !orders.held(unit.id)
+                    && !orders.firing(unit.id)
                     && !unit.docked
                     && !unit.deploy_transitioning
                     && state
@@ -4053,11 +4413,11 @@ fn advance_with_team(
             marching.push(unit);
         }
     }
-    orders.attack_move(state, &behind, center);
+    orders.march(state, &behind, center, tuning.next_gen);
     if tuning.next_gen && tuning.multi_tactics {
         staging::spread(sim, view, profiles, state, orders, &mut marching, tuning.leash, step);
     }
-    orders.attack_move(state, &marching, step);
+    staging::column(sim, profiles, tuning, dangers, state, orders, &marching);
 }
 
 /// Whether a bridge's deck lies between two objects, each a cell and
@@ -4194,12 +4554,92 @@ fn find_gates(
         gates.push(gate);
         shut.push((gate, GATE_SHUT));
     }
-    if let Some(post) = crossing
-        && gates.iter().all(|&g| distance_sq(g, post) > PICKET_SKIP * PICKET_SKIP)
-    {
-        gates.push(post);
+    if forward && !gates.is_empty() {
+        // The route grid samples one point per four-cell tile. It can
+        // miss the deck entirely, or sample only one of two levels.
+        let posts = crossing_approaches(sim, reach, view.base_center, from);
+        if posts.is_empty() {
+            if let Some(post) = crossing
+                && gates.iter().all(|&g| distance_sq(g, post) > PICKET_SKIP * PICKET_SKIP)
+            {
+                gates.push(post);
+            }
+        } else {
+            for post in posts {
+                if !gates.contains(&post) {
+                    gates.push(post);
+                }
+            }
+        }
     }
     gates
+}
+
+fn beside_span(sim: &Simulation, cell: (u16,u16)) -> bool {
+    (-3..=3).any(|dx| (-3..=3).any(|dy| {
+        bridges::deck_at(sim, (cell.0.saturating_add_signed(dx), cell.1.saturating_add_signed(dy)))
+    }))
+}
+
+/// Look for the nearest contested crossing along the route between bases.
+/// A passable lower level has its own approach perpendicular to the deck.
+/// Use dry land beside each entrance so a posted unit never blocks the deck.
+fn crossing_approaches(
+    sim: &Simulation, reach: Reach, home: (u16,u16), enemy: (u16,u16),
+) -> Vec<(u16,u16)> {
+    let Some(map) = sim.zone_grid().and_then(|g| g.map_for(reach.zone)) else {
+        return Vec::new();
+    };
+    let length = distance_sq(home, enemy);
+    let mut candidates = Vec::new();
+    let mut seen = BTreeSet::new();
+    for x in home.0.min(enemy.0).saturating_sub(6)..=home.0.max(enemy.0).saturating_add(6) {
+        for y in home.1.min(enemy.1).saturating_sub(6)..=home.1.max(enemy.1).saturating_add(6) {
+            let c = (x,y);
+            if !bridges::deck_at(sim, c) || seen.contains(&c)
+                || map.zone_at(x,y,MovementLayer::Bridge) != reach.component { continue; }
+            let span = bridges::deck_of(sim, c);
+            seen.extend(span.iter().copied());
+            let near = distance_sq(c,home);
+            let far = distance_sq(c,enemy);
+            if near >= length || far >= length || near + far > length { continue; }
+            let mut approaches = [None,None];
+            for axis in [true,false] {
+                let mut sides = [None,None];
+                for &(a,b) in &span {
+                    for (i,d) in [-1,1].into_iter().enumerate() {
+                        let step = |n| if axis {(a.saturating_add_signed(n),b)}
+                            else {(a,b.saturating_add_signed(n))};
+                        let at = step(d);
+                        if bridges::deck_at(sim,at) || reach_at(sim,reach.zone,at)!=Some(reach)
+                            || reach_at(sim,reach.zone,step(2*d))!=Some(reach) {continue;}
+                        let rank = (distance_sq(home,at),at);
+                        if sides[i].is_none_or(|old| rank < old) {sides[i]=Some(rank);}
+                    }
+                }
+                if let [Some(a),Some(b)] = sides {
+                    approaches[usize::from(axis)] = Some(a.min(b));
+                }
+            }
+            if approaches.iter().any(Option::is_some) {
+                candidates.push((near + far + near / 2, c, approaches));
+            }
+        }
+    }
+    // A ramp may belong to the adjacent span of the same crossing.
+    let Some(&(_,center,_)) = candidates.iter().min() else {return Vec::new()};
+    let mut posts = Vec::new();
+    for axis in 0..2 {
+        if let Some((_,cell)) = candidates.iter()
+            .filter(|(_,c,_)| distance_sq(center,*c) <= 8*8)
+            .filter_map(|(_,_,slots)| slots[axis])
+            .min()
+            && !posts.contains(&cell)
+        {
+            posts.push(cell);
+        }
+    }
+    posts
 }
 
 /// The home bank of a bridge or a narrow strip between two stretches of
@@ -4250,7 +4690,9 @@ fn post_pickets(
     log: &mut Vec<String>,
 ) -> Vec<u64> {
     let frame = view.frame;
-    let gates = state.gates.clone();
+    let mut gates = state.gates.clone();
+    let crossing = |cell| tuning.next_gen && beside_span(sim,cell);
+    gates.sort_by_key(|&g| !crossing(g));
     let rally = state.rally;
     let picket_cost = if tuning.group_forces {
         WATCH_CHEAP_COST
@@ -4262,7 +4704,7 @@ fn post_pickets(
     } else {
         PICKET_FRAMES
     };
-    let watched = |gate: (u16, u16)| distance_sq(gate, rally) <= PICKET_SKIP * PICKET_SKIP;
+    let watched = |gate: (u16, u16)| !crossing(gate) && distance_sq(gate, rally) <= PICKET_SKIP * PICKET_SKIP;
     state.pickets.retain(|(id, gate)| {
         land.iter().any(|unit| unit.id == *id) && gates.contains(gate) && !watched(*gate)
     });
@@ -4270,14 +4712,17 @@ fn post_pickets(
         if watched(gate) || state.pickets.iter().any(|&(_, other)| other == gate) {
             continue;
         }
-        if state.picket_frame != 0 && frame.saturating_sub(state.picket_frame) < picket_frames {
+        if state.picket_frame != 0 && frame.saturating_sub(state.picket_frame) < if crossing(gate) { 150 } else { picket_frames } {
             break;
         }
-        let forward = tuning.next_gen && distance_sq(gate, view.base_center) > home_radius * home_radius;
+        let forward = crossing(gate) || tuning.next_gen && distance_sq(gate, view.base_center) > home_radius * home_radius;
         let pick = land
             .iter()
             .filter(|unit| matches!(unit.kind, Kind::Infantry | Kind::Vehicle))
-            .filter(|unit| !unit.deployed && Some(unit.id) != state.scout)
+            .filter(|unit| Some(unit.id) != state.scout && !unit.deploy_transitioning
+                && !orders.held(unit.id)
+                && (!unit.deployed || (crossing(gate) && unit.kind == Kind::Infantry
+                    && profiles.get(unit.type_id).is_some_and(|p| p.deploys))))
             .filter(|unit| {
                 !state.wave.contains(&unit.id)
                     && !fronts::committed(state, unit.id)
@@ -4288,8 +4733,12 @@ fn post_pickets(
             .filter(|unit| {
                 profiles
                     .get(unit.type_id)
-                    .is_some_and(|p| p.cost <= picket_cost && !p.parasite && p.hits_ground())
+                    .is_some_and(|p| (p.cost <= picket_cost || crossing(gate) && p.cost <= picket_cost * 3)
+                        && !p.parasite && p.hits_ground())
             })
+            .filter(|unit| !crossing(gate) || profiles.get(unit.type_id)
+                .is_some_and(|p| p.ground_range.max(p.deployed_range) >= 3
+                    && !p.repairs && !p.parasite))
             .filter(|unit| unit_reaches(sim, profiles, unit, gate, 3))
             .min_by_key(|unit| {
                 (
@@ -4315,23 +4764,37 @@ fn post_pickets(
             let cell = reach_of(sim, profiles, unit)
                 .and_then(|reach| reach_cell(sim, reach, *gate, 3))
                 .unwrap_or(*gate);
+            let arrival = if crossing(*gate) {4} else {9};
             if tuning.next_gen && tuning.deploy_infantry
-                && distance_sq(*gate, view.base_center) > home_radius * home_radius
-                && distance_sq(unit.cell, cell) <= 9
+                && (crossing(*gate) || distance_sq(*gate, view.base_center) > home_radius * home_radius)
+                && distance_sq(unit.cell, cell) <= arrival
                 && unit.kind == Kind::Infantry && !unit.deployed && !unit.deploy_transitioning
                 && !orders.held(unit.id) && state.mode != Mode::Retreat
                 && profiles.get(unit.type_id).is_some_and(|p| p.deploys && p.deployed_range > 0)
             {
                 orders.deploy(state, unit);
                 orders.hold(unit.id);
-            } else if distance_sq(unit.cell, cell) > 9 {
-                if tuning.group_forces {
-                    orders.attack_move(state, &[*unit], cell);
+                log.push(format!("deploys lookout {} at {:?}", unit.id,unit.cell));
+            } else if distance_sq(unit.cell, cell) > arrival && !unit.deploy_transitioning {
+                if crossing(*gate) && unit.deployed && unit.kind == Kind::Infantry && !orders.held(unit.id) {
+                    orders.deploy(state, unit);
+                    orders.hold(unit.id);
+                    continue;
+                }
+                if crossing(*gate) && distance_sq(unit.cell,cell) <= 9 && !orders.firing(unit.id) {
+                    orders.move_to_exact(state, unit, cell);
+                } else if tuning.group_forces {
+                    orders.march(state, &[*unit], cell, tuning.next_gen);
+                } else if tuning.next_gen {
+                    orders.reposition(state, unit, cell);
                 } else {
                     orders.move_to(state, &[*unit], cell);
                 }
             }
         }
+    }
+    for &(id,gate) in &posts {
+        if crossing(gate) { orders.hold(id); }
     }
     posts.into_iter().map(|(id, _)| id).collect()
 }
@@ -4606,10 +5069,12 @@ const CREW_RALLY_CELLS: i32 = 6;
 /// army keeps.
 const REPAIR_VALUE: i64 = 5000;
 const REPAIRERS_MOST: i64 = 3;
-/// A vehicle below this percent of its health gets mended; how far a
-/// repairer goes to one, in cells; and how far from a known enemy unit that
-/// vehicle must stand.
-const REPAIR_BELOW: i64 = 85;
+/// Admit vehicles and ships below 80% HP. Active repairs can finish.
+fn needs_repair(hp: i32, max: i32) -> bool {
+    hp > 0 && i64::from(hp) * 5 < i64::from(max) * 4
+}
+
+/// How far the repairer travels and how far the patient must be from danger.
 const REPAIR_CELLS: i32 = 16;
 const REPAIR_SAFE: i32 = 6;
 /// Cells a repairer keeps behind the middle of the vehicles it follows.
@@ -4695,22 +5160,19 @@ fn board_reach(state: &ArmyState, carrier: &Own, unit: &Own) -> i32 {
 /// The seats left in `carrier` for passengers that fire from it: its
 /// gunner's while it has none, else what an `OpenTopped=` one holds less
 /// its passengers and the infantry on its way in.
-fn seats_left(profile: &Profile, carrier: &Own, state: &ArmyState) -> i32 {
+fn seats_left(profile: &Profile, carrier: &Own, state: &ArmyState, view: &View, profiles: &Profiles) -> i32 {
     if profile.no_manual_enter {
         return 0;
     }
-    let coming = state
-        .boarding
-        .values()
-        .filter(|&&(to, _)| to == carrier.id)
-        .count() as i32;
     if profile.gunner {
-        i32::from(carrier.passengers == 0 && coming == 0)
-    } else if profile.open_topped {
-        (profile.passengers - carrier.passengers as i32 - coming).max(0)
-    } else {
-        0
+        return i32::from(carrier.passengers == 0 && !state.boarding.values().any(|t|t.0 == carrier.id));
     }
+    if !profile.open_topped {return 0}
+    let available = profile.passengers.saturating_sub(carrier.passengers as i32);
+    let extra = carrier.cargo.iter().map(|&ty| fire_team::size(profile,profiles,ty)-1);
+    let inbound = state.boarding.iter().filter(|(_,t)| t.0 == carrier.id)
+        .map(|(&id,_)| view.unit(id).map_or(1,|u| fire_team::size(profile,profiles,u.type_id)));
+    extra.chain(inbound).fold(available,i32::saturating_sub).max(0)
 }
 
 /// The house's `Gunner=` carriers, and how many of them have a gunner
@@ -4744,8 +5206,8 @@ fn gunner_carriers(
 /// Production needs the current fleet's limit for repairers and the
 /// expanded fleet's limit when planning a new carrier with its crew.
 pub(super) struct FreeSeats {
-    pub gunners: Vec<InternedId>,
-    pub riders: Vec<InternedId>,
+    pub gunners: Vec<(u64, InternedId)>,
+    pub riders: Vec<fire_team::Vacancy>,
     pub can_crew_existing: bool,
     pub can_crew_new: bool,
 }
@@ -4798,7 +5260,7 @@ pub(super) fn free_seats(
         let Some(profile) = profiles.get(unit.type_id) else {
             continue;
         };
-        let left = seats_left(profile, unit, state);
+        let left = seats_left(profile, unit, state, view, profiles);
         if profile.gunner && left > 0 {
             if tuning.crew_plan {
                 if !super::crew_plan::may_crew(carriers, crewed) {
@@ -4814,9 +5276,14 @@ pub(super) fn free_seats(
                 kept -= 1;
                 continue;
             }
-            gunners.push(unit.type_id);
-        } else if profile.open_topped {
-            riders.extend(std::iter::repeat_n(unit.type_id, left.max(0) as usize));
+            gunners.push((unit.id, unit.type_id));
+        } else if profile.open_topped && left > 0 {
+            let need = if tuning.next_gen && tuning.crew_plan && fire_team::carrier(profile)
+                && fire_team::at_home(view, profiles, unit.cell)
+            {
+                fire_team::missing(unit, profiles, view, state)
+            } else { 0 };
+            riders.push(fire_team::Vacancy { car: unit.type_id, room: left, need });
         }
     }
     FreeSeats {
@@ -4835,6 +5302,7 @@ pub(crate) struct RepairNeed {
     pub carrier: InternedId,
     /// How many more than it has and has on the way.
     pub more: i64,
+    pub unstaffed: bool,
 }
 
 pub(crate) fn repair_need(
@@ -4849,40 +5317,96 @@ pub(crate) fn repair_need(
     let (carrier, _, kit) = profiles.repair_kit()?;
     let mut value: i64 = 0;
     let mut have: i64 = 0;
+    // Budget for patients at any production or service site. A crew
+    // dispatched to the shore still counts against its local demand.
+    let sites: Vec<_> = view.own.iter().filter(|b| b.kind.building()
+        && profiles.get(b.type_id).is_some_and(|p| p.factory.is_some()
+            || p.construction_yard || p.repairs)).map(|b| b.cell).collect();
+    let near_site = |unit: &Own, radius: i32| {
+        let near = |&cell: &(u16, u16)| distance_sq(unit.cell, cell) <= radius * radius;
+        if sites.is_empty() { near(&view.base_center) } else { sites.iter().any(near) }
+    };
+    let mut patients = 0_i64;
+    let mut surface_fleet = 0_i64;
+    let mut local = 0_i64;
     for unit in view.army() {
         let Some(profile) = fighting_profile(profiles, unit) else {
             continue;
         };
         if profile.repairs() {
-            have += 1;
-        } else if unit.kind == Kind::Vehicle && kit.repair[profile.armor] > 0 {
-            value += i64::from(profile.cost);
+            // An engineer travelling to a capture is not a home mechanic.
+            if !tuning.next_gen || (!insertion::reserved(state, unit.id)
+                && !tech_rides::committed_to_trip(view, state, unit)
+                && state.tech_ride.is_none_or(|ride| ride.carrier != unit.id)
+                && !out_with_attack(state, unit.id))
+            {
+                have += 1;
+                local += i64::from(recovery::home_crew(view, state, unit)
+                    && (near_site(unit, shore::COAST)
+                        || state.repair_queue.values().any(|q| q.0 == unit.id)));
+            }
+        } else if kit.repair[profile.armor] > 0 {
+            let surface = tuning.next_gen && unit.kind == Kind::Naval && !profile.underwater
+                && kit.repair_range >= 1
+                && (near_site(unit, shore::COAST)
+                    || state.repair_queue.contains_key(&unit.id) && near_site(unit, 2 * shore::COAST));
+            surface_fleet += i64::from(surface);
+            if unit.kind == Kind::Vehicle {
+                value += i64::from(profile.cost);
+            }
+            if tuning.next_gen
+                && !state.repair_queue.get(&unit.id).is_some_and(|q| q.0 == unit.id)
+                && (surface || unit.kind == Kind::Vehicle && near_site(unit, 26))
+                && profiles.get(unit.type_id).is_some_and(|hull| needs_repair(unit.hp, hull.hp))
+            {
+                patients += 1;
+            }
         }
     }
     // Gunners on their way into a carrier that make it a repairer.
-    have += state
-        .boarding
-        .iter()
-        .filter(|&(id, &(to, _))| {
-            let type_of = |id: u64| {
-                view.own
-                    .iter()
-                    .find(|unit| unit.id == id)
-                    .map(|unit| unit.type_id)
-            };
-            type_of(*id).is_some_and(|gunner| profiles.repairs_in(carrier, gunner))
-                && type_of(to) == Some(carrier)
-        })
-        .count() as i64;
-    let wanted = (value / REPAIR_VALUE).min(REPAIRERS_MOST);
+    for (&id, &(to, _)) in &state.boarding {
+        if let Some(car) = view.unit(to).filter(|u| u.type_id == carrier)
+            && view.unit(id).is_some_and(|r| profiles.repairs_in(carrier, r.type_id))
+        {
+            have += 1;
+            local += i64::from(near_site(car, shore::COAST));
+        }
+    }
+    // Budget for one active repair and one waiting patient per crew.
+    // A damaged surface fleet can justify crews even without a tank column.
+    let field = (value / REPAIR_VALUE).min(REPAIRERS_MOST) - have;
+    // Keep one shore crew available for a working surface fleet. A bay
+    // finishing its last patient must not cancel a replacement engineer.
+    let standby = surface_fleet >= 3;
+    let home = ((patients + 1) / 2).max(i64::from(standby)).min(REPAIRERS_MOST) - local;
     Some(RepairNeed {
         carrier,
-        more: (wanted - have).max(0),
+        more: field.max(home).max(0),
+        unstaffed: tuning.next_gen && local == 0 && (patients > 0 || standby),
     })
 }
 
-/// Reserve the closest empty carriers for engineers, in boarding order.
+pub(super) fn free_mechanic(view: &View, state: &ArmyState, unit: &Own) -> bool {
+    unit.kind == Kind::Engineer && !unit.in_team && !unit.docked
+        && !state.boarding.contains_key(&unit.id) && !state.hut_trips.contains_key(&unit.id)
+        && !tech_rides::committed_to_trip(view, state, unit)
+        && state.tech_ride.is_none_or(|r| r.engineer != unit.id)
+        && !insertion::reserved(state, unit.id) && unit.mission != Some(MissionType::Capture)
+}
+
+pub(super) fn can_staff(
+    sim: &Simulation, rules: &RuleSet, profiles: &Profiles, state: &ArmyState,
+    carrier: &Own, unit: &Own,
+) -> bool {
+    let reach = board_reach(state, carrier, unit);
+    distance_sq(unit.cell, carrier.cell) <= reach * reach
+        && tech_rides::fits(sim, rules, carrier, unit)
+        && unit_reaches(sim, profiles, unit, carrier.cell, 2)
+}
+
+// Reserve the closest empty carriers for engineers, in boarding order.
 fn repair_seats<'a>(
+    sim: &Simulation, rules: &RuleSet,
     view: &View,
     profiles: &Profiles,
     state: &ArmyState,
@@ -4893,13 +5417,22 @@ fn repair_seats<'a>(
         .iter()
         .copied()
         .filter(|unit| unit.type_id == need.carrier && !unit.docked)
+        .filter(|unit| !need.unstaffed || recovery::home_crew(view, state, unit)
+            || state.boarding.values().any(|&(target, _)| target == unit.id))
         .filter(|unit| {
             profiles
                 .get(unit.type_id)
-                .is_some_and(|p| seats_left(p, unit, state) > 0)
+                .is_some_and(|p| seats_left(p, unit, state, view, profiles) > 0)
         })
         .collect();
-    empty.sort_by_key(|unit| (distance_sq(unit.cell, view.base_center), unit.id));
+    // A more distant seat may be the only one the engineer can board.
+    // Rank pairs before truncation in both raid selection and loading.
+    empty.sort_by_cached_key(|unit| {
+        let ready = need.unstaffed && view.own.iter().any(|u|
+            free_mechanic(view, state, u) && profiles.repairs_in(unit.type_id, u.type_id)
+                && can_staff(sim, rules, profiles, state, unit, u));
+        (!ready, distance_sq(unit.cell, view.base_center), unit.id)
+    });
     empty.truncate(usize::try_from(need.more).unwrap_or(0));
     empty
 }
@@ -4926,7 +5459,7 @@ fn board(army: &mut Force, profiles: &Profiles, unit: &Own, carrier: &Own) -> bo
 /// one. Then, for each seat left, of the free infantry near a carrier the
 /// type that adds most to the army's edge over the enemy it plans against
 /// goes in, nearest first, while one adds anything: Guardian GIs where tanks
-/// and aircraft come, GIs where infantry does, none where walking does more.
+/// and aircraft come, none where deployed infantry can do the same job.
 /// With CrewPlan enabled the passenger must select a combat weapon.
 /// Commandos with a charge to plant stay out. Past ten IFVs more than
 /// half stay empty, including those reserved for repairs.
@@ -4939,6 +5472,7 @@ fn board(army: &mut Force, profiles: &Profiles, unit: &Own, carrier: &Own) -> bo
 )]
 fn fill_carriers(
     sim: &Simulation,
+    rules: &RuleSet,
     view: &View,
     memory: &Memory,
     profiles: &Profiles,
@@ -4987,7 +5521,13 @@ fn fill_carriers(
                 && find(id).zip(find(to)).is_some_and(|(unit, carrier)| {
                     let reach = 2 * board_reach(state, carrier, unit);
                     distance_sq(unit.cell, carrier.cell) <= reach * reach
-                        && profiles.get(carrier.type_id).is_some_and(|p| !p.no_manual_enter)
+                        && profiles.get(carrier.type_id).is_some_and(|p| {
+                            !p.no_manual_enter && (p.gunner || (p.open_topped
+                                && unit.kind == Kind::Infantry
+                                && (sim.can_enter_transport(rules, unit.id, carrier.id)
+                                    || (tuning.next_gen && fire_team::carrier(p)
+                                        && tech_rides::fits_type(sim, rules, carrier, unit.type_id)))))
+                        })
                 })
         })
         .collect();
@@ -5002,28 +5542,25 @@ fn fill_carriers(
     if let Some(need) = repair_need(view, profiles, tuning, state)
         && need.more > 0
     {
-        let empty = repair_seats(view, profiles, state, free, &need);
+        let empty = repair_seats(sim, rules, view, profiles, state, free, &need);
         let mut idle: Vec<&Own> = engineers
             .iter()
             .copied()
             .filter(|unit| {
                 profiles.repairs_in(need.carrier, unit.type_id)
                     && !state.boarding.contains_key(&unit.id)
+                    && (!need.unstaffed || free_mechanic(view, state, unit))
             })
             .collect();
-        for carrier in empty {
-            if !crew_room(crewed) {
+        for (seat, carrier) in empty.into_iter().enumerate() {
+            if !(seat == 0 && need.unstaffed) && !crew_room(crewed) {
                 break;
             }
             crewed += 1;
             let nearest = idle
                 .iter()
                 .enumerate()
-                .filter(|(_, unit)| {
-                    let reach = board_reach(state, carrier, unit);
-                    distance_sq(unit.cell, carrier.cell) <= reach * reach
-                        && unit_reaches(sim, profiles, unit, carrier.cell, 2)
-                })
+                .filter(|(_, unit)| can_staff(sim, rules, profiles, state, carrier, unit))
                 .min_by_key(|(_, unit)| (distance_sq(unit.cell, carrier.cell), unit.id))
                 .map(|(index, _)| index);
             if let Some(index) = nearest {
@@ -5043,12 +5580,13 @@ fn fill_carriers(
         }
     }
 
+    let mut declined = BTreeSet::new();
     let carriers: Vec<(&Own, &Profile)> = free
         .iter()
         .copied()
         .filter(|unit| !unit.docked && !kept.contains(&unit.id))
         .filter_map(|unit| Some((unit, profiles.get(unit.type_id)?)))
-        .filter(|&(unit, profile)| seats_left(profile, unit, state) > 0)
+        .filter(|&(unit, profile)| seats_left(profile, unit, state, view, profiles) > 0)
         .collect();
     if !carriers.is_empty() {
         let enemy = super::production::planning_enemy(view, memory, profiles, tuning, sim).whole;
@@ -5082,11 +5620,14 @@ fn fill_carriers(
         }
         let mut current = edge(&army, &enemy, profiles);
         for &(carrier, profile) in &carriers {
-            let mut left = seats_left(profile, carrier, state);
+            let mut left = seats_left(profile, carrier, state, view, profiles);
             while left > 0 && !enemy.is_empty() {
                 if profile.gunner && !crew_room(crewed) {
                     break;
                 }
+                let need = if tuning.next_gen && tuning.crew_plan && barracks && fire_team::carrier(profile) {
+                    fire_team::missing(carrier, profiles, view, state)
+                } else {0};
                 let mut near: Vec<(usize, &Own)> = crew
                     .iter()
                     .copied()
@@ -5100,6 +5641,18 @@ fn fill_carriers(
                 let mut tried: Vec<InternedId> = Vec::new();
                 let mut best: Option<(i128, usize, Force)> = None;
                 for (index, unit) in near {
+                    let size = fire_team::size(profile, profiles, unit.type_id);
+                    if size > left || (left - size < need.count_ones() as i32
+                        && fire_team::role(profiles,carrier.type_id,unit.type_id) & need == 0
+                        && fire_team::save_seat(sim,rules,profiles,view,carrier,state,need,left-size))
+                    {
+                        continue;
+                    }
+                    if profile.open_topped && !profile.gunner
+                        && !sim.can_enter_transport(rules, unit.id, carrier.id)
+                    {
+                        continue;
+                    }
                     if profile.gunner && planting.contains(&unit.id) {
                         continue;
                     }
@@ -5107,6 +5660,12 @@ fn fill_carriers(
                         continue;
                     }
                     tried.push(unit.type_id);
+                    if profile.gunner && tuning.next_gen && tuning.crew_plan
+                        && gunner_cover::keep_missiles(sim, rules, profiles, view, carrier, unit.type_id)
+                    {
+                        declined.insert(carrier.id);
+                        continue;
+                    }
                     if !unit_reaches(sim, profiles, unit, carrier.cell, 2) {
                         continue;
                     }
@@ -5130,6 +5689,12 @@ fn fill_carriers(
                     let Some((gain, against, with)) = weighed else {
                         continue;
                     };
+                    if need & fire_team::role(profiles, carrier.type_id, unit.type_id) == 2
+                        && fire_team::bomber_alert(profiles, view)
+                    {
+                        best = Some((gain, index, with));
+                        break;
+                    }
                     if super::crew_plan::gains(gain, against)
                         && best.as_ref().is_none_or(|(top, _, _)| gain > *top)
                     {
@@ -5158,29 +5723,47 @@ fn fill_carriers(
                     current / 1000,
                     super::mix(sim, &enemy, 4)
                 ));
-                left -= 1;
+                left -= fire_team::size(profile, profiles, unit.type_id);
             }
         }
     }
     // Each goes in, its carrier stopping for it, out of the army while it is
     // at home.
     let mut crewing = Vec::new();
-    let boarding: Vec<(u64, u64)> = state
-        .boarding
-        .iter()
-        .map(|(&id, &(to, _))| (id, to))
-        .collect();
-    for (id, to) in boarding {
-        if let (Some(unit), Some(carrier)) = (find(id), find(to)) {
-            orders.enter(state, &[unit], to);
-            if !orders.held(to) {
-                orders.move_to(state, &[carrier], carrier.cell);
-                orders.hold(to);
+    let mut crews = BTreeMap::<u64, Vec<&Own>>::new();
+    for (&id, &(to, _)) in &state.boarding {
+        if let Some(unit) = find(id) {
+            crews.entry(to).or_default().push(unit);
+        }
+    }
+    for (to, riders) in crews {
+        let Some(carrier) = find(to) else { continue };
+        if orders.held(to) || !orders.reserve(to, Duty::Crew) {
+            continue;
+        }
+        // A single stop serves every assigned rider. Holding the vehicle
+        // after the first passenger used to silence the rest of the group.
+        if profiles.get(carrier.type_id).is_some_and(|p| p.open_topped && !p.gunner) {
+            if !carrier.docked && !orders.firing(carrier.id) {
+                let post = fire_team::loading_post(sim, profiles, state, orders, carrier);
+                orders.during(Duty::Crew, |o| o.park(state, carrier, post));
             }
-            crewing.push(id);
-            if can_board(state, carrier) && !crewing.contains(&to) {
-                crewing.push(to);
+            let ready: Vec<_> = riders.iter().copied()
+                .filter(|u| sim.can_enter_transport(rules, u.id, to)).collect();
+            orders.during(Duty::Crew, |o| o.enter(state, &ready, to));
+        } else {
+            orders.enter(state, &riders, to);
+            orders.during(Duty::Crew, |o| o.move_to(state, &[carrier], carrier.cell));
+        }
+        orders.hold(to);
+        for rider in &riders {
+            if state.orders.get(&rider.id).is_some_and(|o| o.kind == ENTER && o.target == to) {
+                orders.hold(rider.id);
             }
+        }
+        crewing.extend(riders.iter().map(|unit| unit.id));
+        if can_board(state, carrier) {
+            crewing.push(to);
         }
     }
     // A carrier with seats free waits at the rally point, once and for a
@@ -5190,6 +5773,7 @@ fn fill_carriers(
     // nor counts in the odds.
     state.crew_wait.retain(|id, _| view.unit(*id).is_some());
     if barracks {
+        let mut posts = BTreeSet::new();
         for &carrier in free {
             if carrier.docked || crewing.contains(&carrier.id) || !can_board(state, carrier) {
                 continue;
@@ -5197,12 +5781,17 @@ fn fill_carriers(
             let Some(profile) = profiles.get(carrier.type_id) else {
                 continue;
             };
-            if seats_left(profile, carrier, state) <= 0 {
+            if seats_left(profile, carrier, state, view, profiles) <= 0 {
                 continue;
             }
             // Past ten, a `Gunner=` carrier waits only for a seat that leaves
             // more than half of them empty; those kept for repairers have one.
             if profile.gunner && !kept.contains(&carrier.id) {
+                // A declined gunner cannot justify an empty trip to rally.
+                if declined.contains(&carrier.id) {
+                    state.crew_wait.remove(&carrier.id);
+                    continue;
+                }
                 if !crew_room(crewed) {
                     continue;
                 }
@@ -5217,11 +5806,33 @@ fn fill_carriers(
                 ));
                 frame
             });
+            if tuning.next_gen && tuning.crew_plan && fire_team::carrier(profile) {
+                // No forward rally while waiting for a fighting crew. The
+                // timeout frees specialist seats, never an unfinished team.
+                if !orders.held(carrier.id) && orders.reserve(carrier.id, Duty::Crew) {
+                    if !orders.firing(carrier.id) {
+                        let post = fire_team::loading_post(sim, profiles, state, orders, carrier);
+                        orders.during(Duty::Crew, |o| o.park(state, carrier, post));
+                    }
+                    orders.hold(carrier.id);
+                }
+                crewing.push(carrier.id);
+                continue;
+            }
             if frame.saturating_sub(since) >= CREW_WAIT_FRAMES {
                 continue;
             }
+            if !orders.reserve(carrier.id, Duty::Crew) { continue; }
             if distance_sq(carrier.cell, state.rally) > CREW_RALLY_CELLS * CREW_RALLY_CELLS {
-                orders.move_to(state, &[carrier], state.rally);
+                let post = if tuning.next_gen {
+                    fire_team::crew_post(sim, profiles, state, orders, carrier, &posts)
+                } else {
+                    Some(state.rally)
+                };
+                if let Some(at) = post {
+                    posts.insert(at);
+                    orders.during(Duty::Crew, |o| o.move_to(state, &[carrier], at));
+                }
             }
             crewing.push(carrier.id);
         }
@@ -5241,12 +5852,14 @@ fn fill_carriers(
 )]
 fn repair_vehicles(
     sim: &Simulation,
+    rules: &RuleSet,
     view: &View,
     profiles: &Profiles,
     state: &mut ArmyState,
     orders: &mut Orders<'_>,
     units: &[&Own],
     main: &[&Own],
+    coordinated: bool,
     log: &mut Vec<String>,
 ) -> Vec<u64> {
     let repairers: Vec<(&Own, &Profile)> = units
@@ -5279,7 +5892,13 @@ fn repair_vehicles(
         front.retain(|unit| state.wave.contains(&unit.id));
     }
     let middle = centroid(&front).or_else(|| centroid(&vehicles));
-    let behind = middle.map(|cell| toward(cell, state.rally, REPAIR_BEHIND));
+    // Gathering splits the force between posts. Its centroid jumps
+    // whenever a responder leaves or rejoins, even with a stationary rally.
+    let behind = if state.mode == Mode::Gather {
+        middle.map(|_| state.rally)
+    } else {
+        middle.map(|cell| toward(cell, state.rally, REPAIR_BEHIND))
+    };
     let safe = |cell: (u16, u16)| {
         !view.seen.iter().any(|enemy| {
             enemy.kind.fights() && distance_sq(enemy.cell, cell) <= REPAIR_SAFE * REPAIR_SAFE
@@ -5287,6 +5906,10 @@ fn repair_vehicles(
     };
     let mut mended: Vec<u64> = Vec::new();
     for (repairer, kit) in &repairers {
+        let current = sim.entities().attack_target_of(repairer.id).and_then(|t| t.object_id());
+        if coordinated && orders.held(repairer.id) {
+            continue;
+        }
         let hurt = vehicles
             .iter()
             .copied()
@@ -5296,7 +5919,7 @@ fn repair_vehicles(
                 let profile = profiles.get(unit.type_id)?;
                 let missing = i64::from(profile.hp - unit.hp.clamp(0, profile.hp));
                 (kit.repair[profile.armor] > 0
-                    && i64::from(unit.hp) * 100 < i64::from(profile.hp) * REPAIR_BELOW
+                    && missing > 0 && (current == Some(unit.id) || needs_repair(unit.hp, profile.hp))
                     && safe(unit.cell))
                 .then(|| {
                     (
@@ -5307,7 +5930,8 @@ fn repair_vehicles(
             })
             .max_by_key(|&(worth, unit)| {
                 (
-                    worth,
+                    !coordinated || !recovery::heals(sim, rules, unit.id),
+                    current == Some(unit.id), worth,
                     std::cmp::Reverse(distance_sq(unit.cell, repairer.cell)),
                     unit.id,
                 )
@@ -5331,10 +5955,20 @@ fn repair_vehicles(
                 ));
             }
             orders.issue_attack(state, &[*repairer], vehicle.id);
-        } else if let Some(spot) = behind
-            && distance_sq(repairer.cell, spot) > 9
+        } else if coordinated && state.mode == Mode::Gather && safe(repairer.cell)
+            && vehicles.iter().any(|u| distance_sq(u.cell, repairer.cell) <= 36)
         {
-            orders.move_to(state, &[*repairer], spot);
+            tasks::settle(sim, state, orders, repairer);
+        } else if let Some(spot) = behind
+            && safe(spot)
+            && distance_sq(repairer.cell, spot) > 100
+            && !(state.mode == Mode::Gather && safe(repairer.cell)
+                && vehicles.iter().any(|u| distance_sq(u.cell, repairer.cell) <= 36))
+        {
+            orders.reposition(state, repairer, spot);
+        }
+        if coordinated {
+            orders.hold(repairer.id);
         }
     }
     repairers.iter().map(|(repairer, _)| repairer.id).collect()
@@ -5345,8 +5979,10 @@ fn repair_vehicles(
 /// weapon hurts more is in reach, and holds there while one is: the army's
 /// orders pass it by meanwhile. With no such enemy near it takes its orders
 /// again, and an order to move on undeploys it. A retreat takes all of it.
+#[allow(clippy::too_many_arguments)]
 fn deploy_infantry(
     sim: &Simulation,
+    rules: &RuleSet,
     view: &View,
     profiles: &Profiles,
     tuning: &BrainTuning,
@@ -5378,7 +6014,7 @@ fn deploy_infantry(
                 .is_some_and(|&since| view.frame.saturating_sub(since) < CREW_WAIT_FRAMES)
                 && profiles
                     .get(unit.type_id)
-                    .is_some_and(|profile| seats_left(profile, unit, state) > 0)
+                    .is_some_and(|profile| seats_left(profile, unit, state, view, profiles) > 0)
         })
         .collect();
     if !waiting.is_empty() {
@@ -5386,7 +6022,7 @@ fn deploy_infantry(
         if let Some(need) = repair_need(view, profiles, tuning, state)
             && need.more > 0
         {
-            let reserved = repair_seats(view, profiles, state, &waiting, &need);
+            let reserved = repair_seats(sim, rules, view, profiles, state, &waiting, &need);
             crewed += reserved.len() as i64;
             waiting.retain(|unit| !reserved.iter().any(|seat| seat.id == unit.id));
         }
@@ -5426,6 +6062,9 @@ fn deploy_infantry(
                 let rider = Part::Rider(carrier.type_id, unit.type_id);
                 let can_man = if tuning.crew_plan {
                     profiles.combat_gunner(carrier.type_id, unit.type_id)
+                        && !(tuning.next_gen && gunner_cover::keep_missiles(
+                            sim, rules, profiles, view, carrier, unit.type_id,
+                        ))
                 } else {
                     profiles.part(gunner).is_some()
                 };

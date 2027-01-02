@@ -26,7 +26,7 @@ pub(super) fn deck_at(sim: &Simulation, cell: (u16, u16)) -> bool {
 }
 
 /// The deck cells joined to the deck cell `cell`: its bridge's deck.
-fn deck_of(sim: &Simulation, cell: (u16, u16)) -> Vec<(u16, u16)> {
+pub(super) fn deck_of(sim: &Simulation, cell: (u16, u16)) -> Vec<(u16, u16)> {
     let spans = sim.resolved_terrain().and_then(|t| t.bridge_spans());
     let bridge = spans
         .and_then(|s| s.decks(cell).next_back())
@@ -64,6 +64,10 @@ pub(super) fn low_span(sim: &Simulation, cell: (u16, u16)) -> bool {
     // just as the damage dispatcher does for both ordinary bridge families.
     let overlay = sim.overlay_grid().and_then(|grid| grid.cell(cell.0, cell.1).overlay_id);
     standing_span(overlay)
+}
+
+pub(super) fn transit(sim: &Simulation, cell: (u16,u16)) -> bool {
+    low_span(sim, cell) || deck_at(sim, cell)
 }
 
 fn standing_span(overlay: Option<u16>) -> bool {
@@ -412,9 +416,9 @@ pub(super) fn blow_bridges(
             .copied()
             .filter(|unit| !(unit.on_bridge && deck.contains(&unit.cell)))
             .filter(|unit| {
-                profiles.get(unit.type_id).is_some_and(|profile| {
+                fighting_profile(profiles, unit).is_some_and(|profile| {
                     let reach = profile.ground_range + 2;
-                    profile.bridge_blow > 0
+                    !profile.personnel_only && profile.bridge_blow > 0
                         && !profile.airport_bound
                         && distance_sq(unit.cell, target) <= reach * reach
                 })
@@ -830,10 +834,12 @@ pub(super) fn engineers(
                             &[],
                         ) && way.lost < ENGINEER_LOSS
                         {
-                            let step = way
-                                .next_from(engineer.cell, ROUTE_NEAR)
-                                .unwrap_or(home);
-                            orders.move_to(state, &[engineer], step);
+                            let step = lifecycle::follow(state, engineer, Duty::Recall, home,
+                                view.frame, 0, way.turns, |at| {
+                                    reach.is_some_and(|r| reaches(sim, r, at, 0))
+                                        && !dangers.defended(at)
+                                });
+                            orders.during(Duty::Recall, |o| o.move_to(state, &[engineer], step));
                             recalled = true;
                         }
                     }
@@ -1206,7 +1212,10 @@ pub(super) fn deny_enemy_tech(
             && tech_rides::can_walk_to_site(sim, profiles, u, site.cell));
         let start = outpost || hut_given_up(state, site.id, view.frame) || defended || !can_send();
 
-        let mut candidates: Vec<_> = view.army().filter(|u| (start && u.mission != Some(MissionType::Attack)) || continuing(u)).collect();
+        let mut candidates: Vec<_> = view.army().filter(|u| (start && u.mission != Some(MissionType::Attack)) || continuing(u))
+            .filter(|u| !state.boarding.contains_key(&u.id)
+                && !state.boarding.values().any(|&(to, _)| to == u.id))
+            .collect();
         candidates.sort_by_key(|u| (!continuing(u), u.kind != Kind::Naval, u.id));
         for u in candidates {
             // An attack under way keeps its guns: a site it passes can wait.

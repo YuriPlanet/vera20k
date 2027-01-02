@@ -63,6 +63,31 @@ use crate::util::native_x87::{
     MaskedX87Chop53 as X87Chop53, MaskedX87Ordering as X87Ordering, MaskedX87Value,
 };
 
+/// Apply the same choice to automatic acquisition and retaliation, including
+/// recorded VERA seats. Direct sabotage orders bypass the normal gun scan.
+pub(crate) fn skip_hard_auto_target(
+    house: Option<&crate::sim::house_state::HouseState>,
+    human: bool,
+    actor: &GameEntity,
+    obj: &ObjectType,
+    target: &ObjectType,
+    rules: &RuleSet,
+) -> bool {
+    !human
+        && (obj.category == crate::rules::object_type::ObjectCategory::Infantry || obj.gunner)
+        && target.category != crate::rules::object_type::ObjectCategory::Infantry
+        && house.is_some_and(|h| {
+            h.commander_controls_units(rules)
+                && h.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen)
+        })
+        && super::combat_weapon::personnel_fire_only(
+            obj,
+            actor.veterancy.rank(),
+            actor.current_weapon_number(),
+            rules,
+        )
+}
+
 pub use super::combat_weapon::GarrisonSnapshot;
 
 /// Snapshot of an attacker's state for target scanning.
@@ -98,6 +123,19 @@ pub struct AttackerSnapshot {
     /// Call-local arguments of a building's synchronous FireAt. Its caller
     /// already admitted GetFireError; no deferred queue retains the shot.
     pub building_shot: Option<super::BuildingShot>,
+}
+
+// A service or boarding order owns the hull and its firing passengers.
+// A move can still clear an exit, and explicit repair orders still work.
+fn vehicle_on_hold(houses: &Houses, unit: &GameEntity) -> bool {
+    let id = if unit.category().is_unit() || unit.category().is_aircraft() {
+        unit.stable_id()
+    } else if let Some(id) = unit.passenger_role().open_transport_id() {
+        id
+    } else {
+        return false;
+    };
+    houses.get(&unit.owner()).is_some_and(|house| house.holds_vehicle(id))
 }
 
 /// `attacker_id`'s `Greatest_Threat` through its `+0x3C4` override, the one
@@ -156,6 +194,9 @@ pub(crate) fn greatest_threat_for_entity(
     let Some(obj) = interner.object_type(entity.type_ref(), rules) else {
         return super::greatest_threat::ThreatScanOutcome::default();
     };
+    if fire_world.is_some_and(|w| vehicle_on_hold(w.houses, entity)) {
+        return super::greatest_threat::ThreatScanOutcome::on_hold();
+    }
     // Dummy target: no current target when acquiring fresh.
     let snapshot = AttackerSnapshot {
         scan_mission: mask,
@@ -338,7 +379,7 @@ pub(crate) fn should_retaliate(
     let house = houses.get(&victim.owner());
     let human = house.is_some_and(|house| house.is_controlled_by_human(session.rule_policy()));
     // VERA: a Wasm module's `DisableTargeting` (`ext_state::modifiers`).
-    if victim.module_targeting_disabled() {
+    if victim.module_targeting_disabled() || vehicle_on_hold(houses, victim) {
         return false;
     }
     // `0x007087DD` CanRetaliate; `0x007087EB` a slave (SlaveOwner `+0x2DC`);
@@ -348,7 +389,9 @@ pub(crate) fn should_retaliate(
     if rules.ares() && victim.driver_killed() {
         return false;
     }
-    if !victim_type.can_retaliate
+    if skip_hard_auto_target(
+        house, human, victim, victim_type, source_type, rules,
+    ) || !victim_type.can_retaliate
         || victim.seldom.slave.owner().is_some()
         || slave_managers.get(victim_id).is_some()
     {

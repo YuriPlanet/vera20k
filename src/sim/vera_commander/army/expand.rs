@@ -1408,10 +1408,20 @@ pub(super) fn manage_mcv(
             orders.deploy_mcv(state, mcv);
             continue;
         }
-        let step = dangers
+        let mut legs = dangers
             .and_then(|dangers| army_way(sim, profiles, dangers, &[mcv], mcv.cell, dest))
-            .and_then(|way| turns_before_end(&way).first().copied())
-            .unwrap_or(dest);
+            .map(|way| turns_before_end(&way)).unwrap_or_default();
+        legs.push(dest);
+        let step = if tuning.next_gen && d_sq > 16 {
+            super::lifecycle::follow(state, mcv, super::Duty::Objective, dest, view.frame, 0, legs, |at| {
+                reach.is_some_and(|r| reaches(sim,r,at,0))
+                    && dangers.is_none_or(|d| !d.threats.iter().any(|e|
+                        profiles.get(e.type_id).is_some_and(|gun| {
+                            let range = if e.cargo.is_empty() { gun.ground_range } else { gun.ground_range.max(7) };
+                            range > 0 && super::distance_to_way_sq(e.cell,mcv.cell,at) <= (range.min(64)+3).pow(2)
+                        })))
+            })
+        } else if tuning.next_gen { dest } else { legs[0] };
         if super::super::logging_enabled()
             && view.frame % 300 < tuning.think_frames.max(1) as u32
         {

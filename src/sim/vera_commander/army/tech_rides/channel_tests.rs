@@ -7,7 +7,7 @@ fn channel() -> (Simulation, RuleSet, InternedId, u64) {
     let rules = RuleSet::from_ini(&clear_ground_ini(
         "[Water]\nFloat=100%\n[Countries]\n0=Americans\n1=Russians\n\
          [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
-         [InfantryTypes]\n0=WORKER\n[VehicleTypes]\n0=FERRY\n1=VAN\n\
+         [InfantryTypes]\n0=WORKER\n[VehicleTypes]\n0=FERRY\n1=VAN\n2=PATROL\n[PATROL]\nStrength=80\nSpeed=6\nPrimary=Gun\n[Gun]\nRange=6\nDamage=20\nROF=20\nWarhead=AP\nProjectile=Slug\n[Slug]\nAG=yes\n[Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
          [BuildingTypes]\n0=HALL\n1=PUMP\n\
          [HALL]\nFactory=InfantryType\nStrength=600\nCost=500\nOwner=Americans,Russians\nSight=20\nTechLevel=1\n\
          [PUMP]\nStrength=1000\nCapturable=yes\nNeedsEngineer=yes\nProduceCashAmount=20\nProduceCashDelay=30\n\
@@ -346,4 +346,79 @@ fn a_stranded_carrier_retries_the_only_safe_exit_after_the_ramp_clears() {
     assert_eq!(ride(&sim, &rules, &profiles, &view, &mut state), [unload]);
     view.frame += 30;
     assert!(ride(&sim, &rules, &profiles, &view, &mut state).is_empty());
+}
+
+#[test]
+fn a_cancelled_pickup_can_unload_before_driving_to_the_yard_center() {
+    let (sim, rules, profiles, mut view, mut state, van) = returning("VAN");
+    view.frame = 300;
+    view.base_center = (8,14);
+    view.own.iter_mut().find(|u| u.id == van).unwrap().cell = (10,12);
+    assert_eq!(ride(&sim, &rules, &profiles, &view, &mut state),
+        [Command::UnloadPassengers {transport_id:van}]);
+}
+
+#[test]
+fn an_unarmed_passing_carrier_does_not_cover_the_door() {
+    let (sim, rules, owner, _) = channel();
+    let ps = Profiles::new(sim.interner(), &rules);
+    let mut view = View::read(&sim, &rules, &ps, owner, false, false).unwrap();
+    view.seen.push(Seen {
+        id: 999,
+        owner: sim.interner().get("Americans").unwrap(),
+        type_id: sim.interner().get("VAN").unwrap(),
+        kind: Kind::Vehicle,
+        cell: (18, 14),
+        hp: 100,
+        on_bridge: false,
+        cargo: vec![],
+        invulnerable: false,
+    });
+    assert!(approach_open(&view, &ps, (20,14), (15,14), true));
+    view.seen.last_mut().unwrap().cargo.push(sim.interner().get("WORKER").unwrap());
+    assert!(!approach_open(&view, &ps, (20,14), (15,14), true));
+}
+
+#[test]
+fn a_short_ground_drop_survives_one_passing_patrol_but_not_crossfire_or_a_channel() {
+    let (sim, rules, ps, mut view, mut state, van) = returning("VAN");
+    let ride_state = state.tech_ride.as_mut().unwrap();
+    ride_state.returning = false;
+    let target = (21, 11);
+    view.tech = vec![(ride_state.target, target)];
+    let owner = sim.interner().get("Americans").unwrap();
+    let other = Seen {
+        owner,
+        id: 999,
+        kind: Kind::Vehicle,
+        type_id: sim.interner().get("VAN").unwrap(),
+        hp: 200,
+        cell: (21, 16),
+        cargo: vec![sim.interner().get("WORKER").unwrap()],
+        on_bridge: false,
+        invulnerable: false,
+    };
+    view.own.iter_mut().find(|u| u.id == van).unwrap().hp = 1;
+    view.seen.push(other.clone());
+    assert!(!approach_open(&view, &ps, target, target, false));
+    let car = view.unit(van).unwrap();
+    assert!(finish_delivery(&sim, &view, &ps, car, target).is_some());
+    assert_eq!(finish_delivery(&sim, &view, &ps, car, (12, 11)), None);
+    let mut guarded = View::read(&sim, &rules, &ps, view.owner, false, false).unwrap();
+    guarded.seen.push(other.clone());
+    let gun = guarded.seen.last_mut().unwrap();
+    gun.type_id = sim.interner().get("PATROL").unwrap();
+    gun.cell = (18, 15);
+    gun.cargo.clear();
+    assert!(finish_delivery(&sim, &guarded, &ps, car, target).is_none());
+    let healthy = Own { hp: 200, ..car.clone() };
+    assert!(finish_delivery(&sim, &guarded, &ps, &healthy, target).is_some());
+    let mut more = state.clone();
+    let sent = ride(&sim, &rules, &ps, &view, &mut state);
+    assert!(!sent.is_empty());
+    assert!(!state.tech_ride.unwrap().returning);
+    view.seen.push(Seen { id: 1000, ..other });
+    view.frame = 600;
+    ride(&sim, &rules, &ps, &view, &mut more);
+    assert!(more.tech_ride.unwrap().returning);
 }

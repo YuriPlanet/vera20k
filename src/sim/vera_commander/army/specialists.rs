@@ -617,12 +617,22 @@ pub(super) fn act(
             && ready
         {
             if raider {
-                orders.issue(state, &[u], RAID_ATTACK, e.id, None, |attacker_id| {
-                    Command::Attack {
-                        attacker_id,
-                        target_id: e.id,
-                    }
-                });
+                let mut shoot = |o: &mut Orders<'_>| {
+                    o.issue(state, &[u], RAID_ATTACK, e.id, None, |attacker_id| {
+                        Command::Attack { attacker_id, target_id: e.id }
+                    });
+                };
+                // Only the specialist's defensive shot may interrupt a
+                // building beam. Never unlock a beam on a mobile target.
+                if !e.kind.building() && sim.entities().get(u.id)
+                    .and_then(|a| a.temporal().warp_target())
+                    .and_then(|id| view.contact(id))
+                    .is_some_and(|b| b.kind.building())
+                {
+                    orders.during(Duty::Evade, shoot);
+                } else {
+                    shoot(orders);
+                }
             } else {
                 orders.attack(state, &[u], e);
             }
@@ -659,7 +669,13 @@ pub(super) fn act(
                 .filter(|&(r, _, _, _)| r < here || (blast > 0 || planted) && r <= here)
                 .min();
             if let Some((_, _, _, cell)) = retreat {
-                step_to(orders, state, u, cell, raider);
+                // An escape jump may interrupt a live beam. A normal
+                // approach, flank or target switch must keep waiting.
+                if raider {
+                    orders.during(Duty::Evade, |o| step_to(o, state, u, cell, true));
+                } else {
+                    step_to(orders, state, u, cell, false);
+                }
                 acted = true;
             }
         } else if let Some(e) = target

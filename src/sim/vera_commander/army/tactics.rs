@@ -32,6 +32,7 @@ const HUNT_FAILS_MOST: usize = 8;
 const SIEGE_IDLE_UNDEPLOY_FRAMES: u32 = 90;
 /// Radius around a Spy/target checked for enemy disguise detectors (dogs/sensors).
 const DETECTOR_AVOID_CELLS: i32 = 9;
+const SPY_WAIT: u8 = 38;
 const DETECTOR_TARGET_CELLS: i32 = 6;
 /// Radius checked for anti-air cover around a Floating Disc drain target.
 const DRAIN_COVER_RADIUS: u16 = 10;
@@ -371,7 +372,7 @@ fn direct_wing(
             if let Some(contact) = view.contact(wing.target) {
                 orders.attack(state, &members, contact);
             } else {
-                orders.attack_move(state, &members, wing.cell);
+                orders.march(state, &members, wing.cell, tuning.next_gen);
             }
         } else {
             let via = flank_lateral_via(
@@ -390,7 +391,7 @@ fn direct_wing(
                 .and_then(|grid| army_way(sim, profiles, grid, &members, center, goal))
                 .and_then(|way| way.next_from(center, tuning.leash))
                 .unwrap_or(goal);
-            orders.attack_move(state, &members, step);
+            orders.march(state, &members, step, tuning.next_gen);
         }
         wing.units = members.iter().map(|u| u.id).collect();
         let ids = wing.units.clone();
@@ -597,7 +598,7 @@ fn direct_wing(
         .and_then(|grid| army_way(sim, profiles, grid, &chosen, from, goal))
         .and_then(|way| way.next_from(from, tuning.leash))
         .unwrap_or(goal);
-    orders.attack_move(state, &chosen, step);
+    orders.march(state, &chosen, step, tuning.next_gen);
     let ids: Vec<u64> = chosen.iter().map(|u| u.id).collect();
     let assigned: BTreeSet<_> = ids.iter().copied().collect();
     state.wave.retain(|id| !assigned.contains(id));
@@ -1177,6 +1178,7 @@ fn lone_guard<'a>(
 }
 
 fn cover_jet(
+    sim: &Simulation,
     view: &View,
     profiles: &Profiles,
     orders: &Orders<'_>,
@@ -1207,33 +1209,17 @@ fn cover_jet(
                     o.id != jet.id
                         && distance_sq(guard.cell, o.cell) <= (j.splash.clamp(0, 64) + 2).pow(2)
                 })
-                || view.contacts().any(|e| {
-                    profiles.get(e.type_id).is_some_and(|q| {
-                        q.rate_vs(j) > 0
-                            && distance_sq(guard.cell, e.cell)
-                                <= (q.air_range.clamp(0, 512) + 1).pow(2)
-                    })
-                })
             {
                 return None;
             }
-            let fire = dangers.fire_at(profiles, j);
-            for (start, end) in [(jet.cell, guard.cell), (guard.cell, jet.cell)] {
-                if dangers.lost_along(
-                    &fire,
-                    i64::from(jet.hp.max(1)),
-                    sorties::JET_TILE_FRAMES,
-                    start,
-                    end,
-                )? != 0
-                {
-                    return None;
-                }
-            }
-            Some((!underway, distance_sq(guard.cell, jet.cell), jet.id))
+            let run = sorties::DirectRun::new(
+                dangers, profiles, j, jet, sorties::airfield(sim, view, jet),
+            );
+            Some((!underway, std::cmp::Reverse(run.net(guard, victim)?),
+                  distance_sq(guard.cell, jet.cell), jet.id))
         })
         .min()
-        .map(|(_, _, id)| id)
+        .map(|(_, _, _, id)| id)
 }
 
 /// Leads owned Allied Spies (`Agent=`, `Infiltrate=`, `CanDisguise=`):
@@ -1421,7 +1407,7 @@ pub(super) fn manage_spies(
         if let Some((score, guard, _)) = guarded
             && best.is_none_or(|(open,_,_,_)|score > open)
             && (!tuning.air_lessons || strikes::air_marks(state,view.frame).next().is_none())
-            && let Some(pilot)=cover_jet(view,profiles,orders,
+            && let Some(pilot)=cover_jet(sim,view,profiles,orders,
                 routes.get_or_insert_with(||Dangers::new(view,memory,profiles,&state.repulses)),state,guard)
         {
             let distance = isqrt(distance_sq(guard.cell, spy.cell));
@@ -1464,6 +1450,36 @@ pub(super) fn manage_spies(
             { continue; }
         }
         let Some((_, target_id, target_cell, target_type)) = best else {
+            // An interrupted entry often follows a successful detour.
+            // Cancel the now invalid approach once and reassess locally.
+            if tuning.next_gen && let Some(o) = state.orders.get_mut(&spy.id)
+                && matches!(o.kind, CAPTURE | SPY_WAIT) && frame.saturating_sub(o.frame) < 180
+            {
+                if o.kind == CAPTURE {
+                    orders.during(Duty::Infiltrate, |orders| {
+                        orders.push([Command::Stop { entity_id: spy.id }]);
+                    });
+                    o.kind = SPY_WAIT;
+                }
+                continue;
+            }
+            // Don't undo the last safe bypass just because the target
+            // temporarily leaves the legal shortlist. Stop if the route
+            // is now covered. Release the spy if no opportunity returns.
+            if tuning.next_gen && let Some(o) = state.orders.get(&spy.id)
+                && o.kind == MOVE && o.target != cell_key(state.rally)
+                && frame.saturating_sub(o.frame) < 180
+            {
+                let at = decode_cell_key(o.target);
+                if spy.mission == Some(MissionType::Move)
+                    && (detectors.iter().any(|&(pos, radius)| distance_to_way_sq(pos, spy.cell, at) <= radius.pow(2))
+                        || view.contacts().any(|e| profiles.get(e.type_id).is_some_and(|p|
+                            p.crusher && !p.naval && !p.flies && distance_to_way_sq(e.cell,spy.cell,at)<=9)))
+                {
+                    orders.during(Duty::Infiltrate, |o| o.push([Command::Stop { entity_id:spy.id }]));
+                }
+                continue;
+            }
             if distance_sq(spy.cell, state.rally) > 6 * 6 {
                 orders.move_to(state, &[spy], state.rally);
             }
@@ -1503,7 +1519,7 @@ pub(super) fn manage_spies(
                         state.orders.remove(&spy.id);
                     }
                 } else {
-                    orders.move_to_exact(state,spy,cell);
+                    orders.during(Duty::Infiltrate, |o| o.move_to_exact(state,spy,cell));
                 }
                 continue;
             }

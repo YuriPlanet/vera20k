@@ -1791,6 +1791,12 @@ pub(crate) struct ThreatScanOutcome {
 }
 
 impl ThreatScanOutcome {
+    /// Clear candidates from the previous scan as well as declining a
+    /// new target. Distributed fire can otherwise reuse those candidates.
+    pub(crate) fn on_hold() -> Self {
+        Self { collected: Some(Vec::new()), ..Self::default() }
+    }
+
     pub(crate) fn take_collected(&mut self) -> Option<Vec<DistributedFireCandidate>> {
         self.collected.take()
     }
@@ -4297,6 +4303,11 @@ fn admit_candidate<'a>(
     candidate_slot: Option<crate::sim::entity_store::EntitySlot>,
 ) -> Option<AdmittedCandidate<'a>> {
     let candidate_obj = ctx.interner.object_type(candidate.type_ref(), ctx.rules)?;
+    if super::combat_targeting::skip_hard_auto_target(
+        ctx.standing.house, ctx.standing.human, ctx.scanner, ctx.attacker_obj, candidate_obj, ctx.rules,
+    ) {
+        return None;
+    }
     let candidate_slot = candidate_slot.or_else(|| {
         ctx.entities
             .get_in_hot_slot(candidate.stable_id())
