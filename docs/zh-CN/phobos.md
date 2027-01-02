@@ -233,6 +233,7 @@ lang: zh-CN
 - [重新计算连发](phobos-recount-burst.md)（`[General]`/`[TechnoType]` `RecountBurst`）
 - [停止装填与停止装弹](phobos-no-rearm.md)（`[General]`/`[TechnoType]` `NoRearm.*`、`NoReload.*`）
 - [晋升动画与乘员晋升](phobos-promote.md)（`[General]`/`[AudioVisual]`/`[TechnoType]` `Promote.*`）
+- [驾驶员被杀时的乘客处理](phobos-driver-killed.md)（`[CombatDamage]`/`[TechnoType]` `DriverKilled.*`）
 
 <a id="reference-only"></a>
 ## 仅供参考

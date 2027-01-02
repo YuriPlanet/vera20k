@@ -176,6 +176,11 @@ pub struct PhobosGlobals {
     /// (`Ext/Rules/Body.cpp:389`, `Ext/Rules/Body.h:809`): the empty-clip
     /// multiplier, falling back to `VeteranReload` when unset.
     pub veteran_empty_reload: Option<NativeF64Bits>,
+    /// `[CombatDamage] DriverKilled.KeptPassengers=` / `.KillPassengers=`,
+    /// default `no` (`Ext/Rules/Body.cpp:533-534`): fallbacks for unset type
+    /// keys.
+    pub driver_killed_kept_passengers: bool,
+    pub driver_killed_kill_passengers: bool,
 }
 
 impl Default for PhobosGlobals {
@@ -223,6 +228,8 @@ impl Default for PhobosGlobals {
             recount_burst: false,
             veteran_reload: NativeF64Bits::ONE,
             veteran_empty_reload: None,
+            driver_killed_kept_passengers: false,
+            driver_killed_kill_passengers: false,
         }
     }
 }
@@ -530,6 +537,24 @@ impl PhobosGlobals {
                     )
                     .map(|value| NativeF64Bits::from_bits(value.to_bits()))
             }),
+            driver_killed_kept_passengers: combat.map_or(
+                defaults.driver_killed_kept_passengers,
+                |section| {
+                    section.read_phobos_bool(
+                        "DriverKilled.KeptPassengers",
+                        defaults.driver_killed_kept_passengers,
+                    )
+                },
+            ),
+            driver_killed_kill_passengers: combat.map_or(
+                defaults.driver_killed_kill_passengers,
+                |section| {
+                    section.read_phobos_bool(
+                        "DriverKilled.KillPassengers",
+                        defaults.driver_killed_kill_passengers,
+                    )
+                },
+            ),
         }
     }
 
@@ -592,6 +617,8 @@ impl PhobosGlobals {
         gameplay.recount_burst = false;
         gameplay.veteran_reload = NativeF64Bits::ONE;
         gameplay.veteran_empty_reload = None;
+        gameplay.driver_killed_kept_passengers = false;
+        gameplay.driver_killed_kill_passengers = false;
         let mut defaults = Self::default();
         defaults.type_select_use_ifv_mode = false;
         defaults.building_guard_retry_delay = None;

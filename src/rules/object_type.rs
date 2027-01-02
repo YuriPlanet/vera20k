@@ -1585,6 +1585,10 @@ pub struct ObjectType {
     /// `ValueableVector<AnimTypeClass*>`): a non-empty list replaces the
     /// `[AudioVisual] Promote.EliteAnimation=` fallback for this type.
     pub phobos_promote_elite_animation: Vec<String>,
+    /// Phobos `DriverKilled.KeptPassengers=` / `.KillPassengers=`
+    /// (`Ext/TechnoType/Body.cpp:969-970`), consumed by the driver-change
+    /// passenger pass.
+    pub phobos_driver_killed: crate::rules::phobos_driver_killed::PhobosDriverKilled,
 
     // -- Phobos custom Chrono/Teleport settings --
     /// Phobos `TechnoTypeExt::WarpOut` (`ValueableVector<AnimTypeClass*>`):

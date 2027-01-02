@@ -385,7 +385,51 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
         ],
         fold: fold_phobos_promote,
     },
+    DigestPart {
+        tag: "phobos-driver-killed-v1",
+        under: 0x89A5_B05D,
+        keys: &[
+            "DriverKilled.KeptPassengers",
+            "DriverKilled.KillPassengers",
+        ],
+        fold: fold_phobos_driver_killed,
+    },
 ];
+
+/// Phobos `DriverKilled.*` passenger handling, global and per type, folded
+/// when Phobos plays and a value differs from its false/unset default.
+fn fold_phobos_driver_killed(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let globals = &rules.phobos_globals;
+    let mut types: Vec<(String, Option<bool>, Option<bool>)> = rules
+        .object_list
+        .iter()
+        .filter_map(|object| {
+            let settings = &object.phobos_driver_killed;
+            (settings.kept_passengers.is_some() || settings.kill_passengers.is_some()).then(|| {
+                (
+                    object.id.to_ascii_uppercase(),
+                    settings.kept_passengers,
+                    settings.kill_passengers,
+                )
+            })
+        })
+        .collect();
+    types.sort();
+    if globals.driver_killed_kept_passengers
+        || globals.driver_killed_kill_passengers
+        || !types.is_empty()
+    {
+        (
+            globals.driver_killed_kept_passengers,
+            globals.driver_killed_kill_passengers,
+            types,
+        )
+            .hash(hasher);
+    }
+}
 
 /// Phobos `Promote.*`: the spawner rank-lift fallback and the two promotion
 /// animation lists, global and per type, folded when Phobos plays and a value

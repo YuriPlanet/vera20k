@@ -239,6 +239,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Recount burst](phobos-recount-burst.md) (`[General]`/`[TechnoType]` `RecountBurst`)
 - [No rearm and no reload holds](phobos-no-rearm.md) (`[General]`/`[TechnoType]` `NoRearm.*`, `NoReload.*`)
 - [Promotion animations and promoted spawns](phobos-promote.md) (`[General]`/`[AudioVisual]`/`[TechnoType]` `Promote.*`)
+- [Driver-killed passenger handling](phobos-driver-killed.md) (`[CombatDamage]`/`[TechnoType]` `DriverKilled.*`)
 
 ## Reference only
 
