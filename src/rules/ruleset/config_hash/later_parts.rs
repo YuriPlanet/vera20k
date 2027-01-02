@@ -364,7 +364,50 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
         keys: &["RecountBurst"],
         fold: fold_phobos_recount_burst,
     },
+    DigestPart {
+        tag: "phobos-no-rearm-v1",
+        under: 0x89A5_B05D,
+        keys: &[
+            "NoRearm.UnderEMP",
+            "NoRearm.Temporal",
+            "NoReload.UnderEMP",
+            "NoReload.Temporal",
+        ],
+        fold: fold_phobos_no_rearm,
+    },
 ];
+
+/// Phobos `NoRearm.*` / `NoReload.*`: the four globals and any per-type
+/// overrides, folded when Phobos plays and a value differs from its default.
+fn fold_phobos_no_rearm(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let globals = &rules.phobos_globals;
+    let global_tuple = (
+        globals.no_rearm_under_emp,
+        globals.no_rearm_temporal,
+        globals.no_reload_under_emp,
+        globals.no_reload_temporal,
+    );
+    let mut types: Vec<(String, [Option<bool>; 4])> = rules
+        .object_list
+        .iter()
+        .filter_map(|object| {
+            let values = [
+                object.phobos_no_rearm_under_emp,
+                object.phobos_no_rearm_temporal,
+                object.phobos_no_reload_under_emp,
+                object.phobos_no_reload_temporal,
+            ];
+            (values != [None; 4]).then(|| (object.id.to_ascii_uppercase(), values))
+        })
+        .collect();
+    types.sort();
+    if global_tuple != (false, false, false, false) || !types.is_empty() {
+        (global_tuple, types).hash(hasher);
+    }
+}
 
 /// Phobos `RecountBurst`: the global flag and any per-type override, folded
 /// when Phobos plays and a value differs from its default.

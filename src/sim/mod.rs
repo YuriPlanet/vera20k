@@ -228,6 +228,7 @@ pub mod shield;
 // --- Passengers, transport, slaves ---
 pub(crate) mod auto_death;
 pub(crate) mod no_queue;
+pub mod phobos_no_rearm;
 pub mod parity_digest;
 pub mod passenger;
 pub(crate) mod passenger_deletion;

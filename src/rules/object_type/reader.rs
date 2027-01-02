@@ -882,6 +882,18 @@ impl ObjectType {
             phobos_ignore_for_base_center: phobos_read(|| {
                 section.read_phobos_bool("IgnoreForBaseCenter", false)
             }),
+            phobos_no_rearm_under_emp: phobos_read(|| {
+                section.read_phobos_nullable_bool("NoRearm.UnderEMP", None)
+            }),
+            phobos_no_rearm_temporal: phobos_read(|| {
+                section.read_phobos_nullable_bool("NoRearm.Temporal", None)
+            }),
+            phobos_no_reload_under_emp: phobos_read(|| {
+                section.read_phobos_nullable_bool("NoReload.UnderEMP", None)
+            }),
+            phobos_no_reload_temporal: phobos_read(|| {
+                section.read_phobos_nullable_bool("NoReload.Temporal", None)
+            }),
             phobos_recount_burst: phobos_read(|| {
                 section.read_phobos_nullable_bool("RecountBurst", None)
             }),

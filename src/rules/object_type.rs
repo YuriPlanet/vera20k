@@ -1549,6 +1549,14 @@ pub struct ObjectType {
     /// this TechnoType from House base-centre calculations and the opening
     /// view's starting-techno scan (`Ext/House/Hooks.cpp:94-120`).
     pub phobos_ignore_for_base_center: bool,
+    /// Phobos `NoRearm.UnderEMP=`, `NoRearm.Temporal=`, `NoReload.UnderEMP=`
+    /// and `NoReload.Temporal=` (`Ext/TechnoType/Body.cpp:1054-1057`,
+    /// `Nullable<bool>`): hold the rearm / ammo-reload timers while EMP'd or
+    /// deactivated, or while held by a Temporal weapon.
+    pub phobos_no_rearm_under_emp: Option<bool>,
+    pub phobos_no_rearm_temporal: Option<bool>,
+    pub phobos_no_reload_under_emp: Option<bool>,
+    pub phobos_no_reload_temporal: Option<bool>,
     /// Phobos `RecountBurst=` (`Ext/TechnoType/Body.cpp:1031`,
     /// `Nullable<bool>`): unset falls back to `[General] RecountBurst=`.
     pub phobos_recount_burst: Option<bool>,

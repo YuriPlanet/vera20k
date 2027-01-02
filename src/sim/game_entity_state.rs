@@ -1489,6 +1489,17 @@ impl GameEntity {
         self.seldom.ammo_reload_timer
     }
 
+    /// Phobos `UpdateRearmInEMPState` / `UpdateRearmInTemporal`: whether the
+    /// Techno `ReloadTimer` is started (`StartTime != -1`).
+    pub fn ammo_reload_in_progress(&self) -> bool {
+        self.seldom.ammo_reload_timer.is_ticking()
+    }
+
+    /// Hold the ammo-reload countdown for one visit with `StartTime++`.
+    pub fn delay_ammo_reload_one_frame(&mut self) {
+        self.seldom.ammo_reload_timer.delay(1);
+    }
+
     /// Ares BuildingClass_FireLaser (10016490) starts this clock (YRpp's
     /// `ReloadTimer`, Techno+1FC) with a Prism support beam's downtime.
     pub fn start_prism_support_downtime(&mut self, now: i32, duration: i32) {

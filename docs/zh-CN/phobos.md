@@ -231,6 +231,7 @@ lang: zh-CN
 - [低部署优先级](phobos-low-deploy-priority.md)（`[Phobos] PriorityDeployFiltering`、`[TechnoType] LowDeployPriority`）
 - [狂暴任务](phobos-berzerk-mission.md)（`[CombatDamage] BerzerkMission`）
 - [重新计算连发](phobos-recount-burst.md)（`[General]`/`[TechnoType]` `RecountBurst`）
+- [停止装填与停止装弹](phobos-no-rearm.md)（`[General]`/`[TechnoType]` `NoRearm.*`、`NoReload.*`）
 
 <a id="reference-only"></a>
 ## 仅供参考

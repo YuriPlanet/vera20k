@@ -2948,6 +2948,12 @@ pub(super) fn techno_common_post(
         id,
         sim.session.binary_frame() as i32,
     );
+    if rules.phobos() {
+        // Phobos `TechnoExt::OnEarlyUpdate -> UpdateRearmInEMPState`
+        // (`Ext/Techno/Body.Update.cpp:23,866-880`), before Ares' EMP
+        // recovery tick.
+        sim.update_rearm_in_emp_state(id, rules);
+    }
     // Installed Ares6FAF0D ->10053DF0, after the ordinary Techno tail.
     // No global frame sweep: limbo/skipped/dead visits never reach this slot.
     if rules.ares() {

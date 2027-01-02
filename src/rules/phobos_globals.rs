@@ -157,6 +157,13 @@ pub struct PhobosGlobals {
     /// `[General] AutoTargetAI.NoThreatBuildings=`, default **yes**: the
     /// computer half of the same gate (`Ext/Rules/Body.cpp:518`).
     pub auto_target_ai_no_threat_buildings: bool,
+    /// `[General] NoRearm.UnderEMP=` and the three companion globals, default
+    /// `no` (`Ext/Rules/Body.cpp:383-386`, constructors `Body.h:804-807`):
+    /// fallback values for the `NoRearm.*` / `NoReload.*` type keys.
+    pub no_rearm_under_emp: bool,
+    pub no_rearm_temporal: bool,
+    pub no_reload_under_emp: bool,
+    pub no_reload_temporal: bool,
     /// `[General] RecountBurst=`, default `no` (`Ext/Rules/Body.cpp:382`,
     /// constructor `Ext/Rules/Body.h:803`): a weapon change or an idle timeout
     /// recounts the retained burst index and re-arms the shot.
@@ -209,6 +216,10 @@ impl Default for PhobosGlobals {
             passengers_sync_owner_revert_on_exit: true,
             auto_target_no_threat_buildings: false,
             auto_target_ai_no_threat_buildings: true,
+            no_rearm_under_emp: false,
+            no_rearm_temporal: false,
+            no_reload_under_emp: false,
+            no_reload_temporal: false,
             recount_burst: false,
             veteran_reload: NativeF64Bits::ONE,
             veteran_empty_reload: None,
@@ -486,6 +497,18 @@ impl PhobosGlobals {
                     )
                 },
             ),
+            no_rearm_under_emp: general.map_or(defaults.no_rearm_under_emp, |section| {
+                section.read_phobos_bool("NoRearm.UnderEMP", defaults.no_rearm_under_emp)
+            }),
+            no_rearm_temporal: general.map_or(defaults.no_rearm_temporal, |section| {
+                section.read_phobos_bool("NoRearm.Temporal", defaults.no_rearm_temporal)
+            }),
+            no_reload_under_emp: general.map_or(defaults.no_reload_under_emp, |section| {
+                section.read_phobos_bool("NoReload.UnderEMP", defaults.no_reload_under_emp)
+            }),
+            no_reload_temporal: general.map_or(defaults.no_reload_temporal, |section| {
+                section.read_phobos_bool("NoReload.Temporal", defaults.no_reload_temporal)
+            }),
             recount_burst: general.map_or(defaults.recount_burst, |section| {
                 section.read_phobos_bool("RecountBurst", defaults.recount_burst)
             }),
@@ -562,6 +585,10 @@ impl PhobosGlobals {
         gameplay.passengers_sync_owner_revert_on_exit = true;
         gameplay.auto_target_no_threat_buildings = false;
         gameplay.auto_target_ai_no_threat_buildings = true;
+        gameplay.no_rearm_under_emp = false;
+        gameplay.no_rearm_temporal = false;
+        gameplay.no_reload_under_emp = false;
+        gameplay.no_reload_temporal = false;
         gameplay.recount_burst = false;
         gameplay.veteran_reload = NativeF64Bits::ONE;
         gameplay.veteran_empty_reload = None;

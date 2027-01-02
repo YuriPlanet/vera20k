@@ -941,6 +941,14 @@ impl Simulation {
             );
         }
         if remaining > 0 {
+            if rules.phobos()
+                && let Some(target) = link.target()
+            {
+                // Phobos `TemporalClass_AI` hook at `0x71A88D`:
+                // `UpdateRearmInTemporal` holds the target's timers while the
+                // warp is still running.
+                self.update_rearm_in_temporal(target, rules);
+            }
             return;
         }
         self.temporal_erase(head, link.target(), rules, registry, effects);

@@ -241,6 +241,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Niedrige Einsatzpriorität](phobos-low-deploy-priority.md) (`[Phobos] PriorityDeployFiltering`, `[TechnoType] LowDeployPriority`)
 - [Berserk-Mission](phobos-berzerk-mission.md) (`[CombatDamage] BerzerkMission`)
 - [Burst neu zählen](phobos-recount-burst.md) (`[General]`/`[TechnoType]` `RecountBurst`)
+- [Kein Nachladen und kein Munitionsnachladen](phobos-no-rearm.md) (`[General]`/`[TechnoType]` `NoRearm.*`, `NoReload.*`)
 
 <a id="reference-only"></a>
 ## Nur zur Referenz

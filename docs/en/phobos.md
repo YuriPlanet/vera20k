@@ -237,6 +237,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Low deploy priority](phobos-low-deploy-priority.md) (`[Phobos] PriorityDeployFiltering`, `[TechnoType] LowDeployPriority`)
 - [Berserk mission](phobos-berzerk-mission.md) (`[CombatDamage] BerzerkMission`)
 - [Recount burst](phobos-recount-burst.md) (`[General]`/`[TechnoType]` `RecountBurst`)
+- [No rearm and no reload holds](phobos-no-rearm.md) (`[General]`/`[TechnoType]` `NoRearm.*`, `NoReload.*`)
 
 ## Reference only
 
