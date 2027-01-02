@@ -888,7 +888,9 @@ fn try_breach(
         let mut retreat = 0i64;
         let mut hp = 0i64;
         let mut fire = 0i64;
-        let mut committed = false;
+        let mut committed = 0usize;
+        let mut previous = BTreeMap::new();
+        let mut under_fire = false;
         let mut blocked = false;
         for &u in group {
             if u.kind != Kind::Vehicle
@@ -918,6 +920,10 @@ fn try_breach(
             if danger <= 0 {
                 continue;
             }
+            // A wounded unit can draw fire without being fit to lead
+            // another charge. Its healthy escorts still see the threat.
+            under_fire |= distance_sq(u.cell, post.cell) <= danger.saturating_pow(2)
+                && entities.attack_target_of(post.id).and_then(|t| t.object_id()) == Some(u.id);
             // Leave standoff weapons to the battery controller. One such
             // gun cannot protect a column that is already taking fire.
             if range > danger || u.hp < gun.hp / 2 {
@@ -951,18 +957,34 @@ fn try_breach(
             let approach = (danger.clamp(0, 64) + 2).pow(2);
             blocked |= range < danger
                 && (gap <= danger.saturating_pow(2)
-                    || (gap <= approach && forward(u.cell, state.step, post.cell))
+                    || (gap <= approach && (forward(u.cell, state.step, post.cell)
+                        || entities.get(u.id).and_then(|a| a.navigation.nav_com())
+                            .is_some_and(|next| matches!(next,
+                                crate::sim::components::NavTargetRef::Cell { rx, ry }
+                                if crossing_fire(u.cell, Some((rx, ry)), post.cell, danger)))))
                     || entities
                         .attack_target_of(post.id)
                         .and_then(|t| t.object_id())
                         == Some(u.id));
-            committed |= state
-                .orders
-                .get(&u.id)
-                .is_some_and(|o| o.kind == ATTACK && o.target == post.id);
+            if let Some(last) = state.orders.get(&u.id)
+                .filter(|o| o.kind == ATTACK && view.frame.saturating_sub(o.frame) <= 600)
+            {
+                if last.target == post.id {
+                    committed += 1;
+                } else if entities.health(last.target).is_none_or(|h| h.current() <= 0) {
+                    *previous.entry(last.target).or_insert(0usize) += 1;
+                }
+            }
             team.push(u);
         }
-        if !(blocked || current.is_some()) || team.len() < if committed { 3 } else { 4 } {
+        // The first pass sees only last turn's attackers. If it lost
+        // a few firing lanes, recheck with the full column under the
+        // same continuation rules. One unrelated shot is not a charge.
+        // A battery still firing on the column after a shared kill
+        // is part of the same engagement. Recompute losses for it.
+        let pressing = committed >= 3
+            || under_fire && previous.values().any(|&count| count >= 3);
+        if !(blocked || current.is_some()) || team.len() < if pressing { 3 } else { 4 } {
             continue;
         }
         // The leading ranks fire while later tanks close. Weight each
@@ -1048,11 +1070,11 @@ fn try_breach(
         // Allow a concentrated column to break crossfire. Reserve enough
         // hulls for each firing arc before comparing damage during the run.
         if batteries > 1
-            && team.len() < batteries * if committed && current.is_some() { 6 } else { 7 }
+            && team.len() < batteries * if pressing { 6 } else { 7 }
         {
             continue;
         }
-        let budget = if current.is_some() {
+        let budget = if pressing {
             550
         } else if batteries > 1 {
             475
@@ -1276,6 +1298,7 @@ pub(in super::super) fn approach(
     }
     let mut exposed = Vec::new();
     let mut column = Vec::new();
+    let mut leaving_arc = Vec::new();
     for u in view.army() {
         if u.kind != Kind::Vehicle
             || u.docked
@@ -1322,8 +1345,8 @@ pub(in super::super) fn approach(
             _ => None,
         });
         let mut leaving = false;
-        let mut danger = Vec::new();
-        let mut close = false;
+        let mut crossing = false;
+        let mut arcs = Vec::new();
         for &(post, tower) in &posts {
             let r = tower.damaging_range[gun.armor].clamp(0, 64);
             let d = distance_sq(u.cell, post.cell);
@@ -1331,44 +1354,44 @@ pub(in super::super) fn approach(
             {
                 continue;
             }
-            close = true;
+            // A safe exit from one battery may enter another. Include
+            // every arc reachable within the five-cell withdrawal.
+            arcs.push(Threat { at: post.cell, range: r + 2 });
             if d <= (r + 2).pow(2) {
                 if !crossing_fire(u.cell, next, post.cell, r) {
                     leaving |= next.is_some_and(|at| distance_sq(at, post.cell) > d);
                     continue;
                 }
-                danger.push(Threat {
-                    at: post.cell,
-                    range: r + 2,
-                });
+                crossing = true;
             }
         }
-        if !close {
+        if arcs.is_empty() {
             continue;
         }
-        if leaving && danger.is_empty() && u.mission == Some(MissionType::Move) {
-            orders.hold(u.id);
-            assigned.insert(u.id);
-            continue;
-        }
+        // Count retreating tanks when evaluating a new breakthrough.
+        // Only keep them on their current route if the attack is rejected.
         column.push(u);
-        if !danger.is_empty() {
-            exposed.push((u, FixedFire(danger)));
+        if crossing {
+            exposed.push((u, FixedFire(arcs)));
+        } else if leaving && u.mission == Some(MissionType::Move) {
+            leaving_arc.push(u);
         }
     }
-    if exposed.is_empty() {
-        return;
+    if !exposed.is_empty() {
+        try_breach(
+            map.grid,
+            map.entities,
+            view,
+            profiles,
+            state,
+            orders,
+            &column,
+            None,
+        );
     }
-    try_breach(
-        map.grid,
-        map.entities,
-        view,
-        profiles,
-        state,
-        orders,
-        &column,
-        None,
-    );
+    for u in leaving_arc {
+        orders.hold(u.id);
+    }
     assigned.extend(column.iter().filter(|u| orders.held(u.id)).map(|u| u.id));
     for (u, fire) in exposed {
         if orders.held(u.id) {
