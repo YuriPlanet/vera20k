@@ -1619,6 +1619,16 @@ pub(crate) fn think_keeping(
         // Reserve a clear rescue shot before unrelated fleet pressure
         // or escort assignments can pull its owner out of reach.
         sonar::direct(sim, rules, view, profiles, state, orders, &mut naval, true);
+        // Give threatened launchers their withdrawal and air screen before
+        // a distant surface action can take the available escorts.
+        strikes::protect_launchers(sim, rules, view, profiles, state, orders, &naval);
+        if tuning.air_guard_ships {
+            strikes::screen_air(sim, rules, view, profiles, state, orders, &mut naval);
+        }
+        // A withdrawing launcher still needs a surface escort. Reserve
+        // the pair before either can be assigned to a different fight.
+        escorts::screen(sim, rules, view, profiles, state, orders, &naval);
+        naval.retain(|u| !orders.held(u.id));
         sea_contact::bank(sim, rules, view, profiles, state, orders, &walkers);
         sea_contact::suppress(sim, rules, view, profiles, state, orders, &naval, &fliers);
         sea_contact::close_on_launcher(sim, rules, view, profiles, state, orders, &naval);
@@ -1632,7 +1642,6 @@ pub(crate) fn think_keeping(
                 orders.hold(ship.id);
             }
         }
-        escorts::screen(sim, rules, view, profiles, state, orders, &naval);
         air_screen::cover(sim, rules, view, profiles, state, orders, &fliers);
         sub_support::stage(sim, rules, view, profiles, state, orders, &fliers);
         sonar::direct(sim, rules, view, profiles, state, orders, &mut naval, false);
@@ -2836,7 +2845,7 @@ pub(crate) fn think_keeping(
             sim, rules, view, memory, profiles, tuning, state, orders, &strike, &priority,
             dangers, log,
         );
-        if tuning.next_gen && tuning.air_guard_ships {
+        if tuning.next_gen && tuning.air_guard_ships && tuning.turtle {
             strikes::screen_air(sim, rules, view, profiles, state, orders, &mut naval);
         }
         if tuning.next_gen && !tuning.turtle {

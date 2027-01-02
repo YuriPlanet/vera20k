@@ -907,6 +907,57 @@ fn a_safe_endpoint_across_a_gun_is_not_a_retreat() {
 
 /// Give AA ships a reachable firing position independently of the fleet's
 /// shore target. Retreat has precedence even during an interception.
+fn overrun(nearby: usize, targeting: usize, screen: usize) -> bool {
+    targeting >= 2 || nearby >= 2 && nearby > screen + 1
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn withdraw_before_a_surface_swarm_gets_a_free_volley() {
+    assert!(overrun(6, 0, 2));
+    assert!(overrun(3, 2, 3));
+    assert!(!overrun(1, 1, 1));
+    assert!(!overrun(3, 0, 2));
+}
+
+pub(super) fn protect_launchers(
+    sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles,
+    state: &mut ArmyState, orders: &mut Orders<'_>, naval: &[&Own],
+) {
+    let Some(map) = sim.zone_grid().and_then(|g| g.map_for(MovementZone::Water)) else { return };
+    for &ship in naval {
+        if ship.docked || ship.invulnerable || orders.held(ship.id) { continue; }
+        let Some(hull) = profiles.get(ship.type_id)
+            .filter(|p| escorts::battery(p) && !p.hits_submerged) else { continue };
+        let mut targeting = 0;
+        let mut arcs = Vec::new();
+        for e in view.contacts().filter(|e| e.kind == Kind::Naval && distance_sq(e.cell, ship.cell) <= 24 * 24) {
+            let Some(gun) = profiles.get(e.type_id) else { continue };
+            if weapon_between(sim, rules, e.id, ship.id).is_some_and(|w| w.spawner) { continue; }
+            let Some((at, range)) = screen_threat(sim, rules, ship, hull, e, gun) else { continue };
+            if distance_sq(at, ship.cell) > (range + 3).pow(2)
+                || !counterbattery::same_sea(sim, ship.cell, at) { continue; }
+            targeting += usize::from(sim.entities().attack_target_of(e.id)
+                .and_then(|t| t.object_id()) == Some(ship.id));
+            arcs.push((at, range + 3));
+        }
+        if arcs.len() < 2 { continue; }
+        let support = naval.iter().filter(|u| u.id != ship.id && !u.docked
+            && distance_sq(u.cell, ship.cell) <= 10 * 10
+            && profiles.get(u.type_id).is_some_and(|p| p.hits_ships && !p.only_submerged
+                && !escorts::battery(p) && u.hp > p.hp / 3)
+            && counterbattery::same_sea(sim, u.cell, ship.cell)).count();
+        if !overrun(arcs.len(), targeting, support) { continue; }
+        let Some(water) = reach_at(sim, MovementZone::Water, ship.cell) else { continue };
+        arcs.extend(firing_arcs(view, profiles, hull, true));
+        if let Some(at) = exit_course(ship.cell, &arcs, |at| water.stands(map, at.0, at.1)
+            && !orders.blocks_ground_cell(at, false)) {
+            break_away(orders, state, ship, at);
+            orders.hold(ship.id);
+        }
+    }
+}
+
 pub(super) fn screen_air(
     sim: &Simulation,
     rules: &RuleSet,
@@ -972,6 +1023,11 @@ pub(super) fn screen_air(
             .collect();
         let attacking = |e: &Seen, id| sim.entities().attack_target_of(e.id)
             .and_then(|t| t.object_id()) == Some(id);
+        // An escort assigned to a moving battery needs to close before
+        // hostile aircraft start their attack run. Prefer the existing
+        // station when two reachable batteries are at similar distances.
+        let last = state.orders.get(&ship.id).filter(|o| o.kind == MOVE)
+            .map(|o| decode_cell_key(o.target));
         let ward = protect.iter().copied().filter(|u| u.id != ship.id && !escorts.contains(&u.id)
             && super::counterbattery::same_sea(sim, ship.cell, u.cell))
             .filter_map(|u| {
@@ -982,7 +1038,10 @@ pub(super) fn screen_air(
                 let under_fire = exposed && air.iter().any(|(e, plane)|
                     attacking(e, u.id) && p.rate_vs(plane) > 0 && plane.rate_vs(hull) > 0);
                 (!p.hits_ground() || exposed || capital)
-                    .then_some(((!under_fire, !exposed, !capital, distance_sq(ship.cell, u.cell), u.id), u))
+                    .then_some(((!under_fire, !capital, !exposed,
+                        distance_sq(ship.cell, u.cell).saturating_sub(
+                            if last.is_some_and(|at| distance_sq(at, u.cell) <= 8 * 8) { 64 } else { 0 }),
+                        u.id), u))
             })
             .min_by_key(|&(key, _)| key)
             .map(|(_, u)| u);
@@ -1063,6 +1122,27 @@ pub(super) fn screen_air(
         }
         if let Some(u) = ward {
             let leash = (radius / 2).max(2);
+            // Aim a few cells ahead of the launcher. Stopping at the
+            // current position leaves the escort one survey behind it.
+            if profiles.get(u.type_id).is_some_and(escorts::battery)
+                && let Some(goal) = state.orders.get(&u.id)
+                    .filter(|o| matches!(o.kind, MOVE | ATTACK_MOVE))
+                    .map(|o| decode_cell_key(o.target))
+                && distance_sq(goal, u.cell) > 36
+            {
+                let ahead = toward(u.cell, goal, leash.min(4));
+                if distance_sq(ship.cell, ahead) > 4
+                    && let Some(at) = firing_water(ship.cell, ahead, 2, |at| {
+                        at != u.cell && wet(at) && !stations.contains(&at)
+                            && exposure(at) == 0 && safe_course(ship.cell, at, &threats, wet)
+                    })
+                {
+                    stations.insert(at);
+                    escorts.insert(u.id);
+                    orders.move_to_exact(state, ship, at);
+                    return false;
+                }
+            }
             if distance_sq(ship.cell, u.cell) <= leash*leash {
                 escorts.insert(u.id);
                 if ship.mission == Some(MissionType::Move) {
