@@ -9,6 +9,7 @@
 //! Restore the enclosing scope on error, nesting, and unwinding.
 
 use super::Seldom;
+use crate::sim::building_entry_state::BuildingEntryLatches;
 use crate::sim::combat::{rof::RearmTimer, state::LastFireFrame};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::cell::Cell;
@@ -40,6 +41,7 @@ struct Columns {
     selected: bool,
     production_start_price: i32,
     nominal_survivor: bool,
+    building_entry: BuildingEntryLatches,
 }
 
 // A standalone cold record has no enclosing row to update.
@@ -114,6 +116,27 @@ impl<'de> Deserialize<'de> for ProductionStartPriceSlot {
     }
 }
 
+#[derive(Clone, Debug, Default)]
+pub(super) struct BuildingEntrySlot;
+
+impl Serialize for BuildingEntrySlot {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        COLUMNS
+            .get()
+            .unwrap_or_default()
+            .building_entry
+            .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for BuildingEntrySlot {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let latches = BuildingEntryLatches::deserialize(deserializer)?;
+        read_column(|row| row.building_entry = latches);
+        Ok(Self)
+    }
+}
+
 /// The nominal-survivor column value at the `Seldom` field's position.
 /// Serializes the enclosing row's value; deserializes `bool` directly,
 /// as [`SelectionSlot`] does, so the traced layout keeps the original
@@ -139,7 +162,14 @@ impl<'de> Deserialize<'de> for NominalSurvivorSlot {
     }
 }
 
-pub(super) struct SavedCold<'a>(pub &'a Seldom, pub RearmTimer, pub bool, pub i32, pub bool);
+pub(super) struct SavedCold<'a>(
+    pub &'a Seldom,
+    pub RearmTimer,
+    pub bool,
+    pub i32,
+    pub bool,
+    pub BuildingEntryLatches,
+);
 
 impl Serialize for SavedCold<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -148,12 +178,20 @@ impl Serialize for SavedCold<'_> {
             selected: self.2,
             production_start_price: self.3,
             nominal_survivor: self.4,
+            building_entry: self.5,
         };
         COLUMNS.with(|cell| scoped(cell, Some(columns), || self.0.serialize(serializer)))
     }
 }
 
-pub(super) struct LoadedCold(pub Box<Seldom>, pub RearmTimer, pub bool, pub i32, pub bool);
+pub(super) struct LoadedCold(
+    pub Box<Seldom>,
+    pub RearmTimer,
+    pub bool,
+    pub i32,
+    pub bool,
+    pub BuildingEntryLatches,
+);
 
 impl<'de> Deserialize<'de> for LoadedCold {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -167,6 +205,7 @@ impl<'de> Deserialize<'de> for LoadedCold {
                     row.selected,
                     row.production_start_price,
                     row.nominal_survivor,
+                    row.building_entry,
                 ))
             })
         })

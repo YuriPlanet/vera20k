@@ -41,6 +41,7 @@ fn live_column_digests_match_individual_reads_with_holes_and_live_mission_clocks
                 store.parasite(id),
                 store.production_start_price(id),
                 store.nominal_survivor(id),
+                store.building_entry(id),
                 &sim.substrate.slave_managers,
                 &sim.substrate.spawn_managers,
                 &sim.substrate.miners,

@@ -419,6 +419,8 @@ fn saved_form_is_the_ordered_map_form() {
                     store.production_start_price(id),
                     // This store never marked a nominal survivor.
                     store.nominal_survivor(id),
+                    // Building-entry latches, as stored.
+                    store.building_entry(id),
                 ),
             )
         })

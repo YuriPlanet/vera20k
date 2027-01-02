@@ -957,8 +957,10 @@ pub struct Seldom {
     pub mind_control: Sparse<crate::sim::capture_manager_state::MindControlLink>,
     /// Foot `+0x68F..+0x691`, cleared by the Foot constructor
     /// (`0x004D33D2..0x004D33DE`) and written only by `sim::building_entry`.
-    #[serde(default)]
-    pub building_entry: crate::sim::building_entry_state::BuildingEntryLatches,
+    /// The value lives in the `EntityStore` building-entry column; this
+    /// slot keeps the released file position only.
+    #[serde(default, rename = "building_entry")]
+    wire_building_entry: save_order::BuildingEntrySlot,
     /// Shared signed Techno+0x2FC, with aircraft release/dock state where
     /// applicable. The `ammo` owner exposes the count's native mutations.
     ammo: Option<TechnoAmmo>,

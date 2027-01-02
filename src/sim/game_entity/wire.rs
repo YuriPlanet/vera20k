@@ -155,6 +155,7 @@ impl<'a> GameEntityWireRef<'a> {
         parasite: &'a crate::sim::combat::parasite_state::FootParasite,
         production_start_price: i32,
         nominal_survivor: bool,
+        building_entry: crate::sim::building_entry_state::BuildingEntryLatches,
     ) -> Self {
         let status = hot.status();
         let attachments = entity.attachments();
@@ -244,6 +245,7 @@ impl<'a> GameEntityWireRef<'a> {
                 hot.is_selected(),
                 production_start_price,
                 nominal_survivor,
+                building_entry,
             ),
             kratos_aircraft_attitude,
         }
@@ -445,6 +447,7 @@ impl GameEntityWire {
         crate::sim::combat::parasite_state::FootParasite,
         i32,
         bool,
+        crate::sim::building_entry_state::BuildingEntryLatches,
     ) {
         let production_start_price = self.seldom.3;
         let nominal_survivor = self.seldom.4;
@@ -508,6 +511,7 @@ impl GameEntityWire {
         let foot_air = (self.foot_air
             != crate::sim::game_entity::foot_air_state::FootAirState::new(self.stable_id))
         .then(|| Box::new(self.foot_air));
+        let building_entry = self.seldom.5;
         // A rare state at its default keeps no storage, so an ordinary
         // object loads without attachments.
         // Loading a store column alone must leave attachments empty.
@@ -581,6 +585,7 @@ impl GameEntityWire {
             self.parasite,
             production_start_price,
             nominal_survivor,
+            building_entry,
         )
     }
 }
@@ -597,7 +602,8 @@ mod tests {
         let encode = |e: &GameEntity,
                       parasite: &crate::sim::combat::parasite_state::FootParasite,
                       production_start_price: i32,
-                      nominal_survivor: bool| {
+                      nominal_survivor: bool,
+                      building_entry: crate::sim::building_entry_state::BuildingEntryLatches| {
             save_codec::serialize(&GameEntityWireRef::from_parts(
                 e,
                 hot,
@@ -615,14 +621,22 @@ mod tests {
                 parasite,
                 production_start_price,
                 nominal_survivor,
+                building_entry,
             ))
             .unwrap()
         };
         let round_trip = |e: &GameEntity,
                           parasite: &crate::sim::combat::parasite_state::FootParasite,
                           production_start_price: i32,
-                          nominal_survivor: bool| {
-            let bytes = encode(e, parasite, production_start_price, nominal_survivor);
+                          nominal_survivor: bool,
+                          building_entry: crate::sim::building_entry_state::BuildingEntryLatches| {
+            let bytes = encode(
+                e,
+                parasite,
+                production_start_price,
+                nominal_survivor,
+                building_entry,
+            );
             let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
             let (
                 loaded,
@@ -641,13 +655,15 @@ mod tests {
                 loaded_parasite,
                 loaded_production_start_price,
                 loaded_nominal_survivor,
+                loaded_building_entry,
             ) = restored.into_parts();
             assert_eq!(
                 encode(
                     &loaded,
                     &loaded_parasite,
                     loaded_production_start_price,
-                    loaded_nominal_survivor
+                    loaded_nominal_survivor,
+                    loaded_building_entry,
                 ),
                 bytes
             );
@@ -664,7 +680,8 @@ mod tests {
                 &entity,
                 &crate::sim::combat::parasite_state::FootParasite::UNLINKED,
                 0,
-                false
+                false,
+                crate::sim::building_entry_state::BuildingEntryLatches::default(),
             )
             .0
             .attachments
@@ -679,7 +696,13 @@ mod tests {
         parasite.mark_limbo_reselect();
         parasite.attach_eater(0);
         parasite.allocate_class(36);
-        let (mut loaded, loaded_parasite) = round_trip(&entity, &parasite, 0, false);
+        let (mut loaded, loaded_parasite) = round_trip(
+            &entity,
+            &parasite,
+            0,
+            false,
+            crate::sim::building_entry_state::BuildingEntryLatches::default(),
+        );
         assert!(loaded_parasite.class().is_some());
         assert_eq!(loaded_parasite.eater(), Some(0));
         assert!(loaded_parasite.is_paralyzed(9));
@@ -715,12 +738,14 @@ mod tests {
                 &crate::sim::combat::parasite_state::FootParasite::UNLINKED,
                 0,
                 false,
+                crate::sim::building_entry_state::BuildingEntryLatches::default(),
             ))
             .unwrap()
         };
         let bytes = encode(entity);
         let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-        let (loaded, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _) = restored.into_parts();
+        let (loaded, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _) =
+            restored.into_parts();
         assert_eq!(encode(&loaded), bytes);
         (bytes, loaded)
     }

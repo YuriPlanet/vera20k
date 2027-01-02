@@ -1458,10 +1458,8 @@ pub fn add_garrison_occupant(
         sim.sound_events
             .emit(SimSoundEvent::BuildingGarrisonedSfx { owner, world });
     }
-    if sim.houses.get(&owner).is_some_and(|house| house.is_human())
-        && let Some(pax) = sim.substrate.entities.get_mut(pax_id)
-    {
-        pax.seldom.building_entry.clear_occupy_seeks();
+    if sim.houses.get(&owner).is_some_and(|house| house.is_human()) {
+        sim.substrate.entities.clear_occupy_seeks(pax_id);
     }
     Ok(true)
 }

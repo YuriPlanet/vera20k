@@ -1802,7 +1802,7 @@ pub(in crate::sim::world) fn steady_due_handler(
             if view.module_mission_step_active {
                 return None;
             }
-            let latches = entity.seldom.building_entry;
+            let latches = entities.building_entry_at(slot);
             if latches.should_enter_absorber()
                 || latches.should_enter_occupiable()
                 || latches.should_enter_nearest_occupiable()
@@ -1963,7 +1963,7 @@ pub(in crate::sim::world) fn steady_due_handler(
             {
                 return None;
             }
-            let latches = entity.seldom.building_entry;
+            let latches = entities.building_entry_at(slot);
             if latches.should_enter_absorber()
                 || latches.should_enter_occupiable()
                 || latches.should_enter_nearest_occupiable()
@@ -3843,7 +3843,7 @@ fn foot_building_entry_head(
     let Some(entity) = substrate.entities.get(id) else {
         return false;
     };
-    let latches = entity.seldom.building_entry;
+    let latches = substrate.entities.building_entry(id);
     if latches.should_enter_absorber() {
         let _ = foot_enter_bio_reactor(
             &mut *substrate,

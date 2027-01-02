@@ -238,9 +238,7 @@ impl Simulation {
                 self.substrate.queue_crew_mission(id, mission);
             }
         }
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
-            entity.seldom.building_entry.clear_occupy_seeks();
-        }
+        self.substrate.entities.clear_occupy_seeks(id);
         if selected {
             techno_select(
                 &mut self.substrate.entities,

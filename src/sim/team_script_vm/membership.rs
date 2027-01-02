@@ -324,7 +324,7 @@ pub(crate) fn team_can_add(
     }
     let ra2 = rules.ra2();
     // `0x006EA79B..0x006EA7A4`: one seeking a building's entry.
-    if !ra2 && entity.seeking_building_entry() {
+    if !ra2 && entities.building_entry(entity_id).seeking() {
         return None;
     }
     if !ra2 && (entity.drain.target().is_some() || entity.bunker.link().installed_in().is_some()) {

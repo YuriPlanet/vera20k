@@ -369,10 +369,6 @@ impl GameEntity {
         self.seldom.kill_record.killer()
     }
 
-    pub fn should_enter_occupiable_for_test(&self) -> bool {
-        self.seldom.building_entry.should_enter_occupiable()
-    }
-
     pub fn base_defense_cooldown_for_test(&self) -> crate::sim::timer::CdTimer {
         self.seldom.base_defense_response.cooldown()
     }

@@ -1720,6 +1720,60 @@ fn production_start_price_is_owned_only_by_the_entity_store_column() {
     }
 }
 
+/// Building-entry latches live only in the `Columns` column
+/// (`sim/entity_store/building_entry.rs`). `Seldom` no longer carries
+/// them: the `wire_building_entry` slot in `game_entity_state.rs`
+/// keeps only the released file position, and `save_order.rs`'s
+/// `BuildingEntrySlot` shuttles the value through the column store.
+/// `walks.rs` `LiveSlot::building_entry` is a delegate to the column,
+/// and `building_entry_state.rs` owns the pure state's own methods;
+/// the store module is their only production caller for the column.
+#[test]
+fn building_entry_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if file.rel.as_str() == "sim/game_entity_state.rs" {
+            assert!(
+                !production.contains("\n    building_entry:")
+                    && !production.contains(".building_entry"),
+                "{} still references Seldom.building_entry",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        // `walks.rs` `LiveSlot::building_entry` is a delegate, and
+        // `building_entry_state.rs` owns the pure state's accessors.
+        if file.rel.as_str() != "sim/entity_store/building_entry.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "sim/building_entry_state.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn building_entry(",
+                "fn building_entry_at(",
+                "fn get_mut_with_building_entry(",
+                "fn get_mut_with_mission_and_building_entry(",
+                "fn set_seek_absorber(",
+                "fn set_seek_occupiable(",
+                "fn set_nearest_occupiable_seek(",
+                "fn clear_occupy_seeks(",
+                "fn clear_absorber_seek(",
+                "fn set_building_entry_for_test(",
+                "fn seeking_building_entry(",
+                "seldom.building_entry",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
 /// Cloak state lives only in the `Columns` column
 /// (`sim/entity_store/cloak.rs`). `GameEntity` and `Attachments` no
 /// longer carry a cloak field, and no other production file defines a

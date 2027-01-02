@@ -138,7 +138,7 @@ impl GameEntity {
                 spawn_owner_id: Default::default(),
                 airstrike: Sparse::default(),
                 mind_control: Default::default(),
-                building_entry: Default::default(),
+                wire_building_entry: Default::default(),
                 ammo: None,
                 ammo_reload_timer: crate::sim::timer::CdTimer::started(
                     construction_frame as i32,

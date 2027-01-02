@@ -108,6 +108,7 @@ pub(super) fn hash_entity(
     parasite: &vera20k_sim_world::sim::combat::parasite_state::FootParasite,
     production_start_price: i32,
     nominal_survivor: bool,
+    building_entry: vera20k_sim_world::sim::building_entry_state::BuildingEntryLatches,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -240,9 +241,9 @@ pub(super) fn hash_entity(
         b"foot-pending-entry-500".hash(hasher);
         pending.hash(hasher);
     }
-    if entity.seldom.building_entry.seeking() {
+    if building_entry.seeking() {
         b"foot-building-entry-68f-690".hash(hasher);
-        entity.seldom.building_entry.hash(hasher);
+        building_entry.hash(hasher);
     }
     let latches = entity.house_tracking_latches();
     if entity.seldom.phobos_placement != Default::default() {

@@ -38,6 +38,7 @@ use vera20k_sim_storage::sim::slots::Slots;
 
 mod berserk;
 mod blocker_changes;
+mod building_entry;
 mod classes;
 mod cloak;
 mod components;
@@ -241,6 +242,11 @@ struct Columns {
     /// `insert` installs it and a load transfers the wire's value by
     /// move.
     nominal_survivor: Vec<bool>,
+    /// Building-entry latches (`Foot +0x68F..+0x691`), slot-aligned
+    /// with `slots.ids()`. A dense value column: all-`false` is a
+    /// real value. `insert` installs `Default::default()` and a
+    /// load transfers the wire's value by move through `put`.
+    building_entry: Vec<crate::sim::building_entry_state::BuildingEntryLatches>,
 }
 
 /// Only the entity store decides which mutations affect each reader.

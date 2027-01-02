@@ -1683,6 +1683,7 @@ fn entity_digest(
         parasite,
         production_start_price,
         nominal_survivor,
+        slot.building_entry(),
         slave_managers,
         spawn_managers,
         miners,

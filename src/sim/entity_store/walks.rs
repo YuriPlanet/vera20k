@@ -159,6 +159,12 @@ impl<'a> LiveSlot<'a> {
     pub fn nominal_survivor(&self) -> bool {
         self.store.nominal_survivor_at(self.slot)
     }
+
+    /// The object's building-entry latches, by value.
+    #[inline]
+    pub fn building_entry(&self) -> crate::sim::building_entry_state::BuildingEntryLatches {
+        self.store.building_entry_at(self.slot)
+    }
 }
 
 impl EntityStore {
