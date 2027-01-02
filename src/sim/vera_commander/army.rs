@@ -1517,6 +1517,8 @@ pub(crate) fn think_keeping(
         deploy_infantry(sim, view, profiles, tuning, state, orders, log);
     }
     if tuning.next_gen && state.mode != Mode::Retreat {
+        tactics::ground_guns::sustain(sim, view, profiles, state, orders, &mut resting);
+        tactics::ground_guns::pursuit(sim, view, profiles, state, orders, &mut resting);
         sniper::kite(sim, view, profiles, state, orders);
     }
     if tuning.next_gen && !tuning.turtle {

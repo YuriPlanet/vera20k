@@ -757,9 +757,17 @@ pub(in super::super) fn breach(
     sim: &Simulation, view: &View, profiles: &Profiles, state: &mut ArmyState,
     orders: &mut Orders<'_>, group: &[&Own],
 ) {
+    try_breach(sim,view,profiles,state,orders,group,None);
+}
+
+fn try_breach(
+    sim: &Simulation, view: &View, profiles: &Profiles, state: &mut ArmyState,
+    orders: &mut Orders<'_>, group: &[&Own], current: Option<u64>,
+) {
     let Some(grid) = sim.zone_grid() else { return };
     if group.len() < 3 { return; }
     for post in view.contacts().filter(|e| e.kind.building() && !e.invulnerable && e.hp > 0) {
+        if current.is_some_and(|id| id != post.id) {continue;}
         let Some(tower) = profiles.get(post.type_id) else { continue };
         if !tower.hits_land || tower.occupy_fire || tower.ground_range <= 0 { continue; }
         let mut team = Vec::new();
@@ -802,7 +810,7 @@ pub(in super::super) fn breach(
             committed |= state.orders.get(&u.id).is_some_and(|o| o.kind == ATTACK && o.target == post.id);
             team.push(u);
         }
-        if !blocked || team.len() < if committed { 3 } else { 4 } { continue; }
+        if !(blocked || current.is_some()) || team.len() < if committed { 3 } else { 4 } { continue; }
         let hulls: Vec<_> = team.iter().filter_map(|u| profiles.get(u.type_id)).collect();
         let mut incoming = 0i64;
         for e in view.contacts() {
@@ -828,9 +836,134 @@ pub(in super::super) fn breach(
             incoming = incoming.saturating_add(rate.max(0));
         }
         let frames = i64::from(closing) + 60 + (i64::from(post.hp)*1000 + fire - 1) / fire;
-        if incoming.saturating_mul(frames) > hp * 300 { continue; }
+        let budget = if current.is_some() { 400 } else { 300 };
+        if incoming.saturating_mul(frames) > hp * budget { continue; }
         orders.attack(state, &team, post);
         for u in team { orders.hold(u.id); }
         return;
+    }
+}
+
+/// The engine can continue an area-guard pursuit after the target has
+/// moved away. Check the next few cells before following it into guns
+/// this unit cannot answer. Explicit assault and delivery jobs own their
+/// approach separately.
+pub(in super::super) fn pursuit(
+    sim: &Simulation,
+    view: &View,
+    profiles: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    assigned: &mut BTreeSet<u64>,
+) {
+    let mut contacts = None;
+    for u in view.army() {
+        if !matches!(u.kind, Kind::Vehicle | Kind::Infantry)
+            || u.docked
+            || u.deployed
+            || u.invulnerable
+            || u.deploy_transitioning
+            || u.airborne
+            || assigned.contains(&u.id)
+            || orders.held(u.id)
+            || u.mission != Some(MissionType::AreaGuard)
+        {
+            continue;
+        }
+        let Some(unit) = sim.entities().get(u.id) else { continue };
+        let target = sim.entities().attack_target_of(u.id).and_then(|t| view.contact(t.object_id()?));
+        let next = target.map(|e| e.cell).or_else(|| match unit.navigation.nav_com()? {
+            crate::sim::components::NavTargetRef::Cell { rx, ry } => Some((rx, ry)),
+            _ => None,
+        });
+        let Some(next) = next else { continue };
+        let Some(gun) = fighting_profile(profiles, u) else { continue };
+        if gun.speed <= 0
+            || !gun.hits_ground()
+            || gun.flies
+            || gun.naval
+            || gun.parasite
+            || gun.repairs()
+            || gun.ground_range <= 0
+            || target.is_some_and(|e| {
+                e.kind.building()
+                    || profiles.get(e.type_id).is_some_and(|p| {
+                        gun.rate_vs(p) > 0
+                            && distance_sq(u.cell, e.cell)
+                                <= gun.damaging_range[p.armor].clamp(0, 64).pow(2)
+                    })
+            })
+        {
+            continue;
+        }
+        let step = toward(u.cell, next, isqrt(distance_sq(u.cell, next)).min(4));
+        if step == u.cell {
+            continue;
+        }
+        let (index, radius) = contacts.get_or_insert_with(|| {
+            let mut max = 0;
+            let index = super::super::super::view::ContactGrid::new(view.contacts().inspect(|e| {
+                if let Some(p) = profiles.get(e.type_id) {
+                    max = max.max(p.ground_range);
+                }
+            }));
+            (index, max.clamp(1, 64) + 5)
+        });
+        let mut fire = Vec::new();
+        for e in index.within(u.cell, *radius) {
+            let Some(enemy) = profiles.get(e.type_id) else { continue };
+            let r = enemy.damaging_range[gun.armor].clamp(0, 64);
+            if e.hp <= 0
+                || r <= 0
+                || enemy.rate_vs(gun) <= 0
+                || enemy.flies
+                || distance_sq(step, e.cell) >= distance_sq(u.cell, e.cell)
+                || distance_sq(step, e.cell) > (r + 1) * (r + 1)
+                || (!e.invulnerable && gun.rate_vs(enemy) > 0 && gun.damaging_range[enemy.armor] >= r)
+            {
+                continue;
+            }
+            fire.push(Threat { at: e.cell, range: r + 4 });
+        }
+        if let Some(back) = FixedFire(fire).withdraw(sim, profiles, orders, u, view.base_center) {
+            orders.move_to_exact(state, u, back);
+            orders.hold(u.id);
+            assigned.insert(u.id);
+        }
+    }
+}
+
+/// Re-evaluate the units already attacking one defense before ordinary
+/// staging can split the group. New attacks still need the full column.
+pub(in super::super) fn sustain(
+    sim: &Simulation,
+    view: &View,
+    profiles: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    assigned: &mut BTreeSet<u64>,
+) {
+    let mut teams = BTreeMap::<u64, Vec<&Own>>::new();
+    for u in view
+        .army()
+        .filter(|u| u.kind == Kind::Vehicle && !u.docked && !orders.held(u.id) && !assigned.contains(&u.id))
+    {
+        let Some(last) = state.orders.get(&u.id).filter(|o| o.kind == ATTACK) else { continue };
+        if view.frame.saturating_sub(last.frame) > 600
+            || !view.contact(last.target).is_some_and(|e| {
+                e.kind.building()
+                    && profiles.get(e.type_id).is_some_and(|p| p.hits_land && p.ground_range > 0)
+            })
+        {
+            continue;
+        }
+        teams.entry(last.target).or_default().push(u);
+    }
+    for (site, team) in teams {
+        if team.len() < 3 {
+            continue;
+        }
+        try_breach(sim, view, profiles, state, orders, &team, Some(site));
+        assigned.extend(team.iter().filter(|u| orders.held(u.id)).map(|u| u.id));
     }
 }
