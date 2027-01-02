@@ -2153,7 +2153,7 @@ pub fn phobos_shp_condition_image_types(rules: Option<&RuleSet>) -> Vec<&str> {
             let voxel = rules
                 .art()
                 .resolve_metadata_entry(&target.id, &target.image)
-                .map_or(true, |entry| entry.voxel);
+                .is_some_and(|entry| entry.voxel);
             if !voxel
                 && !result
                     .iter()

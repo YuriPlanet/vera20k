@@ -902,10 +902,11 @@ Turret=no
 #[test]
 fn phobos_condition_image_targets_are_seeded_in_shp_and_vxl_atlases() {
     let ini = IniFile::from_str(
-        "[General]\nPhobos=yes\n[VehicleTypes]\n0=TANK\n1=VXLDMG\n2=SHPDMG\n3=WATERDMG\n\
+        "[General]\nPhobos=yes\n[VehicleTypes]\n0=TANK\n1=VXLDMG\n2=SHPDMG\n3=WATERDMG\n4=NOARTDMG\n\
          [TANK]\nStrength=400\nImage.ConditionYellow=VXLDMG\nImage.ConditionRed=SHPDMG\n\
-         WaterImage.ConditionYellow=WATERDMG\n\
-         [VXLDMG]\nStrength=100\n[SHPDMG]\nStrength=100\n[WATERDMG]\nStrength=100\n",
+         WaterImage.ConditionYellow=WATERDMG\nWaterImage.ConditionRed=NOARTDMG\n\
+         [VXLDMG]\nStrength=100\n[SHPDMG]\nStrength=100\n[WATERDMG]\nStrength=100\n\
+         [NOARTDMG]\nStrength=100\n",
     );
     let art = IniFile::from_str(
         "[TANK]\nVoxel=yes\n[VXLDMG]\nVoxel=yes\n[SHPDMG]\nVoxel=no\n[WATERDMG]\nVoxel=no\n",
@@ -916,10 +917,12 @@ fn phobos_condition_image_targets_are_seeded_in_shp_and_vxl_atlases() {
     let variants = unit_atlas_variants("TANK", Some(&rules));
     assert!(variants.iter().any(|name| name == "VXLDMG"));
     assert!(!variants.iter().any(|name| name == "SHPDMG"));
+    assert!(!variants.iter().any(|name| name == "NOARTDMG"));
 
     let shp_types = crate::render::sprite_atlas::phobos_shp_condition_image_types(Some(&rules));
     assert!(shp_types.iter().any(|name| *name == "SHPDMG"));
     assert!(shp_types.iter().any(|name| *name == "WATERDMG"));
+    assert!(shp_types.iter().any(|name| *name == "NOARTDMG"));
     assert!(!shp_types.iter().any(|name| *name == "VXLDMG"));
 }
 

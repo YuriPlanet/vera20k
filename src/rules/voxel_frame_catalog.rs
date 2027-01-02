@@ -101,7 +101,7 @@ pub fn unit_atlas_variants(type_id: &str, rules: Option<&RuleSet>) -> Vec<String
             let voxel = rules
                 .art()
                 .resolve_metadata_entry(&target.id, &target.image)
-                .map_or(true, |entry| entry.voxel);
+                .is_some_and(|entry| entry.voxel);
             if voxel
                 && !variants
                     .iter()
