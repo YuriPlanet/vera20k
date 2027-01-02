@@ -281,6 +281,33 @@ impl Simulation {
         query: CellActionQuery,
         rules: &RuleSet,
     ) -> Result<MoveAction, String> {
+        self.cell_move_action_at_level_with(control, viewer, id, cell, None, query, rules)
+    }
+
+    fn crossing_level(&self, cell: (u16, u16), level: Option<i16>) -> Option<i16> {
+        level.filter(|_| {
+            self.resolved_terrain()
+                .and_then(|terrain| terrain.bridge_spans())
+                .is_some_and(|spans| spans.column(cell).len() > 1)
+        })
+    }
+
+    /// The cursor, move flash and order all ask about the same surface.
+    pub fn cell_move_action_at_level_with(
+        &self,
+        control: &ControlProjection<'_>,
+        viewer: InternedId,
+        id: u64,
+        cell: (u16, u16),
+        deck_level: Option<i16>,
+        query: CellActionQuery,
+        rules: &RuleSet,
+    ) -> Result<MoveAction, String> {
+        if let Some(level) = deck_level
+            && !self.accepts_deck_move(id, cell, level)
+        {
+            return Ok(MoveAction::NoMove);
+        }
         cell_move_action_with(
             self.playfield_bounds(),
             self.object_placement_scope_depth(),
@@ -304,7 +331,7 @@ impl Simulation {
             viewer,
             id,
             cell,
-            None,
+            self.crossing_level(cell, deck_level),
             query,
             rules,
         )
@@ -1583,11 +1610,7 @@ impl Simulation {
             return Ok(None);
         }
         // Only a crossing needs to disambiguate the ordinary cell query.
-        let deck_level = deck_level.filter(|_| {
-            self.resolved_terrain()
-                .and_then(|terrain| terrain.bridge_spans())
-                .is_some_and(|spans| spans.column(clicked).len() > 1)
-        });
+        let deck_level = self.crossing_level(clicked, deck_level);
         cell_click_destination_with(
             self.playfield_bounds(),
             self.playfield_size_height(),
@@ -1805,6 +1828,7 @@ pub fn cell_click_flashes_move(
         viewer,
         id,
         clicked,
+        None,
         shift,
         rules,
     )
@@ -1817,6 +1841,7 @@ impl Simulation {
         viewer: InternedId,
         id: u64,
         clicked: (u16, u16),
+        deck_level: Option<i16>,
         shift: bool,
         rules: &RuleSet,
     ) -> Result<bool, String> {
@@ -1843,6 +1868,7 @@ impl Simulation {
             viewer,
             id,
             clicked,
+            self.crossing_level(clicked, deck_level),
             shift,
             rules,
         )
@@ -1872,6 +1898,7 @@ pub fn cell_click_flashes_move_with(
     viewer: InternedId,
     id: u64,
     clicked: (u16, u16),
+    deck_level: Option<i16>,
     shift: bool,
     rules: &RuleSet,
 ) -> Result<bool, String> {
@@ -1898,7 +1925,7 @@ pub fn cell_click_flashes_move_with(
         viewer,
         id,
         clicked,
-        None,
+        deck_level,
         CellActionQuery {
             mouse_over: false,
             shift,
@@ -3110,7 +3137,6 @@ fn resolve_foot_cell_click(
     };
     let special = in_air || click.mover.special_type;
     let source_bridge = map.source_bridge(&click.mover)?;
-    let point = clicked_coordinate(cells, click.clicked, click.deck_level)?;
     let shrouded = crate::sim::vision::coordinate_is_shrouded(cells, point, &open)?;
     let unrestricted = special && click.action == 2;
     let clicked =
