@@ -812,6 +812,13 @@ fn siege_in_range(enemy: &Seen, view: &View, profiles: &Profiles) -> bool {
 fn enemy_cluster(
     view: &View, profiles: &Profiles, ships: bool, adaptive: bool, available: impl Fn(u64) -> bool,
 ) -> Option<((u16, u16), i64, usize)> {
+    cluster_in_square(view, profiles, ships, adaptive, false, available)
+}
+
+fn cluster_in_square(
+    view: &View, profiles: &Profiles, ships: bool, adaptive: bool, landing: bool,
+    available: impl Fn(u64) -> bool,
+) -> Option<((u16, u16), i64, usize)> {
     // Tally each cell once. Score the nine cells around each tank,
     // keeping friendly fire exclusions and a total tie break by cell.
     use vera20k_util::util::lookup_hash::LookupMap;
@@ -839,6 +846,17 @@ fn enemy_cluster(
     if cells.is_empty() {
         return None;
     }
+    // The center of a partially filled landing square may be empty.
+    // A click there still catches all four corners. Keep the legacy search.
+    if landing {
+        let gaps: Vec<_> = cells.keys().copied().flat_map(grid::square)
+            .filter(|&center| !cells.contains_key(&center) && grid::square(center)
+                .filter(|c| cells.contains_key(c)).take(2).count() == 2)
+            .collect();
+        for center in gaps {
+            cells.entry(center).or_default();
+        }
+    }
     for unit in view.own.iter().filter(|u| !u.kind.building()) {
         cells.entry(unit.cell).or_default().2 = true;
     }
@@ -852,7 +870,7 @@ fn enemy_cluster(
     cells
         .iter()
         .filter_map(|(&(x, y), &(_, count, _))| {
-            if count == 0 {
+            if count == 0 && !landing {
                 return None;
             }
             let (mut value, mut tanks) = (0, 0);
@@ -872,10 +890,10 @@ fn enemy_cluster(
             // Score miners at replacement cost against the same cast
             // budget as tanks. Only a siege in progress bypasses it.
             let floor = if siege { 1 } else if ships { 2000 } else { MIN_CLUSTER_VALUE };
-            (value >= floor).then_some((siege, value, tanks, std::cmp::Reverse((x, y))))
+            (value >= floor).then_some((siege, value, tanks, count > 0, std::cmp::Reverse((x, y))))
         })
         .max()
-        .map(|(_, value, count, std::cmp::Reverse(cell))| (cell, value, count))
+        .map(|(_, value, count, _, std::cmp::Reverse(cell))| (cell, value, count))
 }
 
 fn is_pure_water_3x3(sim: &Simulation, center: (u16, u16)) -> bool {

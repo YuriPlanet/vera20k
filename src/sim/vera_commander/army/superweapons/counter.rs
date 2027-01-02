@@ -270,6 +270,102 @@ pub(super) fn shield_site(
     None
 }
 
+// A timer reset wakes the defense, but never reveals the other player's
+// destination. Only spend a charge on a visible, vulnerable formation
+// already in range of one of our buildings.
+fn intercept(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    profiles: &Profiles,
+    memory: &Memory,
+    arrivals: &[InternedId],
+) -> Option<(Cell, Cell)> {
+    let assets: Vec<_> = view.own.iter()
+        .filter(|b| b.kind.building() && b.hp > 0 && !b.invulnerable)
+        .filter(|b| sim.interner().object_type(b.type_id, rules).is_some_and(|t| !t.wall))
+        .filter_map(|b| Some((b.cell, profiles.get(b.type_id)?)))
+        .collect();
+    let threats: BTreeSet<_> = view.contacts()
+        .filter(|e| arrivals.contains(&e.owner) && !e.invulnerable && !e.on_bridge)
+        .filter(|e| profiles.get(e.type_id).is_some_and(is_sinkable_enemy_vehicle))
+        .filter(|e| assets.iter().any(|&(cell, asset)| threatens(sim, profiles, e, cell, asset)))
+        .map(|e| e.id)
+        .collect();
+    if threats.len() < 2 {
+        return None;
+    }
+    let group = cluster_in_square(view, profiles, false, true, true, |id| threats.contains(&id))?;
+    if group.2 < 2 {
+        return None;
+    }
+    let ((src, _, _), dest, _) = removal(sim, rules, view, memory, profiles, group, true)?;
+    Some((src, dest))
+}
+
+// A new charge can mean construction or power restoration as well as
+// firing. Ignore the first charge. The ordinary strategic pass still
+// scores older threats and other uses for the weapon.
+fn retry(age: i32, span: i32) -> bool {
+    (1..=span).contains(&age) && (age - 1) % 4 == 0
+}
+
+pub(super) fn respond(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    effects: &mut crate::sim::world::FrameEffects<'_>,
+) -> bool {
+    use crate::sim::commander_bridge::plans_strikes;
+    use SuperWeaponKind::{ChronoSphere, IronCurtain};
+    let frame = sim.session().binary_frame() as i32;
+    let mut arrivals = Vec::new();
+    let mut shield = false;
+    for (&owner, list) in sim.super_weapons() {
+        for (&id, sw) in list {
+            if !sw.is_active() || sw.is_ready() || sw.ready_tick() < 0 || sw.charge_start_tick() <= 0 {
+                continue;
+            }
+            let age = frame.saturating_sub(sw.charge_start_tick());
+            match rules.super_weapon(sim.interner().resolve(id)).map(|s| s.kind) {
+                Some(ChronoSphere) if retry(age, LEAD * 2) => arrivals.push(owner),
+                Some(IronCurtain) if retry(age, rules.general.iron_curtain_duration) => shield = true,
+                _ => {}
+            }
+        }
+    }
+    if arrivals.is_empty() && !shield {
+        return false;
+    }
+    let mut spawned = false;
+    for index in 0..sim.houses().order().len() {
+        let owner = sim.houses().order()[index];
+        let curtain = shield.then(|| find_ready_super(sim, rules, owner, IronCurtain)).flatten();
+        let sphere = (!arrivals.is_empty()).then(|| find_ready_super(sim, rules, owner, ChronoSphere)).flatten();
+        if (sphere.is_none() && curtain.is_none()) || !plans_strikes(sim, rules, owner) {
+            continue;
+        }
+        let profiles = Profiles::new(sim.interner(), rules);
+        let Some(view) = View::read(sim, rules, &profiles, owner, true, true) else { continue };
+        let mut orders = Orders::new(owner, sim.session().tick(), view.frame);
+        if let Some((id, sw)) = sphere
+            && let Some(warp) = find_chrono_warp(sim, rules, sw)
+            && let Some(state) = sim.houses().get(&owner).and_then(|h| h.vera_commander())
+            && let Some((src, dest)) = intercept(sim, rules, &view, &profiles, &state.memory, &arrivals)
+        {
+            orders.launch_super_weapon(id, src);
+            orders.launch_super_weapon(warp, dest);
+        } else if let Some((id, _)) = curtain
+            && let Some(cell) = shield_site(sim, rules, &view, &profiles)
+        {
+            orders.launch_super_weapon(id, cell);
+        } else {
+            continue;
+        }
+        spawned |= sim.apply_house_order_groups(orders.into_groups(), rules, effects);
+    }
+    spawned
+}
+
 fn slots(center: Cell) -> impl Iterator<Item = Cell> {
     [-3i16, 0, 3].into_iter().flat_map(move |x| {
         [-3i16, 0, 3].into_iter().filter_map(move |y| {

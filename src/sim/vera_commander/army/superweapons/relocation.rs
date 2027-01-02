@@ -72,7 +72,8 @@ pub(super) fn removal(
                     (i32::from(e.cell.1) - i32::from(src.1)) as i16,
                 ));
             }
-        } else if (water && p.naval && p.kind == Kind::Naval) || (!water && is_sinkable_enemy_vehicle(p)) {
+        } else if (water && p.naval) || (!water && is_sinkable_enemy_vehicle(p)) {
+            // An unarmed vessel can also be crushed by an incoming tank.
             if targets.insert(e.cell, i64::from(p.cost.max(0))).is_some() {
                 blocked.insert(e.cell);
             }
