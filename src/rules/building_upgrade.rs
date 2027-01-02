@@ -229,18 +229,13 @@ impl BuildingUpgradeRules {
             }
         });
         // Phobos copies the first PowersUp.Buildings host into the legacy
-        // PowersUpBuilding when it is empty, and appends a legacy host to the
-        // list when it is not already present.
+        // PowersUpBuilding when it is empty. The reverse append runs after
+        // every rules layer, in `finish_host_fields`, where the legacy host
+        // is checked against the registered BuildingTypes (Phobos `Find`).
         if self.host.is_empty() {
             if let Some(first) = self.hosts.first() {
                 self.host = first.clone();
             }
-        } else if !self
-            .hosts
-            .iter()
-            .any(|h| h.eq_ignore_ascii_case(&self.host))
-        {
-            self.hosts.push(self.host.clone());
         }
         self.level = section.read_int("PowersUpToLevel", self.level);
         self.slots = section.read_int("Upgrades", self.slots);
@@ -504,11 +499,12 @@ mod tests {
     #[test]
     fn phobos_host_list_keeps_unknown_tokens_and_folds_first_raw_host() {
         let layers = RulesLayerStack::new(IniFile::from_str(
-            "[General]\nPhobos=yes\n[BuildingTypes]\n0=HOST\n1=LIST\n2=LEGACY\n3=MIXED\n\
+            "[General]\nPhobos=yes\n[BuildingTypes]\n0=HOST\n1=LIST\n2=LEGACY\n3=MIXED\n4=SAME\n\
              [HOST]\nStrength=100\n\
              [LIST]\nStrength=100\nPowersUp.Buildings=NO_SUCH_HOST,HOST\n\
              [LEGACY]\nStrength=100\nPowersUpBuilding=NO_SUCH_LEGACY\nPowersUp.Buildings=HOST\n\
-             [MIXED]\nStrength=100\nPowersUp.Buildings=NO_SUCH_A,NO_SUCH_B,HOST\n",
+             [MIXED]\nStrength=100\nPowersUp.Buildings=NO_SUCH_A,NO_SUCH_B,HOST\n\
+             [SAME]\nStrength=100\nPowersUpBuilding=NO_SUCH_SAME\nPowersUp.Buildings=NO_SUCH_SAME,HOST\n",
         ));
         let rules = RuleSet::from_rules_layers(&layers).unwrap();
 
@@ -519,11 +515,24 @@ mod tests {
 
         let legacy = rules.object("LEGACY").unwrap().building_upgrade();
         assert_eq!(legacy.host(), Some("NO_SUCH_LEGACY"));
+        assert_eq!(
+            legacy.hosts(),
+            ["HOST"],
+            "an invalid legacy host is not appended to the host list"
+        );
         assert!(legacy.matches_host("HOST"));
 
         let mixed = rules.object("MIXED").unwrap().building_upgrade();
         assert_eq!(mixed.host(), Some("NO_SUCH_A"));
         assert_eq!(mixed.hosts(), ["NO_SUCH_A", "NO_SUCH_B", "HOST"]);
+
+        let same = rules.object("SAME").unwrap().building_upgrade();
+        assert_eq!(same.host(), Some("NO_SUCH_SAME"));
+        assert_eq!(
+            same.hosts(),
+            ["NO_SUCH_SAME", "HOST"],
+            "an unknown token authored by PowersUp.Buildings is kept once"
+        );
     }
 
     #[test]
