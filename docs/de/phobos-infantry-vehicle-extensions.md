@@ -27,7 +27,10 @@ deaktiviert, wenn Phobos nicht aktiv ist.
   Einträge fallen auf die einfache Zustands-FLH und dann auf die Waffen-FLH
   zurück. Mehrwaffen-Infanterie nutzt `ProneWeapon%dFLH.BurstN` bzw.
   `DeployedWeapon%dFLH.BurstN`, sonst die Primary/Secondary-Schlüssel;
-  `Elite`-Präfixe behalten ihre Elite-Tabellen.
+  `Elite`-Präfixe behalten ihre Elite-Tabellen. Burst-Schlüssel werden ab
+  `Burst0` fortlaufend gelesen; der erste Index ohne Basis- und Elite-Schlüssel
+  beendet die Tabelle der Waffe, und ein nur elitärer Eintrag hinterlässt im
+  Basisplatz die Nullkoordinate.
 - `Convert.Deploy=` / `Convert.Undeploy=` konvertieren einen Deployer nach
   Abschluss der Deploy-/Undeploy-Sequenz. Hat ein `Deployer=yes`-Infanterist
   `Convert.Deploy=` und eine leere Deploy-Sequenz, konvertiert Mission_Unload
@@ -79,8 +82,11 @@ deaktiviert, wenn Phobos nicht aktiv ist.
 - `FireUp=` / `FireUp.ResetInRetarget=` (ART, Standard `-1`, `true`) steuern
   die Feuerschussanimation turmloser SHP-Fahrzeuge: Der native Feuerschuss-
   Zähler läuft vor dem Schuss und wartet auf die `FireUp`-Bildnummer. Eine
-  Einheit ohne `OpportunityFire` bricht die Animation beim Fahren ab; bei
-  Zielwechsel entscheidet `FireUp.ResetInRetarget`.
+  Einheit ohne `OpportunityFire` bricht die Animation beim Fahren ab. Bei einem
+  nichtleeren Ziel setzt `FireUp.ResetInRetarget` den Zähler zurück, ebenso ein
+  Ziel außerhalb der Reichweite der gewählten Waffe; ein leeres Ziel allein
+  setzt ihn nicht zurück. Die Rücksetzung gilt für alle turmlosen Einheiten und
+  verlangt kein `FireUp=`.
 - `Deploy.SkipPassengerUnload=`, `Deploy.NoPassenger=`,
   `Deploy.NoTiberium=` erlauben Deploy-Fahrzeugen mit Passagieren, den
   Passagier-Ausstieg zu überspringen; `Deploy.NoTiberium=` verhindert das

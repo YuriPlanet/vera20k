@@ -8,6 +8,8 @@
 //! RESIDUAL: the separate WeaponStruct+18 TurretLocked firing gate remains
 //! documented beside movement/turret.rs; geometry does not implement it.
 
+use std::collections::BTreeMap;
+
 use super::{flh::Flh, ini_parser::IniSection, object_type::WEAPON_SLOT_COUNT};
 
 /// TechnoCtor7116E6..71173A zeros both arrays, including these signed fields.
@@ -293,9 +295,8 @@ impl WeaponOffsets {
                 if index.to_string() != suffix || index >= count {
                     continue;
                 }
-                let offset = crate::rules::phobos_switch::phobos_read(|| {
-                    art.read_phobos_int(key, 0)
-                });
+                let offset =
+                    crate::rules::phobos_switch::phobos_read(|| art.read_phobos_int(key, 0));
                 if offset == 0 {
                     continue;
                 }
@@ -529,10 +530,7 @@ impl WeaponOffsets {
         let weapon_slot = usize::try_from(weapon_index).ok()?;
         let burst = usize::try_from(burst_index).ok()?;
         let lookup = |entries: &[(usize, usize, [i32; 3])]| {
-            entries
-                .binary_search_by_key(&(weapon_slot, burst), |&(w, b, _)| (w, b))
-                .ok()
-                .map(|idx| Flh::from(entries[idx].2))
+            burst_flh_entry(entries, weapon_slot, burst).map(Flh::from)
         };
         if use_elite {
             lookup(&self.elite_burst_flhs).or_else(|| lookup(&self.burst_flhs))
@@ -556,7 +554,10 @@ impl WeaponOffsets {
         for (key, target) in [
             ("PronePrimaryFireFLH", &mut self.prone_primary_fire_flh),
             ("ProneSecondaryFireFLH", &mut self.prone_secondary_fire_flh),
-            ("DeployedPrimaryFireFLH", &mut self.deployed_primary_fire_flh),
+            (
+                "DeployedPrimaryFireFLH",
+                &mut self.deployed_primary_fire_flh,
+            ),
             (
                 "DeployedSecondaryFireFLH",
                 &mut self.deployed_secondary_fire_flh,
@@ -662,10 +663,7 @@ impl WeaponOffsets {
             return None;
         }
         let (base_entries, elite_entries) = if deployed {
-            (
-                &self.deployed_burst_flhs,
-                &self.elite_deployed_burst_flhs,
-            )
+            (&self.deployed_burst_flhs, &self.elite_deployed_burst_flhs)
         } else if crawling {
             (&self.prone_burst_flhs, &self.elite_prone_burst_flhs)
         } else {
@@ -674,10 +672,7 @@ impl WeaponOffsets {
         let weapon_slot = usize::try_from(weapon_index).ok()?;
         let burst = usize::try_from(burst_index).ok()?;
         let lookup = |entries: &[(usize, usize, [i32; 3])]| {
-            entries
-                .binary_search_by_key(&(weapon_slot, burst), |&(w, b, _)| (w, b))
-                .ok()
-                .map(|idx| Flh::from(entries[idx].2))
+            burst_flh_entry(entries, weapon_slot, burst).map(Flh::from)
         };
         // `ParseBurstFLHs` copies a base entry into the elite table when the
         // Elite key is absent.
@@ -726,28 +721,55 @@ impl WeaponOffsets {
         base_table: &mut Vec<(usize, usize, [i32; 3])>,
         elite_table: &mut Vec<(usize, usize, [i32; 3])>,
     ) {
-        let mut parsed: Vec<(bool, usize, usize, String)> = Vec::new();
+        let mut authored: BTreeMap<(bool, usize, usize), &str> = BTreeMap::new();
         for key in art.keys() {
             if let Some((elite, weapon_slot, burst_index)) =
                 parse_burst_flh_key(key, uses_numbered, numbered_count, prefix)
             {
-                parsed.push((elite, weapon_slot, burst_index, key.to_owned()));
+                authored.insert((elite, weapon_slot, burst_index), key);
             }
         }
-        for (elite, weapon_slot, burst_index, key) in parsed {
-            let table = if elite { &mut *elite_table } else { &mut *base_table };
-            let pos = table.binary_search_by_key(&(weapon_slot, burst_index), |&(w, b, _)| (w, b));
-            let existing = pos.ok().map(|idx| table[idx].2);
-            let value = crate::rules::phobos_switch::phobos_read(|| {
-                art.read_phobos_nullable_coord3(&key, existing)
-            });
-            match (value, pos) {
-                (Some(coord), Ok(idx)) => table[idx].2 = coord,
-                (Some(coord), Err(idx)) => table.insert(idx, (weapon_slot, burst_index, coord)),
-                (None, Ok(idx)) => {
-                    table.remove(idx);
+        let weapon_slots = if uses_numbered { numbered_count } else { 2 };
+        for weapon_slot in 0..weapon_slots {
+            let mut burst_index = 0usize;
+            // Phobos `ParseBurstFLHs` reads Burst0, Burst1, ... for each
+            // weapon slot and stops at the first index where both the base
+            // and elite keys are unset. An elite-only index still pushes
+            // `Nullable<CoordStruct>()::Get()` (a zero coordinate) into the
+            // base vector.
+            while burst_index < i32::MAX as usize {
+                let base_key = authored.get(&(false, weapon_slot, burst_index)).copied();
+                let elite_key = authored.get(&(true, weapon_slot, burst_index)).copied();
+                if base_key.is_none() && elite_key.is_none() {
+                    break;
                 }
-                (None, Err(_)) => {}
+                let base_read = base_key.map(|key| {
+                    let existing = burst_flh_entry(base_table, weapon_slot, burst_index);
+                    crate::rules::phobos_switch::phobos_read(|| {
+                        art.read_phobos_nullable_coord3(key, existing)
+                    })
+                });
+                let elite_read = elite_key.map(|key| {
+                    let existing = burst_flh_entry(elite_table, weapon_slot, burst_index);
+                    crate::rules::phobos_switch::phobos_read(|| {
+                        art.read_phobos_nullable_coord3(key, existing)
+                    })
+                });
+                if let Some(value) = base_read {
+                    set_burst_flh_entry(base_table, weapon_slot, burst_index, value);
+                }
+                if let Some(value) = elite_read {
+                    set_burst_flh_entry(elite_table, weapon_slot, burst_index, value);
+                }
+                let base_value = base_read.flatten();
+                let elite_value = elite_read.flatten();
+                if base_value.is_none() && elite_value.is_some() {
+                    set_burst_flh_entry(base_table, weapon_slot, burst_index, Some([0, 0, 0]));
+                }
+                if base_value.is_none() && elite_value.is_none() {
+                    break;
+                }
+                burst_index += 1;
             }
         }
     }
@@ -760,6 +782,34 @@ impl WeaponOffsets {
     /// ART `AlternateFLH.ApplyVehicle=`; `None` asks the `[General]` fallback.
     pub fn alternate_flh_apply_vehicle(&self) -> Option<bool> {
         self.alternate_flh_apply_vehicle
+    }
+}
+
+fn burst_flh_entry(
+    entries: &[(usize, usize, [i32; 3])],
+    weapon_slot: usize,
+    burst_index: usize,
+) -> Option<[i32; 3]> {
+    entries
+        .binary_search_by_key(&(weapon_slot, burst_index), |&(w, b, _)| (w, b))
+        .ok()
+        .map(|idx| entries[idx].2)
+}
+
+fn set_burst_flh_entry(
+    entries: &mut Vec<(usize, usize, [i32; 3])>,
+    weapon_slot: usize,
+    burst_index: usize,
+    value: Option<[i32; 3]>,
+) {
+    let pos = entries.binary_search_by_key(&(weapon_slot, burst_index), |&(w, b, _)| (w, b));
+    match (value, pos) {
+        (Some(coord), Ok(idx)) => entries[idx].2 = coord,
+        (Some(coord), Err(idx)) => entries.insert(idx, (weapon_slot, burst_index, coord)),
+        (None, Ok(idx)) => {
+            entries.remove(idx);
+        }
+        (None, Err(_)) => {}
     }
 }
 
@@ -779,11 +829,9 @@ fn parse_burst_flh_key(
     }
     let dot = key.rfind('.')?;
     let (prefix, suffix) = (&key[..dot], &key[dot + 1..]);
-    let burst_str = suffix
-        .strip_prefix("Burst")
-        .or_else(|| {
-            (suffix.len() > 5 && suffix[..5].eq_ignore_ascii_case("Burst")).then(|| &suffix[5..])
-        })?;
+    let burst_str = suffix.strip_prefix("Burst").or_else(|| {
+        (suffix.len() > 5 && suffix[..5].eq_ignore_ascii_case("Burst")).then(|| &suffix[5..])
+    })?;
     if burst_str.is_empty()
         || !burst_str.bytes().all(|b| b.is_ascii_digit())
         || (burst_str.len() > 1 && burst_str.starts_with('0'))
@@ -1240,8 +1288,12 @@ mod tests {
              [PLAINART]\n\
              PrimaryFireFLH=50,10,20\n\
              PrimaryFireFLH.Burst0=51,11,21\n\
+             SecondaryFireFLH=60,20,30\n\
+             SecondaryFireFLH.Burst0=61,21,31\n\
              SecondaryFireFLH.Burst1=62,22,32\n\
+             SecondaryFireFLH.Burst3=64,24,34\n\
              ElitePrimaryFireFLH.Burst0=71,31,41\n\
+             ElitePrimaryFireFLH.Burst1=72,32,42\n\
              Weapon1FLH.Burst0=888,888,888\n",
         );
         let processed = RulesLayerStack::new(rules_ini.clone())
@@ -1268,23 +1320,61 @@ mod tests {
             assert_eq!(mw_off.weapon(0, false), Flh::from([100, 20, 30]));
             assert_eq!(mw_off.weapon(1, false), Flh::from([110, 25, 35]));
             assert_eq!(mw_off.weapon(2, false), Flh::from([120, 30, 40]));
-            assert_eq!(mw_off.burst_flh(0, false, 0), Some(Flh::from([101, 11, 31])));
-            assert_eq!(mw_off.burst_flh(0, false, 1), Some(Flh::from([102, -12, 32])));
+            assert_eq!(
+                mw_off.burst_flh(0, false, 0),
+                Some(Flh::from([101, 11, 31]))
+            );
+            assert_eq!(
+                mw_off.burst_flh(0, false, 1),
+                Some(Flh::from([102, -12, 32]))
+            );
             assert_eq!(mw_off.burst_flh(0, true, 0), Some(Flh::from([201, 21, 41])));
             // Omitted EliteWeapon1FLH.Burst1 inherits Weapon1FLH.Burst1.
-            assert_eq!(mw_off.burst_flh(0, true, 1), Some(Flh::from([102, -12, 32])));
+            assert_eq!(
+                mw_off.burst_flh(0, true, 1),
+                Some(Flh::from([102, -12, 32]))
+            );
             // Unauthored burst slot returns None.
             assert_eq!(mw_off.burst_flh(0, false, 2), None);
 
             let plain_off = offsets(state, "PLAIN");
-            assert_eq!(plain_off.burst_flh(0, false, 0), Some(Flh::from([51, 11, 21])));
-            assert_eq!(plain_off.burst_flh(1, false, 1), Some(Flh::from([62, 22, 32])));
-            assert_eq!(plain_off.burst_flh(0, true, 0), Some(Flh::from([71, 31, 41])));
-            assert_eq!(plain_off.burst_flh(1, true, 1), Some(Flh::from([62, 22, 32])));
+            assert_eq!(
+                plain_off.burst_flh(0, false, 0),
+                Some(Flh::from([51, 11, 21]))
+            );
+            // An elite-only burst index keeps its base slot as zero.
+            assert_eq!(plain_off.burst_flh(0, false, 1), Some(Flh::from([0, 0, 0])));
+            assert_eq!(
+                plain_off.burst_flh(0, true, 1),
+                Some(Flh::from([72, 32, 42]))
+            );
+            assert_eq!(
+                plain_off.burst_flh(1, false, 0),
+                Some(Flh::from([61, 21, 31]))
+            );
+            assert_eq!(
+                plain_off.burst_flh(1, false, 1),
+                Some(Flh::from([62, 22, 32]))
+            );
+            // The first index missing both base and elite ends the table;
+            // Burst3 past the Burst2 gap is not read.
+            assert_eq!(plain_off.burst_flh(1, false, 2), None);
+            assert_eq!(plain_off.burst_flh(1, false, 3), None);
+            assert_eq!(
+                plain_off.burst_flh(0, true, 0),
+                Some(Flh::from([71, 31, 41]))
+            );
+            assert_eq!(
+                plain_off.burst_flh(1, true, 1),
+                Some(Flh::from([62, 22, 32]))
+            );
         }
 
         let rules = RuleSet::from_ini_with_fixed_art_for_test(&rules_ini, &art_ini).unwrap();
-        assert!(rules.phobos(), "MultiWeapon keys must open the Phobos switch");
+        assert!(
+            rules.phobos(),
+            "MultiWeapon keys must open the Phobos switch"
+        );
         let mw = rules.object("MW").unwrap();
         assert!(mw.uses_multi_weapon(true));
         assert!(!mw.uses_multi_weapon(false));
@@ -1295,7 +1385,10 @@ mod tests {
 
         // A later INI layer clearing a previously authored Burst.FLH removes it.
         let mut layered = RulesLayerStack::new(rules_ini);
-        layered.push(RulesLayerKind::Scenario, IniFile::from_str("[MW]\nImage=MWCLEAR\n"));
+        layered.push(
+            RulesLayerKind::Scenario,
+            IniFile::from_str("[MW]\nImage=MWCLEAR\n"),
+        );
         let clear_art = IniFile::from_str(
             "[MWART]\n\
              Weapon1FLH.Burst0=101,11,31\n\

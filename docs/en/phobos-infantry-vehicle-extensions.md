@@ -28,7 +28,10 @@ batch. Keys read through `phobos_read` remain off when Phobos is not active.
   infantry (`MultiWeapon` or `TurretCount > 0 && WeaponCount > 0`) use
   `ProneWeapon%dFLH.BurstN` / `DeployedWeapon%dFLH.BurstN`; other infantry
   use `PronePrimaryFireFLH.BurstN` / `ProneSecondaryFireFLH.BurstN` and the
-  `Deployed` pair. `Elite...` prefixes keep their elite tables.
+  `Deployed` pair. `Elite...` prefixes keep their elite tables. Burst keys are
+  read contiguously from `Burst0`; the first index with neither the base nor
+  elite key ends that weapon's table, and an elite-only entry leaves its base
+  slot at zero.
 - `Convert.Deploy=` / `Convert.Undeploy=` convert a deployer after its
   Deploy/Undeploy sequence completes. A `Deployer=yes` infantry with
   `Convert.Deploy=` and an empty `Deploy` sequence converts immediately from
@@ -80,7 +83,10 @@ batch. Keys read through `phobos_read` remain off when Phobos is not active.
   the firing animation of turretless SHP vehicles: the native firing frame
   counter runs before firing and the shot waits until the animation reaches the
   `FireUp` frame. A non-`OpportunityFire` unit cancels the animation while
-  moving, and retargeting cancels it according to `FireUp.ResetInRetarget`.
+  moving. For a non-null target, a retarget cancels the counter when
+  `FireUp.ResetInRetarget` is true or the target is outside the selected
+  weapon's reach; clearing the target alone does not cancel it. The reset
+  applies to every turretless unit and does not require `FireUp=`.
 - `Deploy.SkipPassengerUnload=`, `Deploy.NoPassenger=`, and
   `Deploy.NoTiberium=` allow deploy-capable carriers to skip passenger unload
   and run their deploy action; `Deploy.NoPassenger` skips only with an empty

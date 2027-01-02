@@ -12,7 +12,7 @@
 use super::*;
 use crate::map::entities::EntityCategory;
 use crate::rules::weapon_type::WeaponType;
-use crate::sim::entity_store::EntityStore;
+use crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::houses::Houses;
 use crate::sim::intern::{InternedId, StringInterner};
@@ -43,7 +43,12 @@ impl FireUpDecision {
 }
 
 /// Whether this unit type is governed by Phobos `FireUp=`.
-fn fire_up_type(rules: &RuleSet, interner: &StringInterner, type_id: InternedId, category: EntityCategory) -> Option<(i32, i8)> {
+fn fire_up_type(
+    rules: &RuleSet,
+    interner: &StringInterner,
+    type_id: InternedId,
+    category: EntityCategory,
+) -> Option<(i32, i8)> {
     if !rules.phobos() || category != EntityCategory::Unit {
         return None;
     }
@@ -154,8 +159,8 @@ pub(crate) fn blocks_shot(
             return FireUpDecision::BLOCK;
         }
     }
-    let allow_burst = rules.phobos()
-        && weapon.is_some_and(|weapon| weapon.burst_fire_within_sequence(true));
+    let allow_burst =
+        rules.phobos() && weapon.is_some_and(|weapon| weapon.burst_fire_within_sequence(true));
     let current_burst_index = world
         .substrate
         .entities
@@ -182,43 +187,63 @@ pub(crate) fn blocks_shot(
     if frame != firing_frame {
         return FireUpDecision::BLOCK;
     }
-    let force_full_rearm =
-        allow_burst && fire_up.saturating_add(projected_delay) > frames;
+    let force_full_rearm = allow_burst && fire_up.saturating_add(projected_delay) > frames;
     FireUpDecision {
         block: false,
         force_full_rearm,
     }
 }
 
-/// After a target assignment, Phobos `SetTarget` (`Hooks.cpp`) cancels an
-/// in-progress FireUp animation for turretless units when
-/// `FireUp.ResetInRetarget` is set.
-pub(crate) fn reset_on_retarget(
-    entities: &mut EntityStore,
-    rules: &RuleSet,
-    interner: &StringInterner,
-    receiver: u64,
-) {
+/// After a target assignment, Phobos `TechnoClass_SetTarget_After`
+/// (`Ext/Techno/Hooks.cpp`, `0x6FCF3E`) cancels the firing counter of a
+/// turretless Unit only for a non-null target when `FireUp.ResetInRetarget`
+/// is set or the target is outside the selected weapon's reach. It tests
+/// `!Type->Turret` without requiring a `FireUp=` value or an SHP image.
+pub(crate) fn reset_on_retarget(sim: &mut Simulation, rules: &RuleSet, receiver: u64) {
     if !rules.phobos() {
         return;
     }
-    let Some(actor) = entities.get(receiver) else {
+    let Some(target) = sim.substrate.entities.attack_target_of(receiver) else {
+        return;
+    };
+    let Some(actor) = sim.substrate.entities.get(receiver) else {
         return;
     };
     if actor.category() != EntityCategory::Unit {
         return;
     }
-    let Some(obj) = interner.object_type(actor.type_ref(), rules) else {
+    let Some(obj) = sim.interner.object_type(actor.type_ref(), rules) else {
         return;
     };
-    if obj.fire_up() < 0
-        || obj.has_turret
-        || obj.voxel_image_load().is_some()
-        || !obj.fire_up_reset_in_retarget()
-    {
+    if obj.has_turret {
         return;
     }
-    if let Some(counter) = entities.unit_firing_counter_mut(receiver) {
+    if !obj.fire_up_reset_in_retarget() {
+        let selection_world = WeaponSelectionWorld {
+            houses: &sim.houses,
+            bombs: &sim.bombs,
+            occupancy: Some(&sim.substrate.occupancy),
+        };
+        let close_enough = crate::sim::combat::in_range::techno_can_fire_at_target_with_world(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.house_alliances,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            sim.session.binary_frame(),
+            receiver,
+            target,
+            rules,
+            Some(rules.overlay_registry()),
+            Some(&selection_world),
+        );
+        if close_enough {
+            return;
+        }
+    }
+    if let Some(counter) = sim.substrate.entities.unit_firing_counter_mut(receiver) {
         counter.reset();
     }
 }
@@ -267,5 +292,104 @@ mod tests {
             (first + second, first + second + second)
         );
         assert_eq!(rng.native_state_hex(), expected.native_state_hex());
+    }
+
+    fn reset_fixture(art_extra: &str) -> (Simulation, RuleSet, u64, u64, u64) {
+        let ini = IniFile::from_str(
+            "[General]\nPhobos=yes\n[Countries]\n0=Americans\n1=Russians\n\
+             [VehicleTypes]\n0=TEST\n\
+             [TEST]\nStrength=300\nArmor=none\nSpeed=20\nSpeedType=Track\nPrimary=GUN\n\
+             [WeaponTypes]\n0=GUN\n\
+             [GUN]\nDamage=10\nRange=3\nROF=20\nWarhead=W\n\
+             [Warheads]\n0=W\n\
+             [W]\nCellSpread=0\n",
+        );
+        let art = IniFile::from_str(&format!("[TEST]\nTurret=no\n{art_extra}"));
+        let rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).expect("rules with art");
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_1E);
+        crate::sim::world::sim_construction::intern_rule_type_ids(&mut sim.interner, &rules);
+        sim.resolve_type_handles(&rules);
+        let attacker = sim
+            .spawn_object("TEST", "Americans", 10, 10, 0, &rules)
+            .expect("attacker");
+        let near = sim
+            .spawn_object("TEST", "Russians", 12, 10, 0, &rules)
+            .expect("near target");
+        let far = sim
+            .spawn_object("TEST", "Russians", 30, 10, 0, &rules)
+            .expect("far target");
+        (sim, rules, attacker, near, far)
+    }
+
+    fn set_firing_counter(sim: &mut Simulation, id: u64, value: i32) {
+        sim.substrate
+            .entities
+            .unit_firing_counter_mut(id)
+            .expect("unit firing counter")
+            .set_for_test(value);
+    }
+
+    fn firing_counter(sim: &Simulation, id: u64) -> i32 {
+        sim.substrate
+            .entities
+            .hot_of(id)
+            .expect("unit hot state")
+            .unit_firing_counter()
+            .get()
+    }
+
+    fn assign_target(sim: &mut Simulation, rules: &RuleSet, id: u64, target: Option<TargetKind>) {
+        sim.assign_target_represented(
+            id,
+            target,
+            rules,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .expect("target assignment");
+    }
+
+    #[test]
+    fn fire_up_reset_in_retarget_matches_phobos_null_and_range_branches() {
+        let (mut sim, rules, attacker, near, far) =
+            reset_fixture("FireUp=0\nFireUp.ResetInRetarget=no\n");
+        set_firing_counter(&mut sim, attacker, 7);
+        assign_target(&mut sim, &rules, attacker, Some(TargetKind::Entity(near)));
+        assert_eq!(
+            firing_counter(&sim, attacker),
+            7,
+            "an in-range target keeps the animation when ResetInRetarget=no"
+        );
+
+        set_firing_counter(&mut sim, attacker, 7);
+        assign_target(&mut sim, &rules, attacker, Some(TargetKind::Entity(far)));
+        assert_eq!(
+            firing_counter(&sim, attacker),
+            -1,
+            "an out-of-range target resets even when ResetInRetarget=no"
+        );
+
+        set_firing_counter(&mut sim, attacker, 7);
+        assign_target(&mut sim, &rules, attacker, None);
+        assert_eq!(
+            firing_counter(&sim, attacker),
+            7,
+            "a null target does not reset the firing counter"
+        );
+    }
+
+    #[test]
+    fn fire_up_reset_in_retarget_covers_stock_turretless_shp_and_skips_null_target() {
+        let (mut sim, rules, attacker, near, _far) = reset_fixture("");
+        set_firing_counter(&mut sim, attacker, 7);
+        assign_target(&mut sim, &rules, attacker, Some(TargetKind::Entity(near)));
+        assert_eq!(
+            firing_counter(&sim, attacker),
+            -1,
+            "Phobos resets any turretless Unit, even without FireUp="
+        );
+
+        set_firing_counter(&mut sim, attacker, 7);
+        assign_target(&mut sim, &rules, attacker, None);
+        assert_eq!(firing_counter(&sim, attacker), 7);
     }
 }

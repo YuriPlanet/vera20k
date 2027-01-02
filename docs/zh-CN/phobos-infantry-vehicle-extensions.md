@@ -22,7 +22,8 @@ Phobos 时保持关闭。
   没有条目也会取代普通 `Burst.FLH` 表，缺条目时依次回退状态简单 FLH 与武器
   FLH。多武器/多炮塔步兵使用 `ProneWeapon%dFLH.BurstN` 与
   `DeployedWeapon%dFLH.BurstN`，其余步兵使用 `PronePrimaryFireFLH.BurstN` 等
-  主/副武器键；`Elite` 前缀保留精英表。
+  主/副武器键；`Elite` 前缀保留精英表。Burst 表按 `Burst0`、`Burst1`… 连续
+  读取，遇到基础与精英键都缺失的索引即停止；仅写精英键时对应基础槽位为零坐标。
 - `Convert.Deploy=` / `Convert.Undeploy=` 让部署者在 Deploy/Undeploy 动作序列
   完成后变形。`Deployer=yes` 且拥有 `Convert.Deploy=`、但 Deploy 序列为空时，
   Mission_Unload 会立即变形并结束任务。
@@ -60,8 +61,9 @@ Phobos 时保持关闭。
   复位，`false` 则始终不复位。
 - `FireUp=`、`FireUp.ResetInRetarget=`（ART，默认 `-1`、`true`）为无炮塔 SHP
   载具控制开火动作：开火前启动原生开火帧计数并等待动画到达 `FireUp` 帧再发射；
-  非 `OpportunityFire` 单位移动中取消开火动作，重新指定目标时按
-  `FireUp.ResetInRetarget` 取消动画。
+  非 `OpportunityFire` 单位移动中取消开火动作；指定非空目标时，若开启
+  `FireUp.ResetInRetarget`，或新目标超出所选武器射程，则取消动画；目标清空
+  本身不会取消。该重置检查适用于所有无炮塔单位，不要求设置 `FireUp=`。
 - `Deploy.SkipPassengerUnload=`、`Deploy.NoPassenger=`、`Deploy.NoTiberium=`
   允许搭载乘客的部署型载具跳过乘客卸载执行部署动作；`Deploy.NoPassenger` 仅在
   空载且处理器状态为 0 时跳过；`Deploy.NoTiberium` 阻止载有矿石的矿车部署：
