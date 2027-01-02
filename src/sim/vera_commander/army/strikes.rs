@@ -1103,7 +1103,7 @@ pub(super) fn intercept_ferry(
     false
 }
 
-fn raider(ship: &Profile) -> bool {
+pub(super) fn raider(ship: &Profile) -> bool {
     ship.kind == Kind::Naval
         && !ship.underwater
         && ship.hits_land
@@ -1118,14 +1118,14 @@ fn coastal_fire(view: &View, profiles: &Profiles, ship: &Profile) -> Vec<FireArc
     firing_arcs(view, profiles, ship, false)
 }
 
-fn firing_arcs(view: &View, profiles: &Profiles, ship: &Profile, shore_only: bool) -> Vec<FireArc> {
+pub(super) fn firing_arcs(view: &View, profiles: &Profiles, ship: &Profile, shore_only: bool) -> Vec<FireArc> {
     let margin = if ship.hits_air() { 2 } else { 1 };
     batteries(view, profiles, ship, shore_only)
         .map(|(at, reach, _)| (at, reach + margin))
         .collect()
 }
 
-fn batteries<'a>(
+pub(super) fn batteries<'a>(
     view: &'a View, profiles: &'a Profiles, ship: &'a Profile, shore_only: bool,
 ) -> impl Iterator<Item = ((u16, u16), i32, i64)> + 'a {
     view.contacts()
@@ -1814,7 +1814,7 @@ fn shared_shore_grid_matches_per_ray_fire_checks() {
     }
 }
 
-fn clear_water(at: (u16, u16), guns: &[FireArc]) -> bool {
+pub(super) fn clear_water(at: (u16, u16), guns: &[FireArc]) -> bool {
     guns.iter().all(|&(gun, r)| distance_sq(at, gun) > r * r)
 }
 
@@ -1901,7 +1901,7 @@ fn retry_uses_a_closer_cell_even_in_the_same_range_band() {
 
 // Sail beyond the edge of the firing arc. The nearest point outside
 // it can be only one cell away, well inside the next step of a pursuer.
-fn exit_course(from: (u16, u16), guns: &[FireArc], wet: impl Fn((u16, u16)) -> bool) -> Option<(u16, u16)> {
+pub(super) fn exit_course(from: (u16, u16), guns: &[FireArc], wet: impl Fn((u16, u16)) -> bool) -> Option<(u16, u16)> {
     if !guns.iter().any(|&(gun, r)| distance_sq(from, gun) <= r * r) {
         return None;
     }
@@ -2847,7 +2847,7 @@ pub(super) fn evading(state: &ArmyState, ship: &Own, frame: u32) -> bool {
     })
 }
 
-fn break_away(orders: &mut Orders<'_>, state: &mut ArmyState, ship: &Own, at: (u16, u16)) {
+pub(super) fn break_away(orders: &mut Orders<'_>, state: &mut ArmyState, ship: &Own, at: (u16, u16)) {
     orders.issue(state, &[ship], BREAK_AWAY, cell_key(at), None, |entity_id| {
         Command::Move {
             entity_id,
@@ -2891,7 +2891,7 @@ fn a_forward_muzzle_can_be_in_the_next_water_cell() {
 // of the same salvo. A detected opponent or returning aircraft wins.
 pub(super) const SEARCH_WATER: u8 = 50;
 
-fn recovering_wing(sim: &Simulation, ship: u64) -> bool {
+pub(super) fn recovering_wing(sim: &Simulation, ship: u64) -> bool {
     use crate::sim::spawn_manager::SpawnSlotState;
     sim.spawn_manager(ship).is_some_and(|m|
         m.slots().iter().any(|s| s.state() == SpawnSlotState::ComingHome))
@@ -3145,10 +3145,10 @@ pub(super) fn torpedoes(
         .filter(|(at, _)| reach_at(sim, MovementZone::Water, *at).is_some())
         .collect();
     for (&id, round) in sim.projectiles().iter() {
-        let ProjectileTarget::Entity(victim) = round.target() else {
-            continue;
+        let victim = match round.target() {
+            ProjectileTarget::Entity(id) => view.unit(id),
+            _ => None,
         };
-        let Some(ship) = view.unit(victim) else { continue };
         if sim.projectiles().is_detonating(id) || !sim.in_logic_vector(id) {
             continue;
         }
@@ -3159,7 +3159,12 @@ pub(super) fn torpedoes(
         else {
             continue;
         };
-        if w.damage <= 0 || !rules.weapon_projectile(w).is_some_and(|p| p.level) {
+        // A damaging wave can be aimed past a ship at a water cell.
+        // Use the visible muzzle only for a short return shot. A wave
+        // crossing water is not an incoming torpedo or a search order.
+        let wave = w.is_sonic && w.ambient_damage > 0;
+        if !wave && (victim.is_none() || w.damage <= 0
+            || !rules.weapon_projectile(w).is_some_and(|p| p.level)) {
             continue;
         }
         let owner = round
@@ -3181,7 +3186,7 @@ pub(super) fn torpedoes(
             .saturating_add((i64::from(pos.y)-i64::from(current.y)).saturating_pow(2));
         if fresh_launch(sim.session().binary_frame(),round.arm_timer().start_frame(),travel,round.speed_leptons_per_frame())
             && let Some(source) = sim.entities().get(round.source_id())
-            && sim.entities().cloak(round.source_id()).is_some_and(|c| c.state() != 0)
+            && (wave || sim.entities().cloak(round.source_id()).is_some_and(|c| c.state() != 0))
             && profiles.get(source.type_ref()).is_some_and(|p| p.underwater)
         {
             let aim = round.launch_target();
@@ -3197,6 +3202,9 @@ pub(super) fn torpedoes(
                 .filter(|&cell| reach_at(sim, MovementZone::Water, cell).is_some()).unwrap_or(at);
             flashes.insert(center, source.type_ref());
         }
+        if wave { continue; }
+        let Some(ship) = victim else { continue };
+        let victim = ship.id;
         // A transport, a busy ship or even a dock can alert the screen.
         // Leave an identified hostile to normal contact selection.
         if view.contact(round.source_id()).is_none() {

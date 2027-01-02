@@ -16,6 +16,11 @@ use crate::sim::vera_commander::view::Remembered;
 /// A power plant; an Aegis-like cruiser that hits only aircraft and a
 /// destroyer-like ship that hits only the ground; a Kirov-like bomber.
 const RULES: &str = "\
+[Water]
+Float=100%
+Amphibious=100%
+Foot=0%
+Track=0%
 [OverlayTypes]
 0=PRIZE
 1=EMPTY
@@ -906,4 +911,40 @@ fn coastal_ships_do_not_share_occupied_or_newly_ordered_gun_positions() {
     assert_ne!(next, Some(first));
     view.own.clear();
     assert_eq!(shot(&view, &orders), Some(first));
+}
+
+#[test]
+fn a_local_battery_can_finish_a_yard_or_remove_a_light_coastal_gun() {
+    use crate::sim::vera_commander::view::Seen;
+    for (object, kind, x) in [("TANK",Kind::Vehicle,51), ("PIER",Kind::Building,49)] {
+        let mut a = arena();
+        let mut view = a.view();
+        view.own.clear();
+        for (n, ty) in ["DEST","HYD","DEST","HYD","AEGIS"].into_iter().enumerate() {
+            let y = 37+n as u16;
+            let id = a.sim.spawn_object(ty, "Russians", 47, y, 0, &a.rules).unwrap();
+            view.own.push(a.own(id,ty,Kind::Naval,(47,y)));
+        }
+        let id = a.sim.spawn_object(object,"Americans",x,39,0,&a.rules).unwrap();
+        view.seen = vec![Seen { id, owner:a.enemy, type_id:a.key(object), kind,
+            cell:(x,39),hp:140,on_bridge:false,cargo:vec![],invulnerable:false }];
+        let check = |v:&View| {
+            let fleet = v.own.iter().collect::<Vec<_>>();
+            let mut orders = Orders::new(v.owner,1,v.frame);
+            let mut state = ArmyState::default();
+            super::super::sea_contact::local_exchange(&a.sim, &a.rules, v, &a.profiles,
+                &mut state, &mut orders, &fleet);
+            commands(orders).into_iter().filter(|c| matches!(c,Command::Attack {target_id,..} if *target_id==id)).count()
+        };
+        assert_eq!(check(&view),4,"{object}");
+        view.seen[0].invulnerable=true;
+        assert_eq!(check(&view),0);
+        view.seen[0].invulnerable=false;
+        if kind==Kind::Vehicle {
+            view.seen[0].hp=9000;
+            assert_eq!(check(&view),0);
+        }
+        view.own.truncate(1);
+        assert_eq!(check(&view),0);
+    }
 }

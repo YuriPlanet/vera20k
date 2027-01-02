@@ -43,6 +43,7 @@ use transports::{DROP_FAIL_CELLS, DROP_FAIL_FRAMES, air_drops, ferry};
 mod jet_repair;
 mod sorties;
 mod strikes;
+mod sea_contact;
 pub(super) mod shipyard;
 mod support;
 pub(crate) use strikes::{AIR_LESSON_HOLD, air_marks, coastal_raid};
@@ -1568,6 +1569,7 @@ pub(crate) fn think_keeping(
     // that strike from airfields, ships, and transports.
     if tuning.next_gen && !tuning.turtle {
         strikes::torpedoes(sim, rules, view, profiles, state, orders);
+        sea_contact::guard_screen(sim, view, memory, profiles, state, orders);
     }
     let shuttle = state.tech_ride.map(|r| r.carrier);
     if tuning.next_gen && !tuning.turtle {
@@ -1611,6 +1613,10 @@ pub(crate) fn think_keeping(
         // Reserve a clear rescue shot before unrelated fleet pressure
         // or escort assignments can pull its owner out of reach.
         sonar::direct(sim, rules, view, profiles, state, orders, &mut naval, true);
+        sea_contact::close_on_launcher(sim, rules, view, profiles, state, orders, &naval);
+        sea_contact::support(sim, rules, view, profiles, state, orders, &naval);
+        sea_contact::local_exchange(sim, rules, view, profiles, state, orders, &naval);
+        naval.retain(|ship| !orders.held(ship.id));
         for ship in &naval {
             if strikes::intercept_ferry(sim, rules, view, profiles, state, orders, ship)
                 || strikes::reposition(sim, rules, view, profiles, state, orders, ship)
