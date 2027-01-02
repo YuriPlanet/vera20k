@@ -1,7 +1,7 @@
 //! A prepared building raid has a different minimum from an ordinary armor drop.
 use super::*;
 mod opening;
-pub(in crate::sim::vera_commander) use opening::optional_orders;
+pub(in crate::sim::vera_commander) use opening::{optional_orders, payload_cost};
 use crate::sim::ai_buildable::{CountryBuildMasks, candidate_allowed};
 use crate::sim::commander_bridge::{PlayerBuildRoster, strike_partners};
 use crate::sim::vera_commander::{
@@ -83,7 +83,8 @@ pub(in crate::sim::vera_commander) fn launcher(
                     sw.kind == SuperWeaponKind::ChronoSphere
                         && find_chrono_warp(sim, rules, sw).is_some()
                         && candidate_allowed(ty, masks, ally.side_index(), true, rules)
-                        && (!race || opening::race(sim, rules, profiles, id,
+                        && (!race || opening::committed(sim, id, ty)
+                            || opening::race(sim, rules, profiles, id,
                             &PlayerBuildRoster::of(sim, rules, id), ty, true, false).is_some())
                 })
             })
@@ -116,7 +117,7 @@ pub(in crate::sim::vera_commander) fn launcher(
             let paired = strike_partners(sim, rules, view.owner).into_iter().any(|id| {
                 let ally = PlayerBuildRoster::of(sim, rules, id);
                 powers().any(|(_, t, s)| s.kind == SuperWeaponKind::IronCurtain
-                    && ally.permitted_in_match(sim, rules, t))
+                    && (opening::committed(sim, id, t) || ally.permitted_in_match(sim, rules, t)))
             });
             opening::race(sim, rules, profiles, view.owner, roster, ty, paired, true)?
                 .saturating_mul(MIN_GUNS as i32)

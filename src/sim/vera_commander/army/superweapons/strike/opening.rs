@@ -25,6 +25,16 @@ fn prefers_race(seed: u64, seat: usize, paired: bool, spare: i64, price: i64) ->
     draw >> 62 < weight
 }
 
+// The first order can itself exhaust the build limit. The partner
+// should keep preparing as soon as that order is in either queue.
+pub(super) fn committed(sim: &Simulation, owner: InternedId, weapon: &ObjectType) -> bool {
+    sim.houses().get(&owner).is_some_and(|house| {
+        sim.interner().get(&weapon.id).is_some_and(|id| {
+            crate::sim::commander_bridge::owns_or_ordered(house, sim.production(), weapon, id)
+        })
+    })
+}
+
 pub(super) fn race(
     sim: &Simulation,
     rules: &RuleSet,
@@ -80,6 +90,43 @@ pub(super) fn race(
     let seat = sim.houses().order().iter().position(|&id| id == owner)?;
     let spare = i64::from(sim.session().game_options().starting_credits) - setup - 5000;
     prefers_race(sim.session().seed(), seat, paired, spare, i64::from(price)).then_some(price)
+}
+
+// After the launcher starts, its purchase no longer appears in the
+// opening choice. Protect the outstanding installments and the minimum
+// viable payload, leaving positions five to nine discretionary.
+pub(in crate::sim::vera_commander) fn payload_cost(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    profiles: &Profiles,
+    gun: InternedId,
+) -> i32 {
+    let Some(ty) = sim.interner().object_type(gun, rules) else {
+        return 0;
+    };
+    let home = |u: &Own| {
+        !u.docked
+            && !u.deployed
+            && distance_sq(u.cell, view.base_center) <= 32 * 32
+            && profiles.get(u.type_id).is_some_and(|p| p.chrono_striker)
+    };
+    let count = view.army().filter(|u| home(u)).take(MIN_GUNS).count();
+    if count == MIN_GUNS {
+        return 0;
+    }
+    let price = sim.cost_of(view.owner, ty, rules).max(1);
+    let paid = paid_toward_guns(sim, view.owner, gun, price, MIN_GUNS - count, |id| {
+        view.unit(id).is_some_and(home)
+    });
+    let due = price
+        .saturating_mul((MIN_GUNS - count) as i32)
+        .saturating_sub(paid);
+    sim.production()
+        .factories()
+        .holders_insertion_ordered()
+        .filter(|(_, f)| f.owner() == view.owner && f.object().is_some_and(|o| o.type_id != gun))
+        .fold(due, |bill, (_, f)| bill.saturating_add(f.balance().max(0)))
 }
 
 // An independent factory may use the surplus. Do not cancel existing
@@ -144,4 +191,44 @@ fn race_is_optional_stable_and_priced_from_the_roster() {
     let rich = picks(true, 10800, 1200);
     assert!(0 < tight && tight < rich && rich < 64);
     assert!(picks(false, 10800, 1200) < rich);
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn surplus_can_fund_independent_lines_without_blocking_priority_orders() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[VehicleTypes]\n0=Armor\n1=Ship\n\
+         [Armor]\nStrength=400\nCost=800\nSpeed=6\n\
+         [Ship]\nStrength=500\nNaval=yes\nCost=1000\nSpeed=4\n\
+         [InfantryTypes]\n0=Scout\n[Scout]\nStrength=100\nCost=200\nSpeed=4\n\
+         [AircraftTypes]\n0=Jet\n[Jet]\nStrength=150\nCost=1200\nSpeed=8\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena_with_size(&rules, 6, 96);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.interner().get("Americans").unwrap();
+    let base = Plan {
+        unit: vec![0],
+        infantry: vec![0],
+        naval: vec![1],
+        aircraft: vec![0],
+        near: [1; 4],
+        ..Plan::default()
+    };
+    let mut rich = base.clone();
+    optional_orders(&sim, &rules, owner, &mut rich, 20000, 10000);
+    assert_eq!(rich, base);
+    let mut tight = base.clone();
+    optional_orders(&sim, &rules, owner, &mut tight, 11000, 10000);
+    assert_eq!(tight.infantry, base.infantry);
+    assert_eq!(tight.unit, base.unit);
+    assert_eq!(tight.near, [1, 0, 1, 0]);
+    assert!(tight.naval.is_empty() && tight.aircraft.is_empty());
+    let mut emergency = base;
+    emergency.lead[1] = 1;
+    optional_orders(&sim, &rules, owner, &mut emergency, 5500, 10000);
+    assert_eq!(emergency.naval, vec![1]);
+    assert!(emergency.infantry.is_empty() && emergency.unit.is_empty());
 }
