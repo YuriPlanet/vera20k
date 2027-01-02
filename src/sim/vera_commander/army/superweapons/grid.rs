@@ -561,6 +561,7 @@ fn spread_armor_fills_the_square_and_releases_stalled_assemblies() {
     let mut after_move = Orders::new(expanded.owner, 700, 700);
     super::countdown::claim(&sim, &expanded, &profiles, &raid, &mut after_move);
     assert!(after_move.warp_member(100));
+    assert_eq!(super::strike::payload(&expanded, &profiles, &after_move), [100]);
     assert!(!after_move.warp_member(choice.1[0]));
     raid.warp_plan.as_mut().unwrap().net = 0;
     assert!(reserved(&raid).is_empty());

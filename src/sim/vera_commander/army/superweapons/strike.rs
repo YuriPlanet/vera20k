@@ -23,6 +23,20 @@ pub(in crate::sim::vera_commander) fn home_gun(view: &View, profiles: &Profiles,
             }))
 }
 
+// The same IDs are used for the production limit and the unpaid balance.
+// A previously staged squad still counts if expansion moved the house center.
+pub(in crate::sim::vera_commander) fn payload(
+    view: &View,
+    profiles: &Profiles,
+    orders: &Orders<'_>,
+) -> Vec<u64> {
+    view.army()
+        .filter(|u| orders.warp_member(u.id) || home_gun(view, profiles, u))
+        .map(|u| u.id)
+        .take(9)
+        .collect()
+}
+
 pub(super) fn ready(total: usize, guns: usize) -> bool {
     total >= 6 || guns >= MIN_GUNS
 }
@@ -161,7 +175,7 @@ pub(in crate::sim::vera_commander) fn preparing_first_raid(
     sim: &Simulation,
     rules: &RuleSet,
     view: &View,
-    profiles: &Profiles,
+    guns: &[u64],
     plan: crate::sim::commander_state::WarpPlan,
     money: i32,
 ) -> bool {
@@ -169,8 +183,7 @@ pub(in crate::sim::vera_commander) fn preparing_first_raid(
     if plan.eta <= 0 || plan.net <= 0 || !first_charge(sim, rules, owner) {
         return false;
     }
-    let here = |u: &Own| home_gun(view, profiles, u);
-    let available = view.army().filter(|u| here(u)).take(9).count();
+    let available = guns.len();
     if available < MIN_GUNS {
         return true;
     }
@@ -185,7 +198,7 @@ pub(in crate::sim::vera_commander) fn preparing_first_raid(
     };
     let price = sim.cost_of(owner, ty, rules).max(1);
     let paid = paid_toward_guns(sim, owner, gun, price, 9 - available, |id| {
-        view.unit(id).is_some_and(here)
+        guns.contains(&id)
     });
     can_fill(available, money, price, paid)
 }

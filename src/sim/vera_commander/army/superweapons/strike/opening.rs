@@ -205,20 +205,19 @@ pub(in crate::sim::vera_commander) fn payload_cost(
     sim: &Simulation,
     rules: &RuleSet,
     view: &View,
-    profiles: &Profiles,
+    guns: &[u64],
     gun: InternedId,
 ) -> i32 {
     let Some(ty) = sim.interner().object_type(gun, rules) else {
         return 0;
     };
-    let home = |u: &Own| home_gun(view, profiles, u);
-    let count = view.army().filter(|u| home(u)).take(MIN_GUNS).count();
-    if count == MIN_GUNS {
+    let count = guns.len();
+    if count >= MIN_GUNS {
         return 0;
     }
     let price = sim.cost_of(view.owner, ty, rules).max(1);
     let paid = paid_toward_guns(sim, view.owner, gun, price, MIN_GUNS - count, |id| {
-        view.unit(id).is_some_and(home)
+        guns.contains(&id)
     });
     let due = price
         .saturating_mul((MIN_GUNS - count) as i32)

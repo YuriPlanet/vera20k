@@ -1598,8 +1598,13 @@ fn think_with_cache(
                 Approach::Defend | Approach::LastStand
             ),
         );
+    let warp_guns = if state.army.warp_plan.is_some_and(|p| p.net > 0) {
+        army::superweapons::strike::payload(&view, profiles, &orders)
+    } else {
+        Vec::new()
+    };
     let staging = state.army.warp_plan.is_some_and(|plan|
-        army::superweapons::strike::preparing_first_raid(sim, rules, &view, profiles, plan, money));
+        army::superweapons::strike::preparing_first_raid(sim, rules, &view, &warp_guns, plan, money));
     let early_mcv = !staging && expansion_ready
         && army::expand::wants_early_expansion_mcv(
             sim,
@@ -1772,6 +1777,7 @@ fn think_with_cache(
         wants_engineer,
         ferry: ferry || need_lift || flank_lift,
         warp_plan: state.army.warp_plan,
+        warp_guns,
         island_load: island_mcv.filter(|_| need_lift).and_then(|mcv| sim.interner().get(&mcv.id)),
         transports_wanted: if ferry {
             // Enough to carry what waits at home in two trips.
@@ -2731,7 +2737,7 @@ fn think_with_cache(
         && !matches!(situation.approach, Approach::Defend | Approach::LastStand)
         && let Some(gun) = state.army.warp_plan.and_then(|p| p.striker)
     {
-        race_reserve = army::superweapons::strike::payload_cost(sim, rules, &view, profiles, gun);
+        race_reserve = army::superweapons::strike::payload_cost(sim, rules, &view, &situation.warp_guns, gun);
     }
     if race_reserve > 0 {
         let gun = state.army.warp_plan.filter(|_| staging).and_then(|p| p.striker);

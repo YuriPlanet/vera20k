@@ -130,6 +130,7 @@ pub(crate) struct Situation {
     pub ferry_full: bool,
     pub ferry_room: i32,
     pub warp_plan: Option<crate::sim::commander_state::WarpPlan>,
+    pub warp_guns: Vec<u64>,
     /// It has neither a construction yard nor a vehicle that deploys into one.
     pub wants_mcv: bool,
     /// Seats free in the army's carriers that infantry fires from
@@ -1105,11 +1106,9 @@ pub(crate) fn plan_with_roster(
     // Infantry's share of the army's worth, in percent: cheap infantry
     // crowd, die to splash and crushing, and cannot break a base alone.
     let warp = situation.warp_plan.filter(|p| p.net > 0).unwrap_or_default();
-    let guns = view.army()
-        .filter(|u| super::army::superweapons::strike::home_gun(view, profiles, u))
-        .count();
+    let guns = situation.warp_guns.len();
     let core = super::army::superweapons::strike::preparing_first_raid(
-        sim, rules, view, profiles, warp, money);
+        sim, rules, view, &situation.warp_guns, warp, money);
     let wanted = warp.striker;
     let reinforcement = |id| if Some(id) == wanted { 8 } else { 0 };
     let spare = money.saturating_sub(situation.building_reserve);
@@ -1119,7 +1118,7 @@ pub(crate) fn plan_with_roster(
         let price = sim.cost_of(owner, ty, rules).max(1);
         let paid = super::army::superweapons::strike::paid_toward_guns(
             sim, owner, id, price, 9usize.saturating_sub(guns), |uid| {
-                view.unit(uid).is_some_and(|u| super::army::superweapons::strike::home_gun(view, profiles, u))
+                situation.warp_guns.contains(&uid)
             });
         i64::from(spare) + i64::from(paid) >= i64::from(price) * 9usize.saturating_sub(guns) as i64
     };
