@@ -3258,14 +3258,8 @@ impl Simulation {
         building_id: u64,
         rules: &RuleSet,
     ) -> InfiltrateAction {
-        infiltrate_action(
-            &self.substrate.entities,
-            &self.interner,
-            &self.house_alliances,
-            infantry_id,
-            building_id,
-            rules,
-        )
+        self.infiltration_admission_owners()
+            .infiltrate_action(infantry_id, building_id, rules)
     }
 
     /// Whether `actor_id` may legally capture or infiltrate non-allied
