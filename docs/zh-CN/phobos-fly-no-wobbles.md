@@ -29,7 +29,7 @@ FlyNoWobbles=          ; 布尔，默认取 [AudioVisual] FlyNoWobbles
 - `render/locomotor_visual.rs` — `fly_draw_point_y`，其第一道门控就是这个分支。
 - `app/presentation/instances/units.rs` — 在飞行器机身点叠加 `Draw_Point` 增量处解析该值。
 
-## 残留
+## 兼容说明
 
 - 摆动算法仍是原版 `Draw_Point` 的那一套；可配置的只是它上面的门控。
 - 这些键只影响绘制，因此不会给配置哈希增加自己的标记。联机对局仍然对整个规则文件取得一致，所以取值不同的玩家不会被分到同一局。和任何 Phobos 键一样，单独一个就会为该局打开 Phobos。

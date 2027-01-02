@@ -76,7 +76,7 @@ Phobos 开启时，四个 `[AudioVisual]` 开关按上面的默认值读取，�
 - `rules/effect_asset_catalog.rs`：即使没有其他生产者引用，也会把全局和按类型的尾迹名绑定到 ART。
 - `rules/ruleset/config_hash.rs`：Phobos 开启时，全局开关与类型写出的值进入多人规则摘要。
 
-## 残留差异
+## 兼容说明
 
 - 只有 Drive、Hover、Ship 和 Walk 有 Phobos 尾迹 hook。使用 Mech、Fly、Jumpjet、Rocket、Teleport 或 Tunnel 的类型即使写 `MakesWake=yes` 也不会产生移动尾迹；`makes_wake` 对这些类型返回 false。
 - Walk 的节奏是二进制帧的 `% 10 == 0`，对应原生 Walk hook 读取的帧判断；Drive 与 Hover 为 `% 10`，Ship 为 `% 8`。

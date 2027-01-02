@@ -89,7 +89,7 @@ Quelle: die Hooks bei `0x00737DE2`, `0x007364DC` und `0x00629C67` in
 `Sinkable_SquidGrab` in `src/Ext/UnitType/Body.h`; und die `[General]`-Felder in
 `src/Ext/Rules/Body.cpp`.
 
-## Reste
+## Kompatibilitätshinweise
 
 - `Sinkable=yes` lässt eine Einheit nicht auf einer Nicht-Water-Zelle oder
   während des Warping-in sinken; diese beiden Originalprüfungen bleiben nach

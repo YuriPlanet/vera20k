@@ -37,7 +37,7 @@ Jede Regelebene löst den Namen beim Lesen anhand der bisher geladenen `[Colors]
 - `rules/ruleset.rs`: `GeneralRules::timer_blink_color_scheme`, der Laufzeitschemaindex, den diese Durchgänge verlassen.
 - `app/presentation/super_timers.rs`: `blink_rgb` gibt den Eintrag `R / 2` anstelle des nativen `BLINK_SCHEME` (`PrintTimerOnTactical_BlinkColor`, `0x6D4CD9`) aus, wenn `RuleSet::phobos()` sagt, dass Phobos spielt. `TimerBlinkKey` gibt dem Szenario-Timer und jedem Blackout-Timer einen eigenen Blink, und `step_countdown` startet ihn beim ersten `00:00`-Bild.
 
-## Reste
+## Kompatibilitätshinweise
 
 - `none` speichert Schema -1, das Phobos dann als `ColorScheme::Array[-1]` liest, Speicher vor dem Array. VERA20K druckt stattdessen den nativen dritten Eintrag, wie es bei einem Eintrag nach dem 256. der Fall ist.
 - Ist der Phobos-Schalter aus, behält jeder Build bedingungslos den nativen dritten Eintrag. Retail-Daten enthalten kein `TimerBlinkColorScheme=`; ein Retail-Spiel druckt daher weiterhin den nativen Eintrag.

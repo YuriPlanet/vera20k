@@ -98,7 +98,7 @@ python -m tools.run_test_map sw-sidebar --interactive
 - `app/in_game_dispatch.rs` und `app/in_game_dispatch/hotkeys.rs` – der Klickpfad und die Positions-/Umschaltbefehle.
 - `app/persistence/phobos_settings.rs` – `[Phobos] SuperWeaponSidebar.RequiredSignificance`, aus `RA2MD.INI` befüllt.
 
-## Restabweichungen
+## Kompatibilitätshinweise
 
 VERA zentriert die Spalte an der Höhe des Interface-Rahmens (in einem verschobenen Layout an der Höhe des Schlachtfelds) und verankert sie an der Ecke des Powers-Felds plus dem Layout-Offset; Phobos zentriert an `DSurface::ViewBounds.Height` und verankert am linken Desktoprand. Pitch, Lücke, Kapazität, Reihenfolge und die Zeichenebenen sind die der Quelle.
 

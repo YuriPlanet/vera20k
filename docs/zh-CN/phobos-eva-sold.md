@@ -50,7 +50,7 @@ EVA.Sold=      ; NullableIdx<VoxClass>，[DialogList] 中的事件名
   `sim::production::production_sell::unit_sale_tests` 与
   `app::match_runtime::sound_dispatch::tests`。
 
-## 测试与工具投影
+## 独立 RuleSet 构建器
 
 - **直接调用 `RuleSet::from_ini`。** 测试或工具若直接从 INI 构建 `RuleSet`
   而未调用 `bind_type_audio_references` 步骤，会保留作者填写的 `EVA.Sold`

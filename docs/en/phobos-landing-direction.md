@@ -153,7 +153,7 @@ Regression tests: `phobos_reads_landing_and_docking_directions`,
 `an_airfield_puts_each_aircraft_it_builds_on_its_own_pad` and
 `a_hover_pad_grand_opening_spawns_its_pad_aircraft`.
 
-## Residuals
+## Compatibility notes
 
 - `AircraftDockingDir.DefaultToPoseDir` is read only while Phobos is on. An
   ART-only override does not enable Phobos by itself; the mod needs the global

@@ -52,7 +52,7 @@ ein; `[General] Phobos=no` behält die Original-Lesung.
   x87-Anteil des Originals, dem binary64-Rückfall des Hooks und dem korrigierten
   binary64-Anteil.
 
-## Restpunkte
+## Kompatibilitätshinweise
 
 - Nur die Kosten sind konfigurierbar. Die Gesundheit, die ein Reparaturschritt
   hinzufügt, kommt weiterhin aus `RepairStep` (vt+0xB4, `0x00712120`).

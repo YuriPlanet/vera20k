@@ -30,7 +30,7 @@ InfantryAutoDeploy=       ; 布尔值，默认取 [General]
 - `rules/object_type.rs` — 逐类型的键，只对 `InfantryTypes` 读取，并且也经 `phobos_read`。
 - `sim/movement/foot_approach.rs` — `approach_target` 会进入 `approach_infantry_deploy_arm`，它是 `0x00522378..0x005224C6` 的唯一移植，原版 Doing 27..30 的入口同样走它；当键解析为 true 时，在 Foot 主体之后调用。
 
-## 残留
+## 兼容说明
 
 - 部署请求本身属于既有的 `Do_Action(27)` 所有者；这段分支只决定何时发起请求。
 - 原版规则的测试覆盖静止电脑 GI 的部署，以及移动分支（停止、待部署、一次 RandomRanged(0,2) 抽取）。

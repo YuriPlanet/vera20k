@@ -39,7 +39,7 @@ Der Animationsmittelpunkt des Spawners (`TerrainClass_AI_Animated @ 0x0071C84D`)
 
 `SpawnsTiberium.Particle=` emittiert nach dieser Schleife ein Partikel am eigenen `Location` des Spawners, unabhängig davon, ob eine Zelle Erz akzeptiert hat oder nicht. Phobos ruft `ParticleSystemClass::SpawnParticle @ 0x0062E430` auf der globalen Ebene bei `0xA8ED78` auf, die `ScenarioSetup @ 0x00685040` mit der wörtlichen Instanz `GasCloudSys` füllt, sodass das Erzpartikel das eine gemeinsame System des Szenarios teilt und nicht ein zweites. `ValueableIdx<ParticleTypeClass>::Read` verwendet `FindIndex` und weist niemals zu: Eine erfolgreiche Suche ersetzt die Referenz; eine fehlgeschlagene Suche löscht es nur für `none` / `<none>` (`INIClass::IsBlank`) ohne Berücksichtigung der Groß-/Kleinschreibung. Ein unbekannter, nicht leerer Name behält den vorherigen. `INI_EX::ReadString` gibt Null für einen fehlenden oder leeren Wert zurück, sodass sich die Referenz nicht ändert.
 
-## Residuals
+## Kompatibilitätshinweise
 
 - Ein `SpawnsTiberium.Type=` außerhalb von `[Tiberiums]` dereferenziert nativ einen Null-`TiberiumClass::Array`-Slot, wenn die Quelle kein Erz enthält und diesen Fallback benötigt. VERA keimt nicht, daher stößt der Spawner keine Zellen aus und breitet sich nicht weiter aus. Nur benutzerdefinierte Daten erreichen dies.
 

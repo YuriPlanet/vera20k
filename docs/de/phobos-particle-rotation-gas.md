@@ -66,7 +66,7 @@ untere Grenze, was sich nur bei einem negativen Wert unterscheidet.
 - `rules/ruleset/config_hash.rs`: der Teil `phobos-particle-settings-v1`, nur
   bei einem vom Standard abweichenden Schlüssel aufgenommen.
 
-## Restabweichungen
+## Kompatibilitätshinweise
 
 - Ein negativer `Gas.MaxDriftSpeed=` behält Phobos' geordnete Prüfungen
   (`> max` zuerst, dann `< -max`), sodass sich der Bereich umkehrt. VERA bildet

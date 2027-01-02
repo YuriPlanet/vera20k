@@ -40,7 +40,7 @@ Phobos implementiert dies in `AircraftExt::PlaceReinforcementAircraft` (`src/Ext
 - `sim/superweapon/paradrop.rs` und `sim/world/airstrike_aircraft.rs` — die gemeinsamen Aufrufer für Spähflugzeuge, Fallschirme und Luftangriffe.
 - `rules/ruleset/config_hash.rs` — `phobos-reinforcement-aircraft-edge-v1` hasht die neuen Kantenschlüssel; `phobos-reinforcement-aircraft-spawn-v1` behält seine alte Form.
 
-## Restpunkte
+## Kompatibilitätshinweise
 
 - Der Abstand nutzt die Retail-Sinus-/Kosinustabelle und x87-Trunkierung, nicht Phobos' C++-`Math::cos`/`Math::sin`; wo die beiden Rundungspfade nicht übereinstimmen, kann eine Koordinate um ein Lepton abweichen.
 - Höhe und Zielausrichtung werden nach einem erfolgreichen Unlimbo angewandt. Ein abgelehntes Ares-Flugzeug bleibt im Limbo, wie im Retail-Pfad.

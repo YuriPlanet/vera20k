@@ -84,7 +84,7 @@ Source: `src/Ext/Unit/Hooks.cpp` hooks at `0x00737DE2`,
 `Sinkable_SquidGrab` in `src/Ext/UnitType/Body.h`; and the `[General]` fields
 in `src/Ext/Rules/Body.cpp`.
 
-## Residuals
+## Compatibility notes
 
 - `Sinkable=yes` does not make a unit sink on a non-Water cell or while
   warping in; those two native checks stay after the override.

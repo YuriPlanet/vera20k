@@ -43,7 +43,7 @@ Source: `FootClass_ReadyToNextMission_MovingCheck` at `0x007442D6` and
 - `sim/mission/authority.rs` — `evaluate_ready` resolves the value once per
   readiness query.
 
-## Residuals
+## Compatibility notes
 
 - Only the moving read is configurable. The rest of each readiness predicate
   (deploy latches, firing and falling state, factory contacts and infantry

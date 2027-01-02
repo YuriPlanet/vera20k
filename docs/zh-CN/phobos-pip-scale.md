@@ -94,7 +94,7 @@ Tiberium 行。VERA 在 `sim/economy.rs` 中建立该储存；`Weeder=` 卸载�
 `GiveWeed` 填充它，且不支付现金。原版没有 `Weeder=yes` 建筑，只有
 自定义数据会走到建筑行。
 
-## 残留
+## 兼容说明
 
 - 负值或越界帧会被跳过或替换为上面的回退，而不是复现 Phobos 的越界 SHP
   索引和 IE。

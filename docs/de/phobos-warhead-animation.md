@@ -111,7 +111,7 @@ Bullet-Detonation-Tail, einschließlich `RadSiteWarhead.Detonate.Full` (Phobos'
 Explosionspfade (Bomben, Kisten, Superwaffen und Skriptexplosionen) erzeugen
 weiterhin ihre einzelne Animation.
 
-## Restabweichungen
+## Kompatibilitätshinweise
 
 Der Schalter deckt nur diese Schlüssel ab; ausgeschaltet bleiben die
 Original-Auswahl, die globale `[CombatDamage] SplashList` und die

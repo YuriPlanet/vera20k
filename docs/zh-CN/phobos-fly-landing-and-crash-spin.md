@@ -46,7 +46,7 @@ Ares `CrashSpin=no` 仍然优先：它关闭旋转时不会产生这两个速度
 - `sim/world/fly_landing.rs` — 着陆回调使用解析后的动画名。
 - `sim/world/crash.rs` — 在 double 阶段应用倍率；`<=0` 跳过整个旋转块和三次随机抽取。
 
-## 残留
+## 兼容说明
 
 - 无效动画名现在按 Phobos 的 `AnimTypeClass::Find` 语义回退；不再只记调试日志。
 - 正倍率不改变 `Crash` 的随机流；`<=0` 按 Phobos 跳过三次抽取，会改变之后的随机流和状态哈希。同一份规则的回放仍一致，不同 Phobos 设置由规则/开关区分。

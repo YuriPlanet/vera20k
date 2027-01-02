@@ -102,7 +102,7 @@ from the **pre-conversion** type after a unit finishes converting:
   exceeds that limit, then updates its limit and infinite flag, while an infinite manager
   keeps its victims and only updates those values.
 
-## Residuals
+## Compatibility notes
 
 - `MindControl.Anim=` and `Overload.ParticleSys=` resolve names against the loaded
   animation and particle-system types; unknown names fall back to the global control

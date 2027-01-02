@@ -92,7 +92,7 @@ debris, sounds and death weapon.
   multiplayer rules digest while Phobos plays and a value differs from the
   default.
 
-## Residuals
+## Compatibility notes
 
 - `Explodes.KillPassengers` gates only the death arm's inlined passenger loop
   (`0x00702603..0x00702667`). `ObjectClass::UnInit`, a crash and a unit too high

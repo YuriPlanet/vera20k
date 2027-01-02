@@ -84,7 +84,7 @@ multiplayer rules digest.
   same cell therefore does not reset again, while another cell or loss of
   target does.
 
-## Residuals
+## Compatibility notes
 
 - The save stores the last reset target id as VERA's stable native unique id
   for objects (or the tagged cell key for ground `Cell` targets); old saves

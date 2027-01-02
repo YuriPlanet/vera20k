@@ -49,7 +49,7 @@ NoRearm.Temporal=yes
   Global- und Typwerte, solange Phobos aktiv ist.
 - Tests liegen in `sim::combat::no_rearm_tests`.
 
-## Restpunkte
+## Kompatibilitätshinweise
 
 - Beide Halte entsprechen dem `StartTime++`-Ankerstoß von Phobos. Der
   Originaltimer bleibt ein einfacher Countdown; es gibt keinen separaten

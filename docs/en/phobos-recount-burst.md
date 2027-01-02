@@ -48,7 +48,7 @@ global.
 - Digest part `phobos-recount-burst-v1` names `RecountBurst` and folds the
   global and per-type values.
 
-## Residuals
+## Compatibility notes
 
 - `rearm` starts only the timer, matching the Phobos hook's direct
   `RearmTimer.Start` call; it does not touch ChargeTurret delays or the

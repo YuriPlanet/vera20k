@@ -39,7 +39,7 @@ SpawnsTiberium.Particle=           ; ParticleType
 
 该循环结束后，`SpawnsTiberium.Particle=` 会在生成器自己的 `Location` 处发射一个粒子，无论有没有格子接受矿石。Phobos 对 `0xA8ED78` 处的全局对象调用 `ParticleSystemClass::SpawnParticle @ 0x0062E430`，而 `ScenarioSetup @ 0x00685040` 已用字面量 `GasCloudSys` 实例填充该全局，因此矿石粒子与场景共用同一个系统，而不是另建一套。`ValueableIdx<ParticleTypeClass>::Read` 使用 `FindIndex`，从不分配新对象：查找成功就替换引用；查找失败时，只有不区分大小写的 `none` / `<none>`（`INIClass::IsBlank`）才会清除引用。未知的非空名称保留原来的引用。`INI_EX::ReadString` 对缺失或空值返回零，所以这两种情况都不会改动引用。
 
-## 残留
+## 兼容说明
 
 - `[Tiberiums]` 之外的 `SpawnsTiberium.Type=`，在源本身没有矿石、需要该回退时，会在原生代码里解引用 `TiberiumClass::Array` 的空槽。VERA 不催生任何东西，因此该生成器不产出格子，也不再继续扩散。只有自定义数据会走到这里。
 

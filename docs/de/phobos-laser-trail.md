@@ -241,7 +241,7 @@ Einträge im ART-Abschnitt den Scan und garantiert dessen Ende; gespeicherte
 Trail-Interner-IDs prüft die Snapshot-Zulassung, und beim Wiederherstellen
 werden Typindizes verworfen, die im aktuellen ART-Register fehlen.
 
-## Restabweichungen
+## Kompatibilitätshinweise
 
 - EBolt-Phasen werden gezogen, wenn die Spursegmente nach dem Frame
   eingereicht werden, in VERAs Scanreihenfolge Techno, Projektil, VoxelAnim,

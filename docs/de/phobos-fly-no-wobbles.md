@@ -31,7 +31,7 @@ Quelle: `FlyLocomotionClass_Draw_Point_NoWobbles` bei `0x4CF8B1` (`src/Ext/Techn
 - `render/locomotor_visual.rs` – `fly_draw_point_y`, dessen erstes Tor dieser Zweig ist.
 - `app/presentation/instances/units.rs` – löst den Wert auf, bei dem der Flugzeugkörperpunkt das `Draw_Point` Delta hinzufügt.
 
-## Reste
+## Kompatibilitätshinweise
 
 - Die Wobble-Arithmetik bleibt die Retail-`Draw_Point`-Eins; nur das Gate darauf ist konfigurierbar.
 - Die Schlüssel ändern nur die Darstellung und fügen deshalb keinen eigenen Eintrag zum Konfigurations-Hash hinzu. Ein Online-Match einigt sich trotzdem auf die ganze Regeldatei, sodass Spieler mit verschiedenen Werten nicht zusammen spielen. Wie jeder Phobos-Schlüssel schaltet schon einer allein Phobos für sein Spiel ein.

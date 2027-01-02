@@ -39,7 +39,7 @@ DriverKilled.KillPassengers=           ; Nullable<bool>，回退到 [CombatDamag
   偏离默认值时折叠全局与各类型值。
 - 回归测试位于 `sim::vehicle_theft::driver_kill::tests`。
 
-## Ares 钩子边界
+## Ares 驾驶员更换路径
 
 - **Ares 驾驶员更换链路。** Phobos 仅在替换 Ares 3.0/3.0p1 的 `KillDriver`
   地址时挂入 `ApplyKillDriver`（`Misc/Hooks.Ares.cpp:486-487,622-623`）；

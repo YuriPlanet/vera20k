@@ -49,7 +49,7 @@ den Globalwert.
 - Der Digest-Teil `phobos-recount-burst-v1` nennt `RecountBurst` und faltet
   Global- und Typwerte.
 
-## Restpunkte
+## Kompatibilitätshinweise
 
 - Das Nachladen startet nur den Timer, entsprechend dem direkten
   `RearmTimer.Start`-Aufruf des Phobos-Hooks; ChargeTurret-Verzögerungen und

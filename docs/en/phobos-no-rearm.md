@@ -46,7 +46,7 @@ NoRearm.Temporal=yes
   and per-type overrides when Phobos plays.
 - Tests live in `sim::combat::no_rearm_tests`.
 
-## Residuals
+## Compatibility notes
 
 - Both holds match Phobos' `StartTime++` anchor bump. The stock timer remains
   a plain countdown; no separate pause state is introduced.

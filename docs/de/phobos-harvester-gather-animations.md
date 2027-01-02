@@ -43,7 +43,7 @@ Der Sprite-Atlas lädt die registrierten AnimType-Identitäten aus den Regeln vo
 
 Die Sammelzeichnung verwendet `anim.pal` und den Sammelpunkt der Einheit ohne `XDrawOffset` / `YDrawOffset` des AnimType. Eine normale AnimClass-Zeichnung behält ihre eigene Platzierung und ihren eigenen Palettenkontext. Phobos kann `CustomPalette=` über die Palette von AnimTypeExt auswählen; dieser separate Mechanismus zur benutzerdefinierten Animationspalette ist hier nicht implementiert, sodass eine erstellte benutzerdefinierte Palette ein Rest bleibt.
 
-## Residuals
+## Kompatibilitätshinweise
 
 Ein fehlender Parallel-List-Slot oder eine nicht positive Frame-Anzahl behält den oben beschriebenen Original-Fallback bei; ein erstelltes `CustomPalette=` behält stattdessen `anim.pal`. In diese Fälle gelangen nur benutzerdefinierte Daten.
 

@@ -68,7 +68,7 @@ man moves 6 here and 7 there, and at one lepton 0 instead of 1.
   once per prone infantryman from the same `is_prone_for_damage` gate the
   crawls byte uses.
 
-## Residuals
+## Compatibility notes
 
 - The multiplier is applied where VERA20K pays a foot step, not inside a single
   native `GetMovementSpeed` port; every consumer that asks for a prone

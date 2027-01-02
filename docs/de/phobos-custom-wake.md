@@ -130,7 +130,7 @@ Quelle: `src/Ext/Techno/Hooks.Misc.cpp`, `src/Ext/TechnoType/Body.cpp` und
   gesetzten Werte gehen in den Mehrspieler-Regelhash ein, solange Phobos
   läuft.
 
-## Restpunkte
+## Kompatibilitätshinweise
 
 - Nur Drive, Hover, Ship und Walk haben einen Phobos-Wachen-Hook. Ein Typ mit
   Mech-, Fly-, Jumpjet-, Rocket-, Teleport- oder Tunnel-Locomotor erzeugt auch

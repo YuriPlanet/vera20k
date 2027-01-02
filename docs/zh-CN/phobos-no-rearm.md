@@ -34,7 +34,7 @@ NoRearm.Temporal=yes
 - 规则摘要部分 `phobos-no-rearm-v1` 覆盖四个键，在 Phobos 生效时折叠全局与各类型覆盖值。
 - 测试位于 `sim::combat::no_rearm_tests`。
 
-## 残留
+## 兼容说明
 
 - 两种冻结都与 Phobos 的 `StartTime++` 锚点递增一致，原版计时器仍为普通倒计时，不引入单独暂停状态。
 - 超时空冻结只走尚未完成的扭曲路径；扭曲结束或提前释放后，目标按原有逻辑被抹除或释放计时器。

@@ -56,7 +56,7 @@ buildup control's start, count or rate.
   multiplayer rules digest while Phobos plays; an explicit 23 keeps the old
   digest.
 
-## Residuals
+## Compatibility notes
 
 - Only the archive-less sale is changed. A sale with an ArchiveTarget or an
   explicit undeploy order uses the ordinary end-of-sequence readiness.

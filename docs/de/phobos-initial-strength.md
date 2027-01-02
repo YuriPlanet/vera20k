@@ -86,7 +86,7 @@ Dezimalzahl abweichen.
   `InitialStrength.Cloning`-Werte gehen in die Mehrspieler-Prüfsumme ein; Werte
   mit Standardverhalten lassen die frühere Prüfsumme unverändert.
 
-## Restpunkte
+## Kompatibilitätshinweise
 
 - Phobos castet nach der Multiplikation per C++ von `double` nach `int`. VERA
   nutzt dieselbe `f64`-Arithmetik und Rust' kürzenden, sättigenden Cast: normale

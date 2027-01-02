@@ -41,7 +41,7 @@ unit or infantry section neither applies nor selects Phobos.
 - `sim/world/house_sight.rs` — the `UpdateSight` radius for the
   `RevealToAll=` reveal and its re-reveal, gated on `RuleSet::phobos()`.
 
-## Residuals
+## Compatibility notes
 
 - **Phobos replaces the stock reveal even when the key is absent.** Phobos
   always passes `pType->Sight`, a non-zero radius, so while it plays a

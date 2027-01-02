@@ -52,7 +52,7 @@ pTypeExt->ProneSpeed.Get(pType->Crawls ? RulesExt::Global()->ProneSpeed_Crawls
 - `sim/infantry.rs` — `apply_prone_speed` 接收解析好的系数；为 `None` 时逐字节保留原版的整数分支。
 - `sim/movement/walk_step.rs` — 在支付一步 foot 移动处应用它；`sim/movement/movement_tick.rs` / `sim/movement/parallel_pass.rs` 则对每个匍匐步兵、从 `Crawls=` 字节所用的同一个 `is_prone_for_damage` 门控出发，解析一次。
 
-## 残留
+## 兼容说明
 
 - 系数应用在 VERA20K 支付一步 foot 移动的地方，而不是放在单一的原生 `GetMovementSpeed` 移植里；凡是要问匍匐步兵步速的调用方都能看到配置值，但只是读取类型速度、并不走路的调用方看不到。
 - 非正速度原样返回，保留既有的原版分支防护；Phobos 的钩子本身则会把它们乘上系数。

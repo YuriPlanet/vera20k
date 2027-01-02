@@ -77,7 +77,7 @@ The type value is `TechnoTypeExt::Parasite_AllowWaterExit` and the global is
   simulation configuration hash when a game sets them, so an unused game
   keeps its old hash.
 
-## Residuals
+## Compatibility notes
 
 - Phobos' hook sits only in `CanExistOnVictimCell`. Its adjacent fallback in
   `GetReleaseCoords` reads `Naval=` again at `0x0062AD5A`, before that hook,

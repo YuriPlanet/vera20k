@@ -50,7 +50,7 @@ The stored expiration frame is serialized with the mind-control link and
 resumes after load. Saves from before this field start with frame `0`, so no
 delay is pending.
 
-## Residuals
+## Compatibility notes
 
 The delay affects automatic target selection and retaliation only; it does not
 change manual targeting or non-targeting effects. A negative or zero value

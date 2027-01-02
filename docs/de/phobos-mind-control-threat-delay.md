@@ -55,7 +55,7 @@ Das gespeicherte Ablauf-Frame wird mit dem Mind-Control-Link serialisiert und
 wirkt nach dem Laden weiter. Spielstände ohne dieses Feld beginnen bei Frame
 `0`, sodass keine Verzögerung aussteht.
 
-## Restabweichungen
+## Kompatibilitätshinweise
 
 Die Verzögerung betrifft nur automatische Zielsuche und Vergeltung; sie ändert
 weder manuelles Zielen noch Effekte ohne Zielauswahl. Ein Wert von 0 oder

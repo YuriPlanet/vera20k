@@ -39,7 +39,7 @@ OreGathering.Tiberiums=0           ; 整数列表，[Tiberiums] 索引
 
 采集绘制使用 `anim.pal` 与单位的采集点，不叠加 AnimType 的 `XDrawOffset` / `YDrawOffset`；普通 AnimClass 绘制保留自己的位置与调色板上下文。Phobos 可以通过 AnimTypeExt 的调色板选中 `CustomPalette=`；那套独立的自定义动画调色板机制此处尚未实现，因此作者指定的自定义调色板仍算残留。
 
-## 残留
+## 兼容说明
 
 并行列表缺槽或帧数不为正时，按上述回退保留原版；作者写了 `CustomPalette=` 时仍用 `anim.pal`。只有自定义数据才会走到这些情况。
 

@@ -249,7 +249,7 @@ always terminates; saved trail interner ids are checked by snapshot admission
 and trail type indices unknown to the active ART registry are dropped when
 restoring.
 
-## Residuals
+## Compatibility notes
 
 - EBolt phases are drawn when trail segments are submitted after the frame, in
   VERA's Techno, Projectile, VoxelAnim scan order, rather than during native

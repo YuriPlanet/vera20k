@@ -46,7 +46,7 @@ ein.
 - `sim/mission/authority.rs` — `evaluate_ready` löst den Wert einmal pro
   Bereitschaftsabfrage auf.
 
-## Restpunkte
+## Kompatibilitätshinweise
 
 - Nur die Bewegungslesung ist konfigurierbar. Der Rest jedes
   Bereitschaftsprädikats (Deploy-Latches, Feuer- und Fallzustand,

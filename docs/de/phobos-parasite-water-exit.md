@@ -83,7 +83,7 @@ Der Typwert ist `TechnoTypeExt::Parasite_AllowWaterExit`, der globale Wert ist
   den Hash der Simulationskonfiguration ein, wenn ein Spiel sie setzt; ein
   Spiel ohne sie behält seinen alten Hash.
 
-## Reste
+## Kompatibilitätshinweise
 
 - Phobos' Haken sitzt nur in `CanExistOnVictimCell`. Der benachbarte
   Ausweichweg in `GetReleaseCoords` liest `Naval=` bei `0x0062AD5A` erneut,

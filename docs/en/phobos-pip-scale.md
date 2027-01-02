@@ -109,7 +109,7 @@ Building Tiberium row hidden. VERA models the store in `sim/economy.rs`; the
 `Weeder=` unload arm fills it through `GiveWeed` and pays no cash. Retail defines
 no `Weeder=yes` building, so only custom data reaches the building row.
 
-## Residuals
+## Compatibility notes
 
 - A negative or out-of-range frame is skipped or replaced by the documented
   fallback instead of reproducing Phobos's out-of-bounds SHP index and IE.

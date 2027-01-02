@@ -50,7 +50,7 @@ ArchiveTarget。通过反部署/重新部署路径收起，或带有 ArchiveTarg
 - `rules/ruleset/config_hash.rs` 在 Phobos 生效且长度偏离默认值时把它计入多人
   规则摘要；显式写 23 不改变旧摘要。
 
-## 残留差异
+## 兼容说明
 
 - 只改变无 ArchiveTarget 的普通出售。带 ArchiveTarget 或明确反部署命令的出售
   仍按序列末尾进入就绪。

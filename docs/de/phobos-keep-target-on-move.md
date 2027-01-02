@@ -76,7 +76,7 @@ Move und Guard behalten es nur, solange das Ziel erreichbar bleibt.
   Waffeneintrag, sodass `ExtraDistance` die Prüfung erweitert, ohne die
   Reichweitenregeln zu duplizieren.
 
-## Restpunkte
+## Kompatibilitätshinweise
 
 - Phobos addiert `ExtraDistance` direkt auf `Range` des `WeaponType`-Eintrags.
   VERA klont den Eintrag für die Prüfung und nutzt `saturating_add`, sodass ein

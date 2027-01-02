@@ -64,7 +64,7 @@ Phobos' `AircraftClass_Fire_KickOutPassengers` (`Ext/Aircraft/Hooks.cpp:455`, Ho
 - `sim/mission/leaf.rs`, `sim/movement/infantry_action.rs`, `sim/mission/concrete_effects.rs`: FireOnce-Markierung und Nullziel-Überspringen.
 - `sim/aircraft/fire_at.rs`, `sim/combat/aircraft_release.rs`: Passagier-Auswurfschalter und Waffensuche.
 
-## Restabweichungen
+## Kompatibilitätshinweise
 
 - Der FireOnce-Hook gilt für Infanterie in einem Team (der ursprüngliche Team-Zweig); Infanterie ohne Team behält den Original-Sequenzreset.
 - `ChargeTurret.Delays` ist nur ein Animations- und Zeitbudget; Nachladen, Munition oder Schaden der Waffe ändern sich nicht.

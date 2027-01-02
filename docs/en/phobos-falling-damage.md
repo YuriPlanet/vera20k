@@ -102,7 +102,7 @@ Phobos `ObjectClass_Update_FallingDown_ToDead` at `0x5F4021`
 - `rules/ruleset/config_hash.rs` — the global and per-type values enter the
   multiplayer rules digest while Phobos plays.
 
-## Residuals
+## Compatibility notes
 
 - The custom ratio is computed in binary64 and truncated toward zero with Rust's
   saturating float-to-integer conversion. Phobos uses a binary32 read and a

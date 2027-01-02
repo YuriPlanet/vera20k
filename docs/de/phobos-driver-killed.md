@@ -44,7 +44,7 @@ DriverKilled.KillPassengers=           ; Nullable<bool>, fällt auf [CombatDamag
   Standard abweicht.
 - Regressionstests liegen in `sim::vehicle_theft::driver_kill::tests`.
 
-## Ares-Hook-Grenze
+## Ares-Fahrerwechselpfad
 
 - **Ares-Fahrerwechselkette.** Phobos hängt `ApplyKillDriver` nur ein, während
   es die Adresse von `KillDriver` aus Ares 3.0/3.0p1 ersetzt

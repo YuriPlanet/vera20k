@@ -46,7 +46,7 @@ TeamMember.ConsideredAs=OTHER,ANOTHER  ; TechnoType 列表
 - `sim/team_script_vm/ai_team_creation.rs` — 战役中没有工厂的队伍，可以通过一个被视为该条目类型的现有单位通过准入。
 - `sim/ai_unit_choice.rs` — 生产统计对每个地图单位先自身类型、再按 INI 顺序尝试列表类型，每个单位最多消耗一个需求。
 
-## 残留差异
+## 兼容说明
 
 - 只安装同类别目标。原生招募只遍历 TaskForce 条目所属类别的单位数组，因此 InfantryType 列出 Vehicle（或反过来）不会被 VERA 移植的路径走到；安装时会丢弃这种映射，而不是保留一个没有招募路径能使用的映射。
 - `TeamMember.ConsideredAs` 与其他 Phobos 值列表一样，通过 `0x800` 字节的 INI 缓冲区读取；更长的值会在该缓冲区处被截断。

@@ -30,7 +30,7 @@ Quelle: `src/Ext/Infantry/Hooks.cpp`, `src/Ext/InfantryType/Body.cpp` und `src/E
 - `rules/object_type.rs` – der Schlüssel pro Typ, nur für `InfantryTypes` und nur über `phobos_read` lesbar.
 - `sim/movement/foot_approach.rs` – `approach_target` gibt `approach_infantry_deploy_arm` ein, den einen Port von `0x00522378..0x005224C6`, den der Retail-Doing-Eintrag 27..30 ebenfalls verwendet, nach dem Fußkörper, wenn der Schlüssel als wahr aufgelöst wird.
 
-## Reste
+## Kompatibilitätshinweise
 
 - Die Bereitstellungsanforderung selbst gehört dem vorhandenen `Do_Action(27)`-Eigentümer. Der Zweig entscheidet nur, wann er fragt.
 - Tests der Retail-Regeln treiben den Einsatz eines stillen Computer-GI und den beweglichen Zweig (Stop, Pending Deploy, ein RandomRanged(0,2)-Zug) voran.

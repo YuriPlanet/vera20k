@@ -40,7 +40,7 @@ aircraft types only, so a repeated key on a ground type is ignored here too.
 - `app/presentation/instances/units.rs` — resolves the value where the aircraft
   body point adds the `Draw_Point` delta.
 
-## Residuals
+## Compatibility notes
 
 - The wobble arithmetic stays the retail `Draw_Point` one; only the gate on it
   is configurable.

@@ -52,7 +52,7 @@ und gibt `static_cast<int>(static_cast<double>(currentSpeed) * multiplier)` übe
 - `sim/infantry.rs` — `apply_prone_speed` nimmt den aufgelösten Multiplikator; `None` behält die Retail-Ganzzahl Byte für Byte bei.
 - `sim/movement/walk_step.rs` — wendet es dort an, wo der Fußschritt bezahlt wird; `sim/movement/movement_tick.rs` / `sim/movement/parallel_pass.rs` lösen es einmal pro liegendem Infanteristen aus demselben `is_prone_for_damage` Tor auf, das das Kriech-Byte verwendet.
 
-## Reste
+## Kompatibilitätshinweise
 
 - Der Multiplikator wird angewendet, wenn VERA20K einen Fußschritt auszahlt, nicht innerhalb eines einzelnen nativen `GetMovementSpeed` Ports; jeder Verbraucher, der nach der Schrittgeschwindigkeit eines liegenden Infanteristen fragt, sieht den konfigurierten Wert, aber ein Aufrufer, der die Geschwindigkeit des Typs liest, ohne zu gehen, sieht dies nicht.
 - Nicht positive Geschwindigkeiten kehren unverändert zurück, wobei der bestehende Retail-Armschutz beibehalten wird; der Haken selbst würde sie vervielfachen.

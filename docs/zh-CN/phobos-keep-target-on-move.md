@@ -64,7 +64,7 @@ Move 钩子只在事件不携带目标对象、单位是 Unit、当前 TarCom �
   普通 source/target/InRange 归属，让 `ExtraDistance` 加宽判定而不另造一套
   射程规则。
 
-## 残留
+## 兼容说明
 
 - Phobos 直接把 `ExtraDistance` 加到 `WeaponType` 记录的 `Range` 上。VERA 在
   判定时克隆该记录并使用 `saturating_add`，所以 INI 中大到溢出的值会钳制，

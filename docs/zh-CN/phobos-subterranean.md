@@ -33,7 +33,7 @@ Phobos 关闭或没有任何相关键时，Tunnel 运动保持原版 -256 深度
 含全局键或每类型覆盖的游戏会以 `phobos-subterranean-travel-v1` 计入配置哈希；
 完全没有这些键的游戏保持原来的联网身份。
 
-## 残留差异
+## 兼容说明
 
 - Phobos 在调用 `GetCurrentSpeed` 前后临时把每类型速度写入 Type+678 再恢复。
   VERA 通过自己的整轻子速度入口计算同一数值，并把 fraction 固定为 1.0，不会改写

@@ -59,7 +59,7 @@ EVA.Sold=      ; NullableIdx<VoxClass>, a [DialogList] identity
   `sim::production::production_sell::unit_sale_tests`, and
   `app::match_runtime::sound_dispatch::tests`.
 
-## Test and tool projection
+## Standalone RuleSet builder
 
 - **Direct `RuleSet::from_ini` callers.** A test or tool that builds a
   `RuleSet` directly from an INI without calling the

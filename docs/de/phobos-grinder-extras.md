@@ -94,7 +94,7 @@ Rückerstattungstext; die acht Schlüssel oben sind die vollständige aktuelle
 - `sim/world/world_orders.rs`, `sim/mission/eaten.rs` — Klickaufnahme und
   Zielort-Bereinigung nach einer Ablehnung.
 
-## Restpunkte
+## Kompatibilitätshinweise
 
 - Der Schusszustand eines Gebäudes (letzter Schussframe und gesammelte
   Rückerstattungen) wird mit dem Gebäude gespeichert; ein älterer Speicherstand

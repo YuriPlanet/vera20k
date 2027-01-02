@@ -108,7 +108,7 @@ nach Abschluss der Umwandlung vom **vorherigen Typ** gelesen:
   Limit und Unendlich-Flag; ein unendlicher Manager behält seine Opfer und aktualisiert nur
   diese Werte.
 
-## Restabweichungen
+## Kompatibilitätshinweise
 
 - `MindControl.Anim=` und `Overload.ParticleSys=` lösen Namen gegen die geladenen
   Animations- und Partikelsystemtypen auf; unbekannte Namen fallen jeweils auf die globale

@@ -80,7 +80,7 @@ Phobos 开启时，已经损失的单位在坠落或下沉途中不会再次被�
 - `rules/ruleset/config_hash.rs` — Phobos 生效且某个值偏离默认时，全局值和
   每类型值进入多人规则摘要。
 
-## 残留差异
+## 兼容说明
 
 - `Explodes.KillPassengers` 只拦截死亡分支内联的乘客循环
   （`0x00702603..0x00702667`）。`ObjectClass::UnInit`、坠机和飞得过高而无法

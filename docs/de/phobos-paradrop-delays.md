@@ -74,7 +74,7 @@ Globals und jede geschriebene Typ-Überschreibung unter
 `phobos-paradrop-delay-v1` in `RuleSet::simulation_config_hash` ein.
 Standardwerte fügen kein Tag hinzu.
 
-## Restpunkte
+## Kompatibilitätshinweise
 
 VERA führt dieses Entfernen im Schritt `AircraftClass::AI` aus, nach dem
 Mission-Dispatch des Objekts, während die Randprüfung des Locomotors nativ

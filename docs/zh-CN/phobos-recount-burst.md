@@ -29,7 +29,7 @@ Phobos 在 `Ext/Rules/Body.cpp:382`（`Ext/Rules/Body.h:803`）读取全局键�
 - `Seldom::phobos_last_weapon_type` 保存上次武器节。
 - 规则摘要部分 `phobos-recount-burst-v1` 覆盖 `RecountBurst`，并折叠全局与各类型值。
 
-## 残留
+## 兼容说明
 
 - 重新装填只启动计时器，对应 Phobos 挂钩直接调用 `RearmTimer.Start`；不处理 ChargeTurret 延迟或装填中隐身锁存。
 - 即使 `RecountBurst` 关闭，换武器分支仍会保存武器节，与挂钩一致。

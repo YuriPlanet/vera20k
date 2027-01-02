@@ -83,7 +83,7 @@ nonblank name retains the previous one.
 `INI_EX::ReadString` returns zero for an absent or empty value, so neither
 changes the reference.
 
-## Residuals
+## Compatibility notes
 
 - A `SpawnsTiberium.Type=` outside `[Tiberiums]`, when the source holds no
   ore and needs that fallback, dereferences a null `TiberiumClass::Array`

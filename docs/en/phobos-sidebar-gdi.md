@@ -50,7 +50,7 @@ The notes below describe code outside the current game. Neither a launch option 
 - `app/presentation/sidebar_render.rs` — resolves the active side through the
   existing theme/side owner and installs the chosen layout.
 
-## Residuals
+## Compatibility notes
 
 - The style follows the configured side; changing sides mid-match rebuilds the
   sidebar on the existing theme transition.

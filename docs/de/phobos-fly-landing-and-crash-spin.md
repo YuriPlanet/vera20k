@@ -46,7 +46,7 @@ Ares `CrashSpin=no` hat weiterhin Vorrang: Unterdrückt es die Drehung, entstehe
 - `sim/world/fly_landing.rs` — der Lande-Callback verwendet den aufgelösten Animationsnamen.
 - `sim/world/crash.rs` — wendet den Multiplikator in der Double-Stufe an; `<=0` überspringt den ganzen Drehblock und die drei Ziehungen.
 
-## Restpunkte
+## Kompatibilitätshinweise
 
 - Unbekannte Animationsnamen fallen jetzt mit Phobos' `AnimTypeClass::Find`-Semantik zurück, statt nur im Debug-Log zu landen.
 - Ein positiver Multiplikator lässt den Zufallsstrom von Crash unverändert; `<=0` überspringt die drei Ziehungen und verändert spätere Ziehungen und den State-Hash, wie Phobos. Dieselben Regeln spielen weiterhin konsistent ab; unterschiedliche Phobos-Einstellungen trennt die Regeldatei/der Schalter.

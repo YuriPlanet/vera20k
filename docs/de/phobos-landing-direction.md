@@ -161,7 +161,7 @@ Regressionstests: `phobos_reads_landing_and_docking_directions`,
 `an_airfield_puts_each_aircraft_it_builds_on_its_own_pad` und
 `a_hover_pad_grand_opening_spawns_its_pad_aircraft`.
 
-## Restpunkte
+## Kompatibilitätshinweise
 
 - `AircraftDockingDir.DefaultToPoseDir` wird nur bei aktivem Phobos gelesen. Eine
   reine ART-Überschreibung schaltet Phobos nicht selbst ein; wie bei anderen

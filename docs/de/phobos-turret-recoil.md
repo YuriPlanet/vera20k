@@ -67,7 +67,7 @@ entspricht.
 
 Rückstoß ändert nur das Zeichnen: kein RNG-Zug, kein Uhr-Timer, kein Detach, und er bleibt aus dem Simulationshash ausgeschlossen, wie der benachbarte Turm-Animationsframe. Er wird für visuelle Kontinuität gespeichert.
 
-## Restpunkte
+## Kompatibilitätshinweise
 
 - Rust speichert Geschwindigkeit und Weg als `f32` (Runden zur nächsten Zahl), wo das Original über x87 abschnitt; über sechzig Stock-Besuche stimmen beide in jedem Zustand und Countdown überein und unterscheiden sich in den festgehaltenen Historien um höchstens 0,00002 Modelleinheiten. Beide enden exakt bei null.
 - Die Phobos-Seite nennt ihre eigene Umsetzung eine Simulation statt ein Reverse-Engineering-Ergebnis; VERA20K folgt den oben genannten Originalinstruktionen.

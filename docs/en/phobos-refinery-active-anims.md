@@ -47,7 +47,7 @@ present. Other Phobos features still follow the Phobos switch.
 - `rules/ruleset/config_hash.rs` — the per-type flags join the building slot
   config.
 
-## Residuals
+## Compatibility notes
 
 - A save made with the key and reopened with art that omits it keeps its saved
   anim slots; the next storage update resumes the native tier swap.

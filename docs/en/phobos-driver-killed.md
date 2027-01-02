@@ -41,7 +41,7 @@ DriverKilled.KillPassengers=           ; Nullable<bool>, falls back to [CombatDa
   and per-type values when Phobos plays and a value differs from its default.
 - Regression tests live in `sim::vehicle_theft::driver_kill::tests`.
 
-## Ares hook boundary
+## Ares driver-change path
 
 - **Ares driver-change chain.** Phobos installs `ApplyKillDriver` only while it
   replaces the Ares 3.0/3.0p1 `KillDriver` address

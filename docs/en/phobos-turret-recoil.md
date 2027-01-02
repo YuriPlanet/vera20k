@@ -94,7 +94,7 @@ Recoil changes drawing only: it draws no RNG, writes no clock timer, detaches
 nothing and is excluded from the simulation hash, like the neighbouring turret
 animation frame. It is saved for visual continuity.
 
-## Residuals
+## Compatibility notes
 
 - Rust stores velocity and travel as `f32` (round to nearest) where the original
   truncated through x87; over sixty stock visits the two agree on every state and

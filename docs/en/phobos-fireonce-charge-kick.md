@@ -64,7 +64,7 @@ Phobos' `AircraftClass_Fire_KickOutPassengers` (`Ext/Aircraft/Hooks.cpp:455`, ho
 - `sim/mission/leaf.rs`, `sim/movement/infantry_action.rs`, `sim/mission/concrete_effects.rs`: the FireOnce flag and null-target skip.
 - `sim/aircraft/fire_at.rs`, `sim/combat/aircraft_release.rs`: the passenger kick-out gate and weapon lookup.
 
-## Residuals
+## Compatibility notes
 
 - The FireOnce hook runs for an infantryman in a team (the native team branch); an unteamed infantryman keeps the stock sequence reset.
 - ChargeTurret.Delays is an animation/timing budget only; it does not change weapon reload, ammo or damage.

@@ -96,7 +96,7 @@ und heilt `max(step, 1)`. VERA hält das in
 `sim/radio/receive.rs::unit_repair_terms`; `SeparateRepair` reist nur mit
 dem periodischen Funkspruch.
 
-## Restpunkte
+## Kompatibilitätshinweise
 
 - Phobos' `0x44C836`-Hook läuft nur, wenn `Mission_Repair` eingeplant wird.
   VERA führt den periodischen Zweig aus der Repair-KI in jedem Frame aus,
