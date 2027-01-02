@@ -382,7 +382,12 @@ fn an_aircraft_blocks_fixed_upgrades_but_a_generated_order_can_use_another_host(
     );
     sim.substrate.entities.insert_pair(plane);
     sim.substrate.occupancy.add(
-        16, 16, aircraft, MovementLayer::Ground, None, CellListInsertion::PrependNonBuilding,
+        16,
+        16,
+        aircraft,
+        MovementLayer::Ground,
+        None,
+        CellListInsertion::PrependNonBuilding,
     );
     assert_eq!(next(&mut sim), Some(1));
     let mut effects = crate::sim::world::FrameEffects::default();
@@ -393,8 +398,24 @@ fn an_aircraft_blocks_fixed_upgrades_but_a_generated_order_can_use_another_host(
         exit_building(&mut sim, &rules, yard, product, None, &mut effects),
         BuildingExit::Placed
     );
-    assert_eq!(sim.substrate.entities.get(blocked).unwrap().building_upgrades().count(), 0);
-    assert_eq!(sim.substrate.entities.get(free).unwrap().building_upgrades().count(), 1);
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(blocked)
+            .unwrap()
+            .building_upgrades()
+            .count(),
+        0
+    );
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(free)
+            .unwrap()
+            .building_upgrades()
+            .count(),
+        1
+    );
     assert_eq!(sim.houses[&owner].base_plan().nodes()[0].packed_cell, fixed);
     assert_eq!(next(&mut sim), None);
     sim.substrate.occupancy.remove(16, 16, aircraft);
@@ -472,6 +493,7 @@ fn a_different_fixed_upgrade_keeps_its_required_first_slot() {
         owner,
         0,
         rules.building_type_at(turbine).unwrap(),
+        Some(&sim.house_alliances),
     );
     assert_eq!(selected, Some(pack_base_plan_cell(19, 16)));
 }
@@ -590,7 +612,9 @@ fn node_state(sim: &Simulation, owner: InternedId) -> Vec<((i16, i16), i32)> {
 
 #[test]
 fn opening_or_requested_placements_wake_the_adaptive_commander() {
-    for (frame, requested, expected) in [(3599, false, 3599), (3600, false, 3620), (3600, true, 3600)] {
+    for (frame, requested, expected) in
+        [(3599, false, 3599), (3600, false, 3620), (3600, true, 3600)]
+    {
         let (mut sim, rules, owner, yard, product) = exit_fixture();
         sim.session.set_binary_frame_for_test(frame);
         let house = sim.houses.get_mut(&owner).unwrap();
@@ -606,10 +630,19 @@ fn opening_or_requested_placements_wake_the_adaptive_commander() {
             exit_building(&mut sim, &rules, yard, product, None, &mut effects),
             BuildingExit::Placed
         );
-        assert_eq!(sim.houses[&owner].vera_commander().unwrap().next_think, expected);
-        let pending = |sim: &Simulation| request_just_placed(
-            &sim.session, &sim.houses[&owner], &sim.substrate, &sim.interner, &rules,
+        assert_eq!(
+            sim.houses[&owner].vera_commander().unwrap().next_think,
+            expected
         );
+        let pending = |sim: &Simulation| {
+            request_just_placed(
+                &sim.session,
+                &sim.houses[&owner],
+                &sim.substrate,
+                &sim.interner,
+                &rules,
+            )
+        };
         assert_eq!(pending(&sim), requested);
         sim.session.set_binary_frame_for_test(frame + 1);
         assert!(!pending(&sim));
@@ -716,12 +749,30 @@ fn a_remote_outpost_extends_ordinary_placement_when_home_has_no_space() {
     house.play_ai_profile(crate::rules::vera_ai::AiProfile::Adaptive, &rules, 0, 0);
     house.set_base_center((12, 12));
     house.anchor_base_plan((12, 12));
-    sim.spawn_object("POST", "Russians", 49, 34, 0, &rules).unwrap();
-    let site = |ty| super::open_site(sim.playfield_bounds(), sim.object_placement_scope_depth(),
-        &sim.substrate, &sim.interner, &sim.terrain_objects, &sim.session, &sim.debug_tools,
-        &sim.house_alliances, &sim.houses, &sim.map, &rules, owner, rules.object(ty).unwrap());
+    sim.spawn_object("POST", "Russians", 49, 34, 0, &rules)
+        .unwrap();
+    let site = |ty| {
+        super::open_site(
+            sim.playfield_bounds(),
+            sim.object_placement_scope_depth(),
+            &sim.substrate,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.house_alliances,
+            &sim.houses,
+            &sim.map,
+            &rules,
+            owner,
+            rules.object(ty).unwrap(),
+        )
+    };
     let at = site("POWER").unwrap();
-    assert!(at.0 > 40 && sim.player_build_area_admits(&rules, owner, rules.object("POWER").unwrap(), at));
+    assert!(
+        at.0 > 40
+            && sim.player_build_area_admits(&rules, owner, rules.object("POWER").unwrap(), at)
+    );
     assert_eq!(site("LAB"), None);
     // This power plant has no primary or secondary grant. Its only grant
     // comes from the Ares list, and it needs the same protection.
@@ -866,7 +917,9 @@ fn war_factory_rules(extra: &str) -> RuleSet {
 
 fn war_factory_tech_rules(extra: &str, lab_level: Option<i32>) -> RuleSet {
     let tech = lab_level.map_or("", |_| "BuildTech=BARR");
-    let unlock = lab_level.map(|level| format!("TechLevel={level}\nPrerequisite=POWR")).unwrap_or_default();
+    let unlock = lab_level
+        .map(|level| format!("TechLevel={level}\nPrerequisite=POWR"))
+        .unwrap_or_default();
     RuleSet::from_ini_with_fixed_art_for_test(
         &IniFile::from_str(&format!(
             "[AI]\nBuildConst=YARD\nBuildWeapons=WEAP\n{tech}\n\
@@ -919,13 +972,15 @@ fn planned_with_existing(
     sim.spawn_object("YARD", "AIHouse", 12, 12, 0, rules)
         .unwrap();
     if lab {
-        sim.spawn_object("BARR", "AIHouse", 12, 20, 0, rules).unwrap();
+        sim.spawn_object("BARR", "AIHouse", 12, 20, 0, rules)
+            .unwrap();
     }
     let weap = rules.building_type_index("WEAP").unwrap();
     let mut nodes = Vec::new();
     for n in 0..factories {
         let x = 16 + 4 * n;
-        sim.spawn_object("WEAP", "AIHouse", x as u16, 16, 0, rules).unwrap();
+        sim.spawn_object("WEAP", "AIHouse", x as u16, 16, 0, rules)
+            .unwrap();
         nodes.push(BasePlanNode {
             type_or_control: weap,
             packed_cell: pack_base_plan_cell(x, 16),
@@ -933,7 +988,11 @@ fn planned_with_existing(
             retry_count: 0,
         });
     }
-    sim.houses.get_mut(&owner).unwrap().base_plan_mut().set_nodes_for_test(nodes);
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .base_plan_mut()
+        .set_nodes_for_test(nodes);
     choose_building(
         sim.playfield_bounds(),
         sim.playfield_size_height(),
@@ -972,7 +1031,11 @@ fn a_third_war_factory_waits_only_for_a_supported_tech_path() {
     let profile = AiProfile::Adaptive;
     for (level, built, count) in [(1, false, 2), (1, true, 3), (-1, false, 3), (0, false, 3)] {
         let rules = war_factory_tech_rules("", (level != 0).then_some(level));
-        assert_eq!(planned_with_existing(&rules, profile, 30000, 2, built), count, "{level} {built}");
+        assert_eq!(
+            planned_with_existing(&rules, profile, 30000, 2, built),
+            count,
+            "{level} {built}"
+        );
     }
 }
 
@@ -1608,7 +1671,8 @@ fn next_gen_expands_its_perimeter_when_funded_or_under_pressure() {
 
     let mut nodes = Vec::new();
     for at in [8, 12, 16, 20] {
-        sim.spawn_object("WEAP", "AIHouse", at, 12, 0, &rules).unwrap();
+        sim.spawn_object("WEAP", "AIHouse", at, 12, 0, &rules)
+            .unwrap();
         nodes.push(BasePlanNode {
             type_or_control: rules.building_type_index("WEAP").unwrap(),
             packed_cell: pack_base_plan_cell(i32::from(at), 12),
@@ -1628,17 +1692,35 @@ fn next_gen_expands_its_perimeter_when_funded_or_under_pressure() {
         filled: false,
         retry_count: 0,
     });
-    sim.houses.get_mut(&owner).unwrap().base_plan_mut().set_nodes_for_test(nodes);
-    let next = |sim: &mut Simulation| find_node(
-        &sim.substrate, &sim.interner, &sim.session, &mut sim.houses, None, &rules, owner, -1, None
-    );
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .base_plan_mut()
+        .set_nodes_for_test(nodes);
+    let next = |sim: &mut Simulation| {
+        find_node(
+            &sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &mut sim.houses,
+            None,
+            &rules,
+            owner,
+            -1,
+            None,
+        )
+    };
     assert_eq!(next(&mut sim), Some(5));
     let state = sim.vera_commander_mut(owner).unwrap();
     state.army.raid = 3200;
     state.army.raid_frame = 1;
     assert_eq!(next(&mut sim), Some(4));
     sim.vera_commander_mut(owner).unwrap().army.raid = 0;
-    sim.houses.get_mut(&owner).unwrap().economy_mut().add_credits(3000);
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .economy_mut()
+        .add_credits(3000);
     assert_eq!(next(&mut sim), Some(4));
 }
 
@@ -1662,7 +1744,8 @@ fn building_production_queue_queues_the_next_planned_computer_building() {
         let country = sim.interner.intern("Americans");
         let house = HouseState::new(owner, 0, Some(country), false, 1000, 10);
         sim.houses.register(house);
-        sim.spawn_object("YARD", "AIHouse", 12, 12, 0, &rules).unwrap();
+        sim.spawn_object("YARD", "AIHouse", 12, 12, 0, &rules)
+            .unwrap();
         let yard = rules.building_type_index("YARD").unwrap();
         let weap = rules.building_type_index("WEAP").unwrap();
         let power = rules.building_type_index("POWR").unwrap();
@@ -1907,7 +1990,10 @@ fn ai_building_queue_does_not_skip_defense_or_wall_control_nodes() {
     run_choose_building(&mut sim, &rules, owner);
 
     assert!(
-        sim.houses[&owner].ai_production().queued_buildings().is_empty(),
+        sim.houses[&owner]
+            .ai_production()
+            .queued_buildings()
+            .is_empty(),
         "queue must stop at the -1 wall/defense node rather than skipping to WEAP/LAB"
     );
 }
@@ -2046,6 +2132,7 @@ fn ai_building_queue_respects_power_budget_and_truncates_on_power_loss() {
             &sim.power_states,
             &rules,
             owner,
+            None,
             None,
         ),
         "exit_building must not promote WEAP when live power cannot cover it"
@@ -2224,7 +2311,10 @@ fn ai_building_queue_waits_for_prerequisites() {
     run_choose_building(&mut sim, &rules, owner);
 
     assert!(
-        sim.houses[&owner].ai_production().queued_buildings().is_empty(),
+        sim.houses[&owner]
+            .ai_production()
+            .queued_buildings()
+            .is_empty(),
         "BARR must not be pre-queued while its POWR prerequisite is not yet standing"
     );
 }
@@ -2301,7 +2391,10 @@ fn ai_building_queue_stops_at_destroyed_and_duplicate_open_nodes() {
         .set_for_test(0, barr, true);
     run_choose_building(&mut sim, &rules, owner);
     assert!(
-        sim.houses[&owner].ai_production().queued_buildings().is_empty(),
+        sim.houses[&owner]
+            .ai_production()
+            .queued_buildings()
+            .is_empty(),
         "LAB must not jump ahead of a destroyed filled WEAP node"
     );
 
@@ -2350,7 +2443,10 @@ fn ai_building_queue_stops_at_destroyed_and_duplicate_open_nodes() {
         .set_for_test(0, barr, true);
     run_choose_building(&mut sim, &rules, owner);
     assert!(
-        sim.houses[&owner].ai_production().queued_buildings().is_empty(),
+        sim.houses[&owner]
+            .ai_production()
+            .queued_buildings()
+            .is_empty(),
         "WEAP must not jump ahead of a second open BARR node"
     );
 }
@@ -2487,14 +2583,16 @@ fn exit_building_promotes_only_on_placed_and_abandon_clears_queue() {
     );
     assert_eq!(outcome, BuildingExit::TryLater);
     assert_eq!(sim.houses[&owner].ai_production().building_choice(), -1);
-    assert!(sim.houses[&owner].ai_production().queued_buildings().is_empty());
+    assert!(
+        sim.houses[&owner]
+            .ai_production()
+            .queued_buildings()
+            .is_empty()
+    );
 
     // 2. Remove the blocking unit, re-queue [WEAP, LAB], and place BARR ->
     // BuildingExit::Placed promotes WEAP cleanly.
-    sim.uninit_with_context(
-        tank,
-        crate::sim::world::UninitContext::new(&rules),
-    );
+    sim.uninit_with_context(tank, crate::sim::world::UninitContext::new(&rules));
     sim.houses
         .get_mut(&owner)
         .unwrap()
@@ -2550,7 +2648,12 @@ fn exit_building_promotes_only_on_placed_and_abandon_clears_queue() {
         -1,
         "abandoning a building factory must clear building_choice instead of promoting LAB"
     );
-    assert!(sim.houses[&owner].ai_production().queued_buildings().is_empty());
+    assert!(
+        sim.houses[&owner]
+            .ai_production()
+            .queued_buildings()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -2563,15 +2666,30 @@ fn a_robot_center_needed_by_the_tanks_lab_does_not_wait_for_the_tank() {
              [Gun]\nDamage=30\nRange=5\n\
              [BuildingTypes]\n0=CONTROL\n1=LAB\n[CONTROL]\nStrength=600\nPowersUnit=SKIMMER\n\
              [LAB]\nStrength=600\nPrerequisite={requirement}\n",
-        ))).unwrap();
+        )))
+        .unwrap();
         let (mut sim, owner) = computer_house(true);
         let house = sim.houses.get_mut(&owner).unwrap();
         house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
         house.play_ai_profile(crate::rules::vera_ai::AiProfile::Adaptive, &rules, 0, 0);
-        house.base_plan_mut().rebuild(["CONTROL", "LAB"].map(|name| rules.building_type_index(name).unwrap()));
-        assert_eq!(find_node(
-            &sim.substrate, &sim.interner, &sim.session, &mut sim.houses, None, &rules, owner, -1, None,
-        ), Some(0), "{requirement}");
+        house
+            .base_plan_mut()
+            .rebuild(["CONTROL", "LAB"].map(|name| rules.building_type_index(name).unwrap()));
+        assert_eq!(
+            find_node(
+                &sim.substrate,
+                &sim.interner,
+                &sim.session,
+                &mut sim.houses,
+                None,
+                &rules,
+                owner,
+                -1,
+                None,
+            ),
+            Some(0),
+            "{requirement}"
+        );
     }
 }
 
@@ -2585,18 +2703,39 @@ fn a_robot_center_must_complete_a_whole_purchase_route_before_price_matters() {
          [BuildingTypes]\n0=OLD\n1=CONTROL\n2=LAB\n\
          [OLD]\nStrength=600\nCost=100\nPowersUnit=SKIMMER\n\
          [CONTROL]\nStrength=600\nCost=600\nPowersUnit=SKIMMER\n[LAB]\nStrength=600\n",
-    )).unwrap();
+    ))
+    .unwrap();
     let (mut sim, owner) = computer_house(true);
     let house = sim.houses.get_mut(&owner).unwrap();
     house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
     house.play_ai_profile(crate::rules::vera_ai::AiProfile::Adaptive, &rules, 0, 0);
-    house.base_plan_mut().rebuild(["OLD", "CONTROL"].map(|name| rules.building_type_index(name).unwrap()));
-    house.vera_commander_mut().unwrap().plan_mut_for_test().unit.push(
-        rules.type_array_index(ObjectCategory::Vehicle, "SKIMMER").unwrap(),
+    house
+        .base_plan_mut()
+        .rebuild(["OLD", "CONTROL"].map(|name| rules.building_type_index(name).unwrap()));
+    house
+        .vera_commander_mut()
+        .unwrap()
+        .plan_mut_for_test()
+        .unit
+        .push(
+            rules
+                .type_array_index(ObjectCategory::Vehicle, "SKIMMER")
+                .unwrap(),
+        );
+    assert_eq!(
+        find_node(
+            &sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &mut sim.houses,
+            None,
+            &rules,
+            owner,
+            -1,
+            None,
+        ),
+        Some(1)
     );
-    assert_eq!(find_node(
-        &sim.substrate, &sim.interner, &sim.session, &mut sim.houses, None, &rules, owner, -1, None,
-    ), Some(1));
 }
 
 #[test]
@@ -2611,51 +2750,103 @@ fn an_unneeded_robot_center_waits_without_blocking_the_next_node() {
          [CONTROL]\nStrength=600\nPowersUnit=skimmer\n\
          [DECOY]\nStrength=600\nPowersUnit=SKIMMER\n\
          [POWR]\nStrength=600\nPower=100\nPowersUnit=SKIMMER",
-    )).unwrap();
+    ))
+    .unwrap();
     let mut sim = Simulation::new();
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
     let owner = sim.interner.intern("AIHouse");
     let mut house = HouseState::new(owner, 0, None, false, 5000, 10);
     house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
     house.play_ai_profile(crate::rules::vera_ai::AiProfile::Adaptive, &rules, 0, 0);
-    house.base_plan_mut().set_nodes_for_test(["CONTROL", "POWR"].into_iter().map(|name| BasePlanNode {
-        type_or_control: rules.building_type_index(name).unwrap(),
-        packed_cell: 0, filled: false, retry_count: 0,
-    }).collect());
-    sim.houses.register(house);
-    let next = |sim: &mut Simulation| find_node(
-        &sim.substrate, &sim.interner, &sim.session, &mut sim.houses, None, &rules, owner, -1, None
+    house.base_plan_mut().set_nodes_for_test(
+        ["CONTROL", "POWR"]
+            .into_iter()
+            .map(|name| BasePlanNode {
+                type_or_control: rules.building_type_index(name).unwrap(),
+                packed_cell: 0,
+                filled: false,
+                retry_count: 0,
+            })
+            .collect(),
     );
+    sim.houses.register(house);
+    let next = |sim: &mut Simulation| {
+        find_node(
+            &sim.substrate,
+            &sim.interner,
+            &sim.session,
+            &mut sim.houses,
+            None,
+            &rules,
+            owner,
+            -1,
+            None,
+        )
+    };
     assert_eq!(next(&mut sim), Some(1));
     sim.vera_commander_mut(owner).unwrap().army.land_reach = Some(false);
     assert_eq!(next(&mut sim), Some(1));
-    let index = |name| rules.type_array_index(ObjectCategory::Vehicle, name).unwrap();
-    sim.vera_commander_mut(owner).unwrap().plan_mut_for_test().unit.push(index("ROBO"));
+    let index = |name| {
+        rules
+            .type_array_index(ObjectCategory::Vehicle, name)
+            .unwrap()
+    };
+    sim.vera_commander_mut(owner)
+        .unwrap()
+        .plan_mut_for_test()
+        .unit
+        .push(index("ROBO"));
     assert_eq!(next(&mut sim), Some(1));
-    sim.vera_commander_mut(owner).unwrap().plan_mut_for_test().unit.push(index("SKIMMER"));
+    sim.vera_commander_mut(owner)
+        .unwrap()
+        .plan_mut_for_test()
+        .unit
+        .push(index("SKIMMER"));
     assert_eq!(next(&mut sim), Some(0));
     // Another node powers the same tank but cannot unlock it.
     let plan = sim.houses.get_mut(&owner).unwrap().base_plan_mut();
-    plan.insert(0, BasePlanNode {
-        type_or_control: rules.building_type_index("DECOY").unwrap(),
-        packed_cell: 0, filled: false, retry_count: 0,
-    });
+    plan.insert(
+        0,
+        BasePlanNode {
+            type_or_control: rules.building_type_index("DECOY").unwrap(),
+            packed_cell: 0,
+            filled: false,
+            retry_count: 0,
+        },
+    );
     assert_eq!(next(&mut sim), Some(1));
-    sim.houses.get_mut(&owner).unwrap().base_plan_mut().remove(0);
-    sim.vera_commander_mut(owner).unwrap().plan_mut_for_test().unit.clear();
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .base_plan_mut()
+        .remove(0);
+    sim.vera_commander_mut(owner)
+        .unwrap()
+        .plan_mut_for_test()
+        .unit
+        .clear();
     let choice = |sim: &mut Simulation, id| {
-        sim.houses.get_mut(&owner).unwrap().ai_unit_choices_mut().set(UnitChoiceKind::Unit, id);
+        sim.houses
+            .get_mut(&owner)
+            .unwrap()
+            .ai_unit_choices_mut()
+            .set(UnitChoiceKind::Unit, id);
     };
     choice(&mut sim, index("SKIMMER"));
     assert_eq!(next(&mut sim), Some(0));
     choice(&mut sim, -1);
-    sim.spawn_object("ROBO", "AIHouse", 7, 7, 0, &rules).unwrap();
+    sim.spawn_object("ROBO", "AIHouse", 7, 7, 0, &rules)
+        .unwrap();
     assert_eq!(next(&mut sim), Some(1));
-    sim.spawn_object("SKIMMER", "AIHouse", 12, 12, 0, &rules).unwrap();
+    sim.spawn_object("SKIMMER", "AIHouse", 12, 12, 0, &rules)
+        .unwrap();
     assert_eq!(next(&mut sim), Some(0));
 
     // Power is still needed if the only available site cannot unlock production.
-    sim.houses.get_mut(&owner).unwrap().base_plan_mut()
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .base_plan_mut()
         .rebuild([rules.building_type_index("DECOY").unwrap()]);
     assert_eq!(next(&mut sim), Some(0));
 }
@@ -2729,6 +2920,7 @@ fn vera_rebuilds_a_lost_lab_once_and_keeps_repeatable_airfields() {
         owner,
         0,
         node,
+        None,
         None,
     ));
     // A capture between selection and production clears the stale order
@@ -3173,4 +3365,69 @@ fn a_held_base_builds_any_first_miner_alone() {
             "{held} {choice} {miners}"
         );
     }
+}
+
+#[test]
+fn foreign_powers_up_host_is_candidate_only_for_matching_owner_relation() {
+    fn selected(spec: &str, host_owner: &str) -> Option<u32> {
+        let text = format!(
+            "[General]\nPhobos=yes\n\
+             [BuildingTypes]\n0=PLAIN\n1=OTHER\n2=UPGRADE\n\
+             [PLAIN]\nStrength=100\nUpgrades=1\n\
+             [OTHER]\nStrength=100\nUpgrades=1\n\
+             [UPGRADE]\nStrength=100\nPowersUp.Buildings=PLAIN,OTHER\n\
+             PowersUp.Owner={spec}\n"
+        );
+        let rules = RuleSet::from_ini_with_fixed_art_for_test(
+            &crate::sim::arena_fixture::clear_ground_ini(&text),
+            &IniFile::from_str("[PLAIN]\nFoundation=1x1\n[OTHER]\nFoundation=1x1\n"),
+        )
+        .unwrap();
+        assert!(rules.phobos(), "fixture enables Phobos rules");
+        let upgrade_object = rules.object("UPGRADE").unwrap();
+        assert!(upgrade_object.building_upgrade().matches_host("PLAIN"));
+        let (mut sim, owner) = computer_house(false);
+        crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+        let other = sim.interner.intern(host_owner);
+        let country = sim.interner.intern("Americans");
+        sim.houses
+            .register(HouseState::new(other, 0, Some(country), false, 1000, 10));
+        if host_owner == "AllyHouse" && matches!(spec, "allies" | "ally" | "team") {
+            let host_key = host_owner.to_ascii_uppercase();
+            for (a, b) in [
+                ("AIHOUSE", host_key.as_str()),
+                (host_key.as_str(), "AIHOUSE"),
+            ] {
+                sim.house_alliances_mut_for_test()
+                    .insert(a.to_string(), [b.to_string()].into_iter().collect());
+            }
+        }
+        let host_id = sim
+            .spawn_object("PLAIN", host_owner, 16, 16, 0, &rules)
+            .expect("foreign host should spawn on clear ground");
+        assert_eq!(
+            sim.substrate.entities.get(host_id).unwrap().owner(),
+            other,
+            "host belongs to the foreign house"
+        );
+        let upgrade = rules.building_type_index("UPGRADE").unwrap();
+        let plan = sim.houses.get_mut(&owner).unwrap().base_plan_mut();
+        plan.rebuild([upgrade]);
+        planned_upgrade_site(
+            &sim.substrate,
+            &sim.interner,
+            &sim.houses,
+            &rules,
+            owner,
+            0,
+            rules.object("UPGRADE").unwrap(),
+            Some(&sim.house_alliances),
+        )
+    }
+    let cell = Some(pack_base_plan_cell(16, 16));
+    assert_eq!(selected("allies", "AllyHouse"), cell);
+    assert_eq!(selected("owner", "AllyHouse"), None);
+    assert_eq!(selected("all", "EnemyHouse"), cell);
+    assert_eq!(selected("enemies", "EnemyHouse"), cell);
+    assert_eq!(selected("allies", "EnemyHouse"), None);
 }

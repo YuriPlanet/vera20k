@@ -1721,6 +1721,67 @@ pub(crate) fn repair_wall_damage_navigation_authorities(
     );
 }
 
+fn build_zone_grid_whole(
+    path_grid: &PathGrid,
+    terrain: &ResolvedTerrainGrid,
+    bridge_records: &[crate::sim::sim_geo::BridgeEndpointRecord],
+    bridge_geometry: Option<(i32, i32)>,
+    playfield_bounds: Option<PlayfieldBounds>,
+) -> ZoneGrid {
+    ZoneGrid::build_with_native_map_context(
+        path_grid,
+        terrain,
+        bridge_records,
+        bridge_geometry,
+        playfield_bounds,
+    )
+}
+
+/// Handle the whole-grid fallback shared by single- and batch-cell repairs.
+/// Returns `true` when the grid was rebuilt or replaced without a per-cell pass.
+fn rebuild_zone_grid_for_bridge_mismatch(
+    zone_grid: &mut Option<ZoneGrid>,
+    path_grid: &PathGrid,
+    terrain: &ResolvedTerrainGrid,
+    bridge_records: &[crate::sim::sim_geo::BridgeEndpointRecord],
+    bridge_geometry: Option<(i32, i32)>,
+    playfield_bounds: Option<PlayfieldBounds>,
+    cells: &[(u16, u16)],
+) -> bool {
+    if !zone_grid
+        .as_ref()
+        .is_some_and(|zones| !zones.bridge_inputs_match(bridge_records, bridge_geometry))
+    {
+        return false;
+    }
+    if terrain.zone_types_cleared_by_user_load()
+        && let Some(zones) = zone_grid.as_mut()
+        && (zones.width(), zones.height()) == (terrain.width(), terrain.height())
+    {
+        for &(x, y) in cells {
+            let _ = zones.refresh_base_cell_attributes_at(terrain, x, y);
+        }
+        *zones = zones.rebuild_from_retained_classes_with_native_map_context(
+            path_grid,
+            terrain,
+            bridge_records,
+            bridge_geometry,
+            playfield_bounds,
+        );
+        return true;
+    }
+    let mut rebuilt = build_zone_grid_whole(
+        path_grid,
+        terrain,
+        bridge_records,
+        bridge_geometry,
+        playfield_bounds,
+    );
+    rebuilt.advance_hierarchy_replaces_from(zone_grid.as_ref());
+    *zone_grid = Some(rebuilt);
+    true
+}
+
 /// One native cell zone helper after the cell's Recalc was published:
 /// AssignOrphanedCellZone (`0x0056D460`) or MergeAdjacentCellZone
 /// (`0x0056D5A0`), then IncrementalRebuildZoneGraphAroundCell (`0x00584550`).
@@ -1738,33 +1799,15 @@ pub(crate) fn repair_zone_after_recalc(
         .map(BridgeRuntimeState::endpoint_records)
         .unwrap_or(&[]);
     let bridge_geometry = bridge_state.and_then(BridgeRuntimeState::native_zone_source_size);
-    if zone_grid
-        .as_ref()
-        .is_some_and(|zones| !zones.bridge_inputs_match(bridge_records, bridge_geometry))
-    {
-        if terrain.zone_types_cleared_by_user_load()
-            && let Some(zones) = zone_grid.as_mut()
-            && (zones.width(), zones.height()) == (terrain.width(), terrain.height())
-        {
-            let _ = zones.refresh_base_cell_attributes_at(terrain, cell.0, cell.1);
-            *zones = zones.rebuild_from_retained_classes_with_native_map_context(
-                path_grid,
-                terrain,
-                bridge_records,
-                bridge_geometry,
-                playfield_bounds,
-            );
-            return;
-        }
-        let mut rebuilt = ZoneGrid::build_with_native_map_context(
-            path_grid,
-            terrain,
-            bridge_records,
-            bridge_geometry,
-            playfield_bounds,
-        );
-        rebuilt.advance_hierarchy_replaces_from(zone_grid.as_ref());
-        *zone_grid = Some(rebuilt);
+    if rebuild_zone_grid_for_bridge_mismatch(
+        zone_grid,
+        path_grid,
+        terrain,
+        bridge_records,
+        bridge_geometry,
+        playfield_bounds,
+        &[cell],
+    ) {
         return;
     }
     if let Some(zone_grid) = zone_grid.as_mut() {
@@ -1779,13 +1822,66 @@ pub(crate) fn repair_zone_after_recalc(
             bridge_records,
         );
     } else {
-        *zone_grid = Some(ZoneGrid::build_with_native_map_context(
+        *zone_grid = Some(build_zone_grid_whole(
             path_grid,
             terrain,
             bridge_records,
             bridge_geometry,
             playfield_bounds,
         ));
+    }
+}
+
+/// Zone follow-up for one building footprint whose cells changed terrain class
+/// together. All cells must already be published before this runs; rebuilding
+/// base connectivity once avoids `AssignOrphaned` adopting a sibling cell's
+/// stale node cluster, then each changed cell gets the native local hierarchy
+/// patch (`0x00584550`).
+pub(crate) fn rebuild_zone_after_batch_recalc(
+    zone_grid: &mut Option<ZoneGrid>,
+    path_grid: &PathGrid,
+    terrain: &ResolvedTerrainGrid,
+    bridge_state: Option<&BridgeRuntimeState>,
+    playfield_bounds: Option<PlayfieldBounds>,
+    cells: &[(u16, u16)],
+) {
+    let bridge_records = bridge_state
+        .map(BridgeRuntimeState::endpoint_records)
+        .unwrap_or(&[]);
+    let bridge_geometry = bridge_state.and_then(BridgeRuntimeState::native_zone_source_size);
+    if rebuild_zone_grid_for_bridge_mismatch(
+        zone_grid,
+        path_grid,
+        terrain,
+        bridge_records,
+        bridge_geometry,
+        playfield_bounds,
+        cells,
+    ) {
+        return;
+    }
+    let Some(zones) = zone_grid.as_mut() else {
+        *zone_grid = Some(build_zone_grid_whole(
+            path_grid,
+            terrain,
+            bridge_records,
+            bridge_geometry,
+            playfield_bounds,
+        ));
+        return;
+    };
+    for &(x, y) in cells {
+        let _ = zones.refresh_base_cell_attributes_at(terrain, x, y);
+    }
+    zones.rebuild_base_connectivity_preserving_hierarchy(path_grid, terrain, bridge_records);
+    for &(x, y) in cells {
+        crate::sim::pathfinding::zone::repair_zone_hierarchy_around_cell(
+            zones,
+            (x as i16, y as i16),
+            playfield_bounds,
+            terrain,
+            bridge_records,
+        );
     }
 }
 

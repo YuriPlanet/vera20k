@@ -570,6 +570,42 @@ impl RulesPassProcessor {
                                 .ares_cursors
                                 .read_building_pass(&raw, &self.ares_mouse_cursors);
                         }
+                        {
+                            // Phobos BuildingTypeExt::LoadFromINIFile reads these
+                            // through ValueableIdx<SuperWeaponTypeClass>: a known
+                            // name or blank sentinel updates the reference, while
+                            // an unknown name retains the previous resolved ID.
+                            let victim = read_member(&mut self.families, family, index)
+                                .phobos_spy_effect_victim_super_weapon
+                                .take();
+                            let infiltrator = read_member(&mut self.families, family, index)
+                                .phobos_spy_effect_infiltrator_super_weapon
+                                .take();
+                            let superweapon = |name: &str| {
+                                self.find_existing(RulesTypeFamily::SuperWeapon, name).map(
+                                    |index| {
+                                        self.resolved_type_key(RulesTypeFamily::SuperWeapon, index)
+                                    },
+                                )
+                            };
+                            let victim = crate::rules::phobos_switch::phobos_read(|| {
+                                raw.read_phobos_index_reference(
+                                    "SpyEffect.VictimSuperWeapon",
+                                    victim,
+                                    superweapon,
+                                )
+                            });
+                            let infiltrator = crate::rules::phobos_switch::phobos_read(|| {
+                                raw.read_phobos_index_reference(
+                                    "SpyEffect.InfiltratorSuperWeapon",
+                                    infiltrator,
+                                    superweapon,
+                                )
+                            });
+                            let member = read_member(&mut self.families, family, index);
+                            member.phobos_spy_effect_victim_super_weapon = victim;
+                            member.phobos_spy_effect_infiltrator_super_weapon = infiltrator;
+                        }
                         let member = read_member(&mut self.families, family, index);
                         // ReadINI460F50..460F9C: exact Rules key, ReadCoord529CA0,
                         // current value as default, no clamp or conversion. Read

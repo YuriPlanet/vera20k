@@ -656,6 +656,14 @@ pub struct ProcessedType {
     #[serde(default)]
     pub(super) phobos_initial_strength:
         crate::rules::phobos_initial_strength::PhobosInitialStrengthState,
+    /// Phobos `BuildingTypeExt::SpyEffect.VictimSuperWeapon` and
+    /// `SpyEffect.InfiltratorSuperWeapon`, retained through each pass's
+    /// `ValueableIdx<SuperWeaponTypeClass>` read: unknown names keep the
+    /// previous resolved ID and blank sentinels clear it.
+    #[serde(default)]
+    pub(super) phobos_spy_effect_victim_super_weapon: Option<String>,
+    #[serde(default)]
+    pub(super) phobos_spy_effect_infiltrator_super_weapon: Option<String>,
 }
 
 /// The ObjectType `Image` and TechnoType pointer fields each reached ReadINI
@@ -1478,6 +1486,8 @@ impl ProcessedType {
             anim_references: AnimTypeReferences::default(),
             shrapnel_weapon: None,
             airburst_weapon: None,
+            phobos_spy_effect_victim_super_weapon: None,
+            phobos_spy_effect_infiltrator_super_weapon: None,
         }
     }
 }

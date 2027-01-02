@@ -304,22 +304,56 @@ pub(crate) fn engineer_repair(
     alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
     id: u64,
+    engineer_id: u64,
 ) -> bool {
-    let Some(strength) = substrate
+    let Some((strength, building_amount, building_sound)) = substrate
         .entities
         .get(id)
         .and_then(|entity| interner.object_type(entity.type_ref(), rules))
-        .map(|object| object.strength)
+        .map(|object| {
+            (
+                object.strength,
+                object.engineer_repair_amount(),
+                object
+                    .building_repaired_sound()
+                    .map(|sound| sound.map(str::to_owned)),
+            )
+        })
     else {
         return false;
+    };
+    let engineer_amount = substrate
+        .entities
+        .get(engineer_id)
+        .and_then(|entity| interner.object_type(entity.type_ref(), rules))
+        .map_or(0, |object| object.engineer_repair_amount());
+    let current = substrate
+        .entities
+        .get_with_core(id)
+        .map_or(strength, |(_, core)| core.health().current());
+    let repaired_health = if strength > 0 {
+        let health_percentage = f64::from(current) / f64::from(strength);
+        let repair = |amount: i32| -> i32 {
+            if amount > 0 {
+                current.saturating_add(amount).clamp(0, strength)
+            } else if amount < 0 {
+                let percentage = (health_percentage - f64::from(amount) / 100.0).clamp(0.0, 1.0);
+                (f64::from(strength) * percentage).round() as i32
+            } else {
+                strength
+            }
+        };
+        repair(building_amount).min(repair(engineer_amount))
+    } else {
+        current
     };
     let Some((entity, health)) = substrate.entities.get_mut_with_health(id) else {
         return false;
     };
-    health.set(strength);
+    health.set(repaired_health);
     let is_structure = entity.category().is_structure();
     if let Some(est) = substrate.entities.estimated_health_mut(id) {
-        est.reset(strength);
+        est.reset(repaired_health);
     }
     if !is_structure {
         return true;
@@ -362,7 +396,12 @@ pub(crate) fn engineer_repair(
         id,
         rules,
     );
-    if let Some(sound) = rules.general.building_repaired_sound.as_deref()
+    let sound = match building_sound {
+        Some(sound) => sound,
+        None => rules.general.building_repaired_sound.clone(),
+    };
+    if let Some(sound) = sound.as_deref()
+        && !sound.is_empty()
         && let Some((entity, status)) = substrate.entities.get_with_status(id)
     {
         let coord = crate::sim::movement::ground_pose::object_get_coords(
@@ -628,7 +667,8 @@ pub(crate) fn update_repair_and_power(
             ) {
                 return;
             }
-        } else if !crate::sim::cheats::debug_flags_for(session, debug_tools, houses, owner).auto_repair
+        } else if !crate::sim::cheats::debug_flags_for(session, debug_tools, houses, owner)
+            .auto_repair
         {
             // Custom IQ rules can enable this paid start for a human house.
             // Keep the low-credit sale decision independent of the trainer.
@@ -923,9 +963,9 @@ pub(crate) fn repair_step(
         // stays on (0x4509BB) and retries on a later period.
         let keeps_repairing = rules.ares_form()
             && !rules.ares_repair_stop_on_insufficient_funds()
-            && houses
-                .get(&owner)
-                .is_some_and(|house| house.uses_player_economy_or_combat_rules(session.rule_policy()));
+            && houses.get(&owner).is_some_and(|house| {
+                house.uses_player_economy_or_combat_rules(session.rule_policy())
+            });
         if !keeps_repairing {
             set_repairing(substrate, id, false, RepairToggleSource::Automatic);
         }
@@ -1244,5 +1284,147 @@ mod considered_vehicle_repair_tests {
             player_repair_type_admits(&sim.substrate.entities, &sim.interner, &rules, 2),
             "ConsideredVehicle=no restores the stock 1x1 UndeploysInto answer"
         );
+    }
+}
+
+#[cfg(all(test, tests_sim_production))]
+mod phobos_engineer_repair_tests {
+    use super::*;
+    use crate::rules::ini_parser::IniFile;
+    use crate::sim::house_state::HouseState;
+    use crate::sim::power_system::PowerState;
+    use crate::sim::world::entry_test_fixture;
+
+    const RULES: &str = "[General]\nPhobos=yes\n\
+        [AudioVisual]\nBuildingRepairedSound=DefaultRepair\n\
+        [Countries]\n0=Americans\n\
+        [InfantryTypes]\n0=ENGINEER\n1=ENGINEER_HALF\n2=ENGINEER_CUSTOM\n\
+        [BuildingTypes]\n0=FULL\n1=PLUS200\n2=MINUS50\n3=QUIET_SOUND\n4=CUSTOM_SOUND\n\
+        [Clear]\nBuildable=yes\n\
+        [ENGINEER]\nStrength=100\n\
+        [ENGINEER_HALF]\nStrength=100\nEngineerRepairAmount=-25\n\
+        [ENGINEER_CUSTOM]\nStrength=100\nEngineerRepairAmount=150\n\
+        [FULL]\nStrength=1000\nOwner=Americans\n\
+        [PLUS200]\nStrength=1000\nOwner=Americans\nEngineerRepairAmount=200\n\
+        [MINUS50]\nStrength=1000\nOwner=Americans\nEngineerRepairAmount=-50\n\
+        [QUIET_SOUND]\nStrength=1000\nOwner=Americans\nBuildingRepairedSound=<none>\n\
+        [CUSTOM_SOUND]\nStrength=1000\nOwner=Americans\nBuildingRepairedSound=CustomRepair\n";
+
+    fn world() -> (Simulation, RuleSet) {
+        let (mut sim, mut rules, _registry) = entry_test_fixture::fixture_with_rules(RULES);
+        let sounds = crate::rules::sound_ini::SoundRegistry::from_ini(&IniFile::from_str(
+            "[SoundList]\n0=DefaultRepair\n1=CustomRepair\n",
+        ));
+        rules.bind_type_sound_references(&IniFile::from_str(RULES), &sounds);
+        let owner = sim.interner.intern("Americans");
+        sim.houses
+            .register(HouseState::new(owner, 0, None, true, 0, 10));
+        sim.power_states
+            .map_mut_for_test()
+            .insert(owner, PowerState::settled_for_test());
+        sim.session.set_binary_frame_for_test(400);
+        (sim, rules)
+    }
+
+    fn run(sim: &mut Simulation, rules: &RuleSet, id: u64, engineer_id: u64) -> bool {
+        let depth = sim.object_placement_scope_depth();
+        engineer_repair(
+            depth,
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.expiry_listeners,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            rules,
+            id,
+            engineer_id,
+        )
+    }
+
+    fn repair(building_type: &str, engineer_type: &str, health: i32) -> (i32, Vec<String>) {
+        let (mut sim, rules) = world();
+        let building = sim
+            .spawn_object(building_type, "Americans", 15, 15, 0, &rules)
+            .expect("building");
+        let engineer = sim
+            .spawn_object(engineer_type, "Americans", 13, 15, 0, &rules)
+            .expect("engineer");
+        sim.substrate
+            .entities
+            .get_mut_with_health(building)
+            .expect("building health")
+            .1
+            .set(health);
+        sim.take_sound_events_for_test();
+        assert!(run(&mut sim, &rules, building, engineer));
+        let current = sim
+            .substrate
+            .entities
+            .get_with_core(building)
+            .expect("building core")
+            .1
+            .health()
+            .current();
+        let sounds = sim
+            .take_sound_events_for_test()
+            .into_iter()
+            .filter_map(|event| match event {
+                SimSoundEvent::VocAt { sound_id, .. } => Some(sound_id.name_in(&rules).to_owned()),
+                _ => None,
+            })
+            .collect();
+        (current, sounds)
+    }
+
+    #[test]
+    fn engineer_repair_amounts_use_hit_points_percentages_and_minimum() {
+        let cases = [
+            ("FULL", "ENGINEER", 100, 1000),
+            ("PLUS200", "ENGINEER", 100, 300),
+            ("FULL", "ENGINEER_CUSTOM", 100, 250),
+            ("PLUS200", "ENGINEER_CUSTOM", 100, 250),
+            ("MINUS50", "ENGINEER", 100, 600),
+            ("FULL", "ENGINEER_HALF", 100, 350),
+            ("MINUS50", "ENGINEER_HALF", 100, 350),
+            ("PLUS200", "ENGINEER", 950, 1000),
+            ("MINUS50", "ENGINEER", 900, 1000),
+        ];
+        for (building_type, engineer_type, health, expected) in cases {
+            let (actual, _) = repair(building_type, engineer_type, health);
+            assert_eq!(
+                actual, expected,
+                "{building_type} repaired by {engineer_type} from {health}"
+            );
+        }
+    }
+
+    #[test]
+    fn building_repaired_sound_override_silence_and_global_fallback() {
+        let (_, custom) = repair("CUSTOM_SOUND", "ENGINEER", 100);
+        assert_eq!(custom, vec!["CustomRepair".to_owned()]);
+
+        let (_, quiet) = repair("QUIET_SOUND", "ENGINEER", 100);
+        assert!(quiet.is_empty(), "BuildingRepairedSound=<none> is silent");
+
+        let (_, fallback) = repair("FULL", "ENGINEER", 100);
+        assert_eq!(fallback, vec!["DefaultRepair".to_owned()]);
     }
 }

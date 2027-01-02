@@ -207,41 +207,67 @@ pub(crate) fn factory_ai(
 /// actual world; normal paid stepping, completion and exit remain untouched.
 #[cfg(any(test, feature = "test-support"))]
 pub fn start_one_stock_ai_vehicle_for_test(
-    sim:&mut Simulation,rules:&RuleSet,building:u64,choice:i32,
-    effects:&mut FrameEffects<'_>,
-)->Option<u64> {
-    start_one_stock_ai_mobile_for_test(sim,rules,building,ProductionCategory::Vehicle,choice,effects)
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    building: u64,
+    choice: i32,
+    effects: &mut FrameEffects<'_>,
+) -> Option<u64> {
+    start_one_stock_ai_mobile_for_test(
+        sim,
+        rules,
+        building,
+        ProductionCategory::Vehicle,
+        choice,
+        effects,
+    )
 }
 
 /// Test-only retained choice input. All costs, holder construction,
 /// stepping and completion remain the production Factory_AI's work.
 #[cfg(any(test, feature = "test-support"))]
 pub fn start_one_stock_ai_mobile_for_test(
-    sim:&mut Simulation,rules:&RuleSet,building:u64,category:ProductionCategory,choice:i32,
-    effects:&mut FrameEffects<'_>,
-)->Option<u64> {
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    building: u64,
+    category: ProductionCategory,
+    choice: i32,
+    effects: &mut FrameEffects<'_>,
+) -> Option<u64> {
     assert!(!rules.ares_form() && !rules.npatch());
-    let factory=sim.substrate.entities.get(building)?;
-    let ty=entity_object_type(&sim.interner,factory,rules)?;
-    assert_eq!(factory_category_for_building(ty),Some(category));
-    let owner=factory.owner();
-    let kind=match category {
-        ProductionCategory::Vehicle | ProductionCategory::Ship=>UnitChoiceKind::Unit,
-        ProductionCategory::Infantry=>UnitChoiceKind::Infantry,
-        ProductionCategory::Aircraft=>UnitChoiceKind::Aircraft,
-        _=>return None,
+    let factory = sim.substrate.entities.get(building)?;
+    let ty = entity_object_type(&sim.interner, factory, rules)?;
+    assert_eq!(factory_category_for_building(ty), Some(category));
+    let owner = factory.owner();
+    let kind = match category {
+        ProductionCategory::Vehicle | ProductionCategory::Ship => UnitChoiceKind::Unit,
+        ProductionCategory::Infantry => UnitChoiceKind::Infantry,
+        ProductionCategory::Aircraft => UnitChoiceKind::Aircraft,
+        _ => return None,
     };
-    let house=sim.houses.get_mut(&owner)?;
+    let house = sim.houses.get_mut(&owner)?;
     assert!(!house.is_human());
     house.set_current_iq_for_test(0);
-    house.set_ai_activation_for_test(crate::sim::house_state::HouseAiActivationLatches{
-        production:true,..Default::default()
+    house.set_ai_activation_for_test(crate::sim::house_state::HouseAiActivationLatches {
+        production: true,
+        ..Default::default()
     });
-    house.ai_unit_choices_mut().set(kind,choice);
-    factory_ai(sim,rules,building,Some(rules.overlay_registry()),effects);
-    sim.houses.get_mut(&owner)?.set_ai_activation_for_test(Default::default());
-    sim.production.factories().building_factory(building)
-        .and_then(|f|f.object()).and_then(|o|o.entity_id)
+    house.ai_unit_choices_mut().set(kind, choice);
+    factory_ai(
+        sim,
+        rules,
+        building,
+        Some(rules.overlay_registry()),
+        effects,
+    );
+    sim.houses
+        .get_mut(&owner)?
+        .set_ai_activation_for_test(Default::default());
+    sim.production
+        .factories()
+        .building_factory(building)
+        .and_then(|f| f.object())
+        .and_then(|o| o.entity_id)
 }
 
 /// `0x004500FA..0x00450242`: the finished object's exit once the wait is
@@ -326,7 +352,7 @@ fn exit_finished_object(
                     receiver,
                     effects,
                 );
-                finish_match_clone(sim,rules,clone_ticket,overlay_registry,effects);
+                finish_match_clone(sim, rules, clone_ticket, overlay_registry, effects);
                 return;
             }
             // Ares' and Phobos' `BuildingClass_KickOutUnit_BuildingType`
@@ -354,7 +380,7 @@ fn exit_finished_object(
             sim.production
                 .edit_factories()
                 .remove_building_factory(building);
-            finish_match_clone(sim,rules,clone_ticket,overlay_registry,effects);
+            finish_match_clone(sim, rules, clone_ticket, overlay_registry, effects);
         }
         BuildingExit::TryLater => {
             let frame = sim.session.binary_frame() as i32;
@@ -581,7 +607,7 @@ fn start_factory(
                     );
                 });
             } else {
-                let node = ai_base_building::find_node(
+                let node = ai_base_building::find_node_with(
                     &sim.substrate,
                     &sim.interner,
                     &sim.session,
@@ -591,6 +617,8 @@ fn start_factory(
                     owner,
                     object.base_plan_type_index,
                     Some(rules.overlay_registry()),
+                    None,
+                    Some(&sim.house_alliances),
                 );
                 if let Some(house) = sim.houses.get_mut(&owner) {
                     house.ai_production_mut().clear_building_choice();
@@ -609,8 +637,7 @@ fn start_factory(
         sim.session.rule_policy(),
         owner,
         object,
-    )
-        || npatch_ai_limit_reached(&sim.interner, &sim.houses, rules, owner, object)
+    ) || npatch_ai_limit_reached(&sim.interner, &sim.houses, rules, owner, object)
     {
         clear_rejected_choice(&mut sim.houses, owner, object, rules.npatch());
         ai_observation::record_transition_scoped(

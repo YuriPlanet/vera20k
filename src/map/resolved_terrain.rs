@@ -87,8 +87,8 @@ pub use cell_recalc::{
 };
 use cliffs::DestroyableCliffCatalog;
 pub use ice::IceTiles;
-pub use native_cell::{CanonicalAttachRun, CanonicalWriteGuard, DetachedRun};
 pub use native_cell::SavedSharedCellDummy;
+pub use native_cell::{CanonicalAttachRun, CanonicalWriteGuard, DetachedRun};
 pub use native_cell::{CellClassProjectionView, NativeAllocatedCellCursor, NativeLocalCellCursor};
 pub use native_cell::{NativeCellQuery, SharedCellDummy, SharedCellDummySnapshot};
 use recalc_catalog::BridgeRecalcCatalog;
@@ -156,6 +156,7 @@ pub(crate) fn recalc_zone_type_with_buildings(
     wheel_speed: Option<crate::util::native_x87::NativeF32Bits>,
     terrain_object_occupation: Option<i32>,
     building_impassable: bool,
+    destroyable_obstacle: bool,
 ) -> u8 {
     let wheel_blocked = wheel_speed_at_or_below_one_percent(wheel_speed);
     let reaches_objects = !outside
@@ -163,6 +164,11 @@ pub(crate) fn recalc_zone_type_with_buildings(
         && land_type != LandType::Water.as_index()
         && land_type != LandType::Beach.as_index()
         && !wheel_blocked;
+    // Phobos BuildingType `IsDestroyableObstacle`: hook 0x483D8E runs before
+    // the stock building arm and classifies the cell as Wall.
+    if destroyable_obstacle && reaches_objects {
+        return zone_class::WALL;
+    }
     if building_impassable && reaches_objects {
         return zone_class::IMPASSABLE;
     }

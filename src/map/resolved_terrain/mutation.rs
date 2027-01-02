@@ -140,6 +140,31 @@ impl ResolvedTerrainGrid {
             cell.speed_costs.wheel,
             cell.terrain_object_occupation,
             building_impassable,
+            false,
+        );
+        let changed = cell.zone_type != zone_type;
+        cell.zone_type = zone_type;
+        changed
+    }
+
+    /// Phobos `IsDestroyableObstacle`: a building on this cell classifies it
+    /// as Wall; with no such building present the stock terrain zone returns.
+    pub fn recalc_destroyable_obstacle_at(
+        &mut self,
+        (rx, ry): (u16, u16),
+        destroyable_obstacle: bool,
+    ) -> bool {
+        let Some(cell) = self.cell_mut(rx, ry) else {
+            return false;
+        };
+        let zone_type = super::recalc_zone_type_with_buildings(
+            cell.outside_playfield,
+            cell.overlay_zone_type,
+            cell.land_type,
+            cell.speed_costs.wheel,
+            cell.terrain_object_occupation,
+            false,
+            destroyable_obstacle,
         );
         let changed = cell.zone_type != zone_type;
         cell.zone_type = zone_type;

@@ -347,16 +347,20 @@ fn installed_upgrade_count(
     house: &HouseState,
     obj: &ObjectType,
 ) -> i64 {
-    let Some(host_name) = obj.building_upgrade().host() else {
+    let Some(upgrade_id) = interner.get(&obj.id) else {
         return 0;
     };
-    let Some(host) = rules.object_in_category(ObjectCategory::Building, host_name) else {
-        return 0;
-    };
-    let (Some(host_id), Some(upgrade_id)) = (interner.get(&host.id), interner.get(&obj.id)) else {
-        return 0;
-    };
-    matching_installed_upgrades(entities, house, host_id, upgrade_id).count() as i64
+    obj.building_upgrade()
+        .hosts()
+        .iter()
+        .filter_map(|host_name| {
+            let host = rules.object_in_category(ObjectCategory::Building, host_name)?;
+            interner.get(&host.id)
+        })
+        .map(|host_id| {
+            matching_installed_upgrades(entities, house, host_id, upgrade_id).count() as i64
+        })
+        .sum()
 }
 
 /// Waiting orders for one TechnoType across all of `owner`'s factories plus

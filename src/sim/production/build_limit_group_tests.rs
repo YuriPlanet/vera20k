@@ -400,3 +400,46 @@ fn shared_queue_trim_runs_once_across_production_categories() {
     assert!(htnk_factory.object().is_some());
     assert!(gi_factory.object().is_some());
 }
+
+#[test]
+fn upgrade_build_limit_groups_count_slots_on_every_powers_up_host() {
+    let (mut sim, rules, owner) = world_with(
+        "[Countries]\n0=C0\n[General]\nPhobos=yes\n\
+         [BuildingTypes]\n0=HOST_A\n1=HOST_B\n2=UPGRADE\n\
+         [HOST_A]\nStrength=1000\nOwner=C0\nUpgrades=1\n\
+         [HOST_B]\nStrength=1000\nOwner=C0\nUpgrades=1\n\
+         [UPGRADE]\nStrength=100\nOwner=C0\nPowersUp.Buildings=HOST_A,HOST_B\n\
+         BuildLimitGroup.Types=UPGRADE\nBuildLimitGroup.Nums=2\n",
+    );
+    let host_a = sim.spawn_object("HOST_A", "H", 8, 8, 0, &rules).unwrap();
+    let host_b = sim.spawn_object("HOST_B", "H", 12, 8, 0, &rules).unwrap();
+    let upgrade = sim.interner.get("UPGRADE").unwrap();
+    let object = rules.object("UPGRADE").unwrap();
+    let reached = |sim: &Simulation| {
+        build_limit_group_reached(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.production,
+            &sim.houses,
+            &rules,
+            owner,
+            object,
+        )
+    };
+    assert!(!reached(&sim));
+    sim.substrate
+        .entities
+        .get_mut(host_a)
+        .unwrap()
+        .set_building_upgrades_for_test(1, [Some(upgrade), None, None]);
+    assert!(
+        !reached(&sim),
+        "one slot on the first host is below the cap"
+    );
+    sim.substrate
+        .entities
+        .get_mut(host_b)
+        .unwrap()
+        .set_building_upgrades_for_test(1, [Some(upgrade), None, None]);
+    assert!(reached(&sim), "the second host's installed slot counts too");
+}

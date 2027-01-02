@@ -296,10 +296,7 @@ fn building_radio_link_sync_owner_type_key_alone_turns_phobos_on() {
         "a BuildingType key is a Phobos input even without [General]"
     );
     let barracks = rules.object("BARR").expect("BARR");
-    assert_eq!(
-        barracks.phobos_building_radio_link_sync_owner,
-        Some(false)
-    );
+    assert_eq!(barracks.phobos_building_radio_link_sync_owner, Some(false));
     assert!(!barracks.building_radio_link_sync_owner(&rules));
 }
 
@@ -315,10 +312,7 @@ fn building_radio_link_sync_owner_vehicle_key_is_ignored() {
          [TANK]\nStrength=100\nBuildingRadioLink.SyncOwner=no\n",
     ))
     .expect("building radio-link rules");
-    assert!(
-        !rules.phobos(),
-        "a VehicleType key must not turn Phobos on"
-    );
+    assert!(!rules.phobos(), "a VehicleType key must not turn Phobos on");
     let tank = rules.object("TANK").expect("TANK");
     assert_eq!(
         tank.phobos_building_radio_link_sync_owner, None,
@@ -343,10 +337,7 @@ fn building_radio_link_sync_owner_stays_stock_with_general_phobos_no() {
     .expect("building radio-link rules");
     assert!(!rules.phobos(), "[General] Phobos=no keeps Phobos off");
     let barracks = rules.object("BARR").expect("BARR");
-    assert_eq!(
-        barracks.phobos_building_radio_link_sync_owner,
-        Some(false)
-    );
+    assert_eq!(barracks.phobos_building_radio_link_sync_owner, Some(false));
     assert!(
         barracks.building_radio_link_sync_owner(&rules),
         "with Phobos off the stock owner sync remains"
@@ -1227,6 +1218,160 @@ fn building_occupancy_wall_cues_retain_valid_layers_and_allow_silence() {
     let bunker = rules.object("BUNK").unwrap();
     assert_eq!(bunker.bunker_walls_up_sound(), Some(Some("WallUp")));
     assert_eq!(bunker.bunker_walls_down_sound(), Some(None));
+}
+
+#[test]
+fn building_spy_effect_custom_is_read_for_phobos_without_ares() {
+    use crate::rules::ini_parser::IniFile;
+
+    let ini = IniFile::from_str(
+        "[BuildingTypes]\n0=SPYHOST\n[SPYHOST]\nStrength=100\n\
+         SpyEffect.Custom=yes\nSpyEffect.VictimSuperWeapon=NUKE\n",
+    );
+    let building = crate::rules::object_type::ObjectType::from_ini_section(
+        "SPYHOST",
+        ini.section("SPYHOST").unwrap(),
+        crate::rules::object_type::ObjectCategory::Building,
+    );
+    assert!(building.phobos_spy_effect_custom());
+    assert_eq!(building.spy_effect_victim_super_weapon(), Some("NUKE"));
+}
+
+#[test]
+fn phobos_building_spy_effect_superweapon_layers_retain_valueable_idx_values() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+    use crate::rules::ruleset::RuleSet;
+
+    let read = |layers: &RulesLayerStack| {
+        let rules = RuleSet::from_rules_layers(layers).expect("layered building rules");
+        let building = rules.object("HOST").expect("HOST");
+        (
+            building.spy_effect_victim_super_weapon().map(str::to_owned),
+            building
+                .spy_effect_infiltrator_super_weapon()
+                .map(str::to_owned),
+        )
+    };
+
+    let mut layers = RulesLayerStack::new(IniFile::from_str(
+        "[General]\nPhobos=yes\n[BuildingTypes]\n0=HOST\n\
+         [SuperWeaponTypes]\n0=GOODSW\n[GOODSW]\nType=Nuke\n\
+         [HOST]\nStrength=100\nSpyEffect.Custom=yes\n\
+         SpyEffect.VictimSuperWeapon=GOODSW\n\
+         SpyEffect.InfiltratorSuperWeapon=GOODSW\n",
+    ));
+    layers.push(
+        RulesLayerKind::GameMode,
+        IniFile::from_str(
+            "[HOST]\nSpyEffect.VictimSuperWeapon=MISSING\n\
+             SpyEffect.InfiltratorSuperWeapon=<none>\n",
+        ),
+    );
+    assert_eq!(
+        read(&layers),
+        (Some("GOODSW".to_owned()), None),
+        "an unknown later name keeps the resolved superweapon, while `<none>` clears it"
+    );
+
+    layers.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str("[HOST]\nSpyEffect.VictimSuperWeapon=goodsw\n"),
+    );
+    assert_eq!(
+        read(&layers),
+        (Some("GOODSW".to_owned()), None),
+        "a valid name resolves to its canonical ID and an absent key retains the prior value"
+    );
+
+    let mut late = RulesLayerStack::new(IniFile::from_str(
+        "[General]\nPhobos=yes\n[BuildingTypes]\n0=HOST\n\
+         [HOST]\nStrength=100\nSpyEffect.Custom=yes\n\
+         SpyEffect.VictimSuperWeapon=LATESW\n",
+    ));
+    late.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str("[SuperWeaponTypes]\n0=LATESW\n[LATESW]\nType=Nuke\n"),
+    );
+    assert_eq!(
+        read(&late),
+        (None, None),
+        "a building pass cannot resolve a superweapon first allocated by a later layer"
+    );
+}
+
+#[test]
+fn phobos_building_extensions_are_dormant_when_phobos_is_off() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ruleset::RuleSet;
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=no\n[BuildingTypes]\n0=HOST\n1=UP\n2=REPAIR\n\
+         [HOST]\nStrength=100\nAdjacent.Allowed=HOST\nAdjacent.Disallowed=UP\n\
+         Adjacent.Disallowed.Prohibit=yes\nAdjacent.Disallowed.ProhibitDistance=5\n\
+         NoBuildAreaOnBuildup=yes\nIsDestroyableObstacle=yes\nEngineerRepairAmount=75\n\
+         BuildingRepairedSound=RepairCue\nSpyEffect.Custom=yes\n\
+         SpyEffect.VictimSuperWeapon=NUKE\nSpyEffect.InfiltratorSuperWeapon=NUKE\n\
+         [UP]\nStrength=100\nPowersUp.Buildings=HOST\nPowersUp.Owner=all\n\
+         [REPAIR]\nStrength=100\nEngineerRepairAmount=25\n",
+    ))
+    .unwrap();
+    assert!(!rules.phobos());
+    let host = rules.object("HOST").unwrap();
+    assert_eq!(host.engineer_repair_amount(), 0);
+    assert_eq!(host.building_repaired_sound(), None);
+    assert!(host.adjacent_allowed().is_empty());
+    assert!(host.adjacent_disallowed().is_empty());
+    assert!(!host.adjacent_disallowed_prohibit());
+    assert_eq!(host.adjacent_disallowed_prohibit_distance(), 0);
+    assert!(!host.no_build_area_on_buildup());
+    assert!(!host.is_destroyable_obstacle());
+    assert!(!host.phobos_spy_effect_custom());
+    assert_eq!(host.spy_effect_victim_super_weapon(), None);
+    assert_eq!(host.spy_effect_infiltrator_super_weapon(), None);
+    let upgrade = rules.object("UP").unwrap().building_upgrade();
+    assert_eq!(upgrade.host(), None);
+    assert!(upgrade.hosts().is_empty());
+    assert_eq!(
+        upgrade.owner(),
+        crate::rules::phobos_shields::AffectedHouse::OWNER
+    );
+    assert_eq!(rules.object("REPAIR").unwrap().engineer_repair_amount(), 0);
+}
+
+#[test]
+fn building_repaired_sound_keeps_explicit_silence_after_sound_binding() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::native_processing::RulesLayerStack;
+    use crate::rules::ruleset::RuleSet;
+    use crate::rules::sound_ini::SoundRegistry;
+
+    let sounds = SoundRegistry::from_ini(&IniFile::from_str(
+        "[SoundList]\n0=RepairCue\n[RepairCue]\nSounds=repair\n",
+    ));
+    let processed = RulesLayerStack::new(IniFile::from_str(
+        "[BuildingTypes]\n0=FIX\n1=MUTE\n2=INHERIT\n\
+         [FIX]\nStrength=100\nBuildingRepairedSound=RepairCue\n\
+         [MUTE]\nStrength=100\nBuildingRepairedSound=<none>\n\
+         [INHERIT]\nStrength=100\n",
+    ))
+    .process()
+    .unwrap();
+    let mut rules = RuleSet::from_processed_rules(&processed).unwrap();
+    rules.bind_type_sound_references(&processed, &sounds);
+    assert_eq!(
+        rules.object("FIX").unwrap().building_repaired_sound(),
+        Some(Some("RepairCue"))
+    );
+    assert_eq!(
+        rules.object("MUTE").unwrap().building_repaired_sound(),
+        Some(None),
+        "explicit none must silence instead of falling back to AudioVisual"
+    );
+    assert_eq!(
+        rules.object("INHERIT").unwrap().building_repaired_sound(),
+        None
+    );
 }
 
 #[test]

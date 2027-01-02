@@ -23,7 +23,7 @@ use super::wall_placement;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::ares_firestorm::ares_firestorm_placement_shadow;
 use crate::sim::ares_tunnel::AresTunnels;
-use crate::sim::building_upgrades::can_install_building_upgrade;
+use crate::sim::building_upgrades::can_install_building_upgrade_with_alliances;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::cheats::debug_flags_for;
 use crate::sim::entity_store::EntityStore;
@@ -198,6 +198,8 @@ fn placement_preview_for_owner_with_overlays_inner(
                         owner,
                         obj,
                         (cx, cy),
+                        &sim.houses,
+                        &sim.house_alliances,
                     )
                 })
             } else {
@@ -629,7 +631,13 @@ pub fn place_production_with_overlays<'k>(
                 receiver,
                 effects,
             );
-            super::production_queue::finish_match_clone(sim,rules,clone_ticket,overlay_registry,effects);
+            super::production_queue::finish_match_clone(
+                sim,
+                rules,
+                clone_ticket,
+                overlay_registry,
+                effects,
+            );
         } else if is_building {
             // House4FB5BA returns immediately for a refused building
             // exit (RTTI6). The completed product stays paid and held;
@@ -682,12 +690,13 @@ pub fn place_production_with_overlays<'k>(
     ) else {
         // Same resolution as the missing completed product above: nothing is
         // held to retry, so the matching pending foundation must drop its cells.
-        sim.lifecycle_outputs
-            .emit(crate::sim::world::LifecycleOutput::BuildingPlacementRefused {
+        sim.lifecycle_outputs.emit(
+            crate::sim::world::LifecycleOutput::BuildingPlacementRefused {
                 owner: owner_id,
                 category,
                 cell: (rx, ry),
-            });
+            },
+        );
         return Err(CommandRefusal::NotReady);
     };
     // Original PLACE4FB1DA keeps Object::FindFactory(0,0)'s yard through
@@ -707,12 +716,13 @@ pub fn place_production_with_overlays<'k>(
             building_id,
             owner_id,
         ) {
-            sim.lifecycle_outputs
-                .emit(crate::sim::world::LifecycleOutput::BuildingPlacementRefused {
+            sim.lifecycle_outputs.emit(
+                crate::sim::world::LifecycleOutput::BuildingPlacementRefused {
                     owner: owner_id,
                     category,
                     cell: (rx, ry),
-                });
+                },
+            );
             return Err(CommandRefusal::CannotPlace);
         }
         building_id
@@ -736,12 +746,13 @@ pub fn place_production_with_overlays<'k>(
             // when no active Construction Yard exists (e.g. yard selling or lost).
             // Drop the matching saved pending foundation while leaving the held
             // product and any unrelated active cursor untouched.
-            sim.lifecycle_outputs
-                .emit(crate::sim::world::LifecycleOutput::BuildingPlacementRefused {
+            sim.lifecycle_outputs.emit(
+                crate::sim::world::LifecycleOutput::BuildingPlacementRefused {
                     owner: owner_id,
                     category,
                     cell: (rx, ry),
-                });
+                },
+            );
             return Err(CommandRefusal::CannotPlace);
         };
         yard
@@ -1197,6 +1208,8 @@ fn evaluate_resolved_building_placement(
             owner,
             obj,
             (rx, ry),
+            houses,
+            alliances,
         )
     });
     let in_build_area = cheat
@@ -1330,6 +1343,8 @@ impl Simulation {
             owner,
             obj,
             cell,
+            &self.houses,
+            &self.house_alliances,
         )
     }
 
@@ -1391,12 +1406,8 @@ impl Simulation {
         let Some(terrain) = self.map.resolved_terrain.as_ref() else {
             return Vec::new();
         };
-        build_area_origin_cells_from_providers(
-            obj,
-            &self.build_area_provider_cells(rules, owner),
-            terrain.width(),
-            terrain.height(),
-        )
+        let providers = self.build_area_provider_snapshot(rules, owner);
+        build_area_origin_cells_from_snapshots(obj, &providers, terrain.width(), terrain.height())
     }
 
     /// Ground cells (structure occupancy or Kratos mobile provider positions)
@@ -1404,11 +1415,26 @@ impl Simulation {
     /// before its detached world copy drops entities, so placement visuals can
     /// read the same provider set while a tick runs elsewhere.
     pub fn build_area_provider_cells(&self, rules: &RuleSet, owner: InternedId) -> Vec<(u16, u16)> {
+        let snapshots = self.build_area_provider_snapshot(rules, owner);
+        let mut cells = std::collections::BTreeSet::new();
+        for snapshot in snapshots {
+            cells.extend(snapshot.cells);
+        }
+        cells.into_iter().collect()
+    }
+
+    /// Provider cells with the structure metadata needed to apply the selected
+    /// building's Phobos `Adjacent.Allowed` / `Disallowed` filters later.
+    pub fn build_area_provider_snapshot(
+        &self,
+        rules: &RuleSet,
+        owner: InternedId,
+    ) -> Vec<BuildAreaProviderSnapshot> {
         if debug_flags_for(&self.session, &self.debug_tools, &self.houses, owner).build_anywhere {
             return Vec::new();
         }
         let has_mobile = rules.has_mobile_base_normal();
-        let mut cells = std::collections::BTreeSet::new();
+        let mut providers = Vec::new();
         for category in [
             EntityCategory::Structure,
             EntityCategory::Unit,
@@ -1439,10 +1465,28 @@ impl Simulation {
                 ) {
                     continue;
                 }
-                if !category.is_structure() {
-                    cells.insert((entity.position.rx(), entity.position.ry()));
+                if category.is_structure()
+                    && obj.no_build_area_on_buildup()
+                    && self
+                        .substrate
+                        .entities
+                        .mission(entity.stable_id())
+                        .is_some_and(|mission| {
+                            mission.current().known()
+                                == Some(crate::sim::mission::MissionType::Construction)
+                        })
+                {
                     continue;
                 }
+                if !category.is_structure() {
+                    providers.push(BuildAreaProviderSnapshot {
+                        cells: vec![(entity.position.rx(), entity.position.ry())],
+                        type_id: None,
+                        own: entity.owner() == owner,
+                    });
+                    continue;
+                }
+                let mut cells = Vec::new();
                 for cell in crate::sim::occupancy::entity_occupancy_cells(entity) {
                     if self.substrate.occupancy.first_building_on_layer(
                         cell.0,
@@ -1450,12 +1494,19 @@ impl Simulation {
                         MovementLayer::Ground,
                     ) == Some(entity.stable_id())
                     {
-                        cells.insert(cell);
+                        cells.push(cell);
                     }
+                }
+                if !cells.is_empty() {
+                    providers.push(BuildAreaProviderSnapshot {
+                        cells,
+                        type_id: rules.phobos().then(|| obj.id.clone()),
+                        own: entity.owner() == owner,
+                    });
                 }
             }
         }
-        cells.into_iter().collect()
+        providers
     }
 }
 
@@ -1471,16 +1522,40 @@ pub fn build_area_origin_cells_from_providers(
     if obj.adjacent < 0 || map_width == 0 || map_height == 0 {
         return Vec::new();
     }
-    let map_max = (
-        i32::from(map_width) - 1,
-        i32::from(map_height) - 1,
-    );
+    let map_max = (i32::from(map_width) - 1, i32::from(map_height) - 1);
     let dimensions = obj.foundation.dimensions();
     let mut origins = std::collections::BTreeSet::new();
     for &cell in provider_cells {
         add_build_area_origins(&mut origins, dimensions, cell, obj.adjacent, map_max);
     }
     origins.into_iter().collect()
+}
+
+/// Candidate-filtered legal origins from a captured provider snapshot,
+/// applying `Adjacent.Allowed` / `Adjacent.Disallowed` / `Prohibit` and
+/// `ProhibitDistance` exactly as placement does.
+pub fn build_area_origin_cells_from_snapshots(
+    obj: &ObjectType,
+    snapshots: &[BuildAreaProviderSnapshot],
+    map_width: u16,
+    map_height: u16,
+) -> Vec<(u16, u16)> {
+    if obj.adjacent < 0 || map_width == 0 || map_height == 0 {
+        return Vec::new();
+    }
+    let providers = BuildAreaProviders::from_snapshots(snapshots);
+    let allowed_cells: Vec<(u16, u16)> = providers
+        .providers
+        .iter()
+        .filter(|provider| {
+            providers.provider_admission(obj, provider, false) == BuildAreaProviderAdmission::Allow
+        })
+        .flat_map(|provider| provider.cells.iter().copied())
+        .collect();
+    let mut origins =
+        build_area_origin_cells_from_providers(obj, &allowed_cells, map_width, map_height);
+    origins.retain(|&(rx, ry)| providers.admits(obj, rx, ry));
+    origins
 }
 
 /// The union of every legal origin's actual foundation cells. Base proximity
@@ -1532,6 +1607,8 @@ pub(crate) fn player_build_area_admits(
         owner,
         obj,
         (x, y),
+        houses,
+        alliances,
     ) || is_within_build_area(
         occupancy,
         entities,
@@ -1556,11 +1633,15 @@ fn accepts_upgrade_at(
     owner: InternedId,
     obj: &ObjectType,
     cell: (u16, u16),
+    houses: &Houses,
+    alliances: &HouseAlliances,
 ) -> bool {
     obj.building_upgrade().host().is_some()
-        && building_upgrade_host_at(occupancy, entities, cell, true).is_some_and(
-            |host| can_install_building_upgrade(entities, interner, host, obj, owner, rules),
-        )
+        && building_upgrade_host_at(occupancy, entities, cell, true).is_some_and(|host| {
+            can_install_building_upgrade_with_alliances(
+                entities, interner, host, obj, owner, rules, houses, alliances,
+            )
+        })
 }
 
 /// Kratos `BaseNormalData` non-building provider decision. The type's
@@ -1664,16 +1745,90 @@ pub fn entity_provides_build_area_for_owner(
     entity_provides_build_area_for_relation(entity, status, existing, session, rules, own, allied)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BuildAreaProviderAdmission {
+    Allow,
+    Skip,
+    Prohibit,
+}
+
+fn structure_provider_admits_candidate(
+    candidate: &ObjectType,
+    provider_type: &str,
+    provider_is_own: bool,
+    provider_hides_area: bool,
+    ignore_disallowed: bool,
+) -> BuildAreaProviderAdmission {
+    if provider_hides_area {
+        return BuildAreaProviderAdmission::Skip;
+    }
+    let allowed = candidate.adjacent_allowed();
+    if !allowed.is_empty()
+        && !allowed
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(provider_type))
+    {
+        return BuildAreaProviderAdmission::Skip;
+    }
+    if !ignore_disallowed
+        && provider_is_own
+        && candidate
+            .adjacent_disallowed()
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(provider_type))
+    {
+        return if candidate.adjacent_disallowed_prohibit() {
+            BuildAreaProviderAdmission::Prohibit
+        } else {
+            BuildAreaProviderAdmission::Skip
+        };
+    }
+    BuildAreaProviderAdmission::Allow
+}
+
+struct BuildAreaProvider {
+    cells: Vec<(u16, u16)>,
+    /// `None` for a Kratos mobile provider; building-type filters apply only
+    /// to structure providers.
+    type_id: Option<String>,
+    own: bool,
+    hides_area_on_buildup: bool,
+}
+
 /// Pre-collected build-area provider cells for one house, reused across
 /// batched candidate checks (`OpenSiteTest`) so repeated queries do not
 /// re-scan all structures, mobile providers and occupancy cells on every
 /// candidate.
 pub struct BuildAreaProviders {
     build_anywhere: bool,
-    cells: Vec<(u16, u16)>,
+    providers: Vec<BuildAreaProvider>,
+}
+
+/// Candidate-independent provider snapshot captured for presentation frames
+/// that outlive the live entity store; the selected building's `Adjacent.*`
+/// filters are applied when its perimeter is built.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildAreaProviderSnapshot {
+    pub cells: Vec<(u16, u16)>,
+    pub type_id: Option<String>,
+    pub own: bool,
 }
 
 impl BuildAreaProviders {
+    fn from_snapshots(snapshots: &[BuildAreaProviderSnapshot]) -> Self {
+        Self {
+            build_anywhere: false,
+            providers: snapshots
+                .iter()
+                .map(|snapshot| BuildAreaProvider {
+                    cells: snapshot.cells.clone(),
+                    type_id: snapshot.type_id.clone(),
+                    own: snapshot.own,
+                    hides_area_on_buildup: false,
+                })
+                .collect(),
+        }
+    }
     #[allow(clippy::too_many_arguments)]
     pub fn of(
         occupancy: &OccupancyGrid,
@@ -1720,7 +1875,7 @@ impl BuildAreaProviders {
         if debug_flags_for(session, debug_tools, houses, owner).build_anywhere {
             return Self {
                 build_anywhere: true,
-                cells: Vec::new(),
+                providers: Vec::new(),
             };
         }
         let owner_name = interner.resolve(owner);
@@ -1733,7 +1888,7 @@ impl BuildAreaProviders {
         let owner_idx = owner.index() as usize;
         owner_state.resize(owner_idx + 1, 0);
         owner_state[owner_idx] = 2;
-        let mut cells = Vec::new();
+        let mut providers = Vec::new();
         for slot in entities.live_slots() {
             let category = slot.category();
             if !category.is_structure() && !has_mobile {
@@ -1792,7 +1947,12 @@ impl BuildAreaProviders {
                         continue;
                     }
                 }
-                cells.push((rx, ry));
+                providers.push(BuildAreaProvider {
+                    cells: vec![(rx, ry)],
+                    type_id: None,
+                    own: state == 2,
+                    hides_area_on_buildup: false,
+                });
                 continue;
             }
             let foundation = e.seldom.type_facts.foundation();
@@ -1811,6 +1971,7 @@ impl BuildAreaProviders {
                 }
             }
             let entity_id = e.stable_id();
+            let mut provider_cells = Vec::new();
             for (dx, dy) in foundation.cell_offsets() {
                 let (Some(cx), Some(cy)) = (rx.checked_add_signed(dx), ry.checked_add_signed(dy))
                 else {
@@ -1825,14 +1986,43 @@ impl BuildAreaProviders {
                 if occupancy.first_building_on_layer(cx, cy, MovementLayer::Ground)
                     == Some(entity_id)
                 {
-                    cells.push((cx, cy));
+                    provider_cells.push((cx, cy));
                 }
+            }
+            if !provider_cells.is_empty() {
+                providers.push(BuildAreaProvider {
+                    cells: provider_cells,
+                    type_id: Some(existing.id.clone()),
+                    own: state == 2,
+                    hides_area_on_buildup: existing.no_build_area_on_buildup()
+                        && slot.hot().current_mission()
+                            == crate::sim::mission::MissionType::Construction,
+                });
             }
         }
         Self {
             build_anywhere: false,
-            cells,
+            providers,
         }
+    }
+
+    #[inline]
+    fn provider_admission(
+        &self,
+        obj: &ObjectType,
+        provider: &BuildAreaProvider,
+        ignore_disallowed: bool,
+    ) -> BuildAreaProviderAdmission {
+        let Some(type_id) = provider.type_id.as_deref() else {
+            return BuildAreaProviderAdmission::Allow;
+        };
+        structure_provider_admits_candidate(
+            obj,
+            type_id,
+            provider.own,
+            provider.hides_area_on_buildup,
+            ignore_disallowed,
+        )
     }
 
     #[inline]
@@ -1845,9 +2035,49 @@ impl BuildAreaProviders {
             return false;
         }
         let (width, height) = obj.foundation.dimensions();
-        self.cells
-            .iter()
-            .any(|&cell| cell_in_build_area_ring((rx, ry, width, height), cell, placed_adjacent))
+        let ring = |cell: (u16, u16), adjacent: i32| {
+            cell_in_build_area_ring((rx, ry, width, height), cell, adjacent)
+        };
+        let prohibit_distance = obj.adjacent_disallowed_prohibit_distance();
+        if obj.adjacent_disallowed_prohibit() && prohibit_distance > 0 {
+            let mut valid = false;
+            for provider in &self.providers {
+                for &cell in &provider.cells {
+                    if !ring(cell, prohibit_distance) {
+                        continue;
+                    }
+                    match self.provider_admission(obj, provider, false) {
+                        BuildAreaProviderAdmission::Prohibit => return false,
+                        BuildAreaProviderAdmission::Allow => valid = true,
+                        BuildAreaProviderAdmission::Skip => {}
+                    }
+                }
+            }
+            if !valid {
+                return false;
+            }
+            return self.providers.iter().any(|provider| {
+                provider.cells.iter().any(|&cell| {
+                    ring(cell, placed_adjacent)
+                        && self.provider_admission(obj, provider, true)
+                            == BuildAreaProviderAdmission::Allow
+                })
+            });
+        }
+        let mut valid = false;
+        for provider in &self.providers {
+            for &cell in &provider.cells {
+                if !ring(cell, placed_adjacent) {
+                    continue;
+                }
+                match self.provider_admission(obj, provider, false) {
+                    BuildAreaProviderAdmission::Allow => valid = true,
+                    BuildAreaProviderAdmission::Prohibit => return false,
+                    BuildAreaProviderAdmission::Skip => {}
+                }
+            }
+        }
+        valid
     }
 }
 
@@ -1871,70 +2101,22 @@ pub fn is_within_build_area(
     if owner_id.is_some_and(|id| debug_flags_for(session, debug_tools, houses, id).build_anywhere) {
         return true;
     }
-    let (width, height) = obj.foundation.dimensions();
-    let placed_adjacent = obj.adjacent;
-    if placed_adjacent < 0 {
+    let Some(owner_id) = owner_id else {
         return false;
-    }
-    let build_off_ally = session.game_options().build_off_ally;
-    let has_mobile = rules.has_mobile_base_normal();
-    for slot in entities.live_slots() {
-        let category = slot.category();
-        if !category.is_structure() && !has_mobile {
-            continue;
-        }
-        let status = slot.status();
-        if status.is_dying() || status.in_limbo() {
-            continue;
-        }
-        let Some(e) = slot.entity() else {
-            continue;
-        };
-        let own = owner_id.is_some_and(|id| slot.owner() == id);
-        if category.is_structure() && !own && !build_off_ally {
-            continue;
-        }
-        let allied = !own
-            && is_allied_with(alliances.as_map(), interner.resolve(slot.owner()), owner);
-        if !own && !allied {
-            continue;
-        }
-        let Some(existing) = crate::sim::world::entity_object_type(interner, e, rules) else {
-            continue;
-        };
-        if !entity_provides_build_area_for_relation(
-            e, status, existing, session, rules, own, allied,
-        ) {
-            continue;
-        }
-        if !category.is_structure() {
-            // Kratos `CanBeBase` uses the object's coordinate cell directly;
-            // a mobile provider has no building-layer occupancy marker.
-            if cell_in_build_area_ring(
-                (rx, ry, width, height),
-                (e.position.rx(), e.position.ry()),
-                placed_adjacent,
-            ) {
-                return true;
-            }
-            continue;
-        }
-        //4A8F21..4A8FB9 uses declared dimensions for the placed ring;
-        //4A8FC5/4A8FCC queries the first actual ground Building47C520 in
-        //each ring cell. A provider's bounding rectangle fills Custom holes
-        //incorrectly. This order-free existential walk changes no RNG/state.
-        if crate::sim::occupancy::entity_occupancy_cells(e)
-            .into_iter()
-            .any(|cell| {
-                cell_in_build_area_ring((rx, ry, width, height), cell, placed_adjacent)
-                    && occupancy.first_building_on_layer(cell.0, cell.1, MovementLayer::Ground)
-                        == Some(e.stable_id())
-            })
-        {
-            return true;
-        }
-    }
-    false
+    };
+    BuildAreaProviders::of_in_bounds(
+        occupancy,
+        entities,
+        interner,
+        session,
+        debug_tools,
+        alliances,
+        houses,
+        rules,
+        owner_id,
+        None,
+    )
+    .admits(obj, rx, ry)
 }
 
 /// How far, in cells from its origin cell, a provider can sit and still admit

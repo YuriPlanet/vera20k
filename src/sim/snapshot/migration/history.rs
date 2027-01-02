@@ -1749,6 +1749,36 @@ const HISTORY: &[Writer] = &[
         after: &[0xFC30_B5E1, 0xCB16_8B2F],
         adds: &[],
     },
+    // Phobos building extension rules retained with the processed rules:
+    // PowersUp.Buildings hosts, whether that key was authored, the legacy
+    // PowersUpBuilding host, and the PowersUp.Owner filter. Older saves held
+    // only the stock host and placed upgrades on the owner's buildings.
+    Writer {
+        layout: 0xB9A8_F25C,
+        after: &[0x8D35_983E],
+        adds: &[
+            Fields(
+                "BuildingUpgradeRules",
+                &["legacy_host", "hosts", "hosts_explicit"],
+            ),
+            Filled("BuildingUpgradeRules", "owner", YES),
+        ],
+    },
+    // Phobos SpyEffect building superweapon references retained with the
+    // processed rules. Each pass updates a reference only when its
+    // ValueableIdx read resolves a known SuperWeaponType or a blank sentinel;
+    // the previous resolved ID survives unknown text.
+    Writer {
+        layout: 0xC4C4_929A,
+        after: &[0xB9A8_F25C],
+        adds: &[Fields(
+            "ProcessedType",
+            &[
+                "phobos_spy_effect_infiltrator_super_weapon",
+                "phobos_spy_effect_victim_super_weapon",
+            ],
+        )],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.
