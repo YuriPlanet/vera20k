@@ -94,32 +94,47 @@ use crate::sim::world::world_orders::house_is_human_player;
 /// The interner and the sound channel are written only by a promotion
 /// (`util::forked`).
 fn veterancy_promotion_step(
-    interner: &mut StringInterner,
-    substrate: &mut ObjectSubstrate,
-    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
-    sound_events: &mut FrameChannel<SimSoundEvent>,
+    sim: &mut Simulation,
     id: u64,
     rules: &RuleSet,
 ) -> Option<crate::sim::combat::veterancy::Promotion> {
-    if !substrate
+    if !sim
+        .substrate
         .entities
         .get(id)
         .is_some_and(|entity| entity.veterancy.rank_changed())
     {
         return None;
     }
-    let on_bridge = substrate.entities.on_bridge(id);
-    let (entity, flashing) = substrate.entities.get_mut_with_flashing(id)?;
-    let promotion = entity
-        .veterancy
-        .sample_promotion(flashing, rules.general.elite_flash_timer)?;
-    let owner = entity.owner();
-    // The promoted object's type is already interned on the entity; carry it
-    // out so the accessibility line can name the game's own object without a
-    // second lookup or a guessed translation. Transient fact only.
-    let type_id = entity.type_ref();
-    let world =
-        crate::sim::movement::ground_pose::object_location(entity, on_bridge, terrain).into();
+    let previous = sim.substrate.entities.get(id)?.veterancy.rank_cache();
+    let on_bridge = sim.substrate.entities.on_bridge(id);
+    let terrain = sim.map.resolved_terrain.as_ref();
+    let (promotion, level, owner, type_id, world) = {
+        let (entity, flashing) = sim.substrate.entities.get_mut_with_flashing(id)?;
+        let promotion = entity
+            .veterancy
+            .sample_promotion(flashing, rules.general.elite_flash_timer);
+        let level = entity.veterancy.rank_cache();
+        let owner = entity.owner();
+        // The promoted object's type is already interned on the entity; carry
+        // it out so the accessibility line can name the game's own object
+        // without a second lookup or a guessed translation. Transient fact
+        // only.
+        let type_id = entity.type_ref();
+        let world =
+            crate::sim::movement::ground_pose::object_location(entity, on_bridge, terrain).into();
+        (promotion, level, owner, type_id, world)
+    };
+    // Phobos `TechnoClass_AI_PromoteAnim @ 0x6FA07A`: replaces the promotion
+    // block's `GetRemainingLevel` call, so it runs on every sampled rank
+    // change — demotions included — before the stock sound and flash arms.
+    if rules.phobos()
+        && previous != crate::sim::combat::veterancy::LEVEL_UNSAMPLED
+        && level != previous
+    {
+        show_promote_anim(sim, rules, id, owner, level);
+    }
+    let promotion = promotion?;
     let sound = match promotion {
         crate::sim::combat::veterancy::Promotion::Elite => {
             rules.general.upgrade_elite_sound.as_deref()
@@ -128,8 +143,8 @@ fn veterancy_promotion_step(
             rules.general.upgrade_veteran_sound.as_deref()
         }
     };
-    let sound_id = sound.map(|name| interner.intern(name));
-    sound_events.emit(super::SimSoundEvent::UnitPromoted {
+    let sound_id = sound.map(|name| sim.interner.intern(name));
+    sim.sound_events.emit(super::SimSoundEvent::UnitPromoted {
         owner,
         sound_id,
         type_id,
@@ -137,6 +152,77 @@ fn veterancy_promotion_step(
         eva: None,
     });
     Some(promotion)
+}
+
+/// Phobos `TechnoExt::ShowPromoteAnim` (`Ext/Techno/Body.Visuals.cpp:863-874`)
+/// from the `TechnoClass_AI_PromoteAnim @ 0x6FA07A` hook. A non-empty type
+/// list replaces the `[AudioVisual]` fallback of its tier; the veteran list
+/// plays only at `Rank::Veteran`, the elite list is the `else` arm for every
+/// other tier (including demotions and an empty veteran list).
+fn show_promote_anim(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    id: u64,
+    owner: crate::sim::intern::InternedId,
+    level: i8,
+) {
+    use crate::sim::combat::veterancy::LEVEL_VETERAN;
+
+    let (anims, world) = {
+        let on_bridge = sim.substrate.entities.on_bridge(id);
+        let Some(entity) = sim.substrate.entities.get(id) else {
+            return;
+        };
+        let Some(object) = sim.interner.object_type(entity.type_ref(), rules) else {
+            return;
+        };
+        let globals = &rules.phobos_promote_globals;
+        let veteran = if object.phobos_promote_veteran_animation.is_empty() {
+            &globals.veteran_animation
+        } else {
+            &object.phobos_promote_veteran_animation
+        };
+        let elite = if object.phobos_promote_elite_animation.is_empty() {
+            &globals.elite_animation
+        } else {
+            &object.phobos_promote_elite_animation
+        };
+        let chosen = if level == LEVEL_VETERAN && !veteran.is_empty() {
+            veteran
+        } else if !elite.is_empty() {
+            elite
+        } else {
+            return;
+        };
+        let world = crate::sim::movement::ground_pose::object_get_coords(
+            entity,
+            on_bridge,
+            sim.map.resolved_terrain.as_ref(),
+        );
+        (chosen, world)
+    };
+    let Some(type_name) = crate::sim::anim_class::pick_random_anim_type(
+        &mut sim.interner,
+        &mut sim.scenario_rng,
+        rules,
+        anims,
+    ) else {
+        return;
+    };
+    let _ = sim.spawn_owned_anim(
+        rules,
+        type_name,
+        crate::sim::anim_class::AnimWorldCoord {
+            x: world.x,
+            y: world.y,
+            z: world.z,
+        },
+        0,
+        0x600,
+        owner,
+        Some(id),
+        None,
+    );
 }
 
 /// The house self-heal pulse of `TechnoClass::AI_Update`, read from the
@@ -1087,22 +1173,15 @@ pub(super) fn techno_common_steps(
         if !ai_alive(&sim.substrate, id) {
             return false;
         }
-    } else if !quiet
-        && let Some(promotion) = veterancy_promotion_step(
-            &mut sim.interner,
-            &mut sim.substrate,
-            sim.map.resolved_terrain.as_ref(),
-            &mut sim.sound_events,
-            id,
-            rules,
-        )
-    {
-        // Wasm module `Promoted`, `value` the new rank (1 veteran, 2 elite).
-        let rank = match promotion {
-            crate::sim::combat::veterancy::Promotion::Veteran => 1,
-            crate::sim::combat::veterancy::Promotion::Elite => 2,
-        };
-        sim.raise_module_event(rules, effects, ModuleEvent::promoted(id, rank));
+    } else if !quiet {
+        if let Some(promotion) = veterancy_promotion_step(sim, id, rules) {
+            // Wasm module `Promoted`, `value` the new rank (1 veteran, 2 elite).
+            let rank = match promotion {
+                crate::sim::combat::veterancy::Promotion::Veteran => 1,
+                crate::sim::combat::veterancy::Promotion::Elite => 2,
+            };
+            sim.raise_module_event(rules, effects, ModuleEvent::promoted(id, rank));
+        }
     }
     if !quiet {
         crate::sim::credit_income::drain_common_step(

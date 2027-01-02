@@ -165,6 +165,28 @@ impl Veterancy {
         self.rank_cache = level;
     }
 
+    /// Phobos `SpawnManagerClass_AI_PromoteSpawns @ 0x6B7282`'s
+    /// `VeterancyStruct::Add(owner - child)`: when this object's veterancy is
+    /// below the owner's, add the difference under the ambient 53-bit x87
+    /// word, cap at `[General] VeteranCap` and store the narrowed `f32`. The
+    /// rank cache stays untouched so the next `AI_Update` sample announces
+    /// the crossing.
+    pub fn promote_toward(&mut self, owner: NativeF32Bits, veteran_cap: f64) {
+        use crate::util::native_x87::{MaskedX87Chop53 as M, MaskedX87Ordering, NativeF64Bits};
+        if !(f32::from_bits(self.raw.bits()) < f32::from_bits(owner.bits())) {
+            return;
+        }
+        let difference = M::sub(M::load_f32(owner), M::load_f32(self.raw));
+        let cap = M::load_f64(NativeF64Bits::from_bits(veteran_cap.to_bits()));
+        let sum = M::add(difference, M::load_f32(self.raw));
+        let stored = if M::compare(sum, cap) == MaskedX87Ordering::Less {
+            sum
+        } else {
+            cap
+        };
+        self.raw = M::store_f32_masked_chop(stored);
+    }
+
     pub fn add_ares_kill_experience(
         &mut self,
         recipient_cost: i32,

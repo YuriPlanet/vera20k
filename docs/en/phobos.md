@@ -238,6 +238,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Berserk mission](phobos-berzerk-mission.md) (`[CombatDamage] BerzerkMission`)
 - [Recount burst](phobos-recount-burst.md) (`[General]`/`[TechnoType]` `RecountBurst`)
 - [No rearm and no reload holds](phobos-no-rearm.md) (`[General]`/`[TechnoType]` `NoRearm.*`, `NoReload.*`)
+- [Promotion animations and promoted spawns](phobos-promote.md) (`[General]`/`[AudioVisual]`/`[TechnoType]` `Promote.*`)
 
 ## Reference only
 

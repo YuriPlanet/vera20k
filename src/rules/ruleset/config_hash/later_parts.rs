@@ -375,7 +375,54 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
         ],
         fold: fold_phobos_no_rearm,
     },
+    DigestPart {
+        tag: "phobos-promote-v1",
+        under: 0x89A5_B05D,
+        keys: &[
+            "Promote.IncludeSpawns",
+            "Promote.VeteranAnimation",
+            "Promote.EliteAnimation",
+        ],
+        fold: fold_phobos_promote,
+    },
 ];
+
+/// Phobos `Promote.*`: the spawner rank-lift fallback and the two promotion
+/// animation lists, global and per type, folded when Phobos plays and a value
+/// differs from its constructor default.
+fn fold_phobos_promote(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let globals = &rules.phobos_promote_globals;
+    let mut types: Vec<(String, Option<bool>, Vec<String>, Vec<String>)> = rules
+        .object_list
+        .iter()
+        .filter_map(|object| {
+            let value = (
+                object.phobos_promote_include_spawns,
+                object.phobos_promote_veteran_animation.clone(),
+                object.phobos_promote_elite_animation.clone(),
+            );
+            (value != (None, Vec::new(), Vec::new()))
+                .then(|| (object.id.to_ascii_uppercase(), value.0, value.1, value.2))
+        })
+        .collect();
+    types.sort();
+    if globals.include_spawns
+        || !globals.veteran_animation.is_empty()
+        || !globals.elite_animation.is_empty()
+        || !types.is_empty()
+    {
+        (
+            globals.include_spawns,
+            &globals.veteran_animation,
+            &globals.elite_animation,
+            types,
+        )
+            .hash(hasher);
+    }
+}
 
 /// Phobos `NoRearm.*` / `NoReload.*`: the four globals and any per-type
 /// overrides, folded when Phobos plays and a value differs from its default.

@@ -242,6 +242,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Berserk-Mission](phobos-berzerk-mission.md) (`[CombatDamage] BerzerkMission`)
 - [Burst neu zählen](phobos-recount-burst.md) (`[General]`/`[TechnoType]` `RecountBurst`)
 - [Kein Nachladen und kein Munitionsnachladen](phobos-no-rearm.md) (`[General]`/`[TechnoType]` `NoRearm.*`, `NoReload.*`)
+- [Beförderungsanimationen und beförderte Spawns](phobos-promote.md) (`[General]`/`[AudioVisual]`/`[TechnoType]` `Promote.*`)
 
 <a id="reference-only"></a>
 ## Nur zur Referenz

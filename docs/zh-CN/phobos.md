@@ -232,6 +232,7 @@ lang: zh-CN
 - [狂暴任务](phobos-berzerk-mission.md)（`[CombatDamage] BerzerkMission`）
 - [重新计算连发](phobos-recount-burst.md)（`[General]`/`[TechnoType]` `RecountBurst`）
 - [停止装填与停止装弹](phobos-no-rearm.md)（`[General]`/`[TechnoType]` `NoRearm.*`、`NoReload.*`）
+- [晋升动画与乘员晋升](phobos-promote.md)（`[General]`/`[AudioVisual]`/`[TechnoType]` `Promote.*`）
 
 <a id="reference-only"></a>
 ## 仅供参考

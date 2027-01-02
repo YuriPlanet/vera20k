@@ -205,6 +205,10 @@ pub mod phobos_passenger_deletion;
 pub mod phobos_pause_menu;
 pub mod phobos_placement_preview;
 pub mod phobos_power_plant_enhancer;
+pub mod phobos_promote;
+#[cfg(all(test, tests_rules_o_z))]
+#[path = "phobos_promote_tests.rs"]
+mod phobos_promote_tests;
 #[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_prone_speed_tests.rs"]
 mod phobos_prone_speed_tests;

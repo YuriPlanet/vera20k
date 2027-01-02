@@ -2282,3 +2282,67 @@ fn a_conversion_without_phobos_keeps_the_old_pool() {
     convert(&mut sim, &rules, unit, "V3X");
     assert_eq!(pool(&sim, unit), before);
 }
+
+/// Phobos `SpawnManagerClass_AI_PromoteSpawns @ 0x6B7282`: with
+/// `Promote.IncludeSpawns` admitting the pass, a slot child below the owner's
+/// Veterans is lifted to it at the manager's AI cadence; a type `no`
+/// overrides the global `yes`.
+#[test]
+fn promote_include_spawns_lifts_docked_children_to_owner_rank() {
+    let fixture = |type_override: &str| {
+        let text = phobos_spawner_rules_text()
+            .replace("[General]\n", "[General]\nPromote.IncludeSpawns=yes\n")
+            .replace(
+                "[V3]\nName=V3 Launcher",
+                &format!("[V3]\n{type_override}\nName=V3 Launcher"),
+            );
+        RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&text))
+            .expect("promote spawn rules")
+    };
+    let lift = |rules: &RuleSet| -> (i32, i32) {
+        let mut sim = flat_sim();
+        let v3 = sim
+            .spawn_object("V3", "Russians", 10, 10, 0, rules)
+            .expect("spawn V3");
+        let child = sim
+            .substrate
+            .spawn_manager(v3)
+            .and_then(|manager| manager.slots()[0].spawn())
+            .expect("docked child");
+        sim.substrate
+            .entities
+            .get_mut(v3)
+            .unwrap()
+            .veterancy
+            .set_elite();
+        sim.substrate
+            .update_spawn_manager(v3, |manager| {
+                manager.set_update_timer_for_test(CdTimer::default());
+            })
+            .expect("V3 manager");
+        spawn_manager_ai(
+            &mut sim,
+            rules,
+            v3,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        let raw = |sim: &Simulation, id: u64| {
+            sim.substrate
+                .entities
+                .get(id)
+                .unwrap()
+                .veterancy
+                .raw()
+                .bits() as i32
+        };
+        (raw(&sim, v3), raw(&sim, child))
+    };
+
+    let allowed = fixture("");
+    let (owner, child) = lift(&allowed);
+    assert_eq!(owner, child, "docked child is lifted to the elite owner");
+
+    let refused = fixture("Promote.IncludeSpawns=no");
+    let (_, child) = lift(&refused);
+    assert_eq!(child, 0, "a type no overrides the global yes");
+}

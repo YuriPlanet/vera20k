@@ -42,6 +42,7 @@ mod reader;
 
 pub use phobos_drop_pod::PhobosDropPod;
 pub use phobos_drop_pod::ResolvedDropPod;
+pub(crate) use reader::read_phobos_anim_vector;
 
 use crate::rules::threat_coefficients;
 
@@ -1573,6 +1574,17 @@ pub struct ObjectType {
     /// `EMPTY_RELOAD`; `None` inherits `[General] VeteranEmptyReload=`. Both
     /// global and type unset fall back to `VeteranReload`.
     pub phobos_veteran_empty_reload: Option<f64>,
+    /// Phobos `Promote.IncludeSpawns=` (`Ext/TechnoType/Body.cpp:800`,
+    /// `Nullable<bool>`): unset falls back to `[General] Promote.IncludeSpawns=`.
+    pub phobos_promote_include_spawns: Option<bool>,
+    /// Phobos `Promote.VeteranAnimation=` (`Ext/TechnoType/Body.cpp:1128`,
+    /// `ValueableVector<AnimTypeClass*>`): a non-empty list replaces the
+    /// `[AudioVisual] Promote.VeteranAnimation=` fallback for this type.
+    pub phobos_promote_veteran_animation: Vec<String>,
+    /// Phobos `Promote.EliteAnimation=` (`Ext/TechnoType/Body.cpp:1129`,
+    /// `ValueableVector<AnimTypeClass*>`): a non-empty list replaces the
+    /// `[AudioVisual] Promote.EliteAnimation=` fallback for this type.
+    pub phobos_promote_elite_animation: Vec<String>,
 
     // -- Phobos custom Chrono/Teleport settings --
     /// Phobos `TechnoTypeExt::WarpOut` (`ValueableVector<AnimTypeClass*>`):

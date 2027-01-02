@@ -906,6 +906,15 @@ impl ObjectType {
             phobos_veteran_empty_reload: phobos_read(|| {
                 section.read_phobos_nullable_double("VeteranEmptyReload", None)
             }),
+            phobos_promote_include_spawns: phobos_read(|| {
+                section.read_phobos_nullable_bool("Promote.IncludeSpawns", None)
+            }),
+            phobos_promote_veteran_animation: phobos_read(|| {
+                read_phobos_anim_vector(section, "Promote.VeteranAnimation")
+            }),
+            phobos_promote_elite_animation: phobos_read(|| {
+                read_phobos_anim_vector(section, "Promote.EliteAnimation")
+            }),
             phobos_invulnerability: crate::rules::phobos_switch::phobos_read(|| {
                 crate::rules::invulnerability_rules::PhobosInvulnerability::parse(section)
             }),
@@ -2536,7 +2545,7 @@ fn building_bool(section: &IniSection, category: ObjectCategory, key: &str) -> b
 /// Phobos `ValueableVector<AnimTypeClass*>` over the extension's comma-only
 /// `strtok_s`: an absent or empty value keeps the previous vector (empty here),
 /// while every token that is not a none marker is kept for the anim lookup.
-fn read_phobos_anim_vector(section: &IniSection, key: &str) -> Vec<String> {
+pub(crate) fn read_phobos_anim_vector(section: &IniSection, key: &str) -> Vec<String> {
     section
         .read_list(key, 0x800)
         .map(|tokens| {

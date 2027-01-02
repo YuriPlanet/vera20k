@@ -616,6 +616,11 @@ pub trait SpawnHost: SpawnQuery + SpawnFill {
     fn uninit(&mut self, child: u64);
     /// The kamikaze tracker's Push (`0x0054E3B0`).
     fn push(&mut self, child: u64, target: Option<TargetKind>);
+    /// Phobos `SpawnManagerClass_AI_PromoteSpawns @ 0x6B7282`
+    /// (`Ext/Techno/Hooks.Misc.cpp:216-238`): every slot child below the
+    /// owner's Veterancy is lifted to it when the owner type's
+    /// `Promote.IncludeSpawns` admits the pass.
+    fn promote_spawned_ranks(&mut self) {}
     /// The callers' `{Frame, 2}` restart of the tracker's timer (`0x00ABC5F8`).
     fn restart_kamikaze(&mut self);
     /// The kamikaze tracker's Remove (`0x0054E590`).
@@ -629,6 +634,9 @@ pub fn ai(host: &mut impl SpawnHost) {
         return;
     }
     host.manager().update_timer = CdTimer::started(frame, UPDATE_PERIOD_FRAMES);
+    // Phobos `SpawnManagerClass_AI_PromoteSpawns @ 0x6B7282`: after the
+    // update-timer restart and before the slot walk.
+    host.promote_spawned_ranks();
     let mut index = 0;
     while index < host.manager_ref().slots.len() {
         visit_slot(host, index, frame);
