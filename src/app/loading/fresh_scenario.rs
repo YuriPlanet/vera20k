@@ -229,9 +229,20 @@ impl FreshScenarioLoadContextDescriptor {
                         "generated source {seed_name:?} does not match selected record {selected_map:?}"
                     );
                 }
-                if !session.mode.random_maps_allowed || !matches!(session.mode.id, 1 | 2) {
+                // Retail allowed random maps only for Battle (1) and
+                // FreeForAll (2). Mods list extra ids under those classes
+                // (e.g. TeamGame 9), while the other classes' staging is not
+                // part of the accepted Battle-family prefix.
+                if !session.mode.random_maps_allowed
+                    || !matches!(
+                        session.mode.class,
+                        crate::skirmish_modes::MpModeClass::Battle
+                            | crate::skirmish_modes::MpModeClass::FreeForAll
+                    )
+                {
                     anyhow::bail!(
-                        "accepted random-map staging is unsupported for stock mode id {}",
+                        "accepted random-map staging is unsupported for {} mode id {}",
+                        session.mode.class.section(),
                         session.mode.id
                     );
                 }
