@@ -288,19 +288,9 @@ pub(super) fn pickup_post(
             && unit_reaches(sim,p,spy,u.cell,1)
     }).min_by_key(|u| (distance_sq(spy.cell,u.cell),u.id));
     if let Some(u) = car { return Some(u.cell); }
-    let factory = v.own.iter().any(|u| p.get(u.type_id).is_some_and(|h|
-        h.factory == Some(crate::rules::object_type::FactoryType::UnitType) && !h.naval_factory));
-    let possible = factory && p.production_candidates(crate::sim::ai_unit_choice::UnitChoiceKind::Unit)
-        .iter().any(|&(_,id,idx)| {
-            let h = p.profile_at(idx);
-            !h.flies && !h.open_topped && carrier(h,h.kind,true)
-                && tech_rides::accepts(sim,rules,id,spy.type_id)
-                && sim.interner().object_type(id,rules).is_some_and(|ty| {
-                    !super::super::national::skip(rules,ty,h)
-                        && crate::sim::commander_bridge::PlayerBuildRoster::of(sim,rules,v.owner).can_build(sim,rules,ty)
-                })
-        });
-    (possible || car_on_order(sim,rules,v,p,spy)).then_some(v.base_center)
+    // A legal factory may spend the entire game filling other orders.
+    // Keep staging on foot until a real seat is on its way.
+    car_on_order(sim, rules, v, p, spy).then_some(v.base_center)
 }
 
 pub(super) fn car_on_order(sim: &Simulation, rules: &RuleSet, v: &View, p: &Profiles, spy: &Own) -> bool {
@@ -769,10 +759,21 @@ fn staging_cells(from: Cell, goal: Cell, waypoint: Option<Cell>) -> impl Iterato
         })
 }
 
-// A moving patrol can block the door late in a long trip. Bound the pause
-// from the last successful leg, not just the original boarding time.
-fn wait_for_door(age: u32, since_motion: Option<u32>, distance: i32) -> bool {
-    age < 1800 && distance > 6 * 6 && (age < 180 || since_motion.is_some_and(|t| t < 150))
+// An uninterrupted leg can take longer than the entire wait allowance.
+// Start the short wait once at the waypoint, retaining the overall deadline.
+fn wait_for_door(
+    age: u32, frame: u32, at: Cell, distance: i32, last: Option<&mut LastOrder>,
+) -> bool {
+    if age >= 1800 || distance <= 6 * 6 { return false; }
+    let Some(order) = last.filter(|o| frame.saturating_sub(o.frame) <= age) else {
+        return age < 180;
+    };
+    if order.kind == MOVE && distance_sq(at, decode_cell_key(order.target)) <= 4 {
+        order.kind = tactics::SPY_WAIT;
+        order.frame = frame;
+    }
+    age < 180 || matches!(order.kind, MOVE | tactics::SPY_WAIT)
+        && frame.saturating_sub(order.frame) < 150
 }
 
 // The chosen door can close after boarding. Try other upgrades from the
@@ -942,6 +943,26 @@ fn can_cover(
     rider: InternedId,
 ) -> bool {
     clear_dash(sim, v, p, rider, at, door) || escort(sim, v, p, s, at, door, |_| true).is_some()
+}
+
+// A detector near the origin of a wide building may leave another
+// entrance open. Walk to the perimeter before issuing Capture so the
+// pathfinder does not choose the guarded side again.
+pub(super) fn foot_entry(
+    sim: &Simulation, v: &View, p: &Profiles, spy: &Own, target: &Seen,
+    patrols: &[(Cell, i32)], blocked: impl Fn(Cell) -> bool,
+) -> Option<Cell> {
+    let size = p.get(target.type_id)?.foundation;
+    let foot = reach_of(sim, p, spy)?;
+    spy_watch::entries(target.cell, size, spy.cell, v.map_size).into_iter()
+        .filter(|&at| {
+            let door = entrance(p, target, at);
+            patrols.iter().all(|&(pos, r)| distance_to_way_sq(pos, at, door) > r.pow(2))
+                && (at == spy.cell || !blocked(at))
+                && reaches(sim, foot, at, 0)
+                && clear_dash(sim, v, p, spy.type_id, at, door)
+        })
+        .min_by_key(|&at| (distance_sq(spy.cell, at), at))
 }
 
 pub(super) fn can_drive(
@@ -1675,13 +1696,13 @@ pub(super) fn manage_raids(
         // A patrol or a moving vehicle can close the exit for one
         // observation. Recheck from safety, with a bounded departure wait.
         if !send && r.spy && !air
-            && target.is_some_and(|e| wait_for_door(age,
-                s.orders.get(&u.id).filter(|o| o.kind == MOVE && o.frame >= r.since)
-                    .map(|o| frame.saturating_sub(o.frame)),distance_sq(u.cell, e.cell)))
             && p.get(u.type_id).is_some_and(|hull| !v.contacts().any(|e| {
                 p.get(e.type_id).is_some_and(|g| g.rate_vs(hull) > 0
                     && distance_sq(e.cell, u.cell) <= (g.ground_range.clamp(1,64) + 2).pow(2))
             }))
+            && target.is_some_and(|e| wait_for_door(
+                age, frame, u.cell, distance_sq(u.cell, e.cell), s.orders.get_mut(&u.id),
+            ))
         {
             if u.mission == Some(MissionType::Move) {
                 o.push([Command::Stop { entity_id: u.id }]);
@@ -1715,10 +1736,17 @@ fn a_blocked_factory_does_not_cancel_a_long_trip_or_hide_other_rewards() {
     let tries: Vec<_> = [Vehicles, Vehicles, Vehicles, Vehicles, Infantry, Research]
         .into_iter().filter(|&r| check_option(&mut seen,r)).collect();
     assert_eq!(tries, [Vehicles,Vehicles,Vehicles,Infantry,Research]);
-    assert!(wait_for_door(960, Some(60), 400));
-    assert!(!wait_for_door(960, Some(180), 400));
-    assert!(!wait_for_door(1850, Some(20), 400));
-    assert!(!wait_for_door(500, Some(10), 4));
+    let at = (82, 98);
+    let mut order = LastOrder { kind: MOVE, target: cell_key(at), frame: 22576 };
+    // The vehicle takes 210 frames to get there. The first blocked
+    // observation must not cause an immediate trip back home.
+    assert!(wait_for_door(210, 22786, at, 400, Some(&mut order)));
+    assert!(wait_for_door(330, 22906, at, 400, Some(&mut order)));
+    assert!(!wait_for_door(360, 22936, at, 400, Some(&mut order)));
+    assert!(!wait_for_door(1850, 22936, at, 400, Some(&mut order)));
+    assert!(!wait_for_door(100, 22936, at, 4, None));
+    let mut old = LastOrder { kind: MOVE, target: cell_key(at), frame: 20000 };
+    assert!(!wait_for_door(210, 22786, at, 400, Some(&mut old)));
     let trip = |at| staging_cells((120, 119), (70, 81), Some(at)).collect::<Vec<_>>();
     assert_eq!(trip((110, 110))[0], (110, 110));
     assert!(!trip((138, 131)).contains(&(138, 131)));

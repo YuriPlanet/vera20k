@@ -685,3 +685,37 @@ fn a_raid_can_cross_fire_but_must_survive_the_drop() {
     let alt = alternate_drop(&sim, rules, &v, &p, &grid, &car, 902, 4, &BTreeMap::new());
     assert_eq!(alt.map(|r| r.0), Some(target.id));
 }
+
+#[test]
+fn a_patrol_can_cover_the_origin_without_covering_the_far_entrance() {
+    use super::super::tests::{engineer_at, huts_view};
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else { return };
+    let rules = &retail.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 7, 64);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let p = Profiles::new(sim.interner(), rules);
+    let id = |name| sim.interner().get(name).unwrap();
+    let spy = Own {
+        type_id: id("SPY"),
+        kind: Kind::Other,
+        disguised_as_enemy: true,
+        ..engineer_at(1, (40, 25))
+    };
+    let mut v = huts_view(3000, vec![spy.clone()], vec![]);
+    v.owner = id("Americans");
+    v.enemies = vec![id("Russians")];
+    v.map_size = (64, 64);
+    let site = Seen {
+        id: 2, cell: (30, 25), owner: v.enemies[0], kind: Kind::Building,
+        type_id: id("GAWEAP"), hp: 1000, cargo: vec![], on_bridge: false,
+        invulnerable: false,
+    };
+    v.seen.push(site.clone());
+    let near = ((20, 25), 10);
+    let choose = |guards: &[(Cell, i32)]| foot_entry(&sim, &v, &p, &spy, &site, guards, |_| false);
+    let entry = choose(&[near]).unwrap();
+    assert!(entry.0 > site.cell.0);
+    assert!(choose(&[near, ((35, 25), 10)]).is_none());
+    assert!(foot_entry(&sim, &v, &p, &spy, &site, &[near], |_| true).is_none());
+}

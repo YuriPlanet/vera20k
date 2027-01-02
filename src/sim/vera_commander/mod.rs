@@ -1777,7 +1777,13 @@ fn think_with_cache(
         && army::tech_rides::request_shuttle(
             sim, rules, &view, profiles, &roster, &state.army, &factories, &mut situation,
         );
-    let prepare_spy = (spy_window && spy_passenger.is_none())
+    let waiting_spy = tuning.next_gen && has_live_spy && view.own.iter().any(|u|
+        !u.in_team && !u.docked && profiles.get(u.type_id).is_some_and(|p| p.spy)
+            && !state.army.insertions.iter().any(|r| r.passenger == u.id)
+            && (!land_reach || state.army.spy_goals.contains_key(&u.id))
+            && u.mission != Some(crate::rules::mission_data::MissionType::Capture)
+            && model::distance_sq(u.cell, view.base_center) <= 24 * 24);
+    let prepare_spy = waiting_spy || (spy_window && spy_passenger.is_none())
         || (tuning.next_gen && has_live_spy && money > 0
             && view.own.iter().any(|u|
                 profiles.get(u.type_id).is_some_and(|ty| ty.spy)
@@ -1790,7 +1796,8 @@ fn think_with_cache(
     if raids_enabled && factories.war_factories > 0 && factories.barracks > 0
         && frame >= state.army.insertion_retry && state.army.mode != army::Mode::Retreat
         && (state.army.insertions.is_empty() || (tuning.next_gen && prepare_spy)) && !situation.incoming_siege && !situation.income_inactive
-        && !situation.lift_wanted && situation.transports_wanted == 0 && situation.repair_carrier.is_none()
+        && (waiting_spy || (!situation.lift_wanted && situation.transports_wanted == 0))
+        && situation.repair_carrier.is_none()
         && !situation.wants_mcv && !situation.save_for_mcv && !situation.wants_engineer
     {
         let request = |spy| army::insertion::request_carrier(

@@ -28,6 +28,8 @@ const FLANK_MAX_FRAMES: u32 = 2400;
 const FLANK_COOLDOWN_FRAMES: u32 = 1800;
 /// Maximum retained fail/cooldown entries in `ArmyState::hunt_fails`.
 const HUNT_FAILS_MOST: usize = 8;
+/// A spy carrier waiting at a waypoint for an entrance to clear.
+pub(super) const SPY_WAIT: u8 = 38;
 /// Frames a deployed Siege Chopper waits without a ground target before packing up.
 const SIEGE_IDLE_UNDEPLOY_FRAMES: u32 = 90;
 /// Radius around a Spy/target checked for enemy disguise detectors (dogs/sensors).
@@ -1490,6 +1492,7 @@ pub(super) fn manage_spies(
         let mut guarded = None;
         let mut stage = None;
         let mut offers = BTreeMap::new();
+        let mut entrances = BTreeMap::new();
         let old = previous.get(&spy.id).copied();
         for &(id, cell, type_id) in enemy_buildings {
             let Some(profile) = profiles.get(type_id) else {
@@ -1536,9 +1539,16 @@ pub(super) fn manage_spies(
                 let Some(score) = claims.bid(kind, id, value, contested, finishing) else { continue };
                 offers.insert(id, kind);
                 if blocked && !insertion::clear_dash(sim, view, profiles, spy.type_id, spy.cell, cell) {
-                    if insertion::can_drive(sim, rules, view, profiles, state, spy, id) {
-                        if best.is_none_or(|(s,other,_,_)| rewards::prefer(score, id, s, other, previous.get(&spy.id).copied())) {
-                            best = Some((score, id, cell, type_id));
+                    let entry = (!insertion::retry_by_car(view, state, id)).then(|| {
+                        insertion::foot_entry(
+                            sim, view, profiles, spy, view.contact(id)?, &detectors,
+                            |at| bridges::transit(sim, at) || orders.blocks_ground_cell(at, true),
+                        )
+                    }).flatten();
+                    if entry.is_some() || insertion::can_drive(sim, rules, view, profiles, state, spy, id) {
+                        if let Some(at) = entry { entrances.insert(id, at); }
+                        if best.is_none_or(|(s, other, _, _)| rewards::prefer(score, id, s, other, old)) {
+                            best = Some((score, id, entry.unwrap_or(cell), type_id));
                         }
                         continue;
                     }
@@ -1706,6 +1716,13 @@ pub(super) fn manage_spies(
             if reserve(state, orders, site) { continue; }
             if let Some(post) = insertion::pickup_post(sim, rules, view, profiles, state, spy) {
                 meet_ride(sim,view,profiles,spy,post,&detectors,state,orders);
+            } else if insertion::retry_by_car(view, state, site)
+                || state.spy_goals.iter().any(|(&other, &goal)|
+                    other != spy.id && goal == site && view.unit(other).is_some())
+            {
+                // A second spy can board another vehicle, but following
+                // a failed walk into the same patrol wastes the reserve.
+                meet_ride(sim, view, profiles, spy, view.base_center, &detectors, state, orders);
             } else {
                 stage_spy(sim, view, profiles, spy, door, &detectors, state, orders);
             }
@@ -1796,6 +1813,12 @@ pub(super) fn manage_spies(
                 }
                 continue;
             }
+        }
+        if let Some(&entry) = entrances.get(&target_id)
+            && distance_sq(spy.cell, entry) > 1
+        {
+            orders.move_to_exact(state, spy, entry);
+            continue;
         }
         orders.capture(state, spy, target_id);
         if frame % 600 < tuning.think_frames.max(1) as u32 {
