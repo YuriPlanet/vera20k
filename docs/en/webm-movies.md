@@ -1,66 +1,94 @@
 ---
 layout: default
-title: "WebM movies"
+title: "WebM and MP4 movies"
 lang: en
 ---
 
-# WebM movies
+# WebM and MP4 movies
 
-VERA plays a WebM file (AV1 video, Opus audio) in place of a Bink movie of the
-same name. gamemd plays only Bink. A package uses this to make the movies much
-smaller: the retail movie archives hold 1,056 MB of Bink; as WebM they take
-270 MB.
+For a full-screen movie (intro, campaign briefing, sneak peek) or radar clip
+named `NAME.BIK`, VERA tries these files in order.
 
-The original game has no `.webm` files, so with retail data nothing changes.
+1. `NAME.webm` with AV1 video and optional Opus audio on native builds.
+2. `NAME.mp4` with H.264 video and optional AAC audio on Windows, macOS and
+   Linux with FFmpeg installed.
+3. `NAME.BIK` on every platform, including the browser.
 
 ## Naming and lookup
 
-The replacement of `NAME.BIK` is `NAME.webm`, found where the game finds its
-other files: loose in the game folder or the mod's folder, or inside any MIX
-archive the game mounts. Names are not case sensitive. The replacement is
-looked for first; when it is missing, does not parse, or its first picture
-does not decode (for example AV1 that is not 8-bit 4:2:0), the Bink file
-plays, and with no Bink file of that name the movie is skipped.
-This covers full-screen movies (intro, campaign briefings, sneak peeks) and
-radar movies. The main menu's looping `ra2ts_l.bik`/`ra2ts_s.bik` still play
-only from Bink, or from the HD copy an HD art pack brings while HD art is on
-(docs/en/hd-art.md, "HD interface").
+Put a replacement directly in the game or mod folder, or in a mounted MIX
+archive. Names are case insensitive. If a file is missing, fails to parse or
+cannot produce its first picture, VERA tries the next format. If none play,
+VERA skips the movie. With original game files only, playback stays the same.
 
-Yuri's Revenge and Red Alert 2 ship different movies under the same names
-(`S01_F00E.BIK` in `movmd03.mix` is not the film in `MOVIES02.MIX`), and the
-game mounts one family of movie archives or the other by edition. So convert
-by archive: `tools/movies_webm.py` writes a `movmd03.mix`, `MOVIES01.MIX` and
-`MOVIES02.MIX` whose entries are the originals' with every `NAME.BIK` replaced
-by `NAME.webm`; drop them in place of the originals.
+Keep the original frame rate and frame count so that subtitles still match.
+Both formats use the Bink movie clock and support skipping and looping. The
+player decodes audio at 48 kHz up to 750 ms ahead of the picture.
 
-## The files
+The main menu still needs `ra2ts_l.bik` or `ra2ts_s.bik`. With HD art enabled,
+a pack can provide a silent [HD copy](hd-art.md#hd-interface) under
+`interface/<hash>.webm` or `interface/<hash>.mp4`.
 
-One video track, `V_AV1`, 8-bit 4:2:0, with a frame duration (ffmpeg writes
-it); optionally one mono or stereo `A_OPUS` track. Blocks must be unlaced, as
-`ffmpeg -f webm` writes them. Everything the Bink movie does still happens:
-subtitles by frame number, the frame clock, skipping, looping and the end of
-the movie. Opus audio is decoded at 48 kHz up to 750 ms ahead of the picture,
-about as far ahead as a Bink file interleaves its audio.
+## WebM
 
-```
-ffmpeg -i A00_F00E.bik -map 0:v:0 -map 0:a:0 -c:v libsvtav1 -preset 4 -crf 30 \
+Use one `V_AV1` video track, 8-bit 4:2:0, with a frame duration (ffmpeg writes
+it) and optionally one mono or stereo `A_OPUS` track. Blocks must be unlaced, as
+`ffmpeg -f webm` writes them. The retail movies take 270 MB as WebM, down
+from 1,056 MB as Bink.
+
+AV1 is decoded by `rav1d`, the Rust port of dav1d, built without assembly.
+It decodes about 150 frames a second for an 800×600 movie on one Apple
+M-series core (retail movies run at 15).
+
+```sh
+ffmpeg -i A00_F00E.bik -map 0:v:0 -map '0:a:0?' -c:v libsvtav1 -preset 4 -crf 30 \
   -pix_fmt yuv420p -fps_mode passthrough -c:a libopus -b:a 96k -f webm A00_F00E.webm
 ```
 
-`python3 -m tools.movies_webm` does this for every movie of a game folder
-(`--game-dir`, `--out`); see its docstring.
+## MP4
 
-## Decoder
+Install `ffmpeg` and `ffprobe` with the [fd protocol](https://ffmpeg.org/ffmpeg-protocols.html#fd)
+in the same directory. Add its absolute path to the game's `PATH`. VERA skips
+the current working directory and relative entries. It writes a temporary
+copy of the compressed MP4 and reads it through a seekable file descriptor,
+so the index can be at either end of the file.
 
-AV1 is decoded by `rav1d`, the Rust port of dav1d, built without assembly:
-pure Rust on every platform, about 150 frames a second for a 800x600 movie
-on one Apple M-series core (movies run at 15). The browser build has no AV1
-decoder: it never opens a `.webm` file and plays the Bink movie. An
-installation converted with `tools/movies_webm.py`, whose archives hold the
-`.webm` files in place of the `.BIK` files, therefore plays no movies in the
-browser.
+Use one H.264 video track, 8-bit 4:2:0, with even dimensions up to 4096×2160,
+a constant rate of 1–120 frames per second and a recorded frame count.
+B-frames are supported. The duration must match the video frame count.
+With an optional mono or stereo AAC track, video must start at time zero.
+The limits are one hour and 512 MiB per movie. HD interface files have a
+separate 64 MiB limit.
+
+```sh
+ffmpeg -i A00_F00E.bik -map 0:v:0 -map '0:a:0?' -c:v libx264 -preset medium -crf 20 \
+  -pix_fmt yuv420p -fps_mode passthrough -vf scale=out_range=tv -color_range tv \
+  -c:a aac -ar 48000 -b:a 128k -movflags +faststart A00_F00E.mp4
+```
+
+VERA requests hardware decoding with `-hwaccel auto`. FFmpeg can use the CPU
+when the device, driver or video profile rules out acceleration. If the first
+picture fails, VERA retries in software before falling back to Bink.
+
+## Converting archives
+
+Yuri's Revenge and Red Alert 2 ship different movies under the same names
+(`S01_F00E.BIK` in `movmd03.mix` is not the film in `MOVIES02.MIX`), and the
+game mounts one family of movie archives or the other by edition. To preserve
+that split, run the converter from the repository root with an output folder
+separate from the game.
+
+```sh
+python3 -m tools.movies_webm --game-dir /path/to/game --out /path/to/output --format mp4
+```
+
+Omit `--format mp4` for WebM. The tool rebuilds the movie archives it finds
+(`movmd03.mix`, `MOVIES01.MIX`, `MOVIES02.MIX`), replacing each named Bink
+entry and checking the video frame count. Keep the original archives before
+installing the converted copies. A converted archive alone leaves no Bink
+fallback for the browser or other platforms without the selected decoder.
 
 ## Online play
 
-Movies are presentation only. A mod's `.webm` files, like its `.bik` files,
-are left out of the mod comparison between players.
+Loose movie files with ASCII names (`.webm`, `.mp4`, `.bik`) are excluded from
+[mod comparison](modding.md). MIX archives still need to match.

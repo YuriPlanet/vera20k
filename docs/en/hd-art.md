@@ -39,6 +39,7 @@ Mods/
         sidebar/<hash>.png ...
         interface/<hash>.png ...
         interface/<hash>.webm ...
+        interface/<hash>.mp4 ...
         voxels/<hash>.png ...
 ```
 
@@ -437,10 +438,11 @@ what the pack has no picture for goes through xBR from its own pixels.
   Chinese ones, are followed along the edge of their pixels, whose stairs become
   slopes and curves. Letters keep their size, weight and place; the flat tops of
   Latin ones go to whole window pixels. At its own size text stays as it was.
-- **The menu movie** plays from `interface/<hash>.webm`, the hash being
-  `hd_art::frame_hash` of 0, 0 and the whole `.bik` file: the same pictures at the
-  same rate, larger, in the format of docs/en/webm-movies.md without sound. It
-  decodes a few pictures ahead on a thread of its own.
+- **The menu movie** tries `interface/<hash>.webm` first, then
+  `interface/<hash>.mp4` on desktops with FFmpeg. The hash is
+  `hd_art::frame_hash` of 0, 0 and the whole original `.bik` file. Keep the same
+  frames and rate at a larger size in either [movie format](webm-movies.md)
+  without sound. The player decodes a few pictures ahead on a thread of its own.
 - **The pointers, pips and markers** (`mouse.sha`, `pips.shp`, `pips2.shp`,
   `place.shp`, `wrench.shp`, `poweroff.shp`, `bombcurs.shp`) draw from an animated
   picture named the same way after their SHP: all its frames, a whole number of
