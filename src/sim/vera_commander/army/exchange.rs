@@ -90,7 +90,11 @@ pub(super) struct Exchange<'a> {
     pub profiles: &'a Profiles,
 }
 
+// An ordinary new order replaces this entry. Until then, do not start
+// the same losing pursuit again just because the target kept moving.
+pub(super) const BREAK_CONTACT: u8 = 65;
 pub(super) enum Choice {
+    Disengage,
     Fire(u64, i64),
     Hold,
 }
@@ -98,11 +102,18 @@ pub(super) enum Choice {
 impl Exchange<'_> {
     // A pursuit begins when a moving opponent is leaving our reach,
     // not when a formation is still approaching a planned objective.
-    fn leaving(&self, u: &Own, e: &Seen, r: i32) -> bool {
+    fn leaving(&self, u: &Own, e: &Seen, r: i32, last: Option<&LastOrder>) -> bool {
         use crate::sim::components::NavTargetRef;
         let d = distance_sq(u.cell, e.cell);
-        d > r * r
-            && d <= (r + 2).pow(2)
+        if d <= r * r {
+            return false;
+        }
+        if last.is_some_and(|o| o.target == e.id && o.kind == BREAK_CONTACT) {
+            return true;
+        }
+        let locked =
+            self.locked(u, e) || last.is_some_and(|o| o.kind == ATTACK && o.target == e.id);
+        (locked || d <= (r + 2).pow(2))
             && self
                 .sim
                 .entities()
@@ -113,21 +124,12 @@ impl Exchange<'_> {
                 )
     }
 
-    pub(super) fn leaving_range(&self, u: &Own, e: &Seen) -> bool {
-        let Some(p) = self.profiles.get(u.type_id) else {
-            return false;
-        };
-        let air = self.profiles.get(e.type_id).is_some_and(|q| q.flies);
+    pub(super) fn locked(&self, u: &Own, e: &Seen) -> bool {
         self.sim
             .entities()
             .attack_target_of(u.id)
             .and_then(|t| t.object_id())
             == Some(e.id)
-            && self.leaving(
-                u,
-                e,
-                if air { p.air_range } else { p.ground_range }.clamp(1, 64),
-            )
     }
     fn advantage(&self, u: &Own, p: &Profile, e: &Seen, foe: &Profile) -> bool {
         // Require nearby survivors that can fight this opponent. Count
@@ -153,7 +155,13 @@ impl Exchange<'_> {
         friends * 4 > foes * 5
     }
 
-    pub(super) fn select(&self, budget: &Budget, u: &Own, goal: &Seen) -> Option<Choice> {
+    pub(super) fn select(
+        &self,
+        budget: &Budget,
+        u: &Own,
+        goal: &Seen,
+        last: Option<&LastOrder>,
+    ) -> Option<Choice> {
         let p = self.profiles.get(u.type_id)?;
         let enemy = self.profiles.get(goal.type_id)?;
         if !u.kind.fights()
@@ -185,7 +193,7 @@ impl Exchange<'_> {
             p.ground_range
         }
         .clamp(1, 64);
-        let leaving = self.leaving(u, goal, range);
+        let leaving = self.leaving(u, goal, range, last);
         if !leaving && distance_sq(u.cell, goal.cell) > (range + 1).pow(2) {
             return None;
         }
@@ -245,7 +253,10 @@ impl Exchange<'_> {
         if let Some((_, id, damage)) = best {
             return Some(Choice::Fire(id, damage));
         }
-        if (leaving && !self.advantage(u, p, goal, enemy)) || budget.left(goal) <= 0 {
+        if leaving && !self.advantage(u, p, goal, enemy) {
+            return Some(Choice::Disengage);
+        }
+        if budget.left(goal) <= 0 {
             return Some(Choice::Hold);
         }
         None
@@ -457,5 +468,40 @@ fn a_retreating_peer_cannot_pull_a_lone_tank_out_of_line() {
         let cmd = &orders.groups()[0][0].payload;
         assert_eq!(matches!(cmd, Command::Attack { .. }), reinforced, "{cmd:?}");
         assert_eq!(matches!(cmd, Command::Stop { .. }), !reinforced, "{cmd:?}");
+        if !reinforced {
+            drop(orders);
+            sim.entities_mut_for_test()
+                .attack_target_mut_for_test(gun)
+                .unwrap()
+                .set_for_test(None);
+            let mut next = View::read(&sim, r, &profiles, owner, true, true).unwrap();
+            next.seen
+                .iter_mut()
+                .find(|e| e.id == victim)
+                .unwrap()
+                .cell
+                .0 += 5;
+            let mut orders = Orders::new(owner, 30, 30);
+            orders.coordinate_fire(&sim, r, &next, &profiles);
+            orders.attack(&mut state, &[&unit], next.contact(victim).unwrap());
+            assert!(orders.held(gun) && orders.groups().is_empty());
+            drop(orders);
+            sim.spawn_object("MTNK", "Russians", 32, 33, 0, r).unwrap();
+            let mut joined = View::read(&sim, r, &profiles, owner, true, true).unwrap();
+            joined
+                .seen
+                .iter_mut()
+                .find(|e| e.id == victim)
+                .unwrap()
+                .cell
+                .0 += 5;
+            let mut orders = Orders::new(owner, 60, 60);
+            orders.coordinate_fire(&sim, r, &joined, &profiles);
+            orders.attack(&mut state, &[&unit], joined.contact(victim).unwrap());
+            assert!(matches!(
+                orders.groups()[0][0].payload,
+                Command::Attack { .. }
+            ));
+        }
     }
 }
