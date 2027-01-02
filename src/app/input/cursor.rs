@@ -2438,7 +2438,11 @@ fn scroll_or_arrow_cursor(
 /// mouse is on the command bar, whatever button is held: from the bar's
 /// origin (`0xB0FC58`), the tactical view wide and 0x1E of its 32 rows high
 /// (`0x006D06BD`).
-fn command_bar_arrow_hit(frame: crate::ui::sidebar::SidebarFrame, x: f32, y: f32) -> bool {
+pub(super) fn command_bar_arrow_hit(
+    frame: crate::ui::sidebar::SidebarFrame,
+    x: f32,
+    y: f32,
+) -> bool {
     let (left, top, width, _) = frame.strip();
     crate::ui::sidebar::Rect {
         x: left as f32,
