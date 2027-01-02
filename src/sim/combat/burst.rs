@@ -125,3 +125,60 @@ pub fn npatch_burst_slots(
 ) -> i32 {
     burst_slots_for_shot(burst, category, npatch_fixes, false)
 }
+
+/// Phobos `TechnoExt::UpdateRecountBurst` (`Ext/Techno/Body.Update.cpp:544-566`),
+/// called from `OnEarlyUpdate` (`:22`): with `RecountBurst` enabled, no
+/// target, a retained burst index and the last weapon's
+/// `LastFireBulletFrame + max(ROF, 30)` elapsed, the index resets and a
+/// positive remaining ROF re-arms the shot. No RNG, attachment or detach is
+/// involved.
+pub fn update_phobos_recount_burst(
+    entities: &mut crate::sim::entity_store::EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    rules: &crate::rules::ruleset::RuleSet,
+    id: u64,
+    frame: i32,
+) {
+    let Some(slot) = entities.slot_of(id) else {
+        return;
+    };
+    let Some(entity) = entities.get(id) else {
+        return;
+    };
+    let Some(obj) = interner.object_type(entity.type_ref(), rules) else {
+        return;
+    };
+    if !obj
+        .phobos_recount_burst
+        .unwrap_or(rules.phobos_globals.recount_burst)
+    {
+        return;
+    }
+    let index = entity.seldom.weapon_burst.index();
+    if index == 0 || entities.attack_target_at(slot).target().is_some() {
+        return;
+    }
+    let Some(last_ref) = entity.seldom.phobos_last_weapon_type else {
+        return;
+    };
+    let Some(weapon) = rules.weapon(interner.resolve(last_ref)) else {
+        return;
+    };
+    if weapon.burst == 0 {
+        return;
+    }
+    let threshold = weapon.rof.max(30);
+    let last_fire = entities.last_fire_frame_at(slot).frame();
+    if last_fire.wrapping_add(i64::from(threshold)) > i64::from(frame) {
+        return;
+    }
+    let ratio = f64::from(index) / f64::from(weapon.burst);
+    let rof = (ratio * f64::from(weapon.rof) * entity.phobos_rof_multiplier()) as i32;
+    let rof = rof.wrapping_sub(threshold);
+    if let Some((entity, rearm)) = entities.get_mut_with_rearm_timer(id) {
+        if rof > 0 {
+            rearm.start(frame, rof);
+        }
+        entity.seldom.weapon_burst.reset();
+    }
+}

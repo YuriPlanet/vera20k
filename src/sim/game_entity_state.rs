@@ -1089,6 +1089,11 @@ pub struct Seldom {
     /// by `CanAutoCloak`'s rearm gate while Phobos plays.
     #[serde(default)]
     can_cloak_during_rearm: bool,
+    /// Phobos `TechnoExt::LastWeaponType` (`Ext/Techno/Body.h:51`): the
+    /// weapon section the last `FireAt` used, compared by identity for
+    /// `RecountBurst` (`Ext/Techno/Hooks.Firing.cpp:611-632`).
+    #[serde(default)]
+    pub phobos_last_weapon_type: Option<InternedId>,
 }
 
 /// The Ares 3.0 extension state of an object (its TechnoExt and BuildingExt

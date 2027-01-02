@@ -2937,6 +2937,17 @@ pub(super) fn techno_common_post(
         sim.map.resolved_terrain.as_ref(),
         id,
     );
+    // Phobos `TechnoExt::OnEarlyUpdate -> UpdateRecountBurst`
+    // (`Ext/Techno/Body.Update.cpp:22,544-566`): between the AttachEffect /
+    // EatPassengers / range-limit steps and `UpdateRearmInEMPState`, a stale
+    // burst index recounts here.
+    crate::sim::combat::burst::update_phobos_recount_burst(
+        &mut sim.substrate.entities,
+        &sim.interner,
+        rules,
+        id,
+        sim.session.binary_frame() as i32,
+    );
     // Installed Ares6FAF0D ->10053DF0, after the ordinary Techno tail.
     // No global frame sweep: limbo/skipped/dead visits never reach this slot.
     if rules.ares() {

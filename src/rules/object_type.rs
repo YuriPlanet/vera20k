@@ -1549,6 +1549,9 @@ pub struct ObjectType {
     /// this TechnoType from House base-centre calculations and the opening
     /// view's starting-techno scan (`Ext/House/Hooks.cpp:94-120`).
     pub phobos_ignore_for_base_center: bool,
+    /// Phobos `RecountBurst=` (`Ext/TechnoType/Body.cpp:1031`,
+    /// `Nullable<bool>`): unset falls back to `[General] RecountBurst=`.
+    pub phobos_recount_burst: Option<bool>,
     /// Phobos `LowDeployPriority=` (`Ext/TechnoType/Body.cpp:767`, default
     /// `no`): the deploy key skips this type among a mixed-priority
     /// multi-object selection when `[Phobos] PriorityDeployFiltering=yes`.

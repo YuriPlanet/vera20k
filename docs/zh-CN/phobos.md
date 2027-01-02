@@ -230,6 +230,7 @@ lang: zh-CN
 - [晋升后的装填速度](phobos-veteran-reload.md)（`[General]`/`[TechnoType]` `VeteranReload`、`VeteranEmptyReload`）
 - [低部署优先级](phobos-low-deploy-priority.md)（`[Phobos] PriorityDeployFiltering`、`[TechnoType] LowDeployPriority`）
 - [狂暴任务](phobos-berzerk-mission.md)（`[CombatDamage] BerzerkMission`）
+- [重新计算连发](phobos-recount-burst.md)（`[General]`/`[TechnoType]` `RecountBurst`）
 
 <a id="reference-only"></a>
 ## 仅供参考

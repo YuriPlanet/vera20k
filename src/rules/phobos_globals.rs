@@ -157,6 +157,10 @@ pub struct PhobosGlobals {
     /// `[General] AutoTargetAI.NoThreatBuildings=`, default **yes**: the
     /// computer half of the same gate (`Ext/Rules/Body.cpp:518`).
     pub auto_target_ai_no_threat_buildings: bool,
+    /// `[General] RecountBurst=`, default `no` (`Ext/Rules/Body.cpp:382`,
+    /// constructor `Ext/Rules/Body.h:803`): a weapon change or an idle timeout
+    /// recounts the retained burst index and re-arms the shot.
+    pub recount_burst: bool,
     /// `[General] VeteranReload=`, default **1.0**
     /// (`Ext/Rules/Body.cpp:388`, `Ext/Rules/Body.h:808`): reload duration
     /// multiplier for a promoted object holding the `RELOAD` ability.
@@ -205,6 +209,7 @@ impl Default for PhobosGlobals {
             passengers_sync_owner_revert_on_exit: true,
             auto_target_no_threat_buildings: false,
             auto_target_ai_no_threat_buildings: true,
+            recount_burst: false,
             veteran_reload: NativeF64Bits::ONE,
             veteran_empty_reload: None,
         }
@@ -481,6 +486,9 @@ impl PhobosGlobals {
                     )
                 },
             ),
+            recount_burst: general.map_or(defaults.recount_burst, |section| {
+                section.read_phobos_bool("RecountBurst", defaults.recount_burst)
+            }),
             veteran_reload: general.map_or(defaults.veteran_reload, |section| {
                 NativeF64Bits::from_bits(
                     section
@@ -554,6 +562,7 @@ impl PhobosGlobals {
         gameplay.passengers_sync_owner_revert_on_exit = true;
         gameplay.auto_target_no_threat_buildings = false;
         gameplay.auto_target_ai_no_threat_buildings = true;
+        gameplay.recount_burst = false;
         gameplay.veteran_reload = NativeF64Bits::ONE;
         gameplay.veteran_empty_reload = None;
         let mut defaults = Self::default();

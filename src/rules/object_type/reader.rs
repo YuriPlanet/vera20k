@@ -882,6 +882,9 @@ impl ObjectType {
             phobos_ignore_for_base_center: phobos_read(|| {
                 section.read_phobos_bool("IgnoreForBaseCenter", false)
             }),
+            phobos_recount_burst: phobos_read(|| {
+                section.read_phobos_nullable_bool("RecountBurst", None)
+            }),
             phobos_low_deploy_priority: phobos_read(|| {
                 section.read_phobos_bool("LowDeployPriority", false)
             }),

@@ -173,6 +173,7 @@ impl GameEntity {
                 phobos_revert_on_exit_latch: Default::default(),
                 original_passenger_owner: None,
                 can_cloak_during_rearm: false,
+                phobos_last_weapon_type: None,
             }),
         };
         (entity, hot)

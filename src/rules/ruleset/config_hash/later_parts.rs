@@ -358,7 +358,34 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
         keys: &["BerzerkMission"],
         fold: fold_phobos_berzerk_mission,
     },
+    DigestPart {
+        tag: "phobos-recount-burst-v1",
+        under: 0x89A5_B05D,
+        keys: &["RecountBurst"],
+        fold: fold_phobos_recount_burst,
+    },
 ];
+
+/// Phobos `RecountBurst`: the global flag and any per-type override, folded
+/// when Phobos plays and a value differs from its default.
+fn fold_phobos_recount_burst(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let mut types: Vec<(String, bool)> = rules
+        .object_list
+        .iter()
+        .filter_map(|object| {
+            object
+                .phobos_recount_burst
+                .map(|value| (object.id.to_ascii_uppercase(), value))
+        })
+        .collect();
+    types.sort();
+    if rules.phobos_globals.recount_burst || !types.is_empty() {
+        (rules.phobos_globals.recount_burst, types).hash(hasher);
+    }
+}
 
 /// Phobos `[CombatDamage] BerzerkMission=`: folded when Phobos plays and the
 /// mission differs from the constructor default Hunt.
