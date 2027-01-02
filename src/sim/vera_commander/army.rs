@@ -1562,7 +1562,7 @@ pub(crate) fn think_keeping(
     }
     if tuning.next_gen {
         if tuning.crew_plan && tuning.fill_carriers {
-            gunner_cover::respond(sim, view, profiles, state, orders, &mut resting);
+            gunner_cover::respond(sim, rules, view, profiles, state, orders, &mut resting);
         }
         lift::release(sim,rules,view,profiles,state,orders);
         charge_defenses(sim, view, profiles, state, orders);

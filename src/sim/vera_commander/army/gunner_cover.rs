@@ -11,6 +11,18 @@ pub(in super::super) fn keep_missiles(
     car: &Own,
     rider: InternedId,
 ) -> bool {
+    prefer_empty(sim, rules, profiles, view, car, rider, None)
+}
+
+fn prefer_empty(
+    sim: &Simulation,
+    rules: &RuleSet,
+    profiles: &Profiles,
+    view: &View,
+    car: &Own,
+    rider: InternedId,
+    siege: Option<&Seen>,
+) -> bool {
     use crate::sim::combat::combat_weapon::own_weapon;
     use crate::sim::combat::veterancy::VeterancyRank;
     let Some(live) = sim.entities().get(car.id) else {
@@ -48,6 +60,30 @@ pub(in super::super) fn keep_missiles(
         || empty.vs_plain[heavy] <= loaded.vs_plain[heavy]
     {
         return false;
+    }
+    if let Some(site) = siege {
+        let Some(p) = profiles.get(site.type_id) else {
+            return false;
+        };
+        let (x, y) = site.cell;
+        let nearest = (
+            car.cell
+                .0
+                .clamp(x, x.saturating_add(p.foundation.0.saturating_sub(1))),
+            car.cell
+                .1
+                .clamp(y, y.saturating_add(p.foundation.1.saturating_sub(1))),
+        );
+        let damage = empty.rate_vs(p);
+        // Allow time for unloading and a new target lock. Never let a
+        // small gain or a nearly destroyed building cause a crew change.
+        if distance_sq(car.cell, nearest) > (empty.ground_range.clamp(0, 128) + 2).pow(2)
+            || damage <= 0
+            || damage * 2 <= loaded.rate_vs(p) * 3
+            || i64::from(site.hp) * 1000 <= loaded.rate_vs(p) * 90
+        {
+            return false;
+        }
     }
     // Extra range can be worth more than damage if it opens a shot.
     !view.contacts().any(|enemy| {
@@ -93,12 +129,80 @@ pub(in super::super) fn keep_missiles(
 
 pub(super) fn respond(
     sim: &Simulation,
+    rules: &RuleSet,
     view: &View,
     profiles: &Profiles,
     state: &mut ArmyState,
     orders: &mut Orders<'_>,
     resting: &mut BTreeSet<u64>,
 ) {
+    const CHANGE_GUN: u8 = 63;
+    // An existing passenger may have boarded before the promotion.
+    // Re-evaluate on a sustained siege, including an automatic attack.
+    if state.mode != Mode::Retreat {
+        for car in view
+            .army()
+            .filter(|u| u.kind == Kind::Vehicle && u.passengers <= 1)
+        {
+            if let Some(last) = state.orders.get(&car.id)
+                && last.kind == CHANGE_GUN
+                && view.frame.saturating_sub(last.frame) < 120
+            {
+                if car.passengers == 0
+                    && car.mission != Some(MissionType::Unload)
+                    && let Some(site) = view.contact(last.target)
+                    && !site.invulnerable
+                    && site.hp > 0
+                    && site.kind.building()
+                    && available(car, profiles, view, state, orders, resting)
+                {
+                    orders.attack(state, &[car], site);
+                    orders.hold(car.id);
+                }
+                continue;
+            }
+            let Some(&rider) = car.cargo.first() else {
+                continue;
+            };
+            let Some(site) = sim
+                .entities()
+                .attack_target_of(car.id)
+                .and_then(|target| target.object_id())
+                .or_else(|| {
+                    state
+                        .orders
+                        .get(&car.id)
+                        .filter(|o| o.kind == ATTACK && view.frame.saturating_sub(o.frame) < 120)
+                        .map(|o| o.target)
+                })
+                .and_then(|id| view.contact(id))
+                .filter(|e| e.kind.building() && !e.invulnerable && e.hp > 0)
+            else {
+                continue;
+            };
+            if !available(car, profiles, view, state, orders, resting)
+                || !prefer_empty(sim, rules, profiles, view, car, rider, Some(site))
+                || view.contacts().any(|e| {
+                    profiles.get(e.type_id).is_some_and(|p| {
+                        profiles.get(rider).is_some_and(|foot| p.rate_vs(foot) > 0)
+                            && distance_sq(e.cell, car.cell)
+                                <= (p.ground_range.clamp(0, 64) + 1).pow(2)
+                    })
+                })
+            {
+                continue;
+            }
+            if car.mission != Some(MissionType::Unload)
+                && orders.issue(state, &[car], CHANGE_GUN, site.id, None, |transport_id| {
+                    Command::UnloadPassengers { transport_id }
+                })
+            {
+                state.crew_wait.remove(&car.id);
+                orders.hold(car.id);
+                resting.insert(car.id);
+            }
+        }
+    }
     let Some(cells) = sim
         .resolved_terrain()
         .map(crate::map::resolved_terrain::NativeCellQuery::isolated)
@@ -120,6 +224,39 @@ pub(super) fn respond(
     cover(view, profiles, state, orders, resting, &threats);
 }
 
+fn available(
+    u: &Own,
+    profiles: &Profiles,
+    view: &View,
+    state: &ArmyState,
+    orders: &Orders<'_>,
+    resting: &BTreeSet<u64>,
+) -> bool {
+    let Some(hull) = profiles.get(u.type_id) else {
+        return false;
+    };
+    if !hull.gunner
+        || !hull.hits_air()
+        || hull.no_manual_enter
+        || hull.open_topped
+        || u.kind != Kind::Vehicle
+        || u.docked
+        || u.in_team
+        || u.on_bridge
+        || u.passengers > 1
+        || orders.held(u.id)
+        || resting.contains(&u.id)
+        || state.repair_queue.contains_key(&u.id)
+        || insertion::reserved(state, u.id)
+        || tech_rides::committed_to_trip(view, state, u)
+        || state.tech_ride.is_some_and(|ride| ride.carrier == u.id)
+        || state.boarding.values().any(|&(to, _)| to == u.id)
+    {
+        return false;
+    }
+    true
+}
+
 fn cover(
     view: &View,
     profiles: &Profiles,
@@ -132,28 +269,12 @@ fn cover(
         return;
     }
     for u in view.army() {
+        if !available(u, profiles, view, state, orders, resting) {
+            continue;
+        }
         let Some(hull) = profiles.get(u.type_id) else {
             continue;
         };
-        if !hull.gunner
-            || !hull.hits_air()
-            || hull.no_manual_enter
-            || hull.open_topped
-            || u.kind != Kind::Vehicle
-            || u.docked
-            || u.in_team
-            || u.on_bridge
-            || u.passengers > 1
-            || orders.held(u.id)
-            || resting.contains(&u.id)
-            || state.repair_queue.contains_key(&u.id)
-            || insertion::reserved(state, u.id)
-            || tech_rides::committed_to_trip(view, state, u)
-            || state.tech_ride.is_some_and(|ride| ride.carrier == u.id)
-            || state.boarding.values().any(|&(to, _)| to == u.id)
-        {
-            continue;
-        }
         let reach = (hull.air_range + hull.high_air_bonus).clamp(0, 128);
         let Some((target, d)) = threats
             .iter()
@@ -386,7 +507,91 @@ fn retail_elite_prefers_empty_missiles_only_over_the_anti_armor_crew() {
     assert!(!prefer(&sim, "GGI"));
     sim.entity_mut_for_test(id).unwrap().veterancy.set_elite();
     assert!(prefer(&sim, "GGI"));
+    let building = Seen {
+        id: 123,
+        owner: view.owner,
+        type_id: sim.interner().get("CAOUTP").unwrap(),
+        kind: Kind::Building,
+        cell: (14, 10),
+        hp: 1800,
+        cargo: vec![],
+        invulnerable: false,
+        on_bridge: false,
+    };
+    let siege = |site: &Seen| {
+        prefer_empty(
+            &sim,
+            rules,
+            &profiles,
+            &view,
+            &car,
+            sim.interner().get("GGI").unwrap(),
+            Some(site),
+        )
+    };
+    assert!(siege(&building));
+    assert!(!siege(&Seen {
+        hp: 1,
+        ..building.clone()
+    }));
+    assert!(!siege(&Seen {
+        cell: (29, 10),
+        ..building.clone()
+    }));
     for name in ["SNIPE", "GHOST", "ENGINEER", "CLEG"] {
         assert!(!prefer(&sim, name), "{name}");
     }
+    // The existing rider boarded before the promotion. At the edge of
+    // the empty weapon's range, switch and resume the same demolition.
+    let mut crewed = car.clone();
+    crewed.hp = 200;
+    crewed.passengers = 1;
+    crewed.cargo.push(sim.interner().get("GGI").unwrap());
+    crewed.mission = Some(MissionType::Attack);
+    let mut v = huts_view(1000, vec![crewed], vec![]);
+    v.owner = sim.interner().get("Americans").unwrap();
+    v.enemies = vec![sim.interner().get("Russians").unwrap()];
+    v.seen = vec![Seen {
+        owner: v.enemies[0],
+        cell: (11, 17),
+        ..building.clone()
+    }];
+    let mut state = ArmyState::default();
+    state.orders.insert(
+        id,
+        LastOrder {
+            kind: ATTACK,
+            target: building.id,
+            frame: 970,
+        },
+    );
+    let mut check = |v: &View| {
+        let mut orders = Orders::new(v.owner, 0, v.frame);
+        orders.start_tasks(&mut state, v, false);
+        respond(
+            &sim,
+            rules,
+            v,
+            &profiles,
+            &mut state,
+            &mut orders,
+            &mut BTreeSet::new(),
+        );
+        orders
+            .groups()
+            .iter()
+            .flatten()
+            .map(|o| o.payload.clone())
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        matches!(check(&v).as_slice(),[Command::UnloadPassengers{transport_id}] if *transport_id==id)
+    );
+    v.frame += 60;
+    v.own[0].mission = Some(MissionType::Guard);
+    v.own[0].cargo.clear();
+    v.own[0].passengers = 0;
+    assert!(
+        matches!(check(&v).as_slice(),[Command::Attack{attacker_id,target_id}] if *attacker_id==id && *target_id==building.id)
+    );
 }
