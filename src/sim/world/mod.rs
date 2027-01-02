@@ -1876,7 +1876,7 @@ pub(crate) fn rebuild_zone_after_batch_recalc(
     }
     zones.rebuild_base_connectivity_preserving_hierarchy(path_grid, terrain, bridge_records);
     for &(x, y) in cells {
-        crate::sim::pathfinding::zone_incremental::repair_zone_hierarchy_around_cell(
+        crate::sim::pathfinding::zone::repair_zone_hierarchy_around_cell(
             zones,
             (x as i16, y as i16),
             playfield_bounds,

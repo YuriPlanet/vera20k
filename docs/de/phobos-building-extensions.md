@@ -40,7 +40,7 @@ Die Ingenieursreparatur verwendet das kleinere Ergebnis aus Gebäude- und Ingeni
 
 `PowersUp.Buildings` nimmt eine Liste von Trägergebäudetypen an (das alte `PowersUpBuilding` bleibt gültig); `PowersUp.Owner` steuert, auf welchen Besitzern der Aufsatz installiert werden darf. Bei der Installation wird das Limbo-Aufsatzgebäude verbraucht und sein Typ am Träger hinterlegt; Effekte auf der Trägerseite rechnen mit dem Besitzer des Trägers. Wie in Phobos wird eine Voraussetzung, die nur auf `PowersUp.Buildings` beruht, der Ares-Voraussetzungsprüfung nicht zuverlässig angeboten; verwende stattdessen ein per LimboDelivery geliefertes virtuelles Gebäude.
 
-Wenn Phobos aktiv ist und `SpyEffect.Custom=yes` gilt, löst eine Infiltration sofort `SpyEffect.VictimSuperWeapon` für den Gebäudebesitzer und `SpyEffect.InfiltratorSuperWeapon` für den Spionbesitzer in der Gebäudemitte aus; die Aufladezeiten beider Superwaffen bleiben erhalten. Phobos liest `SpyEffect.Custom` selbst, daher funktioniert die Auslösung mit und ohne aktives Ares.
+Wenn Phobos aktiv ist und `SpyEffect.Custom=yes` gilt, löst eine Infiltration sofort `SpyEffect.VictimSuperWeapon` für den Gebäudebesitzer und `SpyEffect.InfiltratorSuperWeapon` für den Spionbesitzer in der Gebäudemitte aus; die Aufladezeiten beider Superwaffen bleiben erhalten. Phobos liest `SpyEffect.Custom` selbst, daher funktioniert die Auslösung mit und ohne aktives Ares: Mit aktivem Ares ersetzt die benutzerdefinierte Ares-Infiltrationslogik die ursprünglichen YR-Spionageeffekte; ohne aktives Ares laufen die ursprünglichen YR-Spionageeffekte weiter und die beiden Superwaffen werden zusätzlich ausgelöst.
 
 ## VERA20K-Zuständigkeiten
 

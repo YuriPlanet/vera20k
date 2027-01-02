@@ -3307,3 +3307,68 @@ fn a_held_base_builds_any_first_miner_alone() {
         );
     }
 }
+
+#[test]
+fn foreign_powers_up_host_is_candidate_only_for_matching_owner_relation() {
+    fn selected(spec: &str, host_owner: &str) -> Option<u32> {
+        let text = format!(
+            "[General]\nPhobos=yes\n\
+             [BuildingTypes]\n0=PLAIN\n1=OTHER\n2=UPGRADE\n\
+             [PLAIN]\nStrength=100\nUpgrades=1\n\
+             [OTHER]\nStrength=100\nUpgrades=1\n\
+             [UPGRADE]\nStrength=100\nPowersUp.Buildings=PLAIN,OTHER\n\
+             PowersUp.Owner={spec}\n"
+        );
+        let rules = RuleSet::from_ini_with_fixed_art_for_test(
+            &crate::sim::arena_fixture::clear_ground_ini(&text),
+            &IniFile::from_str("[PLAIN]\nFoundation=1x1\n[OTHER]\nFoundation=1x1\n"),
+        )
+        .unwrap();
+        assert!(rules.phobos(), "fixture enables Phobos rules");
+        let upgrade_object = rules.object("UPGRADE").unwrap();
+        assert!(upgrade_object.building_upgrade().matches_host("PLAIN"));
+        let (mut sim, owner) = computer_house(false);
+        crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+        let other = sim.interner.intern(host_owner);
+        let country = sim.interner.intern("Americans");
+        sim.houses
+            .register(HouseState::new(other, 0, Some(country), false, 1000, 10));
+        if host_owner == "AllyHouse" && matches!(spec, "allies" | "ally" | "team") {
+            let host_key = host_owner.to_ascii_uppercase();
+            for (a, b) in [
+                ("AIHOUSE", host_key.as_str()),
+                (host_key.as_str(), "AIHOUSE"),
+            ] {
+                sim.house_alliances_mut_for_test()
+                    .insert(a.to_string(), [b.to_string()].into_iter().collect());
+            }
+        }
+        let host_id = sim
+            .spawn_object("PLAIN", host_owner, 16, 16, 0, &rules)
+            .expect("foreign host should spawn on clear ground");
+        assert_eq!(
+            sim.substrate.entities.get(host_id).unwrap().owner(),
+            other,
+            "host belongs to the foreign house"
+        );
+        let upgrade = rules.building_type_index("UPGRADE").unwrap();
+        let plan = sim.houses.get_mut(&owner).unwrap().base_plan_mut();
+        plan.rebuild([upgrade]);
+        planned_upgrade_site(
+            &sim.substrate,
+            &sim.interner,
+            &sim.houses,
+            &rules,
+            owner,
+            0,
+            rules.object("UPGRADE").unwrap(),
+            Some(&sim.house_alliances),
+        )
+    }
+    let cell = Some(pack_base_plan_cell(16, 16));
+    assert_eq!(selected("allies", "AllyHouse"), cell);
+    assert_eq!(selected("owner", "AllyHouse"), None);
+    assert_eq!(selected("all", "EnemyHouse"), cell);
+    assert_eq!(selected("enemies", "EnemyHouse"), cell);
+    assert_eq!(selected("allies", "EnemyHouse"), None);
+}

@@ -4810,3 +4810,7 @@ impl Simulation {
         )
     }
 }
+
+#[cfg(all(test, tests_sim_world_t_z))]
+#[path = "phobos_building_extension_tests.rs"]
+mod phobos_building_extension_tests;

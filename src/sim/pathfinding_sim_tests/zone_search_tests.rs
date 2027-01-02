@@ -1,19 +1,5 @@
 //! Tests for zone-aware pathfinding wrappers.
 
-use crate::sim::movement::locomotor::MovementLayer;
-use crate::sim::pathfinding::test_support::{
-    ZoneEdgeRecord, ZoneHierarchy, ZoneLevelGraph, ZonePrecheckExclusions, ZonePrecheckOutcome,
-    ZoneRecord, zone_precheck_flat,
-};
-use crate::sim::pathfinding::test_support::{ZoneGrid, ZoneId};
-use crate::sim::pathfinding::test_support::{
-    NativePathEntry, prepare_native_path_entry,
-};
-use crate::sim::pathfinding::test_support::*;
-use crate::sim::pathfinding::{
-    BlockerNeighborCounts, HierarchyGate, MoverSearchFacts, RouteProgress, SearchMarkerOverlay,
-    find_layered_path_marker,
-};
 use crate::map::bridge_facts::{
     BRIDGE_FLAG_DIRECTION_ZERO, BRIDGE_FLAG_STRUCTURAL, BRIDGE_FLAG_TRANSITION,
 };
@@ -26,7 +12,19 @@ use crate::sim::bridge_state::{BridgeEndpointRecord, BridgeRecordKind};
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::NavTargetRef;
 use crate::sim::movement::foot_path_zone_precheck;
+use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::pathfinding::PathGrid;
+use crate::sim::pathfinding::test_support::*;
+use crate::sim::pathfinding::test_support::{NativePathEntry, prepare_native_path_entry};
+use crate::sim::pathfinding::test_support::{
+    ZoneEdgeRecord, ZoneHierarchy, ZoneLevelGraph, ZonePrecheckExclusions, ZonePrecheckOutcome,
+    ZoneRecord, zone_precheck_flat,
+};
+use crate::sim::pathfinding::test_support::{ZoneGrid, ZoneId};
+use crate::sim::pathfinding::{
+    BlockerNeighborCounts, HierarchyGate, MoverSearchFacts, RouteProgress, SearchMarkerOverlay,
+    find_layered_path_marker,
+};
 use crate::sim::world::Simulation;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -384,7 +382,12 @@ fn gsi_04_12_interaction_order_entry_threads_exact_blocker_counts() {
         Some(&rules),
     ));
 
-    let engineer = sim.test_parts().substrate.entities.get(engineer_id).unwrap();
+    let engineer = sim
+        .test_parts()
+        .substrate
+        .entities
+        .get(engineer_id)
+        .unwrap();
     assert_eq!(
         engineer.navigation.nav_com(),
         Some(NavTargetRef::object(target_id))
@@ -436,7 +439,8 @@ fn gsi_04_12_interaction_order_entry_threads_exact_blocker_counts() {
     // locomotor test seam's optional fallback.
     *sim.test_parts_mut().map.path_grid = Some(std::sync::Arc::new(path_grid));
     let target_cell = sim
-        .test_parts().map
+        .test_parts()
+        .map
         .resolved_terrain
         .as_ref()
         .unwrap()
@@ -453,7 +457,8 @@ fn gsi_04_12_interaction_order_entry_threads_exact_blocker_counts() {
     );
 
     let destination = sim
-        .test_parts().substrate
+        .test_parts()
+        .substrate
         .entities
         .get(engineer_id)
         .unwrap()
@@ -512,7 +517,12 @@ fn gsi_04_12_interaction_order_entry_threads_exact_blocker_counts() {
     sim.process_ground_locomotor_for_test(engineer_id, Some(&rules), None, None)
         .expect("Capture Process retains the fixture's native map inputs");
 
-    let engineer = sim.test_parts().substrate.entities.get(engineer_id).unwrap();
+    let engineer = sim
+        .test_parts()
+        .substrate
+        .entities
+        .get(engineer_id)
+        .unwrap();
     assert_eq!(
         engineer.navigation.nav_com(),
         Some(NavTargetRef::object(target_id))
@@ -926,7 +936,8 @@ fn tube_hierarchy_native_entry_prefix_matches_original_executable() {
         );
         let base = zones.base_topology_mut_for_test();
         base.zone_ids_mut_for_test().fill(1);
-        base.raw_zone_ids_by_row_mut_for_test()[MovementZone::Normal.matrix_row().unwrap()] = vec![0, 2];
+        base.raw_zone_ids_by_row_mut_for_test()[MovementZone::Normal.matrix_row().unwrap()] =
+            vec![0, 2];
         let b = &case["bounds"];
         let bounds = PlayfieldBounds::from_normalized_local_size(
             b[0].as_i64().unwrap() as i32,
@@ -1077,4 +1088,60 @@ fn water_rows_reject_split_labels_before_the_cell_astar() {
         Ok(3),
         "the Fly row joins the water and searches"
     );
+}
+
+/// Phobos `IsDestroyableObstacle` classifies a building footprint as
+/// `zone_class::WALL`. The Destroyer rows cross WALL like open ground, while
+/// Normal/Infantry/Amphibious split the corridor at the wall cell.
+#[test]
+fn destroyer_rows_cross_wall_cells_that_other_rows_block() {
+    let terrain = crate::sim::pathfinding::test_support::terrain_from_zone_classes(
+        3,
+        1,
+        &[zone_class::GROUND, zone_class::WALL, zone_class::GROUND],
+        &[0; 3],
+    );
+    let grid = PathGrid::from_resolved_terrain(&terrain);
+    let zones =
+        ZoneGrid::build_with_native_bridge_geometry(&grid, &terrain, &[], 3, 1, Some((3, 1)));
+    let counts = BlockerNeighborCounts::new(3, 1);
+    let search = |mz| {
+        find_layered_path_zoned_marker_detailed(
+            &grid,
+            (0, 0),
+            MovementLayer::Ground,
+            (2, 0),
+            Some(&zones),
+            mz,
+            Some(mz),
+            Some(&terrain),
+            None,
+            Some(counts.view(None)),
+            MoverSearchFacts {
+                urgency: 0,
+                foot_entry: &crate::sim::pathfinding::WalkableEntry::new(&grid),
+            },
+            true,
+            None,
+        )
+        .map(|path| path.len())
+    };
+    for mz in [
+        MovementZone::Destroyer,
+        MovementZone::AmphibiousDestroyer,
+        MovementZone::InfantryDestroyer,
+    ] {
+        assert_eq!(search(mz), Ok(3), "{mz:?} crosses the WALL cell");
+    }
+    for mz in [
+        MovementZone::Normal,
+        MovementZone::Infantry,
+        MovementZone::Amphibious,
+    ] {
+        assert_eq!(
+            search(mz),
+            Err(PathSearchFailure::NativeEntryRejected),
+            "{mz:?} rejects the split WALL labels"
+        );
+    }
 }

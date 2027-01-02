@@ -155,11 +155,27 @@ mod tests {
         } else {
             String::new()
         };
+        let phobos_ini = if inputs["phobos"] == true {
+            "[General]\nPhobos=yes\n"
+        } else {
+            ""
+        };
         let image = inputs["host_image"].as_str().unwrap_or(host);
         let voxel = inputs["voxel"] == true;
         let extra = inputs["extra"].as_str().unwrap_or("");
+        let (types, other_host) = if inputs["two_hosts"] == true {
+            (
+                format!("[BuildingTypes]\n0={host}\n1=OTHER\n2=UPGRADE\n"),
+                format!("[OTHER]\nStrength=100\nUpgrades={slots}\n"),
+            )
+        } else {
+            (
+                format!("[BuildingTypes]\n0={host}\n1=UPGRADE\n"),
+                String::new(),
+            )
+        };
         let text = format!(
-            "{tower}[BuildingTypes]\n0={host}\n1=UPGRADE\n[{host}]\nStrength=100\nImage={image}\nTurretAnimIsVoxel={voxel}\nUpgrades={slots}\n[UPGRADE]\nStrength=100\nPowersUpBuilding={requested}\n{extra}PowersUpToLevel={level}\n"
+            "{tower}{phobos_ini}{types}[{host}]\nStrength=100\nImage={image}\nTurretAnimIsVoxel={voxel}\nUpgrades={slots}\n{other_host}[UPGRADE]\nStrength=100\nPowersUpBuilding={requested}\n{extra}PowersUpToLevel={level}\n"
         );
         let rules =
             RuleSet::from_ini_with_fixed_art_for_test(&IniFile::from_str(&text), &IniFile::empty())
@@ -238,6 +254,62 @@ mod tests {
         );
     }
 
+    #[test]
+    fn powers_up_owner_relations_control_foreign_and_same_owner_hosts() {
+        for (same_owner, allied, spec, expected) in [
+            (true, false, "self", true),
+            (true, false, "owner", true),
+            (true, false, "allies", false),
+            (true, false, "ally", false),
+            (true, false, "team", true),
+            (true, false, "enemies", false),
+            (true, false, "enemy", false),
+            (true, false, "all", true),
+            (true, false, "none", false),
+            (false, true, "self", false),
+            (false, true, "owner", false),
+            (false, true, "allies", true),
+            (false, true, "ally", true),
+            (false, true, "team", true),
+            (false, true, "enemies", false),
+            (false, true, "all", true),
+            (false, true, "none", false),
+            (false, false, "self", false),
+            (false, false, "owner", false),
+            (false, false, "allies", false),
+            (false, false, "team", false),
+            (false, false, "enemies", true),
+            (false, false, "enemy", true),
+            (false, false, "all", true),
+            (false, false, "none", false),
+        ] {
+            let extra = format!("PowersUp.Buildings=POWER,OTHER\nPowersUp.Owner={spec}\n");
+            let (mut sim, rules, host, upgrade) = fixture(&serde_json::json!({
+                "host": "POWER", "requested": "POWER", "same_owner": same_owner,
+                "extra": extra, "phobos": true,
+            }));
+            if allied {
+                sim.house_alliances_mut_for_test()
+                    .insert("OTHER".into(), ["OWNER".into()].into_iter().collect());
+            }
+            let owner = sim.substrate.entities.get(upgrade).unwrap().owner();
+            let object = rules.object("UPGRADE").unwrap();
+            assert_eq!(
+                can_install_building_upgrade_with_alliances(
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    host,
+                    object,
+                    owner,
+                    &rules,
+                    &sim.houses,
+                    &sim.house_alliances,
+                ),
+                expected,
+                "same_owner={same_owner} allied={allied} PowersUp.Owner={spec}"
+            );
+        }
+    }
     #[test]
     fn wall_tower_identity_bypasses_only_the_ordinary_power_up_capacity_check() {
         // Original452670 ->4408DF ->451400 controls, including the

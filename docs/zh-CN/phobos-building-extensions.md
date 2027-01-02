@@ -40,7 +40,7 @@ EngineerRepairAmount=0             ; 0 为修满，正数为生命值，负数�
 
 `PowersUp.Buildings` 接受可放置的建筑类型列表（同时兼容旧键 `PowersUpBuilding`）；`PowersUp.Owner` 控制加载物可放置到哪些所属方的建筑上。安装会消耗处于 limbo 的加载物建筑并把其类型挂到宿主上，宿主侧效果按宿主所属方结算。与 Phobos 相同，仅通过 `PowersUp.Buildings` 提供的建造前提无法可靠提供给 Ares 的建造前提检查，建议改用 LimboDelivery 投放虚拟建筑。
 
-Phobos 已启用且 `SpyEffect.Custom=yes` 时，渗透会立即让被渗透方在建筑中心发射 `SpyEffect.VictimSuperWeapon`，并让渗透方发射 `SpyEffect.InfiltratorSuperWeapon`，同时保留两座超级武器的充能计时器。Phobos 自行读取 `SpyEffect.Custom`，因此无论 Ares 是否启用，该发射都会生效。
+Phobos 已启用且 `SpyEffect.Custom=yes` 时，渗透会立即让被渗透方在建筑中心发射 `SpyEffect.VictimSuperWeapon`，并让渗透方发射 `SpyEffect.InfiltratorSuperWeapon`，同时保留两座超级武器的充能计时器。Phobos 自行读取 `SpyEffect.Custom`，因此无论 Ares 是否启用，该发射都会生效：Ares 启用时以自定义 Ares 渗透效果替换原版 YR 间谍效果；Ares 未启用时，原版 YR 渗透效果仍会执行，并额外发射这两座超级武器。
 
 ## VERA20K 归属
 

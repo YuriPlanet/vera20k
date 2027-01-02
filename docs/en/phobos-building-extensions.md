@@ -40,7 +40,7 @@ Engineer repair uses the smaller result of the building and engineer `EngineerRe
 
 `PowersUp.Buildings` accepts a list of host building types (the legacy `PowersUpBuilding` remains supported); `PowersUp.Owner` controls which owners' hosts the upgrade building may attach to. Installation consumes the limbo upgrade building and attaches its type to the host; host-owner effects use the host's owner. As in Phobos, a prerequisite that relies only on `PowersUp.Buildings` is not reliably provided to Ares' build-prerequisite check; use a limbo-delivered virtual building instead.
 
-When Phobos is active and `SpyEffect.Custom=yes`, infiltration immediately launches `SpyEffect.VictimSuperWeapon` for the building owner and `SpyEffect.InfiltratorSuperWeapon` for the spy owner at the building center, preserving both superweapons' recharge timers. Phobos reads `SpyEffect.Custom` itself, so the launch works with or without Ares active.
+When Phobos is active and `SpyEffect.Custom=yes`, infiltration immediately launches `SpyEffect.VictimSuperWeapon` for the building owner and `SpyEffect.InfiltratorSuperWeapon` for the spy owner at the building center, preserving both superweapons' recharge timers. Phobos reads `SpyEffect.Custom` itself, so the launch works whether or not Ares is active: with Ares active, custom Ares infiltration replaces the original YR spy effects; with Ares inactive, the original YR infiltration effects still run and the two superweapons are launched in addition.
 
 ## VERA20K ownership
 
