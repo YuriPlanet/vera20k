@@ -3171,9 +3171,9 @@ fn outpost_raiders<'a>(
     view: &'a view::View,
     profiles: &model::Profiles,
 ) -> Vec<(&'a view::Seen, crate::sim::ai_tower_caps::YardRaid)> {
-    use crate::sim::ai_tower_caps::{industrial_center, yard_raiders};
+    use crate::sim::ai_tower_caps::{defense_center, yard_raiders};
     let owner = view.owner;
-    let Some(core) = industrial_center(entities, interner, rules, owner) else {
+    let Some(core) = defense_center(entities, interner, rules, owner) else {
         return Vec::new();
     };
     let mut result = Vec::new();

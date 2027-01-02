@@ -1877,6 +1877,29 @@ fn a_second_yard_does_not_pull_industry_to_the_front() {
 }
 
 #[test]
+fn the_last_remote_yard_still_has_an_air_defense_budget() {
+    use crate::sim::ai_tower_caps::{Towers, defense_center, industrial_center};
+    let rules = tech_rules();
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 8000);
+    let base = sim.substrate.entities.iter_sorted()
+        .find(|(_, e)| e.owner() == owner && e.position.rx() == 30)
+        .map(|(id, _)| id).unwrap();
+    sim.spawn_object("YARD", "Russians", 49, 30, 0, &rules).unwrap();
+    sim.despawn_entity_for_test(base);
+    let center = |sim: &Simulation| defense_center(
+        &sim.substrate.entities, &sim.interner, &rules, owner,
+    );
+    assert_eq!(center(&sim), None, "one distant factory is not a base");
+    sim.spawn_object("REFN", "Russians", 29, 24, 0, &rules).unwrap();
+    assert!(center(&sim).is_some());
+    assert_eq!(industrial_center(&sim.substrate.entities, &sim.interner, &rules, owner), None);
+    let caps = Towers::of_house(&sim.substrate.entities, &sim.interner, sim.houses(), &rules, owner, 0);
+    assert_eq!(caps.remote_yards, 1);
+    sim.spawn_object("WEAP", "Russians", 49, 36, 0, &rules).unwrap();
+    assert_eq!(center(&sim), None, "the surviving yard now has its own industry");
+}
+
+#[test]
 fn forward_yard_matches_an_airborne_raider_to_a_working_aa_weapon() {
     let rules = tech_rules_with_extra(
         false,
@@ -1908,12 +1931,22 @@ fn forward_yard_matches_an_airborne_raider_to_a_working_aa_weapon() {
         &sim.substrate.entities, &sim.interner, sim.houses(), &rules, owner, 0, screen,
     );
     assert!(local_request(&sim));
+    assert!(!crate::sim::ai_tower_caps::yard_air_request(
+        &sim.substrate.entities, &sim.interner, sim.houses(), &rules, owner, 2701, screen,
+    ));
     let mut caps = crate::sim::ai_tower_caps::Towers::of_house(
         &sim.substrate.entities, &sim.interner, sim.houses(), &rules, owner, 0,
     );
     caps.anti_air = crate::sim::ai_tower_caps::AIR_MOST;
     assert!(!caps.allows(&rules, screen));
     assert!(caps.yard_air_room(&rules, screen));
+    let mut powered = screen.clone();
+    powered.cost = 3000;
+    powered.power = -200;
+    caps.spare_power = 500;
+    assert!(caps.yard_air_room(&rules, &powered));
+    caps.powered = crate::sim::ai_tower_caps::POWERED_MOST;
+    assert!(!caps.yard_air_room(&rules, &powered));
     caps.anti_air += 1;
     assert!(!caps.yard_air_room(&rules, screen));
     let at = tech_site(&sim, &rules, owner, screen).expect("cover the exposed yard");

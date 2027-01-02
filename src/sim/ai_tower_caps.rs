@@ -221,6 +221,27 @@ pub fn industrial_center(
     rules: &RuleSet,
     owner: InternedId,
 ) -> Option<(u16, u16)> {
+    yard_center(entities, interner, rules, owner, false)
+}
+
+/// Losing the original yard must not remove air cover from the remaining
+/// outpost. Only defense uses a surviving industrial cluster as its anchor.
+pub fn defense_center(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    owner: InternedId,
+) -> Option<(u16, u16)> {
+    yard_center(entities, interner, rules, owner, true)
+}
+
+fn yard_center(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    owner: InternedId,
+    defense: bool,
+) -> Option<(u16, u16)> {
     let mut yards = Vec::new();
     let mut industry = Vec::new();
     for &id in entities.owned_ids(owner, EntityCategory::Structure) {
@@ -248,8 +269,12 @@ pub fn industrial_center(
             industry.push(pos);
         }
     }
-    if yards.len() < 2 {
-        return None;
+    if let [(_, yard)] = yards.as_slice() {
+        if !defense || industry.iter().any(|&at| distance_sq(at, *yard) <= 16 * 16) {
+            return None;
+        }
+        return industry.iter().copied().find(|&at|
+            industry.iter().filter(|&&p| distance_sq(at, p) <= 16 * 16).nth(1).is_some());
     }
     yards
         .into_iter()
@@ -365,7 +390,7 @@ pub(crate) fn yard_air_request(
     tower: &ObjectType,
 ) -> bool {
     let Some(brain) = houses.get(&owner).and_then(|h| h.vera_commander()) else { return false };
-    let Some(core) = industrial_center(entities, interner, rules, owner) else { return false };
+    let Some(core) = defense_center(entities, interner, rules, owner) else { return false };
     let contacts = brain.memory.objects.values().filter(|e| {
         !e.building && e.owner != owner && !e.lost && e.hp > 0
             && frame.saturating_sub(e.seen) <= 2700
@@ -1032,8 +1057,8 @@ impl Towers {
             raid,
             ..Self::default()
         };
-        if warn_bombers && own.iter().filter(|b| b.ty.construction_yard).nth(1).is_some()
-            && let Some(core) = industrial_center(entities, interner, rules, owner)
+        if warn_bombers && own.iter().any(|b| b.ty.construction_yard)
+            && let Some(core) = defense_center(entities, interner, rules, owner)
         {
             let mut posts = Vec::new();
             for yard in own.iter().filter(|b| b.ty.construction_yard) {
@@ -1214,8 +1239,14 @@ impl Towers {
     pub fn yard_air_room(&self, rules: &RuleSet, ty: &ObjectType) -> bool {
         self.remote_yards > 0
             && self.anti_air < AIR_MOST.saturating_add(self.remote_yards)
-            && matches!(tower(rules, ty), Some(Tower::AntiAir { .. }))
             && self.power_for(ty)
+            && match tower(rules, ty) {
+                Some(Tower::AntiAir { .. }) => true,
+                Some(Tower::Powered) => self.powered < POWERED_MOST
+                    && self.powered < self.powered_cap().saturating_add(self.remote_yards)
+                    && air_reach(rules, ty) > 0,
+                _ => false,
+            }
     }
 
     /// Ordinary defense nodes can use the usual air or ground budget.

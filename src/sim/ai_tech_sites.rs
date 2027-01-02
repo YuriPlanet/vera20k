@@ -914,7 +914,12 @@ fn forward_defense(test: &OpenSiteTest, production_control: bool) -> Option<(i16
             i32::from(entity.position.ry()) + ah / 2,
         );
         if site.construction_yard {
-            let Some(core) = scene.industry else { continue };
+            let Some(core) = scene.industry.or_else(|| {
+                tuning(test.houses, test.rules, test.owner).filter(|t| t.next_gen)?;
+                crate::sim::ai_tower_caps::defense_center(
+                    &test.substrate.entities, test.interner, test.rules, test.owner,
+                )
+            }) else { continue };
             let enemies = test
                 .houses
                 .get(&test.owner)?
