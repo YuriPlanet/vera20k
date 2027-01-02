@@ -396,8 +396,10 @@ pub(super) fn visible_hostile_in_radius<'a>(
     {
         return None;
     }
-    let fully_cloaked = candidate
-        .cloak()
+    let fully_cloaked = ctx
+        .sim
+        .entities()
+        .cloak(candidate.stable_id())
         .is_some_and(|cloak| cloak.is_fully_cloaked());
     let sensed = ctx
         .sim

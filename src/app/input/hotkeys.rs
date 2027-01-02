@@ -1181,6 +1181,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cheat_panel_shortcut_works_with_or_without_a_controller_module() {
+        let bindings = HotkeyBindings::from_ini_bytes(None);
+        let location = KeyLocation::Standard;
+        let plain = character("c");
+        let modified = character("ç");
+        let key = binding_logical_key(&modified, &plain, location);
+        for controller in [false, true] {
+            assert_eq!(
+                bindings.resolve_play_event(
+                    key,
+                    location,
+                    ModifiersState::CONTROL | ModifiersState::ALT,
+                    controller,
+                ),
+                HotkeyResolution::Command(HotkeyCommand::CheatPanel)
+            );
+        }
+    }
+
+    #[test]
     fn copilot_shortcuts_yield_to_client_modules_without_losing_saved_keys() {
         let bindings = HotkeyBindings::from_ini_bytes(None);
         let key = CTRL_BIT | ALT_BIT | 0x50;

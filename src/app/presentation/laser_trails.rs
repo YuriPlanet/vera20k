@@ -623,7 +623,10 @@ impl LaserTrails {
 
             let source =
                 FireSource::of_entity(entity, slot.body_facing(), slot.attack_target().target());
-            let cloak_state = entity.cloak().map(|cloak| cloak.state()).unwrap_or(0);
+            let cloak_state = entities
+                .cloak(entity.stable_id())
+                .map(|cloak| cloak.state())
+                .unwrap_or(0);
             let rx = entity.position.rx();
             let ry = entity.position.ry();
             // FootClass::TunnelAI enter/exit (Phobos `FootExt::IsInTunnelState`)

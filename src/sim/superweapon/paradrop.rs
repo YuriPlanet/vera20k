@@ -98,7 +98,7 @@ use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::passenger::add_cargo_members;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::CallFollowUp;

@@ -63,6 +63,7 @@ mod sniper;
 pub(super) mod specialists;
 mod kite;
 mod home_guard;
+pub(super) mod line_guard;
 pub(crate) use home_guard::air_raid;
 use home_guard::{post_air_guard, post_air_guard_ships};
 pub(super) mod last_stand;
@@ -115,7 +116,7 @@ use crate::sim::command::Command;
 use crate::sim::ext_modules::module_claims;
 use crate::sim::intern::InternedId;
 use crate::sim::movement::locomotor::MovementLayer;
-use crate::sim::pathfinding::zone_map::{ZONE_INVALID, ZoneGrid, ZoneId, ZoneMap};
+use crate::sim::pathfinding::zone::{ZONE_INVALID, ZoneGrid, ZoneId, ZoneMap};
 use crate::sim::world::Simulation;
 
 pub(crate) use crate::sim::commander_state::{
@@ -355,23 +356,32 @@ pub(crate) fn centroid(units: &[&Own]) -> Option<(u16, u16)> {
 /// reached the waypoint. Never let a lone scout tow the whole army.
 fn column_center(
     group: &[&Own],
-    step: (u16, u16),
-    target: (u16, u16),
+    state: &ArmyState,
     advancing: bool,
 ) -> Option<(u16, u16)> {
     let bulk = centroid(group)?;
+    let step = state.step;
     if !advancing || group.len() < 4 || distance_sq(bulk, step) <= 24 * 24 {
         return Some(bulk);
     }
+    // A group at a ramp must be able to lead the ground column. Fliers
+    // can reach a turn from either side of a cliff without using the ramp.
+    let grounded = |unit: &Own| unit.kind != Kind::Air && !unit.airborne;
+    let ground_route = !state.route.is_empty() && group.iter().any(|unit| grounded(unit));
     let near: Vec<_> = group
         .iter()
         .copied()
-        .filter(|u| distance_sq(u.cell, step) <= 20 * 20)
+        .filter(|u| (!ground_route || grounded(u)) && distance_sq(u.cell, step) <= 20 * 20)
         .collect();
     if near.len() >= 3
         && near.len() * 4 >= group.len()
         && let Some(front) = centroid(&near)
-        && distance_sq(front, target) < distance_sq(bulk, target)
+        // On a detour the next turn can lead away from the objective. When
+        // the middle is empty, follow the column at the step instead of
+        // measuring progress from the gap between two groups.
+        && (distance_sq(front, state.target_cell) < distance_sq(bulk, state.target_cell)
+            || (!state.route.is_empty()
+                && group.iter().all(|u| distance_sq(u.cell, bulk) > 20 * 20)))
     {
         return Some(front);
     }
@@ -1094,16 +1104,34 @@ fn army_way(
 ) -> Option<Way> {
     let force = force_of(units, profiles);
     let fire = dangers.defense_fire_at(profiles, &force);
-    route::find(
-        sim,
-        dangers,
-        &fire,
-        force.hp,
-        group_reach(sim, profiles, units),
-        from,
-        to,
-        &[],
+    let from = way_start(sim, units, from);
+    army_way_with_fire(
+        sim, dangers, &fire, force.hp, group_reach(sim, profiles, units), from, to,
     )
+}
+
+/// Where the way of `units` around `center` starts: at a unit, on the level
+/// most of them stand on. Their middle can be on a cliff none of them is on,
+/// and a way from there leads where they cannot follow.
+fn way_start(sim: &Simulation, units: &[&Own], center: (u16, u16)) -> (u16, u16) {
+    let level = |unit: &Own| {
+        let cell = sim.path_grid()?.cell(unit.cell.0, unit.cell.1)?;
+        Some(if unit.on_bridge {
+            i16::from(cell.bridge_deck_level)
+        } else {
+            cell.signed_level()
+        })
+    };
+    let walkers = || units.iter().filter(|unit| unit.kind != Kind::Air);
+    let mut counts: BTreeMap<Option<i16>, usize> = BTreeMap::new();
+    for unit in walkers() {
+        *counts.entry(level(unit)).or_default() += 1;
+    }
+    let most = counts.iter().max_by_key(|&(_, &count)| count).map(|(&level, _)| level);
+    walkers()
+        .filter(|unit| Some(level(unit)) == most)
+        .min_by_key(|unit| (distance_sq(unit.cell, center), unit.id))
+        .map_or(center, |unit| unit.cell)
 }
 
 fn army_way_with_fire(
@@ -1115,7 +1143,7 @@ fn army_way_with_fire(
     from: (u16, u16),
     to: (u16, u16),
 ) -> Option<Way> {
-    route::find(sim, dangers, fire, hp, reach, from, to, &[])
+    route::army(sim, dangers, fire, hp, reach, from, to)
 }
 
 /// The way's turns before its end: the cells an attack passes on its way.
@@ -1459,6 +1487,9 @@ pub(crate) fn think_keeping(
     });
     if tuning.next_gen {
         oil_post::intercept(sim, view, profiles, state, orders, &mut resting);
+        if !tuning.turtle {
+            tech_rides::secure_power(sim,rules,view,profiles,state,orders,&mut resting);
+        }
     }
     if let Some(posts) = &posts {
         oil_post::defend(sim, view, profiles, posts, state, orders, &mut resting);
@@ -1520,6 +1551,11 @@ pub(crate) fn think_keeping(
     let mut naval = Vec::new();
     let mut strike = Vec::new();
     for unit in view.army() {
+        if line_guard::enabled(tuning) && orders.held(unit.id)
+            && profiles.get(unit.type_id).is_some_and(line_guard::guard)
+        {
+            continue;
+        }
         // A charging crew cannot also board a transport this turn.
         if resting.contains(&unit.id)
             || insertion::reserved(state, unit.id)
@@ -2914,13 +2950,46 @@ pub(crate) fn think_keeping(
 // Use the slow quartile of the assembled ground force. A single trailing
 // specialist should not determine the departure of an entire allied army.
 fn approach_frames(from: (u16, u16), goal: (u16, u16), turns: &[(u16, u16)], speed: i32) -> u32 {
+    route_length(from, goal, turns).saturating_mul(128) / (speed.max(1) as u32)
+}
+
+/// Count the walk through the remaining turns, including a detour that
+/// first takes the column away from its objective.
+fn route_length(from: (u16, u16), goal: (u16, u16), turns: &[(u16, u16)]) -> u32 {
     let mut prev = from;
     let mut length = 0u32;
     for &cell in turns.iter().chain([&goal]) {
         length = length.saturating_add(isqrt(distance_sq(prev, cell)) as u32);
         prev = cell;
     }
-    length.saturating_mul(128) / (speed.max(1) as u32)
+    length
+}
+
+/// Reinforcements can pull the middle back while the front keeps marching.
+/// Count the distance covered by at least a quarter of the wave, with a
+/// minimum of three ground units. Aircraft can fly straight over the cliff.
+fn march_remaining(
+    group: &[&Own],
+    center: (u16, u16),
+    goal: (u16, u16),
+    turns: &[(u16, u16)],
+) -> i32 {
+    let Some((&turn, rest)) = turns.split_first() else {
+        return isqrt(distance_sq(center, goal));
+    };
+    let mut leg = distance_sq(center, turn);
+    let needed = group.len().div_ceil(4).max(3);
+    let mut ahead: Vec<_> = group
+        .iter()
+        .filter(|unit| unit.kind != Kind::Air && !unit.airborne)
+        .map(|unit| distance_sq(unit.cell, turn))
+        .filter(|&distance| distance < leg)
+        .collect();
+    if ahead.len() >= needed {
+        leg = *ahead.select_nth_unstable(needed - 1).1;
+    }
+    let rest = route_length(turn, goal, rest).min(i32::MAX as u32) as i32;
+    isqrt(leg).saturating_add(rest)
 }
 
 #[cfg(all(test, tests_sim_commander))]
@@ -3506,9 +3575,13 @@ fn advance_with_team(
                 state.target = None;
             }
             None => {
+                // A search keeps its way from think to think.
+                if !tuning.next_gen || state.target.is_some() {
+                    state.via = None;
+                    state.route.clear();
+                    new_way = tuning.next_gen;
+                }
                 state.target = None;
-                state.via = None;
-                state.route.clear();
             }
         }
     }
@@ -3530,7 +3603,11 @@ fn advance_with_team(
                     log.push(format!("army searches towards {:?}", cell));
                     // Progress counts towards the new place, from here.
                     state.progress_distance = i32::MAX;
-                    new_way = tuning.next_gen;
+                    if tuning.next_gen {
+                        state.via = None;
+                        state.route.clear();
+                        new_way = true;
+                    }
                 }
                 state.target_cell = cell;
             }
@@ -3560,7 +3637,7 @@ fn advance_with_team(
         .wave
         .retain(|id| group.iter().any(|unit| unit.id == *id));
     let on_route = tuning.next_gen && !new_way;
-    let Some(wave_center) = column_center(&group, state.step, target_cell, on_route) else {
+    let Some(wave_center) = column_center(&group, state, on_route) else {
         log.push("attack spent: none of its units are left, regrouping".to_owned());
         set_mode(state, Mode::Gather, frame);
         return;
@@ -3624,9 +3701,9 @@ fn advance_with_team(
         .collect();
     orders.attack_move(state, &away, state.rally);
     hold_elsewhere(sim, profiles, state, orders, &elsewhere, tuning);
-    let center = column_center(&group, state.step, target_cell, on_route).unwrap_or(wave_center);
+    let center = column_center(&group, state, on_route).unwrap_or(wave_center);
     if new_way
-        && state.target.is_some()
+        && (tuning.next_gen || state.target.is_some())
         && let Some(way) = dangers
             .and_then(|dangers| army_way(sim, profiles, dangers, &group, center, target_cell))
     {
@@ -3634,7 +3711,7 @@ fn advance_with_team(
         state.via = state.route.first().copied();
         if !state.route.is_empty() {
             log.push(format!(
-                "way to the next target: {} turns from {:?}, it loses {} per mille to defenses",
+                "way to the next goal: {} turns from {:?}, it loses {} per mille to defenses",
                 state.route.len(),
                 state.route[0],
                 way.lost
@@ -3644,7 +3721,11 @@ fn advance_with_team(
     if tuning.next_gen && new_way {
         // The current waypoint belongs to the old objective. Rebase the
         // column's next step on where it actually is after the fight.
-        state.step = toward(center, state.via.unwrap_or(target_cell), tuning.step_cells);
+        state.step = toward(
+            way_start(sim, &group, center),
+            state.via.unwrap_or(target_cell),
+            tuning.step_cells,
+        );
         state.step_frame = frame;
     }
     let LocalFight {
@@ -3720,16 +3801,21 @@ fn advance_with_team(
         }
         return;
     }
-    // An attack that breaks nothing near it and comes no closer leaves its
-    // target be for a while.
+    // A detour can increase the direct range. Only the moving column or
+    // nearby destruction counts as progress, never an order issued ahead of it.
     let distance = isqrt(distance_sq(center, target_cell));
     let broke = destroyed_at
         .iter()
         .any(|&cell| distance_sq(cell, center) <= PROGRESS_CELLS * PROGRESS_CELLS);
-    if broke || distance + 2 < state.progress_distance {
+    let remaining = if tuning.next_gen && !state.route.is_empty() {
+        march_remaining(&group, center, target_cell, &state.route)
+    } else {
+        distance
+    };
+    if broke || remaining.saturating_add(2) < state.progress_distance {
         state.progress_frame = frame;
         state.progress_destroyed = memory.destroyed;
-        state.progress_distance = distance;
+        state.progress_distance = remaining;
     } else if frame.saturating_sub(state.progress_frame) > STALL_FRAMES {
         log.push(format!(
             "attack stalled: {} units worth {} at {:?}, {} cells from {:?}, broke nothing in {} frames; leaving that target be",
@@ -3873,17 +3959,28 @@ fn advance_with_team(
         return;
     }
     // Step on once most of the army has reached the step, or it waited long.
-    let reached = group
-        .iter()
-        .filter(|unit| distance_sq(unit.cell, state.step) <= tuning.leash * tuning.leash)
-        .count();
+    let most_at = |cell: (u16, u16)| {
+        let there = group
+            .iter()
+            .filter(|unit| distance_sq(unit.cell, cell) <= tuning.leash * tuning.leash)
+            .count();
+        there * 100 >= group.len() * tuning.step_percent.max(0) as usize
+    };
+    let reached = most_at(state.step);
     // A turn of its way, once the army or its step is at it, gives way to
     // the next; a flank's cell, once the army is near it, leaves the way
     // straight on.
+    // A step can advance on a timer, even while the units are stuck.
+    // Do not let it consume turns on the column's behalf. Stragglers can hold
+    // the column's middle back, so most of the army at the turn is enough.
     if !state.route.is_empty() {
         while state.route.first().is_some_and(|&turn| {
             distance_sq(center, turn) <= tuning.leash * tuning.leash
-                || distance_sq(state.step, turn) <= 16
+                || if tuning.next_gen {
+                    most_at(turn)
+                } else {
+                    distance_sq(state.step, turn) <= 16
+                }
         }) {
             state.route.remove(0);
         }
@@ -3894,7 +3991,7 @@ fn advance_with_team(
     {
         state.via = None;
     }
-    if reached * 100 >= group.len() * tuning.step_percent.max(0) as usize
+    if reached
         || frame.saturating_sub(state.step_frame) > 600
     {
         let next = toward(
@@ -5304,6 +5401,7 @@ fn deploy_infantry(
             room
         });
     }
+    let mut available = Vec::new();
     for unit in view.own.iter().filter(|unit| {
         unit.kind == Kind::Infantry
             && !unit.in_team
@@ -5338,7 +5436,8 @@ fn deploy_infantry(
         }
         let reach = profile.deployed_range + 1;
         let is_raider = state.raiders.contains_key(&unit.id);
-        let in_reach = view.seen.iter().any(|enemy| {
+        let sentry = line_guard::enabled(tuning) && line_guard::guard(profile);
+        let in_range = |enemy: &Seen| {
             let r = if enemy.kind == Kind::Building { profile.deployed_range } else { reach };
             (enemy.kind.fights()
                 || enemy.kind == Kind::Defense
@@ -5348,8 +5447,11 @@ fn deploy_infantry(
                 && profiles
                     .get(enemy.type_id)
                     .is_some_and(|their| profile.deploy_gain(their) > 0)
-        });
-        if !in_reach {
+        };
+        if !view.seen.iter().any(in_range) && !(sentry && view.formation_members().any(in_range)) {
+            if sentry {
+                available.push(unit);
+            }
             continue;
         }
         orders.hold(unit.id);
@@ -5358,6 +5460,9 @@ fn deploy_infantry(
             *deploying.entry(unit.type_id).or_default() += 1;
             place.get_or_insert(unit.cell);
         }
+    }
+    if !available.is_empty() {
+        line_guard::post(sim, view, profiles, state, orders, available);
     }
     if let Some(place) = place {
         let mix: Vec<String> = deploying

@@ -58,6 +58,7 @@ lang: zh-CN
 - [炮塔与炮管后坐抑制](phobos-turret-recoil.md)（武器上的 `TurretRecoil.Suppress`）
 - [武器战斗参数](phobos-weapon-keys.md)（`ROF.RandomDelay`、`DiskLaser.Radius`、`Bolt.Disable1..3`、`Bolt.Arcs` 与 `AmbientDamage.Warhead`/`AmbientDamage.IgnoreTarget`）
 - [弹头闪光规则与战斗光照](phobos-warhead-combat-light.md)（`[AudioVisual] CombatLightDetailLevel`/`CombatLightDetailLevel.CheckColored` 与按弹头的 `CombatLightDetailLevel`、`CombatLightDetailLevel.CheckColored`、`CombatLightChance` 和 `CLIsBlack`）
+- [向自身位置自动开火与复仇武器](phobos-autofire-revenge.md)（`AutoTargetOwnPosition`/`.Self`、`RevengeWeapon` 与 `SuppressRevengeWeapons`）
 - [运输机装载](phobos-dropship-loadout.md)（`[Basic] DropshipLoadout.*`，动作 901）
 
 <a id="supported-extensions"></a>
@@ -90,6 +91,7 @@ lang: zh-CN
 - [Custom radiation types](phobos-custom-radiation.md)
 - 已在坠落或沉没的单位，被辐射直接伤害打掉最后的生命值时，那一帧仍会继续坠落或下沉（钩子 `0x4D7431`）
 - [Shields](phobos-shields.md)（伤害吸收、护盾条、护盾色调、破坏、重生和自我修复）
+- [自定义单位染色](phobos-techno-tint.md)（TechnoType 的 `Tint.Color`、`Tint.Intensity` 与 `Tint.VisibleToHouses`）
 - [Custom ore spawners](phobos-ore-spawners.md)
 - [地形动画扩展与地形摧毁特效](phobos-terrain-animation.md)（非生成器的 `IsAnimated`、`AnimationLength`、`DestroyAnim` 与 `DestroySound`）
 - [地形对象的损伤帧、倒塌动画与可通行/可建造](phobos-terrain-objects.md)
@@ -212,6 +214,7 @@ lang: zh-CN
 - [FireOnce 重置序列、充能炮塔间隔与飞机踢出乘客](phobos-fireonce-charge-kick.md)（`FireOnce.ResetSequence`、`ChargeTurret.Delays`、`KickOutPassengers` 与 `[General] AircraftWeapon.KickOutPassengers`）
 - [被心控单位的自动攻击延迟](phobos-mind-control-threat-delay.md)（`[General]` 与按弹头的 `MindControl.ThreatDelay`）
 - [心灵控制增强、自定义过载与变形重置](phobos-mind-control.md)（`MindControlRangeLimit`、`MindControlSize`、`MindControl.IgnoreSize`、`MindControlLink.VisibleToHouse`、`MultiMindControl.ReleaseVictim`、弹头 `MindControl.Anim`、`Overload.*` 与 `Convert.ResetMindControl`）
+- [弹头移除、击杀、寄生与范围控制](phobos-warhead-removal.md)（`RemoveDisguise`、`RemoveMindControl` 及其静音全局键、`CanKill`、`RemoveParasite` 与 Allow/Disallow、`CellSpread.Cylinder`）
 - [Nonprovocative 弹头](phobos-nonprovocative-warheads.md)（`[Warhead] Nonprovocative`）
 - 桥上防空：高桥上的单位可以射击同一座桥上空的飞行单位。原版不允许开火
 - [对友军施加狂暴](phobos-allow-berzerk-on-allies.md)（`[CombatDamage] AllowBerzerkOnAllies`）
@@ -221,6 +224,7 @@ lang: zh-CN
 - [动画色盘与光照增强](phobos-anim-palette.md)（`AltPalette` 所属方/默认配色、`NO_REMAP` 与迷雾层级、格子抽屉判定优先于 `AltPalette`、`AltPalette.ApplyLighting=`、`[AudioVisual] AnimRemapDefaultColorScheme=`/`AnimRemapUseInvokerFallback=`、建筑槽与 `TheaterPalette=`）
 - [Tiled 动画间距与对齐](phobos-tiled-anim.md)（`Tiled.Interval=`、`Tiled.AlignToCenter=` 与 Tiled `CustomPalette=` 色盘钩子）
 - [隐形附着动画透明度与关键帧](phobos-cloaked-translucency.md)（`Translucency.Cloaked=`、`Translucency`/`Translucency.Cloaked` 关键帧、`Absolute=` 延迟解析、建筑槽帧与插值）
+- [向自身位置自动开火与复仇武器](phobos-autofire-revenge.md)（`AutoTargetOwnPosition=`、`AutoTargetOwnPosition.Self=`、`RevengeWeapon=`、`RevengeWeapon.AffectsHouse=` 与 `SuppressRevengeWeapons*=`）
 - [运输乘客、开顶射击与共享弹药](phobos-transport-passengers.md)（`PassengerDeletion.*`、`OpenTopped.*`/`OpenTransport.*` 覆盖键、`Ammo.Shared*`、`Passengers.SyncOwner*` 与 `ReloadInTransport`）
 - [上了运输工具的伊文仍保有炸弹](ares-ivan-bomb-abductor.md)（安放者登车后仍记击杀；没有对应的键）
 

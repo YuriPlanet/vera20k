@@ -62,6 +62,37 @@ fn health(sim: &Simulation, id: u64) -> i32 {
     sim.entities().health(id).expect("entity").current()
 }
 
+/// Like [`scene`] but binds the fixed sound list so `MindClearedSound` projects
+/// a sound ID, as the production sound registry does.
+fn scene_with_mind_cleared_sound(wh_ini: &str, sections: &str) -> (Simulation, RuleSet, u64, u64) {
+    let rules = RuleSet::from_ini_with_fixed_art_and_sounds_for_test(
+        &IniFile::from_str(&format!(
+            "[Countries]\n0=Americans\n1=Russians\n\
+             [VehicleTypes]\n0=FIRER\n1=TARGET\n\
+             [WeaponTypes]\n0=GUN\n\
+             [GUN]\nDamage=0\nRange=5\nROF=20\nWarhead=WH\n\
+             [Warheads]\n0=WH\n\
+             [WH]\n{wh_ini}\
+             [FIRER]\nStrength=500\nArmor=none\nSpeed=6\nPrimary=GUN\n\
+             [TARGET]\nStrength=500\nArmor=none\nSpeed=6\n\
+             {sections}"
+        )),
+        &IniFile::from_str(""),
+        &["MindCleared"],
+    )
+    .expect("rules");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_1E);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    sim.resolve_type_handles(&rules);
+    let firer = sim
+        .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+        .expect("firer");
+    let target = sim
+        .spawn_object("TARGET", "Russians", 22, 20, 0, &rules)
+        .expect("target");
+    (sim, rules, firer, target)
+}
+
 fn detonation(
     sim: &mut Simulation,
     warhead: &str,
@@ -87,6 +118,81 @@ fn detonation(
     }
 }
 
+fn shoot_with_options(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    warhead: &str,
+    source: u64,
+    target: u64,
+    damage: i32,
+    live_projectile_id: Option<u64>,
+    ping_holder: Option<u64>,
+) -> super::LogicProjectileCommit {
+    let detonation = detonation(sim, warhead, source, target, damage);
+    if let Some(projectile_id) = live_projectile_id {
+        sim.projectiles.spawn(
+            projectile_id,
+            crate::sim::projectile::ProjectileSpawn {
+                native_unique_id: 0,
+                line_trail: None,
+                flat: false,
+                source_id: source,
+                origin: detonation.impact,
+                target: detonation.target,
+                initial_target_position: detonation.impact,
+                payload: detonation.payload,
+                speed_leptons_per_frame: 0,
+                velocity: crate::sim::projectile::ProjectileVelocity::new(0, 0, 0),
+                trajectory: crate::sim::projectile::ProjectileTrajectory::Straight,
+                guidance: None,
+                visual: crate::sim::projectile::ProjectileVisualState::new(0, 0, 0),
+                arm_frames: 0,
+                fuse_frames: None,
+                ranged_fuse: false,
+                tracks_target: false,
+                target_expiry: crate::sim::projectile::TargetExpiryPolicy::Expire,
+                collision: crate::sim::projectile::ProjectileCollisionPolicy::NONE,
+            },
+        );
+    }
+    let detonation = match live_projectile_id {
+        Some(projectile_id) => ProjectileDetonation {
+            projectile_id,
+            ..detonation
+        },
+        None => detonation,
+    };
+    let mut run = ReceiverRun::default();
+    if let Some(holder) = ping_holder {
+        let (owner, victim_type, rx, ry) = {
+            let (entity, _) = sim
+                .entities()
+                .get_with_status(holder)
+                .expect("nested ping holder");
+            (
+                entity.owner(),
+                entity.type_ref(),
+                entity.position.rx(),
+                entity.position.ry(),
+            )
+        };
+        run.injected_under_attack_ping = Some((
+            holder,
+            crate::sim::combat::UnderAttackEvent {
+                rx,
+                ry,
+                owner,
+                victim_type,
+                own_alert: true,
+                line: crate::sim::combat::UnderAttackLine::OreMiner,
+            },
+        ));
+    }
+    let commit = commit_projectiles(sim, &mut run, &[detonation], rules, None);
+    run.finish();
+    commit
+}
+
 fn shoot(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -95,11 +201,30 @@ fn shoot(
     target: u64,
     damage: i32,
 ) -> super::LogicProjectileCommit {
-    let detonation = detonation(sim, warhead, source, target, damage);
-    let mut run = ReceiverRun::default();
-    let commit = commit_projectiles(sim, &mut run, &[detonation], rules, None);
-    run.finish();
-    commit
+    shoot_with_options(sim, rules, warhead, source, target, damage, None, None)
+}
+
+/// Like [`shoot`], but registers a live `Bullet` so detonation hooks that
+/// require a represented projectile (`represented_bullet`) run.
+fn shoot_live(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    warhead: &str,
+    source: u64,
+    target: u64,
+    damage: i32,
+    projectile_id: u64,
+) -> super::LogicProjectileCommit {
+    shoot_with_options(
+        sim,
+        rules,
+        warhead,
+        source,
+        target,
+        damage,
+        Some(projectile_id),
+        None,
+    )
 }
 
 /// A zero-spread direct `DamageAreaWithTarget` whose collected cell omits
@@ -164,7 +289,11 @@ fn detonate_once(
         source_house,
         impact,
         intended,
+        0,
         &mut effects,
+        false,
+        None,
+        None,
     );
     run.finish();
 }
@@ -607,7 +736,11 @@ fn crit_anim_on_affected_targets_keeps_the_phobos_invoker_and_house() {
         Some(house),
         impact,
         Some(target),
+        0,
         &mut effects,
+        false,
+        None,
+        None,
     );
     run.finish();
     let anim = sim
@@ -710,7 +843,11 @@ fn crit_active_chance_anims_keep_the_phobos_invoker_and_house() {
         Some(house),
         impact,
         Some(target),
+        0,
         &mut effects,
+        false,
+        None,
+        None,
     );
     run.finish();
     let anim = sim
@@ -1370,4 +1507,783 @@ fn effects_require_verses_gates_phobos_per_target_effects() {
             "{warhead} leaves the native damage unchanged"
         );
     }
+}
+
+fn install_mind_control_manager(sim: &mut Simulation, controller: u64) {
+    let manager = crate::sim::capture_manager::CaptureManagerState::constructed(1, false);
+    sim.substrate
+        .entities
+        .get_mut(controller)
+        .expect("controller")
+        .set_capture_manager_for_test(Box::new(manager));
+}
+
+fn capture_for_test(sim: &mut Simulation, rules: &RuleSet, controller: u64, victim: u64) {
+    let mut effects = crate::sim::world::FrameEffects::default();
+    assert!(sim.capture_unit_for_test(controller, victim, rules, None, &mut effects));
+    assert_eq!(
+        sim.entities()
+            .get(victim)
+            .and_then(|entity| entity.seldom.mind_control.controller()),
+        Some(controller)
+    );
+}
+
+fn mind_cleared_sounds(sim: &Simulation, rules: &RuleSet) -> usize {
+    sim.sound_events
+        .iter()
+        .filter(|event| match event {
+            crate::sim::world::SimSoundEvent::VocAt { sound_id, .. } => {
+                sound_id.name_in(rules) == "MindCleared"
+            }
+            _ => false,
+        })
+        .count()
+}
+
+/// Phobos `DetonateOnOneUnit`'s `RemoveMindControl`: a normal controller is
+/// freed and the victim returns to its original house.
+#[test]
+fn phobos_remove_mind_control_frees_normal_control_and_restores_house() {
+    let (mut sim, rules, firer, target) = scene_with_mind_cleared_sound(
+        "RemoveMindControl=yes\n",
+        "[AudioVisual]\nMindClearedSound=MindCleared\n",
+    );
+    install_mind_control_manager(&mut sim, firer);
+    capture_for_test(&mut sim, &rules, firer, target);
+    let captured_owner = sim.entities().get(target).expect("target").owner();
+    assert_ne!(
+        sim.interner.resolve(captured_owner),
+        "Russians",
+        "capture changes the victim's owner"
+    );
+
+    sim.sound_events.clear_for_test();
+    shoot(&mut sim, &rules, "WH", firer, target, 0);
+
+    let target_entity = sim.entities().get(target).expect("target");
+    assert_eq!(
+        target_entity.seldom.mind_control.controller(),
+        None,
+        "RemoveMindControl frees the victim"
+    );
+    assert_eq!(
+        sim.interner.resolve(target_entity.owner()),
+        "Russians",
+        "the victim returns to its original house"
+    );
+    assert_eq!(
+        mind_cleared_sounds(&sim, &rules),
+        1,
+        "the default silent value plays MindClearedSound"
+    );
+}
+
+/// Phobos `RemoveMindControl.Silent` is inherited from
+/// `[AudioVisual] RemoveMindControl.Silent`, and a local value overrides it.
+#[test]
+fn phobos_remove_mind_control_silent_controls_mind_cleared_sound() {
+    for (local, global, expected) in [
+        ("", "", 1),
+        ("", "RemoveMindControl.Silent=yes\n", 0),
+        ("", "RemoveMindControl.Silent=no\n", 1),
+        (
+            "RemoveMindControl.Silent=yes\n",
+            "RemoveMindControl.Silent=no\n",
+            0,
+        ),
+    ] {
+        let (mut sim, rules, firer, target) = scene_with_mind_cleared_sound(
+            &format!("RemoveMindControl=yes\n{local}"),
+            &format!("[AudioVisual]\nMindClearedSound=MindCleared\n{global}"),
+        );
+        install_mind_control_manager(&mut sim, firer);
+        capture_for_test(&mut sim, &rules, firer, target);
+        sim.sound_events.clear_for_test();
+
+        shoot(&mut sim, &rules, "WH", firer, target, 0);
+
+        assert_eq!(
+            sim.entities()
+                .get(target)
+                .and_then(|entity| entity.seldom.mind_control.controller()),
+            None,
+            "local={local:?} global={global:?}: control is still removed"
+        );
+        assert_eq!(
+            mind_cleared_sounds(&sim, &rules),
+            expected,
+            "local={local:?} global={global:?}: silent controls MindClearedSound"
+        );
+    }
+}
+
+/// Phobos `CanKill=no`: a lethal packet leaves the target alive at 1 health;
+/// the stock default still kills it.
+#[test]
+fn phobos_can_kill_no_clamps_a_lethal_hit_to_one_health() {
+    let (mut sim, rules, firer, target) = scene("", "CanKill=no\n", "", "", "Russians");
+    shoot(&mut sim, &rules, "WH", firer, target, 600);
+    assert!(
+        sim.substrate.entities.is_object_alive(target),
+        "CanKill=no keeps the target alive"
+    );
+    assert_eq!(health(&sim, target), 1, "the target is left at 1 health");
+
+    let (mut stock_sim, stock_rules, stock_firer, stock_target) = scene("", "", "", "", "Russians");
+    shoot(
+        &mut stock_sim,
+        &stock_rules,
+        "WH",
+        stock_firer,
+        stock_target,
+        600,
+    );
+    assert!(
+        !stock_sim.substrate.entities.is_object_alive(stock_target),
+        "the default CanKill=yes lets the lethal hit kill"
+    );
+}
+
+/// Phobos `RemoveDisguise` clears the target's worn disguise, including the
+/// default look a `PermaDisguise` target carries.
+#[test]
+fn phobos_remove_disguise_clears_target_disguise() {
+    let (mut sim, rules, firer, target) = scene("", "RemoveDisguise=yes\n", "", "", "Russians");
+    let disguise: crate::sim::cloak_disguise::DisguiseRuntime =
+        serde_json::from_value(serde_json::json!({
+            "disguised": true,
+            "disguise_creation_frame": 0,
+            "disguise_type": null,
+            "disguised_as_house": null,
+            "reveal_timer": crate::sim::timer::CdTimer::default(),
+            "blink_timer": crate::sim::timer::CdTimer::default(),
+        }))
+        .expect("disguise fixture");
+    *sim.substrate
+        .entities
+        .get_mut(target)
+        .expect("target")
+        .disguise_mut_for_test() = disguise;
+    assert!(
+        sim.entities()
+            .get(target)
+            .expect("target")
+            .disguise_state()
+            .expect("unit disguise state")
+            .is_disguised()
+    );
+
+    shoot(&mut sim, &rules, "WH", firer, target, 0);
+
+    assert!(
+        !sim.entities()
+            .get(target)
+            .expect("target")
+            .disguise_state()
+            .expect("unit disguise state")
+            .is_disguised(),
+        "RemoveDisguise clears the worn look"
+    );
+}
+
+/// Phobos `ChangeOwner`: a plain hit changes the target to the firing house;
+/// `SetAsMindControl=yes` refuses an `ImmuneToPsionics=yes` target.
+#[test]
+fn phobos_change_owner_changes_house_and_honors_psionic_immunity() {
+    let (mut sim, rules, firer, target) = scene("", "ChangeOwner=yes\n", "", "", "Russians");
+    let firing_house = sim.entities().get(firer).expect("firer").owner();
+    let original_house = sim.entities().get(target).expect("target").owner();
+    assert_ne!(original_house, firing_house);
+
+    shoot(&mut sim, &rules, "WH", firer, target, 0);
+
+    assert_eq!(
+        sim.entities().get(target).expect("target").owner(),
+        firing_house,
+        "ChangeOwner transfers the target to the firing house"
+    );
+
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "ChangeOwner=yes\nChangeOwner.SetAsMindControl=yes\n",
+        "ImmuneToPsionics=yes\n",
+        "",
+        "Russians",
+    );
+    let original_house = sim.entities().get(target).expect("target").owner();
+    shoot(&mut sim, &rules, "WH", firer, target, 0);
+    assert_eq!(
+        sim.entities().get(target).expect("target").owner(),
+        original_house,
+        "SetAsMindControl respects ImmuneToPsionics"
+    );
+}
+
+/// Phobos `ConvertN`: a matching `Convert0.From` converts the target in place
+/// to `Convert0.To` before the regular damage pass.
+#[test]
+fn phobos_convert_pair_changes_target_type() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "Convert0.From=TARGET\nConvert0.To=FIRER\nConvert0.AffectsHouse=all\n",
+        "",
+        "",
+        "Russians",
+    );
+    shoot(&mut sim, &rules, "WH", firer, target, 0);
+    let target_type = sim.entities().get(target).expect("target").type_ref();
+    let type_id = sim
+        .interner
+        .object_type(target_type, &rules)
+        .expect("target type")
+        .id
+        .clone();
+    assert_eq!(type_id, "FIRER", "Convert0 changes the target's type");
+}
+
+/// Phobos `TransactMoney`: the per-detonation prefix moves credits once into
+/// the firing house's wallet even when the warhead has no per-target effects.
+#[test]
+fn phobos_transact_money_moves_credits_for_the_firing_house() {
+    let (mut sim, rules, firer, target) = scene("", "TransactMoney=250\n", "", "", "Russians");
+    let owner = sim.entities().get(firer).expect("firer").owner();
+    let before = sim
+        .houses()
+        .get(&owner)
+        .expect("firing house")
+        .economy()
+        .available_money();
+    shoot(&mut sim, &rules, "WH", firer, target, 0);
+    let after = sim
+        .houses()
+        .get(&owner)
+        .expect("firing house")
+        .economy()
+        .available_money();
+    assert_eq!(after - before, 250);
+}
+
+/// Phobos `ReturnWarhead`: a non-full return hit sends damage back to the
+/// firer using the referenced warhead.
+#[test]
+fn phobos_return_warhead_hits_the_firer() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "ReturnWarhead=RWH\nReturnWarhead.Damage=10\nReturnWarhead.FullDetonation=no\n",
+        "",
+        "[Warheads]\n1=RWH\n[RWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        "Russians",
+    );
+    let before = health(&sim, firer);
+    shoot(&mut sim, &rules, "WH", firer, target, 0);
+    assert!(
+        health(&sim, firer) < before,
+        "the return warhead damages the original firer"
+    );
+}
+
+#[test]
+fn phobos_kill_weapon_suppress_types_match_phobos_filter() {
+    for (types, expected_health) in [("KW", 490), ("OTHER", 480)] {
+        let (mut sim, rules, firer, target) = scene(
+            "",
+            "CellSpread=1\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             KillWeapon=KW\n",
+            &format!(
+                "Secondary=KW\nSuppressKillWeapons=yes\n\
+                 SuppressKillWeapons.Types={types}\n"
+            ),
+            "[KW]\nDamage=10\nRange=5\nROF=20\nWarhead=KWH\n\
+             [Warheads]\n1=KWH\n[KWH]\nCellSpread=0\n\
+             Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+            "Russians",
+        );
+        shoot(&mut sim, &rules, "WH", firer, target, 10);
+        assert_eq!(
+            health(&sim, target),
+            expected_health,
+            "SuppressKillWeapons.Types={types}"
+        );
+    }
+}
+
+#[test]
+fn phobos_crit_extra_damage_uses_the_bullet_firepower_multiplier() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         Crit.Chance=100%\nCrit.ExtraDamage=10\n\
+         Crit.ExtraDamage.ApplyFirepowerMult=yes\n",
+        "",
+        "",
+        "Russians",
+    );
+    let detonation = detonation(&mut sim, "WH", firer, target, 0);
+    let payload = detonation.payload.with_firepower_multiplier(
+        crate::util::native_x87::NativeF64Bits::from_bits(4.0f64.to_bits()),
+    );
+    sim.projectiles.spawn(
+        9010,
+        crate::sim::projectile::ProjectileSpawn {
+            native_unique_id: 0,
+            line_trail: None,
+            flat: false,
+            source_id: firer,
+            origin: detonation.impact,
+            target: detonation.target,
+            initial_target_position: detonation.impact,
+            payload,
+            speed_leptons_per_frame: 0,
+            velocity: crate::sim::projectile::ProjectileVelocity::new(0, 0, 0),
+            trajectory: crate::sim::projectile::ProjectileTrajectory::Straight,
+            guidance: None,
+            visual: crate::sim::projectile::ProjectileVisualState::new(0, 0, 0),
+            arm_frames: 0,
+            fuse_frames: None,
+            ranged_fuse: false,
+            tracks_target: false,
+            target_expiry: crate::sim::projectile::TargetExpiryPolicy::Expire,
+            collision: crate::sim::projectile::ProjectileCollisionPolicy::NONE,
+        },
+    );
+    let detonation = ProjectileDetonation {
+        projectile_id: 9010,
+        payload,
+        ..detonation
+    };
+    let mut run = ReceiverRun::default();
+    commit_projectiles(&mut sim, &mut run, &[detonation], &rules, None);
+    run.finish();
+    assert_eq!(
+        health(&sim, target),
+        460,
+        "Crit.ExtraDamage scales by the bullet's captured firepower multiplier"
+    );
+}
+
+#[test]
+fn phobos_crit_warhead_full_detonation_ignores_unregistered_default_bullet_sections() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "CellSpread=0\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         Crit.Chance=100%\nCrit.ExtraDamage=10\nCrit.Warhead=CWH\n\
+         Crit.Warhead.FullDetonation=yes\n",
+        "",
+        "[Warheads]\n1=CWH\n[CWH]\nCellSpread=0\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [NONE]\nCluster=2\nClusterScatter.Min=0\nClusterScatter.Max=0\n\
+         [<none>]\nCluster=3\nClusterScatter.Min=0\nClusterScatter.Max=0\n",
+        "Russians",
+    );
+    let before = health(&sim, target);
+    shoot(&mut sim, &rules, "WH", firer, target, 0);
+    assert_eq!(
+        health(&sim, target),
+        before - 10,
+        "unregistered NONE and <none> sections use the constructor-default bullet type"
+    );
+}
+
+#[test]
+fn phobos_return_warhead_non_full_keeps_nested_under_attack_pings() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "CellSpread=0\nReturnWarhead=RWH\nReturnWarhead.Damage=10\n\
+         ReturnWarhead.FullDetonation=no\n",
+        "",
+        "[Warheads]\n1=RWH\n[RWH]\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        "Russians",
+    );
+    let (firer_owner, firer_type) = {
+        let entity = sim.entities().get(firer).expect("firer");
+        (entity.owner(), entity.type_ref())
+    };
+    let commit = shoot_with_options(&mut sim, &rules, "WH", firer, target, 0, None, Some(firer));
+    assert!(
+        commit
+            .effects
+            .under_attack_events
+            .iter()
+            .any(|event| event.owner == firer_owner && event.victim_type == firer_type),
+        "non-full ReturnWarhead keeps pings from its nested receiver"
+    );
+}
+
+#[test]
+fn phobos_apply_per_target_off_runs_effects_in_receive_damage() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         ApplyPerTargetEffectsOnDetonate=no\nChangeOwner=yes\n",
+        "",
+        "",
+        "Russians",
+    );
+    let firer_owner = sim.entities().get(firer).unwrap().owner();
+    shoot(&mut sim, &rules, "WH", firer, target, 10);
+    assert_eq!(
+        sim.entities().get(target).unwrap().owner(),
+        firer_owner,
+        "per-target effects run from the receiver when ApplyPerTargetEffectsOnDetonate=no"
+    );
+}
+
+#[test]
+fn phobos_apply_per_target_off_skips_a_refused_receiver() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         ApplyPerTargetEffectsOnDetonate=no\nChangeOwner=yes\nAffectsBelowPercent=0.5\n",
+        "",
+        "",
+        "Russians",
+    );
+    let target_owner = sim.entities().get(target).unwrap().owner();
+    shoot(&mut sim, &rules, "WH", firer, target, 10);
+    assert_eq!(
+        sim.entities().get(target).unwrap().owner(),
+        target_owner,
+        "a refused ReceiveDamage target skips per-target effects"
+    );
+    assert_eq!(health(&sim, target), 500);
+}
+
+#[test]
+fn phobos_unlimbo_detonate_returns_a_limboed_owner_to_the_map() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         UnlimboDetonate=yes\n",
+        "",
+        "",
+        "Russians",
+    );
+    sim.techno_limbo_with_context(firer, crate::sim::world::UninitContext::new(&rules));
+    assert!(sim.entities().get_with_status(firer).unwrap().1.in_limbo());
+    sim.substrate
+        .entities
+        .parasite_mut(firer)
+        .unwrap()
+        .set_limbo_selected(true);
+    shoot_live(&mut sim, &rules, "WH", firer, target, 0, 9001);
+    let (_, status) = sim.entities().get_with_status(firer).expect("firer");
+    assert!(
+        !status.in_limbo(),
+        "UnlimboDetonate places its limboed bullet owner back on the map"
+    );
+    assert!(
+        sim.entities().is_selected(firer),
+        "KeepSelected restores the hidden limbo-launcher selection"
+    );
+    assert!(!sim.substrate.entities.parasite(firer).limbo_selected());
+}
+
+#[test]
+fn phobos_unlimbo_detonate_ignores_an_unrepresented_detonation() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         UnlimboDetonate=yes\n",
+        "",
+        "",
+        "Russians",
+    );
+    sim.techno_limbo_with_context(firer, crate::sim::world::UninitContext::new(&rules));
+    shoot(&mut sim, &rules, "WH", firer, target, 0);
+    let (_, status) = sim.entities().get_with_status(firer).expect("firer");
+    assert!(
+        status.in_limbo(),
+        "a synthetic detonation without a represented bullet does not unlimbo its source"
+    );
+}
+
+#[test]
+fn phobos_unlimbo_detonate_failure_keeps_nested_under_attack_pings() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         UnlimboDetonate=yes\nUnlimboDetonate.ForceLocation=yes\n",
+        "",
+        "",
+        "Russians",
+    );
+    let (firer_owner, firer_type) = {
+        let entity = sim.entities().get(firer).expect("firer");
+        (entity.owner(), entity.type_ref())
+    };
+    sim.techno_limbo_with_context(firer, crate::sim::world::UninitContext::new(&rules));
+    let commit = shoot_with_options(
+        &mut sim,
+        &rules,
+        "WH",
+        firer,
+        target,
+        0,
+        Some(9004),
+        Some(firer),
+    );
+    assert!(
+        commit
+            .effects
+            .under_attack_events
+            .iter()
+            .any(|event| event.owner == firer_owner && event.victim_type == firer_type),
+        "failed UnlimboDetonate self-damage keeps its nested receiver pings"
+    );
+}
+
+#[test]
+fn phobos_unlimbo_detonate_places_owner_on_a_bridge_cell() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         UnlimboDetonate=yes\n",
+        "",
+        "",
+        "Russians",
+    );
+    {
+        let terrain = sim.map.resolved_terrain.as_mut().expect("terrain");
+        for y in 18..=22 {
+            for x in 20..=24 {
+                terrain
+                    .cell_mut_for_test(x, y)
+                    .expect("bridge cell")
+                    .bridge_facts
+                    .raw_flags |= crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
+            }
+        }
+    }
+    sim.techno_limbo_with_context(firer, crate::sim::world::UninitContext::new(&rules));
+    shoot_live(&mut sim, &rules, "WH", firer, target, 0, 9003);
+    let (_, status) = sim.entities().get_with_status(firer).expect("firer");
+    assert!(!status.in_limbo(), "owner returns to the map");
+    assert!(
+        status.on_bridge(),
+        "UnlimboDetonate restores the owner onto the bridge deck"
+    );
+}
+
+#[test]
+fn phobos_create_gap_clears_the_current_players_revealed_cells() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\nCreateGap=2\n",
+        "",
+        "",
+        "Russians",
+    );
+    let russian = sim.entities().get(target).unwrap().owner();
+    sim.session.set_current_house_for_test(Some(russian));
+    sim.fog.set_width_for_test(32);
+    sim.fog.set_height_for_test(32);
+    sim.fog.ensure_viewer(russian);
+    {
+        let mut planes = sim.fog.by_owner_mut_for_test();
+        let plane = planes.get_mut(&russian).expect("russian plane");
+        plane.mark_visible(22, 20);
+    }
+    assert!(sim.fog.is_cell_revealed(russian, 22, 20));
+    shoot(&mut sim, &rules, "WH", firer, target, 0);
+    assert!(
+        !sim.fog.is_cell_revealed(russian, 22, 20),
+        "CreateGap clears the current player's revealed bit around the impact"
+    );
+    assert!(!sim.fog.has_ground_bits(russian, 22, 20));
+    let knowledge = sim
+        .fog
+        .by_owner_mut_for_test()
+        .get_mut(&russian)
+        .unwrap()
+        .shroud_knowledge_at_for_test(22, 20)
+        .unwrap();
+    assert_eq!(knowledge.counter(), 1);
+}
+
+#[test]
+fn phobos_penetrates_transport_damages_eligible_passenger() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         PenetratesTransport.Level=1\nPenetratesTransport.DamageAll=yes\n\
+         PenetratesTransport.PassThrough=1.0\n",
+        "Passengers=1\nPenetratesTransport.Level=0\n",
+        "[InfantryTypes]\n0=PAX\n[PAX]\nStrength=100\nArmor=none\n\
+         PenetratesTransport.Level=0\n\
+         [CombatDamage]\nPenetratesTransport.Level=0\n",
+        "Russians",
+    );
+    let passenger = sim
+        .spawn_object("PAX", "Russians", 21, 20, 0, &rules)
+        .expect("passenger");
+    let mut cargo = crate::sim::passenger::PassengerCargo::new(1, 0.0);
+    cargo.set_passengers_for_test(vec![passenger]);
+    sim.substrate
+        .entities
+        .get_mut(target)
+        .unwrap()
+        .set_passenger_role_for_test(crate::sim::passenger::PassengerRole::transport(cargo));
+    let before = health(&sim, passenger);
+    shoot(&mut sim, &rules, "WH", firer, target, 10);
+    assert!(
+        health(&sim, passenger) < before,
+        "PenetratesTransport damages an eligible passenger inside a transport"
+    );
+}
+
+#[test]
+fn phobos_penetrates_transport_keeps_nested_under_attack_pings() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         PenetratesTransport.Level=1\nPenetratesTransport.DamageAll=yes\n\
+         PenetratesTransport.PassThrough=1.0\n",
+        "Passengers=1\nPenetratesTransport.Level=0\n",
+        "[InfantryTypes]\n0=PAX\n[PAX]\nStrength=100\nArmor=none\n\
+         PenetratesTransport.Level=0\n\
+         [CombatDamage]\nPenetratesTransport.Level=0\n",
+        "Russians",
+    );
+    let passenger = sim
+        .spawn_object("PAX", "Russians", 21, 20, 0, &rules)
+        .expect("passenger");
+    let (passenger_owner, passenger_type) = {
+        let entity = sim.entities().get(passenger).expect("passenger");
+        (entity.owner(), entity.type_ref())
+    };
+    let mut cargo = crate::sim::passenger::PassengerCargo::new(1, 0.0);
+    cargo.set_passengers_for_test(vec![passenger]);
+    sim.substrate
+        .entities
+        .get_mut(target)
+        .unwrap()
+        .set_passenger_role_for_test(crate::sim::passenger::PassengerRole::transport(cargo));
+    let commit = shoot_with_options(
+        &mut sim,
+        &rules,
+        "WH",
+        firer,
+        target,
+        10,
+        None,
+        Some(passenger),
+    );
+    assert!(
+        commit
+            .effects
+            .under_attack_events
+            .iter()
+            .any(|event| event.owner == passenger_owner && event.victim_type == passenger_type),
+        "PenetratesTransport keeps pings from its nested passenger receiver"
+    );
+}
+
+#[test]
+fn phobos_detonate_on_all_map_objects_hits_distant_enemy_units() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "CellSpread=0\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         DetonateOnAllMapObjects=yes\nDetonateOnAllMapObjects.Full=no\n\
+         DetonateOnAllMapObjects.AffectsTarget=units\n\
+         DetonateOnAllMapObjects.AffectsHouse=enemies\n",
+        "",
+        "",
+        "Russians",
+    );
+    let distant = sim
+        .spawn_object("TARGET", "Russians", 28, 28, 0, &rules)
+        .expect("distant target");
+    let firer_before = health(&sim, firer);
+    let target_before = health(&sim, target);
+    let distant_before = health(&sim, distant);
+    shoot_live(&mut sim, &rules, "WH", firer, target, 100, 9002);
+    assert!(
+        health(&sim, distant) < distant_before,
+        "all-map detonation damages a distant enemy unit outside CellSpread"
+    );
+    assert!(health(&sim, target) < target_before);
+    assert_eq!(health(&sim, firer), firer_before, "allies are not affected");
+}
+
+#[test]
+fn phobos_detonate_on_all_map_objects_ignores_an_unrepresented_detonation() {
+    let (mut sim, rules, firer, target) = scene(
+        "",
+        "CellSpread=0\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         DetonateOnAllMapObjects=yes\nDetonateOnAllMapObjects.Full=no\n\
+         DetonateOnAllMapObjects.AffectsTarget=units\n\
+         DetonateOnAllMapObjects.AffectsHouse=enemies\n",
+        "",
+        "",
+        "Russians",
+    );
+    let distant = sim
+        .spawn_object("TARGET", "Russians", 28, 28, 0, &rules)
+        .expect("distant target");
+    let distant_before = health(&sim, distant);
+    shoot(&mut sim, &rules, "WH", firer, target, 100);
+    assert_eq!(
+        health(&sim, distant),
+        distant_before,
+        "a synthetic detonation without a represented bullet does not run all-map damage"
+    );
+}
+
+#[test]
+fn phobos_spawns_crate_runs_before_launch_sw() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let (mut sim, rules, firer, target) = scene_with_firer(
+        "",
+        "SpawnsCrate0.Type=Money\nSpawnsCrate0.Weight=1\n\
+         SpawnsCrate1.Type=Unit\nSpawnsCrate1.Weight=1\n\
+         LaunchSW=0\nLaunchSW.IgnoreInhibitors=yes\nLaunchSW.IgnoreDesignators=yes\n",
+        "",
+        "[SuperWeaponTypes]\n0=Strike\n[Strike]\nType=GenericWarhead\nIsPowered=no\nRechargeTime=1\n\
+         SW.Warhead=RWH\nSW.Damage=1\n\
+         [Warheads]\n1=RWH\n[RWH]\nCrit.Chance=100%\nCrit.ExtraDamage=10\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [OverlayTypes]\n0=WOOD\n[WOOD]\nCrate=yes\n\
+         [CrateRules]\nCrateImg=WOOD\nWoodCrateImg=WOOD\nWaterCrateImg=WOOD\n",
+        "",
+        "Russians",
+    );
+    let owner = sim.entities().get(firer).expect("firer").owner();
+    sim.construct_house_supers_for_test(&rules, owner);
+    sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+    sim.session.game_options_mut_for_test().crates = true;
+    let (seed, expected) = (0u64..10_000)
+        .find_map(|seed| {
+            let mut probe = crate::sim::rng::SimRng::new(seed);
+            let first = probe.random_double();
+            let first_low = first < 0.5;
+            let later: Vec<f64> = (0..4).map(|_| probe.random_double()).collect();
+            ((0..4).all(|i| (later[i] < 0.5) != first_low))
+                .then_some((seed, if first_low { 0u8 } else { 1u8 }))
+        })
+        .expect("seed with opposite later crate draws");
+    sim.scenario_rng = crate::sim::rng::SimRng::new(seed);
+    let target_before = health(&sim, target);
+    let registry = rules.overlay_registry();
+    let detonation = detonation(&mut sim, "WH", firer, target, 0);
+    let mut run = ReceiverRun::default();
+    commit_projectiles(&mut sim, &mut run, &[detonation], &rules, Some(registry));
+    run.finish();
+    assert!(
+        health(&sim, target) < target_before,
+        "LaunchSW launched GenericWarhead and its nested crit damage"
+    );
+    let cells: Vec<_> = sim.crate_authority().occupied_cells().collect();
+    assert_eq!(cells.len(), 1, "SpawnsCrate placed one crate");
+    let cell = sim
+        .map
+        .overlay_grid
+        .as_ref()
+        .expect("overlay grid")
+        .cell(cells[0].0, cells[0].1);
+    assert_eq!(
+        cell.overlay_data, expected,
+        "SpawnsCrate draws its weighted crate before LaunchSW consumes RNG"
+    );
 }

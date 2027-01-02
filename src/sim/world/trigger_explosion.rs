@@ -152,7 +152,9 @@ pub(crate) fn trigger_explosion_at_waypoint(
     substrate.call_follow_ups.damage(DamageNote::Area {
         impact: coordinate,
         damage,
-        affects_tiberium: true,
+        kind: crate::sim::combat::world_receiver::AreaDamageKind::Direct {
+            affects_tiberium: true,
+        },
         origin: (RAD_NO_ATTACKER, None, warhead_ref),
     });
     Some(())
@@ -184,7 +186,7 @@ impl super::Simulation {
     /// The bullet's target is `target`, an object standing in the cell, or
     /// the cell. `source` and its house get the credit; an explicit
     /// `firing_house` credits that house instead. A bridge it breaks
-    /// publishes `BridgeStateChanged`, as a trigger action's damage does.
+    /// publishes its own navigation change through the shared bridge driver.
     /// `false` when the cell has no coordinate.
     ///
     /// A `Parasite=` warhead has no source here: its arm takes the owner to
@@ -275,26 +277,14 @@ impl super::Simulation {
             payload,
             reason: ProjectileDetonationReason::ModuleWeapon,
         };
-        let bridge_changed = self.commit_projectile_detonations(
-            rules,
-            overlay_registry,
-            &[detonation],
-            frame_effects,
-        );
+        self.commit_projectile_detonations(rules, overlay_registry, &[detonation], frame_effects);
         self.apply_call_follow_ups(rules, frame_effects);
-        if bridge_changed {
-            self.publish_trigger_effects([
-                crate::sim::trigger_runtime::TriggerEffect::BridgeStateChanged,
-            ]);
-        }
         true
     }
 
     /// A Wasm module's `DetonateWarhead`: `damage` of `warhead` around
     /// `impact` as [`apply_area_damage`] deals it outside a damage
-    /// transaction, crediting `source` and its house; a bridge it breaks
-    /// or mends publishes `BridgeStateChanged`, as a trigger action's
-    /// damage does.
+    /// transaction, crediting `source` and its house.
     pub fn detonate_warhead_at(
         &mut self,
         rules: &RuleSet,
@@ -307,7 +297,7 @@ impl super::Simulation {
     ) {
         let source_house = source.and_then(|id| self.substrate.entities.get(id).map(|e| e.owner()));
         let warhead_ref = self.interner.intern(&warhead.id);
-        let applied = apply_area_damage(
+        let _ = apply_area_damage(
             self,
             rules,
             overlay_registry,
@@ -318,11 +308,6 @@ impl super::Simulation {
             (source.unwrap_or(RAD_NO_ATTACKER), source_house, warhead_ref),
             frame_effects,
         );
-        if applied.bridge_state_changed() {
-            self.publish_trigger_effects([
-                crate::sim::trigger_runtime::TriggerEffect::BridgeStateChanged,
-            ]);
-        }
     }
 }
 

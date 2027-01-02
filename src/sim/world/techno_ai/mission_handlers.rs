@@ -37,7 +37,7 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::slave_manager::begin_slave_hunt;
 use crate::sim::slave_manager::infantry_mission_harvest;
@@ -144,11 +144,10 @@ pub(crate) fn dispatch_foot_mission(
     id: u64,
     rules: &RuleSet,
     ctx: &mut super::ObjectAiCtx<'_>,
-) -> Result<bool, crate::rules::overlay_types::TiberiumImageError> {
-    let mut bridge_changed = false;
+) -> Result<(), crate::rules::overlay_types::TiberiumImageError> {
     let now = sim.session.binary_frame();
     if !foot_mission_handler_due(&sim.substrate.entities, id, now) {
-        return Ok(bridge_changed);
+        return Ok(());
     }
     let Some(input) = capture_foot_mission_input(
         &sim.substrate.entities,
@@ -157,7 +156,7 @@ pub(crate) fn dispatch_foot_mission(
         id,
         rules,
     ) else {
-        return Ok(bridge_changed);
+        return Ok(());
     };
     let bunker_unload = release_unit_unload_bunker(sim, id, rules, &input, ctx);
     let mut infantry_guard_handled = false;
@@ -169,11 +168,10 @@ pub(crate) fn dispatch_foot_mission(
         &input,
         now,
         bunker_unload,
-        &mut bridge_changed,
         &mut infantry_guard_handled,
     )?
     else {
-        return Ok(bridge_changed);
+        return Ok(());
     };
     commit_foot_mission_evaluation(
         sim,
@@ -185,7 +183,7 @@ pub(crate) fn dispatch_foot_mission(
         now,
         infantry_guard_handled,
     );
-    Ok(bridge_changed)
+    Ok(())
 }
 
 /// Capture the handler input before any mission-family precondition or body
@@ -252,16 +250,15 @@ fn release_unit_unload_bunker(
     input: &MissionHandlerInput,
     ctx: &mut super::ObjectAiCtx<'_>,
 ) -> bool {
-    let bunker = (input.category.is_unit()
-        && input.mission == Some(MissionType::Unload))
-    .then(|| {
-        crate::sim::docking::bunker_link::unit_unload_bunker(
-            &sim.substrate.occupancy,
-            &sim.substrate.entities,
-            id,
-        )
-    })
-    .flatten();
+    let bunker = (input.category.is_unit() && input.mission == Some(MissionType::Unload))
+        .then(|| {
+            crate::sim::docking::bunker_link::unit_unload_bunker(
+                &sim.substrate.occupancy,
+                &sim.substrate.entities,
+                id,
+            )
+        })
+        .flatten();
     if let Some(Some(building)) = bunker {
         crate::sim::docking::bunker_link::release_normal(sim, building, rules, &mut ctx.effects);
     }
@@ -279,7 +276,6 @@ fn dispatch_foot_mission_body(
     input: &MissionHandlerInput,
     now: u32,
     bunker_unload: bool,
-    bridge_changed: &mut bool,
     infantry_guard_handled: &mut bool,
 ) -> FootMissionResult {
     match (input.category, input.mission) {
@@ -306,17 +302,9 @@ fn dispatch_foot_mission_body(
         (
             EntityCategory::Infantry,
             Some(MissionType::Guard | MissionType::Sticky | MissionType::AreaGuard),
-        ) => dispatch_infantry_guard_family(
-            sim,
-            id,
-            rules,
-            ctx,
-            input,
-            bridge_changed,
-            infantry_guard_handled,
-        ),
+        ) => dispatch_infantry_guard_family(sim, id, rules, ctx, input, infantry_guard_handled),
         (EntityCategory::Unit | EntityCategory::Infantry, Some(MissionType::Unload)) => {
-            dispatch_foot_unload(sim, id, rules, ctx, input, bunker_unload, bridge_changed)
+            dispatch_foot_unload(sim, id, rules, ctx, input, bunker_unload)
         }
         (EntityCategory::Unit | EntityCategory::Infantry, Some(MissionType::Hunt)) => {
             dispatch_foot_hunt(sim, id, rules, ctx, input)
@@ -921,7 +909,6 @@ fn try_direct_deployed_radiation_fire(
     ctx: &mut super::ObjectAiCtx<'_>,
     object: &crate::rules::object_type::ObjectType,
     target: crate::sim::combat::TargetKind,
-    bridge_changed: &mut bool,
 ) -> bool {
     //521411 setter precedes521426's fixed-index legality.
     let _ = sim.assign_target_represented(id, Some(target), rules, &mut ctx.effects);
@@ -956,18 +943,16 @@ fn try_direct_deployed_radiation_fire(
     {
         //52143D calls51DF60 directly: no Stage equality
         // or Fire_At_Target action admission runs here.
-        *bridge_changed |= sim
-            .commit_fire_visit(
-                crate::sim::combat::world_fire::FireVisit::Direct {
-                    id,
-                    target,
-                    weapon_index: 1,
-                },
-                rules,
-                ctx.overlay_registry,
-                &mut ctx.effects,
-            )
-            .bridge_state_changed;
+        sim.commit_fire_visit(
+            crate::sim::combat::world_fire::FireVisit::Direct {
+                id,
+                target,
+                weapon_index: 1,
+            },
+            rules,
+            ctx.overlay_registry,
+            &mut ctx.effects,
+        );
         fired = true;
     }
     //521449/52147E: only the attempted-fire arms clear TarCom.
@@ -982,7 +967,6 @@ fn dispatch_deployed_infantry_guard_shim(
     ctx: &mut super::ObjectAiCtx<'_>,
     mission: MissionType,
     object: &crate::rules::object_type::ObjectType,
-    bridge_changed: &mut bool,
 ) -> FootMissionResult {
     if object.undeploy_delay >= 0 {
         //521355..52137D: unforced Undeploy31, then raw Count31.
@@ -1022,12 +1006,9 @@ fn dispatch_deployed_infantry_guard_shim(
         .map_or(0, |warhead| {
             crate::sim::combat::cell_spread::whole_cells(warhead.cell_spread_f64)
         });
-    let level = sim.radiation.deployment_site_level(
-        at,
-        spread,
-        weapon.weapon.rad_type.as_deref(),
-        rules,
-    );
+    let level =
+        sim.radiation
+            .deployment_site_level(at, spread, weapon.weapon.rad_type.as_deref(), rules);
     // Phobos replaces the original's test from `0x005213B4`. It fires with no
     // level left, or with less than a third of what EBX holds. The original
     // puts the weapon's level there only later (`0x005213E1`); until then EBX
@@ -1042,7 +1023,7 @@ fn dispatch_deployed_infantry_guard_shim(
         level < weapon.weapon.rad_level / 3
     };
     let fired = if fire {
-        try_direct_deployed_radiation_fire(sim, id, rules, ctx, object, target, bridge_changed)
+        try_direct_deployed_radiation_fire(sim, id, rules, ctx, object, target)
     } else {
         false
     };
@@ -1066,7 +1047,6 @@ fn dispatch_infantry_guard_family(
     rules: &RuleSet,
     ctx: &mut super::ObjectAiCtx<'_>,
     input: &MissionHandlerInput,
-    bridge_changed: &mut bool,
     infantry_guard_handled: &mut bool,
 ) -> FootMissionResult {
     // Guard/Sticky51F620 and AreaGuard51F640 first call521320.
@@ -1080,15 +1060,7 @@ fn dispatch_infantry_guard_family(
             deployed_infantry_guard_shim_type(&sim.substrate.entities, &sim.interner, id, rules)
     {
         *infantry_guard_handled = true;
-        return dispatch_deployed_infantry_guard_shim(
-            sim,
-            id,
-            rules,
-            ctx,
-            mission,
-            object,
-            bridge_changed,
-        );
+        return dispatch_deployed_infantry_guard_shim(sim, id, rules, ctx, mission, object);
     }
     let evaluation = match (input.category, input.mission) {
         // Undeployed Guard/Sticky51F620 and AreaGuard51F640 share the
@@ -1336,7 +1308,6 @@ fn dispatch_foot_unload(
     ctx: &mut super::ObjectAiCtx<'_>,
     input: &MissionHandlerInput,
     bunker_unload: bool,
-    bridge_changed: &mut bool,
 ) -> FootMissionResult {
     let evaluation = match (input.category, input.mission) {
         // Infantry51F6E0 precedes the FootUnload4DA2B0 fallback. The
@@ -1358,9 +1329,8 @@ fn dispatch_foot_unload(
                     crate::sim::deploy::unit_fires_on_deploy(&sim.interner, entity, rules)
                 }) =>
         {
-            let (delay, changed) =
+            let delay =
                 sim.unit_deploy_fire_unload(id, rules, ctx.overlay_registry, &mut ctx.effects);
-            *bridge_changed |= changed;
             MissionHandlerEvaluation::cadence(delay)
         }
         // The transport branch of `UnitClass::Mission_Unload @ 0x0073D630`
@@ -2705,8 +2675,7 @@ pub(crate) fn foot_enter_idle_mode_selection(
         guard_pick
     };
     let committed_blocks = matches!(mission, Some(MissionType::Patrol | MissionType::AreaGuard))
-        || category.is_unit()
-            && matches!(mission, Some(MissionType::Unload | MissionType::Eaten));
+        || category.is_unit() && matches!(mission, Some(MissionType::Unload | MissionType::Eaten));
     if committed_blocks {
         FootIdleSelection::KeepBaseReturn
     } else {

@@ -1203,6 +1203,27 @@ pub fn find(key: &str) -> Option<String> {
     lookup_text(key)
 }
 
+/// A translation of an author's external text is valid only while the
+/// original still matches. A revised description should speak for itself.
+pub fn translate_if_unchanged(key: &str, original: &str) -> Option<String> {
+    translated_original(&catalog(), key, original, show_string_keys())
+}
+
+fn translated_original(
+    catalog: &Catalog,
+    key: &str,
+    original: &str,
+    show_keys: bool,
+) -> Option<String> {
+    if catalog.english().strings.get(&key.to_ascii_uppercase())? != original {
+        return None;
+    }
+    if show_keys {
+        return Some(key.to_ascii_uppercase());
+    }
+    catalog_text(catalog, key)
+}
+
 /// [`tr_count`]'s form for `count` before any value is filled in, or `None`
 /// as for [`find`].
 pub fn find_count(key: &str, count: PluralOperands) -> Option<String> {
@@ -1848,6 +1869,30 @@ mod tests {
         let mut catalog = Catalog::new(languages);
         catalog.selected = catalog.find(tag).unwrap().clone();
         catalog
+    }
+
+    #[test]
+    fn a_catalog_translation_needs_the_exact_original_even_in_string_key_mode() {
+        let catalog = shipped_catalog("zh-CN");
+        let key = "VERA:AutoCommanderSettings";
+        assert_eq!(
+            translated_original(&catalog, key, "Settings", false).as_deref(),
+            Some("设置")
+        );
+        assert_eq!(
+            translated_original(&catalog, key, "Settings", true),
+            Some(key.to_ascii_uppercase())
+        );
+        for show_keys in [false, true] {
+            assert_eq!(
+                translated_original(&catalog, key, "Preferences", show_keys),
+                None
+            );
+            assert_eq!(
+                translated_original(&catalog, "Unknown", "Settings", show_keys),
+                None
+            );
+        }
     }
 
     /// With a game in Traditional Chinese, 简体中文 shows the game's own names

@@ -2777,7 +2777,7 @@ mod tests {
         assert!(!stock_rules.npatch_fixes());
 
         let mut sim = Simulation::new();
-        let mut victim = GameEntity::test_default_of_category(
+        let victim = GameEntity::test_default_of_category(
             1,
             "MTNK",
             "Americans",
@@ -2787,8 +2787,8 @@ mod tests {
         );
         let mut cloak = CloakRuntime::new(0);
         cloak.set_state_for_test(2);
-        victim.set_cloak_for_test(Some(Box::new(cloak)));
         sim.entities_mut_for_test().insert(victim);
+        sim.entities_mut_for_test().install_cloak_record(1, cloak);
 
         let world = AnimWorldCoord {
             x: 10 * 256 + 128,
@@ -2840,11 +2840,8 @@ mod tests {
         );
 
         sim.entities_mut_for_test()
-            .get_mut_for_test(1)
-            .unwrap()
-            .cloak_mut_for_test()
-            .unwrap()
-            .set_state_for_test(1);
+            .update_cloak(1, |cloak| cloak.set_state_for_test(1))
+            .unwrap();
         assert_eq!(
             ids(draw_effects_on_presentation_copy(
                 &mut sim,
@@ -2857,11 +2854,8 @@ mod tests {
         );
 
         sim.entities_mut_for_test()
-            .get_mut_for_test(1)
-            .unwrap()
-            .cloak_mut_for_test()
-            .unwrap()
-            .set_state_for_test(0);
+            .update_cloak(1, |cloak| cloak.set_state_for_test(0))
+            .unwrap();
         assert_eq!(
             ids(draw_effects_on_presentation_copy(
                 &mut sim,

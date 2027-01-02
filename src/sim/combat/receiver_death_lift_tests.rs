@@ -225,3 +225,29 @@ fn phobos_damage_or_an_uncrashable_type_keeps_the_native_path() {
         assert!(scene.lifted(), "a damaged helicopter stays held");
     }
 }
+
+/// Phobos hook `0x737D57`'s vanilla fix plays under `Fix Original Gameplay
+/// Bugs` without Phobos: a Crashable vehicle killed in the hold crashes down.
+#[test]
+fn fix_original_bugs_held_crashable_vehicle_crashes_when_killed() {
+    for fixed in [false, true] {
+        let mut rules = lift_rules(false, true);
+        rules.general.fix_original_bugs = fixed;
+        let mut scene = Scene::new(rules);
+        scene.lift();
+        scene.hit(0);
+        let victim = scene.sim.substrate.entities.get(scene.victim).unwrap();
+        assert!(victim.crash.is_crashing(), "fixed {fixed}: it falls");
+        assert_eq!(
+            victim.lift().swap_active(),
+            !fixed,
+            "fixed {fixed}: the hold ends only under the fix"
+        );
+        let gone = (0..300).any(|_| {
+            scene.frame();
+            !scene.sim.substrate.entities.is_object_alive(scene.victim)
+        });
+        assert_eq!(gone, fixed, "fixed {fixed}: the crash kills it");
+        assert_eq!(scene.booked(), (1, 1), "fixed {fixed}: one kill, one loss");
+    }
+}

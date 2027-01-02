@@ -709,6 +709,7 @@ pub(super) fn lower_object_instances_with_status(
 
     let mut layers: [ObjectLayerPass; 5] = std::array::from_fn(|_| ObjectLayerPass::default());
     let mut static_tree_pieces = Vec::new();
+    let mut ground_pads = Vec::new();
     for layer in order.chunk_by(|((a, _), _), ((b, _), _)| a == b) {
         let ((key, _), _) = layer[0];
         let lowered = &mut layers[usize::from(key.0)];
@@ -1076,7 +1077,15 @@ pub(super) fn lower_object_instances_with_status(
                 ParentSprites::Building(span) => {
                     let pieces = &mut sprites.building_pieces[span.range()];
                     pieces.sort_by_key(|piece| building_piece_order(piece.kind));
+                    // A building with an empty body frame (e.g. NATBNK) has just
+                    // a ground pad for its base. Draw that surface before any
+                    // building shadow can store -4 and reject the pad at -3.
+                    // Keep its own shadow, HD edge and turret in their slots.
+                    let pad_only = pieces
+                        .first()
+                        .is_some_and(|p| p.kind == BuildingPieceKind::Bib);
                     for piece in pieces {
+                        let ground_pad = pad_only && piece.kind == BuildingPieceKind::Bib;
                         let overlay = piece.kind == BuildingPieceKind::PoweredOrActiveOverlay;
                         let piece = ObjectPieceInstance {
                             target: piece.target,
@@ -1087,7 +1096,9 @@ pub(super) fn lower_object_instances_with_status(
                         // Building6D9920 ->43CEA0(...,0) draws43D290's base
                         // before rally6D4648. Display6D916C passes1 instead:
                         //43CEA0 dispatches only the voxel turret43DA80 there.
-                        let runs = if overlay {
+                        let runs = if ground_pad {
+                            &mut ground_pads
+                        } else if overlay {
                             &mut lowered.runs
                         } else {
                             &mut lowered.building_base_runs
@@ -1099,6 +1110,11 @@ pub(super) fn lower_object_instances_with_status(
             if !refused && !entry.tail_draws.is_empty() {
                 push_surface_draws(lowered, entry.tail_draws.iter().copied());
             }
+        }
+        if !ground_pads.is_empty() {
+            lowered
+                .building_base_runs
+                .splice(..0, ground_pads.drain(..));
         }
         for (owner, span) in static_tree_pieces.drain(..).rev() {
             for piece in &sprites.pieces[span.range()] {
@@ -1793,6 +1809,53 @@ mod tests {
                 .collect::<Vec<_>>(),
             [ObjectTexture::ShpPage(0)]
         );
+    }
+
+    #[test]
+    fn a_standalone_bib_receives_shadows_from_either_display_order() {
+        use crate::render::terrain_draw::TerrainPiece;
+        let image = ObjectTexture::ShpPage(0);
+        let shadow = ObjectTexture::SpriteAtlasEdit(0, TerrainPiece::Shadow);
+        let piece = |kind, target, marker| PlannedBuildingPieceInstance {
+            kind,
+            policy: BlitPolicy::opaque(SpriteEncoding::Plain),
+            target,
+            instance: marked_piece(target, marker).instance,
+        };
+        for ids in [[1, 2], [2, 1]] {
+            let order = NativeDisplayOrder::new(&ids);
+            let mut plan = PlannedObjects::default();
+            plan.building(
+                plain_parent(&order, 1),
+                [
+                    piece(BuildingPieceKind::Body, image, 11),
+                    piece(BuildingPieceKind::Shadow, shadow, 12),
+                    piece(BuildingPieceKind::Bib, image, 13),
+                ],
+            );
+            plan.building(
+                plain_parent(&order, 2),
+                [
+                    piece(BuildingPieceKind::Bib, image, 21),
+                    piece(BuildingPieceKind::BibShadow, shadow, 22),
+                ],
+            );
+            let pass = lower_ground_object_instances(plan);
+            let draws = pass
+                .building_base_runs
+                .iter()
+                .flat_map(|run| run.start..run.start + run.count)
+                .map(|i| pass.instances[i as usize].draw_state.fx_flags)
+                .collect::<Vec<_>>();
+            assert_eq!(
+                draws,
+                if ids[0] == 1 {
+                    [21, 11, 12, 13, 22]
+                } else {
+                    [21, 22, 11, 12, 13]
+                }
+            );
+        }
     }
 
     #[test]

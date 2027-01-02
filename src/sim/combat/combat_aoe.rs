@@ -30,7 +30,7 @@ use crate::sim::overlay_grid::{
     OverlayGrid, WallDamageTransactionHost, WallDirtyStep, WallPointerTarget,
     damage_wall_overlay_with_runtime_host,
 };
-use crate::sim::pathfinding::zone_incremental::ZoneRepairKind;
+use crate::sim::pathfinding::zone::ZoneRepairKind;
 use crate::sim::rng::SimRng;
 use crate::util::fixed_math::SimFixed;
 use crate::util::lepton::{CELL_CENTER_LEPTON, LEPTONS_PER_LEVEL, ground_height_leptons};
@@ -280,7 +280,11 @@ pub(crate) struct AoEAirImpact {
 impl AoEAirImpact {
     /// Reconstruct the exact absolute world point from its packed cell and
     /// subcell fields. Packed negative cell coordinates remain signed.
-    fn world_point(self, impact_rx: u16, impact_ry: u16) -> crate::sim::components::DriveCoord {
+    pub(super) fn world_point(
+        self,
+        impact_rx: u16,
+        impact_ry: u16,
+    ) -> crate::sim::components::DriveCoord {
         crate::sim::components::DriveCoord {
             x: crate::util::lepton::absolute_lepton_axis(impact_rx, self.sub_x),
             y: crate::util::lepton::absolute_lepton_axis(impact_ry, self.sub_y),
@@ -360,7 +364,7 @@ pub(crate) fn area_damage_enters(
 
 /// Lift the established whole-Level impact coordinate into native absolute
 /// lepton Z while preserving the exact XY subcell sample on slopes.
-fn air_impact_from_layer_z(
+pub(super) fn air_impact_from_layer_z(
     terrain: Option<&ResolvedTerrainGrid>,
     impact_rx: u16,
     impact_ry: u16,
@@ -452,7 +456,7 @@ impl AoEDamageResult {
         }
     }
 
-    fn push_entity(&mut self, mut event: EntityDamageEvent) {
+    pub(super) fn push_entity(&mut self, mut event: EntityDamageEvent) {
         event.near_center_ic_isolation_eligible = self.isolation_frame.is_some();
         #[cfg(any(test, feature = "test-support"))]
         self.hits.push(event);
@@ -560,6 +564,8 @@ pub(crate) struct AoECollector {
     /// `[CombatDamage] AdjacentWallDamage=`, read once at the entry: the
     /// cardinal chain damage must not change under the collector.
     adjacent_wall_damage: i32,
+    /// Phobos `CellSpread.Cylinder=`: distance uses only the horizontal plane.
+    cylinder: bool,
     /// [`crate::sim::scenario_session::ScenarioSession::truce_harvester_types`]:
     /// the `HarvesterUnit=` types while ScenarioFlags bit 0x800 is set.
     truce_harvesters: Vec<crate::sim::intern::InternedId>,
@@ -773,6 +779,7 @@ impl AoECollector {
                         air_source_admitted,
                         rules,
                         interner,
+                        warhead.cell_spread_cylinder,
                     );
                 }
             }
@@ -790,6 +797,7 @@ impl AoECollector {
             both_lists: rules.phobos(),
             skips_airborne: rules.phobos() && air_queried,
             ares: rules.ares(),
+            cylinder: warhead.cell_spread_cylinder,
             collapse_isolated_fences: rules.general.collapse_isolated_fences,
             adjacent_wall_damage: rules.adjacent_wall_damage(),
             truce_harvesters,
@@ -932,6 +940,7 @@ impl AoECollector {
                         self.spread_leptons,
                         self.base_damage,
                         self.origin.warhead_ref,
+                        self.cylinder,
                     );
                     terrain_inserted = true;
                 }
@@ -959,6 +968,7 @@ impl AoECollector {
                     self.ground_source_admitted,
                     self.origin.warhead_ref,
                     &self.truce_harvesters,
+                    self.cylinder,
                 );
             }
         }
@@ -976,6 +986,7 @@ impl AoECollector {
                 self.spread_leptons,
                 self.base_damage,
                 self.origin.warhead_ref,
+                self.cylinder,
             );
         }
     }
@@ -1028,6 +1039,7 @@ impl AoECollector {
                 self.ground_source_admitted,
                 self.origin.warhead_ref,
                 &self.truce_harvesters,
+                self.cylinder,
             );
         }
 
@@ -1338,6 +1350,7 @@ fn push_airborne_aoe_damage(
     source_self_admitted: bool,
     rules: &RuleSet,
     interner: &StringInterner,
+    cylinder: bool,
 ) {
     // Phobos `MapClass_DamageArea_AirDamageSelfFix @ 0x00489416`: while Phobos
     // plays, the airborne phase skips its own source unless DamageSelf or
@@ -1368,17 +1381,25 @@ fn push_airborne_aoe_damage(
     );
     let impact_point = impact.world_point(impact_rx, impact_ry);
     let (impact_x, impact_y) = (impact_point.x, impact_point.y);
-    let raw_distance_leptons = distance_3d_leptons(
-        [impact_x, impact_y, impact.z_leptons],
-        [target.x, target.y, target.z],
-    );
+    let raw_distance_leptons = if cylinder {
+        distance_3d_leptons([impact_x, impact_y, 0], [target.x, target.y, 0])
+    } else {
+        distance_3d_leptons(
+            [impact_x, impact_y, impact.z_leptons],
+            [target.x, target.y, target.z],
+        )
+    };
     if i64::from(raw_distance_leptons) > spread_leptons {
         return;
     }
 
     // Tracked aircraft must be in range. Protection sees the full distance
     // even when the damage receiver gets half.
-    result.check_isolation(core, raw_distance_leptons, entities.invulnerability(entity_id));
+    result.check_isolation(
+        core,
+        raw_distance_leptons,
+        entities.invulnerability(entity_id),
+    );
 
     // Apply_area_damage stores the raw 3D distance in its airborne receiver
     // record, then halves that captured signed integer only for a true
@@ -1437,6 +1458,7 @@ fn push_entity_aoe_damage(
     source_self_admitted: bool,
     warhead_ref: crate::sim::intern::InternedId,
     truce_harvesters: &[crate::sim::intern::InternedId],
+    cylinder: bool,
 ) {
     // Apply_area_damage's selected ground/deck list excludes the source object
     // unless its type opts into DamageSelf, the warhead is Rules.CrushWarhead,
@@ -1487,7 +1509,9 @@ fn push_entity_aoe_damage(
             crate::sim::movement::ground_pose::object_location(entity, status.on_bridge(), terrain);
         [location.x, location.y, location.z]
     };
-    let distance_leptons = if entity.category().is_structure() && center_cell {
+    let distance_leptons = if cylinder {
+        distance_3d_leptons([impact_x, impact_y, 0], [target_xyz[0], target_xyz[1], 0])
+    } else if entity.category().is_structure() && center_cell {
         let height_above_cell = impact.z_leptons.wrapping_sub(target_xyz[2]);
         if height_above_cell <= BUILDING_CENTER_HEIGHT_ALLOWANCE_LEPTONS {
             0
@@ -1532,6 +1556,7 @@ fn push_terrain_aoe_damage(
     spread_leptons: i64,
     base_damage: i32,
     warhead_ref: crate::sim::intern::InternedId,
+    cylinder: bool,
 ) {
     let Some(view) = terrain_objects else {
         return;
@@ -1545,10 +1570,17 @@ fn push_terrain_aoe_damage(
         }
         let impact_point = impact.world_point(impact_rx, impact_ry);
         let target_coord = object.world_coord();
-        let distance_leptons = distance_3d_leptons(
-            [impact_point.x, impact_point.y, impact.z_leptons],
-            [target_coord.x, target_coord.y, target_coord.z],
-        );
+        let distance_leptons = if cylinder {
+            distance_3d_leptons(
+                [impact_point.x, impact_point.y, 0],
+                [target_coord.x, target_coord.y, 0],
+            )
+        } else {
+            distance_3d_leptons(
+                [impact_point.x, impact_point.y, impact.z_leptons],
+                [target_coord.x, target_coord.y, target_coord.z],
+            )
+        };
         if i64::from(distance_leptons) > spread_leptons {
             continue;
         }

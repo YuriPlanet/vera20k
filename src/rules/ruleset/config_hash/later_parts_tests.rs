@@ -67,10 +67,10 @@ fn phobos_build_limit_group_part_is_droppable_for_saves_of_its_layout() {
         .position(|part| part.tag == "phobos-build-limit-group-v1")
         .expect("later parts");
     let part = &LATER_PARTS[index];
-    let through = &LATER_PARTS[..=index];
+    let through_layout = &LATER_PARTS[..=index];
     let without = rules.digest_with(&LATER_PARTS[..index]);
-    assert_ne!(rules.digest_with(through), without);
-    assert!(rules.matches_without_newest(through, part.under, without));
+    assert_ne!(rules.digest_with(through_layout), without);
+    assert!(rules.matches_without_newest(through_layout, part.under, without));
 }
 
 #[test]
@@ -84,7 +84,11 @@ fn phobos_building_extensions_fold_single_host_list_and_ignore_invalid_hosts() {
     assert!(empty.building_upgrade().host().is_none());
     let upgrade = base.object("UPGRADE").unwrap();
     assert_eq!(upgrade.building_upgrade().host(), Some("HOST"));
-    let without = base.digest_with(&LATER_PARTS[..LATER_PARTS.len() - 1]);
+    let index = LATER_PARTS
+        .iter()
+        .position(|part| part.tag == "phobos-building-extensions-v1")
+        .expect("later parts");
+    let without = base.digest_with(&LATER_PARTS[..index]);
     assert_ne!(base.simulation_config_hash(), without);
 
     let invalid = RuleSet::from_ini(&IniFile::from_str(
@@ -111,12 +115,15 @@ fn phobos_building_extensions_part_is_droppable_for_saves_of_its_layout() {
          EngineerRepairAmount=10\n",
     ))
     .unwrap();
-    let part = LATER_PARTS.last().expect("later parts");
-    assert_eq!(part.tag, "phobos-building-extensions-v1");
-    let without = rules.digest_with(&LATER_PARTS[..LATER_PARTS.len() - 1]);
-    assert_ne!(rules.simulation_config_hash(), without);
-    assert!(rules.matches_save_without_newest_parts(part.under, without));
-}
+    let index = LATER_PARTS
+        .iter()
+        .position(|part| part.tag == "phobos-building-extensions-v1")
+        .expect("later parts");
+    let part = &LATER_PARTS[index];
+    let through_layout = &LATER_PARTS[..=index];
+    let without = rules.digest_with(&LATER_PARTS[..index]);
+    assert_ne!(rules.digest_with(through_layout), without);
+    assert!(rules.matches_without_newest(through_layout, part.under, without));}
 
 #[test]
 fn a_part_that_folds_nothing_keeps_the_digest_and_its_tag_goes_in_with_a_value() {
@@ -230,6 +237,24 @@ const KEYS_OUTSIDE_THE_DIGEST: &[&str] = &[
     // Phobos LaserTrail ART attachments and VoxelAnim trails: visual effects only.
     "LaserTrail.Types",
     "LaserTrail0.Type",
+    // Phobos custom TechnoType tint: lighting presentation only.
+    "Tint.Color",
+    "Tint.Intensity",
+    "Tint.VisibleToHouses",
+    // Phobos warhead extensions: these keys only pick sounds, animations,
+    // money text or other client-side presentation.
+    "ChangeOwner.MindControlAnim",
+    "LaunchSW.DisplayMoney",
+    "LaunchSW.DisplayMoney.Houses",
+    "LaunchSW.DisplayMoney.Offset",
+    "MindControl.Permanent.ReplaceSilent",
+    "NotHuman.DeathSequence",
+    "PenetratesTransport.CleanSound",
+    "RemoveMindControl.Silent",
+    "TransactMoney.Display",
+    "TransactMoney.Display.AtFirer",
+    "TransactMoney.Display.Houses",
+    "TransactMoney.Display.Offset",
 ];
 
 #[test]

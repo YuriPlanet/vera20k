@@ -92,8 +92,8 @@ use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::power_system::PowerState;
 use crate::sim::production::ProductionState;
 use crate::sim::production::{
-    FactoryHolder, SellOrder, abandon_factories, can_sell_building, owns_prerequisites,
-    player_factory_for_new_order, sell_back, techno_refund,
+    FactoryHolder, SellOrder, abandon_factories, owns_prerequisites, player_factory_for_new_order,
+    sell_back, techno_refund,
 };
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::begin_wall_sale;
@@ -986,7 +986,7 @@ fn sell_node(
     }) {
         return;
     }
-    if let Some(id) = building.filter(|&id| rules.ra2() || can_sell_building(sim, rules, id)) {
+    if let Some(id) = building.filter(|&id| rules.ra2() || sim.can_sell_building(rules, id)) {
         sell_back(sim, rules, id, SellOrder::Computer, registry, effects);
         let gate = sim
             .substrate

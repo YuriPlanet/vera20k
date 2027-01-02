@@ -878,6 +878,14 @@ impl RuleSet {
         &self.projectile_types[handle.0 as usize]
     }
 
+    /// Phobos `BulletTypeExt::GetDefaultBulletType`: the rules' registered
+    /// `<none>` projectile or the constructor-default projectile.
+    pub fn default_projectile_type(&self) -> &ProjectileType {
+        self.default_projectile
+            .map(|handle| self.projectile_by_handle(handle))
+            .unwrap_or(&self.default_projectile_fallback)
+    }
+
     /// The projectile [`Self::projectile`] answers for `id`, to rewrite. Its
     /// handle stays the same, so the weapons' resolved parts stay current.
     pub fn projectile_mut(&mut self, id: &str) -> Option<&mut ProjectileType> {
@@ -1330,14 +1338,62 @@ impl RuleSet {
         self.npatch_fixes() || self.fixes_original_bugs()
     }
 
-    /// Whether a Magnetron's target alone keeps its victim aloft, as Phobos
-    /// has it: any other target, or none, drops the victim at once (hook
-    /// `0x6FCF3E`), and going idle no longer does (`0x007389B1`). Natively
-    /// only the idle entry, a destination or the next lifting shot lets go,
-    /// so a Magnetron sent at a building leaves its victim hanging.
+    /// Whether a Magnetron's target alone keeps its victim aloft: any other
+    /// target, or none, drops the victim at once (Phobos hook `0x6FCF3E`),
+    /// and going idle no longer does (`0x007389B1`), as Phobos has it and as
+    /// its vanilla fix "Locomotor warhead won't stop working when firer
+    /// (except for vehicle) stop firing" repairs when Phobos plays or under
+    /// [`Self::fixes_original_bugs`]. Natively only the idle entry, a
+    /// destination or the next lifting shot lets go, so a non-vehicle firer
+    /// that stops firing leaves its victim hanging.
     #[inline]
     pub fn releases_lift_with_target(&self) -> bool {
-        self.phobos
+        self.phobos || self.fixes_original_bugs()
+    }
+
+    /// Whether a Magnetron's lift at `FootClass::ImbueLocomotor` clears the
+    /// target's unload latch, drops its cell mark and clears `OnBridge`, as
+    /// Phobos's hook `0x710352` fixes it: when Phobos plays, or under
+    /// [`Self::fixes_original_bugs`]. Natively a harvester lifted while
+    /// unloading never unloads again, and a hover unit lifted off a high
+    /// bridge keeps `OnBridge` and its old cell mark, so it cannot be
+    /// selected or targeted.
+    #[inline]
+    pub fn clears_lifted_target_state(&self) -> bool {
+        self.phobos || self.fixes_original_bugs()
+    }
+
+    /// Whether a `Crashable=` unit killed while a Magnetron holds it leaves
+    /// the lift (`+0x6AD`) so its Jumpjet brings it down to crash, as
+    /// Phobos's hook `0x737D57` fixes it: when Phobos plays, or under
+    /// [`Self::fixes_original_bugs`]. Natively it keeps the latch and lands
+    /// with Health 0 without a crash.
+    #[inline]
+    pub fn releases_lift_on_crashable_death(&self) -> bool {
+        self.phobos || self.fixes_original_bugs()
+    }
+
+    /// Whether a surface ship killed off the water surface explodes instead
+    /// of sinking, as Phobos's hook `0x737E2A` fixes it: when Phobos plays,
+    /// or under [`Self::fixes_original_bugs`]. Phobos tests `OnBridge`, then
+    /// for a Hover locomotor whether a locomotor warhead holds it
+    /// (`IsAttackedByLocomotor`, which VERA carries as `lift().swap_active()`)
+    /// and otherwise `GetHeight() > 0`.
+    #[inline]
+    pub fn explodes_ship_above_surface(&self) -> bool {
+        self.phobos || self.fixes_original_bugs()
+    }
+
+    /// Whether weapon selection checks the secondary slot's `IsLocomotor=`
+    /// warhead against a building or a vehicle installed in a tank bunker, as
+    /// Phobos's hook `0x6F3528` fixes it: when Phobos plays, or under
+    /// [`Self::fixes_original_bugs`]. Natively only a primary `IsLocomotor=`
+    /// warhead against a building switches to the secondary, a secondary
+    /// `IsLocomotor=` weapon still fires at a building, and a bunker target
+    /// is never swapped.
+    #[inline]
+    pub fn selects_locomotor_weapon_pair(&self) -> bool {
+        self.phobos || self.fixes_original_bugs()
     }
 
     /// Whether a unit a Magnetron lifts flies as an unpowered object, as

@@ -213,7 +213,7 @@ fn layered(root: &str, layer: &str) -> RuleSet {
 }
 
 #[test]
-fn a_scenario_replaces_the_secondary_slot_list() {
+fn a_scenario_merges_the_secondary_slot_list() {
     let root = format!(
         "[General]\nPhobos=yes\n[VehicleTypes]\n0=MW\n[MW]\nStrength=100\n\
          MultiWeapon=yes\nWeaponCount=3\nMultiWeapon.IsSecondary=1\n\
@@ -222,8 +222,14 @@ fn a_scenario_replaces_the_secondary_slot_list() {
     );
     let rules = layered(&root, "[MW]\nMultiWeapon.IsSecondary=2\n");
     let unit = rules.object("MW").unwrap();
-    assert!(!unit.is_secondary_weapon(&rules, 1));
-    assert!(unit.is_secondary_weapon(&rules, 2));
+    assert!(
+        unit.is_secondary_weapon(&rules, 1),
+        "the earlier secondary slot stays flagged"
+    );
+    assert!(
+        unit.is_secondary_weapon(&rules, 2),
+        "the later layer's flag is merged into the resized vector"
+    );
 }
 
 fn layered_with_sounds(root: &str, layer: &str, sound_names: &[&str]) -> RuleSet {

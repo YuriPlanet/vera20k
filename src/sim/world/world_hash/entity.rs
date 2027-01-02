@@ -13,10 +13,7 @@ use crate::util::state_hasher::FrameHasher;
 /// raw latch/state dword, and signed timer dword is folded explicitly in the
 /// snapshot schema order. Current compatibility projections remain ordinary
 /// named writers until the production authority crosswalk is complete.
-fn hash_mission_com(
-    mission: &crate::sim::mission::MissionCom,
-    hasher: &mut impl Hasher,
-) {
+fn hash_mission_com(mission: &crate::sim::mission::MissionCom, hasher: &mut impl Hasher) {
     mission.current().raw().hash(hasher);
     mission.suspended().raw().hash(hasher);
     mission.queued().raw().hash(hasher);
@@ -96,6 +93,7 @@ fn hash_mission_leaf(leaf: &crate::sim::mission::MissionLeafState, hasher: &mut 
 pub(super) fn hash_entity(
     entity: &GameEntity,
     hot: crate::sim::entity_store::HotRow,
+    cloak: Option<&crate::sim::cloak_disguise::CloakRuntime>,
     damage_fires: &vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires,
     rocking: Option<&crate::sim::rocking::RockingState>,
     berserk: vera20k_sim_world::sim::combat::BerserkState,
@@ -108,6 +106,8 @@ pub(super) fn hash_entity(
     invulnerability: Option<vera20k_sim_world::sim::superweapon::invulnerability_state::InvulnerabilityState>,
     foot_air: &vera20k_sim_world::sim::game_entity::foot_air_state::FootAirState,
     parasite: &vera20k_sim_world::sim::combat::parasite_state::FootParasite,
+    production_start_price: i32,
+    nominal_survivor: bool,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -116,11 +116,11 @@ pub(super) fn hash_entity(
     hasher: &mut FrameHasher,
 ) {
     entity.stable_id().hash(hasher);
-    if entity.production_start_price() != 0 {
+    if production_start_price != 0 {
         // Techno+300 survives factory release and can suppress FreeUnit at
         // Grand_Opening446AF2. Native ComputeCRC70C3C6 also consumes it.
         b"production-start-price".hash(hasher);
-        entity.production_start_price().hash(hasher);
+        production_start_price.hash(hasher);
     }
     if entity.is_useless() {
         // Native Techno+3D0 affects a later Repair-depot sale (`0x0044C4BC`).
@@ -185,7 +185,7 @@ pub(super) fn hash_entity(
         // that outlived its killing blow.
         0x6e0_u32.hash(hasher);
     }
-    if entity.is_nominal_survivor() {
+    if nominal_survivor {
         //Infantry CRC521CE5..521CEE includes its retained6D9 byte.
         0x6d9_u32.hash(hasher);
     }
@@ -795,7 +795,7 @@ pub(super) fn hash_entity(
     if entity.cloak_attached() {
         b"ares-attached-stealth-v1".hash(hasher);
     }
-    if let Some(cloak) = entity.cloak() {
+    if let Some(cloak) = cloak {
         1u8.hash(hasher);
         cloak.state().hash(hasher);
         cloak.depth().hash(hasher);

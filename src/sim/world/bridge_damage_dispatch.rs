@@ -224,6 +224,9 @@ impl BridgeDamageDrivers<'_> {
                     panic!("ordinary {family:?} bridge publication at {input:?}: {error}")
                 })
         };
+        if result.collapsed {
+            self.sim.navigation_requests.bridge_changed();
+        }
         self.collapsed |= result.collapsed;
         result.returned
     }
@@ -307,9 +310,8 @@ impl DamageHost for LiveDamage<'_> {
 
 /// Apply_area_damage's bridge blocks for one event
 /// ([`CallFollowUp::BridgeDamage`] applies it). Returns whether a driver
-/// collapsed a span; the note's applier then tells the frame's end to
-/// rebuild the bridge projection (`NavigationRequests::bridge_changed`).
-#[must_use = "a collapse owes NavigationRequests::bridge_changed"]
+/// collapsed a span; the collapse itself is already published into
+/// `NavigationRequests`.
 pub(in crate::sim::world) fn dispatch_event(
     sim: &mut Simulation,
     event: &BridgeDamageEvent,

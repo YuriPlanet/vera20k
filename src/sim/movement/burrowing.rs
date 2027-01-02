@@ -25,12 +25,12 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_build::{
+use crate::sim::pathfinding::zone::{
     find_high_bridge_record_index, native_packed_cell_distance,
 };
-use crate::sim::pathfinding::zone_map::ZoneGrid;
-use crate::sim::pathfinding::zone_map::ZoneQueryCell;
-use crate::sim::pathfinding::zone_search::native_path_entry::resolve_bridge_endpoint;
+use crate::sim::pathfinding::zone::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneQueryCell;
+use crate::sim::pathfinding::zone::resolve_bridge_endpoint;
 use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;

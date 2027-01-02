@@ -845,7 +845,7 @@ fn resume_and_save_again(release: &str, layout: u32, mode: ScenarioGameMode) {
             assert_eq!((owner("APC"), owner("RIG")), ("Americans", "Russians"));
             // The tank keeps its cloak and its Attack order.
             let (tank_id, tank) = find("TANK");
-            assert!(tank.cloak().is_some());
+            assert!(sim.entities().cloak(tank_id).is_some());
             assert_eq!(
                 sim.entities().attack_target_of(tank_id),
                 Some(crate::sim::combat::TargetKind::Entity(find("RIG").0))

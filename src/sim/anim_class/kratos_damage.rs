@@ -269,10 +269,7 @@ impl<'r> KratosExplosion<'r> {
 impl Simulation {
     /// Kratos `AnimStatus::Explosion_Damage(isBounce, bright)`.
     ///
-    /// Returns whether an area-damage commit changed bridge state (matching
-    /// the stock frame damage return). Weapon detonation arms return `false`
-    /// like the existing Ares weapon arm. `takeover` is checked by the caller
-    /// (`AllowAnimDamageTakeOverByKratos`).
+    /// `takeover` is checked by the caller (`AllowAnimDamageTakeOverByKratos`).
     pub(super) fn kratos_anim_damage(
         &mut self,
         id: AnimId,
@@ -283,7 +280,7 @@ impl Simulation {
         overlay_registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
         snapshot: Option<KratosAnimSnapshot>,
-    ) -> bool {
+    ) {
         let frame = self.session.binary_frame() as i32;
         let Some(explosion) = KratosExplosion::due(
             &self.substrate.entities,
@@ -298,7 +295,7 @@ impl Simulation {
             bright,
             snapshot,
         ) else {
-            return false;
+            return;
         };
         let (damage, location) = (explosion.damage, explosion.location);
         let source_id = explosion.creator.unwrap_or(RAD_NO_ATTACKER);
@@ -328,12 +325,12 @@ impl Simulation {
                     self.apply_call_follow_ups(rules, effects);
                 }
                 restart_kratos_timer(&mut self.substrate.anims, id, config, frame);
-                return false;
+                return;
             }
             KratosBlast::Warhead { name, warhead } => (name, warhead),
         };
         let warhead_ref = self.interner.intern(name);
-        let bridge_state_changed = crate::sim::combat::world_receiver::apply_area_damage(
+        crate::sim::combat::world_receiver::apply_area_damage(
             self,
             rules,
             overlay_registry,
@@ -343,8 +340,7 @@ impl Simulation {
             true,
             (source_id, explosion.owner_house, warhead_ref),
             effects,
-        )
-        .bridge_state_changed;
+        );
         restart_kratos_timer(&mut self.substrate.anims, id, config, frame);
         if bright
             && CombatLightRequest::phobos_flash_chance_passes(
@@ -382,7 +378,6 @@ impl Simulation {
                 );
             }
         }
-        bridge_state_changed
     }
 
     /// Kratos `PlayWarheadAnim` for a script-driven damage event such as

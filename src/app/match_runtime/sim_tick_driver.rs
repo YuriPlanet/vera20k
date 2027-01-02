@@ -4652,8 +4652,6 @@ pub(crate) fn apply_trigger_effects(
                     );
                 }
             }
-            // Consumed by the frame's existing bridge/terrain refresh.
-            TriggerEffect::BridgeStateChanged => {}
             TriggerEffect::EvaVoice { index } => {
                 if let (Some(sfx), Some(catalog)) = (
                     state.audio.sfx_player.as_mut(),

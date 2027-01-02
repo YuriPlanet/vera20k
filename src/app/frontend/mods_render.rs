@@ -36,7 +36,7 @@ use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::ShellAlign;
 use crate::ui::shell::menu_page::{self, MenuPageSpec};
 use crate::ui::shell::slide::ShellFrameWave;
-use crate::util::mod_library::LibraryMod;
+use crate::util::mod_library::{LibraryMod, PackageKind};
 use vera20k_gui::{NodeId, NodeSpec, Prop, Value};
 
 /// Row text inset from the row's left edge, as in the movie list, and from
@@ -74,6 +74,17 @@ fn megabytes(bytes: u64) -> String {
     format!("{size:.*}", usize::from(size < 10.0))
 }
 
+fn library_description(offered: &LibraryMod) -> Option<String> {
+    let about = offered.about.as_deref()?;
+    if offered.kind == PackageKind::Copilot
+        && offered.name == "Auto Commander"
+        && let Some(text) = crate::i18n::translate_if_unchanged("VERA:AutoCommanderAbout", about)
+    {
+        return Some(text);
+    }
+    Some(about.to_owned())
+}
+
 /// [`detail_lines`] for a mod of the library.
 fn library_lines(offered: &LibraryMod, standing: Standing) -> [Option<String>; 5] {
     let size = megabytes(offered.byte_length);
@@ -95,7 +106,7 @@ fn library_lines(offered: &LibraryMod, standing: Standing) -> [Option<String>; 5
         Some(package_title(offered.kind, offered.title())),
         Some(state),
         filled("VERA:ModAuthor", "author", &offered.author),
-        offered.about.clone(),
+        library_description(offered),
         filled("VERA:ModTerms", "terms", &offered.terms),
     ]
 }
@@ -684,6 +695,39 @@ pub fn render_mods_page(
 mod tests {
     use super::*;
     use crate::app::mods::Mods;
+
+    #[test]
+    fn auto_commander_keeps_revised_or_absent_catalog_instructions() {
+        let mut offered = LibraryMod {
+            kind: PackageKind::Copilot,
+            name: "Auto Commander".into(),
+            version: "0.1.0".into(),
+            about: None,
+            author: None,
+            terms: None,
+            needs: None,
+            file_name: "Auto Commander 0.1.0.wasm".into(),
+            sha256: "a".repeat(64),
+            byte_length: 8,
+            installed_length: 8,
+        };
+        assert_eq!(library_description(&offered), None);
+        offered.about = Some("The controls have changed.".into());
+        assert_eq!(library_description(&offered), offered.about);
+        offered.about = Some(
+            concat!(
+                "Offline Skirmish. Choose Yes if prompted. On 0.5.4, pick Auto Commander in ",
+                "Co-pilot, then reopen that menu and enable Allow Automation. Click Auto ",
+                "Commander at bottom left to start or stop. Pick tasks in Settings. Leave ",
+                "the MCV unselected and ungrouped to let it deploy.",
+            )
+            .into(),
+        );
+        assert_eq!(
+            library_description(&offered),
+            Some(crate::i18n::tr("VERA:AutoCommanderAbout"))
+        );
+    }
 
     #[test]
     fn the_mix_caption_tracks_the_list_hint_when_reusing_the_dialog() {

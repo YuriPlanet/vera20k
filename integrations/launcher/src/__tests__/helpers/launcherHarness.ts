@@ -64,6 +64,7 @@ export const mocks = {
   importMapFiles: vi.fn(async () => [] as LocalMapEntry[]),
   renameReplayFile: vi.fn(async () => null as unknown),
   deleteReplayFile: vi.fn(async () => {}),
+  getClassicMenuPreview: vi.fn(async (_ra2Dir?: string) => null as string | null),
   checkUpdates: vi.fn(async () => null as unknown),
   downloadEngineInstaller: vi.fn(async () => null as unknown),
   cancelEngineDownload: vi.fn(async () => {}),
@@ -159,6 +160,7 @@ export const mocks = {
   onLobbyUpgradeRequired: vi.fn(async () => () => {}),
   onLobbyMaintenance: vi.fn(async () => () => {}),
   revealMainWindow: vi.fn(async () => {}),
+  enterFullLauncher: vi.fn(async () => {}),
 };
 
 export const mockEarthCtrl = {
@@ -364,6 +366,7 @@ export function resetLauncherState(app: LauncherTestApp): void {
   app.state.skirmish.mapPath = '';
   app.state.skirmish.mapSort = 'name';
   app.hideFileDropOverlay();
+  app.resetStartupChooser();
   app.state.skirmish.teamsCount = 2;
   app.state.skirmish.gameMode = 1;
   app.state.skirmish.techLevel = 10;

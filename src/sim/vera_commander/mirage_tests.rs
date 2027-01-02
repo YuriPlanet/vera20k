@@ -209,9 +209,8 @@ fn mirage_flash_orders_between_thinks() {
                 let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
                 cloak.set_state_for_test(2);
                 hidden
-                    .entity_mut_for_test(m)
-                    .unwrap()
-                    .install_cloak(Some(Box::new(cloak)));
+                    .entities_mut_for_test()
+                    .install_cloak_record(m, cloak);
                 assert!(orders(&hidden, rules).is_empty());
                 assert_eq!(groups.len(), 1);
                 assert_eq!(groups[0].len(), 2);

@@ -154,6 +154,38 @@ fn ares_reverse_engineer(
     {
         return false;
     }
+    ares_reverse_engineer_victim(
+        entities,
+        interner,
+        type_tech_levels,
+        production,
+        session,
+        debug_tools,
+        houses,
+        triggers,
+        ext_modules,
+        owner,
+        victim_type,
+        rules,
+    )
+}
+
+/// HouseExt::ExtData::ReverseEngineer (Ares.dll 10022360) for a victim type.
+#[allow(clippy::too_many_arguments)]
+fn ares_reverse_engineer_victim(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    production: &ProductionState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &mut Houses,
+    triggers: &TriggerRuntime,
+    ext_modules: &ExtModules,
+    owner: crate::sim::intern::InternedId,
+    victim_type: &ObjectType,
+    rules: &RuleSet,
+) -> bool {
     let (can_be_reversed, reversed_as) = victim_type.techno_combat().reverse_engineering();
     if !can_be_reversed {
         return false;
@@ -215,6 +247,49 @@ fn ares_reverse_engineer(
         house.request_tech_recheck();
     }
     true
+}
+
+/// Phobos warhead `ReverseEngineer`: calls Ares HouseExt::ReverseEngineer
+/// for the firing house with the victim's type, except for a
+/// `MultiplayPassive` house.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn warhead_reverse_engineer(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    production: &ProductionState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &mut Houses,
+    triggers: &TriggerRuntime,
+    ext_modules: &ExtModules,
+    owner: crate::sim::intern::InternedId,
+    target_type: crate::sim::intern::InternedId,
+    rules: &RuleSet,
+) -> bool {
+    if houses
+        .get(&owner)
+        .is_none_or(|house| house.multiplay_passive())
+    {
+        return false;
+    }
+    let Some(victim_type) = interner.object_type(target_type, rules) else {
+        return false;
+    };
+    ares_reverse_engineer_victim(
+        entities,
+        interner,
+        type_tech_levels,
+        production,
+        session,
+        debug_tools,
+        houses,
+        triggers,
+        ext_modules,
+        owner,
+        victim_type,
+        rules,
+    )
 }
 
 /// UnitClass_UpdatePosition_EnteredGrinder's hijacker refund (#368): a

@@ -495,11 +495,10 @@ impl Simulation {
             return false;
         };
         if has_buildup && rules.object(crew).is_some_and(|object| object.nominal()) {
-            self.substrate
-                .entities
-                .get_mut(id)
-                .expect("constructed building crew")
-                .mark_nominal_survivor();
+            assert!(
+                self.substrate.entities.mark_nominal_survivor(id),
+                "constructed building crew"
+            );
         }
         //443141 raises A8E7AC after the constructor and before the caller's
         //ordinary481180. It remains raised through Scatter/Walk and the
@@ -1704,11 +1703,10 @@ impl Simulation {
                     .and_then(|entity| self.object_type(entity.type_ref(), rules))
                     .is_some_and(|object| object.nominal());
                 if nominal {
-                    self.substrate
-                        .entities
-                        .get_mut(id)
-                        .expect("successfully revealed sale crew")
-                        .mark_nominal_survivor();
+                    assert!(
+                        self.substrate.entities.mark_nominal_survivor(id),
+                        "successfully revealed sale crew"
+                    );
                 }
                 true
             };
@@ -1737,10 +1735,8 @@ const CREW_SCATTER: ScatterFlags = ScatterFlags::new(true, false);
 
 /// A crew or passenger Scatter's answer ([`CREW_SCATTER`]), which its world
 /// caller makes and hands here: a receiver error leaves the escapee where it
-/// landed and is only logged. The Infantry immediate Process's bridge-state
-/// flag, which the hut caller propagates, is dropped: a crewman's first walk
-/// step does not change bridge state.
-fn log_crew_scatter(id: u64, scattered: Result<bool, String>) {
+/// landed and is only logged.
+fn log_crew_scatter(id: u64, scattered: Result<(), String>) {
     if let Err(cause) = scattered {
         log::debug!("crew {id} did not scatter: {cause}");
     }
