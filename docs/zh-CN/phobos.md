@@ -224,6 +224,8 @@ lang: zh-CN
 - [向自身位置自动开火与复仇武器](phobos-autofire-revenge.md)（`AutoTargetOwnPosition=`、`AutoTargetOwnPosition.Self=`、`RevengeWeapon=`、`RevengeWeapon.AffectsHouse=` 与 `SuppressRevengeWeapons*=`）
 - [运输乘客、开顶射击与共享弹药](phobos-transport-passengers.md)（`PassengerDeletion.*`、`OpenTopped.*`/`OpenTransport.*` 覆盖键、`Ammo.Shared*`、`Passengers.SyncOwner*` 与 `ReloadInTransport`）
 - [上了运输工具的伊文仍保有炸弹](ares-ivan-bomb-abductor.md)（安放者登车后仍记击杀；没有对应的键）
+- [混乱状态单位索敌](phobos-berzerk-targeting.md)（`[CombatDamage] BerzerkTargeting`）
+- [禁止参与基地中心计算](phobos-ignore-for-base-center.md)（`[TechnoType] IgnoreForBaseCenter`）
 
 <a id="reference-only"></a>
 ## 仅供参考

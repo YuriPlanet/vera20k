@@ -1545,6 +1545,10 @@ pub struct ObjectType {
     /// Phobos `NoQueueUpToEnter.BoardDistance=` (`Nullable<int>`): this
     /// transport type's boarding radius; `None` inherits `[General]`.
     pub phobos_no_queue_up_to_enter_board_distance: Option<i32>,
+    /// Phobos `IgnoreForBaseCenter=` (`Valueable<bool>`, default no): excludes
+    /// this TechnoType from House base-centre calculations and the opening
+    /// view's starting-techno scan (`Ext/House/Hooks.cpp:94-120`).
+    pub phobos_ignore_for_base_center: bool,
 
     // -- Phobos custom Chrono/Teleport settings --
     /// Phobos `TechnoTypeExt::WarpOut` (`ValueableVector<AnimTypeClass*>`):

@@ -34,6 +34,8 @@ pub(crate) fn opening_view_on_player_technos(
     entity_store: &EntityStore,
     session: &ScenarioSession,
     houses: &Houses,
+    interner: &StringInterner,
+    rules: &RuleSet,
     cells: Option<&NativeCellQuery<'_>>,
 ) -> Option<([i32; 3], (u16, u16))> {
     let owner = session.current_house()?;
@@ -42,6 +44,16 @@ pub(crate) fn opening_view_on_player_technos(
     let (mut sum_x, mut sum_y, mut count) = (0i64, 0i64, 0i64);
     for (entity, status) in entities.values_with_status() {
         if status.in_limbo() || !entity.seldom.discovery.owned_by_current_house() {
+            continue;
+        }
+        // Phobos `DisplayClass_ComputeStartPosition_IllegalCoords`
+        // (`Ext/House/Hooks.cpp:111-120`, `0x4AC534`): an
+        // `IgnoreForBaseCenter=yes` starting techno is skipped out of both the
+        // sum and the count, leaving the base/fallback coordinate in place.
+        if interner
+            .object_type(entity.type_ref(), rules)
+            .is_some_and(|object| object.phobos_ignore_for_base_center)
+        {
             continue;
         }
         let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);

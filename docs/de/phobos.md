@@ -234,6 +234,8 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Automatisches Feuer auf die eigene Position und Rachewaffen](phobos-autofire-revenge.md) (`AutoTargetOwnPosition=`, `AutoTargetOwnPosition.Self=`, `RevengeWeapon=`, `RevengeWeapon.AffectsHouse=` und `SuppressRevengeWeapons*=`)
 - [Transportpassagiere, offene Feuerluken und geteilte Munition](phobos-transport-passengers.md) (`PassengerDeletion.*`, Overrides für `OpenTopped.*`/`OpenTransport.*`, `Ammo.Shared*`, `Passengers.SyncOwner*` und `ReloadInTransport`)
 - [Ein Ivan im Transporter behält seine Bomben](ares-ivan-bomb-abductor.md) (wer einsteigt, bekommt die Abschüsse weiter gutgeschrieben; kein Schlüssel)
+- [Berzerk-Zielauswahl](phobos-berzerk-targeting.md) (`[CombatDamage] BerzerkTargeting`)
+- [IgnoreForBaseCenter](phobos-ignore-for-base-center.md) (`[TechnoType] IgnoreForBaseCenter`)
 
 <a id="reference-only"></a>
 ## Nur zur Referenz

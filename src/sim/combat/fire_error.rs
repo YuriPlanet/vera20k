@@ -646,6 +646,9 @@ pub struct FireFacts {
     pub kratos: bool,
     /// [`RuleSet::phobos`](crate::rules::ruleset::RuleSet::phobos).
     pub phobos: bool,
+    /// Phobos `[CombatDamage] BerzerkTargeting=` (default `all`): the houses a
+    /// berserk firer may target (`Ext/Techno/Hooks.Firing.cpp:370`).
+    pub berzerk_targeting: crate::rules::phobos_shields::AffectedHouse,
     pub class: FirerClass,
     /// `[0x00A8ED84]`.
     pub frame: i32,
@@ -719,6 +722,15 @@ pub trait FireQuery {
     /// (`src/Ext/Techno/Hooks.Firing.cpp:355..383`). The default allows, for
     /// query owners that keep no AttachEffect state.
     fn attach_effect_gate(&mut self, _weapon_index: i32) -> bool {
+        true
+    }
+    /// Phobos `EnumFunctions::CanTargetHouse(BerzerkTargeting, firer, target)`
+    /// (`Ext/Techno/Hooks.Firing.cpp:370`). The default allows, for query
+    /// owners with no House graph.
+    fn can_target_berzerk_house(
+        &mut self,
+        _flags: crate::rules::phobos_shields::AffectedHouse,
+    ) -> bool {
         true
     }
     /// Kratos `TechnoClass_CanFire` (`0x6FC339`): the target's folded
@@ -1190,6 +1202,15 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
         }
         // T17 `0x006FC24D..0x006FC29D`: a cloaked target this house cannot
         // sense takes only a harmless shot from an ally.
+        // Phobos `TechnoClass_CanFire` berzerk arm (`Ext/Techno/Hooks.Firing.cpp:370`):
+        // a berserk firer may target only the houses `[CombatDamage]
+        // BerzerkTargeting=` admits.
+        if facts.phobos
+            && firer.berserk
+            && !query.can_target_berzerk_house(facts.berzerk_targeting)
+        {
+            return Illegal;
+        }
         if query.visual_state() == 5
             && !query.sensor()
             && (weapon_value(facts, query) > 0 || !query.allied())

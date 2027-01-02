@@ -230,6 +230,8 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Automatic fire on own position and revenge weapons](phobos-autofire-revenge.md) (`AutoTargetOwnPosition=`, `AutoTargetOwnPosition.Self=`, `RevengeWeapon=`, `RevengeWeapon.AffectsHouse=` and `SuppressRevengeWeapons*=`)
 - [Transport passengers, open-topped fire and shared ammo](phobos-transport-passengers.md) (`PassengerDeletion.*`, `OpenTopped.*`/`OpenTransport.*` overrides, `Ammo.Shared*`, `Passengers.SyncOwner*` and `ReloadInTransport`)
 - [An Ivan in a transport keeps his bombs](ares-ivan-bomb-abductor.md) (a planter who boards one still gets the credit; no key)
+- [Berzerk targeting](phobos-berzerk-targeting.md) (`[CombatDamage] BerzerkTargeting`)
+- [IgnoreForBaseCenter](phobos-ignore-for-base-center.md) (`[TechnoType] IgnoreForBaseCenter`)
 
 ## Reference only
 

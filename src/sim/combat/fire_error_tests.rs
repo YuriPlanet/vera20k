@@ -219,6 +219,7 @@ fn facts(input: &Value, ares: bool) -> FireFacts {
         refuses_crashing: false,
         kratos: flag(&input["kratos"]),
         phobos: false,
+        berzerk_targeting: crate::rules::phobos_shields::AffectedHouse::ALL,
         class,
         frame,
         weapon_index: int(&input["weapon_index"]),

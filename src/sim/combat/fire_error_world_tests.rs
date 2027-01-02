@@ -740,6 +740,91 @@ fn firer_part_ignores_mission_ai_counter_but_tracks_effective_mission() {
     );
 }
 
+/// Phobos `TechnoClass_CanFire`'s berzerk arm
+/// (`Ext/Techno/Hooks.Firing.cpp:370-371`): `[CombatDamage] BerzerkTargeting=`
+/// (default `all`) limits the houses a berserk firer may target; a
+/// non-berserk firer or a game without Phobos is unaffected.
+#[test]
+fn berzerk_firers_respect_berzerk_targeting() {
+    use crate::sim::combat::fire_error::FireError;
+    let error = |phobos: bool, combat: &str, berserk: bool| {
+        let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\nPhobos={phobos}\n[VehicleTypes]\n0=TANK\n[InfantryTypes]\n\
+             [BuildingTypes]\n[AircraftTypes]\n\
+             [TANK]\nStrength=300\nArmor=heavy\nPrimary=Gun\n\
+             [Gun]\nDamage=50\nROF=30\nRange=6\nWarhead=AP\nOmniFire=yes\n\
+             [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             [CombatDamage]\n{combat}"
+        )))
+        .expect("berzerk fire fixture rules");
+        let mut sim = crate::sim::world::Simulation::new();
+        spawn(
+            &mut sim.substrate.entities,
+            1,
+            "TANK",
+            EntityCategory::Unit,
+            "Soviet",
+            (5, 5),
+        );
+        spawn(
+            &mut sim.substrate.entities,
+            2,
+            "TANK",
+            EntityCategory::Unit,
+            "Soviet",
+            (7, 5),
+        );
+        sim.interner = test_interner();
+        sim.substrate
+            .entities
+            .set_berserk_for_test(1, crate::sim::combat::BerserkState::for_test(berserk, 600));
+        crate::sim::combat::fire_error_world::FireSubject {
+            occupancy: &sim.substrate.occupancy,
+            entities: &sim.substrate.entities,
+            spawn_managers: &sim.substrate.spawn_managers,
+            bombs: &sim.bombs,
+            voxel_anims: &sim.substrate.voxel_anims,
+            interner: &sim.interner,
+            terrain_objects: &sim.terrain_objects,
+            session: &sim.session,
+            alliances: &sim.house_alliances,
+            active_wave_links: &sim.active_wave_links,
+            houses: &sim.houses,
+            terrain: sim.map.resolved_terrain.as_ref(),
+            overlays: sim.map.overlay_grid.as_ref(),
+            power_states: &sim.power_states,
+            rules: &rules,
+            fog: None,
+            firer: sim.substrate.entities.get(1).unwrap(),
+            obj: rules.object("TANK").unwrap(),
+            target: Some(crate::sim::combat::TargetKind::Entity(2)),
+            weapon_index: 0,
+        }
+        .fire_error(true)
+    };
+    assert_ne!(error(true, "", false), FireError::Illegal, "not berzerk");
+    assert_ne!(
+        error(true, "BerzerkTargeting=enemies\n", false),
+        FireError::Illegal,
+        "not berzerk, restricted global"
+    );
+    assert_ne!(
+        error(true, "", true),
+        FireError::Illegal,
+        "the default `all` admits the firer's own house"
+    );
+    assert_eq!(
+        error(true, "BerzerkTargeting=enemies\n", true),
+        FireError::Illegal,
+        "`enemies` refuses the firer's own house"
+    );
+    assert_ne!(
+        error(false, "BerzerkTargeting=enemies\n", true),
+        FireError::Illegal,
+        "Phobos off ignores the global"
+    );
+}
+
 /// Phobos `JumpjetLocomotionClass_Can_Fire`: a Jumpjet in its crash state
 /// (State 5) refuses to fire. The original lets it go on firing, and a flying
 /// one fires either way. The firer here is alive, like a tank that a Magnetron

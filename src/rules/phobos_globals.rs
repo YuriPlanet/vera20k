@@ -8,6 +8,7 @@ use std::hash::{Hash, Hasher};
 
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ini_parser::ini_value::PartialIntPair;
+use crate::rules::phobos_shields::AffectedHouse;
 use crate::util::native_x87::NativeF64Bits;
 
 /// Phobos globals consumed by shrapnel admission and targeting.
@@ -93,6 +94,11 @@ pub struct PhobosGlobals {
     /// removes vanilla's hard-coded ally rejection (`Ext/Techno/ReceiveDamage`
     /// hook `0x701D2E`). `AffectsAllies=no` still filters the target first.
     pub allow_berzerk_on_allies: bool,
+    /// `[CombatDamage] BerzerkTargeting=`, constructor default **all**
+    /// (`Ext/Rules/Body.h:846`, read at `Body.cpp:420`): a berserk firer may
+    /// target only the houses this `AffectedHouse` admits
+    /// (`Ext/Techno/Hooks.Firing.cpp:370`).
+    pub berzerk_targeting: AffectedHouse,
     /// `[General] ForceWeapon.InRange.TechnoOnly=`, constructor default **yes**
     /// (`Ext/Rules/Body.cpp:233`, `Body.h:696`): InRange force-weapon lists
     /// apply to Techno targets only unless set to `no`.
@@ -162,6 +168,7 @@ impl Default for PhobosGlobals {
             build_limit_group_content_if_any_match: false,
             build_limit_group_not_buildable_if_queue_match: false,
             allow_berzerk_on_allies: false,
+            berzerk_targeting: AffectedHouse::ALL,
             force_weapon_in_range_techno_only: true,
             force_weapon_in_range_apply_range_modifiers: false,
             force_aa_weapon_in_range_apply_range_modifiers: false,
@@ -315,6 +322,13 @@ impl PhobosGlobals {
             allow_berzerk_on_allies: combat.map_or(defaults.allow_berzerk_on_allies, |section| {
                 section.read_phobos_bool("AllowBerzerkOnAllies", defaults.allow_berzerk_on_allies)
             }),
+            berzerk_targeting: combat.map_or(defaults.berzerk_targeting, |section| {
+                crate::rules::phobos_shields::read_affected_house(
+                    section,
+                    "BerzerkTargeting",
+                    defaults.berzerk_targeting,
+                )
+            }),
             force_weapon_in_range_techno_only: general.map_or(
                 defaults.force_weapon_in_range_techno_only,
                 |section| {
@@ -459,6 +473,7 @@ impl PhobosGlobals {
         gameplay.build_limit_group_content_if_any_match = false;
         gameplay.build_limit_group_not_buildable_if_queue_match = false;
         gameplay.allow_berzerk_on_allies = false;
+        gameplay.berzerk_targeting = AffectedHouse::ALL;
         gameplay.force_weapon_in_range_techno_only = false;
         gameplay.force_weapon_in_range_apply_range_modifiers = false;
         gameplay.force_aa_weapon_in_range_apply_range_modifiers = false;
@@ -672,6 +687,7 @@ mod tests {
     use super::PhobosGlobals;
     use super::PhobosVisuals;
     use crate::rules::ini_parser::IniFile;
+    use crate::rules::phobos_shields::AffectedHouse;
 
     #[test]
     fn building_guard_retry_delay_reads_single_and_range() {
@@ -700,6 +716,20 @@ mod tests {
                 values: 2,
             })
         );
+    }
+
+    #[test]
+    fn berzerk_targeting_reads_combat_damage_affected_house() {
+        let plain = PhobosGlobals::from_ini(&IniFile::from_str("[CombatDamage]\n"));
+        assert_eq!(plain.berzerk_targeting, AffectedHouse::ALL);
+        let enemies = PhobosGlobals::from_ini(&IniFile::from_str(
+            "[CombatDamage]\nBerzerkTargeting=enemies\n",
+        ));
+        assert_eq!(enemies.berzerk_targeting, AffectedHouse::ENEMIES);
+        let invalid = PhobosGlobals::from_ini(&IniFile::from_str(
+            "[CombatDamage]\nBerzerkTargeting=not-a-house\n",
+        ));
+        assert_eq!(invalid.berzerk_targeting, AffectedHouse::ALL);
     }
 
     #[test]

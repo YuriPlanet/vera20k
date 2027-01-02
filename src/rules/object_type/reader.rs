@@ -879,6 +879,9 @@ impl ObjectType {
             phobos_no_queue_up_to_enter_board_distance: crate::rules::phobos_switch::phobos_read(
                 || section.read_phobos_nullable_int("NoQueueUpToEnter.BoardDistance", None),
             ),
+            phobos_ignore_for_base_center: phobos_read(|| {
+                section.read_phobos_bool("IgnoreForBaseCenter", false)
+            }),
             phobos_invulnerability: crate::rules::phobos_switch::phobos_read(|| {
                 crate::rules::invulnerability_rules::PhobosInvulnerability::parse(section)
             }),

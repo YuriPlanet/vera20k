@@ -82,6 +82,7 @@ pub(crate) struct FirerPart {
     refuses_naval_targeting_cells: bool,
     kratos: bool,
     phobos: bool,
+    berzerk_targeting: crate::rules::phobos_shields::AffectedHouse,
     class: FirerClass,
     frame: i32,
     /// Every link to the target unset: [`Self::facts`] sets them.
@@ -129,6 +130,7 @@ impl FirerPart {
             refuses_crashing: self.refuses_crashing,
             kratos: self.kratos,
             phobos: self.phobos,
+            berzerk_targeting: self.berzerk_targeting,
             class: self.class,
             frame: self.frame,
             weapon_index,
@@ -700,6 +702,7 @@ impl<'a> FireSubject<'a> {
             refuses_crashing: self.rules.refuses_crashing_techno(),
             kratos: self.rules.kratos(),
             phobos: self.rules.phobos(),
+            berzerk_targeting: self.rules.phobos_globals.berzerk_targeting,
             class,
             frame: frame as i32,
             firer: firer_facts,
@@ -1507,6 +1510,24 @@ impl FireQuery for WorldQuery<'_, '_> {
         self.target
             .entity
             .is_some_and(|target| self.house_allied(target.owner(), subject.firer.owner()))
+    }
+
+    fn can_target_berzerk_house(
+        &mut self,
+        flags: crate::rules::phobos_shields::AffectedHouse,
+    ) -> bool {
+        let Some(target) = self.target.entity else {
+            return true;
+        };
+        let subject = self.subject;
+        crate::sim::combat::can_target_house(
+            flags,
+            subject.firer.owner(),
+            target.owner(),
+            subject.houses,
+            subject.alliances,
+            subject.interner,
+        )
     }
 
     #[inline]

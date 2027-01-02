@@ -318,7 +318,49 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
         ],
         fold: fold_phobos_autofire_revenge,
     },
+    DigestPart {
+        tag: "phobos-berzerk-targeting-v1",
+        under: 0x89A5_B05D,
+        keys: &["BerzerkTargeting"],
+        fold: fold_phobos_berzerk_targeting,
+    },
+    DigestPart {
+        tag: "phobos-ignore-for-base-center-v1",
+        under: 0x89A5_B05D,
+        keys: &["IgnoreForBaseCenter"],
+        fold: fold_phobos_ignore_for_base_center,
+    },
 ];
+
+/// Phobos `[CombatDamage] BerzerkTargeting=`: folds only when Phobos plays and
+/// the list differs from the constructor default `all`.
+fn fold_phobos_berzerk_targeting(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if rules.phobos()
+        && rules.phobos_globals.berzerk_targeting
+            != crate::rules::phobos_shields::AffectedHouse::ALL
+    {
+        rules.phobos_globals.berzerk_targeting.hash(hasher);
+    }
+}
+
+/// Phobos `IgnoreForBaseCenter`: per-type exclusion from the House base
+/// centre and the opening-view starting-techno scan. Types without the flag
+/// fold nothing, keeping the digest of rules before this part.
+fn fold_phobos_ignore_for_base_center(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let mut entries: Vec<String> = rules
+        .object_list
+        .iter()
+        .filter(|object| object.phobos_ignore_for_base_center)
+        .map(|object| object.id.to_ascii_uppercase())
+        .collect();
+    entries.sort();
+    if !entries.is_empty() {
+        entries.hash(hasher);
+    }
+}
 
 /// Older rules with ordinary turrets can have allocated but empty voice
 /// slots. They must keep their existing digest. Resolved voice overrides

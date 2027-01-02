@@ -276,6 +276,8 @@ impl Simulation {
                 &self.substrate.entities,
                 &self.session,
                 &self.houses,
+                &self.interner,
+                input.rules,
                 cells.as_ref(),
             )
         } else {
