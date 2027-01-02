@@ -210,6 +210,48 @@ fn spare_spy_car(sim: &Simulation, v: &View, p: &Profiles, s: &ArmyState, u: &Ow
         || available(v, p, s, u, true))
 }
 
+// Include the drive to the agent and the time to board, turn and
+// disembark. Short walks and an agent already at the door stay on foot.
+fn faster_ride(walk: i32, pickup: i32, foot: i32, wheels: i32) -> bool {
+    use vera20k_util::util::fixed_math::ra2_speed_to_leptons_per_frame as pace;
+    let (a, b) = (pace(foot), pace(wheels));
+    walk > 8 && a > 0 && b > a
+        && walk * 256 / a > (walk + pickup) * 256 / b + 90
+}
+
+pub(crate) fn needs_seat(v: &View, p: &Profiles, s: &ArmyState, spy: &Own) -> bool {
+    spy.mission != Some(MissionType::Capture)
+        || s.spy_goals.get(&spy.id).and_then(|&id| v.contact(id)).is_some_and(|e| {
+            distance_sq(spy.cell, e.cell) > 8 * 8
+                && p.get(e.type_id).is_some_and(|g| g.spyable)
+        })
+}
+
+#[test]
+fn a_short_walk_beats_boarding_and_a_distant_empty_car() {
+    assert!(!faster_ride(8, 0, 4, 10));
+    assert!(!faster_ride(20, 40, 4, 10));
+    assert!(!faster_ride(60, 2, 7, 7));
+    assert!(faster_ride(60, 4, 4, 10));
+}
+
+// Keep a long pickup alive while the booked vehicle is actually
+// approaching. Even a moving vehicle cannot keep a failed job forever.
+fn pickup_expired(age: u32, driving: bool, speed: i32) -> bool {
+    let pace = vera20k_util::util::fixed_math::ra2_speed_to_leptons_per_frame(speed.max(0));
+    let deadline = if driving && pace > 0 {
+        (48 * 256 / pace + 150).clamp(450, 1050) as u32
+    } else { 450 };
+    age > deadline
+}
+
+#[test]
+fn only_an_active_long_pickup_can_exceed_the_ordinary_wait() {
+    assert!(pickup_expired(451, false, 6));
+    assert!(!pickup_expired(451, true, 6));
+    assert!(pickup_expired(1051, true, 6));
+}
+
 // A staged spy may have left home before its ride is built.
 fn pickup(sim: &Simulation, v: &View, p: &Profiles, car: &Own, spy: &Own) -> bool {
     let d = distance_sq(car.cell, spy.cell);
@@ -393,19 +435,23 @@ pub(super) fn pickup_pool(
     for (&agent, &goal) in &s.spy_goals {
         let Some(spy) = v.unit(agent).filter(|u| !u.docked && !u.in_team
             && u.disguised_as_enemy && !reserved(s, agent) && !o.held(agent)
-            && u.mission != Some(MissionType::Capture)
+            && needs_seat(v, p, s, u)
             && p.get(u.type_id).is_some_and(|h| h.spy)) else { continue };
         let Some(site) = v.contact(goal).filter(|e| e.hp > 0 && !e.invulnerable
             && v.enemies.contains(&e.owner)) else { continue };
-        if !(guarded(sim, rules, v, p, site) || retry_by_car(v, s, goal))
-            || !unit_reaches(sim, p, spy, site.cell, 4)
-            || sim.interner().object_type(site.type_id, rules).is_none_or(|ty|
+        let rush = guarded(sim, rules, v, p, site) || retry_by_car(v, s, goal);
+        let walk = isqrt(distance_sq(spy.cell, site.cell));
+        if walk <= 5 || sim.interner().object_type(site.type_id, rules).is_none_or(|ty|
                 rewards::offer(sim, rules, v.owner, site.owner, ty, 0).is_none())
         { continue; }
         let mut cars: Vec<_> = v.own.iter().filter(|u| {
             !pool.contains(&u.id) && !resting.contains(&u.id) && !o.held(u.id)
-                && Some(u.id) != mechanic && distance_sq(u.cell, v.base_center) <= 24 * 24
+                && Some(u.id) != mechanic && (distance_sq(u.cell, v.base_center) <= 24 * 24
+                    || distance_sq(u.cell, spy.cell) <= 12 * 12)
                 && p.get(u.type_id).is_some_and(|h| !h.flies && !h.open_topped)
+                && (rush || p.get(spy.type_id).zip(p.get(u.type_id)).is_some_and(|(foot, hull)|
+                    faster_ride(walk, isqrt(distance_sq(u.cell, spy.cell)), foot.speed, hull.speed)))
+                && unit_reaches(sim, p, u, site.cell, 5)
                 && available(v, p, s, u, true) && tech_rides::fits(sim, rules, u, spy)
                 && pickup(sim, v, p, u, spy) && unit_reaches(sim, p, spy, u.cell, 1)
         }).collect();
@@ -531,7 +577,15 @@ pub(crate) fn book_carrier(
                 cash = reward == rewards::Reward::Cash;
                 let patrol = guarded(sim, rules, v, p, e);
                 let walk = reaches(sim, foot, e.cell, 4);
-                rush = walk && (patrol || retry_by_car(v, s, e.id));
+                let pending_ride = !cash && !ty.flies && s.spy_goals.iter().any(|(&agent, &site)| {
+                    if site != e.id || reserved(s, agent) { return false; }
+                    v.unit(agent).is_some_and(|w| w.type_id == rider && !w.in_team && !w.docked
+                        && distance_sq(w.cell, v.base_center) <= 18 * 18
+                        && p.get(rider).is_some_and(|foot| faster_ride(
+                            isqrt(distance_sq(w.cell, e.cell)), isqrt(distance_sq(w.cell, v.base_center)),
+                            foot.speed, ty.speed)))
+                });
+                rush = walk && (patrol || retry_by_car(v, s, e.id) || pending_ride);
                 if patrol && ty.flies
                     || walk && !rush && (!distant || !screened(v, p, v.base_center, e.cell))
                     || !walk && !ty.flies
@@ -556,10 +610,11 @@ pub(crate) fn book_carrier(
             let ready = if spy {
                 let waiting = if rush && !ty.flies {
                     s.spy_goals.iter().filter(|&(&agent, &site)| {
-                        !reserved(s, agent) && v.contact(site).is_some_and(|e|
-                            guarded(sim, rules, v, p, e) || retry_by_car(v, s, site))
+                        !reserved(s, agent) && v.contact(site).is_some_and(|goal|
+                            guarded(sim, rules, v, p, goal) || retry_by_car(v, s, site)
+                                || site == e.id && !cash)
                             && v.unit(agent).is_some_and(|w| w.type_id == rider && !w.in_team
-                                && !w.docked && w.mission != Some(MissionType::Capture))
+                                && !w.docked && needs_seat(v, p, s, w))
                     }).take(2).count()
                 } else { 0 };
                 let free = v.own.iter().filter(|u| u.type_id == id
@@ -1571,7 +1626,12 @@ pub(super) fn manage_raids(
             continue;
         }
         let continue_pickup = launch || (enabled && r.spy && s.mode != Mode::Retreat);
-        if !aboard && (age > 450 || !continue_pickup || rider.is_none() || u.passengers > 0) {
+        let approaching = r.spy && !r.boarded && rider.is_some_and(|w|
+            w.mission == Some(MissionType::Enter)
+                || u.mission == Some(MissionType::Move)
+                    && s.orders.get(&u.id).is_some_and(|o| o.kind == MOVE && o.target == cell_key(w.cell)));
+        let expired = pickup_expired(age, approaching, p.get(u.type_id).map_or(0, |h| h.speed));
+        if !aboard && (expired || !continue_pickup || rider.is_none() || u.passengers > 0) {
             if rider.is_some_and(|w| w.mission == Some(MissionType::Enter))
                 && s.orders
                     .get(&r.passenger)
@@ -2194,7 +2254,15 @@ fn separate_engineers_board_separate_cars_and_spy_lands_outside_the_base() {
             pickup_pool(&sim, &rules, &ground, &p, state, orders, &tuning, &BTreeSet::new())
         };
         assert_eq!(pool(&retry, &orders), BTreeSet::from([3]));
-        assert!(pool(&booking, &orders).is_empty());
+        // The first trip also saves enough time to request a car.
+        // The route still needs to pass the live fire check below.
+        assert_eq!(pool(&booking, &orders), BTreeSet::from([3]));
+        let mut near = ground.own[1].clone();
+        near.cell = ground.seen[0].cell;
+        near.mission = Some(MissionType::Capture);
+        assert!(!needs_seat(&ground, &p, &booking, &near));
+        near.cell = ground.own[1].cell;
+        assert!(needs_seat(&ground, &p, &booking, &near));
         orders.hold(3);
         assert!(pool(&retry, &orders).is_empty());
     }

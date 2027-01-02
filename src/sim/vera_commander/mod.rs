@@ -1782,7 +1782,7 @@ fn think_with_cache(
         !u.in_team && !u.docked && profiles.get(u.type_id).is_some_and(|p| p.spy)
             && !state.army.insertions.iter().any(|r| r.passenger == u.id)
             && (!land_reach || state.army.spy_goals.contains_key(&u.id))
-            && u.mission != Some(crate::rules::mission_data::MissionType::Capture)
+            && army::insertion::needs_seat(&view, profiles, &state.army, u)
             && model::distance_sq(u.cell, view.base_center) <= 24 * 24);
     let prepare_spy = waiting_spy || (spy_window && spy_passenger.is_none())
         || (tuning.next_gen && has_live_spy && money > 0
