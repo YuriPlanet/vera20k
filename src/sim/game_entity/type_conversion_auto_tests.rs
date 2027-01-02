@@ -79,8 +79,9 @@ fn converts_inside_the_health_band() {
     assert!(!converted_after_one_visit("", keys, Some(10), None));
 }
 
-/// `Ext/TechnoType/Body.cpp:1197` swaps a reversed pair; an absent target or
-/// two negative bounds leave the object alone.
+/// `Ext/TechnoType/Body.cpp:1197` only warns about a reversed pair and does
+/// not swap it, so the reversed band never converts; an absent target or two
+/// negative bounds leave the object alone.
 #[test]
 fn disabled_and_reversed_health_bands() {
     assert!(
@@ -92,14 +93,14 @@ fn disabled_and_reversed_health_bands() {
         "both bounds negative disables the arm"
     );
     assert!(
-        converted_after_one_visit(
+        !converted_after_one_visit(
             "",
             "Convert.Health=NEXT\nConvert.Health.AbovePercent=90%\n\
              Convert.Health.BelowPercent=10%\n",
             Some(60),
             None
         ),
-        "a reversed pair is swapped and still converts inside the band"
+        "a reversed pair is not swapped and never converts"
     );
 }
 
@@ -187,5 +188,28 @@ fn disabled_ammo_conversion_arms() {
             Some(0)
         ),
         "a failed bound read keeps the -1 default, leaving no band"
+    );
+}
+
+/// Phobos `TechnoExt::ConvertToType` refuses a conversion to the current
+/// type before any side effects; the shared conversion owner rejects it too.
+#[test]
+fn same_type_conversion_is_rejected() {
+    let rules = rules("", "");
+    let mut sim = Simulation::new();
+    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+    let id = sim
+        .spawn_object("CONV", "Americans", 10, 10, 0, &rules)
+        .expect("CONV spawns");
+    let target = crate::rules::superweapon_type::DeliveryType {
+        category: crate::rules::object_type::ObjectCategory::Vehicle,
+        id: "CONV".to_owned(),
+    };
+    let mut effects = crate::sim::world::FrameEffects::default();
+    assert!(!sim.convert_techno_type(id, &target, &rules, &mut effects));
+    assert_eq!(
+        sim.interner
+            .resolve(sim.entities().get(id).unwrap().type_ref()),
+        "CONV"
     );
 }

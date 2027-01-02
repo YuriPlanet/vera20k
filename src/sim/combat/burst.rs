@@ -106,10 +106,7 @@ pub fn burst_slots_for_shot(
     npatch_fixes: bool,
     alternate_single_burst: bool,
 ) -> i32 {
-    if (npatch_fixes || alternate_single_burst)
-        && category.is_unit()
-        && burst == 1
-    {
+    if (npatch_fixes || alternate_single_burst) && category.is_unit() && burst == 1 {
         2
     } else {
         burst.max(1)
@@ -177,6 +174,7 @@ pub fn update_phobos_recount_burst(
     let rof = rof.wrapping_sub(threshold);
     if let Some((entity, rearm)) = entities.get_mut_with_rearm_timer(id) {
         if rof > 0 {
+            entity.set_charge_turret_delay(rof);
             rearm.start(frame, rof);
         }
         entity.seldom.weapon_burst.reset();

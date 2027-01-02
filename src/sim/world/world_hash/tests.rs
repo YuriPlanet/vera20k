@@ -798,6 +798,25 @@ mod lifecycle_hash_tests {
         });
     }
 
+    /// Phobos `TechnoExt::LastWeaponType` decides RecountBurst's next weapon
+    /// switch; `None` keeps the pre-shot stream, `Some` adds its own domain.
+    #[test]
+    fn phobos_last_weapon_type_changes_state_hash() {
+        let mut sim = Simulation::new();
+        sim.substrate
+            .entities
+            .insert(GameEntity::test_default(1, "MTNK", "Americans", 5, 5));
+        let weapon = sim.interner.intern("Gun");
+        let before = sim.state_hash();
+        sim.substrate
+            .entities
+            .get_mut(1)
+            .expect("fixture entity")
+            .seldom
+            .phobos_last_weapon_type = Some(weapon);
+        assert_ne!(before, sim.state_hash());
+    }
+
     #[test]
     fn custom_foundation_geometry_changes_state_hash_despite_equal_names() {
         let _ares = crate::rules::ares_switch::read_ares_way(true);
@@ -991,7 +1010,9 @@ mod mission_authority_hash_tests {
             .entities
             .insert(GameEntity::test_default(1, "ORCA", "Americans", 5, 5));
         if let Some(attitude) = attitude {
-            sim.substrate.entities.set_kratos_aircraft_attitude(1, attitude);
+            sim.substrate
+                .entities
+                .set_kratos_aircraft_attitude(1, attitude);
         }
         sim.state_hash()
     }
@@ -1006,16 +1027,22 @@ mod mission_authority_hash_tests {
             hash_with_kratos_attitude(Some(KratosAircraftAttitude::setup([1, 2, 3], 4))),
             "level attitude folds nothing"
         );
-        let active = hash_with_kratos_attitude(Some(
-            KratosAircraftAttitude::from_radians(-0.2, -0.3, [1, 2, 3], 4),
-        ));
+        let active = hash_with_kratos_attitude(Some(KratosAircraftAttitude::from_radians(
+            -0.2,
+            -0.3,
+            [1, 2, 3],
+            4,
+        )));
         assert_ne!(absent, active, "active attitude folds 0x3a71");
         // A different type_ref folds differently.
         assert_ne!(
             active,
-            hash_with_kratos_attitude(Some(
-                KratosAircraftAttitude::from_radians(-0.2, -0.3, [1, 2, 3], 7)
-            )),
+            hash_with_kratos_attitude(Some(KratosAircraftAttitude::from_radians(
+                -0.2,
+                -0.3,
+                [1, 2, 3],
+                7
+            ))),
             "type_ref reaches the fold"
         );
     }

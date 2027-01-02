@@ -2330,11 +2330,7 @@ fn emit_admitted_fire_with_launch(
                     entity.seldom.phobos_last_weapon_type,
                     entity.seldom.weapon_burst.index(),
                     entity.phobos_rof_multiplier(),
-                    world
-                        .substrate
-                        .entities
-                        .last_fire_frame_at(slot)
-                        .frame(),
+                    world.substrate.entities.last_fire_frame_at(slot).frame(),
                 ))
             })
             .unwrap_or((None, 0, 1.0, 0));
@@ -2357,6 +2353,7 @@ fn emit_admitted_fire_with_launch(
                         .entities
                         .get_mut_with_rearm_timer(snap.stable_id)
                     {
+                        entity.set_charge_turret_delay(rof);
                         rearm.start(frame, rof);
                         entity.seldom.weapon_burst.reset();
                         entity.seldom.phobos_last_weapon_type = Some(weapon_ref);

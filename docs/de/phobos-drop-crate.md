@@ -50,8 +50,8 @@ Auswahl liest.
 VERA portiert den Zerstörungshaken als
 `Simulation::drop_crate_on_destruction` (`src/sim/phobos_drop_crate.rs`), aufgerufen
 aus `Simulation::record_the_kill` vor der Tötungsbuchhaltung – der Position
-`0x702E4E`. Er bildet die Ring-Suche über `Simulation::place_crate_at` (denselben
-`place_crate`-Eigentümer) nach. Der Haken läuft nur, solange `RuleSet::phobos()`
+`0x702E4E`. Er bildet die Ring-Suche über denselben `sim::crates::place_crate`-Eigentümer
+nach. Der Haken läuft nur, solange `RuleSet::phobos()`
 wahr ist; bei `[General] Phobos=no` leert der Ladepfad
 `ObjectType::phobos_techno_extras`, und der Digest-Teil `phobos-drop-crate-v1`
 nennt `DropCrate` und faltet den Slot jedes Typs, während Phobos spielt. Die

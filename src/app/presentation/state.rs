@@ -471,9 +471,7 @@ impl MatchPresentationState {
         (self.colors.house_color_map(), self.sidebar.gadgets_mut())
     }
 
-    pub fn in_game_options(
-        &self,
-    ) -> &crate::ui::shell::in_game_options_state::InGameOptionsState {
+    pub fn in_game_options(&self) -> &crate::ui::shell::in_game_options_state::InGameOptionsState {
         self.toggles.in_game_options()
     }
 
@@ -493,10 +491,7 @@ impl MatchPresentationState {
     }
 
     /// Capture the current home frame before a draw (and the debug world copy).
-    pub(crate) fn ensure_frame(
-        &mut self,
-        host: &mut crate::app::match_runtime::sim_host::SimHost,
-    ) {
+    pub(crate) fn ensure_frame(&mut self, host: &mut crate::app::match_runtime::sim_host::SimHost) {
         self.effects.frame_cache_mut().ensure_frame(host);
     }
 
@@ -728,7 +723,10 @@ impl MatchPresentationState {
     }
 
     /// Disjoint borrows for `build_instances::prepare_minimap` playfield reconcile.
-    #[allow(clippy::too_many_arguments, reason = "forwards minimap playfield reconcile inputs")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "forwards minimap playfield reconcile inputs"
+    )]
     pub(crate) fn reconcile_minimap_playfield(
         &mut self,
         gpu: &crate::render::gpu::GpuContext,
@@ -737,10 +735,9 @@ impl MatchPresentationState {
         playfield_bounds: Option<crate::map::playfield::PlayfieldBounds>,
         playfield_revision: u64,
     ) {
-        if let (Some(minimap), Some(grid)) = (
-            self.radar.minimap_mut(),
-            self.map_view.terrain_grid(),
-        ) {
+        if let (Some(minimap), Some(grid)) =
+            (self.radar.minimap_mut(), self.map_view.terrain_grid())
+        {
             minimap.reconcile_playfield(
                 gpu,
                 grid,
@@ -790,10 +787,7 @@ impl MatchPresentationState {
     /// Disjoint borrows for `build_instances` left SW bar build.
     pub(crate) fn left_sw_bar_build_parts_mut(
         &mut self,
-    ) -> (
-        &mut SidebarPresentation,
-        &MatchAtlases,
-    ) {
+    ) -> (&mut SidebarPresentation, &MatchAtlases) {
         (&mut self.sidebar, &self.atlases)
     }
 
@@ -819,7 +813,11 @@ impl MatchPresentationState {
     /// Disjoint borrows for `entity_atlases` miss check and growth start.
     pub(crate) fn atlas_sync_parts_mut(
         &mut self,
-    ) -> (&mut MatchAtlases, &HouseColorPresentation, &MapTerrainPresentation) {
+    ) -> (
+        &mut MatchAtlases,
+        &HouseColorPresentation,
+        &MapTerrainPresentation,
+    ) {
         (&mut self.atlases, &self.colors, &self.map_view)
     }
 
@@ -890,7 +888,7 @@ impl MatchPresentationState {
     }
 
     /// Phobos `[Phobos] PriorityDeployFiltering=`: the deploy key's
-    /// `LowDeployPriority` client switch.
+    /// high/low deploy-priority client switch.
     pub fn priority_deploy_filtering(&self) -> bool {
         self.toggles.priority_deploy_filtering()
     }
@@ -901,10 +899,7 @@ impl MatchPresentationState {
     }
 
     /// Install the loaded weeds-counter art.
-    pub fn set_weeds_counter_ui(
-        &mut self,
-        ui: crate::rules::phobos_weeds_counter::WeedsCounterUi,
-    ) {
+    pub fn set_weeds_counter_ui(&mut self, ui: crate::rules::phobos_weeds_counter::WeedsCounterUi) {
         self.toggles.set_weeds_counter_ui(ui);
     }
 

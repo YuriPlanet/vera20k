@@ -17,8 +17,8 @@ animations. The behavior is `FootExt::UpdateTiberiumEater`
 | `TiberiumEater.AmountPerCell=` | `Valueable<int>` | `0` |
 | `TiberiumEater.Cell0=`, `Cell1`, ... | `Nullable<Vector2D<int>>` list | one `(0,0)` cell |
 | `TiberiumEater.Display=` | `Valueable<bool>` | `yes` |
-| `TiberiumEater.Display.Houses=` | `Valueable<AffectedHouse>` | `all` |
-| `TiberiumEater.Display.Offset=` | `Valueable<Point2D>` | `0,0` |
+| `TiberiumEater.DisplayToHouse=` | `Valueable<AffectedHouse>` | `all` |
+| `TiberiumEater.DisplayOffset=` | `Valueable<Point2D>` | `0,0` |
 | `TiberiumEater.Anims=` | `ValueableVector<AnimTypeClass*>` | empty |
 | `TiberiumEater.Anims.Tiberium0=` ... `Tiberium3=` | `NullableVector<AnimTypeClass*>` | unset |
 | `TiberiumEater.AnimMove=` | `Valueable<bool>` | `yes` |
@@ -70,8 +70,8 @@ exposes the optional object as `ObjectType::phobos_tiberium_eater`.
   sets the active flag even when the rounded value is zero.
 - **Floating label.** When `Display=yes` and the label is visible to the local
   player, `FlyingStrings::AddMoneyString` emits a non-zero value at the cell's
-  world coordinates with `Z = max(object Z, cell Z)`, `Display.Houses` and
-  `Display.Offset`. The simulation emits the formed `BountyText` with the house
+  world coordinates with `Z = max(object Z, cell Z)`, `TiberiumEater.DisplayToHouse`
+  and `TiberiumEater.DisplayOffset`. The simulation emits the formed `BountyText` with the house
   filter, owner, offset and coordinates; the client `FlyingCredits` channel
   applies the shroud, house-filter and Hidden visual-character checks.
 - **Animations.** The list is `Anims.Tiberium<tiberium index>` when set, else
@@ -97,9 +97,13 @@ exposes the optional object as `ObjectType::phobos_tiberium_eater`.
   auto-conversion arms.
 - `Seldom::tiberium_eater_timer` stores the countdown in the entity save and is
   folded into the world hash only when non-default. Save layout
-  `0xB5A1_0EB6` appends `ProcessedType::phobos_tiberium_eater` and
-  `Seldom::tiberium_eater_timer`; older saves migrate with the optional object
-  unset and an unstarted timer.
+  `0xB5A1_0EB6` appends `ProcessedType::phobos_tiberium_eater`,
+  `Seldom::phobos_last_weapon_type`, `Seldom::phobos_drop_crate`,
+  `Seldom::phobos_drop_crate_type` (both filled `-1`) and
+  `Seldom::tiberium_eater_timer` (filled unstarted); older saves migrate with
+  the optional object unset, no last weapon, drop-crate overrides unset and an
+  unstarted timer. The merged layout `0xEA5A_0CDF` follows both this writer and
+  the Phobos warhead writer.
 - Digest part `phobos-tiberium-eater-v1` is appended to `LATER_PARTS` under
   layout `0xB5A1_0EB6`, names the `TiberiumEater.*` keys and folds every type
   carrying the optional object while Phobos plays.

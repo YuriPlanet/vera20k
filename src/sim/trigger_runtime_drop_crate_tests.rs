@@ -31,12 +31,11 @@ Strength=100
 ";
 
 fn fixture(gift_keys: &str, actions: &str) -> (Simulation, crate::rules::ruleset::RuleSet) {
-    let rules = crate::rules::ruleset::RuleSet::from_ini(
-        &crate::sim::arena_fixture::clear_ground_ini(&format!(
-            "{RULES}{gift_keys}\n[General]\nPhobos=yes\n"
-        )),
-    )
-    .expect("drop-crate rules");
+    let rules =
+        crate::rules::ruleset::RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+            &format!("{RULES}{gift_keys}\n[General]\nPhobos=yes\n"),
+        ))
+        .expect("drop-crate rules");
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 11);
     sim.intern_rule_type_ids(&rules);
     sim.resolve_type_handles(&rules);
@@ -129,8 +128,7 @@ fn action_600_retypes_the_crate_of_a_tagged_techno() {
             .entities
             .get(victim)
             .unwrap()
-            .seldom
-            .phobos_drop_crate,
+            .phobos_drop_crate(),
         1
     );
     assert_eq!(
@@ -138,8 +136,7 @@ fn action_600_retypes_the_crate_of_a_tagged_techno() {
             .entities
             .get(victim)
             .unwrap()
-            .seldom
-            .phobos_drop_crate_type,
+            .phobos_drop_crate_type(),
         powerup
     );
 
@@ -180,8 +177,7 @@ fn action_600_with_zero_suppresses_the_type_key() {
             .entities
             .get(victim)
             .unwrap()
-            .seldom
-            .phobos_drop_crate,
+            .phobos_drop_crate(),
         0
     );
 
@@ -214,8 +210,7 @@ fn action_600_leaves_an_untagged_techno_on_its_type_key() {
             .entities
             .get(tagged)
             .unwrap()
-            .seldom
-            .phobos_drop_crate,
+            .phobos_drop_crate(),
         1
     );
     assert_eq!(
@@ -223,8 +218,7 @@ fn action_600_leaves_an_untagged_techno_on_its_type_key() {
             .entities
             .get(plain)
             .unwrap()
-            .seldom
-            .phobos_drop_crate,
+            .phobos_drop_crate(),
         -1,
         "the untagged object keeps the unset instance value"
     );

@@ -47,8 +47,8 @@ powerup byte the pickup reads as its stored selection.
 VERA ports the destruction hook as
 `Simulation::drop_crate_on_destruction` (`src/sim/phobos_drop_crate.rs`),
 called from `Simulation::record_the_kill` before the kill bookkeeping — the
-`0x702E4E` position. It reproduces the ring scan over
-`Simulation::place_crate_at` (the same `place_crate` owner). The hook runs only
+`0x702E4E` position. It reproduces the ring scan over the same `sim::crates::place_crate`
+owner. The hook runs only
 while `RuleSet::phobos()` is true; with `[General] Phobos=no` the loading
 branch clears `ObjectType::phobos_techno_extras`, and the digest part
 `phobos-drop-crate-v1` names `DropCrate` and folds every type's slot while

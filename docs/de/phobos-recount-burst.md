@@ -28,7 +28,8 @@ den Globalwert.
   `Burst != 0`, und `LastFireBulletFrame + max(ROF, 30)` vergangen: der Index
   wird zurückgesetzt. Die restliche ROF ist
   `trunc(index / burst * ROF * ROFMultiplier) - max(ROF, 30)`; ist sie positiv,
-  startet der Nachladetimer damit.
+  schreibt der Hook `ChargeTurretDelay = rof` und startet den Nachladetimer
+  damit.
 - `TechnoClass_FireAt_UpdateWeaponType` (`Ext/Techno/Hooks.Firing.cpp:609-633`,
   Hook `0x6FDD7D`): vor der InLimbo-Ablehnung von FireAt wird bei aktivem
   `RecountBurst`, gewechseltem Waffenabschnitt und Burst-Index ungleich null
@@ -51,8 +52,8 @@ den Globalwert.
 
 ## Kompatibilitätshinweise
 
-- Das Nachladen startet nur den Timer, entsprechend dem direkten
-  `RearmTimer.Start`-Aufruf des Phobos-Hooks; ChargeTurret-Verzögerungen und
-  das Tarnungs-Latch während des Nachladens bleiben unberührt.
+- Das Nachladen schreibt `ChargeTurretDelay = rof` und startet den Timer,
+  entsprechend beiden Phobos-Hook-Stellen; `ChargeTurretTimer` und das
+  Tarnungs-Latch während des Nachladens bleiben unberührt.
 - Der Waffenwechsel-Zweig speichert die Waffe auch bei ausgeschaltetem
   `RecountBurst`, wie der Hook.

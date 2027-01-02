@@ -560,9 +560,12 @@ impl Simulation {
         // 0x0071B110..0x0071B13A: a building marks its House's power, then
         // forces its independent online latch off and freezes its slot anims
         // (`0x004521C0`), then marks the House's Super passes.
-        if let Some(owner) = self.substrate.entities.get(target).and_then(|entity| {
-            (entity.category().is_structure()).then_some(entity.owner())
-        }) {
+        if let Some(owner) = self
+            .substrate
+            .entities
+            .get(target)
+            .and_then(|entity| (entity.category().is_structure()).then_some(entity.owner()))
+        {
             Self::invalidate_house_power(&self.houses, &mut self.power_states, owner, false); //71B126, before release
             self.substrate.set_building_online_for_temporal(
                 target,
@@ -947,7 +950,8 @@ impl Simulation {
                 // Phobos `TemporalClass_AI` hook at `0x71A88D`:
                 // `UpdateRearmInTemporal` holds the target's timers while the
                 // warp is still running.
-                self.update_rearm_in_temporal(target, rules);
+                let frame = self.session.binary_frame() as i32;
+                self.update_rearm_in_temporal(target, rules, frame);
             }
             return;
         }
@@ -1180,7 +1184,9 @@ fn temporal_owner_weapon<'r>(
     let (entity, hot) = entities.get_with_hot(attacker)?;
     let object = interner.object_type(entity.type_ref(), rules)?;
     let facts = crate::sim::combat::combat_weapon::attacker_facts_with_gattling_stage(
-        entity, hot.mission(), object,
+        entity,
+        hot.mission(),
+        object,
         entities.gattling(attacker).stage(),
     );
     let index = crate::sim::combat::combat_weapon::what_weapon_should_i_use(

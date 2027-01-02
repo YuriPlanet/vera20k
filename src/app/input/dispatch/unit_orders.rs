@@ -492,11 +492,14 @@ pub(super) fn deploy_key_commands(
 }
 
 /// [`deploy_key_commands`] with the client switch for the Phobos
-/// `LowDeployPriority` hook at `0x730D0F`
-/// (`Ext/Techno/Hooks.Misc.cpp:931-956`): a low-priority object is dropped
-/// from a multi-object deploy when the selection also holds one that is not
-/// low priority. A selection of low-priority objects alone, or of one object,
-/// is never filtered.
+/// `ProcessDeployCommand_DeployFilter` hook at `0x730D0F`
+/// (`Ext/Techno/Hooks.Misc.cpp:941-993`): for a multi-object selection, the
+/// whole raw selection gives every selected techno's `HighDeployPriority` /
+/// `LowDeployPriority` rank (high 1, normal 0, all-low -1). `DeployForbidTypes`
+/// always blocks an object when another selected type is listed. With
+/// `[Phobos] PriorityDeployFiltering=yes`, a high rank deploys only
+/// high-priority objects and any non-negative rank drops low-priority objects.
+/// A single-object selection is never filtered.
 pub(super) fn deploy_key_commands_filtered(
     sim: &crate::sim::world::Simulation,
     rules: Option<&crate::rules::ruleset::RuleSet>,
@@ -537,13 +540,7 @@ pub(super) fn deploy_key_commands_filtered(
         }
     }
     let mixed = found_deployed && found_undeployed;
-    // Phobos `LowDeployPriority`: only a multi-object selection is filtered,
-    // and only when some selected object is not low priority.
-    let mixed_priority = priority_deploy_filtering
-        && selection.len() > 1
-        && selection
-            .iter()
-            .any(|&id| low_deploy_priority(sim, rules, id) == Some(false));
+    let priority = deploy_priority_snapshot(sim, rules, selection);
     selected
         .filter(|&id| {
             rules.is_none_or(|rules| {
@@ -553,26 +550,95 @@ pub(super) fn deploy_key_commands_filtered(
             }) && sim.entities().get(id).is_some()
                 && !sim.entities().berserk_is_active(id)
                 && !(mixed && deployed(id) == Some(true))
-                && !(mixed_priority && low_deploy_priority(sim, rules, id) == Some(true))
+                && !deploy_filter_skips(sim, rules, &priority, id, priority_deploy_filtering)
         })
         .filter_map(|id| deploy_key_command_with(sim, &control, rules, id, local_owner))
         .collect()
 }
 
-/// Phobos `LowDeployPriority=` (`Ext/TechnoType/Body.cpp:767`): whether the
-/// type asks the deploy key to skip it among higher-priority objects. An
-/// existing object whose type is missing from the rules keeps the native
-/// default `no`.
-fn low_deploy_priority(
+/// The hook's per-frame selection facts over the raw ordered selection:
+/// every selected techno type's ID and the highest priority rank. Phobos
+/// caches this per frame from `ObjectClass::CurrentObjects`; recomputing it
+/// from the same selection is equivalent and keeps no hidden frame state.
+struct DeployPrioritySnapshot {
+    active: bool,
+    selected_types: Vec<String>,
+    rank: i8,
+}
+
+fn deploy_priority_snapshot(
     sim: &crate::sim::world::Simulation,
     rules: Option<&crate::rules::ruleset::RuleSet>,
+    selection: &[u64],
+) -> DeployPrioritySnapshot {
+    let mut snapshot = DeployPrioritySnapshot {
+        active: selection.len() > 1 && rules.is_some(),
+        selected_types: Vec::new(),
+        rank: -1,
+    };
+    let Some(rules) = rules else {
+        return snapshot;
+    };
+    if !snapshot.active {
+        return snapshot;
+    }
+    for &id in selection {
+        let Some(entity) = sim.entities().get(id) else {
+            continue;
+        };
+        let Some(object) = sim.interner().object_type(entity.type_ref(), rules) else {
+            continue;
+        };
+        let type_id = object.id.to_ascii_uppercase();
+        if !snapshot.selected_types.contains(&type_id) {
+            snapshot.selected_types.push(type_id);
+        }
+        if object.phobos_high_deploy_priority {
+            snapshot.rank = 1;
+        } else if snapshot.rank < 0 && !object.phobos_low_deploy_priority {
+            snapshot.rank = 0;
+        }
+    }
+    snapshot
+}
+
+/// `ProcessDeployCommand_DeployFilter` (`Ext/Techno/Hooks.Misc.cpp:941-993`):
+/// `DeployForbidTypes` applies regardless of `PriorityDeployFiltering`, while
+/// the rank rules run only when the client switch is on.
+fn deploy_filter_skips(
+    sim: &crate::sim::world::Simulation,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    priority: &DeployPrioritySnapshot,
     id: u64,
-) -> Option<bool> {
-    let entity = sim.entities().get(id)?;
-    let priority = rules
-        .and_then(|rules| sim.interner().object_type(entity.type_ref(), rules))
-        .is_some_and(|object| object.phobos_low_deploy_priority);
-    Some(priority)
+    priority_deploy_filtering: bool,
+) -> bool {
+    if !priority.active {
+        return false;
+    }
+    let Some(rules) = rules else {
+        return false;
+    };
+    let Some(entity) = sim.entities().get(id) else {
+        return false;
+    };
+    let Some(object) = sim.interner().object_type(entity.type_ref(), rules) else {
+        return false;
+    };
+    if object.phobos_deploy_forbid_types.iter().any(|forbidden| {
+        priority
+            .selected_types
+            .iter()
+            .any(|selected| selected.eq_ignore_ascii_case(forbidden))
+    }) {
+        return true;
+    }
+    if !priority_deploy_filtering {
+        return false;
+    }
+    if priority.rank > 0 && !object.phobos_high_deploy_priority {
+        return true;
+    }
+    object.phobos_low_deploy_priority && priority.rank >= 0
 }
 
 /// The deploy walk's deployer state: a `Deployer=` infantryman

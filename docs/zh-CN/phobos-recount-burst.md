@@ -18,7 +18,7 @@ Phobos 在 `Ext/Rules/Body.cpp:382`（`Ext/Rules/Body.h:803`）读取全局键�
 
 ## 行为
 
-- `TechnoExt::UpdateRecountBurst`（`Ext/Techno/Body.Update.cpp:544-566`，在 `:22` 的 `OnEarlyUpdate` 调用）：启用、无当前目标、保留的连发索引非零且上次记录的武器 `Burst != 0`，并且 `LastFireBulletFrame + max(ROF, 30)` 已过去时重置索引。剩余 ROF 为 `trunc(index / burst * ROF * ROFMultiplier) - max(ROF, 30)`；为正时按它启动装填计时器。
+- `TechnoExt::UpdateRecountBurst`（`Ext/Techno/Body.Update.cpp:544-566`，在 `:22` 的 `OnEarlyUpdate` 调用）：启用、无当前目标、保留的连发索引非零且上次记录的武器 `Burst != 0`，并且 `LastFireBulletFrame + max(ROF, 30)` 已过去时重置索引。剩余 ROF 为 `trunc(index / burst * ROF * ROFMultiplier) - max(ROF, 30)`；为正时写入 `ChargeTurretDelay = rof` 并按它启动装填计时器。
 - `TechnoClass_FireAt_UpdateWeaponType`（`Ext/Techno/Hooks.Firing.cpp:609-633`，挂钩 `0x6FDD7D`）：在 FireAt 的 InLimbo 拒绝之前，若 `RecountBurst` 开启且本次发射的武器节与保存的上次武器不同、连发索引非零，则按上次武器重新计算索引。剩余 `trunc(index / burst * ROF * ROFMultiplier) - (frame - lastFireFrame)` 为正时重新装填并返回、不发射；否则重置索引。每次调用都会保存当前武器节。
 
 ## VERA20K 中的归属
@@ -31,5 +31,5 @@ Phobos 在 `Ext/Rules/Body.cpp:382`（`Ext/Rules/Body.h:803`）读取全局键�
 
 ## 兼容说明
 
-- 重新装填只启动计时器，对应 Phobos 挂钩直接调用 `RearmTimer.Start`；不处理 ChargeTurret 延迟或装填中隐身锁存。
+- 正剩余时间会写入 `ChargeTurretDelay = rof` 并启动装填计时器，对应 Phobos 两处挂钩；不改动 `ChargeTurretTimer` 或装填中隐身锁存。
 - 即使 `RecountBurst` 关闭，换武器分支仍会保存武器节，与挂钩一致。

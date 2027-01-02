@@ -1108,30 +1108,6 @@ pub(crate) fn sync_shield_to_another(
     dropped_anims
 }
 
-impl Simulation {
-    /// Deferred deploy/undeploy handoff: the caller already owns the frame,
-    /// so this hands the entity store and interner to the owner function.
-    pub(crate) fn sync_shield_to_another(
-        &mut self,
-        frame: i32,
-        from: u64,
-        to: u64,
-        rules: &RuleSet,
-    ) {
-        let dropped_anims = sync_shield_to_another(
-            &mut self.substrate.entities,
-            &self.interner,
-            frame,
-            from,
-            to,
-            rules,
-        );
-        for anim in dropped_anims {
-            self.scalar_delete_anim(anim);
-        }
-    }
-}
-
 fn clear_source_building_shield(entities: &mut crate::sim::entity_store::EntityStore, id: u64) {
     // The source no longer owns the shield it handed over (the Building's
     // pointer is nulled natively; the Unit is about to UnInit), so its

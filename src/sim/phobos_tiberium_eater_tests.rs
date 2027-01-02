@@ -167,8 +167,8 @@ fn eating_reduces_the_cell_and_credits_value_with_multiplier() {
 fn display_emits_bounty_text_with_filter_offset_and_skips_zero_or_disabled() {
     let mut scene = make_scene(
         "TiberiumEater.TransDelay=0\nTiberiumEater.AmountPerCell=3\n\
-         TiberiumEater.Display=yes\nTiberiumEater.Display.Houses=owner,enemies\n\
-         TiberiumEater.Display.Offset=7,-9\n",
+         TiberiumEater.Display=yes\nTiberiumEater.DisplayToHouse=owner,enemies\n\
+         TiberiumEater.DisplayOffset=7,-9\n",
         ResourceType::Ore,
         6,
     );

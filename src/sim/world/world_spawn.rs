@@ -358,10 +358,7 @@ impl Simulation {
                 // Full_Init687AA7 completes UnitReadINI743664 before entering
                 // Aircraft41B110. Generated rows preconsume construction and
                 // do not run this authored Unit reader a second time.
-                if generated.is_none()
-                    && !unit_reader_finished
-                    && !map_ent.category.is_unit()
-                {
+                if generated.is_none() && !unit_reader_finished && !map_ent.category.is_unit() {
                     link_authored_unit_followers(&mut self.substrate.entities, &follows);
                     unit_reader_finished = true;
                 }
@@ -954,9 +951,8 @@ fn constructed_upgrade_host(
         );
     }
     Some(
-        Simulation::map_coord_cell(&map.resolved_terrain, x, y).and_then(|cell| {
-            building_upgrade_host_at(occupancy, entities, cell, game_active)
-        }),
+        Simulation::map_coord_cell(&map.resolved_terrain, x, y)
+            .and_then(|cell| building_upgrade_host_at(occupancy, entities, cell, game_active)),
     )
 }
 
@@ -1813,12 +1809,12 @@ impl Simulation {
             registry,
             effects,
         )?;
-        let Some((owner, building)) = self.substrate.entities.get(result).map(|entity| {
-            (
-                entity.owner(),
-                entity.category().is_structure(),
-            )
-        }) else {
+        let Some((owner, building)) = self
+            .substrate
+            .entities
+            .get(result)
+            .map(|entity| (entity.owner(), entity.category().is_structure()))
+        else {
             return Some(result);
         };
         if building {
@@ -2278,9 +2274,13 @@ impl Simulation {
         if let Some(object) = obj {
             hot.stamp_mover_facts(MoverFacts::stamp(object));
         }
-        substrate
-            .entities
-            .insert_with_hot_and_voxel_recoil(ge, hot, voxel_recoil, invulnerability, parasite);
+        substrate.entities.insert_with_hot_and_voxel_recoil(
+            ge,
+            hot,
+            voxel_recoil,
+            invulnerability,
+            parasite,
+        );
         // Constructor completion and tracking keep looking up this actor.
         substrate.entities.focus(stable_id);
         if let Some(object) = obj
@@ -2388,10 +2388,7 @@ impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn unlimbo(&mut self, ge: GameEntity) -> (u64, RevealOutcome) {
         let position = ge.position;
-        let hot = crate::sim::entity_store::HotRow::constructed(
-            ge.construction_frame_hint(),
-            100,
-        );
+        let hot = crate::sim::entity_store::HotRow::constructed(ge.construction_frame_hint(), 100);
         let stable_id = Self::store_spawned_limbo(
             &mut self.substrate,
             &mut self.houses,
@@ -3518,7 +3515,11 @@ impl Simulation {
                     now,
                 )
             {
-                crate::sim::movement::drive_do_turn(body_facing, u16::from(deploy_facing) << 8, now);
+                crate::sim::movement::drive_do_turn(
+                    body_facing,
+                    u16::from(deploy_facing) << 8,
+                    now,
+                );
             }
             self.transmit_object_message_to_contact(
                 stable_id,
@@ -3654,21 +3655,22 @@ impl Simulation {
             destination_voxel_recoil,
             destination_parasite,
         )) = construct_runtime_techno(
-                &mut self.substrate,
-                &mut self.interner,
-                &self.session,
-                self.object_placement_scope.depth(),
-                &mut self.scenario_rng,
-                &mut self.native_unique_ids,
-                &self.houses,
-                &yard_type,
-                owner_id,
-                rx,
-                ry,
-                0,
-                z,
-                rules,
-            ) else {
+            &mut self.substrate,
+            &mut self.interner,
+            &self.session,
+            self.object_placement_scope.depth(),
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &self.houses,
+            &yard_type,
+            owner_id,
+            rx,
+            ry,
+            0,
+            z,
+            rules,
+        )
+        else {
             //739A77..739AA7 restores locomotor head bits before Mark(DOWN).
             locomotor_mark_all_occupation_bits(
                 &mut self.substrate,
@@ -3979,12 +3981,18 @@ impl Simulation {
         self.raise_module_event(rules, frame_effects, birth);
         // Phobos `ShieldClass::SyncShieldToAnother` moves the MCV's shield
         // onto the yard before the source unit is uninitialized.
-        self.sync_shield_to_another(
-            self.session.binary_frame() as i32,
+        let frame = self.session.binary_frame() as i32;
+        let dropped_anims = crate::sim::shield::sync_shield_to_another(
+            &mut self.substrate.entities,
+            &self.interner,
+            frame,
             stable_id,
             new_sid,
             rules,
         );
+        for anim in dropped_anims {
+            self.scalar_delete_anim(anim);
+        }
         // Move any attached trigger tag onto the deployed building before the
         // source vehicle is uninitialized.
         self.trigger_runtime.move_object_tag(stable_id, new_sid);
@@ -4196,7 +4204,18 @@ impl Simulation {
             .collect();
         // Phobos `ShieldClass::SyncShieldToAnother` moves the yard's shield
         // onto the unit before the building is limbod.
-        self.sync_shield_to_another(self.session.binary_frame() as i32, sid, new_sid, rules);
+        let frame = self.session.binary_frame() as i32;
+        let dropped_anims = crate::sim::shield::sync_shield_to_another(
+            &mut self.substrate.entities,
+            &self.interner,
+            frame,
+            sid,
+            new_sid,
+            rules,
+        );
+        for anim in dropped_anims {
+            self.scalar_delete_anim(anim);
+        }
         // `techno_limbo` runs the pointer-expiry sweep, which drops the yard's
         // capture node and marks attached anims inactive. When Phobos is active,
         // preserve the capture node and detach the mind-control ring before

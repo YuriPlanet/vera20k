@@ -20,10 +20,12 @@ Ammo.AutoConvertMaximumAmount=-1   ; Valueable<int>, negative means unbounded
 ## Behavior
 
 - **Health arm** (`Ext/Foot/Body.cpp:909-927`, `Ext/Techno/Body.cpp:752-759`):
-  both bounds negative disables the arm. `Above > Below` is swapped at read
-  time (`Ext/TechnoType/Body.cpp:1197`). With the type resolved, the Foot
-  converts when `(hp > 0 ? ratio > Above : ratio >= Above) && ratio <= Below`;
-  a zero health with zero Strength is inside the band.
+  both bounds negative disables the arm. `Above > Below` is not swapped: the
+  reader only warns that no conversion will occur
+  (`Ext/TechnoType/Body.cpp:1197`). With the type resolved, the Foot converts
+  when `(hp > 0 ? ratio > Above : ratio >= Above) && ratio <= Below`; a
+  reversed pair therefore never converts. A zero health with zero Strength is
+  inside the band.
 - **Ammo arm** (`Ext/Foot/Body.cpp:888-909`): both amounts negative disables
   the arm; the type's own `Ammo=` must be positive; the instance ammo count
   must satisfy `(min < 0 || ammo >= min) && (max < 0 || ammo <= max)`. A
@@ -37,8 +39,8 @@ Ammo.AutoConvertMaximumAmount=-1   ; Valueable<int>, negative means unbounded
 
 ## Where VERA20K owns it
 
-- `rules::phobos_convert::PhobosConvert` holds all six per-type fields and
-  swaps a reversed health pair during parsing;
+- `rules::phobos_convert::PhobosConvert` holds all six per-type fields and keeps
+  a reversed health pair as authored, leaving an empty band;
   `ObjectType::phobos_convert` exposes them.
 - `Simulation::phobos_ammo_auto_convert` and
   `Simulation::phobos_health_auto_convert` in

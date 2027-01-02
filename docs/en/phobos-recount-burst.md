@@ -26,7 +26,8 @@ global.
   retained burst index with a recorded last weapon of `Burst != 0`, and
   `LastFireBulletFrame + max(ROF, 30)` elapsed: the index resets. The remaining
   ROF is `trunc(index / burst * ROF * ROFMultiplier) - max(ROF, 30)`; when
-  positive the rearm timer starts for it.
+  positive it writes `ChargeTurretDelay = rof` and starts the rearm timer for
+  it.
 - `TechnoClass_FireAt_UpdateWeaponType` (`Ext/Techno/Hooks.Firing.cpp:609-633`,
   hook `0x6FDD7D`): before FireAt's InLimbo refusal, if `RecountBurst` is on
   and the fired weapon section differs from the stored last weapon while the
@@ -50,8 +51,8 @@ global.
 
 ## Compatibility notes
 
-- `rearm` starts only the timer, matching the Phobos hook's direct
-  `RearmTimer.Start` call; it does not touch ChargeTurret delays or the
-  cloak-during-rearm latch.
+- A positive countdown writes `ChargeTurretDelay = rof` and starts the rearm
+  timer, matching both Phobos hook sites; it leaves `ChargeTurretTimer` and the
+  cloak-during-rearm latch untouched.
 - The weapon-change branch stores the weapon even when `RecountBurst` is off,
   as the hook does.

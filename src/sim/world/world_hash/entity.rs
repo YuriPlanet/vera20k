@@ -901,10 +901,17 @@ pub(super) fn hash_entity(
     }
     entity.hash_deploy_attachment(hasher);
     rare_links.hash_behind_anim(hasher);
-    if entity.seldom.phobos_drop_crate != -1 || entity.seldom.phobos_drop_crate_type != -1 {
+    if entity.phobos_drop_crate() != -1 || entity.phobos_drop_crate_type() != -1 {
         "phobos-drop-crate-v1".hash(hasher);
-        entity.seldom.phobos_drop_crate.hash(hasher);
-        entity.seldom.phobos_drop_crate_type.hash(hasher);
+        entity.phobos_drop_crate().hash(hasher);
+        entity.phobos_drop_crate_type().hash(hasher);
+    }
+    // Phobos `TechnoExt::LastWeaponType`: RecountBurst compares the last fired
+    // weapon with the next one, so a live last-weapon identity must diverge.
+    // `None` adds no bytes, preserving hashes before a Phobos shot.
+    if let Some(last_weapon) = entity.seldom.phobos_last_weapon_type {
+        "phobos-last-weapon-type-v1".hash(hasher);
+        last_weapon.hash(hasher);
     }
 
     if let Some(infantry) = entity.infantry {

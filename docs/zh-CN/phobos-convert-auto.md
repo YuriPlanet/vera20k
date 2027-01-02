@@ -19,10 +19,10 @@ Ammo.AutoConvertMaximumAmount=-1   ; Valueable<int>，负数表示无上限
 ## 行为
 
 - **血量分支**（`Ext/Foot/Body.cpp:909-927`、`Ext/Techno/Body.cpp:752-759`）：
-  两个边界都为负数时禁用。读取时若 `Above > Below` 会交换两者
-  （`Ext/TechnoType/Body.cpp:1197`）。解析到目标类型后，当
+  两个边界都为负数时禁用。读取时若 `Above > Below` 不会交换，只输出不转换的
+  警告（`Ext/TechnoType/Body.cpp:1197`）。解析到目标类型后，当
   `(hp > 0 ? ratio > Above : ratio >= Above) && ratio <= Below` 成立时转换；
-  生命值和 Strength 都为 0 时视为位于区间内。
+  因此反向区间是空区间，永不转换。生命值和 Strength 都为 0 时视为位于区间内。
 - **弹药分支**（`Ext/Foot/Body.cpp:888-909`）：最小值和最大值都为负数时
   禁用；类型自身 `Ammo=` 必须为正；当前弹药量需满足
   `(min < 0 || ammo >= min) && (max < 0 || ammo <= max)`。反向区间是空区间，
@@ -34,8 +34,8 @@ Ammo.AutoConvertMaximumAmount=-1   ; Valueable<int>，负数表示无上限
 
 ## VERA20K 中的归属
 
-- `rules::phobos_convert::PhobosConvert` 保存全部 6 个类型键，并在解析时交换
-  反向血量区间；`ObjectType::phobos_convert` 对外暴露它们。
+- `rules::phobos_convert::PhobosConvert` 保存全部 6 个类型键，并保留反向血量
+  区间的原始值，使其成为空区间；`ObjectType::phobos_convert` 对外暴露它们。
 - `sim::game_entity::type_conversion` 中的
   `Simulation::phobos_ammo_auto_convert` 与
   `Simulation::phobos_health_auto_convert` 在

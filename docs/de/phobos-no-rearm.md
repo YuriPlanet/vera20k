@@ -31,7 +31,8 @@ NoRearm.Temporal=yes
   `NoRearm.UnderEMP` wahr ist, und den Munitionsnachladetimer, wenn
   `NoReload.UnderEMP` wahr ist, während das Techno unter EMP steht oder
   deaktiviert ist. Jeder haltende Besuch führt `StartTime++` auf einem
-  tickenden Timer aus.
+  laufenden Timer aus (`InProgress`: gestartet mit Restzeit zu diesem Frame;
+  ein abgelaufener, aber noch tickender Timer wird nicht gehalten).
 - `TechnoExt::UpdateRearmInTemporal` (`:882-895`, über
   `TemporalClass_AI @ 0x71A88D`) tut dasselbe mit den `*.Temporal`-Schlüsseln
   für das Ziel einer Temporal-Waffe, solange deren Warp noch Zeit hat.
@@ -51,9 +52,9 @@ NoRearm.Temporal=yes
 
 ## Kompatibilitätshinweise
 
-- Beide Halte entsprechen dem `StartTime++`-Ankerstoß von Phobos. Der
-  Originaltimer bleibt ein einfacher Countdown; es gibt keinen separaten
-  Pausenzustand.
+- Beide Halte entsprechen dem `StartTime++`-Ankerstoß von Phobos nur für
+  laufende (gestartete und nicht abgelaufene) Timer. Der Originaltimer bleibt
+  ein einfacher Countdown; es gibt keinen separaten Pausenzustand.
 - Der Temporal-Halt läuft nur auf dem noch laufenden Warp-Pfad; endet oder
   löst sich der Warp früh, wird das Ziel wie bisher gelöscht bzw. gibt seine
   Timer frei.

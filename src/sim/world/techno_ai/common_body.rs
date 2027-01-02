@@ -93,24 +93,38 @@ use crate::sim::world::world_orders::house_is_human_player;
 /// Ares replaces this whole block (`Simulation::update_ares_veterancy`).
 /// The interner and the sound channel are written only by a promotion
 /// (`util::forked`).
+pub(super) struct VeterancyPromotionStep {
+    pub(super) promotion: Option<crate::sim::combat::veterancy::Promotion>,
+    /// Owner and new rank when the sampled rank changed and Phobos must play
+    /// its promotion animation before the stock sound event and module event.
+    pub(super) promote_anim: Option<(crate::sim::intern::InternedId, i8)>,
+    pub(super) sound_event: Option<super::SimSoundEvent>,
+}
+
 fn veterancy_promotion_step(
-    sim: &mut Simulation,
+    entities: &mut crate::sim::entity_store::EntityStore,
+    interner: &mut crate::sim::intern::StringInterner,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     id: u64,
     rules: &RuleSet,
-) -> Option<crate::sim::combat::veterancy::Promotion> {
-    if !sim
-        .substrate
-        .entities
+) -> VeterancyPromotionStep {
+    let empty = VeterancyPromotionStep {
+        promotion: None,
+        promote_anim: None,
+        sound_event: None,
+    };
+    if !entities
         .get(id)
         .is_some_and(|entity| entity.veterancy.rank_changed())
     {
-        return None;
+        return empty;
     }
-    let previous = sim.substrate.entities.get(id)?.veterancy.rank_cache();
-    let on_bridge = sim.substrate.entities.on_bridge(id);
-    let terrain = sim.map.resolved_terrain.as_ref();
-    let (promotion, level, owner, type_id, world) = {
-        let (entity, flashing) = sim.substrate.entities.get_mut_with_flashing(id)?;
+    let Some(previous) = entities.get(id).map(|entity| entity.veterancy.rank_cache()) else {
+        return empty;
+    };
+    let on_bridge = entities.on_bridge(id);
+    let Some((promotion, level, owner, type_id, world)) = (|| {
+        let (entity, flashing) = entities.get_mut_with_flashing(id)?;
         let promotion = entity
             .veterancy
             .sample_promotion(flashing, rules.general.elite_flash_timer);
@@ -123,18 +137,24 @@ fn veterancy_promotion_step(
         let type_id = entity.type_ref();
         let world =
             crate::sim::movement::ground_pose::object_location(entity, on_bridge, terrain).into();
-        (promotion, level, owner, type_id, world)
+        Some((promotion, level, owner, type_id, world))
+    })() else {
+        return empty;
     };
     // Phobos `TechnoClass_AI_PromoteAnim @ 0x6FA07A`: replaces the promotion
     // block's `GetRemainingLevel` call, so it runs on every sampled rank
     // change — demotions included — before the stock sound and flash arms.
-    if rules.phobos()
+    let promote_anim = (rules.phobos()
         && previous != crate::sim::combat::veterancy::LEVEL_UNSAMPLED
-        && level != previous
-    {
-        show_promote_anim(sim, rules, id, owner, level);
-    }
-    let promotion = promotion?;
+        && level != previous)
+        .then_some((owner, level));
+    let Some(promotion) = promotion else {
+        return VeterancyPromotionStep {
+            promotion: None,
+            promote_anim,
+            sound_event: None,
+        };
+    };
     let sound = match promotion {
         crate::sim::combat::veterancy::Promotion::Elite => {
             rules.general.upgrade_elite_sound.as_deref()
@@ -143,15 +163,55 @@ fn veterancy_promotion_step(
             rules.general.upgrade_veteran_sound.as_deref()
         }
     };
-    let sound_id = sound.map(|name| sim.interner.intern(name));
-    sim.sound_events.emit(super::SimSoundEvent::UnitPromoted {
-        owner,
-        sound_id,
-        type_id,
-        world,
-        eva: None,
-    });
-    Some(promotion)
+    let sound_id = sound.map(|name| interner.intern(name));
+    VeterancyPromotionStep {
+        promotion: Some(promotion),
+        promote_anim,
+        sound_event: Some(super::SimSoundEvent::UnitPromoted {
+            owner,
+            sound_id,
+            type_id,
+            world,
+            eva: None,
+        }),
+    }
+}
+
+impl Simulation {
+    /// [`show_promote_anim`] on this simulation's owners.
+    pub(crate) fn show_promote_anim(
+        &mut self,
+        rules: &RuleSet,
+        id: u64,
+        owner: crate::sim::intern::InternedId,
+        level: i8,
+    ) {
+        show_promote_anim(
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &mut self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            &self.session,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
+            &mut self.dirty_cells,
+            &mut self.alpha_shapes,
+            rules,
+            &self.houses,
+            id,
+            owner,
+            level,
+        );
+    }
 }
 
 /// Phobos `TechnoExt::ShowPromoteAnim` (`Ext/Techno/Body.Visuals.cpp:863-874`)
@@ -159,58 +219,90 @@ fn veterancy_promotion_step(
 /// list replaces the `[AudioVisual]` fallback of its tier; the veteran list
 /// plays only at `Rank::Veteran`, the elite list is the `else` arm for every
 /// other tier (including demotions and an empty veteran list).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn show_promote_anim(
-    sim: &mut Simulation,
+    object_placement_scope_depth: u32,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    interner: &mut crate::sim::intern::StringInterner,
+    terrain_objects: &mut crate::sim::terrain_object::TerrainObjectStore,
+    ore_growth_config: &crate::sim::ore_growth::OreGrowthConfig,
+    ore_growth_state: &mut crate::sim::ore_growth::OreGrowthState,
+    session: &crate::sim::scenario_session::ScenarioSession,
+    scenario_rng: &mut crate::sim::rng::SimRng,
+    native_unique_ids_slot: &mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
+    lifecycle_test_events: &mut crate::sim::world::gated::LifecycleTestEvents,
+    sound_events: &mut crate::sim::world::FrameChannel<super::SimSoundEvent>,
+    projectiles: &mut crate::sim::projectile::ProjectileStore,
+    resolved_terrain: &mut Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    shared_cell_dummy: &crate::map::resolved_terrain::SharedCellDummy,
+    overlay_grid: &mut Option<crate::sim::overlay_grid::OverlayGrid>,
+    smudge_grid_slot: &mut Option<crate::sim::smudge_grid::SmudgeGrid>,
+    dirty_cells: &mut crate::sim::dirty_cells::DirtyCells,
+    alpha_shapes: &mut crate::sim::world::AlphaShapes,
     rules: &RuleSet,
+    houses: &crate::sim::houses::Houses,
     id: u64,
     owner: crate::sim::intern::InternedId,
     level: i8,
 ) {
     use crate::sim::combat::veterancy::LEVEL_VETERAN;
 
-    let (anims, world) = {
-        let on_bridge = sim.substrate.entities.on_bridge(id);
-        let Some(entity) = sim.substrate.entities.get(id) else {
-            return;
-        };
-        let Some(object) = sim.interner.object_type(entity.type_ref(), rules) else {
-            return;
-        };
-        let globals = &rules.phobos_promote_globals;
-        let veteran = if object.phobos_promote_veteran_animation.is_empty() {
-            &globals.veteran_animation
-        } else {
-            &object.phobos_promote_veteran_animation
-        };
-        let elite = if object.phobos_promote_elite_animation.is_empty() {
-            &globals.elite_animation
-        } else {
-            &object.phobos_promote_elite_animation
-        };
-        let chosen = if level == LEVEL_VETERAN && !veteran.is_empty() {
-            veteran
-        } else if !elite.is_empty() {
-            elite
-        } else {
-            return;
-        };
-        let world = crate::sim::movement::ground_pose::object_get_coords(
-            entity,
-            on_bridge,
-            sim.map.resolved_terrain.as_ref(),
-        );
-        (chosen, world)
-    };
-    let Some(type_name) = crate::sim::anim_class::pick_random_anim_type(
-        &mut sim.interner,
-        &mut sim.scenario_rng,
-        rules,
-        anims,
-    ) else {
+    let on_bridge = substrate.entities.on_bridge(id);
+    let Some(entity) = substrate.entities.get(id) else {
         return;
     };
-    let _ = sim.spawn_owned_anim(
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return;
+    };
+    let globals = &rules.phobos_promote_globals;
+    let veteran = if object.phobos_promote_veteran_animation.is_empty() {
+        &globals.veteran_animation
+    } else {
+        &object.phobos_promote_veteran_animation
+    };
+    let elite = if object.phobos_promote_elite_animation.is_empty() {
+        &globals.elite_animation
+    } else {
+        &object.phobos_promote_elite_animation
+    };
+    let chosen = if level == LEVEL_VETERAN && !veteran.is_empty() {
+        veteran
+    } else if !elite.is_empty() {
+        elite
+    } else {
+        return;
+    };
+    let world = crate::sim::movement::ground_pose::object_get_coords(
+        entity,
+        on_bridge,
+        resolved_terrain.as_ref(),
+    );
+    let Some(type_name) =
+        crate::sim::anim_class::pick_random_anim_type(interner, scenario_rng, rules, chosen)
+    else {
+        return;
+    };
+    let _ = crate::sim::anim_class::spawn::spawn_owned_anim(
+        object_placement_scope_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        ore_growth_config,
+        ore_growth_state,
+        session,
+        scenario_rng,
+        native_unique_ids_slot,
+        lifecycle_test_events,
+        sound_events,
+        projectiles,
+        resolved_terrain,
+        shared_cell_dummy,
+        overlay_grid,
+        smudge_grid_slot,
+        dirty_cells,
+        alpha_shapes,
         rules,
+        houses,
         type_name,
         crate::sim::anim_class::AnimWorldCoord {
             x: world.x,
@@ -219,7 +311,7 @@ pub(crate) fn show_promote_anim(
         },
         0,
         0x600,
-        owner,
+        Some(owner),
         Some(id),
         None,
     );
@@ -1174,7 +1266,20 @@ pub(super) fn techno_common_steps(
             return false;
         }
     } else if !quiet {
-        if let Some(promotion) = veterancy_promotion_step(sim, id, rules) {
+        let step = veterancy_promotion_step(
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            sim.map.resolved_terrain.as_ref(),
+            id,
+            rules,
+        );
+        if let Some((owner, level)) = step.promote_anim {
+            sim.show_promote_anim(rules, id, owner, level);
+        }
+        if let Some(event) = step.sound_event {
+            sim.sound_events.emit(event);
+        }
+        if let Some(promotion) = step.promotion {
             // Wasm module `Promoted`, `value` the new rank (1 veteran, 2 elite).
             let rank = match promotion {
                 crate::sim::combat::veterancy::Promotion::Veteran => 1,
@@ -3031,7 +3136,7 @@ pub(super) fn techno_common_post(
         // Phobos `TechnoExt::OnEarlyUpdate -> UpdateRearmInEMPState`
         // (`Ext/Techno/Body.Update.cpp:23,866-880`), before Ares' EMP
         // recovery tick.
-        sim.update_rearm_in_emp_state(id, rules);
+        sim.update_rearm_in_emp_state(id, rules, sim.session.binary_frame() as i32);
     }
     // Installed Ares6FAF0D ->10053DF0, after the ordinary Techno tail.
     // No global frame sweep: limbo/skipped/dead visits never reach this slot.

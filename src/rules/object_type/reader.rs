@@ -932,6 +932,12 @@ impl ObjectType {
             phobos_low_deploy_priority: phobos_read(|| {
                 section.read_phobos_bool("LowDeployPriority", false)
             }),
+            phobos_high_deploy_priority: phobos_read(|| {
+                section.read_phobos_bool("HighDeployPriority", false)
+            }),
+            phobos_deploy_forbid_types: phobos_read(|| {
+                read_phobos_anim_vector(section, "DeployForbidTypes")
+            }),
             phobos_veteran_reload: phobos_read(|| {
                 section.read_phobos_nullable_double("VeteranReload", None)
             }),

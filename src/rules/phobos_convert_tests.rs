@@ -14,7 +14,7 @@ fn rules(unit_keys: &str) -> RuleSet {
 }
 
 #[test]
-fn convert_health_and_ammo_keys_read_defaults_and_swap_bands() {
+fn convert_health_and_ammo_keys_read_defaults_without_swapping() {
     let plain = rules("")
         .object("PLAIN")
         .expect("PLAIN")
@@ -36,8 +36,8 @@ fn convert_health_and_ammo_keys_read_defaults_and_swap_bands() {
     assert_eq!(convert.human_to_computer.as_deref(), Some("NEXT"));
     assert_eq!(convert.computer_to_human.as_deref(), Some("PLAIN"));
     assert_eq!(convert.health.as_deref(), Some("NEXT"));
-    assert_eq!(convert.above_percent, 0.25);
-    assert_eq!(convert.below_percent, 0.75);
+    assert_eq!(convert.above_percent, 0.75);
+    assert_eq!(convert.below_percent, 0.25);
     assert!(convert.health_enabled());
     assert_eq!(convert.ammo_target.as_deref(), Some("NEXT"));
     assert_eq!(convert.ammo_min, 2);

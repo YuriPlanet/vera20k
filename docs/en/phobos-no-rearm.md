@@ -28,7 +28,9 @@ NoRearm.Temporal=yes
   called from `OnEarlyUpdate` at `:23`) holds the rearm timer when
   `NoRearm.UnderEMP` resolves true and the ammo-reload timer when
   `NoReload.UnderEMP` resolves true, while the techno is under EMP or
-  deactivated. Each visit that holds calls `StartTime++` on a ticking timer.
+  deactivated. Each visit that holds calls `StartTime++` on an in-progress
+  timer (`InProgress`: started with time left at that frame; a ticking expired
+  timer is not held).
 - `TechnoExt::UpdateRearmInTemporal` (`:882-895`, through
   `TemporalClass_AI @ 0x71A88D`) does the same with the `*.Temporal` keys for a
   Temporal weapon's target while its warp still has time left.
@@ -48,8 +50,9 @@ NoRearm.Temporal=yes
 
 ## Compatibility notes
 
-- Both holds match Phobos' `StartTime++` anchor bump. The stock timer remains
-  a plain countdown; no separate pause state is introduced.
+- Both holds match Phobos' `StartTime++` anchor bump only for in-progress
+  (started and unexpired) timers. The stock timer remains a plain countdown;
+  no separate pause state is introduced.
 - The Temporal hold runs only on the surviving-warp path; when the warp
   finishes or releases early, the target is erased or releases its timers as
   before.

@@ -1099,11 +1099,11 @@ pub struct Seldom {
     /// `Ext/TAction/Body.cpp:690-720`). `-1` unset, `0` disables, `1` uses
     /// `phobos_drop_crate_type` (`Ext/Techno/Body.Internal.cpp:275-299`).
     #[serde(default = "drop_crate_instance_default")]
-    pub phobos_drop_crate: i32,
+    phobos_drop_crate: i32,
     /// Phobos `TechnoExt::DropCrateType`: the `[Powerups]` slot the action's
     /// `Param3` names; read only while `phobos_drop_crate == 1`.
     #[serde(default = "drop_crate_instance_default")]
-    pub phobos_drop_crate_type: i32,
+    phobos_drop_crate_type: i32,
     /// Phobos `FootExt::TiberiumEater_Timer` (`Ext/Foot/Body.h`, started by
     /// `FootExt::UpdateTiberiumEater` after a successful eat): default is
     /// `TimerStruct`'s unstarted state (`StartTime -1`, `TimeLeft 0`).
@@ -1359,6 +1359,30 @@ impl GameEntity {
         self.seldom.can_cloak_during_rearm
     }
 
+    /// Phobos `TechnoExt::DropCrate`: the per-instance action-600 override,
+    /// `-1` when unset, `0` when suppressed, `1` when selecting
+    /// [`Self::phobos_drop_crate_type`]. Kept private to the entity owner so
+    /// the slot stays closed; writable only through
+    /// [`Self::set_phobos_drop_crate`].
+    pub fn phobos_drop_crate(&self) -> i32 {
+        self.seldom.phobos_drop_crate
+    }
+
+    /// Write the action-600 per-instance override (`DropCrate`, and when
+    /// `value == 1` its `Param3` powerup slot).
+    pub fn set_phobos_drop_crate(&mut self, value: i32, crate_type: i32) {
+        self.seldom.phobos_drop_crate = value;
+        if value == 1 {
+            self.seldom.phobos_drop_crate_type = crate_type;
+        }
+    }
+
+    /// Phobos `TechnoExt::DropCrateType`: the powerup slot read while
+    /// [`Self::phobos_drop_crate`] is `1`.
+    pub fn phobos_drop_crate_type(&self) -> i32 {
+        self.seldom.phobos_drop_crate_type
+    }
+
     /// Whether an Ares ChronoWarp holds this building warped out. Only Ares
     /// code writes it, so in a game Ares doesn't play in it stays false.
     pub fn ares_chronoshifting(&self) -> bool {
@@ -1526,9 +1550,10 @@ impl GameEntity {
     }
 
     /// Phobos `UpdateRearmInEMPState` / `UpdateRearmInTemporal`: whether the
-    /// Techno `ReloadTimer` is started (`StartTime != -1`).
-    pub fn ammo_reload_in_progress(&self) -> bool {
-        self.seldom.ammo_reload_timer.is_ticking()
+    /// Techno `ReloadTimer` is in progress (`InProgress`: started with time
+    /// left at `frame`).
+    pub fn ammo_reload_in_progress(&self, frame: i32) -> bool {
+        self.seldom.ammo_reload_timer.in_progress(frame)
     }
 
     /// Hold the ammo-reload countdown for one visit with `StartTime++`.

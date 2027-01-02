@@ -142,6 +142,11 @@ impl Simulation {
         let Some(source) = entity_object_type(&self.interner, actor, rules) else {
             return false;
         };
+        // Phobos `TechnoExt::ConvertToType` returns false when the source and
+        // destination are the same type, before any conversion side effects.
+        if std::ptr::eq(source, destination) || source.id.eq_ignore_ascii_case(&destination.id) {
+            return false;
+        }
         let old_locomotor = source.locomotor;
         let source_was_aircraft = source.category == ObjectCategory::Aircraft;
         let source_was_infantry = source.category == ObjectCategory::Infantry;

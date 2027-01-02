@@ -349,7 +349,11 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
     DigestPart {
         tag: "phobos-low-deploy-priority-v1",
         under: 0x89A5_B05D,
-        keys: &["LowDeployPriority"],
+        keys: &[
+            "LowDeployPriority",
+            "HighDeployPriority",
+            "DeployForbidTypes",
+        ],
         fold: fold_phobos_low_deploy_priority,
     },
     DigestPart {
@@ -436,8 +440,8 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
             "TiberiumEater.Cell2",
             "TiberiumEater.Cell3",
             "TiberiumEater.Display",
-            "TiberiumEater.Display.Houses",
-            "TiberiumEater.Display.Offset",
+            "TiberiumEater.DisplayToHouse",
+            "TiberiumEater.DisplayOffset",
             "TiberiumEater.Anims",
             "TiberiumEater.Anims.Tiberium0",
             "TiberiumEater.Anims.Tiberium1",
@@ -836,19 +840,27 @@ fn fold_phobos_berzerk_mission(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
     }
 }
 
-/// Phobos `LowDeployPriority`: types marked low priority, folded when Phobos
-/// plays and at least one type sets it.
+/// Phobos `ProcessDeployCommand_DeployFilter`: per-type `LowDeployPriority`,
+/// `HighDeployPriority` and `DeployForbidTypes`, folded when Phobos plays and
+/// any type differs from its default.
 fn fold_phobos_low_deploy_priority(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
     if !rules.phobos() {
         return;
     }
-    let mut types: Vec<String> = rules
+    let mut types: Vec<(String, bool, bool, Vec<String>)> = rules
         .object_list
         .iter()
-        .filter(|object| object.phobos_low_deploy_priority)
-        .map(|object| object.id.to_ascii_uppercase())
+        .filter_map(|object| {
+            let value = (
+                object.phobos_low_deploy_priority,
+                object.phobos_high_deploy_priority,
+                object.phobos_deploy_forbid_types.clone(),
+            );
+            (value != (false, false, Vec::new()))
+                .then(|| (object.id.to_ascii_uppercase(), value.0, value.1, value.2))
+        })
         .collect();
-    types.sort();
+    types.sort_by(|left, right| left.0.cmp(&right.0));
     if !types.is_empty() {
         types.hash(hasher);
     }

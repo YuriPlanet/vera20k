@@ -72,7 +72,9 @@ impl GameEntity {
     }
 
     /// Retain GetROF's final duration in +2F8 as well as starting the dense
-    /// rearm timer. Other rearm writers do not change this saved word.
+    /// rearm timer. Phobos `SetChargeTurretDelay` and its RecountBurst hooks
+    /// additionally replace this saved word (the latter without touching the
+    /// charge timer).
     ///
     /// Phobos `SetChargeTurretDelay` (`Ext/Techno/Hooks.Firing.cpp:997-1013`,
     /// hooks `0x6FE4A4` and `0x6FF29E`): when the fired weapon carries a
@@ -108,6 +110,14 @@ impl GameEntity {
             }
         }
         rearm_timer.start(frame, duration);
+    }
+
+    /// Phobos `UpdateRecountBurst` (`Ext/Techno/Body.Update.cpp:559-562`) and
+    /// `TechnoClass_FireAt_UpdateWeaponType` (`Ext/Techno/Hooks.Firing.cpp:622-625`):
+    /// a positive remaining ROF writes `ChargeTurretDelay = rof` alongside
+    /// starting the rearm timer, leaving `ChargeTurretTimer` unchanged.
+    pub fn set_charge_turret_delay(&mut self, delay: i32) {
+        self.seldom.turret_selection.rearm_charge(delay);
     }
 
     /// Whether [`Self::update_charge_turret`] runs for `object`'s type: a

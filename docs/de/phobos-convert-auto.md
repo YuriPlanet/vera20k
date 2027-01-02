@@ -22,9 +22,10 @@ Ammo.AutoConvertMaximumAmount=-1   ; Valueable<int>, negativ bedeutet unbegrenzt
 
 - **Gesundheitszweig** (`Ext/Foot/Body.cpp:909-927`, `Ext/Techno/Body.cpp:752-759`):
   Sind beide Grenzen negativ, ist der Zweig deaktiviert. Ist `Above > Below`,
-  werden sie beim Lesen getauscht (`Ext/TechnoType/Body.cpp:1197`). Nach
-  Auflösung des Zieltyps wandelt der Foot um, wenn
-  `(hp > 0 ? ratio > Above : ratio >= Above) && ratio <= Below` gilt;
+  werden sie nicht getauscht; der Leser warnt nur, dass keine Umwandlung
+  stattfindet (`Ext/TechnoType/Body.cpp:1197`). Nach Auflösung des Zieltyps
+  wandelt der Foot um, wenn `(hp > 0 ? ratio > Above : ratio >= Above) &&
+  ratio <= Below` gilt; ein umgekehrtes Paar wandelt daher nie um.
   Gesundheitswert 0 bei Strength 0 liegt im Band.
 - **Munitionszweig** (`Ext/Foot/Body.cpp:888-909`): Sind beide Beträge negativ,
   ist der Zweig deaktiviert; das eigene `Ammo=` des Typs muss positiv sein; die
@@ -40,8 +41,8 @@ Ammo.AutoConvertMaximumAmount=-1   ; Valueable<int>, negativ bedeutet unbegrenzt
 ## Zuständigkeit in VERA20K
 
 - `rules::phobos_convert::PhobosConvert` hält alle sechs Typschlüssel und
-  tauscht ein umgekehrtes Gesundheitsband beim Parsen;
-  `ObjectType::phobos_convert` stellt sie bereit.
+  bewahrt ein umgekehrtes Gesundheitsband wie angegeben, sodass es ein leeres
+  Band bleibt; `ObjectType::phobos_convert` stellt sie bereit.
 - `Simulation::phobos_ammo_auto_convert` und
   `Simulation::phobos_health_auto_convert` in
   `sim::game_entity::type_conversion` laufen in

@@ -61,7 +61,7 @@ impl RuleSet {
         );
         let (rules, reads) = crate::rules::ares_switch::record(|| Self::project(processed));
         let mut rules = rules?;
-        rules.bind_grinding_type_lists();
+        rules.bind_phobos_type_lists();
         // A save from before this PR's master switches has an empty
         // `phobos_inputs` and no marker. It must keep the answer it was saved
         // with: its keys still decide, but the new `[General] Ares/Kratos/
@@ -1144,12 +1144,13 @@ impl RuleSet {
         }
     }
 
-    /// Resolve Phobos' grinder `ValueableVector<TechnoTypeClass*>` fields
-    /// after the complete type list exists. The native parser trims each
+    /// Resolve Phobos' `ValueableVector<TechnoTypeClass*>` fields
+    /// (`Grinding.AllowTypes`/`.DisallowTypes` and `DeployForbidTypes`) after
+    /// the complete type list exists. The native parser trims each
     /// comma-separated token, skips blank/`none` and keeps only names `Find`
     /// resolves; storing raw strings would turn a typo into an empty allow
-    /// list that rejects every victim.
-    fn bind_grinding_type_lists(&mut self) {
+    /// list that rejects every victim or a forbid entry that never matches.
+    fn bind_phobos_type_lists(&mut self) {
         let known: Vec<(String, String)> = self
             .object_list
             .iter()
@@ -1174,6 +1175,9 @@ impl RuleSet {
             if object.category == ObjectCategory::Building {
                 object.grinding_allow_types = resolve(&object.grinding_allow_types);
                 object.grinding_disallow_types = resolve(&object.grinding_disallow_types);
+            }
+            if !object.phobos_deploy_forbid_types.is_empty() {
+                object.phobos_deploy_forbid_types = resolve(&object.phobos_deploy_forbid_types);
             }
         }
     }

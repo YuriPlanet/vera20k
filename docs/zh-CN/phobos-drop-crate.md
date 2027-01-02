@@ -44,8 +44,8 @@ if (nSelectedPowerup >= 0)
 
 VERA 将销毁钩子移植为 `Simulation::drop_crate_on_destruction`
 （`src/sim/phobos_drop_crate.rs`），从 `Simulation::record_the_kill` 在击杀记账
-之前调用——即 `0x702E4E` 位置。它通过 `Simulation::place_crate_at`（同一个
-`place_crate` 所有者）重现环形扫描。该钩子仅在 `RuleSet::phobos()` 为真时运行；
+之前调用——即 `0x702E4E` 位置。它通过同一个 `sim::crates::place_crate`
+所有者重现环形扫描。该钩子仅在 `RuleSet::phobos()` 为真时运行；
 `[General] Phobos=no` 时加载分支会清空 `ObjectType::phobos_techno_extras`，且摘要
 部分 `phobos-drop-crate-v1` 声明 `DropCrate`，在 Phobos 生效时折叠每个类型的槽位。
 `HouseClass::RegisterDestruction`（`0x70337D`）的超时空传送调用点没有单独的 VERA

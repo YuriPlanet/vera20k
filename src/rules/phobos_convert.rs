@@ -5,8 +5,9 @@
 //!
 //! Readers: `Ext/TechnoType/Body.cpp:1015-1016` (`Convert.HumanToComputer`,
 //! `Convert.ComputerToHuman`), `:1193-1197` (`Convert.Health`,
-//! `Convert.Health.AbovePercent`, `Convert.Health.BelowPercent`, with the
-//! `Above > Below` swap at `:1197`) and `:1155` with `Body.h:794-795`
+//! `Convert.Health.AbovePercent`, `Convert.Health.BelowPercent`; a reversed
+//! pair is stored as read and warns that no conversion will occur) and
+//! `:1155` with `Body.h:794-795`
 //! (`Ammo.AutoConvertType`, `Ammo.AutoConvertMinimumAmount`,
 //! `Ammo.AutoConvertMaximumAmount`). Consumers:
 //! `TechnoClass_Captured_UpdateTracking @ 0x7015C9`'s Foot arm
@@ -22,7 +23,8 @@
 //!
 //! - `Convert.Health=` is `Nullable<TechnoTypeClass*>`: absent or `none`
 //!   disables the health arm. The bounds default to `-1.0`; both negative
-//!   disables the arm, and a reversed pair is swapped at read time.
+//!   disables the arm, and a reversed pair is stored unchanged (native only
+//!   warns) so the threshold can never be met.
 //! - `Ammo.AutoConvertType=` is `Nullable<TechnoTypeClass*>`: absent or `none`
 //!   disables the ammo arm. Both amounts default to `-1` (unbounded); both
 //!   negative disables the arm, and a reversed pair is an empty band.
@@ -75,12 +77,11 @@ impl Default for PhobosConvert {
 
 impl PhobosConvert {
     pub fn from_section(section: &IniSection) -> Self {
-        let mut above_percent = section.read_phobos_double("Convert.Health.AbovePercent", -1.0);
-        let mut below_percent = section.read_phobos_double("Convert.Health.BelowPercent", -1.0);
-        // `Body.cpp:1197`: a reversed pair is swapped so the band stays valid.
-        if above_percent > below_percent {
-            std::mem::swap(&mut above_percent, &mut below_percent);
-        }
+        let above_percent = section.read_phobos_double("Convert.Health.AbovePercent", -1.0);
+        let below_percent = section.read_phobos_double("Convert.Health.BelowPercent", -1.0);
+        // `Ext/TechnoType/Body.cpp:1197`: a reversed pair is not swapped; the
+        // reader only warns that no conversion will occur, so both bounds keep
+        // their authored values.
         Self {
             human_to_computer: section
                 .read_type_name("Convert.HumanToComputer", 0x800)

@@ -433,13 +433,7 @@ mod npatch_burst_tests {
                 .last_fire_frame_mut(id)
                 .unwrap()
                 .set_for_test(-100);
-            update_phobos_recount_burst(
-                &mut sim.substrate.entities,
-                &sim.interner,
-                rules,
-                id,
-                0,
-            );
+            update_phobos_recount_burst(&mut sim.substrate.entities, &sim.interner, rules, id, 0);
             let index = sim
                 .substrate
                 .entities
@@ -453,19 +447,26 @@ mod npatch_burst_tests {
                 .entities
                 .rearm_timer_mut(id)
                 .map_or(0, |timer| timer.remaining(0));
-            (index, remaining)
+            let charge = sim
+                .substrate
+                .entities
+                .get(id)
+                .unwrap()
+                .charge_turret_state_for_test()
+                .0;
+            (index, remaining, charge)
         };
         // `Burst=1` with a retained index of 2: ratio 2 x ROF 60 - 60 = 60.
-        assert_eq!(recount(&rules("RecountBurst=yes\n", "")), (0, 60));
-        assert_eq!(recount(&rules("", "")), (2, 0), "default off");
+        assert_eq!(recount(&rules("RecountBurst=yes\n", "")), (0, 60, 60));
+        assert_eq!(recount(&rules("", "")), (2, 0, 0), "default off");
         assert_eq!(
             recount(&rules("", "RecountBurst=yes\n")),
-            (0, 60),
+            (0, 60, 60),
             "the global enables it"
         );
         assert_eq!(
             recount(&rules("RecountBurst=no\n", "RecountBurst=yes\n")),
-            (2, 0),
+            (2, 0, 0),
             "the type key overrides the global"
         );
     }

@@ -18,8 +18,8 @@ Reihenfolge dort ist `UpdateWarpInDelay` (in VERA20K der Zeitprolog),
 | `TiberiumEater.AmountPerCell=` | `Valueable<int>` | `0` |
 | `TiberiumEater.Cell0=`, `Cell1`, ... | `Nullable<Vector2D<int>>`-Liste | eine `(0,0)`-Zelle |
 | `TiberiumEater.Display=` | `Valueable<bool>` | `yes` |
-| `TiberiumEater.Display.Houses=` | `Valueable<AffectedHouse>` | `all` |
-| `TiberiumEater.Display.Offset=` | `Valueable<Point2D>` | `0,0` |
+| `TiberiumEater.DisplayToHouse=` | `Valueable<AffectedHouse>` | `all` |
+| `TiberiumEater.DisplayOffset=` | `Valueable<Point2D>` | `0,0` |
 | `TiberiumEater.Anims=` | `ValueableVector<AnimTypeClass*>` | leer |
 | `TiberiumEater.Anims.Tiberium0=` ... `Tiberium3=` | `NullableVector<AnimTypeClass*>` | ungesetzt |
 | `TiberiumEater.AnimMove=` | `Valueable<bool>` | `yes` |
@@ -73,7 +73,7 @@ das optionale Objekt über `ObjectType::phobos_tiberium_eater` bereit.
 - **Schwebende Anzeige.** Bei `Display=yes` und Sichtbarkeit für den lokalen
   Spieler zeigt `FlyingStrings::AddMoneyString` einen von null verschiedenen
   Wert an den Weltkoordinaten der Zelle mit `Z = max(object Z, cell Z)`,
-  `Display.Houses` und `Display.Offset`. Die Simulation emittiert den geformten
+  `TiberiumEater.DisplayToHouse` und `TiberiumEater.DisplayOffset`. Die Simulation emittiert den geformten
   `BountyText` mit Hausfilter, Besitzer, Offset und Koordinaten; der
   Client-Kanal `FlyingCredits` wendet Nebel-, Hausfilter- und Hidden-Prüfungen
   an.
@@ -101,9 +101,14 @@ das optionale Objekt über `ObjectType::phobos_tiberium_eater` bereit.
   Gesundheits-Umwandlungszweigen.
 - `Seldom::tiberium_eater_timer` speichert den Countdown im Entity-Save und wird
   nur bei Nichtstandard in den World-Hash gefaltet. Das Save-Layout
-  `0xB5A1_0EB6` hängt `ProcessedType::phobos_tiberium_eater` und
-  `Seldom::tiberium_eater_timer` an; ältere Saves migrieren mit ungesetztem
-  optionalen Objekt und ungestartetem Timer.
+  `0xB5A1_0EB6` hängt `ProcessedType::phobos_tiberium_eater`,
+  `Seldom::phobos_last_weapon_type`, `Seldom::phobos_drop_crate`,
+  `Seldom::phobos_drop_crate_type` (beide mit `-1` gefüllt) und
+  `Seldom::tiberium_eater_timer` (mit ungestartetem Timer gefüllt) an; ältere
+  Saves migrieren mit ungesetztem optionalen Objekt, ohne letzte Waffe, mit
+  ungesetzten Drop-Crate-Überschreibungen und ungestartetem Timer. Das
+  zusammengeführte Layout `0xEA5A_0CDF` folgt sowohl diesem Writer als auch dem
+  Phobos-Warhead-Writer.
 - Der Digest-Teil `phobos-tiberium-eater-v1` hängt in Layout `0xB5A1_0EB6` am
   Ende von `LATER_PARTS`, nennt die `TiberiumEater.*`-Schlüssel und faltet jeden
   Typ mit optionalem Objekt, wenn Phobos spielt.

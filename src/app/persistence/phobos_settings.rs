@@ -40,9 +40,9 @@ pub struct PhobosClientSettings {
     /// before use). `LaserTrailClass::Update` returns early for hidden trails.
     pub hide_laser_trail_effects: bool,
     /// `[Phobos] PriorityDeployFiltering=`, default `yes`
-    /// (`Phobos.INI.cpp:46`, read `:94`): drops a `LowDeployPriority=yes`
-    /// techno from a multi-object deploy when the selection also holds one
-    /// that is not low priority.
+    /// (`Phobos.INI.cpp:46`, read `:94`): enables the deploy filter's
+    /// `HighDeployPriority` / `LowDeployPriority` rank rules. The per-type
+    /// `DeployForbidTypes` list is applied independently of this switch.
     pub priority_deploy_filtering: bool,
 }
 

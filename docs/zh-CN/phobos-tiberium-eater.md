@@ -16,8 +16,8 @@ Phobos 允许步兵（Foot）在运行任务时吞噬周围地块的泰伯利亚
 | `TiberiumEater.AmountPerCell=` | `Valueable<int>` | `0` |
 | `TiberiumEater.Cell0=`、`Cell1`…… | `Nullable<Vector2D<int>>` 列表 | 一个 `(0,0)` 地块 |
 | `TiberiumEater.Display=` | `Valueable<bool>` | `yes` |
-| `TiberiumEater.Display.Houses=` | `Valueable<AffectedHouse>` | `all` |
-| `TiberiumEater.Display.Offset=` | `Valueable<Point2D>` | `0,0` |
+| `TiberiumEater.DisplayToHouse=` | `Valueable<AffectedHouse>` | `all` |
+| `TiberiumEater.DisplayOffset=` | `Valueable<Point2D>` | `0,0` |
 | `TiberiumEater.Anims=` | `ValueableVector<AnimTypeClass*>` | 空 |
 | `TiberiumEater.Anims.Tiberium0=`……`Tiberium3=` | `NullableVector<AnimTypeClass*>` | 未设置 |
 | `TiberiumEater.AnimMove=` | `Valueable<bool>` | `yes` |
@@ -60,7 +60,7 @@ VERA20K 在 `rules::phobos_tiberium_eater::PhobosTiberiumEaterState::apply_pass`
   `TransactMoney` 发给所属方。即使舍入后的值为 0，成功吞噬仍会设置活动标志。
 - **漂浮文字。** 当 `Display=yes` 且文字对本地玩家可见时，
   `FlyingStrings::AddMoneyString` 在地块世界坐标处以 `Z = max(object Z, cell Z)`、
-  `Display.Houses` 与 `Display.Offset` 显示非零数值。模拟端发出携带所属方
+  `TiberiumEater.DisplayToHouse` 与 `TiberiumEater.DisplayOffset` 显示非零数值。模拟端发出携带所属方
   过滤、所有者、偏移与坐标的 `BountyText`；客户端 `FlyingCredits` 通道执行
   黑幕、所属方过滤与 Hidden 视觉角色检查。
 - **动画。** 列表优先使用已设置的 `Anims.Tiberium<泰伯利亚索引>`，否则使用
@@ -83,8 +83,12 @@ VERA20K 在 `rules::phobos_tiberium_eater::PhobosTiberiumEaterState::apply_pass`
   之后运行（要求 Phobos 开启且类别不是 Structure），位于弹药与血量自动转换
   分支之前。
 - `Seldom::tiberium_eater_timer` 在实体存档中保存倒计时，仅在非默认时折叠进
-  世界哈希。存档布局 `0xB5A1_0EB6` 追加 `ProcessedType::phobos_tiberium_eater`
-  与 `Seldom::tiberium_eater_timer`；旧存档迁移后可选对象未设置，计时器未启动。
+  世界哈希。存档布局 `0xB5A1_0EB6` 追加 `ProcessedType::phobos_tiberium_eater`、
+  `Seldom::phobos_last_weapon_type`、`Seldom::phobos_drop_crate`、
+  `Seldom::phobos_drop_crate_type`（两者填充 `-1`）与
+  `Seldom::tiberium_eater_timer`（填充未启动计时器）；旧存档迁移后可选对象未设置、
+  无上一武器、掉箱覆盖未设置且计时器未启动。合并布局 `0xEA5A_0CDF` 同时位于
+  此 Writer 与 Phobos 弹头 Writer 之后。
 - 规则摘要部分 `phobos-tiberium-eater-v1` 追加在布局 `0xB5A1_0EB6` 的
   `LATER_PARTS` 末尾，覆盖 `TiberiumEater.*` 键，并在 Phobos 生效时折叠每个
   携带可选对象的类型。

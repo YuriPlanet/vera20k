@@ -65,9 +65,7 @@ impl Simulation {
             && rules.phobos()
             && let Some(owner) = self.substrate.entities.get(id).map(|entity| entity.owner())
         {
-            crate::sim::world::techno_ai::common_body::show_promote_anim(
-                self, rules, id, owner, level,
-            );
+            self.show_promote_anim(rules, id, owner, level);
         }
         // The rank a promotion reached, for the Wasm module `Promoted`.
         let mut promoted = None;

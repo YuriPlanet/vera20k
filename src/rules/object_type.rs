@@ -1580,9 +1580,19 @@ pub struct ObjectType {
     /// `Nullable<bool>`): unset falls back to `[General] RecountBurst=`.
     pub phobos_recount_burst: Option<bool>,
     /// Phobos `LowDeployPriority=` (`Ext/TechnoType/Body.cpp:767`, default
-    /// `no`): the deploy key skips this type among a mixed-priority
-    /// multi-object selection when `[Phobos] PriorityDeployFiltering=yes`.
+    /// `no`): the deploy key skips this type when the selection's priority
+    /// outranks it and `[Phobos] PriorityDeployFiltering=yes`.
     pub phobos_low_deploy_priority: bool,
+    /// Phobos `HighDeployPriority=` (`Ext/TechnoType/Body.cpp:769`, default
+    /// `no`): raises the multi-object selection priority so only high-priority
+    /// types deploy while `[Phobos] PriorityDeployFiltering=yes`.
+    pub phobos_high_deploy_priority: bool,
+    /// Phobos `DeployForbidTypes=` (`Ext/TechnoType/Body.cpp:770`,
+    /// `ValueableVector<TechnoTypeClass*>`): in a multi-object selection, this
+    /// type skips its deploy event when any selected object has one of these
+    /// types, regardless of `PriorityDeployFiltering`. Names are resolved
+    /// against the complete type list and stored in canonical spelling.
+    pub phobos_deploy_forbid_types: Vec<String>,
     /// Phobos `VeteranReload=` (`Ext/TechnoType/Body.cpp:1062`,
     /// `Nullable<double>`): reload duration multiplier for a promoted object
     /// holding the `RELOAD` ability; `None` inherits `[General] VeteranReload=`.

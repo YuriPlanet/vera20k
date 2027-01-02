@@ -289,3 +289,35 @@ fn voice_created_binds_names_against_the_fixed_sound_catalog() {
         None
     );
 }
+
+/// Phobos `HighDeployPriority=` and `DeployForbidTypes=` both join the digest
+/// part and bind forbid names against the full type table, dropping unknown,
+/// `none` and blank tokens.
+#[test]
+fn high_deploy_priority_and_forbid_types_bind_and_enter_the_digest() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n[VehicleTypes]\n0=HIGH\n1=LOW\n2=PLAIN\n\
+         [HIGH]\nHighDeployPriority=yes\nDeployForbidTypes=low, Missing, none, \n\
+         [LOW]\nLowDeployPriority=yes\n\
+         [PLAIN]\nStrength=1\n",
+    ))
+    .expect("deploy priority rules");
+    let high = rules.object("HIGH").unwrap();
+    assert!(high.phobos_high_deploy_priority);
+    assert_eq!(
+        high.phobos_deploy_forbid_types,
+        vec!["LOW".to_owned()],
+        "forbid names use canonical upper-case IDs and skip unknown/none/blank tokens"
+    );
+
+    let baseline = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n[VehicleTypes]\n0=HIGH\n1=LOW\n2=PLAIN\n\
+         [HIGH]\nStrength=1\n[LOW]\nStrength=1\n[PLAIN]\nStrength=1\n",
+    ))
+    .expect("deploy priority baseline");
+    assert_ne!(
+        rules.simulation_config_hash(),
+        baseline.simulation_config_hash(),
+        "non-default HighDeployPriority and DeployForbidTypes change the digest"
+    );
+}

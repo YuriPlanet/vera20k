@@ -115,11 +115,11 @@ impl PhobosTiberiumEaterType {
         self.display = section.read_phobos_bool("TiberiumEater.Display", self.display);
         self.display_to_house = read_affected_house(
             section,
-            "TiberiumEater.Display.Houses",
+            "TiberiumEater.DisplayToHouse",
             self.display_to_house,
         );
         self.display_offset =
-            section.read_phobos_int_pair("TiberiumEater.Display.Offset", self.display_offset);
+            section.read_phobos_int_pair("TiberiumEater.DisplayOffset", self.display_offset);
 
         // `ValueableVector<AnimTypeClass*>`: a present read replaces the list
         // with the names `AnimTypeClass::Find` accepts; blank tokens are
