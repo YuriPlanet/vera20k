@@ -1066,7 +1066,9 @@ fn try_breach(
         for u in team {
             orders.hold(u.id);
         }
-        return;
+        // A second front may have a separate column. Held units cannot
+        // count toward another assault.
+        if current.is_some() { return; }
     }
 }
 
@@ -1223,6 +1225,31 @@ pub(in super::super) fn sustain(
     }
 }
 
+// Do not drag a unit on a safe tangent back to the base. A unit
+// inside the arc still needs help unless it is already opening the gap.
+fn crossing_fire(from: Cell, next: Option<Cell>, post: Cell, range: i32) -> bool {
+    let d = distance_sq(from, post);
+    let Some(goal) = next.filter(|&c| c != from) else { return d <= range * range };
+    let step = toward(from, goal, 3);
+    let after = distance_sq(step, post);
+    if d <= range * range {
+        after <= d || distance_sq(goal, post) <= range * range
+    } else {
+        distance_to_way_sq(post, from, step) <= range * range
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn the_edge_of_a_firing_arc_does_not_interrupt_a_detour_or_a_withdrawal() {
+    let gun = (20, 10);
+    assert!(!crossing_fire((10,10), Some((6,10)), gun, 12));
+    assert!(!crossing_fire((7,10), Some((7,18)), gun, 12));
+    assert!(crossing_fire((7,10), Some((12,10)), gun, 12));
+    assert!(crossing_fire((10,10), None, gun, 12));
+    assert!(!crossing_fire((7,10), None, gun, 12));
+}
+
 /// Check live movement before a rally or an attack-move carries the front
 /// rank into overlapping batteries. A delivery, recovery or explicit raid
 /// keeps its existing owner.
@@ -1241,7 +1268,7 @@ pub(in super::super) fn approach(
                 return None;
             }
             let tower = profiles.get(e.type_id)?;
-            (tower.hits_land && !tower.occupy_fire && tower.ground_range >= 8).then_some((e, tower))
+            (tower.hits_land && !tower.occupy_fire && tower.ground_range > 0).then_some((e, tower))
         })
         .collect();
     if posts.is_empty() {
@@ -1290,6 +1317,11 @@ pub(in super::super) fn approach(
         if last.is_some_and(|o| !matches!(o.kind, MOVE | ATTACK_MOVE | ATTACK)) {
             continue;
         }
+        let next = map.entities.get(u.id).and_then(|actor| match actor.navigation.nav_com()? {
+            crate::sim::components::NavTargetRef::Cell { rx, ry } => Some((rx, ry)),
+            _ => None,
+        });
+        let mut leaving = false;
         let mut danger = Vec::new();
         let mut close = false;
         for &(post, tower) in &posts {
@@ -1301,6 +1333,10 @@ pub(in super::super) fn approach(
             }
             close = true;
             if d <= (r + 2).pow(2) {
+                if !crossing_fire(u.cell, next, post.cell, r) {
+                    leaving |= next.is_some_and(|at| distance_sq(at, post.cell) > d);
+                    continue;
+                }
                 danger.push(Threat {
                     at: post.cell,
                     range: r + 2,
@@ -1308,6 +1344,11 @@ pub(in super::super) fn approach(
             }
         }
         if !close {
+            continue;
+        }
+        if leaving && danger.is_empty() && u.mission == Some(MissionType::Move) {
+            orders.hold(u.id);
+            assigned.insert(u.id);
             continue;
         }
         column.push(u);
@@ -1333,24 +1374,8 @@ pub(in super::super) fn approach(
         if orders.held(u.id) {
             continue;
         }
-        // Keep finishing a defense that can already be hit.
-        if map
-            .entities
-            .attack_target_of(u.id)
-            .and_then(|t| t.object_id())
-            .is_some_and(|id| {
-                posts.iter().any(|(e, p)| {
-                    e.id == id
-                        && fighting_profile(profiles, u).is_some_and(|g| {
-                            g.rate_vs(p) > 0
-                                && distance_sq(u.cell, e.cell)
-                                    <= g.damaging_range[p.armor].clamp(0, 64).pow(2)
-                        })
-                })
-            })
-        {
-            continue;
-        }
+        // An approved assault already holds its shooters. If the group
+        // broke off, do not strand the front rank in the same crossfire.
         if let Some(back) = fire.withdraw(map, profiles, orders, u, view.base_center) {
             orders.move_to_exact(state, u, back);
             orders.hold(u.id);
