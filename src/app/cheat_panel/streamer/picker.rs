@@ -138,19 +138,34 @@ impl Streamer {
         if let Some(rule) = p.likes {
             return rule.label();
         }
-        if let Some(id) = p.gift.strip_prefix('#').and_then(|n| n.parse::<u64>().ok()) {
-            if let Some(c) = self
-                .recent_gifts
+        let Some(id) = p.gift.strip_prefix('#').and_then(|n| n.parse::<u64>().ok()) else {
+            return p.gift.clone();
+        };
+        let known = lookup(id).map(|(name, _)| name);
+        let Some(name) = self
+            .recent_gifts
+            .iter()
+            .find(|c| c.id == Some(id) && !c.name.is_empty())
+            .map(|c| c.name.as_str())
+            .or(known)
+        else {
+            return p.gift.clone();
+        };
+        // Two differently priced gifts can share one name. Keep the ID
+        // first in narrow columns and in the guide copied to chat.
+        if known != Some(name)
+            || CATALOG
                 .iter()
-                .find(|c| c.id == Some(id) && !c.name.is_empty())
-            {
-                return c.name.clone();
-            }
-            if let Some((name, _)) = lookup(id) {
-                return name.into();
-            }
+                .any(|&(other, label, _)| other != id && label.eq_ignore_ascii_case(name))
+            || self
+                .rows
+                .iter()
+                .any(|row| row.gift.eq_ignore_ascii_case(name))
+        {
+            format!("{} {name}", p.gift)
+        } else {
+            name.into()
         }
-        p.gift.clone()
     }
 
     pub(super) fn browse(&mut self, source: Source) {

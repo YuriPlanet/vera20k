@@ -681,10 +681,12 @@ impl Streamer {
             {
                 self.dropped = self.dropped.saturating_add(1);
             } else if let Some(mut order) = self.order(rule, gift.repeats) {
+                if !rule.gift.starts_with('#') {
+                    order.gift = gift.label();
+                }
                 if self.mode == Mode::Audience {
                     self.team_order(&mut order, viewer);
                 }
-                order.gift = gift.label();
                 self.pending.push_back((gift.received, order));
             } else {
                 self.notice(gift.label(), tr("VERA:StreamNoPlayer"), false);

@@ -1731,3 +1731,56 @@ fn gift_picker_and_tap_controls_fit_resized_windows_and_route_text_only_to_visib
         assert!(panel.data.streamer.edit.gift.is_empty());
     }
 }
+
+#[test]
+fn viewer_gifts_distinguish_same_named_gifts_in_presets_chat_and_deliveries() {
+    let mut panel = streamer_match();
+    let s = &mut panel.data.streamer;
+    let base = s.rows[0].clone();
+    for (key, count) in [("#6246", 1), ("#16709", 2), ("#5655", 3), ("#5879", 4)] {
+        s.rows.push(Preset {
+            gift: key.into(),
+            count,
+            ..base.clone()
+        });
+    }
+    s.select_mode(Mode::Custom);
+    panel.refresh_gift_guide();
+    let s = &panel.data.streamer;
+    let guide = s.guide_text();
+    for (i, label) in [
+        "#6246 Thumbs Up",
+        "#16709 Thumbs Up",
+        "#5655 Rose",
+        "Doughnut",
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert_eq!(s.trigger_label(&s.rows[i + 4]), *label);
+        assert!(guide.contains(label));
+    }
+
+    press(&mut panel, Button::Start);
+    acknowledge_start(&mut panel);
+    let s = &mut panel.data.streamer;
+    let mut now = Instant::now();
+    for (id, count) in [(6246, 1), (16709, 2)] {
+        let gift = Gift {
+            name: "Thumbs Up".into(),
+            id: Some(id),
+            ..rose_gift(now)
+        };
+        s.feed
+            .as_ref()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .events
+            .push_back(Event::Gift(gift, None));
+        let delivery = s.poll(now, false).1.unwrap();
+        assert_eq!(delivery.gift, format!("#{id} Thumbs Up"));
+        assert_eq!(delivery.count, count);
+        now += GAP;
+    }
+}
