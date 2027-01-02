@@ -174,6 +174,8 @@ impl GameEntity {
                 original_passenger_owner: None,
                 can_cloak_during_rearm: false,
                 phobos_last_weapon_type: None,
+                phobos_drop_crate: -1,
+                phobos_drop_crate_type: -1,
             }),
         };
         (entity, hot)

@@ -1090,6 +1090,28 @@ impl TriggerRuntime {
     pub fn trigger(&self, index: usize) -> Option<&LiveTrigger> {
         self.triggers.get(index)?.as_ref()
     }
+    /// The Tag's `FirstTrigger` chain, compared by `Type->ID` the way TAction
+    /// 600 does (`_stricmp`, `Ext/TAction/Body.cpp:698-712`).
+    pub(crate) fn tag_carries_trigger_type(&self, tag: usize, type_id: &str) -> bool {
+        self.tag(tag).is_some_and(|live| {
+            live.triggers.iter().any(|&live| {
+                self.trigger(live)
+                    .and_then(|trigger| self.tables().trigger_types.get(trigger.type_index))
+                    .is_some_and(|typ| typ.id.eq_ignore_ascii_case(type_id))
+            })
+        })
+    }
+    /// The firing live trigger's type index, for action 600's type-id match.
+    pub(crate) fn trigger_type_index(&self, live: usize) -> Option<usize> {
+        self.trigger(live).map(|trigger| trigger.type_index)
+    }
+    /// The authored Type ID of a trigger type.
+    pub(crate) fn trigger_type_id(&self, type_index: usize) -> Option<&str> {
+        self.tables()
+            .trigger_types
+            .get(type_index)
+            .map(|typ| typ.id.as_str())
+    }
     #[cfg(any(test, feature = "test-support"))]
     pub fn trigger_types_for_test(&self) -> &[TriggerType] {
         &self.tables().trigger_types
@@ -2078,3 +2100,7 @@ mod digest_ini_tests;
 #[cfg(all(test, tests_sim_trigger))]
 #[path = "trigger_runtime_building_sale_tests.rs"]
 mod building_sale_native_tests;
+
+#[cfg(all(test, tests_sim_trigger))]
+#[path = "trigger_runtime_drop_crate_tests.rs"]
+mod drop_crate_tests;

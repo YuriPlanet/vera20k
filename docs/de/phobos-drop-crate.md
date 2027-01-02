@@ -54,22 +54,50 @@ aus `Simulation::record_the_kill` vor der Tötungsbuchhaltung – der Position
 `place_crate`-Eigentümer) nach. Der Haken läuft nur, solange `RuleSet::phobos()`
 wahr ist; bei `[General] Phobos=no` leert der Ladepfad
 `ObjectType::phobos_techno_extras`, und der Digest-Teil `phobos-drop-crate-v1`
-nennt `DropCrate` und faltet den Slot jedes Typs, während Phobos spielt.
-
-## Rest
-
-**Die instanzbezogene Überschreibung ist nicht portiert.**
-`TechnoExt::DropCrate` / `DropCrateType` (`Ext/Techno/Body.Internal.cpp:285-295`)
-werden nur von der Phobos-Triggeraktion `SetDropCrate=600`
-(`Ext/TAction/Body.cpp:690-720`) geschrieben, die VERA nicht implementiert.
-Auslöser: eine Karte feuert diese Aktion auf ein markiertes Techno ab. Wirkung: der
-Typ-Schlüssel `DropCrate=` entscheidet statt des Aktionsparameters, und eine Aktion
-mit `0` („deaktivieren“) wird ignoriert. Häufigkeit: von Moddern erstellte Karten.
-Risiko: Es fällt eine Kiste, die die Karte unterdrücken oder umtypisieren wollte.
-
-Die Teleport-Aufrufstelle `HouseClass::RegisterDestruction` (`0x70337D`) hat keinen
+nennt `DropCrate` und faltet den Slot jedes Typs, während Phobos spielt. Die
+Teleport-Aufrufstelle `HouseClass::RegisterDestruction` (`0x70337D`) hat keinen
 eigenen VERA-Eingang; ein Chronoshift, der sein Ziel zerstört, erreicht dieselbe
 `record_the_kill`-Transaktion.
+
+## Trigger-Aktion 600 (`SetDropCrate`)
+
+`TActionExt::SetDropCrate` (`Ext/TAction/Body.cpp:690-720`) ist die
+instanzbezogene Überschreibung:
+
+```cpp
+for (TechnoClass* pTechno : TechnoClass::Array) {
+    TagClass* pTag = pTechno->AttachedTag;
+    if (!pTag) continue;
+    for (TriggerClass* pTrigger = pTag->FirstTrigger; pTrigger; pTrigger = pTrigger->NextTrigger) {
+        if (_stricmp(pTrigger->Type->ID, pFiringTrigger->Type->ID) == 0) {
+            TechnoExt::DropCrate = Value;
+            if (Value == 1) TechnoExt::DropCrateType = Param3;
+            break;
+        }
+    }
+}
+```
+
+Jedes Techno mit einem Tag, dessen Trigger-Kette einen Trigger enthält, dessen
+Type-ID (groß-/kleinschreibungsunabhängig) mit der des feuernden Triggers
+übereinstimmt, erhält `DropCrate = Value`; bei Wert `1` wird zusätzlich die rohe
+Parameterzahl `Param3` der Aktion als `DropCrateType` gespeichert.
+`TechnoExt::GetDropCrateIndex` (`Ext/Techno/Body.Internal.cpp:275-299`) antwortet
+danach mit dem Instanzwert, sobald er gesetzt ist (`>= 0`): `1` mit
+nichtnegativem `DropCrateType` liefert diesen Slot, jeder andere Wert liefert
+keinen; ein ungesetzter Instanzwert (`-1`) fällt auf den Slot von `DropCrate=`
+des Typs zurück.
+
+VERA speichert die beiden Instanz-Ganzzahlen in `Seldom::phobos_drop_crate` /
+`Seldom::phobos_drop_crate_type` (Standard `-1`, mit der Entität gespeichert und
+beim Setzen in den Welt-Hash gefaltet). Der Aktionszweig liegt in
+`Simulation::execute_live_trigger_action`
+(`src/sim/trigger_runtime/actions.rs`, Art `600`, nur solange Phobos spielt) und
+ruft `Simulation::phobos_set_drop_crate` (`src/sim/phobos_drop_crate.rs`) auf;
+der Tag-Durchlauf nutzt `TriggerRuntime::object_tag` und
+`tag_carries_trigger_type`. Die Authordaten der Aktion laufen in den
+Trigger-Tabellen der Karte mit; ihre Wirkung wird als die obigen Entitätsfelder
+gespeichert und beim Setzen in den Welt-Hash gefaltet.
 
 ## Tests
 
@@ -81,3 +109,8 @@ eigenen VERA-Eingang; ein Chronoshift, der sein Ziel zerstört, erreicht dieselb
   `drop_crate_places_its_powerup_near_the_death_cell`,
   `an_unset_drop_crate_places_nothing` und
   `phobos_master_switch_off_places_no_drop_crate`.
+- `src/sim/trigger_runtime_drop_crate_tests.rs` – über die Produktions-
+  Aktionsverteilung und Zerstörungstransaktion:
+  `action_600_retypes_the_crate_of_a_tagged_techno`,
+  `action_600_with_zero_suppresses_the_type_key` und
+  `action_600_leaves_an_untagged_techno_on_its_type_key`.

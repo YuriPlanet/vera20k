@@ -895,6 +895,11 @@ pub(super) fn hash_entity(
     }
     entity.hash_deploy_attachment(hasher);
     rare_links.hash_behind_anim(hasher);
+    if entity.seldom.phobos_drop_crate != -1 || entity.seldom.phobos_drop_crate_type != -1 {
+        "phobos-drop-crate-v1".hash(hasher);
+        entity.seldom.phobos_drop_crate.hash(hasher);
+        entity.seldom.phobos_drop_crate_type.hash(hasher);
+    }
 
     if let Some(infantry) = entity.infantry {
         1u8.hash(hasher);

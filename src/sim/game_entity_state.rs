@@ -1094,6 +1094,22 @@ pub struct Seldom {
     /// `RecountBurst` (`Ext/Techno/Hooks.Firing.cpp:611-632`).
     #[serde(default)]
     pub phobos_last_weapon_type: Option<InternedId>,
+    /// Phobos `TechnoExt::DropCrate` (`Ext/Techno/Body.h`): the per-object
+    /// override written only by trigger action 600 (`TActionExt::SetDropCrate`,
+    /// `Ext/TAction/Body.cpp:690-720`). `-1` unset, `0` disables, `1` uses
+    /// `phobos_drop_crate_type` (`Ext/Techno/Body.Internal.cpp:275-299`).
+    #[serde(default = "drop_crate_instance_default")]
+    pub phobos_drop_crate: i32,
+    /// Phobos `TechnoExt::DropCrateType`: the `[Powerups]` slot the action's
+    /// `Param3` names; read only while `phobos_drop_crate == 1`.
+    #[serde(default = "drop_crate_instance_default")]
+    pub phobos_drop_crate_type: i32,
+}
+
+/// The constructor's initial value for the Phobos `DropCrate` instance
+/// override fields: neither an override nor a slot is set.
+fn drop_crate_instance_default() -> i32 {
+    -1
 }
 
 /// The Ares 3.0 extension state of an object (its TechnoExt and BuildingExt

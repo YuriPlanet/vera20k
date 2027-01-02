@@ -48,18 +48,42 @@ VERA 将销毁钩子移植为 `Simulation::drop_crate_on_destruction`
 `place_crate` 所有者）重现环形扫描。该钩子仅在 `RuleSet::phobos()` 为真时运行；
 `[General] Phobos=no` 时加载分支会清空 `ObjectType::phobos_techno_extras`，且摘要
 部分 `phobos-drop-crate-v1` 声明 `DropCrate`，在 Phobos 生效时折叠每个类型的槽位。
-
-## 残余
-
-**逐实例覆盖尚未移植。** `TechnoExt::DropCrate` / `DropCrateType`
-（`Ext/Techno/Body.Internal.cpp:285-295`）仅由 Phobos 触发动作
-`SetDropCrate=600`（`Ext/TAction/Body.cpp:690-720`）写入，而 VERA 尚未实现该动作。
-触发：地图对带标签的科技对象触发该动作。效果：由类型的 `DropCrate=` 决定，忽略
-动作参数，设为 `0`（禁用）的动作被忽略。频率：模组作者制作的地图。风险：掉落的
-箱子类型不是地图想要替换或禁止的类型。
-
 `HouseClass::RegisterDestruction`（`0x70337D`）的超时空传送调用点没有单独的 VERA
 入口；摧毁目标的超时空传送会到达同一个 `record_the_kill` 事务。
+
+## 触发动作 600（`SetDropCrate`）
+
+`TActionExt::SetDropCrate`（`Ext/TAction/Body.cpp:690-720`）是逐实例覆盖：
+
+```cpp
+for (TechnoClass* pTechno : TechnoClass::Array) {
+    TagClass* pTag = pTechno->AttachedTag;
+    if (!pTag) continue;
+    for (TriggerClass* pTrigger = pTag->FirstTrigger; pTrigger; pTrigger = pTrigger->NextTrigger) {
+        if (_stricmp(pTrigger->Type->ID, pFiringTrigger->Type->ID) == 0) {
+            TechnoExt::DropCrate = Value;
+            if (Value == 1) TechnoExt::DropCrateType = Param3;
+            break;
+        }
+    }
+}
+```
+
+每个携带标签、且其触发器链中列出与开火触发器 Type ID 匹配（大小写不敏感）的
+触发器的科技对象都会接受 `DropCrate = Value`；值为 `1` 时还会把动作的参数
+`Param3` 作为原始整数存为 `DropCrateType`。随后 `TechnoExt::GetDropCrateIndex`
+（`Ext/Techno/Body.Internal.cpp:275-299`）在实例值已设置（`>= 0`）时优先使用
+它：`1` 且 `DropCrateType` 非负时返回该槽位，其他值返回无；未设置（`-1`）时回退
+到类型的 `DropCrate=` 槽位。
+
+VERA 把这两个实例整数保存在 `Seldom::phobos_drop_crate` /
+`Seldom::phobos_drop_crate_type`（默认 `-1`，随实体存档，设置时折叠进世界哈希）。
+动作分支位于 `Simulation::execute_live_trigger_action`
+（`src/sim/trigger_runtime/actions.rs`，动作类型 `600`，仅在 Phobos 生效时），
+调用 `Simulation::phobos_set_drop_crate`（`src/sim/phobos_drop_crate.rs`）；标签
+遍历使用 `TriggerRuntime::object_tag` 与 `tag_carries_trigger_type`。动作的参数
+随地图触发器表一起进入地图数据，其效果保存为上面的实体字段，并在设置时折叠进
+世界哈希。
 
 ## 测试
 
@@ -71,3 +95,7 @@ VERA 将销毁钩子移植为 `Simulation::drop_crate_on_destruction`
   `drop_crate_places_its_powerup_near_the_death_cell`、
   `an_unset_drop_crate_places_nothing` 与
   `phobos_master_switch_off_places_no_drop_crate`。
+- `src/sim/trigger_runtime_drop_crate_tests.rs` — 通过生产动作分发与销毁事务：
+  `action_600_retypes_the_crate_of_a_tagged_techno`、
+  `action_600_with_zero_suppresses_the_type_key` 与
+  `action_600_leaves_an_untagged_techno_on_its_type_key`。
