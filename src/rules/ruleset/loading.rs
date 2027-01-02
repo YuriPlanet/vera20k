@@ -94,6 +94,7 @@ impl RuleSet {
             rules
                 .phobos_globals
                 .build_limit_group_not_buildable_if_queue_match = false;
+            rules.phobos_globals.is_voice_created_global = false;
             rules.anim_remap_default_color_scheme = crate::rules::house_colors::HouseColorIndex(0);
             rules.anim_remap_use_invoker_fallback = false;
             for terrain in rules.terrain_object_types.values_mut() {
@@ -154,6 +155,7 @@ impl RuleSet {
                 // Phobos `EVA.Sold=` only replaces a sale line while Phobos
                 // plays; with the switch off the stock line stays.
                 object.phobos_eva_sold = None;
+                object.phobos_techno_extras = Default::default();
             }
             // `Jumpjet*=` warhead overrides and `SuppressRevengeWeapons*`
             // only apply while Phobos is on; with the switch off the target's

@@ -181,6 +181,12 @@ pub struct PhobosGlobals {
     /// keys.
     pub driver_killed_kept_passengers: bool,
     pub driver_killed_kill_passengers: bool,
+    /// `[AudioVisual] IsVoiceCreatedGlobal=`, default `no`
+    /// (`Ext/Rules/Body.cpp:306`, constructor `Ext/Rules/Body.h:738`): a
+    /// produced object speaks its `VoiceCreated=` through `QueueVoice`
+    /// instead of the positional `VocClass::PlayAt`, and the hook suppresses
+    /// the stock `EVA_UnitReady` line.
+    pub is_voice_created_global: bool,
 }
 
 impl Default for PhobosGlobals {
@@ -230,6 +236,7 @@ impl Default for PhobosGlobals {
             veteran_empty_reload: None,
             driver_killed_kept_passengers: false,
             driver_killed_kill_passengers: false,
+            is_voice_created_global: false,
         }
     }
 }
@@ -533,7 +540,9 @@ impl PhobosGlobals {
                 section
                     .read_phobos_nullable_double(
                         "VeteranEmptyReload",
-                        defaults.veteran_empty_reload.map(|bits| f64::from_bits(bits.bits())),
+                        defaults
+                            .veteran_empty_reload
+                            .map(|bits| f64::from_bits(bits.bits())),
                     )
                     .map(|value| NativeF64Bits::from_bits(value.to_bits()))
             }),
@@ -555,6 +564,9 @@ impl PhobosGlobals {
                     )
                 },
             ),
+            is_voice_created_global: audio.map_or(defaults.is_voice_created_global, |section| {
+                section.read_phobos_bool("IsVoiceCreatedGlobal", defaults.is_voice_created_global)
+            }),
         }
     }
 
@@ -619,6 +631,7 @@ impl PhobosGlobals {
         gameplay.veteran_empty_reload = None;
         gameplay.driver_killed_kept_passengers = false;
         gameplay.driver_killed_kill_passengers = false;
+        gameplay.is_voice_created_global = false;
         let mut defaults = Self::default();
         defaults.type_select_use_ifv_mode = false;
         defaults.building_guard_retry_delay = None;

@@ -412,7 +412,38 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
         keys: &["EVA.Sold"],
         fold: fold_phobos_eva_sold,
     },
+    DigestPart {
+        tag: "phobos-voice-created-v1",
+        under: 0x89A5_B05D,
+        keys: &["IsVoiceCreatedGlobal", "VoiceCreated"],
+        fold: fold_phobos_voice_created,
+    },
 ];
+
+/// Phobos `VoiceCreated` and `[AudioVisual] IsVoiceCreatedGlobal`: the
+/// produced-object voice and the EVA-suppression switch, folded when Phobos
+/// plays and either the switch is on or a type sets the key.
+fn fold_phobos_voice_created(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let is_global = rules.phobos_globals.is_voice_created_global;
+    let mut types: Vec<(String, String)> = rules
+        .object_list
+        .iter()
+        .filter_map(|object| {
+            object
+                .phobos_techno_extras
+                .voice_created
+                .as_ref()
+                .map(|voice| (object.id.to_ascii_uppercase(), voice.clone()))
+        })
+        .collect();
+    types.sort();
+    if is_global || !types.is_empty() {
+        (is_global, types).hash(hasher);
+    }
+}
 
 /// Phobos `EVA.Sold`: per-type sale-line override (a cue name or explicit
 /// silence), folded when Phobos plays and any type sets the key.

@@ -952,6 +952,7 @@ pub(crate) fn deliver_completed_per_factory_mobiles(
                     ),
                 });
             }
+            super::production_placement::emit_voice_created(sim, rules, owner_id, entity_id);
             sim.production
                 .edit_factories()
                 .complete_production_holder(holder, sim.session.binary_frame());
@@ -1904,5 +1905,94 @@ mod tests {
         assert!(!status.in_limbo());
         assert_eq!((placed.position.rx(), placed.position.ry()), (6, 12));
         assert_eq!(placed.owner(), owner);
+    }
+
+    /// Phobos `Ext/House/Hooks.UnitFromFactory.cpp:15-23`: the per-factory
+    /// delivery path announces a produced object's `VoiceCreated=` under the
+    /// owner's human-player gate, queueing it on the object when
+    /// `[AudioVisual] IsVoiceCreatedGlobal=yes` and playing it positionally
+    /// otherwise.
+    #[test]
+    fn per_factory_delivery_speaks_voice_created_for_a_human_owner_only() {
+        let deliver = |is_global: bool, human: bool, voice: Option<&str>| {
+            let (mut sim, mut rules, owner) = setup_with(PER_FACTORY_RULES, human);
+            rules.set_phobos_for_test(true);
+            rules.phobos_globals.is_voice_created_global = is_global;
+            rules
+                .object_mut_for_test("MTNK")
+                .expect("fixture MTNK")
+                .phobos_techno_extras
+                .voice_created = voice.map(str::to_owned);
+            place_building(&mut sim, &rules, 1, "GACNST", (6, 6));
+            place_building(&mut sim, &rules, 2, "GAWEAP", (10, 10));
+            order(&mut sim, &rules, owner, "MTNK", &[]).expect("tank order");
+            sim.sound_events.take_for_test();
+            advance(&mut sim, &rules, 800);
+            let mtnk = sim.intern("MTNK");
+            let created: Vec<u64> =
+                sim.substrate
+                    .entities
+                    .ids_of_categories(|category| category.is_unit())
+                    .into_iter()
+                    .filter(|&id| {
+                        sim.substrate.entities.get(id).is_some_and(|entity| {
+                            entity.owner() == owner && entity.type_ref() == mtnk
+                        })
+                    })
+                    .collect();
+            assert!(!created.is_empty(), "the factory delivered a tank");
+            let events = sim.sound_events.take_for_test();
+            (events, rules, owner, created)
+        };
+
+        let (events, rules, _, created) = deliver(true, true, Some("VoiceUnitCreated"));
+        let cue = rules.sound_name("VoiceUnitCreated");
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                SimSoundEvent::UnitVoiceRequested { owner, sound_id }
+                    if created.contains(owner) && *sound_id == cue
+            )),
+            "global switch latches the created voice on the delivered tank"
+        );
+
+        let (events, rules, owner, _) = deliver(false, true, Some("VoiceUnitCreated"));
+        let cue = rules.sound_name("VoiceUnitCreated");
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                SimSoundEvent::VocAt {
+                    sound_id,
+                    audible_to: Some([a, b]),
+                    ..
+                } if *sound_id == cue && *a == owner && *b == owner
+            )),
+            "positional arm plays the created cue for its owner"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, SimSoundEvent::UnitVoiceRequested { .. }))
+        );
+
+        let (events, rules, _, _) = deliver(true, false, Some("VoiceUnitCreated"));
+        let cue = rules.sound_name("VoiceUnitCreated");
+        assert!(
+            !events.iter().any(|event| match event {
+                SimSoundEvent::UnitVoiceRequested { sound_id, .. }
+                | SimSoundEvent::VocAt { sound_id, .. } => *sound_id == cue,
+                _ => false,
+            }),
+            "a computer owner gets no created voice"
+        );
+
+        let (events, _, _, _) = deliver(true, true, None);
+        assert!(
+            !events.iter().any(|event| matches!(
+                event,
+                SimSoundEvent::UnitVoiceRequested { .. } | SimSoundEvent::VocAt { .. }
+            )),
+            "an unset VoiceCreated adds no voice event"
+        );
     }
 }

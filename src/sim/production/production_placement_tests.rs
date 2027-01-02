@@ -1900,3 +1900,118 @@ fn kratos_mobile_provider_joins_batched_build_area_and_respects_bounds() {
         "a mobile provider outside provider_bounds is not collected"
     );
 }
+
+/// Phobos `Ext/House/Hooks.UnitFromFactory.cpp:15-23`: a finished mobile
+/// object placed through `HouseClass::Place_Production` speaks its
+/// `VoiceCreated=` through `QueueVoice` when `IsVoiceCreatedGlobal=yes` and
+/// positionally otherwise; an unset key adds no voice event.
+#[test]
+fn mobile_place_voice_created_uses_the_global_queue_or_positional_cue() {
+    let place_mobile = |is_global: bool, voice: Option<&str>| {
+        let mut sim = placement_sim();
+        let mut rules = super::tests::factory_rules();
+        rules.set_phobos_for_test(true);
+        rules.phobos_globals.is_voice_created_global = is_global;
+        rules
+            .object_mut_for_test("MTNK")
+            .expect("fixture MTNK")
+            .phobos_techno_extras
+            .voice_created = voice.map(str::to_owned);
+        let grid = PathGrid::new(64, 64);
+        sim.install_fixture_path_grid(Some(&grid));
+        spawn_structure(&mut sim, &rules, 1, "Americans", "GAWEAP", 10, 10);
+        sim.substrate
+            .entities
+            .get_mut(1)
+            .unwrap()
+            .building_body_mut_for_test()
+            .unwrap()
+            .set_state_for_test(0);
+        let owner = sim.interner.intern("Americans");
+        sim.production.set_primary_factory_for_test(1);
+        super::tests::arm_build_via(
+            &mut sim,
+            &rules,
+            "Americans",
+            "MTNK",
+            ProductionCategory::Vehicle,
+            0,
+        );
+        assert!(
+            sim.production
+                .factories_mut()
+                .test_arm_ready(owner, ProductionCategory::Vehicle)
+        );
+        sim.sound_events.take_for_test();
+        let result = place_production_with_overlays(
+            &mut sim,
+            &rules,
+            "Americans",
+            ProductionPlacement::Mobile {
+                category: ProductionCategory::Vehicle,
+            },
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        assert!(result.is_ok(), "mobile place should succeed: {result:?}");
+        let created = sim
+            .substrate
+            .entities
+            .values()
+            .find(|entity| {
+                entity.category().is_unit()
+                    && entity.owner() == owner
+                    && sim.interner.resolve(entity.type_ref()) == "MTNK"
+            })
+            .map(|entity| entity.stable_id())
+            .expect("placed MTNK entity");
+        let events = sim.sound_events.take_for_test();
+        (events, rules, owner, created)
+    };
+
+    let (events, rules, _, created) = place_mobile(true, Some("VoiceUnitCreated"));
+    let cue = rules.sound_name("VoiceUnitCreated");
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            crate::sim::world::SimSoundEvent::UnitVoiceRequested { owner, sound_id }
+                if *owner == created && *sound_id == cue
+        )),
+        "global switch queues the created voice on the new object"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, crate::sim::world::SimSoundEvent::VocAt { .. }))
+    );
+
+    let (events, rules, owner, _) = place_mobile(false, Some("VoiceUnitCreated"));
+    let cue = rules.sound_name("VoiceUnitCreated");
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            crate::sim::world::SimSoundEvent::VocAt {
+                sound_id,
+                audible_to: Some([a, b]),
+                ..
+            } if *sound_id == cue && *a == owner && *b == owner
+        )),
+        "positional arm plays at the new object for its owner"
+    );
+    assert!(!events.iter().any(|event| matches!(
+        event,
+        crate::sim::world::SimSoundEvent::UnitVoiceRequested { .. }
+    )));
+
+    for is_global in [false, true] {
+        let (events, _, _, _) = place_mobile(is_global, None);
+        assert!(
+            !events.iter().any(|event| matches!(
+                event,
+                crate::sim::world::SimSoundEvent::UnitVoiceRequested { .. }
+                    | crate::sim::world::SimSoundEvent::VocAt { .. }
+            )),
+            "an unset VoiceCreated adds no voice event (global={is_global})"
+        );
+    }
+}

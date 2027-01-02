@@ -47,6 +47,71 @@ use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::owner_is_human;
 use crate::sim::world::terrain_cell_level;
 
+/// Phobos `Ext/House/Hooks.UnitFromFactory.cpp:15-23`: a factory's completed
+/// object speaks its `VoiceCreated=`, latched on the object through
+/// `QueueVoice` when `[AudioVisual] IsVoiceCreatedGlobal=` is yes and played
+/// positionally (`VocClass::PlayAt`) otherwise. Both arms sit inside the same
+/// current-player gate as the `EVA_UnitReady` line
+/// (`owner_is_human`, the same approximation of
+/// `IsControlledByCurrentPlayer` the EVA line uses).
+pub(super) fn emit_voice_created(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    owner_id: InternedId,
+    entity_id: u64,
+) {
+    if !rules.phobos() || !owner_is_human(&sim.session, &sim.houses, owner_id) {
+        return;
+    }
+    let Some(voice) = sim
+        .substrate
+        .entities
+        .get(entity_id)
+        .and_then(|entity| entity_object_type(&sim.interner, entity, rules))
+        .and_then(|object| object.phobos_techno_extras.voice_created.clone())
+    else {
+        return;
+    };
+    let sound_id = rules.sound_name(&voice);
+    if rules.phobos_globals.is_voice_created_global {
+        sim.sound_events
+            .emit(crate::sim::world::SimSoundEvent::UnitVoiceRequested {
+                owner: entity_id,
+                sound_id,
+            });
+    } else {
+        let location = sim
+            .substrate
+            .entities
+            .get_with_status(entity_id)
+            .map(|(entity, status)| {
+                let coords = crate::sim::movement::ground_pose::object_get_coords(
+                    entity,
+                    status.on_bridge(),
+                    sim.map.resolved_terrain.as_ref(),
+                );
+                crate::sim::anim_class::AnimWorldCoord {
+                    x: coords.x,
+                    y: coords.y,
+                    z: coords.z,
+                }
+            });
+        if let Some(location) = location {
+            let (rx, ry, sub_x, sub_y, _) = location.to_cell_sub_z();
+            sim.sound_events
+                .emit(crate::sim::world::SimSoundEvent::VocAt {
+                    sound_id,
+                    audible_to: Some([owner_id, owner_id]),
+                    rx,
+                    ry,
+                    sub_x,
+                    sub_y,
+                    world_z_leptons: location.z,
+                });
+        }
+    }
+}
+
 pub fn placement_preview_for_owner_with_overlays(
     sim: &Simulation,
     rules: &RuleSet,
@@ -620,6 +685,7 @@ pub fn place_production_with_overlays<'k>(
                         ),
                     });
             }
+            emit_voice_created(sim, rules, owner_id, entity_id);
             super::factory_lifecycle::release_delivered_mobile(
                 sim,
                 rules,

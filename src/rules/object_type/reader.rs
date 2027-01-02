@@ -926,6 +926,9 @@ impl ObjectType {
                     .read_string_presence("EVA.Sold", 2048)
                     .map(|name| if name.is_empty() { None } else { Some(name) })
             }),
+            phobos_techno_extras: phobos_read(|| {
+                crate::rules::phobos_techno_extras::PhobosTechnoExtras::from_section(section)
+            }),
             phobos_invulnerability: crate::rules::phobos_switch::phobos_read(|| {
                 crate::rules::invulnerability_rules::PhobosInvulnerability::parse(section)
             }),

@@ -173,6 +173,10 @@ mod phobos_custom_wake_tests;
 pub mod phobos_damaged_speed;
 pub mod phobos_convert;
 #[cfg(all(test, tests_rules_o_z))]
+#[path = "phobos_techno_extras_tests.rs"]
+mod phobos_techno_extras_tests;
+pub mod phobos_techno_extras;
+#[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_convert_tests.rs"]
 mod phobos_convert_tests;
 #[cfg(all(test, tests_rules_o_z))]

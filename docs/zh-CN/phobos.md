@@ -237,6 +237,7 @@ lang: zh-CN
 - [血量与弹药自动转换](phobos-convert-auto.md)（`[TechnoType]` `Convert.Health.*`、`Ammo.AutoConvert*`）
 - [所属方变化转换](phobos-convert-owner.md)（`[TechnoType]` `Convert.HumanToComputer`、`Convert.ComputerToHuman`）
 - [出售 EVA 语音](phobos-eva-sold.md)（`[TechnoType]` `EVA.Sold`）
+- [单位创建语音](phobos-voice-created.md)（`[TechnoType]` `VoiceCreated`，`[AudioVisual] IsVoiceCreatedGlobal`）
 
 <a id="reference-only"></a>
 ## 仅供参考

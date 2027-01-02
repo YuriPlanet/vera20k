@@ -1599,6 +1599,9 @@ pub struct ObjectType {
     /// off; `RuleSet::bind_type_eva_references` canonicalizes the name
     /// against the fixed EVA catalog.
     pub phobos_eva_sold: Option<Option<String>>,
+    /// Phobos `TechnoTypeExt` keys owned by
+    /// [`crate::rules::phobos_techno_extras::PhobosTechnoExtras`].
+    pub phobos_techno_extras: crate::rules::phobos_techno_extras::PhobosTechnoExtras,
 
     // -- Phobos custom Chrono/Teleport settings --
     /// Phobos `TechnoTypeExt::WarpOut` (`ValueableVector<AnimTypeClass*>`):

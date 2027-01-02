@@ -641,6 +641,14 @@ pub fn dispatch_sim_sound_events_gated(
                 if !admit_radar(radar) {
                     continue;
                 }
+                // `[AudioVisual] IsVoiceCreatedGlobal=yes` replaces the stock
+                // `EVA_UnitReady` line unconditionally
+                // (`Ext/House/Hooks.UnitFromFactory.cpp`, hook `0x4FB63A`
+                // before the produced type's `VoiceCreated=` is consulted at
+                // `0x4FB64B`). The radar accept above still ran.
+                if rules.phobos() && rules.phobos_globals.is_voice_created_global {
+                    continue;
+                }
                 collect_eva_object(&mut hud_text, "VERA:EvaUnitReady", type_id);
                 if !eva_audio_admitted(&mut eva_gate) {
                     continue;
@@ -3322,5 +3330,70 @@ mod tests {
             None,
         );
         assert!(eva_event_names(&mut output).is_empty());
+    }
+
+    fn voice_created_global_rules(is_global: bool) -> RuleSet {
+        let value = if is_global { "yes" } else { "no" };
+        RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(&format!(
+            "[General]\nPhobos=yes\n[AudioVisual]\nIsVoiceCreatedGlobal={value}\n\
+             [VehicleTypes]\n0=UNIT\n[UNIT]\nStrength=1\n"
+        )))
+        .unwrap()
+    }
+
+    /// `Ext/House/Hooks.UnitFromFactory.cpp:7-13`: with
+    /// `[AudioVisual] IsVoiceCreatedGlobal=yes`, the `0x4FB63A` hook skips
+    /// `VoxClass::Play(EVA_UnitReady)` unconditionally, after the radar accept
+    /// (`0x4FB631`) has already run. With the switch off the stock line and
+    /// its accessibility row stay.
+    #[test]
+    fn unit_complete_is_suppressed_when_voice_created_global_is_yes() {
+        for is_global in [false, true] {
+            let rules = voice_created_global_rules(is_global);
+            let mut sim = Simulation::new();
+            let owner = sim.intern("Americans");
+            sim.register_house(crate::sim::house_state::HouseState::new(
+                owner, 0, None, true, 0, 10,
+            ));
+            let unit = sim.intern("UNIT");
+            let mut output = SoundEventQueue::new();
+            let mut hud_text = Vec::new();
+            let mut radar_calls = 0usize;
+            dispatch_sim_sound_events(
+                [SimSoundEvent::UnitComplete {
+                    owner,
+                    radar: crate::sim::radar::RadarEventRequest::new(
+                        crate::sim::radar::RadarEventType::UnitReady,
+                        3,
+                        4,
+                    ),
+                    type_id: unit,
+                }],
+                sim.client_world(),
+                &rules,
+                Some("Americans"),
+                &mut |_| {
+                    radar_calls += 1;
+                    true
+                },
+                &mut output,
+                Some(&mut hud_text),
+            );
+            assert_eq!(
+                radar_calls, 1,
+                "radar admission precedes the EVA suppression hook"
+            );
+            let events = output.drain();
+            if is_global {
+                assert!(events.is_empty(), "global switch drops EVA_UnitReady");
+                assert!(hud_text.is_empty(), "the text row shares the EVA gate");
+            } else {
+                assert!(events.iter().any(|event| matches!(
+                    event,
+                    GameSoundEvent::Eva { event, .. } if event == "EVA_UnitReady"
+                )));
+                assert_eq!(hud_text.len(), 1);
+            }
+        }
     }
 }

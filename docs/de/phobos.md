@@ -247,6 +247,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Automatische Gesundheits- und Munitionsumwandlung](phobos-convert-auto.md) (`[TechnoType]` `Convert.Health.*`, `Ammo.AutoConvert*`)
 - [Besitzerwechsel-Umwandlung](phobos-convert-owner.md) (`[TechnoType]` `Convert.HumanToComputer`, `Convert.ComputerToHuman`)
 - [Verkaufs-EVA-Cue](phobos-eva-sold.md) (`[TechnoType]` `EVA.Sold`)
+- [Ton bei Einheitenerstellung](phobos-voice-created.md) (`[TechnoType]` `VoiceCreated`, `[AudioVisual] IsVoiceCreatedGlobal`)
 
 <a id="reference-only"></a>
 ## Nur zur Referenz
