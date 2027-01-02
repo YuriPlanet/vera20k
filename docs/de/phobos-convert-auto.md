@@ -10,10 +10,10 @@ In-Place-Typumwandlungsbesitzer.
 
 ```ini
 [SOMETECHNO]
-Convert.Health=                ; Nullable<TechnoTypeClass*>, fehlt/none deaktiviert
+Convert.Health=                ; Nullable<TechnoTypeClass*>; <default>/none/<none> löscht, unbekannt behält
 Convert.Health.AbovePercent=-1.0   ; Valueable<double>, exklusive untere Verhältnisgrenze
 Convert.Health.BelowPercent=-1.0   ; Valueable<double>, inklusive obere Verhältnisgrenze
-Ammo.AutoConvertType=          ; Nullable<TechnoTypeClass*>, fehlt/none deaktiviert
+Ammo.AutoConvertType=          ; Nullable<TechnoTypeClass*>; <default>/none/<none> löscht, unbekannt behält
 Ammo.AutoConvertMinimumAmount=-1   ; Valueable<int>, negativ bedeutet unbegrenzt
 Ammo.AutoConvertMaximumAmount=-1   ; Valueable<int>, negativ bedeutet unbegrenzt
 ```

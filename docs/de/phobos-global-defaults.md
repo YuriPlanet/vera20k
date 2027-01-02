@@ -35,7 +35,7 @@ Jeder globale Wert ist der Konstruktorwert, von dem ein Typ ausgeht. Ein Typ (od
 
 `[AudioVisual] MindControlRingOffset=` ist der Standardwert hinter dem originalen typweisen `MindControlRingOffset=`: die Höhe des Mind-Control-Rings, der an der Position des Opfers gezeichnet wird. Der typweise Schlüssel wird von gamemd gelesen und gewinnt daher unabhängig davon, ob Ares läuft.
 
-`[General] DefaultToGuardArea=` ist der Konstruktorwert für das `DefaultToGuardArea=` jedes TechnoType; ein Typ mit eigenem Schlüssel behält seinen Wert. `[AudioVisual] Anim.ShouldUseCellDrawer=` ist der Konstruktorwert für das ART-`ShouldUseCellDrawer=` jedes AnimType; ein ART-Abschnitt mit eigenem Schlüssel behält seinen Wert. Beide Standardwerte entsprechen dem Startwert der Original-Engine (`false` und `true`).
+`[General] DefaultToGuardArea=` ist der Konstruktorwert für das `DefaultToGuardArea=` jedes TechnoType; ein Typ mit eigenem Schlüssel behält seinen Wert. `[AudioVisual] Anim.ShouldUseCellDrawer=` ist der Konstruktorwert für das ART-`ShouldUseCellDrawer=` jedes AnimType; ein ART-Abschnitt mit gültigem booleschem Wert behält ihn, während ein fehlender, leerer oder ungültiger Schlüssel den Startwert behält (natives `ReadBool` liefert sein Standardargument). Beide Standardwerte entsprechen dem Startwert der Original-Engine (`false` und `true`).
 
 Alle fünf Schlüssel sind Phobos-Schlüssel: Ein Mod, der nur einen davon setzt, spielt Phobos ([der Phobos-Schalter](phobos.md#the-phobos-switch)). Bei ausgeschaltetem Phobos oder der Starteinstellung **Off** behält jeder Typ seinen eigenen Wert oder den originalen Konstruktorwert (70, 140, `false`, `false` und `true`), während ein typweises Ares-`PreventScatter=` und das originale `MindControlRingOffset=` weiterhin gelten.
 
@@ -46,7 +46,7 @@ Quelle: Phobos deklariert die drei Werte als `RulesExt`-Felder in `src/Ext/Rules
 - `rules/combat_damage.rs` — `phobos_warhead_prevent_scatter`, der `[CombatDamage]`-Wert, über den Phobos-Schalter gelesen, Standard `false`.
 - `rules/ruleset/general.rs` — `phobos_lepton_mind_control_offset`, `phobos_mind_control_ring_offset`, `phobos_default_to_guard_area` und `phobos_anim_should_use_cell_drawer`.
 - `rules/ares_warhead.rs` — `AresWarheadRules::seed_prevent_scatter`, die einzige Operation, die den globalen Wert auf die Kampfregeln eines Sprengkopfs anwendet.
-- `rules/art_data.rs` — `apply_phobos_anim_cell_drawer_default` setzt den Wert für jeden AnimType, dessen ART `ShouldUseCellDrawer=` nicht nennt.
+- `rules/art_data.rs` — `apply_phobos_anim_cell_drawer_default` setzt den Wert für jeden AnimType, dessen ART-`ShouldUseCellDrawer=` kein gültiges boolesches Urteil liefert.
 - `rules/ruleset/loading.rs` — `apply_phobos_global_defaults` läuft einmal, nachdem der Phobos-Schalter entschieden ist: Es schreibt jeden globalen Wert in die TechnoTypes, AnimTypes und Sprengköpfe, deren eigener Abschnitt den Schlüssel nicht nennt, und nur solange Phobos läuft. Der reservierte Sprengkopf für ein unbekanntes `RadSiteWarhead=` erhält ebenfalls `Warhead.PreventScatter=`.
 - `sim/capture_manager.rs` — die Start-Z der Kontrolllinie und die Ringhöhe lesen die beiden Typfelder.
 

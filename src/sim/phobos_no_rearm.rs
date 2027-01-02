@@ -46,10 +46,7 @@ fn update_rearm_in_emp_state(
     id: u64,
     frame: i32,
 ) {
-    let under_emp_or_deactivated = entities
-        .get(id)
-        .is_some_and(|entity| entity.emp_remaining() > 0)
-        || entities.is_offline(id);
+    let under_emp_or_deactivated = entities.is_under_emp(id) || entities.is_offline(id);
     if !under_emp_or_deactivated {
         return;
     }

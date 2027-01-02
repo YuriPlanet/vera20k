@@ -8,8 +8,8 @@ besitzer wie die anderen Umwandlungspfade.
 
 ```ini
 [SOMETECHNO]
-Convert.HumanToComputer=      ; Nullable<TechnoTypeClass*>; fehlt/none deaktiviert
-Convert.ComputerToHuman=      ; Nullable<TechnoTypeClass*>; fehlt/none deaktiviert
+Convert.HumanToComputer=      ; Valueable<TechnoTypeClass*>; none/<none> löscht, unbekannt/<default> behält
+Convert.ComputerToHuman=      ; Valueable<TechnoTypeClass*>; none/<none> löscht, unbekannt/<default> behält
 ```
 
 ## Verhalten
@@ -49,8 +49,11 @@ Convert.ComputerToHuman=      ; Nullable<TechnoTypeClass*>; fehlt/none deaktivie
 
 ## Zuständigkeit in VERA20K
 
-- `rules::phobos_convert::PhobosConvert` hält beide Zielschlüssel als nullbare
-  Typnamen (`none` löscht); `ObjectType::phobos_convert` stellt sie bereit.
+- `rules::phobos_convert::PhobosConvert` stellt beide Zielzeiger bereit;
+  `PhobosConvertTargets` löst jeden erreichten Rules-Pass gegen die in diesem
+  Pass registrierten Typen auf (`Valueable`-Semantik: `none`/`<none>` löscht,
+  unbekannte Namen und `<default>` behalten den früheren Zeiger).
+  `ObjectType::phobos_convert` stellt sie bereit.
 - `Simulation::phobos_convert_on_owner_change` und
   `Simulation::phobos_change_owner_mission_fix` in
   `sim::game_entity::type_conversion` implementieren den Hook. Sie werden von

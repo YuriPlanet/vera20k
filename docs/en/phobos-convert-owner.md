@@ -8,8 +8,8 @@ owner.
 
 ```ini
 [SOMETECHNO]
-Convert.HumanToComputer=      ; Nullable<TechnoTypeClass*>; absent or none disables
-Convert.ComputerToHuman=      ; Nullable<TechnoTypeClass*>; absent or none disables
+Convert.HumanToComputer=      ; Valueable<TechnoTypeClass*>; none/<none> clears, unknown/<default> retains
+Convert.ComputerToHuman=      ; Valueable<TechnoTypeClass*>; none/<none> clears, unknown/<default> retains
 ```
 
 ## Behavior
@@ -50,9 +50,11 @@ Convert.ComputerToHuman=      ; Nullable<TechnoTypeClass*>; absent or none disab
 
 ## Where VERA20K owns it
 
-- `rules::phobos_convert::PhobosConvert` holds both target keys as
-  nullable type names (`none` clears); `ObjectType::phobos_convert` exposes
-  them.
+- `rules::phobos_convert::PhobosConvert` exposes both target pointers;
+  `PhobosConvertTargets` resolves each reachable Rules pass against the types
+  registered at that pass (`Valueable` semantics: `none`/`<none>` clears,
+  unknown names and `<default>` retain the earlier pointer).
+  `ObjectType::phobos_convert` exposes them.
 - `Simulation::phobos_convert_on_owner_change` and
   `Simulation::phobos_change_owner_mission_fix` in
   `sim::game_entity::type_conversion` implement the hook. They are called from

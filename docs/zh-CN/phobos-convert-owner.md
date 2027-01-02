@@ -6,8 +6,8 @@ Phobos 允许步兵（Foot）在所属方于人类控制方与电脑控制方之
 
 ```ini
 [SOMETECHNO]
-Convert.HumanToComputer=      ; Nullable<TechnoTypeClass*>，缺省或 none 关闭
-Convert.ComputerToHuman=      ; Nullable<TechnoTypeClass*>，缺省或 none 关闭
+Convert.HumanToComputer=      ; Valueable<TechnoTypeClass*>，none/<none> 清空，未知/<default> 保留前值
+Convert.ComputerToHuman=      ; Valueable<TechnoTypeClass*>，none/<none> 清空，未知/<default> 保留前值
 ```
 
 ## 行为
@@ -39,8 +39,10 @@ Convert.ComputerToHuman=      ; Nullable<TechnoTypeClass*>，缺省或 none 关�
 
 ## VERA20K 中的归属
 
-- `rules::phobos_convert::PhobosConvert` 以可空类型名保存两个目标键（`none`
-  清空）；`ObjectType::phobos_convert` 对外暴露它们。
+- `rules::phobos_convert::PhobosConvert` 对外暴露两个目标指针；
+  `PhobosConvertTargets` 按每个执行的规则层当时已注册的类型逐层解析
+  （`Valueable` 语义：`none`/`<none>` 清空，未知名称与 `<default>` 保留前值）。
+  `ObjectType::phobos_convert` 对外暴露它们。
 - `sim::game_entity::type_conversion` 中的
   `Simulation::phobos_convert_on_owner_change` 与
   `Simulation::phobos_change_owner_mission_fix` 实现该钩子。它们由

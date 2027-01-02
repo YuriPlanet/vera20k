@@ -35,7 +35,7 @@ MindControlRingOffset=140     ; 整数，单位 leptons
 
 `[AudioVisual] MindControlRingOffset=` 是原版每类型 `MindControlRingOffset=` 的默认值：在被控制单位位置绘制控制圆环的高度。每类型的键是 gamemd 读取的，所以无论 Ares 是否生效都优先。
 
-`[General] DefaultToGuardArea=` 作为每个 TechnoType 的 `DefaultToGuardArea=` 构造初始值；自己写了该键的类型保留自己的值。`[AudioVisual] Anim.ShouldUseCellDrawer=` 作为每个 AnimType 的 ART `ShouldUseCellDrawer=` 构造初始值；写了该键的 ART 段保留自己的值。两个默认值都是原版引擎原本的起始值（`false` 与 `true`）。
+`[General] DefaultToGuardArea=` 作为每个 TechnoType 的 `DefaultToGuardArea=` 构造初始值；自己写了该键的类型保留自己的值。`[AudioVisual] Anim.ShouldUseCellDrawer=` 作为每个 AnimType 的 ART `ShouldUseCellDrawer=` 构造初始值；ART 段写入有效布尔值时保留自己的值，缺失、空值或无效文本保留该初始值（原生 `ReadBool` 返回其默认参数）。两个默认值都是原版引擎原本的起始值（`false` 与 `true`）。
 
 五个键都是 Phobos 键：只设置其中一个，游戏就会启用 Phobos（[Phobos 开关](phobos.md#the-phobos-switch)）。Phobos 关闭，或启动设置为 **Off** 时，每个类型保留自己的值或原版构造值（70、140、`false`、`false` 与 `true`），而 Ares 的每类型 `PreventScatter=` 与原版 `MindControlRingOffset=` 仍然生效。
 
@@ -46,7 +46,7 @@ MindControlRingOffset=140     ; 整数，单位 leptons
 - `rules/combat_damage.rs` — `phobos_warhead_prevent_scatter`，`[CombatDamage]` 的值，经 Phobos 开关读取，默认 `false`。
 - `rules/ruleset/general.rs` — `phobos_lepton_mind_control_offset`、`phobos_mind_control_ring_offset`、`phobos_default_to_guard_area` 与 `phobos_anim_should_use_cell_drawer`。
 - `rules/ares_warhead.rs` — `AresWarheadRules::seed_prevent_scatter`，把全局值应用到弹头战斗规则的唯一操作。
-- `rules/art_data.rs` — `apply_phobos_anim_cell_drawer_default` 为 ART 未写 `ShouldUseCellDrawer=` 的 AnimType 写入默认值。
+- `rules/art_data.rs` — `apply_phobos_anim_cell_drawer_default` 为 ART 的 `ShouldUseCellDrawer=` 没有有效布尔值的 AnimType 写入默认值。
 - `rules/ruleset/loading.rs` — `apply_phobos_global_defaults` 在 Phobos 开关决定之后运行一次：把每个全局值写入自身 section 没有该键的 TechnoType、AnimType 与弹头，且仅在 Phobos 生效时运行。未知 `RadSiteWarhead=` 创建的保留弹头也会应用 `Warhead.PreventScatter=`。
 - `sim/capture_manager.rs` — 控制连线的起点 Z 与圆环高度读取这两个类型字段。
 

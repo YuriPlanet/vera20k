@@ -9,10 +9,10 @@ below; both arms use the shared in-place type-conversion owner.
 
 ```ini
 [SOMETECHNO]
-Convert.Health=                ; Nullable<TechnoTypeClass*>; absent or none disables
+Convert.Health=                ; Nullable<TechnoTypeClass*>; <default>/none/<none> clears, unknown retains
 Convert.Health.AbovePercent=-1.0   ; Valueable<double>, exclusive lower ratio bound
 Convert.Health.BelowPercent=-1.0   ; Valueable<double>, inclusive upper ratio bound
-Ammo.AutoConvertType=          ; Nullable<TechnoTypeClass*>; absent or none disables
+Ammo.AutoConvertType=          ; Nullable<TechnoTypeClass*>; <default>/none/<none> clears, unknown retains
 Ammo.AutoConvertMinimumAmount=-1   ; Valueable<int>, negative means unbounded
 Ammo.AutoConvertMaximumAmount=-1   ; Valueable<int>, negative means unbounded
 ```

@@ -1841,7 +1841,13 @@ fn parse_anim_runtime_config(section: &IniSection) -> AnimTypeRuntimeConfig {
         kratos_weapon_allow_damage,
         // Both constructor defaults are 1, not 0.
         should_fog_remove: section.read_bool("ShouldFogRemove", true),
-        should_use_cell_drawer: section.read_bool("ShouldUseCellDrawer", true),
+        // Phobos seeds the field from `[AudioVisual] Anim.ShouldUseCellDrawer=`
+        // before `AnimTypeClass::LoadFromINI` reads the ART key; an absent,
+        // empty or invalid key retains that seed, so mark no explicit verdict
+        // and let `apply_phobos_anim_cell_drawer_default` apply it.
+        should_use_cell_drawer: section
+            .read_bool_value("ShouldUseCellDrawer")
+            .unwrap_or(true),
         detail_level: section.read_int("DetailLevel", 0),
         next: None,
         bounce_anim: None,
@@ -2894,7 +2900,7 @@ impl ArtRegistry {
                 can_hide_things.insert(section_key.clone(), can_hide);
                 occupy_heights.insert(section_key.clone(), occupy_height);
                 let anim_key = section_name.to_ascii_uppercase();
-                if !section.is_present("ShouldUseCellDrawer") {
+                if section.read_bool_value("ShouldUseCellDrawer").is_none() {
                     anim_cell_drawer_unspecified.insert(anim_key.clone());
                 }
                 anim_runtime_configs.insert(anim_key, anim_runtime_config);
@@ -5489,6 +5495,50 @@ mod anim_runtime_metadata_tests {
         assert!(!bare.psi_warning);
         assert!(!bare.double_thick);
         assert!(!bare.flamer);
+    }
+
+    #[test]
+    fn phobos_global_cell_drawer_default_applies_only_without_a_valid_art_verdict() {
+        let ini = IniFile::from_str(
+            "[INVALID]\nFixtureOnly=1\nShouldUseCellDrawer=MAYBE\n\
+             [EMPTY]\nFixtureOnly=1\nShouldUseCellDrawer=\n\
+             [ON]\nFixtureOnly=1\nShouldUseCellDrawer=yes\n\
+             [OFF]\nFixtureOnly=1\nShouldUseCellDrawer=no\n",
+        );
+
+        let mut reg = ArtRegistry::from_ini(&ini);
+        reg.apply_phobos_anim_cell_drawer_default(true, false);
+        assert!(
+            !reg.anim_runtime_config("INVALID")
+                .unwrap()
+                .should_use_cell_drawer
+        );
+        assert!(
+            !reg.anim_runtime_config("EMPTY")
+                .unwrap()
+                .should_use_cell_drawer
+        );
+        assert!(
+            reg.anim_runtime_config("ON")
+                .unwrap()
+                .should_use_cell_drawer
+        );
+        assert!(
+            !reg.anim_runtime_config("OFF")
+                .unwrap()
+                .should_use_cell_drawer
+        );
+
+        let mut reg = ArtRegistry::from_ini(&ini);
+        reg.apply_phobos_anim_cell_drawer_default(true, true);
+        for key in ["INVALID", "EMPTY", "ON"] {
+            assert!(reg.anim_runtime_config(key).unwrap().should_use_cell_drawer);
+        }
+        assert!(
+            !reg.anim_runtime_config("OFF")
+                .unwrap()
+                .should_use_cell_drawer
+        );
     }
 
     #[test]

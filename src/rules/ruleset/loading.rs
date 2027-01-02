@@ -546,6 +546,19 @@ impl RuleSet {
                     state.current().cloned();
             }
         }
+        for (category, name, targets) in processed.techno_phobos_convert_targets_states() {
+            if let Some(handle) = self.object_category_index.get(category, name) {
+                let convert = &mut self.object_list[handle.0 as usize].phobos_convert;
+                convert
+                    .human_to_computer
+                    .clone_from(&targets.human_to_computer);
+                convert
+                    .computer_to_human
+                    .clone_from(&targets.computer_to_human);
+                convert.health.clone_from(&targets.health);
+                convert.ammo_target.clone_from(&targets.ammo_target);
+            }
+        }
         for (category, name, retained) in processed.techno_combat_states() {
             if let Some(handle) = self.object_category_index.get(category, name) {
                 self.object_list[handle.0 as usize].bind_techno_combat_rules(retained);

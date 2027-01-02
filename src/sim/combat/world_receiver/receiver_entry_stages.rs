@@ -603,19 +603,34 @@ pub(super) fn apply_shield(
 /// building under-attack line or a harvester's radar/EVA warning when the
 /// shield absorbed a provocative packet. The harvester branch reports
 /// `GetDestination(pUnit)` (the retained navigation coordinate), not the
-/// object's current position. The app dispatches the event to the victim
-/// owner, which is the native `Owner == CurrentPlayer` gate's target.
+/// object's current position. The native `Owner == CurrentPlayer` gate is the
+/// human-house test here: the app plays the own warning for the local owner
+/// alone, and because the native call runs on the victim's own client only,
+/// `BuildingUnderAttack`'s ally line is skipped (`allies: false`).
 pub(super) fn shield_response_attack(
     entities: &crate::sim::entity_store::EntityStore,
     interner: &crate::sim::intern::StringInterner,
     voxel_anims: &crate::sim::voxel_anim::VoxelAnimStore,
     terrain_objects: &TerrainObjectStore,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    houses: &crate::sim::houses::Houses,
     rules: &RuleSet,
     target_id: u64,
 ) -> Option<crate::sim::combat::UnderAttackEvent> {
     let target = entities.get_if_object_alive(target_id)?;
+    if !houses
+        .get(&target.owner())
+        .is_some_and(|house| house.is_human())
+    {
+        return None;
+    }
+    let object = interner.object_type(target.type_ref(), rules)?;
     if target.category().is_structure() {
+        // `HouseClass::BuildingUnderAttack @ 0x4F93EB..0x4F93FB` returns
+        // before any warning for a 1x1 undeployer.
+        if object.is_1x1_with_undeploy() {
+            return None;
+        }
         let (rx, ry, _, _) = crate::sim::combat::resolve_target_coords(
             &crate::sim::combat::TargetKind::Entity(target_id),
             entities,
@@ -628,14 +643,10 @@ pub(super) fn shield_response_attack(
             owner: target.owner(),
             victim_type: target.type_ref(),
             own_alert: true,
-            line: crate::sim::combat::UnderAttackLine::House { allies: true },
+            line: crate::sim::combat::UnderAttackLine::House { allies: false },
         });
     }
-    if target.category().is_unit()
-        && interner
-            .object_type(target.type_ref(), rules)
-            .is_some_and(|object| object.harvester)
-    {
+    if target.category().is_unit() && object.harvester {
         let destination = crate::sim::movement::nav_target_coordinate(
             crate::sim::components::NavTargetRef::object(target_id),
             Some(target_id),

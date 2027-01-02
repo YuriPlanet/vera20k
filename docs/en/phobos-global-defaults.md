@@ -51,9 +51,11 @@ not Ares plays.
 `[General] DefaultToGuardArea=` seeds every TechnoType's
 `DefaultToGuardArea=` constructor value; a type that writes the key keeps its
 own value. `[AudioVisual] Anim.ShouldUseCellDrawer=` seeds every AnimType's
-ART `ShouldUseCellDrawer=` constructor value; an ART section that writes the
-key keeps its own value. Both defaults are the values the original engine
-already starts from (`false` and `true`).
+ART `ShouldUseCellDrawer=` constructor value; an ART section whose key gives a
+valid boolean keeps that value, while an absent, empty or invalid key keeps
+the seeded default (native `ReadBool` returns its default argument). Both
+defaults are the values the original engine already starts from (`false` and
+`true`).
 
 All five keys are Phobos keys: a mod that sets only one of them plays Phobos
 ([the Phobos switch](phobos.md#the-phobos-switch)). With Phobos off, or with
@@ -86,7 +88,7 @@ nor the global prevents it.
 - `rules/ares_warhead.rs` — `AresWarheadRules::seed_prevent_scatter`, the one
   operation that applies the global to a warhead's combat rules.
 - `rules/art_data.rs` — `apply_phobos_anim_cell_drawer_default` seeds every
-  AnimType whose ART omits `ShouldUseCellDrawer=`.
+  AnimType whose ART `ShouldUseCellDrawer=` has no valid boolean verdict.
 - `rules/ruleset/loading.rs` — `apply_phobos_global_defaults` runs once, after
   the Phobos switch is decided: it writes each global into the TechnoTypes,
   AnimTypes and warheads whose own section does not name the key, and only

@@ -1880,14 +1880,9 @@ fn commit_entity(
                 &mut caller_damage,
             )
         };
-        if let Some(detonations) = shield.break_detonations.as_deref() {
-            let commit = commit_projectiles(world, run, detonations, rules, overlay_registry);
-            death.append(commit.effects);
-            under_attack_events.extend(commit.under_attack_events);
-            if !world.substrate.entities.is_object_alive(event.target_id) {
-                break 'receiver;
-            }
-        }
+        // Native `ShieldClass::ResponseAttack` runs inside the shield branch
+        // before `Decloak`/`BreakShield`, so the response notice precedes any
+        // warning raised by the break detonation and survives its target death.
         if shield.response_attack
             && let Some(ping) = receiver_entry_stages::shield_response_attack(
                 &world.substrate.entities,
@@ -1895,11 +1890,20 @@ fn commit_entity(
                 &world.substrate.voxel_anims,
                 &world.terrain_objects,
                 world.map.resolved_terrain.as_ref(),
+                &world.houses,
                 rules,
                 event.target_id,
             )
         {
             under_attack_events.push(ping);
+        }
+        if let Some(detonations) = shield.break_detonations.as_deref() {
+            let commit = commit_projectiles(world, run, detonations, rules, overlay_registry);
+            death.append(commit.effects);
+            under_attack_events.extend(commit.under_attack_events);
+            if !world.substrate.entities.is_object_alive(event.target_id) {
+                break 'receiver;
+            }
         }
         if shield.raise_shield_broken {
             let context = crate::sim::world::UninitContext::new(rules).with_effects(run.effects());

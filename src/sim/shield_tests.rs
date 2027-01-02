@@ -1619,6 +1619,10 @@ fn harvester_shield_response_attack_reports_the_retained_destination() {
 
     let mut sim = Simulation::with_seed(1);
     let owner = sim.interner.intern("Neutral");
+    sim.houses
+        .register(crate::sim::house_state::HouseState::new(
+            owner, 0, None, true, 0, 10,
+        ));
     let type_ref = sim.interner.intern("TEST");
     let mut entity = GameEntity::test_default(1, "TEST", "Neutral", 10, 10);
     entity.set_owner_for_test(owner);
@@ -1671,5 +1675,128 @@ fn harvester_shield_response_attack_reports_the_retained_destination() {
         (pings[0].rx, pings[0].ry),
         (14, 12),
         "ShieldClass::ResponseAttack uses GetDestination(pUnit), not the current cell (10, 10)"
+    );
+}
+
+/// `ShieldClass::ResponseAttack` warns only for a human victim house and uses
+/// the own building line; native `BuildingUnderAttack` returns early for a
+/// 1x1 undeployer and the ally line is skipped by the CurrentPlayer gate.
+#[test]
+fn shield_response_attack_building_gate_and_1x1_early_return() {
+    use crate::sim::combat::UnderAttackLine;
+    use crate::sim::combat::world_receiver::{ReceiverRun, commit_entities};
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+        "[General]\nPhobos=yes\n\
+         [BuildingTypes]\n0=BLD\n1=BLD1\n\
+         [Warheads]\n0=WH\n\
+         [BLD]\nStrength=300\nArmor=heavy\nFoundation=2x2\nShieldType=TestShield\n\
+         [BLD1]\nStrength=300\nArmor=heavy\nFoundation=1x1\nUndeploysInto=TEST\n\
+         ShieldType=TestShield\n\
+         [VehicleTypes]\n0=TEST\n\
+         [TEST]\nStrength=100\nArmor=heavy\n\
+         [ShieldTypes]\n0=TestShield\n\
+         [TestShield]\nStrength=100\nInitialStrength=100\nArmor=none\n\
+         [WH]\nCellSpread=0\nPercentAtMax=1\n{VERSES}\n"
+    )))
+    .expect("building shield fixture rules");
+    assert!(rules.object("BLD1").unwrap().is_1x1_with_undeploy());
+
+    let mut sim = Simulation::with_seed(1);
+    let human_owner = sim.interner.intern("HumanHouse");
+    sim.houses
+        .register(crate::sim::house_state::HouseState::new(
+            human_owner,
+            0,
+            None,
+            true,
+            0,
+            10,
+        ));
+    let ai_owner = sim.interner.intern("AIHouse");
+    sim.houses
+        .register(crate::sim::house_state::HouseState::new(
+            ai_owner, 0, None, false, 0, 10,
+        ));
+    let human = sim
+        .spawn_object("BLD", "HumanHouse", 4, 4, 0, &rules)
+        .unwrap();
+    let ai = sim
+        .spawn_object("BLD", "AIHouse", 10, 10, 0, &rules)
+        .unwrap();
+    let small = sim
+        .spawn_object("BLD1", "HumanHouse", 20, 20, 0, &rules)
+        .unwrap();
+    let warhead = sim.interner.intern("WH");
+
+    let mut run = ReceiverRun::default();
+    let mut human_pings = Vec::new();
+    commit_entities(
+        &mut sim,
+        &mut run,
+        &[EntityDamageEvent::area(
+            human,
+            10,
+            0,
+            RAD_NO_ATTACKER,
+            None,
+            warhead,
+        )],
+        None,
+        &rules,
+        None,
+        &mut human_pings,
+    );
+    assert_eq!(human_pings.len(), 1);
+    assert_eq!(human_pings[0].owner, human_owner);
+    assert!(matches!(
+        human_pings[0].line,
+        UnderAttackLine::House { allies: false }
+    ));
+
+    let mut run = ReceiverRun::default();
+    let mut ai_pings = Vec::new();
+    commit_entities(
+        &mut sim,
+        &mut run,
+        &[EntityDamageEvent::area(
+            ai,
+            10,
+            0,
+            RAD_NO_ATTACKER,
+            None,
+            warhead,
+        )],
+        None,
+        &rules,
+        None,
+        &mut ai_pings,
+    );
+    assert!(
+        ai_pings.is_empty(),
+        "non-human owners cannot be CurrentPlayer"
+    );
+
+    let mut run = ReceiverRun::default();
+    let mut small_pings = Vec::new();
+    commit_entities(
+        &mut sim,
+        &mut run,
+        &[EntityDamageEvent::area(
+            small,
+            10,
+            0,
+            RAD_NO_ATTACKER,
+            None,
+            warhead,
+        )],
+        None,
+        &rules,
+        None,
+        &mut small_pings,
+    );
+    assert!(
+        small_pings.is_empty(),
+        "BuildingUnderAttack returns for a 1x1 undeployer"
     );
 }

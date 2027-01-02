@@ -8,10 +8,10 @@ TechnoType。`FootClass_AI` 尾部（`Ext/Techno/Hooks.cpp:42-47`，钩子
 
 ```ini
 [SOMETECHNO]
-Convert.Health=                ; Nullable<TechnoTypeClass*>，缺省或 none 关闭
+Convert.Health=                ; Nullable<TechnoTypeClass*>，<default>/none/<none> 清空，未知保留前值
 Convert.Health.AbovePercent=-1.0   ; Valueable<double>，血量比例排他下界
 Convert.Health.BelowPercent=-1.0   ; Valueable<double>，血量比例包含上界
-Ammo.AutoConvertType=          ; Nullable<TechnoTypeClass*>，缺省或 none 关闭
+Ammo.AutoConvertType=          ; Nullable<TechnoTypeClass*>，<default>/none/<none> 清空，未知保留前值
 Ammo.AutoConvertMinimumAmount=-1   ; Valueable<int>，负数表示无下限
 Ammo.AutoConvertMaximumAmount=-1   ; Valueable<int>，负数表示无上限
 ```

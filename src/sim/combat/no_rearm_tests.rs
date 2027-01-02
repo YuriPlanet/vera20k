@@ -195,6 +195,47 @@ fn phobos_no_rearm_holds_timers_under_emp_deactivation_and_temporal() {
     );
 }
 
+/// Phobos `IsUnderEMP` also returns true while a Unit's `DeathFrames` counter
+/// runs; that state must hold both timers even with no EMP counter left.
+#[test]
+fn death_frame_unit_counts_as_under_emp_for_no_rearm() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n\
+         [VehicleTypes]\n0=TANK\n\
+         [TANK]\nStrength=200\nAmmo=2\nReload=40\nEmptyReload=40\n\
+         NoRearm.UnderEMP=yes\nNoReload.UnderEMP=yes\n",
+    ))
+    .unwrap();
+    let (mut sim, id) = installed_timers(&rules);
+    {
+        let entity = sim.substrate.entities.get(id).unwrap();
+        assert_eq!(entity.emp_remaining(), 0);
+    }
+    sim.substrate
+        .entities
+        .unit_death_counter_mut_for_test(id)
+        .unwrap()
+        .set_for_test(0);
+    sim.update_rearm_in_emp_state(id, &rules, 1);
+    assert_eq!(
+        sim.substrate
+            .entities
+            .rearm_timer_mut(id)
+            .unwrap()
+            .start_frame(),
+        1
+    );
+    assert_eq!(
+        sim.substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .ammo_reload_timer()
+            .remaining(1),
+        40
+    );
+}
+
 /// Phobos uses `TimerStruct::InProgress` (started and time left at the visit
 /// frame): a ticking but expired timer is complete and must not be revived by
 /// `StartTime++`.

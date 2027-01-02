@@ -660,6 +660,11 @@ pub struct ProcessedType {
     /// pass (create/destroy/update from `TiberiumEater.TransDelay`).
     #[serde(default)]
     pub(super) phobos_tiberium_eater: crate::rules::phobos_tiberium_eater::PhobosTiberiumEaterState,
+    /// Phobos `Convert.HumanToComputer`, `Convert.ComputerToHuman`,
+    /// `Convert.Health` and `Ammo.AutoConvertType` pointers resolved against
+    /// each reached Rules pass's type registry.
+    #[serde(default)]
+    pub(super) phobos_convert_targets: crate::rules::phobos_convert::PhobosConvertTargets,
 }
 
 /// The ObjectType `Image` and TechnoType pointer fields each reached ReadINI
@@ -1382,6 +1387,7 @@ impl ProcessedType {
             phobos_drop_pod: Default::default(),
             phobos_initial_strength: Default::default(),
             phobos_tiberium_eater: Default::default(),
+            phobos_convert_targets: Default::default(),
             country_side_index: -1,
             country_parent: String::new(),
             country_veterancy: CountryVeterancyState::default(),
