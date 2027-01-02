@@ -153,10 +153,9 @@ fn full_aircraft_evacuates_the_civilian_passenger_house_after_save_and_polling()
         if survivor {
             // Existing crew-survival owner supplies this byte independently
             // of Civilian; this control changes only that input predicate.
-            sim.entities_mut_for_test()
-                .get_mut(passenger)
-                .unwrap()
-                .mark_nominal_survivor_for_test();
+            assert!(sim
+                .entities_mut_for_test()
+                .set_nominal_survivor_for_test(passenger, true));
         }
         assert_eq!(
             sim.is_evacuation_civilian_for_test(passenger, rules),

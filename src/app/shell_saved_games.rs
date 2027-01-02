@@ -21,7 +21,9 @@ use crate::app::strings::Strings;
 use crate::map::rmg::SeedDescription;
 use crate::render::gpu::GpuContext;
 use crate::rules::campaign_loading::CampaignScenarioNames;
+use crate::rules::error::RulesError;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::snapshot::SnapshotError;
 use crate::sim::snapshot::repository::{SaveEntry, SaveRepository};
 use crate::ui::game_screen::GameScreen;
 use crate::ui::shell::page::PageCue;
@@ -700,17 +702,38 @@ pub fn report_saved_game_load_error(
     error: &PreparedLoadError,
 ) {
     log::warn!("Load Saved Game: {}: {error}", path.display());
-    let mut body = strings.label("TXT_ERROR_LOADING_GAME", "Error loading game.");
-    if let PreparedLoadError::Resources(detail) = error {
-        body.push_str("\n\n");
-        body.push_str(detail);
-    }
+    let title = strings.label("TXT_ERROR_LOADING_GAME", "Error loading game.");
+    let body = format!("{title}\n\n{}", load_error_reason(error));
     ActiveBrowser::on(screen, saved_games, menus).show_prompt(
         strings,
         SavedSeedPromptPurpose::Error,
         body,
         false,
     );
+}
+
+/// Why a saved game did not load, for the box: what the player can change
+/// back where that is known, else the error the log has. gamemd's box gives
+/// no reason.
+fn load_error_reason(error: &PreparedLoadError) -> String {
+    let key = match error {
+        PreparedLoadError::Rules(RulesError::SavedAresMismatch { saved_with_ares }) => {
+            if *saved_with_ares {
+                "VERA:SaveUsedAres"
+            } else {
+                "VERA:SaveUsedNoAres"
+            }
+        }
+        PreparedLoadError::Snapshot(
+            SnapshotError::RulesMismatch { .. } | SnapshotError::ArtMismatch,
+        ) => "VERA:SaveUsedOtherRules",
+        PreparedLoadError::Snapshot(
+            SnapshotError::EnvelopeVersionMismatch { .. } | SnapshotError::LayoutMismatch { .. },
+        ) => "VERA:SaveFromOtherVersionText",
+        PreparedLoadError::Resources(detail) => return detail.clone(),
+        other => return other.to_string(),
+    };
+    crate::i18n::tr(key)
 }
 
 /// Update in-game saved-game browser scroll repeat, thumb drag, and edit scroll.
@@ -744,5 +767,35 @@ pub fn update_in_game_browser(
     let font = &renderer.bit_font;
     if let Some(browser) = menus.saved_game_browser_mut() {
         saved_file_input::update(browser, &layout, extent, |text| font.text_width(text));
+    }
+}
+
+#[cfg(all(test, tests_app_menus))]
+mod tests {
+    use super::*;
+
+    /// A save refused for something the player changed says what to change
+    /// back; any other failure shows the error the log has.
+    #[test]
+    fn a_refused_save_says_why() {
+        let ares = |saved_with_ares| {
+            PreparedLoadError::Rules(RulesError::SavedAresMismatch { saved_with_ares })
+        };
+        let rules = SnapshotError::RulesMismatch {
+            expected: 1,
+            found: 2,
+        };
+        for (error, key) in [
+            (ares(true), "VERA:SaveUsedAres"),
+            (ares(false), "VERA:SaveUsedNoAres"),
+            (rules.into(), "VERA:SaveUsedOtherRules"),
+            (SnapshotError::ArtMismatch.into(), "VERA:SaveUsedOtherRules"),
+        ] {
+            assert_eq!(load_error_reason(&error), crate::i18n::tr(key), "{error}");
+        }
+        let resources = PreparedLoadError::Resources("cannot load theater SNOW".into());
+        assert_eq!(load_error_reason(&resources), "cannot load theater SNOW");
+        let view = PreparedLoadError::TacticalView("no cell".into());
+        assert_eq!(load_error_reason(&view), view.to_string());
     }
 }

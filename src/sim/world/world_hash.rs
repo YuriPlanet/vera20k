@@ -543,6 +543,7 @@ impl Simulation {
             let foot_air = slot.foot_air();
             Some(entity_digest(
                 entity,
+                entities.cloak(entity.stable_id()),
                 slot,
                 entities.damage_fires(slot.id()),
                 slot.rocking(),
@@ -553,6 +554,9 @@ impl Simulation {
                 slot.rare_links(),
                 slot.invulnerability(),
                 foot_air,
+                slot.parasite(),
+                slot.production_start_price(),
+                slot.nominal_survivor(),
                 &self.substrate.slave_managers,
                 &self.substrate.spawn_managers,
                 &self.substrate.miners,
@@ -1193,8 +1197,12 @@ fn hash_houses<'a>(
             crate::rules::vera_ai::AiProfile::Vera => b"house-vera-ai-v1".hash(hasher),
             crate::rules::vera_ai::AiProfile::Adaptive => b"house-vera-adaptive-v1".hash(hasher),
         }
-        // Include the controller from launch, so a pre-commander or pre-virtual-purifier
-        // replay with Brutal VERA seats is caught by the startup hash check.
+        // Distinguish harvest rules before the first deposit. Older
+        // recordings keep their original startup hash.
+        let policy = session.rule_policy();
+        if house.commander_uses_player_rules(policy) && policy.vera_player_harvest() {
+            b"vera-player-harvest-v1".hash(hasher);
+        }
         if computers && house.plays_commander() {
             b"house-recorded-commander-v1".hash(hasher);
             house
@@ -1363,6 +1371,24 @@ fn hash_houses<'a>(
         if *house.strategy_timer() != crate::sim::house_state::strategy_timer_at_construction() {
             b"house-strategy-timer-v1".hash(hasher);
             house.strategy_timer().hash(hasher);
+        }
+        if *house.phobos_ai_super_weapon_timer()
+            != crate::sim::house_state::strategy_timer_at_construction()
+        {
+            b"house-phobos-ai-super-weapon-timer-v1".hash(hasher);
+            house.phobos_ai_super_weapon_timer().hash(hasher);
+        }
+        if !house.phobos_limbo_buildings().is_empty() {
+            b"house-phobos-limbo-buildings-v1".hash(hasher);
+            house.phobos_limbo_buildings().hash(hasher);
+        }
+        if !house.phobos_shot_count_entries().is_empty() {
+            b"house-phobos-sw-shot-counts-v1".hash(hasher);
+            house.phobos_shot_count_entries().hash(hasher);
+        }
+        if !house.phobos_suspended_empulse_entries().is_empty() {
+            b"house-phobos-suspended-empulse-v1".hash(hasher);
+            house.phobos_suspended_empulse_entries().hash(hasher);
         }
         if *house.enemy_search_timer()
             != crate::sim::house_state::enemy_search_timer_at_construction()
@@ -1606,6 +1632,7 @@ fn hash_super_weapons(
 /// these in stable ID order; a hole in the store contributes none.
 fn entity_digest(
     entity: &GameEntity,
+    cloak: Option<&crate::sim::cloak_disguise::CloakRuntime>,
     slot: LiveSlot<'_>,
     damage_fires: &vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires,
     rocking: Option<&crate::sim::rocking::RockingState>,
@@ -1618,6 +1645,9 @@ fn entity_digest(
     rare_links: &vera20k_sim_world::sim::game_entity_state::RareEntityLinks,
     invulnerability: Option<vera20k_sim_world::sim::superweapon::invulnerability_state::InvulnerabilityState>,
     foot_air: vera20k_sim_world::sim::game_entity::foot_air_state::FootAirState,
+    parasite: &vera20k_sim_world::sim::combat::parasite_state::FootParasite,
+    production_start_price: i32,
+    nominal_survivor: bool,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -1629,6 +1659,7 @@ fn entity_digest(
     hash_entity(
         entity,
         slot.hot(),
+        cloak,
         damage_fires,
         rocking,
         berserk,
@@ -1638,6 +1669,9 @@ fn entity_digest(
         rare_links,
         invulnerability,
         &foot_air,
+        parasite,
+        production_start_price,
+        nominal_survivor,
         slave_managers,
         spawn_managers,
         miners,

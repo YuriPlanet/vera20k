@@ -560,6 +560,7 @@ fn destination_cell_height_keeps_receiver_before_structural_lookup() {
         (u16::MAX, u16::MAX),
         Some(&terrain),
         0,
+        crate::sim::entity_store::ParasiteFacts::default(),
     );
     // Original486840/47B3A0 returns(-128,-128,-311): native adds0.5 before
     // truncation, including negative heights. Setter4AFD40 then looks up real

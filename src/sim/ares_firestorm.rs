@@ -50,7 +50,7 @@ use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::projectile::{ProjectileCoord, ProjectileTarget};
 use crate::sim::rng::SimRng;
@@ -352,7 +352,7 @@ pub(crate) fn ares_firestorm_update_pathfinding(
         rules,
     };
     if let Err(error) =
-        crate::sim::pathfinding::zone_incremental::recalculate_zone_batch(&mut batch, &cells)
+        crate::sim::pathfinding::zone::recalculate_zone_batch(&mut batch, &cells)
     {
         log::warn!("firestorm zone batch fell back to a rebuild: {error}");
         if let (Some(zones), Some(terrain)) = (zone_grid_slot.as_mut(), resolved_terrain.as_ref()) {
@@ -700,12 +700,11 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    ) {
         let Some(entity) = self.substrate.entities.get(id) else {
-            return false;
+            return;
         };
         let cell = (entity.position.rx(), entity.position.ry());
-        let mut bridge_changed = false;
         let mut next = cell_objects(
             &self.substrate.occupancy,
             &self.terrain_objects,
@@ -737,9 +736,7 @@ impl Simulation {
                 )
             {
                 if let Some(event) = immolation.event {
-                    bridge_changed |= self
-                        .commit_direct_damage_receiver(rules, registry, event, effects)
-                        .bridge_state_changed;
+                    self.commit_direct_damage_receiver(rules, registry, event, effects);
                 }
                 ares_immolation_anim(
                     &mut self.substrate,
@@ -762,7 +759,6 @@ impl Simulation {
                 );
             }
         }
-        bridge_changed
     }
 }
 
@@ -807,8 +803,7 @@ pub(crate) struct Immolation {
 /// 1, Owner)`). It answers that damage call and the victim's GetCoords and
 /// GetHeight, read before the burn, or `None` (no burn, no anim) for a victim
 /// gone or without Health above 0. Its callers commit the burn
-/// ([`Simulation::commit_direct_damage_receiver`], whose
-/// `bridge_state_changed` says whether a bridge changed), then show the anim
+/// ([`Simulation::commit_direct_damage_receiver`]), then show the anim
 /// ([`ares_immolation_anim`]).
 ///
 /// RESIDUAL: an explicit `FirestormWarhead=none` passes a null warhead
@@ -999,8 +994,8 @@ fn ares_immolate_bullet(
 /// Foot that burns ([`ares_firestorm_burns`]) standing in the cell of an
 /// active firestorm wall (of any House) is immolated, the arm's last act,
 /// left for the world caller ([`CallFollowUp::ImmolateVictim`]). A
-/// bridge the burn changes reaches the frame's end through the damage
-/// commit's navigation request.
+/// bridge the burn changes publishes synchronously and records the bridge
+/// change for the tick result.
 /// Read-only check whether [`ares_foot_firestorm`] would act on Foot `id`
 /// during its AI visit. Returns `false` in O(1) when no house has an active
 /// Firestorm.
@@ -1780,7 +1775,7 @@ struct FirestormZoneBatch<'a> {
     rules: &'a RuleSet,
 }
 
-impl crate::sim::pathfinding::zone_incremental::ZoneBatchHost for FirestormZoneBatch<'_> {
+impl crate::sim::pathfinding::zone::ZoneBatchHost for FirestormZoneBatch<'_> {
     type Error = String;
 
     fn admitted(&mut self, coord: (i16, i16)) -> Result<bool, String> {
@@ -1842,7 +1837,7 @@ impl crate::sim::pathfinding::zone_incremental::ZoneBatchHost for FirestormZoneB
     fn fine_zone(
         &self,
         coord: (i16, i16),
-    ) -> Result<crate::sim::pathfinding::zone_map::ZoneId, String> {
+    ) -> Result<crate::sim::pathfinding::zone::ZoneId, String> {
         self.zone_grid_slot
             .as_ref()
             .and_then(|zones| zones.hierarchy_zone_at_native(0, (coord.0 as u16, coord.1 as u16)))
@@ -1862,7 +1857,7 @@ impl crate::sim::pathfinding::zone_incremental::ZoneBatchHost for FirestormZoneB
             .zone_grid_slot
             .as_mut()
             .ok_or("firestorm zone batch has no zones")?;
-        crate::sim::pathfinding::zone_incremental::repair_zone_hierarchy_around_cell(
+        crate::sim::pathfinding::zone::repair_zone_hierarchy_around_cell(
             zones, coord, bounds, terrain, records,
         );
         Ok(())

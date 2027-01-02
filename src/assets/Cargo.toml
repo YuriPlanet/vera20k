@@ -22,6 +22,16 @@ path = "lib.rs"
 assets = ["assets"]
 
 [features]
+default = ["modern-media"]
+# AV1/Opus `.webm` movies, `.opus` audio and PNG/WebP `Picture=` art packs.
+# Enabled by default for the engine; lightweight callers such as the desktop
+# launcher disable it to read retail MIX/SHP/PAL/Bink assets in pure Rust.
+modern-media = [
+    "dep:opus-pure",
+    "dep:image-webp",
+    "dep:rav1d",
+    "dep:libwebp-sys",
+]
 # Browser builds; vera20k-core forwards its own feature of the same name.
 wasm = ["vera20k-util/wasm"]
 # Test fixtures and helpers that other crates' tests share; their
@@ -44,10 +54,10 @@ libm = "0.2.16"
 png = "0.18"
 # `<name>.opus` files that replace retail sounds and music
 # (docs/en/opus-audio.md); the choice is argued in src/assets/opus_file.rs.
-opus-pure = "0.2.5"
+opus-pure = { version = "0.2.5", optional = true }
 # The facts and frames of a WebP picture, which an art pack ships to be small.
 # Pure Rust, so the browser build decodes it too.
-image-webp = "0.2.4"
+image-webp = { version = "0.2.4", optional = true }
 # RA2 .mix files encrypt their file index with Blowfish (`assets::blowfish`),
 # its key RSA-encrypted: raw RSA, so only big-integer arithmetic.
 num-bigint = "0.4"
@@ -61,9 +71,9 @@ memmap2 = "0.9.12"
 # frames of an art pack's WebP pictures faster than `image-webp`, which still
 # reads the headers and decodes on wasm targets.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-rav1d = { version = "1.1.0", default-features = false, features = ["bitdepth_8"] }
+rav1d = { version = "1.1.0", default-features = false, features = ["bitdepth_8"], optional = true }
 libc = "0.2"
-libwebp-sys = "0.9.6"
+libwebp-sys = { version = "0.9.6", optional = true }
 
 [dev-dependencies]
 vera20k-util = { path = "../util", features = ["test-support"] }

@@ -1102,13 +1102,14 @@ pub(super) fn queue_spawn_targets(
 }
 
 /// Assign a drainer no target, with its spawn manager's when it had one.
+/// Returns whether the bare target store was admitted.
 pub(super) fn clear_drainer_target(
     substrate: &mut ObjectSubstrate,
     rules: &RuleSet,
     drainer_id: u64,
-) {
+) -> bool {
     let had_target = substrate.entities.attack_target_of(drainer_id).is_some();
-    if let Some(mission) = substrate.entities.mission(drainer_id)
+    let assigned = if let Some(mission) = substrate.entities.mission(drainer_id)
         && let Some((drainer, attack_target, passive_scan)) = substrate
             .entities
             .get_mut_with_target_and_passive_scan(drainer_id)
@@ -1121,11 +1122,14 @@ pub(super) fn clear_drainer_target(
             None,
             rules.ares_form(),
             rules.keeps_interrupted_burst(),
-        );
-    }
+        )
+    } else {
+        false
+    };
     if had_target {
         substrate.clear_spawn_manager_target(drainer_id);
     }
+    assigned
 }
 
 /// The snapshot of an actor whose class routine asks for the shot: a building

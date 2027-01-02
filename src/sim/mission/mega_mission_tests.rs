@@ -29,6 +29,7 @@ use crate::map::entities::EntityCategory;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::combat::gattling::GattlingState;
 use crate::sim::combat::{Health, TargetKind};
 use crate::sim::components::NavTargetRef;
 use crate::sim::game_entity::GameEntity;
@@ -38,6 +39,7 @@ use crate::sim::mission::mega_mission::foot_refresh_mega_mission;
 use crate::sim::mission::state::MissionTestFixture;
 use crate::sim::mission::{MissionDispatchTimer, MissionId, MissionType};
 use crate::sim::movement::locomotor::LocomotorState;
+use crate::sim::world::ObjectAiCtx;
 use crate::sim::world::Simulation;
 use serde_json::Value;
 
@@ -474,6 +476,46 @@ fn mega_mission_bodies_match_the_original_rows() {
 
 /// Phobos `0x4DF3BA` / `0x4DF42A`: an extended mission aircraft holds its
 /// Arrival_Target_Handler target instead of running the auxiliary-range scan.
+/// `0x4DF3BA..0x4DF40D`: when the destination branch scans and finds nothing,
+/// it returns at `0x4DF4AB` without the `0x4DF4A5` bare target store, so the
+/// Phobos `RateDown.Reset` hook does not run.
+#[test]
+fn failed_destination_arrival_scan_without_a_target_write_keeps_rate_down_state() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n\
+         [VehicleTypes]\n0=GTNK\n[InfantryTypes]\n[BuildingTypes]\n[AircraftTypes]\n\
+         [GTNK]\nStrength=300\nArmor=light\nTurret=yes\n\
+         IsGattling=yes\nWeaponStages=3\nStage1=20\nStage2=40\nStage3=60\n\
+         RateUp=1\nRateDown=5\nAmmo=3\nRateDown.Reset=yes\n",
+    ))
+    .unwrap();
+    let mut sim = Simulation::new();
+    let id = sim
+        .spawn_object("GTNK", "Americans", 10, 10, 0, &rules)
+        .unwrap();
+    {
+        let entity = sim.substrate.entities.get_mut(id).unwrap();
+        *entity.seldom.mega_mission = MegaMission::attack_move(Some(TargetKind::Cell(20, 20)));
+    }
+    let mut state = GattlingState::from_fields(2, 100, false);
+    state.set_rate_down_state_for_test(3, true, 77);
+    sim.substrate.entities.set_gattling(id, state);
+    assert!(sim.substrate.entities.attack_target_of(id).is_none());
+
+    sim.foot_arrival_target_handler(id, &rules, &mut ObjectAiCtx::default());
+
+    assert!(sim.substrate.entities.attack_target_of(id).is_none());
+    let state = *sim.substrate.entities.gattling(id);
+    assert_eq!(
+        (
+            state.stage(),
+            state.value(),
+            state.rate_down_state_for_test()
+        ),
+        (2, 100, (3, true, 77))
+    );
+}
+
 #[test]
 fn extended_aircraft_holds_at_arrival_target_handler() {
     let mut rules = RuleSet::from_ini_with_fixed_art_for_test(

@@ -610,7 +610,7 @@ pub(super) fn hunt_with_drones(
         .filter(|enemy| {
             sim.entities().get(enemy.id).is_some_and(|entity| {
                 entity.category().is_unit()
-                    && !entity.parasite().is_infested()
+                    && !sim.entities().parasite(enemy.id).is_infested()
             })
         })
         .filter(|enemy| profiles.get(enemy.type_id).is_some_and(|p| !p.naval))

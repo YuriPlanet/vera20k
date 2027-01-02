@@ -168,15 +168,7 @@ impl Encounter {
         sim.session.set_current_house_for_test(Some(owner));
         sim.fog.mark_visible_for_owner(owner, 25, 24);
         sim.fog.mark_visible_for_owner(target_owner, 24, 24);
-        assert!(
-            sim.substrate
-                .entities
-                .get(squid)
-                .unwrap()
-                .parasite()
-                .class()
-                .is_some()
-        );
+        assert!(sim.substrate.entities.parasite(squid).class().is_some());
         if native.is_none() {
             queue_command(
                 &sim.session,
@@ -283,9 +275,7 @@ impl Encounter {
                         .sim
                         .substrate
                         .entities
-                        .get(self.squid)
-                        .unwrap()
-                        .parasite()
+                        .parasite(self.squid)
                         .class()
                         .unwrap()
                         .victim()
@@ -328,21 +318,30 @@ impl Encounter {
                     .get_with_status(self.ship)
                     .unwrap();
                 assert_eq!(
-                    source.parasite().class().unwrap().victim(),
+                    self.sim
+                        .substrate
+                        .entities
+                        .parasite(self.squid)
+                        .class()
+                        .unwrap()
+                        .victim(),
                     Some(self.ship),
                     "after actual shot and native Arm visits: frame={} logic={:?} projectiles={:?} source_lifecycle={:?} source_parasite={:?} target_lifecycle={:?} target_parasite={:?} can_infect={} water_base={:?} target_tile={:?}",
                     self.sim.session.binary_frame(),
                     self.sim.substrate.logic.snapshot(),
                     self.sim.projectiles.iter().collect::<Vec<_>>(),
                     source_status.lifecycle(),
-                    source.parasite(),
+                    self.sim.substrate.entities.parasite(self.squid),
                     target_status.lifecycle(),
-                    target.parasite(),
+                    self.sim.substrate.entities.parasite(self.ship),
                     parasite_can_infect(&self.sim.substrate.entities, &self.sim.interner, self.sim.map.resolved_terrain.as_ref(), self.squid, Some(self.ship), &self.rules),
                     self.sim.map.resolved_terrain.as_ref().map(|terrain| terrain.projectile_water_set_base()),
                     self.sim.map.resolved_terrain.as_ref().and_then(|terrain| terrain.cell(target.position.rx(), target.position.ry())).map(|cell| cell.final_tile_index),
                 );
-                assert_eq!(target.parasite().eater(), Some(self.squid));
+                assert_eq!(
+                    self.sim.substrate.entities.parasite(self.ship).eater(),
+                    Some(self.squid)
+                );
                 return;
             }
         }
@@ -353,8 +352,7 @@ impl Encounter {
         self.sim
             .substrate
             .entities
-            .get(self.squid)?
-            .parasite()
+            .parasite(self.squid)
             .class()?
             .grapple_anim()
     }
@@ -367,10 +365,11 @@ impl Encounter {
                 assert_eq!(self.sim.interner.resolve(anim.type_id()), "SQDG");
                 assert_eq!(anim.owner_entity(), Some(self.ship));
                 assert!((0..240).contains(&anim.runtime().current_frame));
-                let target = self.sim.substrate.entities.get(self.ship).unwrap();
                 assert!(
-                    target
-                        .parasite()
+                    self.sim
+                        .substrate
+                        .entities
+                        .parasite(self.ship)
                         .is_paralyzed(self.sim.session.binary_frame())
                 );
                 if self
@@ -401,13 +400,30 @@ impl Encounter {
             .expect("released squid survives");
         assert!(source_core.status().is_object_alive() && source_core.health().current() > 0);
         assert!(!source_core.status().in_limbo());
-        let state = source.parasite().class().unwrap();
+        let _ = source;
+        let state = self
+            .sim
+            .substrate
+            .entities
+            .parasite(self.squid)
+            .class()
+            .unwrap();
         assert_eq!(state.victim(), None);
         assert_eq!(state.grapple_anim(), None);
         assert_eq!(state.grapple_progress_for_test(), (0, 0, 0, false));
-        let target = self.sim.substrate.entities.get(self.ship).unwrap();
-        assert_eq!(target.parasite().eater(), None);
-        assert_eq!(target.parasite().paralysis().duration(), 0);
+        assert_eq!(
+            self.sim.substrate.entities.parasite(self.ship).eater(),
+            None
+        );
+        assert_eq!(
+            self.sim
+                .substrate
+                .entities
+                .parasite(self.ship)
+                .paralysis()
+                .duration(),
+            0
+        );
         assert_eq!(
             self.sim
                 .substrate
@@ -489,10 +505,33 @@ fn stock_squid_attack_refuses_an_already_iron_curtained_destroyer() {
         assert!(source_core.status().is_object_alive() && source_core.health().current() > 0);
         assert!(target_core.status().is_object_alive());
         assert!(!source_core.status().in_limbo());
-        assert_eq!(source.parasite().class().unwrap().victim(), None);
-        assert_eq!(source.parasite().class().unwrap().grapple_anim(), None);
+        assert_eq!(
+            scene
+                .sim
+                .substrate
+                .entities
+                .parasite(scene.squid)
+                .class()
+                .unwrap()
+                .victim(),
+            None
+        );
+        assert_eq!(
+            scene
+                .sim
+                .substrate
+                .entities
+                .parasite(scene.squid)
+                .class()
+                .unwrap()
+                .grapple_anim(),
+            None
+        );
         assert_eq!(target_core.health().current(), 600);
-        assert_eq!(target.parasite().eater(), None);
+        assert_eq!(
+            scene.sim.substrate.entities.parasite(scene.ship).eater(),
+            None
+        );
         assert!(crate::sim::superweapon::invulnerability::is_invulnerable(
             scene.sim.substrate.entities.invulnerability(scene.ship).as_ref(),
             scene.sim.session.binary_frame(),
@@ -552,13 +591,7 @@ fn stock_squid_launch_art_disappears_before_the_victim_rolls() {
         no_launch_art(&scene);
         let grapple = scene.wait_for_roll();
         assert_eq!(
-            scene
-                .sim
-                .entities()
-                .get(scene.ship)
-                .unwrap()
-                .parasite()
-                .eater(),
+            scene.sim.entities().parasite(scene.ship).eater(),
             Some(scene.squid),
         );
         assert_eq!(
@@ -633,9 +666,7 @@ fn stock_squid_sonic_receiver_releases_live_roll_without_stale_animation() {
             .sim
             .substrate
             .entities
-            .get(scene.squid)
-            .unwrap()
-            .parasite()
+            .parasite(scene.squid)
             .is_paralyzed(scene.sim.session.binary_frame()),
         "ordinary ExitUnit retains release paralysis"
     );
@@ -691,15 +722,47 @@ fn stock_squid_iron_curtain_releases_host_then_kills_revealed_organic_owner() {
             .contains_object(&scene.squid),
         "source lifecycle={:?}, parasite={:?}, cell=({}, {})",
         source_core.status().lifecycle(),
-        source.parasite(),
+        scene.sim.substrate.entities.parasite(scene.squid),
         source.position.rx(),
         source.position.ry()
     );
-    assert_eq!(source.parasite().class().unwrap().victim(), None);
-    assert_eq!(source.parasite().class().unwrap().grapple_anim(), None);
-    let host = scene.sim.substrate.entities.get(scene.ship).unwrap();
-    assert_eq!(host.parasite().eater(), None);
-    assert_eq!(host.parasite().paralysis().duration(), 0);
+    assert_eq!(
+        scene
+            .sim
+            .substrate
+            .entities
+            .parasite(scene.squid)
+            .class()
+            .unwrap()
+            .victim(),
+        None
+    );
+    assert_eq!(
+        scene
+            .sim
+            .substrate
+            .entities
+            .parasite(scene.squid)
+            .class()
+            .unwrap()
+            .grapple_anim(),
+        None
+    );
+    let _host = scene.sim.substrate.entities.get(scene.ship).unwrap();
+    assert_eq!(
+        scene.sim.substrate.entities.parasite(scene.ship).eater(),
+        None
+    );
+    assert_eq!(
+        scene
+            .sim
+            .substrate
+            .entities
+            .parasite(scene.ship)
+            .paralysis()
+            .duration(),
+        0
+    );
     assert_eq!(
         scene
             .sim
@@ -754,8 +817,11 @@ fn stock_squid_third_party_victim_death_uninits_suppressed_owner_and_owned_anim(
     // non-protected eater, including Naval SQD; it does not unlimbo it or
     // write owner Health. This is distinct from native ExitUnit's Naval gate.
     assert!(
-        source
-            .parasite()
+        scene
+            .sim
+            .substrate
+            .entities
+            .parasite(scene.squid)
             .class()
             .unwrap()
             .suppression()
@@ -772,16 +838,19 @@ fn stock_squid_third_party_victim_death_uninits_suppressed_owner_and_owned_anim(
         "suppressed owner must actually enter UnInit: source={source:?}, host={:?}",
         scene.sim.substrate.entities.get(scene.ship)
     );
-    assert_eq!(source.parasite().class().unwrap().victim(), None);
     assert_eq!(
         scene
             .sim
             .substrate
             .entities
-            .get(scene.ship)
+            .parasite(scene.squid)
+            .class()
             .unwrap()
-            .parasite()
-            .eater(),
+            .victim(),
+        None
+    );
+    assert_eq!(
+        scene.sim.substrate.entities.parasite(scene.ship).eater(),
         None
     );
     for _ in 0..3 {
@@ -793,14 +862,7 @@ fn stock_squid_third_party_victim_death_uninits_suppressed_owner_and_owned_anim(
         "manager destructor retires its owned SQDG"
     );
     assert_eq!(
-        scene
-            .sim
-            .substrate
-            .entities
-            .get(scene.ship)
-            .unwrap()
-            .parasite()
-            .eater(),
+        scene.sim.substrate.entities.parasite(scene.ship).eater(),
         None
     );
 }
@@ -817,9 +879,7 @@ fn stock_squid_internal_snapshot_preserves_live_roll_progress_and_reference() {
         .sim
         .substrate
         .entities
-        .get(scene.squid)
-        .unwrap()
-        .parasite()
+        .parasite(scene.squid)
         .class()
         .unwrap()
         .grapple_progress_for_test();
@@ -867,9 +927,7 @@ fn stock_squid_internal_snapshot_preserves_live_roll_progress_and_reference() {
     let restored = loaded
         .substrate
         .entities
-        .get(scene.squid)
-        .unwrap()
-        .parasite()
+        .parasite(scene.squid)
         .class()
         .unwrap();
     assert_eq!(restored.victim(), Some(scene.ship));
@@ -892,17 +950,13 @@ fn stock_squid_internal_snapshot_preserves_live_roll_progress_and_reference() {
             .sim
             .substrate
             .entities
-            .get(scene.squid)
-            .unwrap()
-            .parasite()
+            .parasite(scene.squid)
             .class()
             .unwrap();
         let restored = loaded
             .substrate
             .entities
-            .get(scene.squid)
-            .unwrap()
-            .parasite()
+            .parasite(scene.squid)
             .class()
             .unwrap();
         assert_eq!(
@@ -989,7 +1043,15 @@ fn stock_squid_cull_thresholds_include_red_and_elite_yellow_boundaries() {
                         target_core.health().current() < health
                             && target_core.health().current() > 0
                     );
-                    assert_eq!(target.parasite().eater(), Some(scene.squid));
+                    assert_eq!(
+                        scene
+                            .sim
+                            .substrate
+                            .entities
+                            .parasite(scene.ship)
+                            .eater(),
+                        Some(scene.squid)
+                    );
                 }
                 reached = true;
                 break;
@@ -1088,10 +1150,17 @@ fn stock_squid_paralysis_refuses_an_ordinary_ship_move_command() {
         let actual = position_world_coord(&ship.position);
         assert_eq!((actual.x, actual.y), (initial.x, initial.y));
         assert!(
-            ship.parasite()
+            scene
+                .sim
+                .substrate
+                .entities
+                .parasite(scene.ship)
                 .is_paralyzed(scene.sim.session.binary_frame())
         );
-        assert_eq!(ship.parasite().eater(), Some(scene.squid));
+        assert_eq!(
+            scene.sim.substrate.entities.parasite(scene.ship).eater(),
+            Some(scene.squid)
+        );
     }
 }
 
@@ -1106,9 +1175,7 @@ fn stock_squid_owner_receiver_death_destroys_owned_anim_without_unparalyzing_hos
         .sim
         .substrate
         .entities
-        .get(scene.ship)
-        .unwrap()
-        .parasite()
+        .parasite(scene.ship)
         .paralysis();
     scene.receive(scene.squid, "Super", 100_000);
     assert!(
@@ -1126,23 +1193,31 @@ fn stock_squid_owner_receiver_death_destroys_owned_anim_without_unparalyzing_hos
                     || !core.status().is_object_alive())),
         "direct receiver must actually kill the limbo owner before testing its destruction"
     );
-    let host = scene.sim.substrate.entities.get(scene.ship).unwrap();
+    let _host = scene.sim.substrate.entities.get(scene.ship).unwrap();
     assert_eq!(
-        host.parasite().eater(),
+        scene.sim.substrate.entities.parasite(scene.ship).eater(),
         None,
         "dead-owner expiry clears the host backlink"
     );
     // Native Foot4D998C clears the dead eater link, not its victim's timer.
     // ParasiteDtor6293E0 owns Anim/progress cleanup, not ExitUnit here.
-    assert_eq!(host.parasite().paralysis(), paralysis);
+    assert_eq!(
+        scene.sim.substrate.entities.parasite(scene.ship).paralysis(),
+        paralysis
+    );
     for _ in 0..3 {
         scene.step();
     }
     assert!(!scene.sim.substrate.entities.contains(scene.squid));
     assert!(scene.sim.anim(anim).is_none());
-    let host = scene.sim.substrate.entities.get(scene.ship).unwrap();
-    assert_eq!(host.parasite().eater(), None);
-    assert_eq!(host.parasite().paralysis(), paralysis);
+    assert_eq!(
+        scene.sim.substrate.entities.parasite(scene.ship).eater(),
+        None
+    );
+    assert_eq!(
+        scene.sim.substrate.entities.parasite(scene.ship).paralysis(),
+        paralysis
+    );
     assert_eq!(
         scene
             .sim
@@ -1170,13 +1245,29 @@ fn fix_original_bugs_unparalyzes_the_host_of_a_dead_squid() {
     scene.attach_after_actual_shot();
     scene.wait_for_roll();
     let frame = scene.sim.session.binary_frame();
-    let host = scene.sim.substrate.entities.get(scene.ship).unwrap();
-    assert!(host.parasite().is_paralyzed(frame));
+    assert!(
+        scene
+            .sim
+            .substrate
+            .entities
+            .parasite(scene.ship)
+            .is_paralyzed(frame)
+    );
     scene.receive(scene.squid, "Super", 100_000);
     let frame = scene.sim.session.binary_frame();
-    let host = scene.sim.substrate.entities.get(scene.ship).unwrap();
-    assert_eq!(host.parasite().eater(), None);
-    assert!(!host.parasite().is_paralyzed(frame), "the host moves again");
+    assert_eq!(
+        scene.sim.substrate.entities.parasite(scene.ship).eater(),
+        None
+    );
+    assert!(
+        !scene
+            .sim
+            .substrate
+            .entities
+            .parasite(scene.ship)
+            .is_paralyzed(frame),
+        "the host moves again"
+    );
 }
 
 fn native_anim_runtime(anim: &crate::sim::anim_class::AnimObject) -> serde_json::Value {
@@ -1253,9 +1344,19 @@ fn compare_native_grapple_state(scene: &Encounter, expected: &serde_json::Value)
         .entities
         .get_with_core(scene.ship)
         .unwrap();
-    let manager = source.parasite().class().unwrap();
+    let _ = (source, victim);
+    let manager = scene
+        .sim
+        .substrate
+        .entities
+        .parasite(scene.squid)
+        .class()
+        .unwrap();
     assert_eq!(manager.victim(), Some(scene.ship));
-    assert_eq!(victim.parasite().eater(), Some(scene.squid));
+    assert_eq!(
+        scene.sim.substrate.entities.parasite(scene.ship).eater(),
+        Some(scene.squid)
+    );
     let progress = manager.grapple_progress_for_test();
     assert_eq!(
         json!([progress.0, progress.1, progress.2, i32::from(progress.3)]),
@@ -1322,7 +1423,12 @@ fn compare_native_grapple_state(scene: &Encounter, expected: &serde_json::Value)
             );
         }
     }
-    let timer = victim.parasite().paralysis();
+    let timer = scene
+        .sim
+        .substrate
+        .entities
+        .parasite(scene.ship)
+        .paralysis();
     assert_eq!(
         json!([timer.start_frame(), timer.duration()]),
         json!([
@@ -1442,9 +1548,7 @@ fn stock_squid_grapple_monotonic_visits_match_native_rng_state_and_anim_construc
             .sim
             .substrate
             .entities
-            .get(scene.squid)
-            .unwrap()
-            .parasite()
+            .parasite(scene.squid)
             .class()
             .unwrap()
             .victim(),

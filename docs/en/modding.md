@@ -28,7 +28,10 @@ and never change your original game installation.
 <a id="try-the-trade-center-mod"></a>
 ## Try VERA20k Extended
 
-Open **Options → Mods**, choose **VERA20k Extended** and press **Play**.
+On Windows, macOS or Linux, open **Options → Mods → Get Mods**, select
+**VERA20k Extended** and press **Download**. Choose **Restart** to play it now.
+If you already have Extended, select it under **Options → Mods** and press **Play**.
+
 Start a local skirmish with any faction. Select a unit to open its command
 panel. Select several types to see the commands they share. Click a portrait to
 select just that type.
@@ -71,15 +74,11 @@ to the fixed rate. That part can change during the term. Both rates are per
 game minute on face value. The price of a fixed bond generally rises when
 market rates fall. Holding it to maturity returns its face value.
 
-Choose **No mod** to return to the original game. The game installs the release copy
-in `Mods/VERA20kExtended` once. It leaves existing copies of Extended and the
-older `Mods/BullionVault` installation alone.
+Choose **No mod** to return to the original game. Updates keep existing copies of
+Extended. To remove one, select that copy under **Options → Mods** and press
+**Delete**. The game won't reinstall it on startup. You can download it again
+from **Get Mods**.
 
-To restore a deleted copy or replace an older one, choose **Open Mods Folder**, then quit
-the game. Show hidden files in that folder, rename or delete `VERA20kExtended` if it is
-still there, delete `.VERA20kExtended.installed`, and start the game again. A renamed copy
-still opens the saves made with it.
-You can also import the release ZIP as a **New mod** with **Add Mod**.
 See [the mod source and build instructions](https://github.com/YuriPlanet/vera20k/tree/main/tools/bullion_vault).
 
 ## Quick start: make your first mod
@@ -774,10 +773,16 @@ or changing your active mod.
 - **Co-pilot** helps you play your own side in Skirmish. It cannot give orders in Campaign or
   online. After the download the game asks whether to use it. **Yes** picks it and turns on
   **Allow Automation**. **No** leaves it installed and unused.
-- **Options → Extensions** has both settings: the **Co-pilot** list, where **Off** clears the
-  choice, and **Allow Automation**, which starts off. It lets client modules give automatic
-  orders, including those of mods and maps. Choosing or clearing a co-pilot leaves this
-  permission unchanged.
+- **Options → Extensions** shows the **Co-pilot** list when a co-pilot is installed.
+  Select **Off** to clear the choice. Uninstalling the selected co-pilot in Get Mods also
+  clears it.
+- **Allow Automation** starts off. It lets client modules give orders, including those
+  of mods and maps. The switch appears with an installed co-pilot, an active mod or local
+  map with a client module, or a configured controller. It stays available while on so you
+  can revoke permission even after uninstalling. Clearing the co-pilot leaves it unchanged.
+- A co-pilot from Get Mods supplies its own controls in the match. The separate delegation
+  and beacon shortcuts in **Keyboard** are for a configured controller or an approved LAN
+  guest.
 - While an installed co-pilot is picked and may give orders, Skirmish also shows a **Co-pilot**
   menu with the same two settings. Without the permission the co-pilot does not load into
   matches, nor into a save begun without it, so none of its buttons show.

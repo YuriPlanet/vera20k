@@ -1806,6 +1806,18 @@ impl Category {
             Self::LauncherMain | Self::GameControls => None,
         }
     }
+
+    /// A default status-line reminder on pages holding graphics and GPU-memory
+    /// settings. Shown while no control has hover help, so it does not replace
+    /// the per-control descriptions.
+    pub const fn gpu_risk_hint(self) -> Option<&'static str> {
+        match self {
+            Self::Display | Self::General | Self::LauncherMain => {
+                Some("VERA:GpuMemoryRiskHintHelp")
+            }
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -2090,6 +2102,7 @@ pub struct OptionsDialogState {
     /// Set by [`Self::set_copilots`]; empty until then.
     copilots: Vec<String>,
     copilot: String,
+    other_automation: bool,
     /// The playback devices the Output Device list offers, the system
     /// default's name, and the saved pick (empty: the default). Set by
     /// [`Self::set_audio_outputs`]; empty until then.
@@ -2183,6 +2196,7 @@ impl OptionsDialogState {
             language: String::new(),
             copilots: Vec::new(),
             copilot: String::new(),
+            other_automation: false,
             audio_outputs: Vec::new(),
             audio_output_default: None,
             audio_output: String::new(),
@@ -2239,27 +2253,31 @@ impl OptionsDialogState {
 
     /// What the Co-pilot list offers (`Copilots/*.wasm`), and the saved pick (empty: Off).
     pub fn set_copilots(&mut self, copilots: Vec<String>, selected: String) {
-        self.copilots = copilots;
+        // Keep the saved value until a pick. Explicitly choosing Off must clear
+        // a missing file too, even though the picker already displays Off.
         self.copilot = selected;
+        self.copilots = copilots;
     }
 
-    /// Whether a co-pilot is installed or still picked.
     pub fn has_copilot(&self) -> bool {
-        !self.copilots.is_empty() || !self.copilot.is_empty()
+        !self.copilots.is_empty()
     }
 
-    /// The Co-pilot list's rows: Off (empty), discovered `.wasm` files, and
-    /// any saved selection whose file is currently absent from `Copilots/`.
+    /// Mods, maps and separately configured controllers share this permission.
+    pub fn set_other_automation(&mut self, available: bool) {
+        self.other_automation = available;
+    }
+
+    pub fn shows_automation(&self) -> bool {
+        // The player can always revoke permission after removing a module.
+        self.has_copilot() || self.other_automation
+            || self.shell_checkbox_checked(LauncherCheckboxId::AutomationAllowed)
+    }
+
+    /// Off followed by the installed files. A stale preference is not a choice.
     pub fn copilot_choices(&self) -> Vec<String> {
-        let missing = (!self.copilot.is_empty()
-            && !self
-                .copilots
-                .iter()
-                .any(|file| file.eq_ignore_ascii_case(&self.copilot)))
-        .then(|| self.copilot.clone());
         std::iter::once(String::new())
             .chain(self.copilots.iter().cloned())
-            .chain(missing)
             .collect()
     }
 
@@ -2273,7 +2291,10 @@ impl OptionsDialogState {
     }
 
     pub fn copilot(&self) -> &str {
-        &self.copilot
+        self.copilots
+            .iter()
+            .find(|file| file.eq_ignore_ascii_case(&self.copilot))
+            .map_or("", String::as_str)
     }
 
     /// What the Output Device list offers: the playback devices, the name of
@@ -2749,6 +2770,29 @@ mod tests {
         let rect = checkbox(&layout, id);
         state.shell_mouse_down(rect.x + 5, rect.y + 5, &layout);
         state.shell_mouse_up(rect.x + 5, rect.y + 5, &layout);
+    }
+
+    #[test]
+    fn gpu_risk_hint_is_shown_on_graphics_pages_only() {
+        for category in [Category::LauncherMain, Category::Display, Category::General] {
+            assert_eq!(
+                category.gpu_risk_hint(),
+                Some("VERA:GpuMemoryRiskHintHelp"),
+                "{category:?}"
+            );
+        }
+        for category in [
+            Category::Gameplay,
+            Category::Interface,
+            Category::Audio,
+            Category::Controls,
+            Category::Enhancements,
+            Category::Experimental,
+            Category::Extensions,
+            Category::GameControls,
+        ] {
+            assert_eq!(category.gpu_risk_hint(), None, "{category:?}");
+        }
     }
 
     #[test]

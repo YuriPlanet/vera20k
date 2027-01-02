@@ -461,27 +461,18 @@ pub(crate) fn collect_area(
 }
 
 mod area_damage;
-pub use area_damage::apply_area_damage;
+pub use area_damage::{AreaDamageKind, apply_area_damage};
 
 /// What one [`apply_area_damage`] or [`apply_area_damage_in_run`] changed
 /// besides its receivers.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AreaDamageApply {
-    pub(crate) bridge_state_changed: bool,
     /// Phobos `WarheadTypeExt::Crit_Active`: a damage-animation selection that
     /// follows the area damage reads it for the `Crit.AnimList` swap.
     pub(crate) crit_active: bool,
     /// The native `AreaDamage` receipt: the water-unit gate and the Iron
     /// Curtain animation substitution read it.
     pub(crate) area_result: AreaDamageResult,
-}
-
-impl AreaDamageApply {
-    /// Whether the damage changed a bridge's state: the trigger runtime's
-    /// `BridgeStateChanged` is the caller's to publish.
-    pub(crate) const fn bridge_state_changed(&self) -> bool {
-        self.bridge_state_changed
-    }
 }
 
 /// [`apply_area_damage`] inside a damage transaction (a TerrainClass death's
@@ -619,7 +610,6 @@ pub(crate) fn apply_area_damage_in_run(
             origin.1,
             impact,
             area_target,
-            Some(&aoe.receivers),
             &mut effects,
         )
     } else {
@@ -1501,16 +1491,34 @@ fn commit_entity(
             }
             receiver_entry_stages::ParasiteOutcome::Sonic { eater } => {
                 world.parasite_release(eater, ParasiteRelease::Exit, rules, run.effects());
-                if target.attacker_id != RAD_NO_ATTACKER
-                    && let Some(event) = drop_target(
+                if target.attacker_id != RAD_NO_ATTACKER {
+                    let (event, assigned) = drop_target(
                         &mut world.substrate.entities,
                         &world.trigger_runtime,
                         target.attacker_id,
                         false,
                         rules,
-                    )
-                {
-                    world.raise_module_event(rules, run.effects(), event);
+                    );
+                    if assigned {
+                        crate::sim::combat::gattling::apply_rate_down_target_reset(
+                            &mut world.substrate.entities,
+                            &world.interner,
+                            &world.session,
+                            &world.fog,
+                            &world.house_alliances,
+                            &mut world.sound_events,
+                            &world.houses,
+                            world.map.resolved_terrain.as_ref(),
+                            &world.super_weapons,
+                            &world.terrain_objects,
+                            target.attacker_id,
+                            rules,
+                            run.effects(),
+                        );
+                    }
+                    if let Some(event) = event {
+                        world.raise_module_event(rules, run.effects(), event);
+                    }
                 }
             }
         }
@@ -3550,7 +3558,6 @@ fn emit_detonation_receivers<'r>(
                     ProjectileTarget::Entity(id) => Some(id),
                     _ => None,
                 },
-                Some(&aoe.receivers),
                 &mut out.effects,
             );
             out.damage_events.extend(aoe.receivers);
@@ -3596,7 +3603,6 @@ fn emit_detonation_receivers<'r>(
                         ProjectileTarget::Entity(id) => Some(id),
                         _ => None,
                     },
-                    None,
                     &mut out.effects,
                 );
                 if let Some(references) = immediate {

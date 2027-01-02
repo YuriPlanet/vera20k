@@ -6,17 +6,17 @@ chooses, without changing any mod's folder. For the player's side of it, see
 
 ```ini
 [Paths]
-Mod=VERA20kExtended
+Mod=VERA20k Extended 3.2
 
 [MultiMod]
 FollowsMod=yes
-0=VERA20kExtended
+0=VERA20k Extended 3.2
 1=MyUnitPack
 2=StrongerAI
 
 [ModMix1]
 Name=My favourites
-0=VERA20kExtended
+0=VERA20k Extended 3.2
 1=MyUnitPack
 2=StrongerAI
 ```

@@ -3,7 +3,7 @@
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 
 /// Read-only grid/terrain environment for pathfinding and movement decisions.
 #[derive(Clone, Copy)]

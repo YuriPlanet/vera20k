@@ -160,7 +160,7 @@ pub(super) fn resolve(
             return false;
         };
         if super::useful(u.kind, p) || p.cost <= 0 || p.cost.saturating_mul(2) > master.cost
-            || sim.entities().get(u.id).is_none_or(|e| e.parasite().is_infested()
+            || sim.entities().get(u.id).is_none_or(|e| sim.entities().parasite(u.id).is_infested()
                 || e.capture_manager().is_some_and(|m| m.has_any())) {
             return false;
         }
@@ -249,10 +249,7 @@ pub(super) fn resolve(
             view.own.iter().filter(|u| !links.contains_key(&u.id))
         ) {
             let captive = links.contains_key(&actor.id);
-            if sim
-                .entities()
-                .get(actor.id)
-                .is_some_and(|e| e.parasite().is_infested())
+            if sim.entities().parasite(actor.id).is_infested()
                 || actor.docked
                 || actor.deploy_transitioning
                 || orders.jobs.owner(actor.id).is_some()

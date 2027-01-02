@@ -4,6 +4,7 @@ use crate::rules::attach_effect::ExpireWeaponCondition;
 use crate::rules::attach_effect::{AttachEffectType, AttachedAnimFlag};
 use crate::sim::attach_effect::stats_state::PhobosStatMultipliers;
 use crate::sim::attach_effect::update_state::DiscardFacts;
+use crate::sim::entity_store::EntityStore;
 
 /// The two live multipliers `RefreshDuration` folds into a duration
 /// (`AttachEffectClass.cpp:528..555`): the invoker's
@@ -440,18 +441,32 @@ impl AttachEffectInstance {
 }
 
 /// One weapon an effect asks the world to fire (`AEWeaponParams`): the weapon
-/// name, the invoker that owns the shot, and the house to use when the
-/// invoker is gone.
+/// name, the invoker that owns the shot, and the firing house. For a shot
+/// whose invoker is gone, `invoker` is `None` and `house` is the retained
+/// `InvokerHouse`; a live `UseInvokerAsOwner` invoker contributes its
+/// current owner as the firing house.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttachEffectWeaponShot {
     pub weapon: String,
     pub invoker: Option<u64>,
-    /// The firing house the shot carries (`InvokerHouse`, or the effect
-    /// owner's house for an owner shot).
+    /// The firing house the shot carries (`InvokerHouse`, the live invoker's
+    /// current owner, or the effect owner's house for an owner shot).
     pub house: Option<crate::sim::intern::InternedId>,
 }
 
 impl AttachEffectInstance {
+    /// The stored invoker and its current owner while the invoker entity
+    /// still exists; `None` falls back to `InvokerHouse` with no invoker.
+    fn live_invoker_owner(
+        &self,
+        entities: &EntityStore,
+    ) -> Option<(u64, crate::sim::intern::InternedId)> {
+        let invoker = self.source?.invoker?;
+        entities
+            .get(invoker)
+            .map(|entity| (invoker, entity.owner()))
+    }
+
     /// `AttachEffectClass::AddExpireWeaponParams` (`AttachEffectClass.cpp:1345`):
     /// the weapon this instance fires for `condition`, if it does. `owner` and
     /// `owner_house` are the effect's techno, used unless the shot takes the
@@ -466,6 +481,7 @@ impl AttachEffectInstance {
         owner_house: crate::sim::intern::InternedId,
         active_count: i32,
         ignore_cumulative_count_check: bool,
+        entities: &EntityStore,
     ) -> Option<AttachEffectWeaponShot> {
         if effect.cumulative
             && effect.expire_weapon_cumulative_only_once
@@ -473,28 +489,35 @@ impl AttachEffectInstance {
         {
             return None;
         }
-        self.expire_weapon_shot_identity(effect, condition, owner, owner_house)
+        self.expire_weapon_shot_identity(effect, condition, owner, owner_house, entities)
     }
 
     /// The weapon and identity `AddExpireWeaponParams` gives a shot under
     /// `condition`, before any cumulative-count gate. The death trigger applies
     /// its own once-per-type gate (`TechnoClass_ReceiveDamage_AttachEffectExpireWeapon`).
+    /// `UseInvokerAsOwner` uses the live invoker's current owner; when that
+    /// invoker is gone it falls back to null invoker + `InvokerHouse`.
     pub fn expire_weapon_shot_identity(
         &self,
         effect: &AttachEffectType,
         condition: ExpireWeaponCondition,
         owner: u64,
         owner_house: crate::sim::intern::InternedId,
+        entities: &EntityStore,
     ) -> Option<AttachEffectWeaponShot> {
         let weapon = effect.expire_weapon.as_ref()?;
         if !effect.expire_weapon_trigger_on.contains(condition) {
             return None;
         }
         if effect.expire_weapon_use_invoker_as_owner {
+            let (invoker, house) = match self.live_invoker_owner(entities) {
+                Some((invoker, house)) => (Some(invoker), Some(house)),
+                None => (None, self.source.and_then(|source| source.invoker_house)),
+            };
             return Some(AttachEffectWeaponShot {
                 weapon: weapon.clone(),
-                invoker: self.source.and_then(|source| source.invoker),
-                house: self.source.and_then(|source| source.invoker_house),
+                invoker,
+                house,
             });
         }
         Some(AttachEffectWeaponShot {
@@ -504,27 +527,41 @@ impl AttachEffectInstance {
         })
     }
 
-    /// `TechnoExt::ApplyRevengeWeapon`'s per-effect arm: the weapon and the
-    /// identity of the shot. The house gate belongs to the caller.
-    pub fn revenge_weapon_shot(
+    /// `TechnoExt::ApplyRevengeWeapon`'s per-effect candidates, in Phobos
+    /// priority order. `UseInvokerAsOwner` first offers the live invoker and
+    /// its current owner, then the retained `InvokerHouse` with a null
+    /// invoker; the caller applies `AffectsHouse` in this order.
+    pub fn revenge_weapon_shots(
         &self,
         effect: &AttachEffectType,
         owner: u64,
         owner_house: crate::sim::intern::InternedId,
-    ) -> Option<AttachEffectWeaponShot> {
-        let weapon = effect.revenge_weapon.as_ref()?;
-        if effect.revenge_weapon_use_invoker_as_owner {
-            return Some(AttachEffectWeaponShot {
+        entities: &EntityStore,
+    ) -> Vec<AttachEffectWeaponShot> {
+        let Some(weapon) = effect.revenge_weapon.as_ref() else {
+            return Vec::new();
+        };
+        if !effect.revenge_weapon_use_invoker_as_owner {
+            return vec![AttachEffectWeaponShot {
                 weapon: weapon.clone(),
-                invoker: self.source.and_then(|source| source.invoker),
-                house: self.source.and_then(|source| source.invoker_house),
+                invoker: Some(owner),
+                house: Some(owner_house),
+            }];
+        }
+        let mut shots = Vec::with_capacity(2);
+        if let Some((invoker, house)) = self.live_invoker_owner(entities) {
+            shots.push(AttachEffectWeaponShot {
+                weapon: weapon.clone(),
+                invoker: Some(invoker),
+                house: Some(house),
             });
         }
-        Some(AttachEffectWeaponShot {
+        shots.push(AttachEffectWeaponShot {
             weapon: weapon.clone(),
-            invoker: Some(owner),
-            house: Some(owner_house),
-        })
+            invoker: None,
+            house: self.source.and_then(|source| source.invoker_house),
+        });
+        shots
     }
 }
 
@@ -1331,6 +1368,67 @@ pub fn range_modifier_source<'a>(
     }
 }
 
+const WEAPON_RANGE_ALWAYS_IN_RANGE_LEPTONS: i32 = -512;
+
+/// Phobos `TechnoExt::HasAdditionalAbility(AdditionalAbility::Range)` and
+/// `TypeExtData->VeteranRange.Get(RulesExt::Global()->VeteranRange)`
+/// (`Ext/Techno/Body.cpp:178..194`, `Ext/WeaponType/Body.cpp:406..430`): a
+/// veteran needs `RANGE` in `VeteranAbilities`, an elite in either tier; a
+/// rookie has none. The multiplier is floored at zero before
+/// `GeneralUtils::SafeMultiply` (`Utilities/GeneralUtils.cpp:321`).
+pub fn veteran_range_multiplier(
+    entity: &crate::sim::game_entity_state::GameEntity,
+    obj: &crate::rules::object_type::ObjectType,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> Option<f64> {
+    if !rules.phobos() {
+        return None;
+    }
+    let rank = entity.veterancy.rank_kind();
+    let has_range = match rank {
+        crate::sim::combat::VeterancyRank::Rookie => false,
+        crate::sim::combat::VeterancyRank::Veteran => obj
+            .phobos_abilities()
+            .has(crate::rules::phobos_crit::PhobosAbilityFlags::RANGE, false),
+        crate::sim::combat::VeterancyRank::Elite => obj
+            .phobos_abilities()
+            .has(crate::rules::phobos_crit::PhobosAbilityFlags::RANGE, true),
+    };
+    has_range.then(|| {
+        obj.veteran_range()
+            .unwrap_or_else(|| f64::from_bits(rules.phobos_globals.veteran_range.bits()))
+            .max(0.0)
+    })
+}
+
+/// Phobos `WeaponTypeExt::GetRangeWithModifiers` (`Ext/WeaponType/Body.cpp:424..468`):
+/// resolves the open-topped range source, applies VERA's crate upgrades, then
+/// a veteran/elite `VeteranRange` multiplier when the source has the `RANGE`
+/// rank ability, then the crate, AttachEffect, WASM-module and transport
+/// modifiers in [`range_with_attach_effects`]'s order. `-512` stays the early
+/// always-in-range sentinel.
+pub fn range_with_modifiers(
+    entity: &crate::sim::game_entity_state::GameEntity,
+    weapon: &str,
+    range: i32,
+    rules: &crate::rules::ruleset::RuleSet,
+    entities: Option<&crate::sim::entity_store::EntityStore>,
+    interner: &crate::sim::intern::StringInterner,
+) -> i32 {
+    if range == WEAPON_RANGE_ALWAYS_IN_RANGE_LEPTONS {
+        return range;
+    }
+    let source = range_modifier_source(entity, entities, rules, interner);
+    let veteran = if rules.phobos() {
+        interner
+            .object_type(source.type_ref(), rules)
+            .and_then(|obj| veteran_range_multiplier(source, obj, rules))
+    } else {
+        None
+    };
+    range_with_attach_effects_impl(source, weapon, range, rules, veteran)
+}
+
 /// Phobos `WeaponTypeExt::GetRangeWithModifiers`'s AttachEffect arm: every
 /// active effect whose weapon lists admit `weapon` multiplies the range (in
 /// leptons, clamped) and sums its `WeaponRange.ExtraRange`; the summed cells
@@ -1350,7 +1448,16 @@ pub fn range_with_attach_effects(
     range: i32,
     rules: &crate::rules::ruleset::RuleSet,
 ) -> i32 {
-    const WEAPON_RANGE_ALWAYS_IN_RANGE_LEPTONS: i32 = -512;
+    range_with_attach_effects_impl(entity, weapon, range, rules, None)
+}
+
+fn range_with_attach_effects_impl(
+    entity: &crate::sim::game_entity_state::GameEntity,
+    weapon: &str,
+    range: i32,
+    rules: &crate::rules::ruleset::RuleSet,
+    veteran_range: Option<f64>,
+) -> i32 {
     if range == WEAPON_RANGE_ALWAYS_IN_RANGE_LEPTONS {
         return range;
     }
@@ -1361,6 +1468,10 @@ pub fn range_with_attach_effects(
         (f64::from(range) * crates.range_factor()).min(f64::from(i32::MAX / 2)) as i32
     } else {
         range
+    };
+    let range = match veteran_range {
+        Some(multiplier) => safe_multiply(range, multiplier.max(0.0)),
+        None => range,
     };
     let module = entity.module_range_terms();
     let mut range = if rules.phobos() && entity.phobos_stat_multipliers().has_range_modifier {

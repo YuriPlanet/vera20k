@@ -1810,9 +1810,22 @@ fn super_cameo(
     id: InternedId,
 ) -> Option<Cameo> {
     let kind = rules.super_weapon(sim.interner().try_resolve(id)?)?;
+    let tab = if rules.phobos() {
+        match rules
+            .phobos_super_weapon_metadata(sim.interner().try_resolve(id)?)
+            .map_or(1, |metadata| metadata.tab_index)
+        {
+            0 => crate::ui::sidebar::SidebarTab::Building,
+            2 => crate::ui::sidebar::SidebarTab::Infantry,
+            3 => crate::ui::sidebar::SidebarTab::Vehicle,
+            _ => crate::ui::sidebar::SidebarTab::Defense,
+        }
+    } else {
+        crate::ui::sidebar::SidebarTab::Defense
+    };
     Some(Cameo {
         id: CameoId::SuperWeapon(id),
-        tab: crate::ui::sidebar::SidebarTab::Defense,
+        tab,
         available: true,
         key: super_weapon_cameo_key(kind, csf),
     })

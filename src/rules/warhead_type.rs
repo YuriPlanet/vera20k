@@ -538,6 +538,13 @@ pub struct WarheadType {
     /// Phobos `ApplyPerTargetEffectsOnDetonate` (`Body.cpp:442`,
     /// `Nullable<bool>`); `None` inherits `[CombatDamage]`.
     pub apply_per_target_effects_on_detonate: Option<bool>,
+    /// Phobos `SuppressRevengeWeapons=` (`Valueable<bool>`, default false):
+    /// a killing hit with this warhead fires no target RevengeWeapon.
+    pub suppress_revenge_weapons: bool,
+    /// Phobos `SuppressRevengeWeapons.Types=` (`ValueableVector<
+    /// WeaponTypeClass*>`, default empty): revenge weapon names suppressed;
+    /// empty suppresses every revenge weapon.
+    pub suppress_revenge_weapon_types: Vec<String>,
     /// Phobos animation-list enhancement settings (`AnimList.*`,
     /// `SplashList.*`, `CreateAnimsOnZeroDamage`, `Conventional.IgnoreUnits`).
     /// Read in every build; applied only while the Phobos switch is on.
@@ -1168,6 +1175,24 @@ impl WarheadType {
             apply_per_target_effects_on_detonate: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_bool("ApplyPerTargetEffectsOnDetonate", None)
             }),
+            suppress_revenge_weapons: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("SuppressRevengeWeapons", false)
+            }),
+            suppress_revenge_weapon_types: crate::rules::phobos_switch::phobos_read(|| {
+                section
+                    .read_list("SuppressRevengeWeapons.Types", 0x800)
+                    .map(|tokens| {
+                        tokens
+                            .into_iter()
+                            .filter(|token| {
+                                !token.eq_ignore_ascii_case("none")
+                                    && !token.eq_ignore_ascii_case("<none>")
+                            })
+                            .map(str::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            }),
             phobos_anim: crate::rules::phobos_warhead_anim::PhobosWarheadAnimRules::from_section(
                 section,
             ),
@@ -1181,6 +1206,17 @@ impl WarheadType {
             kratos_damage_text: kratos_damage_text_globals
                 .for_warhead(audio_visual, section),
         }
+    }
+
+    /// Phobos `SuppressRevengeWeapons` / `.Types`: whether this warhead's kill
+    /// suppresses `weapon`.
+    pub fn suppresses_revenge_weapon(&self, weapon: &str) -> bool {
+        self.suppress_revenge_weapons
+            && (self.suppress_revenge_weapon_types.is_empty()
+                || self
+                    .suppress_revenge_weapon_types
+                    .iter()
+                    .any(|listed| listed.eq_ignore_ascii_case(weapon)))
     }
 
     /// The resolved Kratos `DamageText` configuration of this warhead.

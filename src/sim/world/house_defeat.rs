@@ -686,7 +686,7 @@ fn outcome_viewpoints(session: &ScenarioSession, houses: &Houses) -> Vec<Interne
 
 /// The defeat gate's test (`0x004F8E92..0x004F8F77`): a house neither
 /// defeated nor `MultiplayPassive=` whose counts say it holds nothing.
-fn house_holds_nothing(
+pub(crate) fn house_holds_nothing(
     entities: &EntityStore,
     interner: &StringInterner,
     session: &ScenarioSession,
@@ -698,6 +698,12 @@ fn house_holds_nothing(
         return false;
     };
     if house.is_defeated() || house.multiplay_passive() {
+        return false;
+    }
+    if crate::sim::house_tracking::phobos_limbo_keep_alive_count(
+        houses, owner, interner, rules,
+    ) > 0
+    {
         return false;
     }
     // Pure lazy type lookups: retail consumes exactly three entries;
@@ -721,14 +727,15 @@ fn house_holds_nothing(
             // The existing Foot registry has the same candidate set; its
             // different inter-class order cannot change this pure boolean.
             (0..entities.foot_registry_len()).any(|index| {
-                entities
-                    .foot_registry_at(index)
-                    .and_then(|id| entities.get_with_status(id))
-                    .is_some_and(|(entity, status)| {
-                        entity.category() == category
-                            && entity.owner() == owner
-                            && (!status.in_limbo() || entity.parasite().class().is_some())
-                    })
+                let Some(id) = entities.foot_registry_at(index) else {
+                    return false;
+                };
+                let Some((entity, status)) = entities.get_with_status(id) else {
+                    return false;
+                };
+                entity.category() == category
+                    && entity.owner() == owner
+                    && (!status.in_limbo() || entities.parasite(id).class().is_some())
             })
         },
     )

@@ -20,7 +20,7 @@ use crate::rules::native_processing::ProcessedRulesLayers;
 use crate::rules::process_owner::NativeRulesProcessOwner;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_asset_catalog::TerrainAssetLoadPhase;
-use crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig;
+use crate::sim::pathfinding::TerrainSpeedConfig;
 use crate::sim::production::FactoryRestoreError;
 use crate::sim::rng::{MainRng, SimRng};
 use crate::sim::runtime::SimResources;
@@ -28,8 +28,8 @@ use crate::sim::snapshot::migration::{self, CONVERTED_RULES_HASH, MigrationError
 use crate::sim::snapshot::saved_local_view::SavedLocalView;
 use crate::sim::snapshot::scenario_resources::{SavedMapMetadata, SavedScenarioResources};
 use crate::sim::snapshot::{
-    GameSnapshot, PlayerSaveCells, SavedSidebarOrder, SavedTacticalView, SnapshotError,
-    SnapshotMapRestoreOutput, SnapshotRestoreError,
+    GameSnapshot, PlayerSaveCells, SavedLaserTrails, SavedSidebarOrder, SavedTacticalView,
+    SnapshotError, SnapshotMapRestoreOutput, SnapshotRestoreError,
 };
 use crate::sim::world::{Simulation, SnapshotProcessState};
 
@@ -59,6 +59,21 @@ impl From<SnapshotRestoreError> for PlayerSavePrepareError {
             other => Self::Restore(other),
         }
     }
+}
+
+/// Whether the game now open reads the files the save was made with. The Ares
+/// answer comes first: it changes how the art INI parses, so the same file
+/// read the other way has another digest.
+fn check_same_game(
+    rules_owner: &NativeRulesProcessOwner,
+    processed: &ProcessedRulesLayers,
+    fixed_art_hash: u64,
+) -> Result<(), PlayerSavePrepareError> {
+    rules_owner.check_saved_ares(processed)?;
+    if fixed_art_hash != rules_owner.fixed_art().content_hash() {
+        return Err(SnapshotError::ArtMismatch.into());
+    }
+    Ok(())
 }
 
 /// Project a save's retained rules and bind this game's art and assets.
@@ -250,12 +265,8 @@ impl StagedPlayerSave {
             mut saved,
             local_view: _,
         } = self;
-        if saved.fixed_art_hash() != rules_owner.fixed_art().content_hash() {
-            return Err(PlayerSavePrepareError::Resources(
-                "fixed ARTMD differs from the saved game".into(),
-            )
-            .into());
-        }
+        let saved_laser_trails = snapshot.take_saved_laser_trails();
+        check_same_game(rules_owner, saved.processed_rules(), saved.fixed_art_hash())?;
         saved
             .terrain()
             .validate()
@@ -438,6 +449,7 @@ impl StagedPlayerSave {
             anim_intensities,
             saved_sidebar_order: sidebar_order,
             tactical_view,
+            saved_laser_trails,
         })
     }
 }
@@ -456,6 +468,8 @@ pub struct PreparedPlayerSave<S = Option<SavedSidebarOrder>> {
     pub anim_intensities: Vec<(u64, i32)>,
     pub saved_sidebar_order: S,
     pub tactical_view: Option<SavedTacticalView>,
+    /// Presentation-owned Phobos LaserTrail state stored on saved objects.
+    pub saved_laser_trails: Option<SavedLaserTrails>,
 }
 
 /// Commit a restored player-save [`Simulation`] onto the live process dummy
@@ -476,4 +490,57 @@ pub fn commit_restored_simulation(
     // (`world::turn_streams`): a save does not carry the switch.
     simulation.separate_turn_streams(true);
     simulation
+}
+
+#[cfg(all(test, tests_sim_snapshot))]
+mod tests {
+    use super::*;
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::process_owner::NativeScenarioRulesPrefix;
+
+    /// One art INI with Ares syntax has two digests, with Ares and without.
+    /// The refusal still names Ares, not other game files.
+    #[test]
+    fn an_ares_change_is_named_before_the_art_it_also_changes() {
+        let owner = |ares: bool, art: &str| {
+            let _ares_way = crate::rules::ares_switch::read_ares_way(ares);
+            let mut owner = NativeRulesProcessOwner::from_cold_start_sources(
+                IniFile::empty(),
+                None,
+                IniFile::from_str(art),
+                std::sync::Arc::default(),
+                std::sync::Arc::default(),
+            )
+            .unwrap();
+            owner
+                .load_scenario(NativeScenarioRulesPrefix::NonCampaign(None), &IniFile::empty())
+                .unwrap();
+            owner
+        };
+        let art = "[BASE]\nHeight=4\n[TANK]:[BASE]\nVoxel=yes\n";
+        let (stock, ares) = (owner(false, art), owner(true, art));
+        assert_ne!(
+            stock.fixed_art().content_hash(),
+            ares.fixed_art().content_hash()
+        );
+        let check = |from: &NativeRulesProcessOwner, into: &NativeRulesProcessOwner| {
+            let saved = from.saved_scenario_rules().unwrap();
+            check_same_game(into, saved, from.fixed_art().content_hash())
+        };
+        assert!(check(&stock, &stock).is_ok());
+        assert!(check(&ares, &ares).is_ok());
+        for (from, into, with_ares) in [(&ares, &stock, true), (&stock, &ares, false)] {
+            assert!(matches!(
+                check(from, into),
+                Err(PlayerSavePrepareError::Rules(RulesError::SavedAresMismatch {
+                    saved_with_ares
+                })) if saved_with_ares == with_ares
+            ));
+        }
+        let other = owner(false, "[TANK]\nVoxel=yes\n");
+        assert!(matches!(
+            check(&other, &stock),
+            Err(PlayerSavePrepareError::Snapshot(SnapshotError::ArtMismatch))
+        ));
+    }
 }

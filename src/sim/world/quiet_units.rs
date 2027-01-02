@@ -77,9 +77,9 @@ pub(super) fn quiet_candidate(
         || slave_managers.get(entity.stable_id()).is_some()
         || entity.capture_manager().is_some()
         || spawn_managers.get(entity.stable_id()).is_some()
-        || entity.cloak().is_some()
+        || entities.cloak(entity.stable_id()).is_some()
         || entity.pending_entry().is_some()
-        || entity.parasite().eater().is_some()
+        || entities.parasite_at(slot).eater().is_some()
         || miners
             .get(entity.stable_id())
             .is_some_and(|miner| miner.harvesting())
@@ -188,7 +188,12 @@ pub(super) fn rests(
         && !entity.navigation.destination_setter_owed()
         // The bomb, the managers and the cloak steps.
         && !bombed
-        && !super::techno_ai_cloak::cloak_producer_ticks(entity, object, rules.ares())
+        && !super::techno_ai_cloak::cloak_producer_ticks(
+            entity,
+            entities.cloak(entity.stable_id()),
+            object,
+            rules.ares(),
+        )
         // The common stage clock.
         && entities.stage_at(slot).rests()
         // FootClass::AI's idle-entry latch clear.

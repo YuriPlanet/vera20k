@@ -480,7 +480,7 @@ fn ordinary_per_cell_arrival_raises_attached_near_event_before_next_poll_and_sur
     loaded.restore_after_snapshot_load().unwrap();
     loaded.rebuild_caches_after_load(
         sim.map.resolved_terrain.as_ref().unwrap().clone(),
-        crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
+        crate::sim::pathfinding::TerrainSpeedConfig::default(),
         &rules,
     );
     loaded.resolve_type_handles(&rules);

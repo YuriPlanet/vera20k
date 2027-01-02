@@ -334,13 +334,7 @@ pub(super) fn apply_queued_body(
 }
 
 /// `MissionClass::AI` (`0x005B3060`) for a building (module doc).
-pub(super) fn dispatch(
-    sim: &mut Simulation,
-    id: u64,
-    rules: &RuleSet,
-    ctx: &mut ObjectAiCtx<'_>,
-    bridge_state_changed: &mut bool,
-) {
+pub(super) fn dispatch(sim: &mut Simulation, id: u64, rules: &RuleSet, ctx: &mut ObjectAiCtx<'_>) {
     let Some(mut slot) = sim.substrate.entities.slot_of(id) else {
         return;
     };
@@ -463,9 +457,7 @@ pub(super) fn dispatch(
             Some(delay) => delay,
             None => return,
         },
-        Some(MissionType::Missile) => {
-            super::building_missile::mission_missile(sim, id, rules, ctx, bridge_state_changed)
-        }
+        Some(MissionType::Missile) => super::building_missile::mission_missile(sim, id, rules, ctx),
         // Every other slot of the building's table, and no mission (above
         // `0x1F`, `0x005B30BB`), is a MissionClass stub; its Capture, Sabotage
         // and Harvest slots jump to them (`0x0044B760`, `0x0044B770`).
@@ -737,6 +729,11 @@ fn mission_building_deploy_fire(
     let weapon_index = if deploy_fire_weapon >= 0 {
         deploy_fire_weapon
     } else {
+        let selection_world = crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+            houses: &sim.houses,
+            bombs: &sim.bombs,
+            occupancy: Some(&sim.substrate.occupancy),
+        };
         select_weapon(
             &sim.substrate.entities,
             &sim.interner,
@@ -748,6 +745,7 @@ fn mission_building_deploy_fire(
             rules,
             id,
             Some(target),
+            Some(&selection_world),
         )
     };
     let code = fire_error_at(
@@ -1700,6 +1698,7 @@ fn mission_attack(
         &sim.session,
         &sim.house_alliances,
         &sim.houses,
+        &sim.bombs,
         &sim.map,
         &mut sim.planning,
         id,
@@ -1781,6 +1780,7 @@ pub fn attack_prelude(
     session: &ScenarioSession,
     alliances: &HouseAlliances,
     houses: &Houses,
+    bombs: &crate::sim::bomb::BombList,
     map: &WorldMap,
     planning: &mut PlanningState,
     id: u64,
@@ -1844,6 +1844,13 @@ pub fn attack_prelude(
         rules,
         id,
         Some(target),
+        Some(
+            &crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+                houses,
+                bombs,
+                occupancy: Some(&substrate.occupancy),
+            },
+        ),
     );
     if let Some(entity) = substrate.entities.get_mut(id) {
         entity.mission_leaf.set_building_ready_latch(1);
@@ -2286,9 +2293,25 @@ pub fn gattling_idle(
         let since = now.wrapping_sub(last_fire_frame as i32);
         let mut post_positive = pre_decay_positive;
         if since > rules.general.guard_area_targeting_delay.wrapping_add(5) {
-            post_positive = substrate
+            let ammo = substrate
                 .entities
-                .idle_decay_gattling(id, &obj.gattling_stages, elite);
+                .get(id)
+                .map(|entity| entity.ammo_current())
+                .unwrap_or(-1);
+            post_positive = if rules.phobos() {
+                let settings = obj.phobos_rate_down;
+                substrate.entities.idle_decay_gattling_phobos(
+                    id,
+                    &obj.gattling_stages,
+                    elite,
+                    &settings,
+                    ammo,
+                )
+            } else {
+                substrate
+                    .entities
+                    .idle_decay_gattling(id, &obj.gattling_stages, elite)
+            };
         }
         if post_positive {
             advance_anim_steps += 1;
@@ -2838,7 +2861,6 @@ pub(super) fn process_delayed_fire(
     id: u64,
     rules: &RuleSet,
     ctx: &mut ObjectAiCtx<'_>,
-    bridge_state_changed: &mut bool,
 ) {
     let Some(core) = sim.substrate.entities.core_of(id) else {
         return;
@@ -2848,7 +2870,7 @@ pub(super) fn process_delayed_fire(
         return;
     }
     if rules.ares() {
-        ares_prism_forwarding::update_prism(sim, id, rules, ctx, bridge_state_changed);
+        ares_prism_forwarding::update_prism(sim, id, rules, ctx);
     } else if let Some(shot) = stock_delayed_fire(
         &sim.substrate.occupancy,
         &mut sim.substrate.entities,
@@ -2868,9 +2890,7 @@ pub(super) fn process_delayed_fire(
         id,
         rules,
     ) {
-        *bridge_state_changed |= sim
-            .commit_fire_visit(shot, rules, ctx.overlay_registry, &mut ctx.effects)
-            .bridge_state_changed;
+        let _ = sim.commit_fire_visit(shot, rules, ctx.overlay_registry, &mut ctx.effects);
     }
 }
 
@@ -3118,6 +3138,13 @@ pub fn range_drop(
         rules,
         id,
         Some(target),
+        Some(
+            &crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+                houses,
+                bombs,
+                occupancy: Some(occupancy),
+            },
+        ),
     );
     if can_fire_at(
         occupancy,
@@ -3240,6 +3267,13 @@ pub fn building_admits_target(
         rules,
         id,
         Some(target),
+        Some(
+            &crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+                houses,
+                bombs,
+                occupancy: Some(occupancy),
+            },
+        ),
     );
     can_fire_at(
         occupancy,
@@ -3283,7 +3317,7 @@ impl Simulation {
         if self.substrate.entities.attack_target_of(id).is_some() {
             let _ = mission_attack(self, id, rules, &mut ctx);
         }
-        process_delayed_fire(self, id, rules, &mut ctx, &mut false);
+        process_delayed_fire(self, id, rules, &mut ctx);
     }
 }
 

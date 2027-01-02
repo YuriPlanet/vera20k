@@ -124,9 +124,8 @@ impl PassengerCargo {
 
     /// CargoTotalSize473460: add each current passenger Size as binary64 to
     /// the signed accumulator, then apply native FTOL's signed-64 result
-    /// truncated to its low 32 bits after every passenger. The passenger
-    /// identity/type and session rules are immutable, so admission-time
-    /// doubles remain the current Size values for this live cargo list.
+    /// truncated to its low 32 bits after every passenger. Admission-time
+    /// doubles are updated when a converted passenger's type changes Size.
     pub fn cargo_total_size(passenger_sizes: &[f64]) -> i32 {
         use crate::util::native_x87::{MaskedX87Chop53 as X87, NativeF64Bits};
 
@@ -158,6 +157,17 @@ impl PassengerCargo {
     /// per-passenger truncation for fractional or negative Sizes.
     pub fn recompute_total_size(&mut self) {
         self.total_size = Self::cargo_total_size(&self.passenger_sizes);
+    }
+
+    /// Replace one boarded passenger's captured `Size=` after its type is
+    /// converted (`TechnoExt::ConvertToType`), then recompute the ordered sum.
+    pub fn update_passenger_size(&mut self, passenger_id: u64, size: f64) {
+        if let Some(index) = self.passengers.iter().position(|&id| id == passenger_id)
+            && let Some(entry) = self.passenger_sizes.get_mut(index)
+        {
+            *entry = size;
+            self.recompute_total_size();
+        }
     }
 
     /// Re-evaluate CargoTotalSize for snapshot consistency checks.

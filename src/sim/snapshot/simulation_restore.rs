@@ -37,13 +37,16 @@ pub(super) fn restore_object_timers_after_player_load(
     binary_frame: u32,
 ) {
     let frame = binary_frame as i32;
+    let ids = substrate.entities.keys_sorted();
+    for id in ids {
+        let _ = substrate
+            .entities
+            .update_cloak(id, |cloak| cloak.restart_progress_after_player_load(frame));
+    }
     substrate.entities.for_each_entry_mut(
         |_| true,
         |entry| {
             let actor = entry.into_mut();
-            if let Some(cloak) = actor.cloak_mut() {
-                cloak.restart_progress_after_player_load(frame);
-            }
             actor
                 .mission_leaf
                 .reconstruct_building_repair_progress_after_player_load(frame);
@@ -491,14 +494,9 @@ impl Simulation {
                 self.substrate.restore_move_sound_state_after_load(id);
                 // ParasiteClass Load6295DB..6295F3 leaves a bite due and
                 // drops suppression on a stock player load.
-                if let Some(parasite) = self
-                    .substrate
+                self.substrate
                     .entities
-                    .get_mut(id)
-                    .and_then(|entity| entity.parasite_if_stored_mut())
-                {
-                    parasite.restart_timers_after_load(frame);
-                }
+                    .restart_parasite_timers_after_load(id, frame);
             }
         }
         self.bind_turn_kinds();

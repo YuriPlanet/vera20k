@@ -26,7 +26,7 @@ fn trigger_action_40_normalizes_and_refreshes_authority_same_frame() {
     use crate::rules::locomotor_type::MovementZone;
     use crate::sim::movement::locomotor::MovementLayer;
     use crate::sim::pathfinding::PathGrid;
-    use crate::sim::pathfinding::zone_map::ZONE_INVALID;
+    use crate::sim::pathfinding::test_support::ZONE_INVALID;
 
     // Stock all06umd-shaped payload: 40,0,0,2,41,56,38,A. With params equal
     // to chunk[1..], ParamType/Param3 are the first two zeroes and LocalSize
@@ -261,7 +261,9 @@ fn techno_playfield_action_40_exact_recompute_and_mobile_reveal_callback() {
     sim.substrate.entities.insert_pair(building);
     for id in [1, 2] {
         let status = sim.substrate.entities.status_mut_for_test(id).unwrap();
-        status.lifecycle_mut_for_test().set_object_alive_for_test(true);
+        status
+            .lifecycle_mut_for_test()
+            .set_object_alive_for_test(true);
         status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
     }
 
@@ -333,7 +335,9 @@ fn action40_objects(
             category.is_unit(),
         );
         let status = hot.status_mut_for_test();
-        status.lifecycle_mut_for_test().set_object_alive_for_test(true);
+        status
+            .lifecycle_mut_for_test()
+            .set_object_alive_for_test(true);
         status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
         sim.substrate.entities.insert_pair((entity, hot));
     }

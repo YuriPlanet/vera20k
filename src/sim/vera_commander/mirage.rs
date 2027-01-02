@@ -149,6 +149,7 @@ fn orders(sim: &Simulation, rules: &RuleSet) -> Vec<Vec<CommandEnvelope>> {
             // Keep the screen's Hidden veto even though the blink admits
             // the disguise at the manual attack cursor.
             if target.visual_character(
+                entities.cloak(target.stable_id()),
                 ty.cloaking_stages(rules.general.cloaking_stages),
                 false,
                 false,

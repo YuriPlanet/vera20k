@@ -67,22 +67,50 @@ pub fn depart_cargo_head(
     attempt: impl FnOnce(&mut Simulation, u64, &mut FrameEffects<'_>) -> Result<(), DepartureFailure>,
     effects: &mut FrameEffects<'_>,
 ) -> Result<(), DepartureFailure> {
-    let transport = sim
-        .substrate
-        .entities
-        .get_mut(transport_id)
-        .ok_or(DepartureFailure::NoCargo)?;
-    let cargo = transport
-        .passenger_role_mut()
-        .cargo_mut()
-        .ok_or(DepartureFailure::NoCargo)?;
-    let removed = cargo.unload_first();
-    // FUN_004DE710's empty-hold weapon reset occurs before placement for these
-    // callers. Paradrop does not call RemoveGunner.
-    let emptied = matches!(
-        route,
-        DepartureRoute::Vehicle | DepartureRoute::LandedAircraft | DepartureRoute::DeathEscape
-    ) && cargo.is_empty();
+    let (removed, emptied) = {
+        let transport = sim
+            .substrate
+            .entities
+            .get_mut(transport_id)
+            .ok_or(DepartureFailure::NoCargo)?;
+        let cargo = transport
+            .passenger_role_mut()
+            .cargo_mut()
+            .ok_or(DepartureFailure::NoCargo)?;
+        let removed = cargo.unload_first();
+        // FUN_004DE710's empty-hold weapon reset occurs before placement for
+        // these callers. Paradrop does not call RemoveGunner.
+        let emptied = matches!(
+            route,
+            DepartureRoute::Vehicle | DepartureRoute::LandedAircraft | DepartureRoute::DeathEscape
+        ) && cargo.is_empty();
+        (removed, emptied)
+    };
+    // Phobos `FootClass_LeaveTransport` (`0x4DE722`,
+    // `Ext/Techno/Hooks.Transport.cpp:91-122`) runs after
+    // `CargoClass::RemoveFirstPassenger` (`0x4DE71D -> 0x473430`) and before
+    // the native Gunner check / `RemoveGunner` call (`0x4DE724..0x4DE742`):
+    // erase reloader entries and revert a SyncOwner passenger to its original
+    // owner before the empty-hold weapon reset below. Building cargo paths
+    // such as Hospital/Absorber do not run that hook.
+    if let Some((passenger_id, _)) = removed
+        && matches!(
+            route,
+            DepartureRoute::Vehicle
+                | DepartureRoute::LandedAircraft
+                | DepartureRoute::Paradrop
+                | DepartureRoute::DeathEscape
+        )
+        && sim
+            .substrate
+            .entities
+            .get(transport_id)
+            .is_some_and(|transport| {
+                transport.category() != crate::map::entities::EntityCategory::Structure
+            })
+    {
+        sim.leave_transport_hook(rules, transport_id, passenger_id, effects);
+    }
     if emptied {
         // Foot4DE710 also calls the empty-hold reset when RemoveFirst returns
         // null. Keep that lifecycle effect before reporting NoCargo.
@@ -99,21 +127,6 @@ pub fn depart_cargo_head(
         );
     }
     let (passenger_id, passenger_size) = removed.ok_or(DepartureFailure::NoCargo)?;
-    // Phobos `FootClass_LeaveTransport` (`0x4DE722`, right after
-    // CargoClass::RemoveFirstPassenger): erase reloader entries and revert a
-    // SyncOwner passenger to its original owner before the attempt. Only
-    // FootClass carriers (Unit/Infantry/Aircraft) run that hook; building
-    // cargo paths such as Hospital/Absorber do not.
-    let carrier_is_foot = sim
-        .substrate
-        .entities
-        .get(transport_id)
-        .is_some_and(|transport| {
-            transport.category() != crate::map::entities::EntityCategory::Structure
-        });
-    if carrier_is_foot {
-        sim.leave_transport_hook(rules, transport_id, passenger_id, effects);
-    }
     if route == DepartureRoute::Hospital
         && let Some(passenger) = sim.substrate.entities.get_mut(passenger_id)
     {

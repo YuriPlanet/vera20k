@@ -28,11 +28,13 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::targeting_delay::TargetingDelayKind;
 use crate::rules::weapon_type::WeaponType;
+use crate::sim::bomb::BombList;
 use crate::sim::capture_manager::capture_manager_is_full;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::fire_error::FireError;
 use crate::sim::combat::fire_error_world::FireSubject;
 use crate::sim::combat::greatest_threat::ScanWorld;
+use crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld;
 use crate::sim::combat::{ScanMission, TargetKind, combat_weapon};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -40,7 +42,7 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionType;
 use crate::sim::occupancy::OccupancyGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
@@ -100,6 +102,11 @@ pub(super) trait ScanHost {
     fn clear_spawn_targets(&mut self);
     /// Assign_Target (vt+0x3C8).
     fn assign_target(&mut self, target: Option<TargetKind>);
+    /// Phobos `AutoTargetOwnPosition`: the target forced before held-target
+    /// checks and Greatest_Threat; `None` runs the stock scan.
+    fn auto_target_own_position(&self) -> Option<TargetKind> {
+        None
+    }
     /// The scan's `pick` once assigned: another target, or none, where a Wasm
     /// module's `TargetChanged` decision may replace it.
     fn settled_pick(&self, pick: TargetKind) -> Option<TargetKind> {
@@ -128,7 +135,10 @@ pub(super) trait ScanHost {
 ///    and the targeting timer `{Frame, delay + draw}`, the delay by the
 ///    committed mission (`0x0070982E..0x007098B6`); with Phobos on, the delay
 ///    is the per-side or per-type key for the mission mode instead of the
-///    stock `[General]` one (`Phobos Hooks.Targeting.cpp`);
+///    stock `[General]` one (`Phobos Hooks.Targeting.cpp`); with a Phobos
+///    `AutoTargetOwnPosition=` type, `Assign_Target` is given the object's
+///    own cell or the object itself and the scan returns whether that target
+///    is held (`Hooks.TargetEvaluation.cpp:8-25`, hook `0x7098B9`);
 /// 2. a target the passive scan installed is dropped on ILLEGAL (5), CANT (6)
 ///    or RANGE (8); CANT with a SpawnManager clears the spawns' targets and
 ///    keeps it (`0x007098B9..0x00709912`);
@@ -145,6 +155,11 @@ pub(super) fn retaliate_and_scan<H: ScanHost>(host: &mut H, mask: ScanMission) -
     let draw = host.random_ranged(0, 2);
     let duration = host.targeting_delay(area_guard).wrapping_add(draw);
     host.arm_targeting_timer(frame, duration);
+
+    if let Some(target) = host.auto_target_own_position() {
+        host.assign_target(Some(target));
+        return host.target().is_some();
+    }
 
     if host.target().is_some() && host.passively_acquired() {
         let weapon = host.select_weapon(host.target());
@@ -269,8 +284,7 @@ fn attack_move_paused(
     on_bridge: bool,
     rules: &RuleSet,
 ) -> bool {
-    if !entity.category().is_aircraft() || !entity.seldom.mega_mission.is_attack_move()
-    {
+    if !entity.category().is_aircraft() || !entity.seldom.mega_mission.is_attack_move() {
         return false;
     }
     let extended = interner
@@ -362,6 +376,7 @@ pub(super) fn passive_scan_allowed(
 ) -> bool {
     let world = &view.world;
     passive_acquire_gate(
+        world.occupancy,
         world.entities,
         world.interner,
         world.terrain_objects,
@@ -369,6 +384,7 @@ pub(super) fn passive_scan_allowed(
         world.alliances,
         world.teams,
         world.houses,
+        world.bombs,
         world.terrain,
         world.overlays,
         view.planning,
@@ -400,6 +416,7 @@ pub(crate) fn passive_target_acquire(
         crate::sim::game_entity::GameEntity::passive_acquire_mission(entities.mission_at(slot));
     let before = entities.attack_target_at(slot).target();
     if !passive_acquire_gate(
+        &sim.substrate.occupancy,
         entities,
         &sim.interner,
         &sim.terrain_objects,
@@ -407,6 +424,7 @@ pub(crate) fn passive_target_acquire(
         &sim.house_alliances,
         &*sim.team_script_vm,
         &sim.houses,
+        &sim.bombs,
         sim.map.resolved_terrain.as_ref(),
         sim.map.overlay_grid.as_ref(),
         &sim.planning,
@@ -478,6 +496,9 @@ pub(in crate::sim::world) fn plan_passive_scan(
     if rules.kratos() || entity.seldom.mega_mission.is_attack_move() {
         return None;
     }
+    if object.auto_target_own_position_enabled(rules.phobos()) {
+        return None;
+    }
     let id = entity.stable_id();
     let delay = || {
         resolved_targeting_delay(
@@ -510,6 +531,11 @@ pub(in crate::sim::world) fn plan_passive_scan(
         Some(target) => {
             let acquired = entities.passive_scan_at(slot).acquired();
             if acquired {
+                let selection_world = WeaponSelectionWorld {
+                    houses: world.houses,
+                    bombs: world.bombs,
+                    occupancy: Some(world.occupancy),
+                };
                 let weapon = select_weapon(
                     entities,
                     world.interner,
@@ -521,6 +547,7 @@ pub(in crate::sim::world) fn plan_passive_scan(
                     rules,
                     id,
                     Some(target),
+                    Some(&selection_world),
                 );
                 let code = world
                     .fire_subject(rules, Some(view.fog), entity, object, target, weapon)
@@ -629,6 +656,7 @@ pub(in crate::sim::world) fn commit_planned_passive_scan(
 /// Native execution: `tools/spatial_oracle/passive_acquire_gate.py` runs the
 /// original gate and CanAcquireTarget with supplied queries ([`tests`]).
 fn passive_acquire_gate(
+    occupancy: &OccupancyGrid,
     entities: &EntityStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -636,6 +664,7 @@ fn passive_acquire_gate(
     alliances: &HouseAlliances,
     teams: &dyn TeamRoster,
     houses: &Houses,
+    bombs: &BombList,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
     planning: &PlanningState,
@@ -689,6 +718,11 @@ fn passive_acquire_gate(
             rules,
             id,
             target,
+            Some(&WeaponSelectionWorld {
+                houses,
+                bombs,
+                occupancy: Some(occupancy),
+            }),
         ) == slot)
 }
 
@@ -880,6 +914,7 @@ pub(super) fn select_weapon(
     rules: &RuleSet,
     id: u64,
     target: Option<TargetKind>,
+    world: Option<&WeaponSelectionWorld<'_>>,
 ) -> i32 {
     let Some((slot, firer)) = entities.get_in_hot_slot(id) else {
         return 0;
@@ -890,7 +925,7 @@ pub(super) fn select_weapon(
     let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::canonical);
     //7098D2/709971 dispatch the shared SelectWeapon ladder on an arbitrary
     //target Object. Terrain facts belong to that owner, not a second AI adapter.
-    combat_weapon::select_weapon_index_against_in_query(
+    crate::sim::combat::phobos_multiweapon::select_weapon_index_against_in_query_with_world(
         rules,
         firer,
         obj,
@@ -908,6 +943,7 @@ pub(super) fn select_weapon(
         interner,
         cells.as_ref(),
         Some(alliances),
+        world,
     )
     .unwrap_or(0)
 }
@@ -1064,6 +1100,8 @@ impl Simulation {
             &self.interner,
             &self.terrain_objects,
             &self.house_alliances,
+            &self.houses,
+            &self.bombs,
             &self.map,
             self.session.binary_frame(),
             rules,
@@ -1088,6 +1126,8 @@ pub fn selected_warhead_type_immune(
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     alliances: &HouseAlliances,
+    houses: &Houses,
+    bombs: &BombList,
     map: &WorldMap,
     binary_frame: u32,
     rules: &RuleSet,
@@ -1108,6 +1148,11 @@ pub fn selected_warhead_type_immune(
         rules,
         id,
         Some(TargetKind::Entity(target)),
+        Some(&WeaponSelectionWorld {
+            houses,
+            bombs,
+            occupancy: None,
+        }),
     );
     let Some(warhead) = weapon_at_index(entities, interner, rules, id, weapon)
         .and_then(|weapon| rules.weapon_warhead(weapon))
@@ -1162,6 +1207,11 @@ pub fn selected_weapon_fire_error(
         rules,
         id,
         Some(target),
+        Some(&WeaponSelectionWorld {
+            houses,
+            bombs,
+            occupancy: Some(occupancy),
+        }),
     );
     fire_error_at(
         occupancy,
@@ -1225,6 +1275,11 @@ pub fn engage_check(
         rules,
         id,
         Some(kind),
+        Some(&WeaponSelectionWorld {
+            houses,
+            bombs,
+            occupancy: Some(occupancy),
+        }),
     );
     let error = fire_error_at(
         occupancy,
@@ -1330,6 +1385,11 @@ pub fn target_check(
         rules,
         id,
         Some(target),
+        Some(&WeaponSelectionWorld {
+            houses,
+            bombs,
+            occupancy: Some(occupancy),
+        }),
     );
     (
         can_fire_at(
@@ -1458,6 +1518,11 @@ impl<'r> ScanHost for WorldScan<'_, 'r> {
     }
 
     fn select_weapon(&mut self, target: Option<TargetKind>) -> i32 {
+        let world = WeaponSelectionWorld {
+            houses: &self.sim.houses,
+            bombs: &self.sim.bombs,
+            occupancy: Some(&self.sim.substrate.occupancy),
+        };
         select_weapon(
             &self.sim.substrate.entities,
             &self.sim.interner,
@@ -1469,6 +1534,7 @@ impl<'r> ScanHost for WorldScan<'_, 'r> {
             self.rules,
             self.id,
             target,
+            Some(&world),
         )
     }
 
@@ -1525,6 +1591,22 @@ impl<'r> ScanHost for WorldScan<'_, 'r> {
         let _ =
             self.sim
                 .assign_target_represented(self.id, target, self.rules, &mut self.ctx.effects);
+    }
+
+    fn auto_target_own_position(&self) -> Option<TargetKind> {
+        if !self.rules.phobos() {
+            return None;
+        }
+        let actor = self.sim.substrate.entities.get(self.id)?;
+        let object = entity_object_type(&self.sim.interner, actor, self.rules)?;
+        if !object.auto_target_own_position_enabled(true) {
+            return None;
+        }
+        if object.auto_target_own_position_targets_self() {
+            Some(TargetKind::Entity(self.id))
+        } else {
+            Some(TargetKind::Cell(actor.position.rx(), actor.position.ry()))
+        }
     }
 
     /// Through the object's `+0x3C4` override, or this pass's batched answer
@@ -2177,6 +2259,7 @@ mod tests {
                     rules,
                     scanner,
                     Some(TargetKind::Entity(victim)),
+                    None,
                 ),
             };
             assert_eq!(
@@ -2717,6 +2800,7 @@ mod tests {
             };
             assert_eq!(
                 passive_acquire_gate(
+                    &sim.substrate.occupancy,
                     &sim.substrate.entities,
                     &sim.interner,
                     &sim.terrain_objects,
@@ -2724,6 +2808,7 @@ mod tests {
                     &sim.house_alliances,
                     &*sim.team_script_vm,
                     &sim.houses,
+                    &sim.bombs,
                     sim.map.resolved_terrain.as_ref(),
                     sim.map.overlay_grid.as_ref(),
                     &sim.planning,
@@ -2829,6 +2914,259 @@ mod tests {
         assert!(
             attack_move_paused(&sim.interner, terrain, entity, false, &rules),
             "grounded"
+        );
+    }
+
+    /// Phobos `AutoTargetOwnPosition`: `Retaliate_And_Scan`'s `0x7098B9` hook
+    /// assigns the object's own cell, or passes the object itself to
+    /// `Assign_Target` (`Self=yes`), before any held target or Greatest_Threat
+    /// scan. Native `Assign_Target` folds a self target to the object's cell
+    /// (`0x006FCEB8`), so both keys store the own cell on a stock unit.
+    /// `CanPassiveAquire=no` still gates the caller.
+    #[test]
+    fn autofire_revenge_auto_target_own_position_forces_the_own_cell_and_needs_passive_acquire() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::sim::world::intern_rule_type_ids;
+
+        fn rules(self_target: bool, can_passive: bool) -> RuleSet {
+            let self_key = if self_target {
+                "AutoTargetOwnPosition.Self=yes\n"
+            } else {
+                ""
+            };
+            let passive = if can_passive {
+                ""
+            } else {
+                "CanPassiveAquire=no\n"
+            };
+            let ini = format!(
+                "[General]\nPhobos=yes\n\
+                 [Countries]\n0=Americans\n1=Russians\n\
+                 [VehicleTypes]\n0=AUTO\n1=TANK\n2=PLAIN\n3=AUTO2\n\
+                 [WeaponTypes]\n0=GUN\n\
+                 [Projectiles]\n0=P\n[P]\nInviso=yes\n\
+                 [Warheads]\n0=WH\n[WH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+                 [GUN]\nDamage=10\nRange=6\nROF=20\nSpeed=100\nProjectile=P\nWarhead=WH\nOmniFire=yes\n\
+                 [AUTO]\nOwner=Americans\nStrength=500\nArmor=heavy\nSpeed=6\nROT=5\nSight=9\nAmmo=20\n\
+                 Primary=GUN\nAutoTargetOwnPosition=yes\n{self_key}{passive}\
+                 [PLAIN]\nOwner=Americans\nStrength=500\nArmor=heavy\nSpeed=6\nROT=5\nSight=9\n\
+                 Primary=GUN\n\
+                 [AUTO2]\nOwner=Americans\nStrength=500\nArmor=heavy\nSpeed=6\nROT=5\nSight=9\nAmmo=20\n\
+                 Primary=GUN\nAutoTargetOwnPosition=yes\n\
+                 [TANK]\nOwner=Russians\nStrength=500\nArmor=heavy\nSpeed=6\nROT=5\nSight=6\n"
+            );
+            RuleSet::from_ini_with_fixed_art_for_test(
+                &crate::sim::arena_fixture::clear_ground_ini(&ini),
+                &IniFile::from_str(""),
+            )
+            .expect("auto target rules")
+        }
+
+        fn run(
+            self_target: bool,
+            can_passive: bool,
+        ) -> (
+            Option<TargetKind>,
+            bool,
+            crate::sim::combat::fire_error::FireError,
+            i32,
+            i32,
+        ) {
+            use crate::sim::combat::fire_error::FireError;
+            let rules = rules(self_target, can_passive);
+            let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0xA170);
+            intern_rule_type_ids(&mut sim.interner, &rules);
+            sim.resolve_type_handles(&rules);
+            let scanner = sim
+                .spawn_object("AUTO", "Americans", 12, 12, 0, &rules)
+                .expect("AUTO");
+            assert!(sim.apply_command(
+                "Americans",
+                &crate::sim::command::Command::Guard {
+                    entity_id: scanner,
+                    target: Some(TargetKind::Cell(12, 12)),
+                },
+                Some(&rules),
+            ));
+            let enemy = sim
+                .spawn_object("TANK", "Russians", 15, 12, 0, &rules)
+                .expect("TANK");
+            crate::sim::arena_fixture::discover(&mut sim, enemy);
+            let owner = sim.substrate.entities.get(scanner).unwrap().owner();
+            sim.fog.mark_visible_for_owner(owner, 15, 12);
+            sim.session.set_binary_frame_for_test(100);
+            sim.substrate
+                .entities
+                .passive_scan_mut_for_test(scanner)
+                .unwrap()
+                .timer_mut_for_test()
+                .clear();
+            passive_acquire_step(&mut sim, scanner, &rules, &mut ObjectAiCtx::default());
+            let target = sim.substrate.entities.attack_target_of(scanner);
+            let acquired = sim
+                .substrate
+                .entities
+                .passive_scan(scanner)
+                .unwrap()
+                .acquired();
+            let initial_fire_error = target.map_or(FireError::Illegal, |cell| {
+                sim.selected_weapon_fire_error(&rules, scanner, cell, true)
+            });
+            let ammo_before = sim
+                .substrate
+                .entities
+                .get(scanner)
+                .unwrap()
+                .ammo()
+                .map(|ammo| ammo.current())
+                .unwrap_or(0);
+            let mut effects = crate::sim::world::FrameEffects::default();
+            if acquired {
+                sim.commit_fire_visit(
+                    crate::sim::combat::world_fire::FireVisit::UnitTarget(scanner),
+                    &rules,
+                    None,
+                    &mut effects,
+                );
+            }
+            let ammo_after = sim
+                .substrate
+                .entities
+                .get(scanner)
+                .unwrap()
+                .ammo()
+                .map(|ammo| ammo.current())
+                .unwrap_or(0);
+            (
+                target,
+                acquired,
+                initial_fire_error,
+                ammo_before,
+                ammo_after,
+            )
+        }
+
+        let (cell, acquired, initial_fire_error, ammo_before, ammo_after) = run(false, true);
+        assert_eq!(
+            cell,
+            Some(TargetKind::Cell(12, 12)),
+            "Self=no targets the unit's own cell despite an enemy in reach"
+        );
+        assert!(acquired, "the forced target is marked passively acquired");
+        assert_eq!(
+            initial_fire_error,
+            crate::sim::combat::fire_error::FireError::Ok,
+            "the forced own-cell target passes SelectWeapon/GetFireError"
+        );
+        assert!(
+            ammo_after < ammo_before,
+            "the unit actually fires at its own cell: ammo {ammo_before} -> {ammo_after}"
+        );
+
+        let (self_cell, acquired, initial_fire_error, ammo_before, ammo_after) = run(true, true);
+        assert_eq!(
+            self_cell,
+            Some(TargetKind::Cell(12, 12)),
+            "Self=yes passes the object itself to Assign_Target, whose 0x006FCEB8 arm stores its cell"
+        );
+        assert!(acquired);
+        assert_eq!(
+            initial_fire_error,
+            crate::sim::combat::fire_error::FireError::Ok,
+            "Self=yes keeps the own-cell target fireable"
+        );
+        assert!(
+            ammo_after < ammo_before,
+            "Self=yes actually fires at its own cell: ammo {ammo_before} -> {ammo_after}"
+        );
+
+        let (none, acquired, initial_fire_error, ammo_before, ammo_after) = run(true, false);
+        assert_eq!(none, None, "CanPassiveAquire=no blocks passive acquisition");
+        assert!(!acquired);
+        assert_eq!(
+            initial_fire_error,
+            crate::sim::combat::fire_error::FireError::Illegal
+        );
+        assert_eq!(ammo_after, ammo_before, "no acquired target means no shot");
+    }
+
+    /// Phobos `FootExt::UpdateTypeData` (`Ext/Foot/Body.cpp:888-890`): a
+    /// conversion away from `AutoTargetOwnPosition=` calls `SetTarget(null)`,
+    /// while a conversion between two enabled types keeps the forced target.
+    #[test]
+    fn autofire_revenge_conversion_clears_auto_target_own_position_target() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::object_type::ObjectCategory;
+        use crate::rules::superweapon_type::DeliveryType;
+        use crate::sim::world::intern_rule_type_ids;
+
+        let ini = "[General]\nPhobos=yes\n\
+             [Countries]\n0=Americans\n1=Russians\n\
+             [VehicleTypes]\n0=AUTO\n1=TANK\n2=PLAIN\n3=AUTO2\n\
+             [WeaponTypes]\n0=GUN\n\
+             [Projectiles]\n0=P\n[P]\nInviso=yes\n\
+             [Warheads]\n0=WH\n[WH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             [GUN]\nDamage=10\nRange=6\nROF=20\nSpeed=100\nProjectile=P\nWarhead=WH\n\
+             [AUTO]\nOwner=Americans\nStrength=500\nArmor=heavy\nSpeed=6\nSight=9\n\
+             Primary=GUN\nAutoTargetOwnPosition=yes\n\
+             [PLAIN]\nOwner=Americans\nStrength=500\nArmor=heavy\nSpeed=6\nSight=9\n\
+             Primary=GUN\n\
+             [AUTO2]\nOwner=Americans\nStrength=500\nArmor=heavy\nSpeed=6\nSight=9\n\
+             Primary=GUN\nAutoTargetOwnPosition=yes\n\
+             [TANK]\nOwner=Russians\nStrength=500\nArmor=heavy\nSpeed=6\nSight=6\n";
+        let rules = RuleSet::from_ini_with_fixed_art_for_test(
+            &crate::sim::arena_fixture::clear_ground_ini(ini),
+            &IniFile::from_str(""),
+        )
+        .expect("conversion auto target rules");
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0xA171);
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        sim.resolve_type_handles(&rules);
+        let scanner = sim
+            .spawn_object("AUTO", "Americans", 12, 12, 0, &rules)
+            .expect("AUTO");
+        let enemy = sim
+            .spawn_object("TANK", "Russians", 15, 12, 0, &rules)
+            .expect("TANK");
+        crate::sim::arena_fixture::discover(&mut sim, enemy);
+        let owner = sim.substrate.entities.get(scanner).unwrap().owner();
+        sim.fog.mark_visible_for_owner(owner, 15, 12);
+        sim.session.set_binary_frame_for_test(100);
+        sim.substrate
+            .entities
+            .passive_scan_mut_for_test(scanner)
+            .unwrap()
+            .timer_mut_for_test()
+            .clear();
+        passive_acquire_step(&mut sim, scanner, &rules, &mut ObjectAiCtx::default());
+        assert_eq!(
+            sim.substrate.entities.attack_target_of(scanner),
+            Some(TargetKind::Cell(12, 12)),
+            "the enabled type first acquires its own cell"
+        );
+        let convert = |sim: &mut crate::sim::world::Simulation, id: &str| {
+            let target = DeliveryType {
+                category: ObjectCategory::Vehicle,
+                id: id.to_owned(),
+            };
+            sim.convert_techno_type(
+                scanner,
+                &target,
+                &rules,
+                &mut crate::sim::world::FrameEffects::default(),
+            )
+        };
+        assert!(convert(&mut sim, "AUTO2"));
+        assert_eq!(
+            sim.substrate.entities.attack_target_of(scanner),
+            Some(TargetKind::Cell(12, 12)),
+            "another enabled type keeps the target"
+        );
+        assert!(convert(&mut sim, "PLAIN"));
+        assert_eq!(
+            sim.substrate.entities.attack_target_of(scanner),
+            None,
+            "converting to a type without AutoTargetOwnPosition clears the target"
         );
     }
 }

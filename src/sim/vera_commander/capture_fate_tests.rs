@@ -864,9 +864,8 @@ fn infestation_preempts_routine_orders_even_above_half_health() {
             .set_for_test(350);
         a.sim
             .entities_mut_for_test()
-            .get_mut(host)
+            .parasite_mut(host)
             .unwrap()
-            .parasite_mut()
             .set_eater_for_test(Some(eater));
         let cmds = think_once(
             &a.sim,
@@ -929,9 +928,8 @@ fn dying_infested_vehicle_gets_a_suppressing_shot_when_it_cannot_reach_the_enemy
         .set_for_test(5);
     a.sim
         .entities_mut_for_test()
-        .get_mut(host)
+        .parasite_mut(host)
         .unwrap()
-        .parasite_mut()
         .set_eater_for_test(Some(eater));
     let cmds = think_once(
         &a.sim,
@@ -1037,7 +1035,7 @@ fn drone_scenario(unit: &str) {
     );
     sim.advance_tick(&[cmd], Some(rules), None, None, 33);
     for _ in 0..150 {
-        if sim.entities().get(host).unwrap().parasite().eater() == Some(drone)
+        if sim.entities().parasite(host).eater() == Some(drone)
             && sim.entities().health(host).unwrap().current() < rules.object(unit).unwrap().strength
         {
             break;
@@ -1045,7 +1043,7 @@ fn drone_scenario(unit: &str) {
         sim.advance_tick(&[], Some(rules), None, None, 33);
     }
     assert_eq!(
-        sim.entities().get(host).unwrap().parasite().eater(),
+        sim.entities().parasite(host).eater(),
         Some(drone)
     );
     if unit == "CMIN" {
@@ -1092,7 +1090,7 @@ fn drone_scenario(unit: &str) {
         for _ in 0..250 {
             sim.advance_tick(&[], Some(rules), None, None, 33);
             if !sim.entities().is_alive(host)
-                || !sim.entities().get(host).unwrap().parasite().is_infested()
+                || !sim.entities().parasite(host).is_infested()
             {
                 break;
             }
@@ -1113,7 +1111,7 @@ fn drone_scenario(unit: &str) {
             mission(&sim, spare)
         );
         assert!(sim.entities().is_alive(host));
-        assert!(!sim.entities().get(host).unwrap().parasite().is_infested());
+        assert!(!sim.entities().parasite(host).is_infested());
         return;
     }
     if unit == "HARV" {
@@ -1145,12 +1143,12 @@ fn drone_scenario(unit: &str) {
         let cmd = CommandEnvelope::new(owner, sim.session().tick() + 1, enter);
         sim.advance_tick(&[cmd], Some(rules), None, None, 33);
         for _ in 0..160 {
-            if !sim.entities().get(host).unwrap().parasite().is_infested() {
+            if !sim.entities().parasite(host).is_infested() {
                 break;
             }
             sim.advance_tick(&[], Some(rules), None, None, 33);
         }
-        assert!(!sim.entities().get(host).unwrap().parasite().is_infested());
+        assert!(!sim.entities().parasite(host).is_infested());
         let pos = &sim.entities().get(host).unwrap().position;
         assert!(pos.rx() < 20 && pos.ry() < 20, "{} {}", pos.rx(), pos.ry());
         let pos = &sim.entities().get(drone).unwrap().position;
@@ -1194,9 +1192,8 @@ fn unload_before_firing_on_an_infested_transport() {
         .set_for_test(5);
     a.sim
         .entities_mut_for_test()
-        .get_mut(host)
+        .parasite_mut(host)
         .unwrap()
-        .parasite_mut()
         .set_eater_for_test(Some(eater));
     let mut state = Default::default();
     for loaded in [true, true, false] {
@@ -1252,8 +1249,8 @@ fn healthy_controlled_carriers_and_line_infantry_free_their_slots() {
         .set_passengers_for_test(vec![a.infantry]);
     if infested {
     let drone = a.sim.spawn_object("Biter", "Americans", 32, 32, 0, &rules).unwrap();
-    a.sim.entities_mut_for_test().get_mut(a.tanks[0]).unwrap()
-        .parasite_mut().set_eater_for_test(Some(drone));
+    a.sim.entities_mut_for_test().parasite_mut(a.tanks[0]).unwrap()
+        .set_eater_for_test(Some(drone));
     }
     manager.enlist(ControlNode::new(
         a.tanks[0], a.sim.interner().get("Americans").unwrap(), Default::default(),

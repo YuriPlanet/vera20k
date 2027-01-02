@@ -121,15 +121,10 @@ pub(crate) struct C4Arrival {
     /// or once the cell arm leaves the infantryman dead (`0x0051A7E0` to
     /// `0x0051AA01`). Otherwise it goes on at `0x0051A7F8`.
     pub(crate) returns: bool,
-    /// The cell arm's area damage changed a bridge.
-    pub(crate) bridge_state_changed: bool,
 }
 
 /// The building arm's answer: Per_Cell_Process returns.
-const PLANTED: C4Arrival = C4Arrival {
-    returns: true,
-    bridge_state_changed: false,
-};
+const PLANTED: C4Arrival = C4Arrival { returns: true };
 
 impl Simulation {
     /// `InfantryClass::Per_Cell_Process`'s C4 arm (`0x0051A4BF..0x0051A664`),
@@ -468,16 +463,15 @@ impl Simulation {
             y: location.y.wrapping_add(dy),
             z: location.z,
         };
-        let bridge_state_changed = self
-            .scatter(
-                id,
-                Some(away_from),
-                ScatterFlags::new(true, true),
-                rules,
-                registry,
-                effects,
-            )
-            .map_err(|cause| frame_error(self, cause))?;
+        self.scatter(
+            id,
+            Some(away_from),
+            ScatterFlags::new(true, true),
+            rules,
+            registry,
+            effects,
+        )
+        .map_err(|cause| frame_error(self, cause))?;
         let now = self.session.binary_frame();
         let _ = mission_queue_exact(
             &self.substrate.occupancy,
@@ -527,10 +521,7 @@ impl Simulation {
         if alive {
             self.foot_mark_put(id, rules, registry);
         }
-        Ok(C4Arrival {
-            returns: !alive,
-            bridge_state_changed,
-        })
+        Ok(C4Arrival { returns: !alive })
     }
 }
 
@@ -552,7 +543,9 @@ fn c4_cell_blast(
     call_follow_ups.damage(DamageNote::Area {
         impact: ProjectileCoord::new(at.x, at.y, at.z),
         damage: rules.bridge_rules.strength,
-        affects_tiberium: true,
+        kind: crate::sim::combat::world_receiver::AreaDamageKind::Direct {
+            affects_tiberium: true,
+        },
         origin: (
             source.unwrap_or(crate::sim::combat::RAD_NO_ATTACKER),
             None,
@@ -689,7 +682,9 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> Result<bool, FrameAdvanceError> {
-        Ok(self.infantry_per_cell_c4(id, rules, registry, effects)?.returns)
+        Ok(self
+            .infantry_per_cell_c4(id, rules, registry, effects)?
+            .returns)
     }
 }
 

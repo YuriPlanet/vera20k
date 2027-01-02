@@ -489,3 +489,25 @@ fn npatch_passive_scan_refuses_an_invulnerable_candidate() {
         "the curtained enemy is refused under npatch"
     );
 }
+
+/// The cloak column owns the cloak, so a fully cloaked candidate has no
+/// `Attachments` box. The stock G7 cloak gate must still refuse it.
+#[test]
+fn guard_scan_refuses_a_fully_cloaked_candidate_without_attachments() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &retail.rules;
+    let (mut sim, tank, enemy) = guard_scene(rules, "HTNK");
+    let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
+    cloak.establish_unlimbo_fully_cloaked();
+    sim.substrate
+        .entities
+        .set_cloak_for_test(enemy, Some(cloak));
+    assert!(!sim.substrate.entities.get(enemy).unwrap().has_attachments());
+    assert_eq!(
+        guard_pick(&mut sim, rules, tank),
+        None,
+        "a fully cloaked enemy is not a candidate"
+    );
+}

@@ -106,6 +106,7 @@ impl ErrandEffectMeta {
                 terrain,
                 rules,
                 target_entity,
+                entities.cloak(target_entity.stable_id()),
                 target_status,
             ) || target_entity.is_disguised_to(owner, Some(fog), Some(alliances), interner))
         {

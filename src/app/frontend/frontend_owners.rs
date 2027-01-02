@@ -33,6 +33,8 @@ pub struct MainMenuOwner {
     shell_message_box: Option<ShellMessageBox>,
     options_dialog: Option<OptionsDialogState>,
     options_reopen_at: Option<Category>,
+    /// Kept while a child page (Keyboard, Profiles) rebuilds its Options parent.
+    options_have_map_module: bool,
     keyboard_dialog: Option<KeyboardState>,
     #[cfg(target_os = "horizon")]
     controller_dialog: Option<crate::app::input::controller::ControllerPage>,
@@ -130,6 +132,14 @@ impl MainMenuOwner {
 
     pub fn take_shell_message_box(&mut self) -> Option<ShellMessageBox> {
         self.shell_message_box.take()
+    }
+
+    pub fn set_options_have_map_module(&mut self, available: bool) {
+        self.options_have_map_module = available;
+    }
+
+    pub fn options_have_map_module(&self) -> bool {
+        self.options_have_map_module
     }
 
     pub fn options_dialog(&self) -> Option<&OptionsDialogState> {

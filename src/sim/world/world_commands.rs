@@ -197,7 +197,7 @@ pub(crate) fn take_wall_sell_zone_repair_test_trace() -> Vec<WallSellZoneRepairT
 
 #[cfg(any(test, feature = "test-support"))]
 fn trace_wall_sell_zone_repair_step(
-    zone_grid: &crate::sim::pathfinding::zone_map::ZoneGrid,
+    zone_grid: &crate::sim::pathfinding::zone::ZoneGrid,
     tail_grid: &PathGrid,
     sold_cell: (u16, u16),
     repair_cell: (u16, u16),
@@ -3618,6 +3618,8 @@ impl Simulation {
                 &self.interner,
                 &self.terrain_objects,
                 &self.house_alliances,
+                &self.houses,
+                &self.bombs,
                 self.map.resolved_terrain.as_ref(),
                 self.map.overlay_grid.as_ref(),
                 self.session.binary_frame(),

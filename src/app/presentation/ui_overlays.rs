@@ -616,11 +616,17 @@ fn health_strip_visibility(
     } else {
         selected
     };
+    // 0x006F5E37's permanent hook sits after the selected branch: a selected
+    // object never reaches the shroud/disguise/permanent tests.
+    if selected {
+        return (true, true);
+    }
     // `player` is the frame's local player, whom `seen` answers for.
-    let hovered = (widened || hovered_id == Some(entity.stable_id()))
-        && (selected || !(player.is_some() && entity.seen.disguise_hides_house));
-    // Phobos' permanent hook still refuses a shrouded coordinate
-    // (`Hooks.Pips.cpp:28..31`, `!MapClass::IsLocationShrouded`). It tests the
+    let hovering = widened || hovered_id == Some(entity.stable_id());
+    let hovered = hovering && !(player.is_some() && entity.seen.disguise_hides_house);
+    // Phobos' permanent hook (`Hooks.Pips.cpp:28..31`,
+    // `!MapClass::IsLocationShrouded`) is tested instead of VERA's disguise
+    // gate, so a permanenced disguised object keeps its bar. It tests the
     // shroud, not current sight, so reveal-only cells keep the bar under fog.
     let permanent = permanent
         && player.is_none_or(|player| {
@@ -632,7 +638,7 @@ fn health_strip_visibility(
                 sim.resolved_terrain(),
             )
         });
-    status_visibility(selected, hovered || permanent)
+    status_visibility(false, hovered || permanent)
 }
 
 /// A building's health-bar geometry. BuildingType464AF0 owns Foundation*256
@@ -796,8 +802,8 @@ pub(crate) fn module_status_anchor(
     };
     let observer_view = sim.session().is_observer_view();
     admitted_techno_observer(sim, entity, (!observer_view).then_some(player).flatten())?;
-    if let Some(viewer) = player
-        .filter(|viewer| !ignore_visibility && !observer_view && *viewer != entity.owner())
+    if let Some(viewer) =
+        player.filter(|viewer| !ignore_visibility && !observer_view && *viewer != entity.owner())
     {
         if !sim.fog().shows_objects_to(
             viewer,
@@ -4839,25 +4845,50 @@ mod tests {
         let record = frame.object(building).expect("building record");
 
         // Following an enemy player hides enemy-only insignia and power-off markers.
-        assert!(!super::ares_insignia_visible(&sim, owner, Some(enemy), false));
+        assert!(!super::ares_insignia_visible(
+            &sim,
+            owner,
+            Some(enemy),
+            false
+        ));
         assert!(!super::power_off_marker_admitted(&sim, record));
 
         // Live-watch Observer Mode reveals both.
         assert!(sim.observe());
-        assert!(super::ares_insignia_visible(&sim, owner, Some(enemy), false));
+        assert!(super::ares_insignia_visible(
+            &sim,
+            owner,
+            Some(enemy),
+            false
+        ));
         assert!(super::power_off_marker_admitted(&sim, record));
 
         // Tabbing back to the enemy player restores player visibility.
         assert!(sim.follow_house(enemy));
-        assert!(!super::ares_insignia_visible(&sim, owner, Some(enemy), false));
+        assert!(!super::ares_insignia_visible(
+            &sim,
+            owner,
+            Some(enemy),
+            false
+        ));
         assert!(!super::power_off_marker_admitted(&sim, record));
 
         // Replay observer view uses the same observer visibility rules.
         sim.set_replay_observer(true);
-        assert!(super::ares_insignia_visible(&sim, owner, Some(enemy), false));
+        assert!(super::ares_insignia_visible(
+            &sim,
+            owner,
+            Some(enemy),
+            false
+        ));
         assert!(super::power_off_marker_admitted(&sim, record));
         sim.set_replay_observer(false);
-        assert!(!super::ares_insignia_visible(&sim, owner, Some(enemy), false));
+        assert!(!super::ares_insignia_visible(
+            &sim,
+            owner,
+            Some(enemy),
+            false
+        ));
         assert!(!super::power_off_marker_admitted(&sim, record));
     }
 
@@ -4890,9 +4921,7 @@ mod tests {
         let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
         cloak.set_state_for_test(2);
         sim.entities_mut_for_test()
-            .get_mut(sub)
-            .expect("sub")
-            .set_cloak_for_test(Some(Box::new(cloak)));
+            .set_cloak_for_test(sub, Some(cloak));
 
         let enemy = sim.interner().get("Russians").expect("enemy house");
         sim.houses_mut_for_test()
