@@ -1400,7 +1400,15 @@ fn dispatch_foot_unload(
         (EntityCategory::Unit, Some(MissionType::Unload))
             if !bunker_unload
                 && sim.substrate.entities.get(id).is_some_and(|entity| {
-                    crate::sim::deploy::unit_fires_on_deploy(&sim.interner, entity, rules)
+                    crate::sim::deploy::unit_fires_on_deploy(
+                        &sim.interner,
+                        entity,
+                        sim.substrate
+                            .entities
+                            .mission(id)
+                            .map(|mission| mission.handler_state()),
+                        rules,
+                    )
                 }) =>
         {
             let delay =

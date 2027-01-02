@@ -1326,6 +1326,28 @@ fn phobos_harvester_unload_branch_covers_links_unload_and_deploy_no_tiberium() {
 }
 
 #[test]
+fn phobos_deploy_fire_no_passenger_requires_idle_handler_state() {
+    use crate::sim::deploy::unit_fires_on_deploy;
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n[VehicleTypes]\n0=DFIRE\n1=DFIRESKIP\n\
+         [DFIRE]\nStrength=100\nDeployFire=yes\nPassengers=2\n\
+         Deploy.NoPassenger=yes\nDeploy.SkipPassengerUnload=no\n\
+         [DFIRESKIP]\nStrength=100\nDeployFire=yes\nPassengers=2\n\
+         Deploy.NoPassenger=no\nDeploy.SkipPassengerUnload=yes\n",
+    ))
+    .unwrap();
+    let mut interner = crate::sim::intern::test_interner();
+    let mut entity = GameEntity::test_default(1, "DFIRE", "Americans", 0, 0);
+    entity.set_type_ref_for_test(interner.intern("DFIRE"));
+    assert!(unit_fires_on_deploy(&interner, &entity, Some(0), &rules));
+    assert!(!unit_fires_on_deploy(&interner, &entity, Some(1), &rules));
+    assert!(!unit_fires_on_deploy(&interner, &entity, None, &rules));
+
+    entity.set_type_ref_for_test(interner.intern("DFIRESKIP"));
+    assert!(unit_fires_on_deploy(&interner, &entity, Some(3), &rules));
+}
+
+#[test]
 fn phobos_deploy_no_passenger_requires_idle_handler_state() {
     use super::mission_handlers::phobos_simple_deployer_skips_passengers as skips;
     use crate::rules::ini_parser::IniFile;

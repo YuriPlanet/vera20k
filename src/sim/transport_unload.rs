@@ -1638,6 +1638,11 @@ fn transport_can_unload_now(
     let Some(transport) = entities.get(transport_id) else {
         return false;
     };
+    // Phobos `0x73D769` tests `!pPassenger || CanUnloadNow(...)`; an empty
+    // transport skips the MoveToLand branch even on water.
+    if rules.phobos() && passenger_id.is_none() {
+        return true;
+    }
     let Some(terrain) = map.resolved_terrain.as_ref() else {
         return true;
     };

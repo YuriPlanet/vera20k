@@ -86,7 +86,15 @@ pub(crate) fn issue_order(
             && (matches!(e.category(), EntityCategory::Structure | EntityCategory::Infantry)
                 || crate::sim::mcv_deploy::is_mcv(&sim.interner, e, rules)
                 || crate::sim::unit_simple_deploy::is_simple_deployer(&sim.interner, e, rules)
-                || unit_fires_on_deploy(&sim.interner, e, rules)
+                || unit_fires_on_deploy(
+                    &sim.interner,
+                    e,
+                    sim.substrate
+                        .entities
+                        .mission(id)
+                        .map(|mission| mission.handler_state()),
+                    rules,
+                )
                 || (e.category().is_unit()
                     && (e.bunker.link().installed_in().is_some()
                         || crate::sim::transport_unload::is_vehicle_transport_type(&sim.interner, e, rules))))
@@ -155,10 +163,13 @@ pub(crate) fn issue_order(
 /// bunker (`+0x2E4`) whose type has `Passengers=` below 1 and `DeployFire=`
 /// without `IsSimpleDeployer=` takes the deploy-fire arm
 /// ([`Simulation::unit_deploy_fire_unload`]) before every other Unload arm.
-/// Retail: the Chaos Drone (`[CAOS]`).
+/// Retail: the Chaos Drone (`[CAOS]`). Phobos `0x73D63B` also skips the
+/// passenger arm for `Deploy.SkipPassengerUnload`, or for
+/// `Deploy.NoPassenger` only while the handler is idle (`MissionStatus == 0`).
 pub fn unit_fires_on_deploy(
     interner: &StringInterner,
     entity: &crate::sim::game_entity::GameEntity,
+    handler_state: Option<u32>,
     rules: &RuleSet,
 ) -> bool {
     entity.category().is_unit()
@@ -169,7 +180,8 @@ pub fn unit_fires_on_deploy(
                 let skip_passengers = rules.phobos()
                     && (object.deploy_skip_passenger_unload()
                         || (object.deploy_no_passenger()
-                            && entity.passenger_role().passenger_count() <= 0));
+                            && entity.passenger_role().passenger_count() <= 0
+                            && handler_state == Some(0)));
                 object.deploy_fire
                     && !object.is_simple_deployer
                     && (object.passengers < 1 || skip_passengers)

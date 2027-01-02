@@ -900,6 +900,30 @@ Turret=no
 }
 
 #[test]
+fn phobos_condition_image_targets_are_seeded_in_shp_and_vxl_atlases() {
+    let ini = IniFile::from_str(
+        "[General]\nPhobos=yes\n[VehicleTypes]\n0=TANK\n1=VXLDMG\n2=SHPDMG\n3=WATERDMG\n\
+         [TANK]\nStrength=400\nImage.ConditionYellow=VXLDMG\nImage.ConditionRed=SHPDMG\n\
+         WaterImage.ConditionYellow=WATERDMG\n\
+         [VXLDMG]\nStrength=100\n[SHPDMG]\nStrength=100\n[WATERDMG]\nStrength=100\n",
+    );
+    let art = IniFile::from_str(
+        "[TANK]\nVoxel=yes\n[VXLDMG]\nVoxel=yes\n[SHPDMG]\nVoxel=no\n[WATERDMG]\nVoxel=no\n",
+    );
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+    rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
+
+    let variants = unit_atlas_variants("TANK", Some(&rules));
+    assert!(variants.iter().any(|name| name == "VXLDMG"));
+    assert!(!variants.iter().any(|name| name == "SHPDMG"));
+
+    let shp_types = crate::render::sprite_atlas::phobos_shp_condition_image_types(Some(&rules));
+    assert!(shp_types.iter().any(|name| *name == "SHPDMG"));
+    assert!(shp_types.iter().any(|name| *name == "WATERDMG"));
+    assert!(!shp_types.iter().any(|name| *name == "VXLDMG"));
+}
+
+#[test]
 fn damaged_image_requires_a_registered_visible_vehicle() {
     let rules_for = |target: &str| {
         let mut rules = RuleSet::from_ini(&IniFile::from_str(&format!(

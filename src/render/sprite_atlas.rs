@@ -2051,6 +2051,7 @@ impl<'r> EntityAtlasCoverage<'r> {
         let anim_demand =
             crate::render::sprite_atlas_demand::AnimDemand::collect(sim, rules, &mut extra_types);
         extra_types.extend(ares_shp_water_image_types(rules));
+        extra_types.extend(phobos_shp_condition_image_types(rules));
         // VERA: the types a module's `ImageOverride` draws objects as.
         if let Some(rules) = rules {
             for image in sim.ext_module_images() {
@@ -2129,6 +2130,37 @@ pub fn ares_shp_water_image_types(rules: Option<&RuleSet>) -> Vec<&str> {
             && !result.iter().any(|id| id.eq_ignore_ascii_case(&water.id))
         {
             result.push(&water.id);
+        }
+    }
+    result
+}
+
+/// SHP VehicleTypes named by Phobos `Image.Condition*` or
+/// `WaterImage.Condition*` on any Vehicle. The Phobos draw hooks select these
+/// types by id on yellow/red health, so the SHP atlas preloads their frames
+/// before any live object of the target type exists. Voxel targets are left
+/// to the unit atlas.
+pub fn phobos_shp_condition_image_types(rules: Option<&RuleSet>) -> Vec<&str> {
+    let Some(rules) = rules.filter(|rules| rules.phobos()) else {
+        return Vec::new();
+    };
+    let mut result: Vec<&str> = Vec::new();
+    for object in rules.all_objects() {
+        if object.category != crate::rules::object_type::ObjectCategory::Vehicle {
+            continue;
+        }
+        for target in rules.phobos_condition_image_objects(object) {
+            let voxel = rules
+                .art()
+                .resolve_metadata_entry(&target.id, &target.image)
+                .map_or(true, |entry| entry.voxel);
+            if !voxel
+                && !result
+                    .iter()
+                    .any(|known| known.eq_ignore_ascii_case(&target.id))
+            {
+                result.push(&target.id);
+            }
         }
     }
     result

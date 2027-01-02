@@ -621,7 +621,14 @@ pub fn panel_deployment(
         Deployment::Unload
     } else if deployer_is_deployed(sim, Some(rules), id) == Some(true) {
         Deployment::Pack
-    } else if crate::sim::deploy::unit_fires_on_deploy(sim.interner(), entity, rules) {
+    } else if crate::sim::deploy::unit_fires_on_deploy(
+        sim.interner(),
+        entity,
+        sim.entities()
+            .mission(id)
+            .map(|mission| mission.handler_state()),
+        rules,
+    ) {
         Deployment::Fire
     } else {
         Deployment::Deploy
@@ -674,7 +681,14 @@ fn deploy_key_command_with(
                     (super::context_order::is_simple_deploy_unit(entity, object)
                         || object.deploys_into.is_some()
                         || rules.is_some_and(|rules| {
-                            crate::sim::deploy::unit_fires_on_deploy(sim.interner(), entity, rules)
+                            crate::sim::deploy::unit_fires_on_deploy(
+                                sim.interner(),
+                                entity,
+                                sim.entities()
+                                    .mission(entity_id)
+                                    .map(|mission| mission.handler_state()),
+                                rules,
+                            )
                         }))
                     .then_some(Command::DeployMcv { entity_id })
                 })

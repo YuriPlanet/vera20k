@@ -809,6 +809,43 @@ impl RuleSet {
             .unwrap_or(self.general.default_mirage_disguises.as_slice())
     }
 
+    /// Registered Vehicle targets of Phobos `Image.Condition*` and
+    /// `WaterImage.Condition*` on `object`, deduplicated by type id. These
+    /// are the model types presentation can draw for a damaged or
+    /// water-damaged unit, so asset coverage must preload them even when no
+    /// live object has that type.
+    pub fn phobos_condition_image_objects<'a>(
+        &'a self,
+        object: &'a ObjectType,
+    ) -> Vec<&'a ObjectType> {
+        if !self.phobos() {
+            return Vec::new();
+        }
+        let mut result = Vec::new();
+        for name in [
+            object.image_condition_yellow(),
+            object.image_condition_red(),
+            object.water_image_condition_yellow(),
+            object.water_image_condition_red(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let Some(target) =
+                self.object_in_category(crate::rules::object_type::ObjectCategory::Vehicle, name)
+            else {
+                continue;
+            };
+            if !result
+                .iter()
+                .any(|known: &&ObjectType| known.id.eq_ignore_ascii_case(&target.id))
+            {
+                result.push(target);
+            }
+        }
+        result
+    }
+
     /// Phobos `MindControl.IgnoreSize`: the type's own nullable, then
     /// `[General]`, constructor default true; stock node counting when Phobos
     /// is off.

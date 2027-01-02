@@ -96,6 +96,22 @@ pub fn unit_atlas_variants(type_id: &str, rules: Option<&RuleSet>) -> Vec<String
         }
     }
 
+    if let (Some(rules), Some(object)) = (rules.filter(|rules| rules.phobos()), object) {
+        for target in rules.phobos_condition_image_objects(object) {
+            let voxel = rules
+                .art()
+                .resolve_metadata_entry(&target.id, &target.image)
+                .map_or(true, |entry| entry.voxel);
+            if voxel
+                && !variants
+                    .iter()
+                    .any(|variant| variant.eq_ignore_ascii_case(&target.id))
+            {
+                variants.push(target.id.clone());
+            }
+        }
+    }
+
     variants
 }
 

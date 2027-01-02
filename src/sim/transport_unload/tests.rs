@@ -2005,6 +2005,40 @@ fn amphibious_unload_checks_the_first_passenger_speed_type() {
 }
 
 #[test]
+fn phobos_empty_transport_on_water_skips_move_to_land() {
+    let mut fx = Fixture::new(|x, y| x == 20 && y == 20);
+    fx.rules = rules_with_patch("[General]\nPhobos=yes\n");
+    let carrier = fx.spawn("LCRF", 20, 20, 0);
+    fx.sim.session.set_binary_frame_for_test(100);
+    fx.sim
+        .substrate
+        .mission_assign_exact(carrier, MissionId::from_known(MissionType::Unload), 100)
+        .unwrap();
+    let delay = super::unit_mission_unload(
+        &mut fx.sim,
+        &fx.rules,
+        carrier,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert_ne!(
+        delay,
+        super::WAIT_MOVING_FRAMES,
+        "Phobos 0x73D769 skips MoveToLand when there is no passenger"
+    );
+    assert!(
+        fx.sim
+            .substrate
+            .entities
+            .get(carrier)
+            .unwrap()
+            .navigation
+            .nav_com()
+            .is_none(),
+        "an empty transport is not sent toward the shore"
+    );
+}
+
+#[test]
 fn no_queue_amphibious_unload_empties_on_open_water() {
     let mut fx = Fixture::new(|_, _| true);
     fx.rules = rules_with_patch(
