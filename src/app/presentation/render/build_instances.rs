@@ -1849,6 +1849,7 @@ pub(super) fn build_ui_instances(
         && let Some(rt) = match_state.sim_runtime.runtime()
         && let Some((target, available)) = input.bridge_preview(
             &rt.simulation,
+            &rt.resources.rules,
             match_state.sandbox_full_visibility(),
             cursor,
         )
