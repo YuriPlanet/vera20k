@@ -127,29 +127,41 @@ impl BuildingUpgradeRules {
         self.hosts_explicit
     }
 
-    /// Drop `PowersUp.Buildings` entries that do not name a Building type, as
-    /// Phobos `ValueableVector<BuildingTypeClass*>` does, then re-derive the
-    /// legacy host from the first valid listed host when it is empty/invalid.
-    pub(crate) fn retain_valid_hosts(&mut self, exists: impl Fn(&str) -> bool) {
-        // Saves from before `legacy_host` stored only the stock `host`.
+    /// Complete the host fields after every rules layer has been read.
+    ///
+    /// Phobos reads `PowersUp.Buildings` through
+    /// `ValueableVector<BuildingTypeClass*>`: every authored token stays in
+    /// the list (unknown names allocate placeholders that match no real
+    /// BuildingType), and only an otherwise empty `PowersUpBuilding` receives
+    /// the first token, without validating it. A save from before these
+    /// fields stored only the stock `host`, so recover `legacy_host` and the
+    /// known legacy host entry from it.
+    pub(crate) fn finish_host_fields(&mut self, exists: impl Fn(&str) -> bool) {
         if self.legacy_host.is_empty() && !self.host.is_empty() && self.hosts.is_empty() {
             self.legacy_host = self.host.clone();
+            if exists(&self.host) {
+                self.hosts.push(self.host.clone());
+            }
         }
-        let legacy = (!self.legacy_host.is_empty() && exists(&self.legacy_host))
-            .then(|| self.legacy_host.clone());
-        self.hosts.retain(|host| exists(host));
-        if let Some(legacy) = &legacy
+        if self.host.is_empty() {
+            if !self.legacy_host.is_empty() {
+                self.host = self.legacy_host.clone();
+            } else if let Some(first) = self.hosts.first() {
+                self.host = first.clone();
+            }
+        }
+        if !self.legacy_host.is_empty()
+            && exists(&self.legacy_host)
             && !self
                 .hosts
                 .iter()
-                .any(|host| host.eq_ignore_ascii_case(legacy))
+                .any(|host| host.eq_ignore_ascii_case(&self.legacy_host))
         {
-            self.hosts.push(legacy.clone());
+            self.hosts.push(self.legacy_host.clone());
         }
-        self.host = match legacy {
-            Some(legacy) => legacy,
-            None => self.hosts.first().cloned().unwrap_or_default(),
-        };
+        if !self.hosts_explicit {
+            self.hosts.retain(|host| exists(host));
+        }
     }
 
     pub const fn owner(&self) -> AffectedHouse {
@@ -487,6 +499,31 @@ mod tests {
         let host = rules.object("HOST").unwrap();
         assert_eq!(host.power, 0);
         assert_eq!(host.building_upgrade().slots(), 0);
+    }
+
+    #[test]
+    fn phobos_host_list_keeps_unknown_tokens_and_folds_first_raw_host() {
+        let layers = RulesLayerStack::new(IniFile::from_str(
+            "[General]\nPhobos=yes\n[BuildingTypes]\n0=HOST\n1=LIST\n2=LEGACY\n3=MIXED\n\
+             [HOST]\nStrength=100\n\
+             [LIST]\nStrength=100\nPowersUp.Buildings=NO_SUCH_HOST,HOST\n\
+             [LEGACY]\nStrength=100\nPowersUpBuilding=NO_SUCH_LEGACY\nPowersUp.Buildings=HOST\n\
+             [MIXED]\nStrength=100\nPowersUp.Buildings=NO_SUCH_A,NO_SUCH_B,HOST\n",
+        ));
+        let rules = RuleSet::from_rules_layers(&layers).unwrap();
+
+        let listed = rules.object("LIST").unwrap().building_upgrade();
+        assert_eq!(listed.host(), Some("NO_SUCH_HOST"));
+        assert_eq!(listed.hosts(), ["NO_SUCH_HOST", "HOST"]);
+        assert!(listed.matches_host("HOST"));
+
+        let legacy = rules.object("LEGACY").unwrap().building_upgrade();
+        assert_eq!(legacy.host(), Some("NO_SUCH_LEGACY"));
+        assert!(legacy.matches_host("HOST"));
+
+        let mixed = rules.object("MIXED").unwrap().building_upgrade();
+        assert_eq!(mixed.host(), Some("NO_SUCH_A"));
+        assert_eq!(mixed.hosts(), ["NO_SUCH_A", "NO_SUCH_B", "HOST"]);
     }
 
     #[test]

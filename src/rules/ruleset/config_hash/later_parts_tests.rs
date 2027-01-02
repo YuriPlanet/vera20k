@@ -74,7 +74,7 @@ fn phobos_build_limit_group_part_is_droppable_for_saves_of_its_layout() {
 }
 
 #[test]
-fn phobos_building_extensions_fold_single_host_list_and_ignore_invalid_hosts() {
+fn phobos_building_extensions_fold_first_list_host_and_preserve_invalid_tokens() {
     let base = RuleSet::from_ini(&IniFile::from_str(
         "[General]\nPhobos=yes\n[BuildingTypes]\n0=HOST\n1=UPGRADE\n\
          [HOST]\nStrength=100\n[UPGRADE]\nStrength=100\nPowersUp.Buildings=HOST\n",
@@ -97,15 +97,13 @@ fn phobos_building_extensions_fold_single_host_list_and_ignore_invalid_hosts() {
          [UPGRADE]\nStrength=100\nPowersUp.Buildings=NO_SUCH_BUILDING\n",
     ))
     .unwrap();
-    assert!(
-        invalid
-            .object("UPGRADE")
-            .unwrap()
-            .building_upgrade()
-            .host()
-            .is_none(),
-        "invalid BuildingType tokens are dropped like Phobos's pointer vector"
+    let invalid_upgrade = invalid.object("UPGRADE").unwrap().building_upgrade();
+    assert_eq!(
+        invalid_upgrade.host(),
+        Some("NO_SUCH_BUILDING"),
+        "Phobos folds the first raw list token without validating it"
     );
+    assert_eq!(invalid_upgrade.hosts(), ["NO_SUCH_BUILDING"]);
 }
 
 #[test]

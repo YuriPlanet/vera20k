@@ -929,7 +929,7 @@ impl RuleSet {
         for (name, upgrade) in processed.building_upgrade_states() {
             if let Some(handle) = self.object_handle_by_id(ObjectCategory::Building, name) {
                 let mut upgrade = upgrade.clone();
-                upgrade.retain_valid_hosts(|host| {
+                upgrade.finish_host_fields(|host| {
                     self.type_handle_in_category(ObjectCategory::Building, host)
                         .is_some()
                 });
