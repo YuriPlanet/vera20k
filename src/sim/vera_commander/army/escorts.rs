@@ -341,18 +341,7 @@ pub(super) fn column_cover(
                 if role > 1 && aim.is_none() { continue; }
                 let near = aim.map_or_else(|| distance_sq(u.cell, gun.cell) <= 3 * 3, |at| at == u.cell);
                 let post = if flying { aim.unwrap_or(gun.cell) } else {
-                    // Prefer the current flank. If another escort already
-                    // owns that cell, try a reachable alternative by the guns.
-                    let open = |&at: &(u16, u16)| !fixed.covers(at) && !orders.blocks_ground_cell(at, false);
-                    station(sim, profiles, u, gun, None, false).filter(open).or_else(|| {
-                        if near { return None; }
-                        let road = reach_of(sim, profiles, u)?;
-                        [(-3, 0), (3, 0), (0, -3), (0, 3)].into_iter()
-                            .filter_map(|(dx, dy)| {
-                                let at = (gun.cell.0.checked_add_signed(dx)?, gun.cell.1.checked_add_signed(dy)?);
-                                reach_cell(sim, road, at, 1)
-                            }).filter(open).min_by_key(|&at| (distance_sq(u.cell, at), at))
-                    }).unwrap_or(u.cell)
+                    station(sim, profiles, u, gun, None, false).unwrap_or(u.cell)
                 };
                 if !near && post == u.cell { continue; }
                 if flying {
