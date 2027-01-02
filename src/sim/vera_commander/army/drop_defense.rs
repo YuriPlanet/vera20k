@@ -1,14 +1,21 @@
-//! Explicit orders during a parachute drop. Retain engine acquisition otherwise.
+//! Direct stationary fire during drops and when aircraft compete for a shot.
 use super::*;
 
-// Retain a shot within a tier, but never let a decoy draw the battery
-// away from a higher priority contact.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Priority {
-    Strike,
-    AirCombat,
-    EmptyAircraft,
+    Missile,
+    Aircraft,
     Parachute,
+}
+
+// A shot that can finish a plane beats spreading damage. At comparable
+// health, prefer a loaded plane by at most a tenth of one volley.
+fn effort(hp: i32, damage: i64, empty: bool) -> (i64, i64) {
+    let hp = i64::from(hp);
+    (
+        (hp - 1) / damage,
+        hp * 100 / damage + if empty { 10 } else { 0 },
+    )
 }
 
 fn descending(sim: &Simulation, e: &Seen) -> bool {
@@ -19,19 +26,19 @@ fn descending(sim: &Simulation, e: &Seen) -> bool {
             .is_some_and(|u| u.is_falling_down() && u.is_parachuted())
 }
 
-fn can_fire(sim: &Simulation, rules: &RuleSet, gun: &Own, target: &Seen) -> bool {
+fn volley(
+    sim: &Simulation,
+    rules: &RuleSet,
+    gun: &Own,
+    target: &Seen,
+    armor: usize,
+) -> Option<i64> {
     use crate::sim::combat::{TargetKind, combat_weapon};
-    let Some(ent) = sim.entities().get(gun.id) else {
-        return false;
-    };
-    let Some(ty) = sim.interner().object_type(gun.type_id, rules) else {
-        return false;
-    };
-    let Some(mission) = sim.entities().mission(gun.id) else {
-        return false;
-    };
+    let ent = sim.entities().get(gun.id)?;
+    let ty = sim.interner().object_type(gun.type_id, rules)?;
+    let mission = sim.entities().mission(gun.id)?;
     let facts = combat_weapon::attacker_facts(ent, mission, ty);
-    let Some((_, Some(choice))) = combat_weapon::select_weapon_against_in_query(
+    let (_, choice) = combat_weapon::select_weapon_against_in_query(
         rules,
         ent,
         ty,
@@ -46,16 +53,20 @@ fn can_fire(sim: &Simulation, rules: &RuleSet, gun: &Own, target: &Seen) -> bool
             .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
             .as_ref(),
         Some(sim.house_alliances()),
-    ) else {
-        return false;
-    };
-    let w = choice.weapon;
+    )?;
+    let w = choice?.weapon;
     let d = i64::from(distance_sq(gun.cell, target.cell)) * 256 * 256;
-    !w.never_use
-        && w.damage > 0
-        && w.range_leptons > 0
-        && d <= i64::from(w.range_leptons).pow(2)
-        && d >= i64::from(w.minimum_range_leptons.max(0)).pow(2)
+    if w.never_use
+        || w.damage <= 0
+        || w.range_leptons <= 0
+        || d > i64::from(w.range_leptons).pow(2)
+        || d < i64::from(w.minimum_range_leptons.max(0)).pow(2)
+    {
+        return None;
+    }
+    let verses = *rules.weapon_warhead(w)?.verses_f64.get(armor)?;
+    let shot = (f64::from(w.damage) * verses) as i64;
+    (shot > 0).then(|| shot.saturating_mul(i64::from(w.burst.max(1))))
 }
 
 pub(super) fn direct(
@@ -65,7 +76,11 @@ pub(super) fn direct(
     profiles: &Profiles,
     orders: &mut Orders<'_>,
 ) {
-    if !view.contacts().any(|e| descending(sim, e)) {
+    if !view
+        .own
+        .iter()
+        .any(|u| u.kind.building() && profiles.get(u.type_id).is_some_and(|p| p.hits_air()))
+    {
         return;
     }
     let Some(terrain) = sim.resolved_terrain() else {
@@ -97,24 +112,22 @@ pub(super) fn direct(
             ) {
                 return None;
             }
-            // Empty combat aircraft can rearm. They are still worth
-            // intercepting, but a live attack takes precedence.
             let priority = if drop {
                 Priority::Parachute
             } else if missile {
-                Priority::Strike
-            } else if !(p.hits_ground() || p.hits_air()) {
-                return None;
-            } else if unit.ammo().is_some_and(|a| a.max() > 0 && a.current() <= 0) {
-                Priority::EmptyAircraft
-            } else if p.hits_ground() {
-                Priority::Strike
+                Priority::Missile
+            } else if p.hits_ground() || p.hits_air() {
+                Priority::Aircraft
             } else {
-                Priority::AirCombat
+                return None;
             };
-            Some((e, p, priority))
+            let empty = unit.ammo().is_some_and(|a| a.max() > 0 && a.current() <= 0);
+            Some((e, p, priority, empty))
         })
         .collect();
+    if air.len() < 2 && !air.iter().any(|(_, _, p, _)| *p == Priority::Parachute) {
+        return;
+    }
     for gun in view
         .own
         .iter()
@@ -152,40 +165,58 @@ pub(super) fn direct(
             continue;
         }
         let mut in_drop = false;
+        let mut planes = 0;
         let best = air
             .iter()
-            .filter_map(|&(e, victim, priority)| {
+            .filter_map(|&(e, victim, priority, empty)| {
                 let d = distance_sq(gun.cell, e.cell);
-                if d > p.air_range.saturating_pow(2)
-                    || p.vs_air[victim.armor] <= 0
-                    || !can_fire(sim, rules, gun, e)
-                {
+                if d > p.air_range.saturating_pow(2) || p.vs_air[victim.armor] <= 0 {
                     return None;
                 }
+                let damage = volley(sim, rules, gun, e, victim.armor)?;
                 in_drop |= priority == Priority::Parachute;
-                Some((priority, current != Some(e.id), d, e.id))
+                planes += usize::from(priority == Priority::Aircraft);
+                Some((
+                    priority,
+                    effort(e.hp, damage, empty),
+                    current != Some(e.id),
+                    d,
+                    e.id,
+                ))
             })
             .min();
-        if in_drop
-            && let Some((priority, _, _, target_id)) = best
-            // A dual-purpose gun can already be repelling a ground attack.
-            // Do not trade that shot for an unlanded passenger.
-            && !(priority == Priority::Parachute && p.hits_ground() && current.and_then(|id|view.contact(id))
-                .is_some_and(|e|!descending(sim,e) && profiles.get(e.type_id)
-                    .is_some_and(|q|!q.flies && q.hits_ground()) && can_fire(sim,rules,gun,e)))
-            && current != Some(target_id)
-        {
-            orders.push([Command::Attack {
-                attacker_id: gun.id,
-                target_id,
-            }]);
+        // A lone plane with no drop still belongs to engine acquisition.
+        if !in_drop && planes < 2 {
+            continue;
         }
+        let Some((priority, _, _, _, target_id)) = best else {
+            continue;
+        };
+        if current == Some(target_id) {
+            continue;
+        }
+        // A dual-purpose gun can already be repelling a ground attack.
+        if priority != Priority::Missile
+            && p.hits_ground()
+            && current.and_then(|id| view.contact(id)).is_some_and(|e| {
+                !descending(sim, e)
+                    && profiles.get(e.type_id).is_some_and(|q| {
+                        !q.flies && q.hits_ground() && volley(sim, rules, gun, e, q.armor).is_some()
+                    })
+            })
+        {
+            continue;
+        }
+        orders.push([Command::Attack {
+            attacker_id: gun.id,
+            target_id,
+        }]);
     }
 }
 
 #[cfg(all(test, tests_sim_commander))]
 #[test]
-fn stationary_guns_prioritize_live_attacks_then_returning_planes_then_drops() {
+fn stationary_guns_finish_aircraft_before_drops_and_break_ties_by_payload() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;
     };
@@ -297,6 +328,31 @@ fn stationary_guns_prioritize_live_attacks_then_returning_planes_then_drops() {
             Some(inbound),
             "loaded before empty at {tower}"
         );
+        flight
+            .entities_mut_for_test()
+            .health_mut(plane)
+            .unwrap()
+            .set_for_test(1);
+        flight
+            .entities_mut_for_test()
+            .attack_target_mut_for_test(gun)
+            .unwrap()
+            .set_for_test(Some(crate::sim::combat::TargetKind::Entity(inbound)));
+        assert_eq!(
+            target(&flight),
+            Some(plane),
+            "finish the empty plane at {tower}"
+        );
+        flight
+            .entities_mut_for_test()
+            .health_mut(victim)
+            .unwrap()
+            .set_for_test(0);
+        assert_eq!(
+            target(&flight),
+            Some(plane),
+            "same choice without a drop at {tower}"
+        );
         sim.spawn_object("GAPOWR", "Russians", 29, 29, 0, r)
             .unwrap();
         sim.set_input_delay_ticks(0);
@@ -347,4 +403,12 @@ fn stationary_guns_prioritize_live_attacks_then_returning_planes_then_drops() {
         }
         assert!(fired, "{tower} needs a real shot at the descending unit");
     }
+}
+
+#[test]
+fn a_payload_only_breaks_close_calls_within_one_volley_count() {
+    assert!(effort(60, 60, true) < effort(61, 60, false));
+    assert!(effort(125, 100, true) < effort(195, 100, false));
+    assert!(effort(85, 100, false) < effort(80, 100, true));
+    assert!(effort(95, 100, true) < effort(60, 30, false));
 }
