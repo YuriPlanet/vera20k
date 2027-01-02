@@ -270,6 +270,68 @@ pub(super) fn safe_approach(v: &View, p: &Profiles, hull: &Profile, mut from: Ce
     true
 }
 
+// Unarmed infiltrators are outside the combat roster. Check them
+// before a rendezvous can stop them or an idle order can leave them
+// within a moving controller's next command interval.
+pub(super) fn capture_radius(p: &Profiles, source: &Seen, body: &Profile) -> i32 {
+    if body.immune_psionics || body.flies { return 0; }
+    uniform::guns(p, source)
+        .map(|g| g.control_range[body.armor].clamp(0, 64))
+        .max().unwrap_or(0)
+}
+
+fn escape_capture(
+    sim: &Simulation, v: &View, p: &Profiles, state: &mut ArmyState, orders: &mut Orders<'_>,
+) {
+    for u in v.own.iter().filter(|u| !u.in_team && !u.docked && !u.invulnerable) {
+        let Some(body) = p.get(u.type_id).filter(|g| g.spy && g.speed > 0) else { continue };
+        if orders.held(u.id) { continue; }
+        let guards: Vec<_> = v.contacts().filter_map(|e| {
+            let r = capture_radius(p, e, body);
+            if r == 0 || distance_sq(e.cell, u.cell) > (r + 16).pow(2) { return None; }
+            let speed = p.get(e.type_id).map_or(0, |g| g.speed);
+            let step = vera20k_util::util::fixed_math::ra2_speed_to_leptons_per_frame(speed);
+            let lead = (step.saturating_mul(30).saturating_add(255) / 256).clamp(0, 4);
+            Some((e.cell, r + 1 + lead))
+        }).collect();
+        let margin = |at| guards.iter().map(|&(pos, r)| isqrt(distance_sq(at, pos)) - r)
+            .min().unwrap_or(i32::MAX);
+        let gap = margin(u.cell);
+        if gap > 0 { continue; }
+        let Some(foot) = reach_of(sim, p, u) else { continue };
+        let safe = |at| {
+            margin(at) > gap && !orders.blocks_ground_cell(at, true)
+                && !bridges::transit(sim, at)
+                && guards.iter().all(|&(pos, r)| distance_to_way_sq(pos, u.cell, at)
+                    >= distance_sq(pos, u.cell).min(r*r))
+                && v.contacts().all(|e| !p.get(e.type_id).is_some_and(|g|
+                    g.crusher && !g.naval && !g.flies && distance_to_way_sq(e.cell, u.cell, at)
+                        < distance_sq(e.cell, u.cell).min(4)))
+                && (1..=isqrt(distance_sq(u.cell, at))).all(|step| {
+                    let cell = toward(u.cell, at, step);
+                    reaches(sim, foot, cell, 0) && !orders.blocks_ground_cell(cell, true)
+                        && !v.contacts().any(|e| e.kind.building() && entrance(p, e, cell) == cell)
+                })
+        };
+        if u.mission == Some(MissionType::Move)
+            && state.orders.get(&u.id).is_some_and(|last| last.kind == MOVE
+                && safe(decode_cell_key(last.target)) && margin(decode_cell_key(last.target)) > 1)
+        {
+            orders.hold(u.id);
+            continue;
+        }
+        let post = [3i16, 5, 8].into_iter().flat_map(|n| {
+            [(n,0),(-n,0),(0,n),(0,-n),(n,n),(-n,n),(n,-n),(-n,-n)]
+        }).filter_map(|(x,y)| Some((u.cell.0.checked_add_signed(x)?, u.cell.1.checked_add_signed(y)?)))
+            .filter(|&at| safe(at))
+            .max_by_key(|&at| (margin(at).min(5), -distance_sq(at, v.base_center), -distance_sq(at, u.cell)));
+        if let Some(at) = post {
+            orders.move_to_exact(state, u, at);
+            orders.hold(u.id);
+        }
+    }
+}
+
 fn guarded(sim: &Simulation, rules: &RuleSet, v: &View, p: &Profiles, e: &Seen) -> bool {
     v.contacts().any(|d| {
         p.get(d.type_id).is_some_and(|t| t.detect_disguise)
@@ -759,51 +821,6 @@ fn staging_cells(from: Cell, goal: Cell, waypoint: Option<Cell>) -> impl Iterato
         })
 }
 
-fn safe_stage(
-    sim: &Simulation,
-    rules: &RuleSet,
-    v: &View,
-    p: &Profiles,
-    grid: &Dangers,
-    fire: &[i64],
-    car: &Own,
-    hull: &Profile,
-    site: &Seen,
-    orders: &Orders<'_>,
-    doors: &[Cell],
-) -> bool {
-    // Require a survivable complete route even for a staged attempt.
-    // Only moving patrols can vacate the lane before this car arrives.
-    let mut fixed = fire.to_vec();
-    let mut changed = false;
-    for (rate, threat) in fixed.iter_mut().zip(&grid.threats) {
-        if *rate > 0
-            && !threat.defense
-            && v.contacts().any(|e| {
-                e.cell == threat.cell
-                    && e.type_id == threat.type_id
-                    && sim
-                        .entities()
-                        .get(e.id)
-                        .is_some_and(|unit| unit.foot_speed.speed_fraction_is_positive())
-            })
-        {
-            *rate = 0;
-            changed = true;
-        }
-    }
-    if !changed || drive_to_door(sim, rules, v, p, grid, &fixed, car, hull, doors.iter().copied()).is_none()
-    {
-        return false;
-    }
-    let sites = staging_cells(car.cell, site.cell, None).filter(|&at| {
-        !orders.blocks_ground_cell(at, false)
-            && unit_reaches(sim, p, car, at, 0)
-            && !control_risk(v, p, hull, at, at)
-    });
-    drive_to_door(sim, rules, v, p, grid, fire, car, hull, sites).is_some_and(|way| way.lost == 0)
-}
-
 // An uninterrupted leg can take longer than the entire wait allowance.
 // Start the short wait once at the waypoint, retaining the overall deadline.
 fn wait_for_door(
@@ -933,6 +950,32 @@ fn entrance(p: &Profiles, e: &Seen, from: Cell) -> Cell {
      from.1.clamp(e.cell.1, e.cell.1.saturating_add(h.saturating_sub(1))))
 }
 
+// A safer stop can be farther from the wall. If the current trip
+// reached it and it still passes the exit checks, finish the turn.
+fn prefer_arrival(exits: &mut [Cell], at: Cell, since: u32, last: Option<&LastOrder>) {
+    if last.is_some_and(|o| o.kind == MOVE && o.frame >= since && o.target == cell_key(at))
+        && let Some(index) = exits.iter().position(|&cell| cell == at)
+    {
+        exits.swap(0, index);
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn finish_at_the_requested_stop_only_while_it_is_still_safe() {
+    let close = (38, 30);
+    let far = (36, 30);
+    let mut exits = [close, far];
+    let order = LastOrder { kind: MOVE, target: cell_key(far), frame: 120 };
+    prefer_arrival(&mut exits, far, 121, Some(&order));
+    assert_eq!(exits[0], close);
+    prefer_arrival(&mut exits, far, 110, Some(&order));
+    assert_eq!(exits[0], far);
+    let mut blocked = [close];
+    prefer_arrival(&mut blocked, far, 110, Some(&order));
+    assert_eq!(blocked, [close]);
+}
+
 /// Try the full perimeter before asking for an escort. The exit and the
 /// second cell behind it must be open, and the driver needs room to turn.
 fn ramps(sim: &Simulation, v: &View, p: &Profiles, target: &Seen, from: Cell,
@@ -960,19 +1003,30 @@ fn ramps(sim: &Simulation, v: &View, p: &Profiles, target: &Seen, from: Cell,
         let door = entrance(p, target, entry);
         let away = |(x,y): Cell| Some((x.checked_add_signed(entry.0.cmp(&door.0) as i16)?,
             y.checked_add_signed(entry.1.cmp(&door.1) as i16)?));
-        let Some(at) = away(entry) else { continue };
-        let Some(turn) = away(at) else { continue };
-        if !reaches(sim, road, at, 0) || !reaches(sim, road, turn, 0)
-            || v.contacts().any(|e| e.kind.building()
-                && [entry, at, turn].iter().any(|&cell| entrance(p, e, cell) == cell))
-            || !reach_at(sim, MovementZone::Infantry, at)
+        // The passenger can finish a short, concealed walk where the
+        // vehicle cannot survive another step. Try the closest stop
+        // first. Every intervening cell must be open for the passenger.
+        let mut previous = entry;
+        let stops = if spy_speed.is_some() { 3 } else { 1 };
+        for _ in 0..stops {
+            let Some(at) = away(previous) else { break };
+            let Some(turn) = away(at) else { break };
+            if !reach_at(sim, MovementZone::Infantry, at)
                 .is_some_and(|feet| reaches(sim, feet, entry, 0))
-            || spy_speed.is_some_and(|speed| !dash_except(sim, v, p, at, door, None, speed)) {
-            continue;
+                || v.contacts().any(|e| e.kind.building()
+                    && [entry, at, turn].iter().any(|&cell| entrance(p, e, cell) == cell))
+            {
+                break;
+            }
+            previous = at;
+            if !reaches(sim, road, at, 0) || !reaches(sim, road, turn, 0)
+                || spy_speed.is_some_and(|speed| !dash_except(sim, v, p, at, door, None, speed)) {
+                continue;
+            }
+            let crowded = taken.is_some_and(|other| distance_sq(other, at) <= 9);
+            let key = (crowded, distance_sq(at, door), distance_sq(from, at), at);
+            sites.push(key);
         }
-        let crowded = taken.is_some_and(|other| distance_sq(other, at) <= 9);
-        let key = (crowded, distance_sq(at, door), distance_sq(from, at), at);
-        sites.push(key);
     }
     sites.sort_unstable();
     sites.into_iter().map(|(_,_,_,at)| at).collect()
@@ -1177,6 +1231,9 @@ pub(super) fn manage_raids(
         for r in &mut s.insertions {
             r.target = 0;
         }
+    }
+    if enabled {
+        escape_capture(sim, v, p, s, o);
     }
     let launch = launch && enabled;
     let mut raids = std::mem::take(&mut s.insertions);
@@ -1488,6 +1545,9 @@ pub(super) fn manage_raids(
                 if let Some(hull) = p.get(u.type_id) {
                     alternatives.retain(|&at| !control_risk(v, p, hull, at, at) && on_foot(e, at));
                 }
+                if aboard && r.spy {
+                    prefer_arrival(&mut alternatives, u.cell, r.since, s.orders.get(&u.id));
+                }
             }
             if let Some(&at) = alternatives.first() {
                 exits.insert(e.id, at);
@@ -1525,15 +1585,9 @@ pub(super) fn manage_raids(
                         site = Some(exit);
                         exits.insert(other, exit);
                     } else {
-                        // A mobile patrol at the far end can be gone by
-                        // arrival. Allow one scout car per objective on
-                        // a verified clear leg. Check the final dash again
-                        // in transit, with the normal deadline to turn back.
-                        let Some(e) = target else {continue};
-                        if site.is_none() || distance_sq(u.cell,e.cell) <= 20*20
-                            || s.insertions.iter().any(|other| other.spy && other.target==e.id)
-                            || !safe_stage(sim,rules,v,p,grid,&fire,u,hull,e,o,&alternatives)
-                        { continue; }
+                        // A clear first leg is insufficient. Wait on foot
+                        // until the passenger can reach a usable entrance.
+                        continue;
                     }
                 }
             }
@@ -1786,6 +1840,48 @@ pub(super) fn manage_raids(
 
 #[cfg(all(test, tests_sim_commander))]
 #[test]
+fn an_idle_infiltrator_moves_before_the_next_capture_shot() {
+    use super::tests::{engineer_at, huts_view};
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    for (mind, immune, flee) in [(true, false, true), (false, false, false), (true, true, false)] {
+        let rules = RuleSet::from_ini(&clear_ground_ini(&format!(
+            "[Countries]\n0=Americans\n1=Russians\n\
+             [InfantryTypes]\n0=SCOUT\n1=WARDEN\n\
+             [SCOUT]\nStrength=80\nSpeed=5\nAgent=yes\nInfiltrate=yes\nCanDisguise=yes\nImmuneToPsionics={immune}\n\
+             [WARDEN]\nStrength=100\nSpeed=4\nPrimary=Pulse\n\
+             [Pulse]\nRange=7\nDamage=1\nROF=20\nWarhead=Signal\nProjectile=Ray\n[Ray]\nAG=yes\n\
+             [Warheads]\n0=Signal\n[Signal]\nMindControl={mind}\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+        ))).unwrap();
+        let mut sim = rival_arena_with_size(&rules, 8, 64);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let p = Profiles::new(sim.interner(), &rules);
+        let spy = Own {
+            type_id: sim.interner().get("SCOUT").unwrap(), kind: Kind::Other,
+            mission: Some(MissionType::AreaGuard), ..engineer_at(1, (25, 25))
+        };
+        let mut v = huts_view(3000, vec![spy], vec![]);
+        v.map_size = (64, 64);
+        v.owner = sim.interner().get("Americans").unwrap();
+        let enemy = sim.interner().get("Russians").unwrap();
+        v.enemies = vec![enemy];
+        v.seen.push(Seen {
+            id: 2, owner: enemy, cell: (33, 25), type_id: sim.interner().get("WARDEN").unwrap(),
+            kind: Kind::Infantry, hp: 100, cargo: vec![], on_bridge: false, invulnerable: false,
+        });
+        let mut state = ArmyState::default();
+        let mut orders = Orders::new(v.owner, 1, v.frame);
+        escape_capture(&sim, &v, &p, &mut state, &mut orders);
+        assert_eq!(orders.held(1), flee, "mind={mind}, immune={immune}");
+        if flee {
+            let stop = decode_cell_key(state.orders[&1].target);
+            assert!(distance_sq(stop, v.seen[0].cell) > 8 * 8);
+        }
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
 fn a_blocked_factory_does_not_cancel_a_long_trip_or_hide_other_rewards() {
     use rewards::Reward::*;
     let mut seen = BTreeMap::new();
@@ -1894,6 +1990,14 @@ fn separate_engineers_board_separate_cars_and_spy_lands_outside_the_base() {
             invulnerable: false,
         });
     }
+    // A disguised passenger can use a safe exit farther from the
+    // wall. Engineers must still be delivered at the original distance.
+    let road = reach_of(&sim, &p, &v.own[2]).unwrap();
+    let exits = |speed| ramps(&sim, &v, &p, &v.seen[0], (10, 10), road, speed, None);
+    assert!(exits(None).contains(&(38, 30)));
+    assert!(!exits(None).contains(&(36, 30)));
+    assert!(exits(Some(5)).contains(&(36, 30)));
+    assert!(!exits(Some(5)).contains(&(35, 30)));
     // The lowest ID breaks ties, but its site is on the opposite shore.
     v.seen.push(Seen {
         id: 59,

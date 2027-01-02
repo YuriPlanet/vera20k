@@ -1463,6 +1463,13 @@ pub(super) fn manage_spies(
     }
     let mut routes = None;
     for spy in spies {
+        let mut detectors = detectors.clone();
+        if tuning.next_gen && !spy.invulnerable && let Some(body) = profiles.get(spy.type_id) {
+            detectors.extend(view.contacts().filter_map(|e| {
+                let r = insertion::capture_radius(profiles, e, body);
+                (r > 0).then_some((e.cell, r + 1))
+            }));
+        }
         state.spy_goals.remove(&spy.id);
         // Step 1: Must wear an enemy uniform before walking into enemy turrets.
         if !spy.disguised_as_enemy {
