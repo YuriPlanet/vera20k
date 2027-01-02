@@ -1589,11 +1589,19 @@ fn think_with_cache(
             committed_mcv,
             slave_miner_economy,
         );
+    // A road to an opponent says nothing about access to a separate ore
+    // field. A mature economy can fund an additional island even after
+    // the early land expansion quota has been filled.
+    let mature_island = tuning.next_gen && tuning.expand_bases && !lost_tree
+        && factories.naval_yards > 0 && factories.war_factories > 0
+        && refineries >= REFINERIES_FIRST && money >= 6000 && own_army_value >= 8000
+        && !matches!(state.army.strategy.approach, Approach::LastStand | Approach::Defend);
     let island_economy = tuning.next_gen && tuning.expand_bases && !land_reach
         && factories.naval_yards > 0 && factories.war_factories > 0
         && refineries > 0 && !lost_tree && !matches!(state.army.strategy.approach, Approach::LastStand | Approach::Defend);
-    let island_site = ((expansion_ready || island_economy) && !early_mcv && !committed_mcv
-        && (1..army::expand::EARLY_EXPAND_YARDS).contains(&yard_count)
+    let island_site = ((expansion_ready || island_economy || mature_island)
+        && !early_mcv && !committed_mcv && yard_count > 0
+        && (yard_count < army::expand::EARLY_EXPAND_YARDS || mature_island)
         && !tuning.turtle && !slave_miner_economy
         && (money >= 3000 || (transports > 0 && money >= if island_economy { 900 } else { 1500 })))
         .then(|| army::island_ore::site(sim, rules, &view, &state.memory, &state.army)).flatten();
@@ -1894,7 +1902,7 @@ fn think_with_cache(
         && plans_strategy
         && tuning.expand_bases
         && has_yard
-        && (REFINERIES_FIRST..FIELD_REFINERIES_MOST).contains(&refineries)
+        && refineries >= REFINERIES_FIRST
         && wanted_refinery
             .and_then(|i| rules.building_type_at(i))
             .is_some_and(crate::sim::commander_bridge::stationary_refinery);
@@ -1903,12 +1911,16 @@ fn think_with_cache(
             sim, rules, &view, profiles, rules.building_type_at(wanted_refinery?)?,
         ))
         .flatten();
-    let arriving = landed.or_else(|| reserve_field
+    let inbound = (landed.is_none() && reserve_field && refineries < FIELD_REFINERIES_MOST)
         .then(|| army::expand::arriving(sim, rules, &view, &state.memory, profiles, &state.army))
-        .flatten());
+        .flatten();
+    let crossing = inbound.filter(|&(_, kind)| tuning.next_gen && kind == model::Kind::Transport);
+    let arriving = landed.or_else(|| inbound.map(|(goal, _)| goal));
     let field_target = || {
         if refineries < REFINERIES_FIRST {
             REFINERIES_FIRST
+        } else if landed.is_some() {
+            refineries + 1
         } else if refineries >= FIELD_REFINERIES_MOST {
             refineries
         } else {
@@ -2489,6 +2501,7 @@ fn think_with_cache(
         .or_else(lost_barracks)
         // Secure the landing before a local defense fills the only foundation.
         .or_else(|| landed.and_then(|_| refinery()))
+        .or_else(|| crossing.and_then(|_| refinery()))
         .or_else(air_defense)
         // A viable defense at a raided outpost outranks an optional port.
         .or_else(|| if land_reach {
@@ -2555,7 +2568,7 @@ fn think_with_cache(
                 trip.product = Some(id);
                 Some(trip)
             }
-            (prior, None) if requesting && (landed.is_some() || best_ore_value().is_none_or(|v| v < FIELD_MIN_VALUE)) => {
+            (prior, None) if requesting && (landed.is_some() || crossing.is_some() || best_ore_value().is_none_or(|v| v < FIELD_MIN_VALUE)) => {
                 arriving.map(|goal| {
                     // Repeated requests while the yard is busy must not reset the deadline.
                     prior.filter(|r| r.goal == goal && r.product.is_none()).unwrap_or(

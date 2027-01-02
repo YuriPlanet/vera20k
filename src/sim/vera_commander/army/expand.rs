@@ -941,7 +941,7 @@ pub(crate) fn arriving(
     memory: &Memory,
     profiles: &Profiles,
     state: &ArmyState,
-) -> Option<(u16, u16)> {
+) -> Option<((u16, u16), Kind)> {
     view.own.iter().find_map(|unit| {
         if unit.in_team || !matches!(unit.kind, Kind::Mcv | Kind::Transport) {
             return None;
@@ -951,7 +951,10 @@ pub(crate) fn arriving(
             return None;
         }
         let goal = super::decode_cell_key(order.target);
-        if distance_sq(unit.cell, goal) > 12 * 12 {
+        // Start a ferry's reserved refinery on the final approach. The
+        // live destination and actual MCV cargo are still required.
+        let radius = if unit.kind == Kind::Transport { 24 } else { 12 };
+        if distance_sq(unit.cell, goal) > radius * radius {
             return None;
         }
         // New orders take effect after this decision. On later turns use the
@@ -967,7 +970,8 @@ pub(crate) fn arriving(
             return super::island_ore::aboard(sim, profiles, unit)
                 .then(|| super::island_ore::site(sim, rules, view, memory, state))
                 .flatten()
-                .filter(|&site| final_leg(unit.cell, goal, site));
+                .filter(|&site| distance_sq(goal, site) <= 4 && distance_sq(unit.cell, site) <= radius * radius)
+                .map(|at| (at, unit.kind));
         }
         let yard = mcv_deploy_building(sim, rules, unit.type_id)?;
         let reach = reach_of(sim, profiles, unit);
@@ -984,6 +988,7 @@ pub(crate) fn arriving(
             enemy,
         )
         .filter(|&site| final_leg(unit.cell, goal, site))
+        .map(|at| (at, unit.kind))
     })
 }
 
@@ -1391,7 +1396,17 @@ pub(super) fn manage_mcv(
                 enemy_home, tuning.shore_check,
             )
         };
-        let (dest, reason) = if let Some(site) = coast {
+        // The ferry leaves immediately. The new land component is the
+        // durable indication that this truck still needs its island site.
+        let route = ground_route(sim, view, profiles, reach);
+        let landing = if tuning.next_gen && matches!(route, OreRoute::Landed(_)) {
+            expansion_ore_site(sim, view, memory, rules, state, route,
+                Some(mcv.id), building_ty, enemy_home)
+        } else { None };
+        let (dest, reason) = if let Some(site) = landing {
+            ore_trip = true;
+            (Some(site), "island ore expansion")
+        } else if let Some(site) = coast {
             (Some(site), "coastal naval yard")
         } else if yards.is_empty() {
             let nearby = |radius| deployable_mcv_cell(
