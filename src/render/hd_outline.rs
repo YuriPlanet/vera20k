@@ -940,5 +940,35 @@ mod tests {
         assert!(cut[0] < i32::from(yellow[0]) - 40, "{cut:?}");
         // A pixel too far from the yellow one is cut as well.
         assert!(!close(shown([20, 5, 5, 5, 9], 1)));
+        // Exact reach boundary: distance 2 (x=1 -> x=3) still keeps yellow.
+        assert!(close(shown([20, 5, 5, 9, 5], 1)));
+        // Emissive entries (240..=254) do not count as reference colour sources.
+        let mut ref_with_emissive = reference.clone();
+        ref_with_emissive[245 * 4..245 * 4 + 4].copy_from_slice(&[230, 170, 60, 255]);
+        let emissive_frame = compose_4x(&[20, 5, 245, 5, 5], [5, 1], &art, &ref_with_emissive);
+        let at = 20 + 4 + 1;
+        let entry = usize::from(emissive_frame.indices[at]) * 4;
+        let emissive_shown: [i32; 3] = std::array::from_fn(|c| {
+            i32::from(ref_with_emissive[entry + c])
+                + 2 * (i32::from(emissive_frame.texels[at * 4 + c]) - 128)
+        });
+        assert!(!close(emissive_shown), "emissive neighbor should not widen warm reach: {emissive_shown:?}");
+        // Vertical (2D y-axis) reach: distance 2 vertically keeps yellow, distance 3 cuts it.
+        let art_2d: Vec<u8> = (0..20 * 8)
+            .flat_map(|at| {
+                let [r, g, b] = if at % 8 < 4 { [190, 0, 0] } else { yellow };
+                [r, g, b, 255]
+            })
+            .collect();
+        let shown_2d = |indices: [u8; 10]| {
+            let frame = compose_4x(&indices, [2, 5], &art_2d, &reference);
+            let at = (4 + 1) * 8 + 4 + 1;
+            let entry = usize::from(frame.indices[at]) * 4;
+            std::array::from_fn::<i32, 3, _>(|c| {
+                i32::from(reference[entry + c]) + 2 * (i32::from(frame.texels[at * 4 + c]) - 128)
+            })
+        };
+        assert!(close(shown_2d([20, 5, 20, 5, 20, 5, 20, 9, 20, 5])));
+        assert!(!close(shown_2d([20, 5, 20, 5, 20, 5, 20, 5, 20, 9])));
     }
 }

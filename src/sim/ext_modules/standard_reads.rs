@@ -94,6 +94,7 @@ pub struct BatchReadIndex {
     rules_digest: OnceCell<i64>,
     incoming: OnceCell<Option<BTreeMap<u64, IncomingShotSummary>>>,
     gas: OnceCell<Option<BTreeMap<(u16, u16), i32>>>,
+    psychic_sites: OnceCell<Vec<(crate::sim::components::DriveCoord, i32)>>,
 }
 
 impl BatchReadIndex {
@@ -958,14 +959,16 @@ impl<'a> StandardSeatView<'a> {
         if name == "CanOccupyBy" {
             // Pair query: own or currently visible passive neutral building
             // subject + own infantry actor viewpoint. Foreign non-passive,
-            // disguised/unseen and foreign-actor viewpoints are HIDDEN; only
-            // the native CanBeOccupiedBy predicate and public room decide.
+            // non-structure, disguised/unseen and foreign-actor viewpoints are
+            // HIDDEN; only the native CanBeOccupiedBy predicate and public
+            // room decide.
             if !own {
-                let passive = self
-                    .sim
-                    .houses()
-                    .get(&entity.owner())
-                    .is_some_and(|house| house.multiplay_passive());
+                let passive = entity.category().is_structure()
+                    && self
+                        .sim
+                        .houses()
+                        .get(&entity.owner())
+                        .is_some_and(|house| house.multiplay_passive());
                 if !passive || !matches!(seen, Sight::AsItself) {
                     return Ok(HIDDEN);
                 }
@@ -995,7 +998,7 @@ impl<'a> StandardSeatView<'a> {
                 return Ok((0, Status::Ok));
             }
             let viewer = self.house();
-            let sites: Vec<_> = self.sim.psychic_detection_sites(viewer, self.rules).collect();
+            let sites = self.psychic_detection_sites_cached();
             if sites.is_empty() {
                 return Ok((0, Status::Ok));
             }
@@ -5078,6 +5081,24 @@ impl<'a> StandardSeatView<'a> {
         Some(cell)
     }
 
+    fn psychic_detection_sites_cached(
+        &self,
+    ) -> std::borrow::Cow<'_, [(crate::sim::components::DriveCoord, i32)]> {
+        if let Some(batch) = self.batch {
+            std::borrow::Cow::Borrowed(batch.psychic_sites.get_or_init(|| {
+                self.sim
+                    .psychic_detection_sites(self.house(), self.rules)
+                    .collect()
+            }))
+        } else {
+            std::borrow::Cow::Owned(
+                self.sim
+                    .psychic_detection_sites(self.house(), self.rules)
+                    .collect(),
+            )
+        }
+    }
+
     fn psi_nuke_warning_at(&self, x: u16, y: u16) -> bool {
         self.sim.anims().any(|(_, anim)| self.public_psi_warning_cell(anim) == Some((x, y)))
     }
@@ -5667,6 +5688,42 @@ impl<'a> StandardSeatView<'a> {
             }
             let mut cells: Vec<_> = self.public_stock_strikes().into_iter()
                 .map(|(_, (x, y), _)| (x, y))
+                .filter(|&(x, y)| self.cell_listed(x, y))
+                .map(|(x, y)| ((i64::from(y) << 16) | i64::from(x), cell_ref(x, y)))
+                .collect();
+            cells.sort_unstable();
+            cells.dedup();
+            let mut page = FindPage::default();
+            for (key, reference) in cells.into_iter().filter(|(key, _)| *key >= query.after) {
+                if page.found.len() == cap {
+                    page.resume = Some(key);
+                    break;
+                }
+                if !page.examine(key, &query) {
+                    break;
+                }
+                page.found.push((key, reference));
+            }
+            return Ok((page, Status::Ok));
+        }
+        // Exact Psychic Sensor warning query: enumerate only live, detected
+        // warning anim cells (including through fog, matching `cell_read`) so
+        // map-wide queries avoid scanning every cell and every anim per cell.
+        if query.scope == vera20k_wasm_ext::SCOPE_CELLS
+            && query.area == vera20k_wasm_ext::Area::Map
+            && query.type_ref == 0
+            && query.owner == 0
+            && matches!(query.clauses.as_slice(), [Clause {
+                subject: ClauseSubject::Property(prop), op: Op::Eq, value: 1
+            }] if property_name(*prop) == Some("PsychicWarning"))
+        {
+            if self.sim.resolved_terrain().is_none() {
+                return Ok((FindPage::default(), Status::Unsupported));
+            }
+            let mut cells: Vec<_> = self
+                .sim
+                .anims()
+                .filter_map(|(_, anim)| self.public_psi_warning_cell(anim))
                 .filter(|&(x, y)| self.cell_listed(x, y))
                 .map(|(x, y)| ((i64::from(y) << 16) | i64::from(x), cell_ref(x, y)))
                 .collect();

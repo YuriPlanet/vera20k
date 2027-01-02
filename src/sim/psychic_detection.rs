@@ -243,14 +243,16 @@ pub(crate) fn techno_intent_psychically_detected_point(
         .flatten()
         .map(TargetKind::from)
         .and_then(coords);
-    sites.iter().find_map(|&(site, radius)| {
-        [target, destination].into_iter().flatten().find(|at| {
-            crate::util::native_x87::distance_3d_leptons(
-                [site.x, site.y, site.z],
-                [at.x, at.y, at.z],
-            ) <= radius
-        })
-        .map(|at| [at.x, at.y, at.z])
+    [target, destination].into_iter().flatten().find_map(|at| {
+        sites
+            .iter()
+            .any(|&(site, radius)| {
+                crate::util::native_x87::distance_3d_leptons(
+                    [site.x, site.y, site.z],
+                    [at.x, at.y, at.z],
+                ) <= radius
+            })
+            .then_some([at.x, at.y, at.z])
     })
 }
 
