@@ -10,6 +10,19 @@ use crate::sim::vera_commander::{
 
 pub(in crate::sim::vera_commander) const MIN_GUNS: usize = 4;
 
+// Expanding can move the house center away from the original factory.
+// Budgeting, recruitment and staging must agree on the available guns.
+pub(in crate::sim::vera_commander) fn home_gun(view: &View, profiles: &Profiles, u: &Own) -> bool {
+    !u.docked
+        && !u.deployed
+        && profiles.get(u.type_id).is_some_and(|p| p.chrono_striker)
+        && (distance_sq(u.cell, view.base_center) <= 32 * 32
+            || view.own.iter().any(|b| {
+                b.kind.building() && b.hp > 0 && distance_sq(b.cell, u.cell) <= 16 * 16
+                    && profiles.get(b.type_id).is_some_and(|p| p.is_weapons_factory)
+            }))
+}
+
 pub(super) fn ready(total: usize, guns: usize) -> bool {
     total >= 6 || guns >= MIN_GUNS
 }
@@ -156,12 +169,7 @@ pub(in crate::sim::vera_commander) fn preparing_first_raid(
     if plan.eta <= 0 || plan.net <= 0 || !first_charge(sim, rules, owner) {
         return false;
     }
-    let here = |u: &Own| {
-        !u.docked
-            && !u.deployed
-            && distance_sq(u.cell, view.base_center) <= 32 * 32
-            && profiles.get(u.type_id).is_some_and(|p| p.chrono_striker)
-    };
+    let here = |u: &Own| home_gun(view, profiles, u);
     let available = view.army().filter(|u| here(u)).take(9).count();
     if available < MIN_GUNS {
         return true;

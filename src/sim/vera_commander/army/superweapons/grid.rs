@@ -556,6 +556,12 @@ fn spread_armor_fills_the_square_and_releases_stalled_assemblies() {
     }
     mark_assembled(&mut raid, 100, choice.0, 699);
     assert!(reserved(&raid).contains(&100));
+    let mut expanded = huts_view(700, reserve.own.clone(), vec![]);
+    expanded.base_center = (61, 61);
+    let mut after_move = Orders::new(expanded.owner, 700, 700);
+    super::countdown::claim(&sim, &expanded, &profiles, &raid, &mut after_move);
+    assert!(after_move.warp_member(100));
+    assert!(!after_move.warp_member(choice.1[0]));
     raid.warp_plan.as_mut().unwrap().net = 0;
     assert!(reserved(&raid).is_empty());
     raid.warp_plan=None;

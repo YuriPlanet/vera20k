@@ -211,12 +211,7 @@ pub(in crate::sim::vera_commander) fn payload_cost(
     let Some(ty) = sim.interner().object_type(gun, rules) else {
         return 0;
     };
-    let home = |u: &Own| {
-        !u.docked
-            && !u.deployed
-            && distance_sq(u.cell, view.base_center) <= 32 * 32
-            && profiles.get(u.type_id).is_some_and(|p| p.chrono_striker)
-    };
+    let home = |u: &Own| home_gun(view, profiles, u);
     let count = view.army().filter(|u| home(u)).take(MIN_GUNS).count();
     if count == MIN_GUNS {
         return 0;

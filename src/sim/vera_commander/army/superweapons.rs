@@ -511,7 +511,7 @@ fn try_chronosphere(
         if final_approach && !enemy_buildings.is_empty() && state.mode != Mode::Retreat {
             let mut waiting: Vec<_> = main.iter().copied().filter(|u| {
                 !out_with_attack(state, u.id) && !orders.held(u.id)
-                    && distance_sq(u.cell, view.base_center) <= 32 * 32
+                    && (orders.warp_member(u.id) || distance_sq(u.cell, view.base_center) <= 32 * 32)
             }).collect();
             // Keep the last cells open for guns leaving the factory.
             // Ordinary armor can still gather when no raid is planned.

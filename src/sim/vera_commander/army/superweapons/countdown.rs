@@ -19,6 +19,9 @@ pub(super) fn claim(
     {
         return;
     }
+    let staged = |u: &Own| {
+        state.orders.get(&u.id).is_some_and(|o| grid::warp_slot(o, view.frame))
+    };
     let mut candidates: Vec<_> = view
         .army()
         .filter(|u| {
@@ -29,8 +32,8 @@ pub(super) fn claim(
                 && !u.deploy_transitioning
                 && !u.invulnerable
                 && !u.on_bridge
-                && profiles.get(u.type_id).is_some_and(|p| p.chrono_striker)
-                && distance_sq(u.cell, view.base_center) <= 32 * 32
+                && (strike::home_gun(view, profiles, u)
+                    || staged(u) && profiles.get(u.type_id).is_some_and(|p| p.chrono_striker))
                 && !state.boarding.contains_key(&u.id)
                 && !state.raiders.contains_key(&u.id)
                 && !state.trips.iter().any(|t| t.passengers.contains(&u.id))
@@ -39,13 +42,7 @@ pub(super) fn claim(
                 && orders.jobs.accepts(u.id, Job::Warp)
         })
         .collect();
-    candidates.sort_by_key(|u| {
-        let staged = state
-            .orders
-            .get(&u.id)
-            .is_some_and(|o| grid::warp_slot(o, view.frame));
-        (!staged, u.id)
-    });
+    candidates.sort_by_key(|u| (!staged(u), u.id));
     for u in candidates.into_iter().take(9) {
         orders.jobs.claim(u.id, Job::Warp);
     }
