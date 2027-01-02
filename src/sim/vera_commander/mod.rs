@@ -1587,11 +1587,16 @@ fn think_with_cache(
                 Approach::Defend | Approach::LastStand
             ),
         );
-    let staging = state.army.warp_plan.is_some_and(|p| p.net > 0 && p.eta > 0)
-        && army::superweapons::strike::first_charge(sim, rules, owner)
-        && view.army().filter(|u| profiles.get(u.type_id).is_some_and(|p| p.chrono_striker)
+    let staging = state.army.warp_plan.is_some_and(|p| {
+        if p.net <= 0 || p.eta <= 0 || !army::superweapons::strike::first_charge(sim, rules, owner) {
+            return false;
+        }
+        let goal = army::superweapons::strike::gun_goal(sim, rules, owner, p, money);
+        view.army().filter(|u| !u.docked && !u.deployed
+            && profiles.get(u.type_id).is_some_and(|p| p.chrono_striker)
             && model::distance_sq(u.cell, view.base_center) <= 32*32)
-            .take(army::superweapons::strike::MIN_GUNS).count() < army::superweapons::strike::MIN_GUNS;
+            .take(goal).count() < goal
+    });
     let early_mcv = !staging && expansion_ready
         && army::expand::wants_early_expansion_mcv(
             sim,
@@ -2203,7 +2208,7 @@ fn think_with_cache(
     };
     // Start charging before optional production upgrades and additional ore fields.
     // A base that is losing its income or needs a replacement yard cannot race.
-    let mut second_tab = None;
+    let mut direct_order = None;
     let early_launcher = || {
         if !tuning.next_gen || !tuning.multi_tactics || tuning.turtle
             || !sim.session().game_options().super_weapons
@@ -2216,7 +2221,7 @@ fn think_with_cache(
             return None;
         }
         let established = refineries >= REFINERIES_FIRST && harvesters >= REFINERIES_FIRST;
-        let next = army::superweapons::strike::launcher(
+        let (next, launcher) = army::superweapons::strike::launcher(
             sim, rules, &view, profiles, &roster, money, established,
         )?;
         let ty = rules.building_type_at(next)?;
@@ -2230,6 +2235,15 @@ fn think_with_cache(
                 && grid.blackout_remaining(sim.session().binary_frame()) == 0
                 && !grid.has_drained_power_source()
         }) && let Some(plant) = wanted_power() {
+            // A funded lab can start in the free building queue. Leave the
+            // next building request on power while this order finishes.
+            if plans_strategy && next != launcher && !situation.incoming_siege
+                && situation.approach != Approach::Defend
+                && let Some(id) = army::superweapons::strike::lab_first(
+                    sim, rules, &view, money, ty, launcher, plant)
+            {
+                return Some((plant, Some(id)));
+            }
             return Some((plant, concurrent));
         }
         Some((next, concurrent))
@@ -2491,6 +2505,9 @@ fn think_with_cache(
             .map(|ty| ty.base_plan_type_index)
     };
     state.wanted_building = power_plant(true)
+        .or_else(|| (tuning.next_gen && tuning.multi_tactics && !tuning.turtle
+            && army::superweapons::strike::needs_plant(sim, rules, owner))
+            .then(wanted_power).flatten())
         .or(urgent_depot)
         .or_else(opening)
         .or_else(first_war_factory)
@@ -2511,7 +2528,7 @@ fn think_with_cache(
                 {
                     return Some(tower);
                 }
-                second_tab = concurrent;
+                direct_order = concurrent;
                 return Some(next);
             }
             air_defense()
@@ -2660,7 +2677,7 @@ fn think_with_cache(
         );
         groups.extend(launch.into_groups());
     }
-    if let Some(type_id) = second_tab {
+    if let Some(type_id) = direct_order {
         groups.push(vec![CommandEnvelope::new(
             owner, sim.session().tick(), crate::sim::command::Command::QueueProduction { type_id },
         )]);

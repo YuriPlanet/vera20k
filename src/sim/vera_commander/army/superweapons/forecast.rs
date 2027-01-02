@@ -88,8 +88,7 @@ pub(in crate::sim::vera_commander::army) fn prepare<'a>(
                 && !state.raiders.contains_key(&u.id)
                 && !out_with_attack(state, u.id)
                 && distance_sq(u.cell, view.base_center) <= 32 * 32
-                && (Some(u.type_id) == plan.cover
-                    || profiles.get(u.type_id).is_some_and(|p| p.chrono_striker))
+                && profiles.get(u.type_id).is_some_and(|p| p.chrono_striker)
                 && !view.contacts().any(|e| {
                     profiles.get(e.type_id).is_some_and(|p| {
                         p.ground_range > 0
@@ -99,7 +98,7 @@ pub(in crate::sim::vera_commander::army) fn prepare<'a>(
                 })
         })
         .collect();
-    reserved.sort_by_key(|u| (Some(u.type_id) == plan.cover, u.id));
+    reserved.sort_by_key(|u| u.id);
     reserved.truncate(9);
     // During recharge only move the safe home reserve. Waiting until the
     // main column rejoins this list can pull a gun back to the front.
@@ -124,18 +123,9 @@ fn estimate(
     }
     let roster = PlayerBuildRoster::of(sim, rules, view.owner);
     let mut guns = Vec::new();
-    let mut cover = None;
     for &(index, id, slot) in profiles.production_candidates(UnitChoiceKind::Unit) {
         let p = profiles.profile_at(slot);
-        let escort = p.kind == Kind::Vehicle
-            && p.direct_fire
-            && !p.organic
-            && !p.naval
-            && !p.flies
-            && p.speed > 0
-            && p.hits_land
-            && p.disguise_when_still;
-        if !p.chrono_striker && !escort {
+        if !p.chrono_striker {
             continue;
         }
         let Some(ty) = rules.type_array_at(
@@ -151,23 +141,15 @@ fn estimate(
             continue;
         }
         let cost = i64::from(cost_of(sim.interner(), sim.houses(), view.owner, ty, rules).max(1));
-        if p.chrono_striker {
-            guns.push((id, p, cost));
-        } else if cover.is_none_or(|(_, _, c)| cost < c) {
-            cover = Some((id, p, cost));
-        }
+        guns.push((id, p, cost));
     }
     let offsets: Vec<_> = (-1..=1)
         .flat_map(|x| (-1..=1).map(move |y| (x, y)))
         .collect();
     let mut best = WarpPlan::default();
     for (id, gun, cost) in guns {
-        let mut payload = vec![gun; 9];
-        let mut total = 9 * cost;
-        if let Some((_, guard, price)) = cover {
-            payload[7..].fill(guard);
-            total += 2 * (price - cost);
-        }
+        let payload = [gun; 9];
+        let total = 9 * cost;
         let Some((_, _, _, net)) = find_chrono_landing(
             sim, rules, view, memory, profiles, tuning, state, buildings, total, &offsets,
             &payload, true,
@@ -176,7 +158,6 @@ fn estimate(
         };
         if net >= MIN_CLUSTER_VALUE && net > best.net {
             best.striker = Some(id);
-            best.cover = cover.map(|(k, _, _)| k);
             best.net = net;
         }
     }

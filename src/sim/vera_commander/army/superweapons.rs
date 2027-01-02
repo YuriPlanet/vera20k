@@ -495,10 +495,18 @@ fn try_chronosphere(
             && sphere_eta(sim,rules,view.owner).is_some_and(|eta| eta<=1800)
             && state.mode != Mode::Retreat
         {
-            let waiting: Vec<_> = main.iter().copied().filter(|u| {
+            let mut waiting: Vec<_> = main.iter().copied().filter(|u| {
                 !out_with_attack(state, u.id) && !orders.held(u.id)
                     && distance_sq(u.cell, view.base_center) <= 32 * 32
             }).collect();
+            // Keep the last cells open for guns leaving the factory.
+            // Ordinary armor can still gather when no raid is planned.
+            let gun = |u: &&Own| profiles.get(u.type_id).is_some_and(|p| p.chrono_striker);
+            if state.warp_plan.is_some_and(|p| p.net > 0)
+                && waiting.iter().copied().filter(gun).count() >= strike::MIN_GUNS
+            {
+                waiting.retain(gun);
+            }
             if !grid::gather(sim,view,profiles,state,orders,&waiting,true)
                 && let Some((_,ids,_))=find_friendly_chrono_cluster(view,profiles,&waiting,true)
                 && ids.len()==9 {
@@ -916,8 +924,12 @@ fn source_square(
         if ids.len() >= MIN_CHRONO_DROP_UNITS
             && value >= MIN_CLUSTER_VALUE
             && best.as_ref().is_none_or(|&(p, v, c, cell, _)| {
-                (strikers >= strike::MIN_GUNS, prefer_strikers.then_some(ids.len()), strikers, value, ids.len(), std::cmp::Reverse(center))
-                    > (p >= strike::MIN_GUNS, prefer_strikers.then_some(c), p, v, c, std::cmp::Reverse(cell))
+                let rank = |guns, count, cost, at| {
+                    let raid = guns >= strike::MIN_GUNS;
+                    (raid, raid.then_some(guns), prefer_strikers.then_some(count),
+                        guns, cost, count, std::cmp::Reverse(at))
+                };
+                rank(strikers, ids.len(), value, center) > rank(p, c, v, cell)
             })
         {
             best = Some((strikers, value, ids.len(), center, ids));

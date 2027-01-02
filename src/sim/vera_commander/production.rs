@@ -1108,22 +1108,17 @@ pub(crate) fn plan_with_roster(
     let local = |u: &&super::view::Own| !u.docked && !u.deployed
         && super::model::distance_sq(u.cell, view.base_center) <= 32 * 32;
     let guns = view.army().filter(local).filter(|u| profiles.get(u.type_id).is_some_and(|p| p.chrono_striker)).count();
-    let guards = view.army().filter(local).filter(|u| Some(u.type_id) == warp.cover).count();
-    let short = guns < super::army::superweapons::strike::MIN_GUNS;
+    let goal = super::army::superweapons::strike::gun_goal(sim, rules, owner, warp, money);
+    let short = guns < goal;
     let core = short && warp.eta > 0 && super::army::superweapons::strike::first_charge(sim, rules, owner);
-    let wanted = if !short && guards < 2 && warp.cover.is_some() { warp.cover } else { warp.striker };
+    let wanted = warp.striker;
     let reinforcement = |id| if Some(id) == wanted { 8 } else { 0 };
     let spare = money.saturating_sub(situation.building_reserve);
     let funded = || {
         let price = |id| sim.interner().object_type(id, rules)
             .map(|ty| cost_of(sim.interner(), sim.houses(), owner, ty, rules).max(1));
         let Some(gun) = warp.striker.and_then(price) else { return false };
-        let cover = warp.cover.and_then(price).unwrap_or(gun);
-        let seats = 9usize.saturating_sub(guns + guards.min(2));
-        let screens = seats.min(2usize.saturating_sub(guards));
-        let bill = gun.saturating_mul((seats - screens) as i32)
-            .saturating_add(cover.saturating_mul(screens as i32));
-        spare >= bill
+        spare >= gun.saturating_mul(9usize.saturating_sub(guns) as i32)
     };
     let prep = tuning.next_gen && tuning.multi_tactics && !tuning.turtle && wanted.is_some()
         && !situation.income_inactive && !situation.wants_mcv && !situation.save_for_mcv
@@ -1133,7 +1128,7 @@ pub(crate) fn plan_with_roster(
             || (core && situation.approach != Approach::Defend && !urgent_air))
         && situation.approach != Approach::LastStand
         && sim.session().game_options().super_weapons
-        && guns+guards.min(2)<9;
+        && guns < 9;
     let mut drop_order = None;
     let infantry_share = infantry_value * 100 / army.value.max(1);
     let siege_share = siege_value * 100 / army.value.max(1);

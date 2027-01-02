@@ -291,7 +291,7 @@ fn spread_armor_fills_the_square_and_releases_stalled_assemblies() {
          [SREF]\nStrength=300\nCost=800\nSpeed=6\nPrimary=Gun\n\
          [ORGANIC]\nStrength=300\nSpeed=6\nPrimary=Beam\nOrganic=yes\n\
          [SHORT]\nStrength=300\nSpeed=6\nPrimary=Close\nSecondary=Beam\n\
-         [ARTY]\nStrength=200\nSpeed=5\nPrimary=Beam\n\
+         [ARTY]\nStrength=200\nCost=1200\nSpeed=5\nPrimary=Beam\n\
          [SWITCH]\nStrength=200\nSpeed=5\nPrimary=Beam\nSecondary=Close\nLandTargeting=2\n\
          [MORTAR]\nStrength=200\nSpeed=5\nPrimary=Lob\n\
          [CARRIER]\nStrength=200\nSpeed=5\nPrimary=Beam\nGunner=yes\nPassengers=1\n\
@@ -460,6 +460,30 @@ fn spread_armor_fills_the_square_and_releases_stalled_assemblies() {
     assert_eq!(first.1.len(), 4);
     assert_eq!(other.1.len(), 6);
     assert!(other.1.iter().all(|id| !first.1.contains(id)));
+    // A full mixed square must not displace a group with more siege
+    // guns, even if those guns are a different type with the same role.
+    let mut squads = huts_view(100, vec![], vec![]);
+    for (x, count, guns) in [(20, 9, 4), (40, 5, 5)] {
+        for i in 0..count {
+            let name = if i >= guns { "SREF" } else if x == 20 { "LANCE" } else { "ARTY" };
+            squads.own.push(Own {
+                kind: Kind::Vehicle,
+                category: EntityCategory::Unit,
+                type_id: sim.interner().get(name).unwrap(),
+                ..engineer_at(u64::from(x + i), (x + i % 3, 20 + i / 3))
+            });
+        }
+    }
+    let teams = squads.army().collect::<Vec<_>>();
+    let chosen = find_friendly_chrono_cluster(&squads, &profiles, &teams, true).unwrap();
+    assert_eq!(chosen.1.len(), 5);
+    assert!(chosen.1.iter().all(|&id| id >= 40));
+    for u in &mut squads.own[..9] {
+        u.type_id = sim.interner().get("LANCE").unwrap();
+    }
+    let teams = squads.army().collect::<Vec<_>>();
+    let chosen = find_friendly_chrono_cluster(&squads, &profiles, &teams, true).unwrap();
+    assert_eq!(chosen.1.len(), 9);
 
     for (u, cell) in view.own.iter_mut().zip(square((25, 25))) {
         u.cell = cell;
