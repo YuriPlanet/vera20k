@@ -88,7 +88,7 @@ Phobos=no` hält das Originalverhalten.
   rufen `HouseState::cost_factors_for(object)` auf, sodass derselbe Faktor
   jeden Produktionspreis erreicht.
 
-## Restpunkte
+## Kompatibilitätshinweise
 
 - `FactoryPlant.MaxCount` zählt nur die beschränkte Liste. Unbeschränkte
   Anlagen behalten ihr gewöhnliches House+140-Produkt und werden von diesem
@@ -99,8 +99,7 @@ Phobos=no` hält das Originalverhalten.
 - Ein `FactoryPlant.AllowTypes`- oder `DisallowTypes`-Eintrag, der keinen
   registrierten Techno-Typ nennt, trifft nie zu und lässt die Anlage für
   dieses Ziel wirkungslos.
-- Das Kostengewicht der RA2-KI-Basisverteidigung und die
-  Force-Value-Buchhaltung der House bepreisen weiterhin mit dem
-  House-weiten Faktor, der vor dem Zieltyp erfasst wurde. Eine beschränkte
-  Anlage ändert damit Spielerpreise, Erstattungen und Kill-Erfahrung, aber
-  nicht diese beiden KI-Zählungen.
+
+House-Force-Values bepreisen beim Hinzufügen und Entfernen mit demselben
+zieltypabhängigen Faktor; das Kostengewicht der RA2-KI-Basisverteidigung nutzt
+wie game.exe `Cost_Of` nur den Länderfaktor.

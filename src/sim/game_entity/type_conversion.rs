@@ -167,6 +167,7 @@ impl Simulation {
             self.apply_call_follow_ups(rules, effects);
             finish_house_removed_from_game(
                 &mut self.substrate.entities,
+                &self.interner,
                 &mut self.houses,
                 &mut self.power_states,
                 id,

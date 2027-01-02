@@ -79,9 +79,11 @@ behaviour.
   and the per-target factor in `HouseCostFactors::restricted_factory_plant`.
   `Simulation::cost_of`, `type_refund`, the kill-experience cost and the
   refund paths call `HouseState::cost_factors_for(object)` so the same factor
-  reaches every production price.
+  reaches every production price. House force values use the same per-object
+  factor on add and remove, and the RA2 base-defense cost weight prices with
+  the country factor alone, as game.exe `Cost_Of` does.
 
-## Residuals
+## Compatibility notes
 
 - `FactoryPlant.MaxCount` counts only the restricted list. Unrestricted
   plants keep their ordinary House+140 product and are not capped by this key.
@@ -91,7 +93,3 @@ behaviour.
 - A `FactoryPlant.AllowTypes` or `DisallowTypes` entry that names no
   registered techno type never matches and leaves the plant inert for that
   target.
-- The RA2 AI base-defense cost weight and the House force-value accounting
-  still price with the House-wide factor captured before the target type. A
-  restricted plant therefore changes player prices, refunds and kill
-  experience, but not those two AI tallies.

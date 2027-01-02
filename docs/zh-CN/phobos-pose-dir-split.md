@@ -41,14 +41,12 @@ PoseDir.Field=                        ; 整数，256 等分圆，默认取 32 * 
 
 - `rules/ruleset/general.rs`：两个可空覆盖，经 `phobos_switch::phobos_read` 读取。
 - `rules/ruleset/lookup.rs`：`pose_dir_production` 与 `pose_dir_field` 应用回退并截断为一个字节；`[General] Phobos=no` 时返回原版的字节。
-- `sim/production/production_queue.rs`：`exit_aircraft` 的 Unlimbo 朝向按显式停靠覆盖、有效 `AircraftDockingDir.DefaultToPoseDir=false` 时的建筑当前朝向、否则原版 `PoseDir` 依次选择；生产朝向取显式覆盖或 `pose_dir_production`。随后把 `barrel_facing`（SecondaryFacing，Fly 绘制所用）对齐到生产朝向；启用 `ExtendedAircraftMissions` 时也把 `body_facing` 对齐过去。
-- `sim/building_art.rs`：`grand_opening` 的 HoverPad 块在停机位构造第一架 `[General] PadAircraft`，用显式 `AircraftDockingDir*` 或 `pose_dir_production` 设定朝向、排入 Guard，并发送 HELLO/TETHER。该生产查询不读取有效 `DefaultToPoseDir=false`。
+- `sim/production/production_queue.rs`：`exit_aircraft` 的 Unlimbo 朝向按显式停靠覆盖、有效 `AircraftDockingDir.DefaultToPoseDir=false` 时的建筑当前朝向、机型 `LandingDir`、否则原版 `PoseDir` 依次选择；生产朝向取显式覆盖、机型 `LandingDir` 或 `pose_dir_production`。随后把 `barrel_facing`（SecondaryFacing，Fly 绘制所用）对齐到生产朝向；启用 `ExtendedAircraftMissions` 时也把 `body_facing` 对齐过去。
+- `sim/building_art.rs`：`grand_opening` 的 HoverPad 块在停机位构造第一架 `[General] PadAircraft`，用显式 `AircraftDockingDir*`、PadAircraft 机型的 `LandingDir` 或 `pose_dir_production` 设定朝向、排入 Guard，并发送 HELLO/TETHER。该生产查询不读取有效 `DefaultToPoseDir=false`。
 - `sim/aircraft/landing_base.rs`：`landing_direction` 的野外回退返回 `rules.pose_dir_field() << 8`；stock 路径保留接触或乘客的 8 等分取整，接触、链接与 `LandingDir` 的覆盖由自定义降落朝向功能负责。
 - `sim/world/fly_process.rs`：Secondary 降落朝向与降落对齐把 stock `PoseDir` 连同 rules、interner 传给 `landing_direction`，野外回退在函数内部读取 `pose_dir_field`。
 - `rules/ruleset/config_hash.rs`：Phobos 开启时，任一覆盖都会进入多人规则摘要。
 
-## 残留
+## 说明
 
-spawnee 的 `SpawnOwner` 朝向、`LandingDir`、`AircraftDockingDir*` 以及接触、停机位分支由飞行更新中的自定义降落朝向功能负责；本功能补上它们的 `PoseDir.Field` 回退。
-
-出厂出口与 GrandOpening 不读取飞机的 `LandingDir`：显式停靠朝向与 `PoseDir.Production` 已覆盖，但类型若应让 `LandingDir` 先于生产默认值生效，仍会使用姿态默认值。`AircraftDockingDir.DefaultToPoseDir=false` 已覆盖第一次出厂查询（`0x443FC7`，非生产），用于 Unlimbo；GrandOpening 属于生产查询，因此该 `false` 默认值不会改变它。
+spawnee 的 `SpawnOwner` 朝向、`LandingDir`、`AircraftDockingDir*` 以及接触、停机位分支由飞行更新中的自定义降落朝向功能负责；本功能补上它们的 `PoseDir.Field` 回退。出厂出口与 GrandOpening 在显式停靠覆盖之后、`PoseDir.Production`（Unlimbo 方向用原版 `PoseDir`）之前读取飞机的 `LandingDir`，与 `AircraftExt::GetLandingDir` 一致。

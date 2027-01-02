@@ -68,8 +68,9 @@ aircraft's `LandingDir` and then the stock pose defaults: a dock or link landing
 uses `PoseDir=` as a 256-way byte, while a field landing (no dock or link) uses
 Phobos `PoseDir.Field`, whose default is 32 × `[AudioVisual] PoseDir=`; that
 keeps the stock eight-way field heading. The false branch is skipped for
-production queries, so factory exits and Grand Opening still reach
-`PoseDir.Production` unless the building has an explicit docking direction.
+production queries, but factory exits and Grand Opening still consult the
+aircraft's `LandingDir` after an explicit docking direction and before
+`PoseDir.Production`.
 
 A stock game (Phobos off) keeps the stock path: contacts and passengers use an
 eight-way heading shifted by 13, and `PoseDir` is shifted the same way. With
@@ -111,15 +112,17 @@ apply.
 - `src/rules/ruleset/assets.rs` — projects the ART override onto the
   BuildingType.
 - `src/sim/aircraft/landing_base.rs` — the stock and Phobos branches of
-  `landing_direction`, and `phobos_dock_direction`, the shared building-side
-  query used by a flight update, production exit and Grand Opening.
+  `landing_direction`, `phobos_dock_direction`, the shared building-side
+  query used by a flight update, production exit and Grand Opening, and
+  `phobos_type_landing_dir` for the aircraft-type step.
 - `src/sim/production/production_queue.rs` — the `0x443FC7` Unlimbo direction
-  uses the building facing when the effective default is false; the `0x44402E`
-  production direction still uses the explicit override or
-  `PoseDir.Production`.
-- `src/sim/building_art.rs` — HoverPad Grand Opening uses the explicit
-  building direction before `PoseDir.Production`; the false default is
-  production-insensitive and does not change it.
+  uses the building facing when the effective default is false, then the
+  aircraft's `LandingDir`, then stock `PoseDir`; the `0x44402E` production
+  direction uses the explicit override, `LandingDir` or `PoseDir.Production`.
+- `src/sim/building_art.rs` — HoverPad Grand Opening uses an explicit building
+  direction, the `PadAircraft` type's `LandingDir`, then
+  `PoseDir.Production`; the false default is production-insensitive and does
+  not change it.
 - `src/sim/world/fly_process.rs` — both callers use the returned 16-bit heading
   directly.
 - `src/rules/ruleset/config_hash.rs` — `phobos-landing-direction-v1` covers the

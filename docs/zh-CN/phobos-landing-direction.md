@@ -45,7 +45,7 @@ AircraftDockingDir.DefaultToPoseDir=no
 
 没有适用的显式 `AircraftDockingDir*` 时，由 `AircraftDockingDir.DefaultToPoseDir` 决定回退。全局键位于 rulesmd.ini 的 `[AudioVisual]`，默认 `true`；建筑 ART 中的同名键覆盖全局值。有效值为 `false` 且查询不是生产出口时，飞机改用建筑当前的 `PrimaryFacing`，而不是朝向默认值。该朝向跟随建筑的既定或动态朝向，例如地图编辑器方向、`StartFacing`，或游戏中转动的建筑。
 
-有效值为 `true` 时，停靠查询继续检查飞机的 `LandingDir`，再落到原版朝向默认值：停靠或带联络的着陆使用 `[AudioVisual] PoseDir=`，按 256 向字节处理；野外着陆（没有停靠或联络）使用 Phobos `PoseDir.Field`，其默认值为 32 × `PoseDir=`，保持原版按八方向解释的野外朝向。生产查询会跳过 `false` 分支，因此除非建筑有显式停靠朝向，出厂出口和 Grand Opening 仍会落到 `PoseDir.Production`。
+有效值为 `true` 时，停靠查询继续检查飞机的 `LandingDir`，再落到原版朝向默认值：停靠或带联络的着陆使用 `[AudioVisual] PoseDir=`，按 256 向字节处理；野外着陆（没有停靠或联络）使用 Phobos `PoseDir.Field`，其默认值为 32 × `PoseDir=`，保持原版按八方向解释的野外朝向。生产查询会跳过 `false` 分支，但出厂出口和 Grand Opening 仍会在显式停靠朝向之后、`PoseDir.Production` 之前检查飞机的 `LandingDir`。
 
 未开启 Phobos 时仍走原版路径：联络和乘客朝向按八方向左移 13，`PoseDir` 同样左移 13。开启 Phobos 但没有显式停靠或着陆朝向时，按上文的默认值处理。
 
@@ -64,9 +64,9 @@ AircraftDockingDir.DefaultToPoseDir=no
 - `src/rules/art_data.rs`、`src/rules/object_type.rs`、`src/rules/object_type/reader.rs` — 可空的建筑 ART 覆盖。
 - `src/rules/object_type/queries.rs` — `phobos_aircraft_docking_dir`（含 0 号位回落）与有效默认值查询。
 - `src/rules/ruleset/assets.rs` — 把 ART 覆盖投影到建筑类型。
-- `src/sim/aircraft/landing_base.rs` — `landing_direction` 的原版与 Phobos 分支，以及 `phobos_dock_direction`——飞行更新、生产出口和 Grand Opening 共用的建筑侧查询。
-- `src/sim/production/production_queue.rs` — 有效默认值为 `false` 时，`0x443FC7` 的 Unlimbo 朝向使用建筑当前朝向；`0x44402E` 的生产朝向仍使用显式覆盖或 `PoseDir.Production`。
-- `src/sim/building_art.rs` — HoverPad 的 Grand Opening 在 `PoseDir.Production` 前使用显式建筑朝向；`false` 默认值属于非生产查询，不改变它。
+- `src/sim/aircraft/landing_base.rs` — `landing_direction` 的原版与 Phobos 分支，`phobos_dock_direction`——飞行更新、生产出口和 Grand Opening 共用的建筑侧查询，以及对应机型步骤的 `phobos_type_landing_dir`。
+- `src/sim/production/production_queue.rs` — 有效默认值为 `false` 时，`0x443FC7` 的 Unlimbo 朝向依次取建筑当前朝向、飞机 `LandingDir`、原版 `PoseDir`；`0x44402E` 的生产朝向依次取显式覆盖、`LandingDir` 或 `PoseDir.Production`。
+- `src/sim/building_art.rs` — HoverPad 的 Grand Opening 依次取显式建筑朝向、`PadAircraft` 机型的 `LandingDir`、`PoseDir.Production`；`false` 默认值属于非生产查询，不改变它。
 - `src/sim/world/fly_process.rs` — 两个调用点直接使用返回的 16 位朝向。
 - `src/rules/ruleset/config_hash.rs` — `phobos-landing-direction-v1` 覆盖解析后的 `LandingDir` 与按建筑停靠位方向；`phobos-aircraft-docking-default-v1` 覆盖全局 `false` 和不同于全局值的建筑 ART 覆盖。
 - `src/rules/phobos_switch.rs` — 把全局键与 ART 覆盖列入 Phobos 输入。
