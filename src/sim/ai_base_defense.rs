@@ -707,7 +707,14 @@ impl<'r> DefenseChoice<'r> {
         if !self.rules.ra2() {
             return 0;
         }
-        let cost = self.rules.cost_of(ty, self.cost_factors.as_ref());
+        // game.exe Cost_Of (`0x00458A70`) scales by country factor alone, not
+        // by FactoryPlant; the shared YR pricing applies the full factors.
+        let factors = self.cost_factors.map(|mut factors| {
+            factors.factory_plant = [NativeF32Bits::ONE; 5];
+            factors.restricted_factory_plant = NativeF32Bits::ONE;
+            factors
+        });
+        let cost = self.rules.cost_of(ty, factors.as_ref());
         10_000_i32.checked_div(cost).unwrap_or(0)
     }
 }

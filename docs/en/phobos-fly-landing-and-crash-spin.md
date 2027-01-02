@@ -46,7 +46,7 @@ Ares `CrashSpin=no` still wins: when it suppresses the spin those two rates are 
 - `sim/world/fly_landing.rs` — the landing callback consumes the resolved animation name.
 - `sim/world/crash.rs` — applies the multiplier in the double stage; `<=0` skips the whole spin block and its three draws.
 
-## Residuals
+## Compatibility notes
 
 - Unknown animation names now fall back with Phobos `AnimTypeClass::Find` semantics instead of only logging at debug level.
 - A positive multiplier leaves Crash's random stream unchanged; `<=0` skips the three draws and changes later draws and the state hash, as Phobos does. The same rules still replay consistently; different Phobos settings are separated by the rules/switch.

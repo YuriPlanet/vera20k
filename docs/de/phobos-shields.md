@@ -126,6 +126,23 @@ wenn sich der gewählte Eintrag ändert (Gelbbandwechsel, Schaden, Erholung);
 oder `pausedtemporal` (Standard `hides`): `hides` entfernt die Animation,
 `paused` pausiert sie, `temporal` trägt die temporale Anhangspause. Das
 Wiederherstellen der Stromversorgung löscht beide Zustände.
+`IdleAnim.DetachOnCloak` (ART-AnimType-Schlüssel, Standard `yes`) entfernt die
+Idle-Animation, während der Besitzer getarnt ist oder sich tarnt, und legt sie
+nach dem Enttarnen neu an. Das Betreten eines Kartentunnels (`AreAnimsHidden`)
+entfernt die Idle-Animation ebenfalls, das Verlassen stellt sie wieder her.
+
+`SyncShieldToAnother` nimmt den angehängten Idle-`AnimClass`-Zeiger der Quelle
+mit, statt am nächsten Besuch des Ziels eine neue Animation zu starten. Ein
+ersetzter Zielschild verliert seine alte Idle-Animation über den normalen
+Löschpfad für Animationen; ein Quellgebäude, dessen Schild über
+`clear_source_building_shield` entfernt wird, leert nur seinen eigenen Zeiger.
+
+Ein Schildpaket, das Schaden absorbiert und einen nichtnegativen Rest
+zurücklässt, löst am Opfer das Attached-Tag-`TriggerEvent::ShieldBroken`
+(Ereignis 600) aus; ein positives Paket führt außerdem Phobos' `ResponseAttack`
+für einen nicht `Nonprovocative`-Sprengkopf aus und meldet
+Gebäude- oder Erztransporter-Bedrohung, selbst wenn kein Schaden die
+Gesundheit erreicht. `Nonprovocative=yes` unterdrückt diese Reaktion.
 
 ## Typkonvertierung
 
@@ -186,34 +203,4 @@ verwendet wieder das eigene Gesundheitsverhältnis des Techno.
 
 Der Schildstatus wird gespeichert, wobei aktive Schilde unter `phobos-shield-v1` und geparkte Schilde unter `phobos-shield-saved-v1` gehasht werden; bei einer Speicherung wird die Build-Fähigkeit aufgezeichnet. Ein Katalog ohne gebundenen Eintrag lässt das Objekt schutzlos zurück.
 
-## Reste
-
-Diese Kette besitzt Schaden, Erholung, Break/Respawn-Status, die Schildleiste,
-die Schildtönung, die Break/Hit/Respawn-Animationen und -Waffen, Idle-
-Animationen, die `Shield.*`-Modifikatoren der Gefechtsköpfe, Typkonvertierung
-und Deploy-Transfer. Diese Teile sind noch offen:
-
-- `IdleAnim.DetachOnCloak`: VERAs `AnimType` liest dieses Flag nicht, daher
-  behält ein getarntes Objekt seine Idle-Animation, wo Phobos sie entfernen
-  würde.
-- `AreAnimsHidden` hat keinen VERA-Erzeuger; noch kann kein externer Zustand
-  die Idle-Animation verbergen.
-- `SyncShieldToAnother` überträgt den Schildzustand, startet aber beim
-  nächsten Schildbesuch des Ziels eine neue Idle-Animation, statt den
-  angehängten `AnimClass`-Zeiger der Quelle mitzunehmen. Hatte das Ziel bereits
-  einen Schild, verliert es dessen `AnimClass` ohne `KillAnim`; ein Quellgebäude,
-  das über `clear_source_building_shield` abgelegt wird, hat dieselbe Lücke.
-- `ShieldBroken`: Nimmt ein Schild Schaden auf und gibt einen nichtnegativen
-  Rest zurück, löst VERA nicht Phobos' Attached-Tag-`TriggerEvent::ShieldBroken`
-  aus; Trigger, die darauf hören, feuern nicht.
-- `ResponseAttack`/`Nonprovocative`: Wenn ein Schild das ganze Paket absorbiert
-  (`Shield.PassPercent=0`), löst VERA nicht Phobos' Gebäude- oder
-  Erztransporter-Alarm aus, und `Nonprovocative` wird nicht gelesen.
-
-Der Negativschaden-Parasitenzweig ist bereits upstream in VERA abgedeckt: Das
-`FootClass::ReceiveDamage`-Präfix entfernt den Fresser bei jedem negativen
-Paket, bevor die Schildstufe läuft, daher fügt der Phobos-Zweig
-`ParasiteEatingMe` keine zweite Entfernung hinzu.
-
-Diese ändern die absorbierten oder wiederhergestellten Punkte nicht; sie
-ändern das Aussehen des Schildes und welche Rüstung die Zielprüfungen lesen.
+Der Negativschaden-Parasitenzweig ist bereits upstream in VERA abgedeckt: Das `FootClass::ReceiveDamage`-Präfix entfernt den Fresser bei jedem negativen Paket, bevor die Schildstufe läuft, daher fügt der Phobos-Zweig `ParasiteEatingMe` keine zweite Entfernung hinzu.

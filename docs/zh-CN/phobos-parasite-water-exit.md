@@ -75,7 +75,7 @@ TechnoType 读入 `EAX`，然后选择：
 - `rules/ruleset/config_hash.rs` —— 游戏设置这两个键时，全局值与每类型值
   进入模拟配置哈希，未使用的游戏保持旧哈希。
 
-## 残留
+## 兼容说明
 
 - Phobos 的钩子只在 `CanExistOnVictimCell` 中。`GetReleaseCoords` 的相邻
   回退会在 `0x0062AD5A` 再次读取 `Naval=`，位置在该钩子之前；因此在

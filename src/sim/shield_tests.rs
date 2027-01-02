@@ -617,6 +617,38 @@ fn idle_anim_is_created_switched_and_removed() {
     assert!(sim.substrate.anims.get(second).is_none());
 }
 
+#[test]
+fn idle_anim_detach_on_cloak_removes_and_restores_the_anim() {
+    let mut rules = rules("IdleAnim=IDLE", "");
+    let mut art =
+        crate::rules::art_data::ArtRegistry::from_ini(&IniFile::from_str("[IDLE]\nRate=100\n"));
+    art.bind_anim_frame_count_for_test("IDLE", 1);
+    rules.replace_art_registry_for_test(art);
+    let (mut sim, _) = scene(&rules);
+    sim.session.set_map_width_for_test(16);
+    sim.session.set_map_height_for_test(16);
+    sim.session.set_binary_frame_for_test(0);
+    tick_world(&mut sim, &rules, 1);
+    let anim = shield(&sim).idle_anim().expect("idle anim starts attached");
+
+    let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
+    cloak.set_state_for_test(2);
+    sim.substrate.entities.set_cloak_for_test(1, Some(cloak));
+    tick_world(&mut sim, &rules, 1);
+    assert!(shield(&sim).idle_anim().is_none());
+    assert!(sim.substrate.anims.get(anim).is_none());
+
+    sim.substrate
+        .entities
+        .update_cloak(1, |cloak| cloak.set_state_for_test(0))
+        .unwrap();
+    tick_world(&mut sim, &rules, 1);
+    let restored = shield(&sim)
+        .idle_anim()
+        .expect("decloaking recreates the idle anim");
+    assert!(sim.substrate.anims.get(restored).is_some());
+}
+
 /// `WarheadTypeExt::ApplyShieldModifiers` calls `ShieldClass::KillAnim` when
 /// `Shield.RemoveTypes` removes the shield, which must also uninit the owner's
 /// attached animation, not only clear the shield pointer.
@@ -1559,4 +1591,85 @@ fn production_conversion_parks_the_shield_across_a_shieldless_type() {
     assert!(sim.convert_techno_type(1, &back, &rules, &mut FrameEffects::default()));
     assert_eq!(shield(&sim).type_name(), "TestShield");
     assert_eq!(shield(&sim).hp(), 40);
+}
+
+/// Phobos `ShieldClass::ResponseAttack` (`ShieldClass.cpp:347-355`) reports a
+/// harvester's retained `GetDestination(pUnit)` cell, not its current cell.
+#[test]
+fn harvester_shield_response_attack_reports_the_retained_destination() {
+    use crate::rules::locomotor_type::LocomotorKind;
+    use crate::sim::combat::UnderAttackLine;
+    use crate::sim::combat::world_receiver::{ReceiverRun, commit_entities};
+    use crate::sim::components::DriveCoord;
+    use crate::sim::movement::DriveLocomotionRuntime;
+    use crate::sim::movement::locomotor::LocomotorState;
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+        "[General]\nPhobos=yes\n\
+         [VehicleTypes]\n0=TEST\n\
+         [Warheads]\n0=WH\n\
+         [TEST]\nStrength=200\nArmor=heavy\nHarvester=yes\nShieldType=TestShield\n\
+         [ShieldTypes]\n0=TestShield\n\
+         [TestShield]\nStrength=100\nInitialStrength=100\nArmor=none\n\
+         [WH]\nCellSpread=0\nPercentAtMax=1\n{VERSES}\n"
+    )))
+    .expect("harvester shield fixture rules");
+    assert!(rules.phobos());
+    assert!(rules.object("TEST").unwrap().harvester);
+
+    let mut sim = Simulation::with_seed(1);
+    let owner = sim.interner.intern("Neutral");
+    let type_ref = sim.interner.intern("TEST");
+    let mut entity = GameEntity::test_default(1, "TEST", "Neutral", 10, 10);
+    entity.set_owner_for_test(owner);
+    entity.set_type_ref_for_test(type_ref);
+    let shield_type = rules.shield_type("TestShield").expect("fixture type");
+    entity.seldom.shield = Some(Box::new(ShieldState::new(
+        "TestShield".to_owned(),
+        shield_type.initial_strength(),
+        shield_type.strength(),
+    )));
+    let mut locomotor = LocomotorState::for_test_kind(LocomotorKind::Drive);
+    assert!(locomotor.install_drive_state_for_test(Some(
+        DriveLocomotionRuntime::default().with_head_to_for_test(Some(DriveCoord::cell(14, 12, 0)))
+    )));
+    entity.locomotor = Some(locomotor);
+    sim.substrate.entities.insert(entity);
+    sim.substrate
+        .entities
+        .health_mut_for_test(1)
+        .unwrap()
+        .set_for_test(200);
+    let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
+    status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+    status
+        .lifecycle_mut_for_test()
+        .set_cell_marked_for_test(true);
+
+    let warhead = sim.interner.intern("WH");
+    let mut pings = Vec::new();
+    let mut run = ReceiverRun::default();
+    commit_entities(
+        &mut sim,
+        &mut run,
+        &[EntityDamageEvent::area(
+            1,
+            10,
+            0,
+            RAD_NO_ATTACKER,
+            None,
+            warhead,
+        )],
+        None,
+        &rules,
+        None,
+        &mut pings,
+    );
+    assert_eq!(pings.len(), 1, "shield-absorbed hit warns the owner once");
+    assert!(matches!(pings[0].line, UnderAttackLine::OreMiner));
+    assert_eq!(
+        (pings[0].rx, pings[0].ry),
+        (14, 12),
+        "ShieldClass::ResponseAttack uses GetDestination(pUnit), not the current cell (10, 10)"
+    );
 }

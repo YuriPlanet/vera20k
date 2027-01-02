@@ -33,6 +33,6 @@ Refinery.UseNormalActiveAnim=false  ; 布尔值
 - `sim/building_art_storage.rs` —— 储量更新跳过档位换槽。
 - `rules/ruleset/config_hash.rs` —— 按类型的标志进入建筑槽位配置哈希。
 
-## 残留
+## 兼容说明
 
 - 用该键存档、再用省略该键的 ART 读档时，已保存的动画槽保留；下一次储量更新会恢复原版的档位换槽。

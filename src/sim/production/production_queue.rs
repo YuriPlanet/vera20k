@@ -2103,8 +2103,21 @@ fn exit_aircraft(
                 &sim.interner,
             )
         });
+        let landing_dir = sim
+            .substrate
+            .entities
+            .get(stable_id)
+            .and_then(|aircraft| sim.interner.object_type(aircraft.type_ref(), rules))
+            .and_then(|object| {
+                let facing = sim
+                    .substrate
+                    .entities
+                    .body_facing_current(stable_id, sim.session.binary_frame());
+                crate::sim::aircraft::landing_base::phobos_type_landing_dir(object, facing)
+            });
         let production_dir = dock_dir
             .and_then(|direction| direction.override_dir())
+            .or(landing_dir)
             .unwrap_or_else(|| rules.pose_dir_production());
         let unlimbo_dir = match dock_dir {
             Some(crate::sim::aircraft::landing_base::PhobosDockDirection::Override(dir)) => dir,
@@ -2113,7 +2126,7 @@ fn exit_aircraft(
                 .entities
                 .body_facing_current(producer_id, sim.session.binary_frame())
                 .map_or(rules.general.pose_dir as u8, |facing| (facing >> 8) as u8),
-            _ => rules.general.pose_dir as u8,
+            _ => landing_dir.unwrap_or(rules.general.pose_dir as u8),
         };
         let Some(spawned) = sim.reveal_constructed_object_at_coord_with_overlay_context(
             stable_id,

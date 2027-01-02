@@ -153,10 +153,10 @@ mod phobos;
 pub(crate) use phobos::PhobosLimboControl;
 pub(crate) use phobos::begin_phobos_map_objects;
 pub(crate) use phobos::finish_phobos_map_objects;
+pub(crate) use phobos::phobos_limbo_keep_alive_count;
 pub(crate) use phobos::phobos_tracking_before_limbo;
 pub(crate) use phobos::phobos_tracking_before_unlimbo;
 pub(crate) use phobos::phobos_tracking_change_owner;
-pub(crate) use phobos::phobos_limbo_keep_alive_count;
 pub(crate) use phobos::settle_phobos_limbo_control;
 
 /// House counts and the infantry latches that gate them are written together.
@@ -273,19 +273,26 @@ impl HouseState {
         self.tracking_mut(WRITE).limbo_airport_docks(docks);
     }
 
-    pub(super) fn add_to_game_tracking(&mut self, entity: &GameEntity, nominal_survivor: bool) {
-        let factors = self.cost_factors();
+    pub(super) fn add_to_game_tracking(
+        &mut self,
+        entity: &GameEntity,
+        factors: &crate::rules::ruleset::HouseCostFactors,
+        nominal_survivor: bool,
+    ) {
         self.tracking_mut(WRITE)
-            .added_to_game(entity, &factors, nominal_survivor);
+            .added_to_game(entity, factors, nominal_survivor);
     }
 
     pub(super) fn remove_from_game_tracking_prefix(&mut self, entity: &GameEntity) {
         self.tracking_mut(WRITE).removed_from_game_prefix(entity);
     }
 
-    pub(super) fn remove_from_game_tracking(&mut self, entity: &GameEntity) {
-        let factors = self.cost_factors();
-        self.tracking_mut(WRITE).removed_from_game(entity, &factors);
+    pub(super) fn remove_from_game_tracking(
+        &mut self,
+        entity: &GameEntity,
+        factors: &crate::rules::ruleset::HouseCostFactors,
+    ) {
+        self.tracking_mut(WRITE).removed_from_game(entity, factors);
     }
 }
 

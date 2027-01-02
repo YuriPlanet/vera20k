@@ -8,6 +8,7 @@ use std::hash::{Hash, Hasher};
 
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ini_parser::ini_value::PartialIntPair;
+use crate::rules::phobos_shields::AffectedHouse;
 use crate::util::native_x87::NativeF64Bits;
 
 /// Phobos globals consumed by shrapnel admission and targeting.
@@ -93,6 +94,15 @@ pub struct PhobosGlobals {
     /// removes vanilla's hard-coded ally rejection (`Ext/Techno/ReceiveDamage`
     /// hook `0x701D2E`). `AffectsAllies=no` still filters the target first.
     pub allow_berzerk_on_allies: bool,
+    /// `[CombatDamage] BerzerkMission=` (`Valueable<Mission>`, constructor
+    /// `Hunt`, `Ext/Rules/Body.cpp:615`, `Body.h:513,1010`): the mission the
+    /// berserk onset queues instead of stock's hard-coded Hunt.
+    pub berzerk_mission: crate::rules::mission_data::MissionType,
+    /// `[CombatDamage] BerzerkTargeting=`, constructor default **all**
+    /// (`Ext/Rules/Body.h:846`, read at `Body.cpp:420`): a berserk firer may
+    /// target only the houses this `AffectedHouse` admits
+    /// (`Ext/Techno/Hooks.Firing.cpp:370`).
+    pub berzerk_targeting: AffectedHouse,
     /// `[General] ForceWeapon.InRange.TechnoOnly=`, constructor default **yes**
     /// (`Ext/Rules/Body.cpp:233`, `Body.h:696`): InRange force-weapon lists
     /// apply to Techno targets only unless set to `no`.
@@ -135,10 +145,55 @@ pub struct PhobosGlobals {
     /// **no** (`Ext/Rules/Body.h:897`; Phobos docs list `true` but the
     /// constructor value governs the running game).
     pub open_topped_decloak_to_fire: bool,
+    /// `[General] OpenTopped.FireWhileMoving=`, default **yes**.
+    pub open_topped_fire_while_moving: bool,
+    /// `[General] OpenTopped.FireWhileMoving.BasedOnDestination=`, default
+    /// **no**.
+    pub open_topped_fire_while_moving_based_on_destination: bool,
+    /// `[General] OpenTransport.FireWhileMoving=`, default **yes**.
+    pub open_transport_fire_while_moving: bool,
     /// `[General] Passengers.SyncOwner=`, default **no**.
     pub passengers_sync_owner: bool,
     /// `[General] Passengers.SyncOwner.RevertOnExit=`, default **yes**.
     pub passengers_sync_owner_revert_on_exit: bool,
+    /// `[General] AutoTarget.NoThreatBuildings=`, default **no**: a human
+    /// scanner may auto-target an enemy building that is unarmed or poses no
+    /// threat (`Ext/Rules/Body.cpp:517`, `Ext/Techno/Hooks.cpp:1850-1852`).
+    /// A weapon's `AttackNoThreatBuildings=` overrides it.
+    pub auto_target_no_threat_buildings: bool,
+    /// `[General] AutoTargetAI.NoThreatBuildings=`, default **yes**: the
+    /// computer half of the same gate (`Ext/Rules/Body.cpp:518`).
+    pub auto_target_ai_no_threat_buildings: bool,
+    /// `[General] NoRearm.UnderEMP=` and the three companion globals, default
+    /// `no` (`Ext/Rules/Body.cpp:383-386`, constructors `Body.h:804-807`):
+    /// fallback values for the `NoRearm.*` / `NoReload.*` type keys.
+    pub no_rearm_under_emp: bool,
+    pub no_rearm_temporal: bool,
+    pub no_reload_under_emp: bool,
+    pub no_reload_temporal: bool,
+    /// `[General] RecountBurst=`, default `no` (`Ext/Rules/Body.cpp:382`,
+    /// constructor `Ext/Rules/Body.h:803`): a weapon change or an idle timeout
+    /// recounts the retained burst index and re-arms the shot.
+    pub recount_burst: bool,
+    /// `[General] VeteranReload=`, default **1.0**
+    /// (`Ext/Rules/Body.cpp:388`, `Ext/Rules/Body.h:808`): reload duration
+    /// multiplier for a promoted object holding the `RELOAD` ability.
+    pub veteran_reload: NativeF64Bits,
+    /// `[General] VeteranEmptyReload=`, default unset
+    /// (`Ext/Rules/Body.cpp:389`, `Ext/Rules/Body.h:809`): the empty-clip
+    /// multiplier, falling back to `VeteranReload` when unset.
+    pub veteran_empty_reload: Option<NativeF64Bits>,
+    /// `[CombatDamage] DriverKilled.KeptPassengers=` / `.KillPassengers=`,
+    /// default `no` (`Ext/Rules/Body.cpp:533-534`): fallbacks for unset type
+    /// keys.
+    pub driver_killed_kept_passengers: bool,
+    pub driver_killed_kill_passengers: bool,
+    /// `[AudioVisual] IsVoiceCreatedGlobal=`, default `no`
+    /// (`Ext/Rules/Body.cpp:306`, constructor `Ext/Rules/Body.h:738`): a
+    /// produced object speaks its `VoiceCreated=` through `QueueVoice`
+    /// instead of the positional `VocClass::PlayAt`, and the hook suppresses
+    /// the stock `EVA_UnitReady` line.
+    pub is_voice_created_global: bool,
 }
 
 impl Default for PhobosGlobals {
@@ -162,6 +217,8 @@ impl Default for PhobosGlobals {
             build_limit_group_content_if_any_match: false,
             build_limit_group_not_buildable_if_queue_match: false,
             allow_berzerk_on_allies: false,
+            berzerk_mission: crate::rules::mission_data::MissionType::Hunt,
+            berzerk_targeting: AffectedHouse::ALL,
             force_weapon_in_range_techno_only: true,
             force_weapon_in_range_apply_range_modifiers: false,
             force_aa_weapon_in_range_apply_range_modifiers: false,
@@ -173,8 +230,23 @@ impl Default for PhobosGlobals {
             open_topped_allow_firing_if_attacked_by_locomotor: true,
             open_topped_share_transport_target: true,
             open_topped_decloak_to_fire: false,
+            open_topped_fire_while_moving: true,
+            open_topped_fire_while_moving_based_on_destination: false,
+            open_transport_fire_while_moving: true,
             passengers_sync_owner: false,
             passengers_sync_owner_revert_on_exit: true,
+            auto_target_no_threat_buildings: false,
+            auto_target_ai_no_threat_buildings: true,
+            no_rearm_under_emp: false,
+            no_rearm_temporal: false,
+            no_reload_under_emp: false,
+            no_reload_temporal: false,
+            recount_burst: false,
+            veteran_reload: NativeF64Bits::ONE,
+            veteran_empty_reload: None,
+            driver_killed_kept_passengers: false,
+            driver_killed_kill_passengers: false,
+            is_voice_created_global: false,
         }
     }
 }
@@ -315,6 +387,16 @@ impl PhobosGlobals {
             allow_berzerk_on_allies: combat.map_or(defaults.allow_berzerk_on_allies, |section| {
                 section.read_phobos_bool("AllowBerzerkOnAllies", defaults.allow_berzerk_on_allies)
             }),
+            berzerk_mission: combat.map_or(defaults.berzerk_mission, |section| {
+                section.read_phobos_mission("BerzerkMission", defaults.berzerk_mission)
+            }),
+            berzerk_targeting: combat.map_or(defaults.berzerk_targeting, |section| {
+                crate::rules::phobos_shields::read_affected_house(
+                    section,
+                    "BerzerkTargeting",
+                    defaults.berzerk_targeting,
+                )
+            }),
             force_weapon_in_range_techno_only: general.map_or(
                 defaults.force_weapon_in_range_techno_only,
                 |section| {
@@ -409,6 +491,33 @@ impl PhobosGlobals {
                     )
                 },
             ),
+            open_topped_fire_while_moving: general.map_or(
+                defaults.open_topped_fire_while_moving,
+                |section| {
+                    section.read_bool(
+                        "OpenTopped.FireWhileMoving",
+                        defaults.open_topped_fire_while_moving,
+                    )
+                },
+            ),
+            open_topped_fire_while_moving_based_on_destination: general.map_or(
+                defaults.open_topped_fire_while_moving_based_on_destination,
+                |section| {
+                    section.read_bool(
+                        "OpenTopped.FireWhileMoving.BasedOnDestination",
+                        defaults.open_topped_fire_while_moving_based_on_destination,
+                    )
+                },
+            ),
+            open_transport_fire_while_moving: general.map_or(
+                defaults.open_transport_fire_while_moving,
+                |section| {
+                    section.read_bool(
+                        "OpenTransport.FireWhileMoving",
+                        defaults.open_transport_fire_while_moving,
+                    )
+                },
+            ),
             passengers_sync_owner: general.map_or(defaults.passengers_sync_owner, |section| {
                 section.read_bool("Passengers.SyncOwner", defaults.passengers_sync_owner)
             }),
@@ -421,6 +530,80 @@ impl PhobosGlobals {
                     )
                 },
             ),
+            auto_target_no_threat_buildings: general.map_or(
+                defaults.auto_target_no_threat_buildings,
+                |section| {
+                    section.read_bool(
+                        "AutoTarget.NoThreatBuildings",
+                        defaults.auto_target_no_threat_buildings,
+                    )
+                },
+            ),
+            auto_target_ai_no_threat_buildings: general.map_or(
+                defaults.auto_target_ai_no_threat_buildings,
+                |section| {
+                    section.read_bool(
+                        "AutoTargetAI.NoThreatBuildings",
+                        defaults.auto_target_ai_no_threat_buildings,
+                    )
+                },
+            ),
+            no_rearm_under_emp: general.map_or(defaults.no_rearm_under_emp, |section| {
+                section.read_phobos_bool("NoRearm.UnderEMP", defaults.no_rearm_under_emp)
+            }),
+            no_rearm_temporal: general.map_or(defaults.no_rearm_temporal, |section| {
+                section.read_phobos_bool("NoRearm.Temporal", defaults.no_rearm_temporal)
+            }),
+            no_reload_under_emp: general.map_or(defaults.no_reload_under_emp, |section| {
+                section.read_phobos_bool("NoReload.UnderEMP", defaults.no_reload_under_emp)
+            }),
+            no_reload_temporal: general.map_or(defaults.no_reload_temporal, |section| {
+                section.read_phobos_bool("NoReload.Temporal", defaults.no_reload_temporal)
+            }),
+            recount_burst: general.map_or(defaults.recount_burst, |section| {
+                section.read_phobos_bool("RecountBurst", defaults.recount_burst)
+            }),
+            veteran_reload: general.map_or(defaults.veteran_reload, |section| {
+                NativeF64Bits::from_bits(
+                    section
+                        .read_phobos_double(
+                            "VeteranReload",
+                            f64::from_bits(defaults.veteran_reload.bits()),
+                        )
+                        .to_bits(),
+                )
+            }),
+            veteran_empty_reload: general.map_or(defaults.veteran_empty_reload, |section| {
+                section
+                    .read_phobos_nullable_double(
+                        "VeteranEmptyReload",
+                        defaults
+                            .veteran_empty_reload
+                            .map(|bits| f64::from_bits(bits.bits())),
+                    )
+                    .map(|value| NativeF64Bits::from_bits(value.to_bits()))
+            }),
+            driver_killed_kept_passengers: combat.map_or(
+                defaults.driver_killed_kept_passengers,
+                |section| {
+                    section.read_phobos_bool(
+                        "DriverKilled.KeptPassengers",
+                        defaults.driver_killed_kept_passengers,
+                    )
+                },
+            ),
+            driver_killed_kill_passengers: combat.map_or(
+                defaults.driver_killed_kill_passengers,
+                |section| {
+                    section.read_phobos_bool(
+                        "DriverKilled.KillPassengers",
+                        defaults.driver_killed_kill_passengers,
+                    )
+                },
+            ),
+            is_voice_created_global: audio.map_or(defaults.is_voice_created_global, |section| {
+                section.read_phobos_bool("IsVoiceCreatedGlobal", defaults.is_voice_created_global)
+            }),
         }
     }
 
@@ -459,6 +642,8 @@ impl PhobosGlobals {
         gameplay.build_limit_group_content_if_any_match = false;
         gameplay.build_limit_group_not_buildable_if_queue_match = false;
         gameplay.allow_berzerk_on_allies = false;
+        gameplay.berzerk_mission = crate::rules::mission_data::MissionType::Hunt;
+        gameplay.berzerk_targeting = AffectedHouse::ALL;
         gameplay.force_weapon_in_range_techno_only = false;
         gameplay.force_weapon_in_range_apply_range_modifiers = false;
         gameplay.force_aa_weapon_in_range_apply_range_modifiers = false;
@@ -470,8 +655,23 @@ impl PhobosGlobals {
         gameplay.open_topped_allow_firing_if_attacked_by_locomotor = true;
         gameplay.open_topped_share_transport_target = true;
         gameplay.open_topped_decloak_to_fire = false;
+        gameplay.open_topped_fire_while_moving = true;
+        gameplay.open_topped_fire_while_moving_based_on_destination = false;
+        gameplay.open_transport_fire_while_moving = true;
         gameplay.passengers_sync_owner = false;
         gameplay.passengers_sync_owner_revert_on_exit = true;
+        gameplay.auto_target_no_threat_buildings = false;
+        gameplay.auto_target_ai_no_threat_buildings = true;
+        gameplay.no_rearm_under_emp = false;
+        gameplay.no_rearm_temporal = false;
+        gameplay.no_reload_under_emp = false;
+        gameplay.no_reload_temporal = false;
+        gameplay.recount_burst = false;
+        gameplay.veteran_reload = NativeF64Bits::ONE;
+        gameplay.veteran_empty_reload = None;
+        gameplay.driver_killed_kept_passengers = false;
+        gameplay.driver_killed_kill_passengers = false;
+        gameplay.is_voice_created_global = false;
         let mut defaults = Self::default();
         defaults.type_select_use_ifv_mode = false;
         defaults.building_guard_retry_delay = None;
@@ -672,6 +872,7 @@ mod tests {
     use super::PhobosGlobals;
     use super::PhobosVisuals;
     use crate::rules::ini_parser::IniFile;
+    use crate::rules::phobos_shields::AffectedHouse;
 
     #[test]
     fn building_guard_retry_delay_reads_single_and_range() {
@@ -700,6 +901,20 @@ mod tests {
                 values: 2,
             })
         );
+    }
+
+    #[test]
+    fn berzerk_targeting_reads_combat_damage_affected_house() {
+        let plain = PhobosGlobals::from_ini(&IniFile::from_str("[CombatDamage]\n"));
+        assert_eq!(plain.berzerk_targeting, AffectedHouse::ALL);
+        let enemies = PhobosGlobals::from_ini(&IniFile::from_str(
+            "[CombatDamage]\nBerzerkTargeting=enemies\n",
+        ));
+        assert_eq!(enemies.berzerk_targeting, AffectedHouse::ENEMIES);
+        let invalid = PhobosGlobals::from_ini(&IniFile::from_str(
+            "[CombatDamage]\nBerzerkTargeting=not-a-house\n",
+        ));
+        assert_eq!(invalid.berzerk_targeting, AffectedHouse::ALL);
     }
 
     #[test]

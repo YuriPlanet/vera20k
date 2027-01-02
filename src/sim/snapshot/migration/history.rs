@@ -1694,6 +1694,24 @@ const HISTORY: &[Writer] = &[
             ],
         )],
     },
+    // Phobos TiberiumEater: the retained per-type reader state and each
+    // foot object's eat countdown. Older saves read no type config and an
+    // unstarted TimerStruct.
+    Writer {
+        layout: 0xB5A1_0EB6,
+        after: &[0x89A5_B05D],
+        adds: &[
+            Fields("ProcessedType", &["phobos_tiberium_eater"]),
+            Fields("Seldom", &["phobos_last_weapon_type"]),
+            Filled("Seldom", "phobos_drop_crate", &[0xFF, 0xFF, 0xFF, 0xFF]),
+            Filled(
+                "Seldom",
+                "phobos_drop_crate_type",
+                &[0xFF, 0xFF, 0xFF, 0xFF],
+            ),
+            Filled("Seldom", "tiberium_eater_timer", UNSTARTED_TIMER),
+        ],
+    },
     // Phobos warhead extensions: ChangeOwner.SetAsMindControl's persistent
     // unit-mind-controlled flag and UnlimboDetonate.KeepSelected's hidden
     // limbo-launcher selection memo. Older saves begin with both false.
@@ -1704,6 +1722,12 @@ const HISTORY: &[Writer] = &[
             Fields("MindControlLink", &["unit_mind_controlled"]),
             Fields("FootParasite", &["limbo_selected"]),
         ],
+    },
+    // What this merges.
+    Writer {
+        layout: 0xEA5A_0CDF,
+        after: &[0xB5A1_0EB6, 0xB43D_EA87],
+        adds: &[],
     },
     // Phobos InfantryTypeExt prone/deployed simple and per-burst firing FLH
     // overrides. Older saves had none.
@@ -1747,6 +1771,12 @@ const HISTORY: &[Writer] = &[
     Writer {
         layout: 0x8D35_983E,
         after: &[0xFC30_B5E1, 0xCB16_8B2F],
+        adds: &[],
+    },
+    // Merge the Phobos batch fields with the multilevel bridge and deck-order layout.
+    Writer {
+        layout: 0xBF13_C35D,
+        after: &[0xEA5A_0CDF, 0x8D35_983E],
         adds: &[],
     },
 ];

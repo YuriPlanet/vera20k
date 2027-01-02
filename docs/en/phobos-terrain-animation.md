@@ -48,7 +48,7 @@ calls `PlayDestroyEffects`: `DestroySound=` first, then one list entry chosen by
 `ScenarioClass::Random.RandomRanged(0, size - 1)`, so the draw is part of the
 scenario's deterministic RNG stream. An empty list draws no animation.
 
-## Residuals
+## Compatibility notes
 
 - `HasDamagedFrames=yes` changes the default cycle length here; the damaged
   frame offset itself, the crumbling arm (`TerrainClass_Draw_PickFrame @

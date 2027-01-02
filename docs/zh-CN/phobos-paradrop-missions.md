@@ -30,9 +30,9 @@ Phobos 的 `FootClass_Paradrop` 钩子替换步兵和载具的 `SpawnParachuted`
 
 排队的任务会改变对局决策，所以全局值和每个写入的单位类型覆盖都会以 `phobos-paradrop-mission-v1` 进入 `RuleSet::simulation_config_hash`；默认值不添加标签。
 
-## 残余
+## 说明
 
-钩子还会设置 `TechnoExt::OnParachuted`；这个临时标志属于单独的坠落伤害功能，本功能不改变它。由于这里没有设置该标志，等 Phobos 的坠落伤害功能移植后，空降步兵或载具会少了它的坠落伤害豁免；目前 VERA 还没有这个标志的消费者。不在任务表中的名称对全局键会被忽略，对单位类型会保留旧覆盖；只有自定义数据会走到这里。
+钩子还会在空降的乘员上设置 `TechnoExt::OnParachuted`；坠落伤害落地路径会消费该标志，跳过自定义落地伤害。不在任务表中的名称对全局键会被忽略，对单位类型会保留旧覆盖；只有自定义数据会走到这里。
 
 VERA 通过现有的 `infantry_do_action(DO_PARADROP, force)` 动作入口播放步兵空降动作，而不是逐指令调用 `PlayAnim(Sequence::Paradrop)`。这让动作落在 VERA 的动作模型中，但不是对 Phobos 调用的逐指令移植。
 

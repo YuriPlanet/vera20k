@@ -105,7 +105,7 @@ tail, including `RadSiteWarhead.Detonate.Full` (Phobos'
 paths (bombs, crates, superweapons and scripted explosions) still create their
 single animation.
 
-## Residuals
+## Compatibility notes
 
 The switch covers these keys only; with it off the stock selection, the stock
 global `[CombatDamage] SplashList` and the stock `Inviso` scatter remain. An

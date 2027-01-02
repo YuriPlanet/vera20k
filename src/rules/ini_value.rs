@@ -1022,6 +1022,28 @@ impl IniSection {
         })
     }
 
+    /// `NullableIdx<Lookuper>::Read` (`Utilities/TemplateDef.h:1922..1939`)
+    /// over the retained rules passes with blank values observed: a present
+    /// blank stores native `-1` (`Some(None)`), otherwise the catalog
+    /// resolver decides (`Some(Some(name))` registered, `Some(None)` blank
+    /// name, `None` unknown retaining `current`).
+    pub(crate) fn read_phobos_nullable_index_presence(
+        &self,
+        key: &str,
+        current: Option<Option<String>>,
+        mut resolve: impl FnMut(&str) -> Option<Option<String>>,
+    ) -> Option<Option<String>> {
+        let payload = 2048usize.saturating_sub(1);
+        self.fold_rules_values(key, current, |current, raw| {
+            let raw = strtrim_ascii(truncate_native_bytes(raw, payload));
+            if raw.is_empty() {
+                Some(None)
+            } else {
+                resolve(raw).or(current)
+            }
+        })
+    }
+
     /// Phobos `Valueable<Point2D>`: `INI_EX::Read2Integers` (ReadString(2048),
     /// then `Parser<int, 2>`, the [`scan_partial_int_fields`] scan) converts
     /// each token straight into the value, so a one-token read changes only X
@@ -1364,6 +1386,17 @@ impl IniSection {
             None => self.value(key).filter(|raw| copy(raw))?,
         };
         Some(strtrim_ascii(truncate_native_bytes(raw, payload)))
+    }
+
+    /// ReadString when presence matters (`NullableIdx` style readers):
+    /// `None` when no rules pass holds the key, `Some("")` when a pass holds a
+    /// present value that trims to nothing, otherwise the cut-and-trimmed
+    /// value. Same copy and trim as [`Self::read_string`].
+    pub(crate) fn read_string_presence(&self, key: &str, capacity: usize) -> Option<String> {
+        let payload = capacity.checked_sub(1)?;
+        self.fold_rules_values(key, None, |_, raw| {
+            Some(strtrim_ascii(truncate_native_bytes(raw, payload)).to_string())
+        })
     }
 
     /// `ObjectTypeClass::ReadINI @ 0x005F92D0` reads AlphaImage into its

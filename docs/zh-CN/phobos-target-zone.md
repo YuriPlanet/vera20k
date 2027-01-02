@@ -123,9 +123,9 @@ TargetZoneScanType=same  ; same、any 或 inrange
   `CloseEnough`，非正值恢复 `[General] CloseEnough=` / 256；该值是一次性
   到达半径，完成判定后清回未设置。`12002`（`SetMoveMissionEndMode`）只接受
   `0..=2`，其他值保留旧模式。
-- 队伍没有队长、任一机场绑定且已落地的飞机弹药低于 `Ammo=`，或全队成员
-  都没有武器且不在特工/工程师模式时，动作清除重试次数和随机项并直接结束，
-  不再调用攻击协调。
+- 队伍没有队长、任一存活（`IsAlive` 且生命值大于 0）、未处于 limbo 且未在下沉
+  的机场绑定已落地飞机弹药低于 `Ammo=`，或全队存活成员都没有武器且不在
+  特工/工程师模式时，动作清除重试次数和随机项并直接结束，不再调用攻击协调。
 - 已有目标在每次进入时复核：目标必须存活、可被当前武器选中、不是友军
   （被心控的除外），且不是免疫或不可攻击对象；失败时清空目标并重新选择。
 - 攻击成员若为潜艇等 `LandTargeting=Land_Not_OK` 的水下单位且目标在陆地，
@@ -183,5 +183,5 @@ TargetZoneScanType=same  ; same、any 或 inrange
   `mover_can_enter` 组合近似 `MapClass::NearByLocation` 加
   `TechnoClass::IsCellOccupied`。原生占位、建筑轮廓与 overlay 拒绝的边界若与
   该组合不同，会改变落点；找不到近邻时回退目标格的行为一致。
-- 原生 `IsUnitAvailable(..., true)` 还拒绝处于 `Absorbed` 状态的目标；VERA 尚未
-  建模该状态，因此被吸收的目标可能仍被当作可用目标。
+
+Phobos 的可用性检查会拒绝处于 `Absorbed` 状态或正在下沉的对象，在焦点、成员与随机列表扫描中都与 `ScriptExt::IsUnitAvailable(..., true)` 一致。

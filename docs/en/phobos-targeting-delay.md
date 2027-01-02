@@ -93,14 +93,11 @@ is used.
   added only when a key is authored, so a Phobos game that sets none keeps its
   earlier digest.
 
-## Residuals
+## Implementation notes
 
-- Phobos draws the `RandomRanged(0, 15)` factor for every techno it initializes,
-  whether or not `DistributeTargetingFrame` is on or covers that techno; VERA
-  draws it only for a techno it actually spreads — with
-  `DistributeTargetingFrame.AIOnly` on, that is AI units only. In any game with
-  Phobos on, later unrelated draws can therefore land on a different sequence
-  than in Phobos; with Phobos off both sides keep the stock stream.
+- The `RandomRanged(0, 15)` draw runs for every techno initialized while
+  Phobos is on, before the global/type switch and owner checks, matching
+  Phobos; an unused factor still consumes the Scenario draw.
 - The distribution is applied to every techno category the construction path
   installs, including buildings, as `TechnoClass_Init` does.
 - `DistributeTargetingFrame` decides from the owner's human flag at spawn time;

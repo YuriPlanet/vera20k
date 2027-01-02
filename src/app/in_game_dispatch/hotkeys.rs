@@ -630,6 +630,8 @@ pub(crate) fn dispatch_retail_hotkey(
             queue_stop_for_selected(input, &mut bus, match_audio, strings, &mut sounds);
         }
         HotkeyCommand::DeployObject => {
+            let priority_deploy_filtering =
+                match_state.match_presentation.priority_deploy_filtering();
             let (input, match_audio, mut bus) = match_state.input_command_bus(
                 platform,
                 renderer,
@@ -639,7 +641,14 @@ pub(crate) fn dispatch_retail_hotkey(
                 shell_rules,
                 settings,
             );
-            queue_deploy_undeploy_for_selected(input, &mut bus, match_audio, strings, &mut sounds);
+            queue_deploy_undeploy_for_selected(
+                input,
+                &mut bus,
+                match_audio,
+                strings,
+                &mut sounds,
+                priority_deploy_filtering,
+            );
         }
         HotkeyCommand::GuardObject => {
             let (input, match_audio, mut bus) = match_state.input_command_bus(

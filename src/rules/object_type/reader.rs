@@ -475,6 +475,19 @@ impl ObjectType {
             open_topped_decloak_to_fire: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_bool("OpenTopped.DecloakToFire", None)
             }),
+            open_topped_fire_while_moving: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("OpenTopped.FireWhileMoving", None)
+            }),
+            open_topped_fire_while_moving_based_on_destination:
+                crate::rules::phobos_switch::phobos_read(|| {
+                    section.read_phobos_nullable_bool(
+                        "OpenTopped.FireWhileMoving.BasedOnDestination",
+                        None,
+                    )
+                }),
+            open_transport_fire_while_moving: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("OpenTransport.FireWhileMoving", None)
+            }),
             open_transport_range_bonus: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_int("OpenTransport.RangeBonus", None)
             }),
@@ -898,6 +911,63 @@ impl ObjectType {
             phobos_no_queue_up_to_enter_board_distance: crate::rules::phobos_switch::phobos_read(
                 || section.read_phobos_nullable_int("NoQueueUpToEnter.BoardDistance", None),
             ),
+            phobos_ignore_for_base_center: phobos_read(|| {
+                section.read_phobos_bool("IgnoreForBaseCenter", false)
+            }),
+            phobos_no_rearm_under_emp: phobos_read(|| {
+                section.read_phobos_nullable_bool("NoRearm.UnderEMP", None)
+            }),
+            phobos_no_rearm_temporal: phobos_read(|| {
+                section.read_phobos_nullable_bool("NoRearm.Temporal", None)
+            }),
+            phobos_no_reload_under_emp: phobos_read(|| {
+                section.read_phobos_nullable_bool("NoReload.UnderEMP", None)
+            }),
+            phobos_no_reload_temporal: phobos_read(|| {
+                section.read_phobos_nullable_bool("NoReload.Temporal", None)
+            }),
+            phobos_recount_burst: phobos_read(|| {
+                section.read_phobos_nullable_bool("RecountBurst", None)
+            }),
+            phobos_low_deploy_priority: phobos_read(|| {
+                section.read_phobos_bool("LowDeployPriority", false)
+            }),
+            phobos_high_deploy_priority: phobos_read(|| {
+                section.read_phobos_bool("HighDeployPriority", false)
+            }),
+            phobos_deploy_forbid_types: phobos_read(|| {
+                read_phobos_anim_vector(section, "DeployForbidTypes")
+            }),
+            phobos_veteran_reload: phobos_read(|| {
+                section.read_phobos_nullable_double("VeteranReload", None)
+            }),
+            phobos_veteran_empty_reload: phobos_read(|| {
+                section.read_phobos_nullable_double("VeteranEmptyReload", None)
+            }),
+            phobos_promote_include_spawns: phobos_read(|| {
+                section.read_phobos_nullable_bool("Promote.IncludeSpawns", None)
+            }),
+            phobos_promote_veteran_animation: phobos_read(|| {
+                read_phobos_anim_vector(section, "Promote.VeteranAnimation")
+            }),
+            phobos_promote_elite_animation: phobos_read(|| {
+                read_phobos_anim_vector(section, "Promote.EliteAnimation")
+            }),
+            phobos_driver_killed: phobos_read(|| {
+                crate::rules::phobos_driver_killed::PhobosDriverKilled::from_section(section)
+            }),
+            phobos_convert: phobos_read(|| {
+                crate::rules::phobos_convert::PhobosConvert::from_section(section)
+            }),
+            phobos_eva_sold: phobos_read(|| {
+                section
+                    .read_string_presence("EVA.Sold", 2048)
+                    .map(|name| if name.is_empty() { None } else { Some(name) })
+            }),
+            phobos_techno_extras: phobos_read(|| {
+                crate::rules::phobos_techno_extras::PhobosTechnoExtras::from_section(section)
+            }),
+            phobos_tiberium_eater: None,
             phobos_invulnerability: crate::rules::phobos_switch::phobos_read(|| {
                 crate::rules::invulnerability_rules::PhobosInvulnerability::parse(section)
             }),
@@ -2528,7 +2598,7 @@ fn building_bool(section: &IniSection, category: ObjectCategory, key: &str) -> b
 /// Phobos `ValueableVector<AnimTypeClass*>` over the extension's comma-only
 /// `strtok_s`: an absent or empty value keeps the previous vector (empty here),
 /// while every token that is not a none marker is kept for the anim lookup.
-fn read_phobos_anim_vector(section: &IniSection, key: &str) -> Vec<String> {
+pub(crate) fn read_phobos_anim_vector(section: &IniSection, key: &str) -> Vec<String> {
     section
         .read_list(key, 0x800)
         .map(|tokens| {

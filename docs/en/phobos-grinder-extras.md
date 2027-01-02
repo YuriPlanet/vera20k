@@ -87,7 +87,7 @@ eight keys above are the complete current `Grinding.*` surface.
 - `sim/world/world_orders.rs`, `sim/mission/eaten.rs` — click admission and the
   destination cleanup after a refusal.
 
-## Residuals
+## Compatibility notes
 
 - A building's firing state (last fired frame and accumulated refunds) is saved
   with the building; an older save without it starts both at 0.

@@ -158,6 +158,50 @@ fn transport_and_open_topped_defaults_follow_the_constructor_values() {
 }
 
 #[test]
+fn open_topped_fire_while_moving_keys_and_defaults_parse() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n\
+         OpenTopped.FireWhileMoving=no\n\
+         OpenTopped.FireWhileMoving.BasedOnDestination=yes\n\
+         OpenTransport.FireWhileMoving=no\n\
+         [InfantryTypes]\n0=GI\n[VehicleTypes]\n0=APC\n\
+         [GI]\nStrength=100\nOpenTransport.FireWhileMoving=yes\n\
+         [APC]\nStrength=500\nOpenTopped=yes\n\
+         OpenTopped.FireWhileMoving=yes\n\
+         OpenTopped.FireWhileMoving.BasedOnDestination=no\n",
+    ))
+    .unwrap();
+    assert!(!rules.phobos_globals.open_topped_fire_while_moving);
+    assert!(
+        rules
+            .phobos_globals
+            .open_topped_fire_while_moving_based_on_destination
+    );
+    assert!(!rules.phobos_globals.open_transport_fire_while_moving);
+    let apc = rules.object("APC").unwrap();
+    assert_eq!(apc.open_topped_fire_while_moving(), Some(true));
+    assert_eq!(
+        apc.open_topped_fire_while_moving_based_on_destination(),
+        Some(false)
+    );
+    assert_eq!(
+        rules
+            .object("GI")
+            .unwrap()
+            .open_transport_fire_while_moving(),
+        Some(true)
+    );
+    let defaults = RuleSet::from_ini(&IniFile::from_str("[General]\nPhobos=yes\n")).unwrap();
+    assert!(defaults.phobos_globals.open_topped_fire_while_moving);
+    assert!(
+        !defaults
+            .phobos_globals
+            .open_topped_fire_while_moving_based_on_destination
+    );
+    assert!(defaults.phobos_globals.open_transport_fire_while_moving);
+}
+
+#[test]
 fn transport_passenger_keys_enter_the_match_digest_only_with_phobos() {
     let canonical = parse_text("", "3", "yes", "yes", "7", "yes");
     let mut base = canonical.clone();

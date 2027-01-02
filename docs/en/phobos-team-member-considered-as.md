@@ -89,7 +89,7 @@ Source: Phobos reads `TechnoTypeExt::TeamMember_ConsideredAs` in
   own type first, then the listed types in INI order, and consumes at most
   one need per object.
 
-## Residuals
+## Compatibility notes
 
 - Only same-class targets are installed. Native recruitment walks the class
   array of the TaskForce entry's type, so a Vehicle listed by an InfantryType

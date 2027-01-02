@@ -510,8 +510,9 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
         // plants, limbo-delivery buildings, shot counts, suspended EMPulse
         // entries and AI superweapon timer, the Phobos superweapon metadata
         // constructor defaults, a House with no computer in a player's place,
-        // no player sign and Computer Takeover off, and the one-byte `None`
-        // tag for the absent saved LaserTrail payload.
+        // no player sign and Computer Takeover off, the one-byte `None`
+        // tag for the absent saved LaserTrail payload, and the one-byte empty
+        // Phobos TiberiumEater processed-type state.
         // The terrain has no explicit spans and the occupation grid has
         // no elevated cells. This fixture has no live bridge runtime.
         let loadouts = crate::sim::dropship_loadout::DropshipLoadouts::default();
@@ -550,6 +551,7 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
                 + EMPTY_MAP.len()
                 + NONE_OPTION.len()
                 + 4
+                + 1
                 + NONE_OPTION.len()
                 + NONE_OPTION.len()
                 + EMPTY_MAP.len()
@@ -1503,8 +1505,23 @@ fn drop_pod_entity_converts_with_stopped_charge_timer_and_clear_fire_once_flag()
     let current = save_codec::serialize(&entity).unwrap();
     assert_eq!(
         current.len(),
-        old.len() + KRATOS_AE_STATE_DEFAULT.len() + 8 + 1 + 4 + 4 + 1 + 1 + 1 + 2 + 1 + 1,
-        "the two new entity fields, the warhead interval counter, the mind-control threat frame, the absent parked-shield option, the absent kratos_attach_effects state, the absent kratos_aircraft_attitude option, the absent original passenger owner, the cloak generator field, the rearm re-cloak flag and the warhead-extension selection flag add their wire bytes"
+        old.len()
+            + KRATOS_AE_STATE_DEFAULT.len()
+            + 8
+            + 1
+            + 4
+            + 4
+            + 1
+            + 1
+            + 1
+            + 2
+            + 1
+            + 1
+            + 1
+            + 4
+            + 4
+            + 8,
+        "the new entity fields, the warhead interval counter, the mind-control threat frame, the absent parked-shield option, the absent kratos_attach_effects state, the absent kratos_aircraft_attitude option, the absent original passenger owner, the cloak generator field, the rearm re-cloak flag, the warhead-extension selection flag, the absent last weapon reference, the two DropCrate defaults and the unstarted TiberiumEater timer add their wire bytes"
     );
 
     let mut missing = Vec::new();

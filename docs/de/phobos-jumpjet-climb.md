@@ -192,7 +192,7 @@ Osten.
 - `tools/spatial_oracle/jumpjet_climb.py`: native Bodenproben der ausgewählten
   diagonalen Eckzellen.
 
-## Restpunkte
+## Kompatibilitätshinweise
 
 - Die Vorausschau tastet ganzzahlige Zellschritte mit Phobos' abschneidender
   Trigonometrie ab; die Eck-Nachbarzellenregel ist nachgebildet, und

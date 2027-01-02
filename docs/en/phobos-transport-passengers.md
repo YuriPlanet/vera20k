@@ -29,6 +29,9 @@ OpenTopped.AllowFiringIfDeactivated=yes
 OpenTopped.AllowFiringIfAttackedByLocomotor=yes
 OpenTopped.ShareTransportTarget=yes
 OpenTopped.DecloakToFire=no
+OpenTopped.FireWhileMoving=yes
+OpenTopped.FireWhileMoving.BasedOnDestination=no
+OpenTransport.FireWhileMoving=yes
 
 [TransportType]
 OpenTopped.RangeBonus=                 ; integer; unset uses [CombatDamage] OpenToppedRangeBonus
@@ -39,10 +42,13 @@ OpenTopped.AllowFiringIfDeactivated=   ; boolean; unset uses [General]
 OpenTopped.AllowFiringIfAttackedByLocomotor= ; boolean; unset uses [General]
 OpenTopped.ShareTransportTarget=       ; boolean; unset uses [General]
 OpenTopped.DecloakToFire=              ; boolean; unset uses [General]
+OpenTopped.FireWhileMoving=            ; boolean; unset uses [General]
+OpenTopped.FireWhileMoving.BasedOnDestination= ; boolean; unset uses [General]
 
 [PassengerType]
 OpenTransport.RangeBonus=              ; integer; unset uses [CombatDamage] OpenTransport.RangeBonus
 OpenTransport.DamageMultiplier=        ; float; unset uses [CombatDamage] OpenTransport.DamageMultiplier
+OpenTransport.FireWhileMoving=         ; boolean; unset uses [General]
 
 [CombatDamage]
 OpenTransport.RangeBonus=0
@@ -52,9 +58,10 @@ OpenTransport.DamageMultiplier=1.0
 - A passenger weapon's range adds the transport's `OpenTopped.RangeBonus` and the passenger's `OpenTransport.RangeBonus`. Each field first falls back to its own global value, then both bonuses are added in leptons. `GetCurrentFirepowerMultiplier` and the actual `FireAt` damage stages apply the transport and passenger damage multipliers separately with their global defaults; `GetCurrentFirepowerMultiplier` applies those two factors only while the passenger still has a live `Transporter`, while `FireAt`'s damage build checks only `InOpenToppedTransport` and multiplies their f32 product. These type overrides take effect only with Phobos on, and `[General] Phobos=no` keeps the stock global multiplier.
 - `OpenTopped.IgnoreRangefinding=yes` makes the transport and AI rangefind with the transport's own weapon range instead of the passenger's; the global key supplies the default. With Phobos on, `GetWeaponRange` (`0x7012C0`, hook `0x7012C2`) selects each passenger's weapon against the transport's target (`OpenTransportWeapon` or `SelectWeapon`) and lets only `FireInTransport=yes` passenger weapons lower the transport range; with Phobos off the stock current-weapon range remains.
 - The Chronosphere warp weapon's maximum reach uses the transport's `OpenTopped.WarpDistance` with Phobos on, falling back to `[CombatDamage] OpenToppedWarpDistance` when unset; with Phobos off it always uses the global value.
-- While the transport is offline/deactivated (`is_offline()`, e.g. Robot Tank low-power `Deactivation`, not EMP or `Paralyzed`), passengers may still fire by default; `OpenTopped.AllowFiringIfDeactivated=no` makes those shots return `Illegal`. A transport affected by an `IsLocomotor` warhead follows `OpenTopped.AllowFiringIfAttackedByLocomotor` (see the residual for VERA's approximation).
+- While the transport is offline/deactivated (`is_offline()`, e.g. Robot Tank low-power `Deactivation`, not EMP or `Paralyzed`), passengers may still fire by default; `OpenTopped.AllowFiringIfDeactivated=no` makes those shots return `Illegal`. A transport affected by an `IsLocomotor` warhead follows `OpenTopped.AllowFiringIfAttackedByLocomotor` (see the compatibility note for VERA's approximation).
 - `OpenTopped.ShareTransportTarget=no` stops the transport from passing a non-null attack target to its passengers; calls that clear the target (`NULL`) still pass.
-- `OpenTopped.DecloakToFire=yes` skips the transport's cloak blocker in a passenger's fire check and, once the admission `GetFireError` returns `Ok`, immediately uncloaks the transport silently (the `Uncloak(true)` equivalent, without `CloakSound`); this happens before webbed-target dropping and module veto, so a later-cancelled shot still leaves the transport decloaked. `no` keeps the stock/Phobos cloak check. The `[General]` default is the Phobos constructor's `false` (see the residual note below). All new keys take effect only while the Phobos switch is on.
+- `OpenTopped.DecloakToFire=yes` skips the transport's cloak blocker in a passenger's fire check and, once the admission `GetFireError` returns `Ok`, immediately uncloaks the transport silently (the `Uncloak(true)` equivalent, without `CloakSound`); this happens before webbed-target dropping and module veto, so a later-cancelled shot still leaves the transport decloaked. `no` keeps the stock/Phobos cloak check. The `[General]` default is the Phobos constructor's `false` (see the compatibility note below). All new keys take effect only while the Phobos switch is on.
+- `OpenTopped.FireWhileMoving`, `OpenTopped.FireWhileMoving.BasedOnDestination` and `OpenTransport.FireWhileMoving` default to `yes`, `no` and `yes`. A passenger may fire while its transport moves only when both the transport's and the passenger's `FireWhileMoving` values resolve to `yes` and the selected weapon itself has `FireWhileMoving=yes`. Otherwise `CanFire` returns `Illegal` while the transport is really moving (`BasedOnDestination=no`), while a `BalloonHover` transport is moving (`BasedOnDestination=yes`), or while the transport has a destination (`BasedOnDestination=yes`, non-`BalloonHover`). When a moving open-topped Unit gets a new destination, each passenger whose loco or temporal target cannot be fired while moving releases it; a selected `IsLocomotor` or `Temporal` warhead with weapon `FireWhileMoving=no` also releases that loco/temporal target even when the transport and passenger allow moving fire.
 
 ## Shared ammo
 
@@ -132,10 +139,9 @@ ReloadInTransport=yes
 - `TechnoClass::GetWeaponState` `0x6FCA26` and fire-time `0x6FCD1D`: uncloaking an open-topped transport for fire.
 - Main owners: `src/sim/transport_reloaders.rs`, `src/sim/passenger.rs`, `src/sim/passenger/departure.rs`, `src/sim/world/sim_house_ownership.rs`, `src/sim/crew_survival.rs`, `src/sim/combat/fire_error.rs`, `src/sim/combat/world_fire.rs`, `src/sim/temporal.rs`.
 
-## Residuals
+## Compatibility notes
 
 - `OpenTopped.DecloakToFire` global default: Phobos documentation says the default is `yes`, but the `RulesExt` constructor (`Ext/Rules/Body.h:897`) actually initializes it to `false`; VERA follows the running constructor value `false`, so only an explicit `yes` uncloaks.
-- `OpenTopped.FireWhileMoving`, `OpenTopped.FireWhileMoving.BasedOnDestination` and `OpenTransport.FireWhileMoving` are not read yet. With their default `true` there is no visible difference, but a mod setting them to `no` does not get the moving-fire restriction. They are outside this porting list.
 - Uncloak timing: the silent `0x6FCD1D` decloak side effect runs immediately after the admission `GetFireError` returns `Ok` (before webbed-target dropping and module veto); pure range/fireability query APIs stay read-only and do not uncloak. If a mod only queries without entering shot admission, native may uncloak on the query while VERA does not.
 - `UpdateTransportReloaders` does not prune dead/inactive entries, matching Phobos' vector; only exit, type conversion and UnInit remove entries.
 - The `GetWeaponRange` hook `0x7012C2` calls `SelectWeapon` for passengers through VERA's worldless selector (`NoTerrainObjects`, no terrain/alliance context, `binary_frame=0`); a mod that selects passenger weapons from target terrain, alliances or frame state may see a slightly different index. `OpenTransportWeapon`, `DrainWeapon` and `FireInTransport` are covered.

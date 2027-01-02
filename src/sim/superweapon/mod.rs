@@ -2743,6 +2743,23 @@ fn owned_live_buildings<'w>(
         .map(|(building, _)| building)
 }
 
+/// `BuildingClass::FirstActiveSWIdx @ 0x00457630`: the building's first
+/// `SuperWeapon=` slot is active when its type names a superweapon whose
+/// `AuxBuilding=` the owner has present.
+pub(crate) fn building_first_active_sw_idx(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    rules: &RuleSet,
+    owner: InternedId,
+    object: &crate::rules::object_type::ObjectType,
+) -> Option<usize> {
+    let name = object.super_weapon.as_deref()?;
+    let sw = rules.super_weapon(name)?;
+    let present = |id: &str| owned_building_present(interner, houses, rules, owner, id);
+    aux_building_present(sw, present).then_some(0)
+}
+
 /// Whether `owner` meets `sw`'s `AuxBuilding=` (`+0xC8`, which
 /// `BuildingTypeClass::FindOrAllocate @ 0x004653C0` resolves): `sw` names
 /// none, or the house has a building of that type on the map
@@ -4034,8 +4051,13 @@ impl crate::sim::world::Simulation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn construct_house_supers_for_test(&mut self, rules: &RuleSet, owner: InternedId) {
         construct_house_supers(
-            &mut self.interner, &mut self.native_unique_ids, &mut self.super_weapons,
-            self.session.binary_frame(), rules, owner, false,
+            &mut self.interner,
+            &mut self.native_unique_ids,
+            &mut self.super_weapons,
+            self.session.binary_frame(),
+            rules,
+            owner,
+            false,
         );
     }
 

@@ -71,8 +71,7 @@ Chronosphären-Superwaffe, `WarpAway` ersetzt Ares' Kriegskopf-Animation bei
 einer temporalen Löschung. Eine nicht leere Liste liefert einen Eintrag; bei
 einem Eintrag sind die Grenzen gleich, es wird keine Zufallszahl verbraucht.
 Eine leere Liste fällt ohne Zufall auf die globale
-Animation zurück, ein ungültiger Name bleibt dagegen in der Liste und schlägt
-beim Erzeugen fehl. Mit Phobos nutzt eine Ankunft ohne Typenliste
+Animation zurück, ein Name ohne `[Animations]`-Eintrag wird dagegen vor der Zufallswahl aus der Liste entfernt, wie bei Phobos' `AnimTypeClass::Find`. Mit Phobos nutzt eine Ankunft ohne Typenliste
 `[General] WarpIn=`, ohne Phobos bleibt es bei `WarpOut=`.
 
 `ChronoTrigger`, `ChronoDistanceFactor`, `ChronoMinimumDelay`,
@@ -124,17 +123,16 @@ Regressionstests: `phobos_type_chrono_keys_override_general`,
 `muzzle_flash_positions_read_past_the_stock_ten_slots` und der eingefrorene
 Spielstand `phobos-chrono-teleport.sav`.
 
-## Reste
+## Kompatibilitätshinweise
 
 - Zustand 5 baut nach der Ankunftsanimation noch eine eigene `WarpOut`-
   Animation (`0x719B7C`); VERA zeichnet weiterhin eine Animation pro Abfahrt
   oder Ankunft.
-- Ein Listeneintrag ohne `[Animations]`-Typ bleibt erhalten und erzeugt nichts;
-  Phobos entfernt ihn vor der Zufallswahl.
 - `MuzzleFlashX` über 63 wird ignoriert. Kein Retail- oder
   Phobos-dokumentierter Typ setzt ein so hohes `MaxNumberOccupants`.
 - Der Gebäudemittelfunken nutzt immer die Foundation-Mitte; Phobos'
   `GetCenterCoords`-Virtual ist nicht anderweitig portiert.
-- `ChronoSphereDelay` friert nur die KI über `ai_frozen` ein; die übrigen
-  nativen Leser von `+0x270` `WarpingOut` (etwa die Zielerfassung) werden für
-  diese Verzögerung nicht modelliert.
+- `ChronoSphereDelay` friert die KI über `ai_frozen` ein, blockiert
+  Schadensabsorption/-immunität über `is_warping_out` und macht das Objekt im
+  gemeinsamen Feuerfehler-Welt-Gate unzielbar/feuerunfähig; Leser außerhalb
+  dieser Pfade sehen weiterhin nur den originalen `is_warped_out`-Status.

@@ -60,7 +60,7 @@ AI 之前减一。单位键覆盖全局值；Phobos 关闭时使用原版 60 和
 传送动画键都是列表。`WarpOut` 用于普通 Teleport 出发，`WarpIn` 用于到达，
 `Chronoshift.WarpOut`/`.WarpIn` 在超时空超武传送时优先，`WarpAway` 覆盖
 Ares 弹头上的抹除动画。非空列表从中选一项；只有一项时上下界相等，不消耗随机数。空列表回退到
-全局动画且不抽随机，列表里的无效动画名会被保留并生成失败。Phobos 开启时，到达没有类型列表则使用
+全局动画且不抽随机，不在 `[Animations]` 中的动画名会在随机抽取前被丢弃，与 Phobos `AnimTypeClass::Find` 一致。Phobos 开启时，到达没有类型列表则使用
 `[General] WarpIn=`；关闭时仍是原版的 `WarpOut=`。
 
 `ChronoTrigger`、`ChronoDistanceFactor`、`ChronoMinimumDelay`、
@@ -108,14 +108,14 @@ Ares 弹头上的抹除动画。非空列表从中选一项；只有一项时上
 `muzzle_flash_positions_read_past_the_stock_ten_slots`，以及冻结玩家存档
 `phobos-chrono-teleport.sav`。
 
-## 残留
+## 兼容说明
 
 - state 5 在到达动画之后还会构造一次独立的 `WarpOut`（`0x719B7C`），VERA
   仍只画一次出发或到达动画。
-- 列表里无效的动画名会被保留并生成失败；Phobos 会在随机抽取前就丢弃它。
 - 高于 63 的 `MuzzleFlashX` 会被忽略。原版和 Phobos 文档中的类型都没有
   这么大的 `MaxNumberOccupants`。
 - 建筑中心闪光统一使用 foundation 中心；Phobos 的 `GetCenterCoords` 虚函数
   没有整体移植。
-- `ChronoSphereDelay` 期间对象只按 `ai_frozen` 冻结 AI；原版 `+0x270`
-  `WarpingOut` 被其它系统读取的那几次（例如瞄准判定）没有单独建模。
+- `ChronoSphereDelay` 期间对象通过 `ai_frozen` 冻结 AI、通过 `is_warping_out`
+  阻止伤害吸收/免疫，并在共享的射击错误世界门中无法被瞄准或开火；这些路径
+  之外的读取者仍只看到原版 `is_warped_out` 状态。

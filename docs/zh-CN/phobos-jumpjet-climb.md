@@ -159,7 +159,7 @@ Phobos 开启时，没有目标的 Jumpjet 无论飞行还是悬停，炮塔都�
   Phase 3 决策中的 `OmniFire` 瞄准带到开火访问。
 - `tools/spatial_oracle/jumpjet_climb.py`：选中的斜向拐角格的原版地面采样。
 
-## 残留
+## 兼容说明
 
 - 预判用 Phobos 的截断三角函数按整数格步采样；拐角旁格规则已复现，
   `tools/spatial_oracle/jumpjet_climb.json` 对选中的拐角格执行原版地面查询，

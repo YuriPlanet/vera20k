@@ -76,7 +76,7 @@ Phobos 的 `InitialStrength.Cloning` 使用 `PartialVector2D<double>` 解析：�
 - `rules/ruleset/config_hash.rs`：非原版值的 `InitialStrength` 与
   `InitialStrength.Cloning` 进入多人模拟规则摘要；等于原版行为的值保持旧摘要。
 
-## 残留
+## 兼容说明
 
 - Phobos 在乘法后直接做 C++ `double` 到 `int` 的转换。VERA 使用同样的
   `f64` 运算以及 Rust 的向零截断、饱和转换：正常 INI 百分比完全一致，超出

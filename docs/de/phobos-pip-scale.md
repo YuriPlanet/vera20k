@@ -112,7 +112,7 @@ Building-Tiberium-Zeile verborgen. VERA bildet den Speicher in
 zahlt kein Bargeld. Retail hat kein `Weeder=yes`-Gebäude; nur benutzerdefinierte
 Daten erreichen diese Zeile.
 
-## Restpunkte
+## Kompatibilitätshinweise
 
 - Ein negativer oder ungültiger Frame wird übersprungen oder durch den
   dokumentierten Rückfall ersetzt, statt den Phobos-Out-of-bounds-SHP-Index und

@@ -128,7 +128,7 @@ pub(crate) fn start_reloading_ammo_with_shared(
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return;
     };
-    entity.start_reloading_ammo(object, now);
+    entity.start_reloading_ammo_with_rules(object, rules, now);
 }
 
 /// `TechnoClass::Reload` (`0x6FB010`): add the configured rounds, then

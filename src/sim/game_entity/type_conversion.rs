@@ -4,6 +4,7 @@
 
 use super::GameEntity;
 use crate::map::entities::EntityCategory;
+use crate::rules::attach_effect::DiscardOn;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::ruleset::RuleSet;
@@ -14,7 +15,9 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::modifiers::set_body_rot;
 use crate::sim::game_entity::attach_effect::reset_self_attach_effect_for_type_change;
 use crate::sim::house_tracking::HouseTracking;
+use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
+use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::jumpjet_movement::jumpjet_move_to;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::movement::{FacingClass, ground_pose};
@@ -140,6 +143,11 @@ impl Simulation {
         let Some(source) = entity_object_type(&self.interner, actor, rules) else {
             return false;
         };
+        // Phobos `TechnoExt::ConvertToType` returns false when the source and
+        // destination are the same type, before any conversion side effects.
+        if std::ptr::eq(source, destination) || source.id.eq_ignore_ascii_case(&destination.id) {
+            return false;
+        }
         let old_locomotor = source.locomotor;
         let source_was_aircraft = source.category == ObjectCategory::Aircraft;
         let source_was_infantry = source.category == ObjectCategory::Infantry;
@@ -165,6 +173,7 @@ impl Simulation {
             self.apply_call_follow_ups(rules, effects);
             finish_house_removed_from_game(
                 &mut self.substrate.entities,
+                &self.interner,
                 &mut self.houses,
                 &mut self.power_states,
                 id,
@@ -577,4 +586,304 @@ impl Simulation {
             }
         }
     }
+
+    /// Phobos `TechnoClass_Captured_UpdateTracking @ 0x7015C9`'s Foot arm
+    /// (`Ext/House/Hooks.cpp:203-300`): on a human<->computer owner change,
+    /// when the old type sets `AutoDeath.Behavior=`, carries an active
+    /// attached effect with `DiscardOn=OwnerChange`, or resolves either
+    /// `Convert.*` target, convert through the old type's
+    /// `Convert.HumanToComputer` / `Convert.ComputerToHuman`, then run the
+    /// mission fix when the old owner was computer-controlled. The caller
+    /// invokes this before the house swap, with the old owner still installed.
+    pub(crate) fn phobos_convert_on_owner_change(
+        &mut self,
+        id: u64,
+        new_owner: InternedId,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        let Some(entity) = self.substrate.entities.get(id) else {
+            return;
+        };
+        if entity.category() == EntityCategory::Structure {
+            return;
+        }
+        let old_owner = entity.owner();
+        let policy = self.session.rule_policy();
+        let old_human = self
+            .houses
+            .get(&old_owner)
+            .is_some_and(|house| house.is_controlled_by_human(policy));
+        let new_human = self
+            .houses
+            .get(&new_owner)
+            .is_some_and(|house| house.is_controlled_by_human(policy));
+        if old_human == new_human {
+            return;
+        }
+        let Some(object) = entity_object_type(&self.interner, entity, rules) else {
+            return;
+        };
+        // `Ext/House/Hooks.cpp:208-215`: `humanAndComputer` starts false and
+        // only becomes true when `AutoDeath.Behavior` is set, an active
+        // attached effect has `DiscardOn=OwnerChange`, or either `Convert.*`
+        // key resolves to a type. Without that outer gate neither the
+        // conversion nor `ChangeOwnerMissionFix` runs.
+        let convert_resolves = |name: &Option<String>| {
+            name.as_deref()
+                .is_some_and(|name| rules.object(name).is_some())
+        };
+        let has_convert = convert_resolves(&object.phobos_convert.human_to_computer)
+            || convert_resolves(&object.phobos_convert.computer_to_human);
+        let has_auto_death = object.phobos_auto_death().behavior.is_some();
+        let has_owner_change_discardables =
+            entity
+                .phobos_attach_effects()
+                .instances()
+                .iter()
+                .any(|instance| {
+                    instance.is_active(instance.is_self_owned())
+                        && rules
+                            .attach_effect_types()
+                            .types()
+                            .get(instance.type_index())
+                            .is_some_and(|effect| {
+                                effect.discard_on.contains(DiscardOn::OWNER_CHANGE)
+                            })
+                });
+        if !(has_convert || has_auto_death || has_owner_change_discardables) {
+            return;
+        }
+        let target_name = if old_human {
+            object.phobos_convert.human_to_computer.clone()
+        } else {
+            object.phobos_convert.computer_to_human.clone()
+        };
+        // The mission fix reads the OLD type's fields, as native passes the
+        // pre-conversion `pType` (`Ext/House/Hooks.cpp:291`).
+        let old_resource_gatherer = object.resource_gatherer;
+        let old_default_to_guard_area = object.default_to_guard_area;
+        if let Some(name) = target_name
+            && let Some(target) = rules.object(&name)
+        {
+            let target = DeliveryType {
+                category: target.category,
+                id: target.id.clone(),
+            };
+            self.convert_techno_type(id, &target, rules, effects);
+        }
+        if !old_human {
+            self.phobos_change_owner_mission_fix(
+                id,
+                old_resource_gatherer,
+                old_default_to_guard_area,
+                rules,
+                effects,
+            );
+        }
+    }
+
+    /// Phobos `TechnoExt::ChangeOwnerMissionFix`
+    /// (`Ext/Techno/Body.Internal.cpp:234-260`): clear `ShouldScanForTarget`
+    /// (Foot `+0x68A`, [`FootPathRuntime::scold_latch_raw`]) and the
+    /// `+0x68F`/`+0x690`/`+0x691` entry seeks, then unless the Foot still has
+    /// a radio link or the old type gathers resources or sits on
+    /// Harvest/Sleep/Harmless/Repair, override it to Guard, mark the next
+    /// scan to drop its target and queue `AreaGuard`/`Guard` with the
+    /// immediate flag.
+    ///
+    /// [`FootPathRuntime::scold_latch_raw`]: crate::sim::components::FootPathRuntime::scold_latch_raw
+    fn phobos_change_owner_mission_fix(
+        &mut self,
+        id: u64,
+        old_resource_gatherer: bool,
+        old_default_to_guard_area: bool,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        let Some(has_links) = self
+            .substrate
+            .entities
+            .get(id)
+            .map(|entity| entity.seldom.radio_contacts.iter_live().next().is_some())
+        else {
+            return;
+        };
+        let mission = self
+            .substrate
+            .entities
+            .mission(id)
+            .and_then(|mission| mission.effective().known());
+        if let Some(entity) = self.substrate.entities.get_mut(id) {
+            entity.seldom.building_entry.clear_mission_fix_seeks();
+            entity.navigation.path_runtime_mut().clear_scold_latch();
+        }
+        if has_links || old_resource_gatherer {
+            return;
+        }
+        if matches!(
+            mission,
+            Some(
+                MissionType::Harvest
+                    | MissionType::Sleep
+                    | MissionType::Harmless
+                    | MissionType::Repair
+            )
+        ) {
+            return;
+        }
+        let now = self.session.binary_frame();
+        let _ = self.mission_override_represented(
+            id,
+            crate::sim::mission::authority::OverridePacket {
+                mission: MissionId::from_known(MissionType::Guard),
+                combat_target: None,
+                destination: None,
+            },
+            rules,
+            effects,
+        );
+        if let Some(scan) = self.substrate.entities.passive_scan_mut(id) {
+            scan.ares_lose_target_now();
+        }
+        let guard = if old_default_to_guard_area {
+            MissionType::AreaGuard
+        } else {
+            MissionType::Guard
+        };
+        let _ = self.mission_queue_exact(
+            id,
+            MissionId::from_known(guard),
+            1,
+            now,
+            &crate::sim::mission::authority::LiveReadyInputProvider { rules },
+        );
+    }
+
+    /// Phobos `FootExt::AmmoAutoConvertActions` (`Ext/Foot/Body.cpp:888-909`),
+    /// called from the `FootClass_AI` tail before the health-band arm: with
+    /// `Ammo.AutoConvertType` set and a non-empty band, a Foot whose type has
+    /// `Ammo=` above zero and whose instance ammo is inside the band converts.
+    /// Both bounds default to -1 (unbounded); a reversed pair is an empty band.
+    pub(crate) fn phobos_ammo_auto_convert(
+        &mut self,
+        id: u64,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        let Some((target_name, min, max, type_ammo, ammo)) =
+            self.substrate.entities.get(id).and_then(|actor| {
+                let object = entity_object_type(&self.interner, actor, rules)?;
+                let convert = &object.phobos_convert;
+                let target = convert.ammo_target.clone()?;
+                Some((
+                    target,
+                    convert.ammo_min,
+                    convert.ammo_max,
+                    object.ammo,
+                    actor.ammo().map_or(0, |ammo| ammo.current()),
+                ))
+            })
+        else {
+            return;
+        };
+        if min < 0 && max < 0 {
+            return;
+        }
+        // `pTypeExt->OwnerObject()->Ammo <= 0`: the TYPE's ammo capacity.
+        if type_ammo <= 0 {
+            return;
+        }
+        if !((min < 0 || ammo >= min) && (max < 0 || ammo <= max)) {
+            return;
+        }
+        let Some(target) = rules.object(&target_name) else {
+            return;
+        };
+        let target = DeliveryType {
+            category: target.category,
+            id: target.id.clone(),
+        };
+        self.convert_techno_type(id, &target, rules, effects);
+    }
+
+    /// Phobos `FootExt::HealthAutoConvertActions` (`Ext/Foot/Body.cpp:909-927`),
+    /// called from the `FootClass_AI` tail after the ammo arm: with
+    /// `Convert.Health` set and the band enabled, convert when
+    /// `IsHealthInThreshold` holds.
+    pub(crate) fn phobos_health_auto_convert(
+        &mut self,
+        id: u64,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        let Some(health) = self.substrate.entities.health(id) else {
+            return;
+        };
+        let Some((target_name, above, below, strength)) =
+            self.substrate.entities.get(id).and_then(|actor| {
+                let object = entity_object_type(&self.interner, actor, rules)?;
+                let settings = &object.phobos_convert;
+                if !settings.health_enabled() {
+                    return None;
+                }
+                Some((
+                    settings.health.clone()?,
+                    settings.above_percent,
+                    settings.below_percent,
+                    object.strength,
+                ))
+            })
+        else {
+            return;
+        };
+        if !health_in_threshold(health, strength, above, below) {
+            return;
+        }
+        let Some(target) = rules.object(&target_name) else {
+            return;
+        };
+        let target = DeliveryType {
+            category: target.category,
+            id: target.id.clone(),
+        };
+        self.convert_techno_type(id, &target, rules, effects);
+    }
 }
+
+/// `TechnoExt::IsHealthInThreshold` (`Ext/Techno/Body.cpp:752-759`):
+/// `(hp > 0 ? hp > min : hp >= min) && hp <= max`, with a zero/zero health
+/// always inside. The ratio and its comparisons keep the native masked-x87
+/// semantics through [`crate::sim::combat::Health::compare_ratio`].
+fn health_in_threshold(
+    health: crate::sim::combat::Health,
+    strength: i32,
+    min: f64,
+    max: f64,
+) -> bool {
+    use crate::util::native_x87::MaskedX87Ordering;
+    if health.current() == 0 && strength == 0 {
+        return true;
+    }
+    let above_ok = if health.compare_ratio(strength, 0.0) == MaskedX87Ordering::Greater {
+        health.compare_ratio(strength, min) == MaskedX87Ordering::Greater
+    } else {
+        matches!(
+            health.compare_ratio(strength, min),
+            MaskedX87Ordering::Greater | MaskedX87Ordering::Equal
+        )
+    };
+    above_ok
+        && matches!(
+            health.compare_ratio(strength, max),
+            MaskedX87Ordering::Less | MaskedX87Ordering::Equal
+        )
+}
+
+#[cfg(all(test, tests_sim_c_g))]
+#[path = "type_conversion_auto_tests.rs"]
+mod auto_tests;
+
+#[cfg(all(test, tests_sim_c_g))]
+#[path = "type_conversion_owner_tests.rs"]
+mod owner_tests;

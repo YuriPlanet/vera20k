@@ -37,7 +37,7 @@ While Phobos is off, or no key is present, the Tunnel locomotor keeps the stock
 them under `phobos-subterranean-travel-v1`; a game with none keeps the previous
 network identity.
 
-## Residuals
+## Compatibility notes
 
 - Phobos temporarily writes the per-type speed into Type+678 and restores it
   around `GetCurrentSpeed`. VERA computes the same value through its own

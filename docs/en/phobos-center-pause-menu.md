@@ -52,7 +52,7 @@ rectangle `eax` points to before the store runs.
   active-game shell lays out, so the pause menu, Game Controls, Abort and
   Diplomacy all share the placement `0x72F540` paints.
 
-## Residuals
+## Compatibility notes
 
 - The background still clips to the whole frame, as `0x72F540` draws it: art
   wider than the battlefield runs under the right column, which paints after it,

@@ -122,7 +122,7 @@ Source: `src/Ext/Techno/Hooks.Misc.cpp`, `src/Ext/TechnoType/Body.cpp` and
 - `rules/ruleset/config_hash.rs`: the global switches and authored type values
   enter the multiplayer rules digest while Phobos plays.
 
-## Residuals
+## Compatibility notes
 
 - Only Drive, Hover, Ship and Walk have a Phobos wake hook. A type using Mech,
   Fly, Jumpjet, Rocket, Teleport or Tunnel locomotor leaves no movement wake

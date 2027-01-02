@@ -65,7 +65,7 @@ only differs for a negative value.
 - `rules/ruleset/config_hash.rs`: the `phobos-particle-settings-v1` part, added
   only when a non-default key is authored.
 
-## Residuals
+## Compatibility notes
 
 - A negative `Gas.MaxDriftSpeed=` keeps Phobos' ordered checks (`> max` first,
   then `< -max`), so the effective range inverts. VERA mirrors that instead of

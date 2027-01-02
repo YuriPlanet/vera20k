@@ -180,7 +180,7 @@ itself that aim is east.
 - `tools/spatial_oracle/jumpjet_climb.py`: native floor samples for the
   selected diagonal side cells.
 
-## Residuals
+## Compatibility notes
 
 - The predictor samples integer cell steps with Phobos's truncating
   trigonometry; the corner side-cell rule is reproduced, and

@@ -393,4 +393,81 @@ mod npatch_burst_tests {
             1
         );
     }
+
+    /// Phobos `TechnoExt::UpdateRecountBurst`
+    /// (`Ext/Techno/Body.Update.cpp:544-566`): with `RecountBurst` on, a
+    /// stale retained index with no target resets and a positive remaining
+    /// ROF re-arms the shot.
+    #[test]
+    fn recount_burst_resets_a_stale_index_and_rearms_the_shot() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::ruleset::RuleSet;
+        use crate::sim::pathfinding::PathGrid;
+        use crate::sim::world::Simulation;
+
+        let rules = |type_keys: &str, global: &str| {
+            RuleSet::from_ini(&IniFile::from_str(&format!(
+                "[General]\nPhobos=yes\n{global}\
+                 [VehicleTypes]\n0=TANK\n[InfantryTypes]\n[AircraftTypes]\n[BuildingTypes]\n\
+                 [TANK]\nStrength=300\nPrimary=Gun\n{type_keys}\
+                 [Gun]\nDamage=10\nROF=60\nBurst=1\nRange=6\nWarhead=WH\n\
+                 [WH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+            )))
+            .unwrap()
+        };
+        let recount = |rules: &RuleSet| {
+            let grid = PathGrid::new(32, 32);
+            let mut sim = Simulation::with_seed(0);
+            crate::sim::world::install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
+            let id = sim
+                .spawn_object("TANK", "Americans", 4, 4, 64, rules)
+                .unwrap();
+            let weapon_ref = sim.interner.intern("Gun");
+            {
+                let entity = sim.substrate.entities.get_mut(id).unwrap();
+                entity.seldom.weapon_burst = WeaponBurst::from_raw_for_test(2, 0);
+                entity.seldom.phobos_last_weapon_type = Some(weapon_ref);
+            }
+            sim.substrate
+                .entities
+                .last_fire_frame_mut(id)
+                .unwrap()
+                .set_for_test(-100);
+            update_phobos_recount_burst(&mut sim.substrate.entities, &sim.interner, rules, id, 0);
+            let index = sim
+                .substrate
+                .entities
+                .get(id)
+                .unwrap()
+                .seldom
+                .weapon_burst
+                .index();
+            let remaining = sim
+                .substrate
+                .entities
+                .rearm_timer_mut(id)
+                .map_or(0, |timer| timer.remaining(0));
+            let charge = sim
+                .substrate
+                .entities
+                .get(id)
+                .unwrap()
+                .charge_turret_state_for_test()
+                .0;
+            (index, remaining, charge)
+        };
+        // `Burst=1` with a retained index of 2: ratio 2 x ROF 60 - 60 = 60.
+        assert_eq!(recount(&rules("RecountBurst=yes\n", "")), (0, 60, 60));
+        assert_eq!(recount(&rules("", "")), (2, 0, 0), "default off");
+        assert_eq!(
+            recount(&rules("", "RecountBurst=yes\n")),
+            (0, 60, 60),
+            "the global enables it"
+        );
+        assert_eq!(
+            recount(&rules("RecountBurst=no\n", "RecountBurst=yes\n")),
+            (2, 0, 0),
+            "the type key overrides the global"
+        );
+    }
 }

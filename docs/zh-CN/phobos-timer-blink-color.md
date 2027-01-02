@@ -37,7 +37,7 @@ TimerBlinkColorScheme=LightGrey ; [Colors] 中的某个名称
 - `rules/ruleset.rs`：`GeneralRules::timer_blink_color_scheme`，即这些读取趟次留下的运行时方案索引。
 - `app/presentation/super_timers.rs`：当 `RuleSet::phobos()` 判定 Phobos 生效时，`blink_rgb` 改为显示第 `R / 2` 条，而不是原生的 `BLINK_SCHEME`（`PrintTimerOnTactical_BlinkColor`、`0x6D4CD9`）。`TimerBlinkKey` 给场景计时器和每个停电倒计时各自的闪烁状态，`step_countdown` 在它们第一次显示 `00:00` 时开始闪。
 
-## 残留
+## 兼容说明
 
 - `none` 会存成方案 -1，Phobos 随后把它读作 `ColorScheme::Array[-1]`，即数组之前的内存。VERA20K 改为显示原生的第三条，与遇到第 256 条之后的条目时相同。
 - Phobos 开关关闭时，所有构建都无条件保留原生的第三条。原版数据没有 `TimerBlinkColorScheme=`，所以原版游戏仍显示原生条目。

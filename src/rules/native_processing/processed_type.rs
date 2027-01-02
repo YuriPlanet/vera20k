@@ -656,6 +656,10 @@ pub struct ProcessedType {
     #[serde(default)]
     pub(super) phobos_initial_strength:
         crate::rules::phobos_initial_strength::PhobosInitialStrengthState,
+    /// Phobos `TechnoTypeExt::TiberiumEaterType` retained per reached Rules
+    /// pass (create/destroy/update from `TiberiumEater.TransDelay`).
+    #[serde(default)]
+    pub(super) phobos_tiberium_eater: crate::rules::phobos_tiberium_eater::PhobosTiberiumEaterState,
 }
 
 /// The ObjectType `Image` and TechnoType pointer fields each reached ReadINI
@@ -1377,6 +1381,7 @@ impl ProcessedType {
             tiberium_ext: Default::default(),
             phobos_drop_pod: Default::default(),
             phobos_initial_strength: Default::default(),
+            phobos_tiberium_eater: Default::default(),
             country_side_index: -1,
             country_parent: String::new(),
             country_veterancy: CountryVeterancyState::default(),

@@ -553,7 +553,7 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 "util/discord_ipc.rs",
                 "util/logging.rs",
                 "util/logging_telemetry.rs",
-"util/observability.rs",
+                "util/observability.rs",
                 // The age of a note on an online match a game went away from.
                 "util/match_exit.rs",
                 // Only the local launcher's reconnect offer uses this file's
@@ -896,6 +896,11 @@ fn engine_per_client_reads_have_pinned_callers() {
                 ("sim/movement/tunnel_process.rs", 2),
                 ("sim/passenger.rs", 2),
                 ("sim/production/can_build.rs", 2),
+                // Phobos VoiceCreated and the EVA_UnitReady gate on a completed
+                // factory object: local sound/EVA feedback only. The per-factory
+                // delivery uses the same gate for both notices.
+                ("sim/production/per_factory.rs", 2),
+                ("sim/production/production_placement.rs", 3),
                 ("sim/production/production_repair.rs", 2),
                 ("sim/production/production_sell.rs", 2),
                 ("sim/reverse_engineering.rs", 2),
@@ -1478,8 +1483,7 @@ fn foot_air_is_owned_only_by_the_entity_store_column() {
             "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
         ) {
             assert!(
-                !production.contains("\n    foot_air:")
-                    && !production.contains(".foot_air"),
+                !production.contains("\n    foot_air:") && !production.contains(".foot_air"),
                 "{} still references Attachments.foot_air",
                 file.rel
             );
@@ -1539,8 +1543,7 @@ fn rare_links_is_owned_only_by_the_entity_store_column() {
             "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
         ) {
             assert!(
-                !production.contains("\n    rare_links:")
-                    && !production.contains(".rare_links"),
+                !production.contains("\n    rare_links:") && !production.contains(".rare_links"),
                 "{} still references Attachments.rare_links",
                 file.rel
             );
@@ -1640,8 +1643,7 @@ fn parasite_is_owned_only_by_the_entity_store_column() {
             "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
         ) {
             assert!(
-                !production.contains("\n    parasite:")
-                    && !production.contains("FootParasite"),
+                !production.contains("\n    parasite:") && !production.contains("FootParasite"),
                 "{} still references Attachments.parasite",
                 file.rel
             );

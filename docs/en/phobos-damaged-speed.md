@@ -87,7 +87,7 @@ authored `0.4` is widened from `0.4f32`, not parsed as a binary64 literal.
 - Tests cover the rules lookup, the Phobos-off path, the upper clamp, and the
   fresh Drive target with both a type override and a global fallback.
 
-## Residuals
+## Compatibility notes
 
 - Phobos reads the global scalar on each `RulesClass_Addition` and the type
   value when its class is read. VERA20K resolves the effective rules after the

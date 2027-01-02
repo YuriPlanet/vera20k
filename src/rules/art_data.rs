@@ -975,6 +975,10 @@ pub struct AnimTypeRuntimeConfig {
     /// -1): one-shot `VocClass::PlayAt` cue played by `AnimClass::Start`
     /// (`0x424CF1`) independently of the anim's `StartSound=` handle.
     pub phobos_detached_report: Option<String>,
+    /// Phobos `AnimTypeExt::DetachOnCloak` (`Valueable<bool>`, default true):
+    /// when false, the anim stays attached while its owner cloaks; the Shield
+    /// `IdleAnim.DetachOnCloak` behavior reads this flag.
+    pub phobos_detach_on_cloak: bool,
     /// `AltPalette.ApplyLighting=` (Phobos, default false): selects the lit
     /// shade-count colour-scheme twin (`+1` parity in `ColorScheme::Array`).
     pub phobos_alt_palette_apply_lighting: bool,
@@ -1130,6 +1134,7 @@ impl std::hash::Hash for AnimTypeRuntimeConfig {
             phobos_extra_shadow: _,
             phobos_crater_destroy_tiberium: _,
             phobos_detached_report: _,
+            phobos_detach_on_cloak: _,
             phobos_alt_palette_apply_lighting: _,
             phobos_alt_palette_use_invoker_fallback: _,
             phobos_theater_palette: _,
@@ -1654,6 +1659,7 @@ fn parse_anim_runtime_config(section: &IniSection) -> AnimTypeRuntimeConfig {
         phobos_extra_shadow,
         phobos_crater_destroy_tiberium,
         phobos_detached_report,
+        phobos_detach_on_cloak,
     ) = crate::rules::phobos_switch::phobos_read(|| {
         (
             section.read_phobos_bool("ConstrainFireAnimsToCellSpots", true),
@@ -1683,6 +1689,7 @@ fn parse_anim_runtime_config(section: &IniSection) -> AnimTypeRuntimeConfig {
             section
                 .read_name("DetachedReport", 2048)
                 .map(str::to_ascii_uppercase),
+            section.read_phobos_bool("DetachOnCloak", true),
         )
     });
     // Phobos animation appearance keys (AltPalette lighting/fallback,
@@ -1900,6 +1907,7 @@ fn parse_anim_runtime_config(section: &IniSection) -> AnimTypeRuntimeConfig {
         phobos_extra_shadow,
         phobos_crater_destroy_tiberium,
         phobos_detached_report,
+        phobos_detach_on_cloak,
         phobos_alt_palette_apply_lighting,
         phobos_alt_palette_use_invoker_fallback,
         phobos_theater_palette,
@@ -2285,6 +2293,10 @@ pub struct ArtRegistry {
     kratos: bool,
     /// Fresh AnimType `(Theater, NewTheater)` after the Image and own ART reads.
     pub anim_theater_flags: HashMap<String, (bool, bool)>,
+    /// Uppercase ART sections whose AnimType omits `ShouldUseCellDrawer=`, so
+    /// `[AudioVisual] Anim.ShouldUseCellDrawer=` can seed that constructor
+    /// value through [`Self::apply_phobos_anim_cell_drawer_default`].
+    anim_cell_drawer_unspecified: LookupSet<String>,
     /// Full deterministic Next/Trailer closure reachable from scheduler-owned roots.
     scheduler_anim_types: BTreeSet<String>,
     /// Derived from `anim_runtime_configs`: the keys whose anim, or an anim
@@ -2663,10 +2675,8 @@ fn read_laser_trail_attachments(
                 break;
             };
             let flh = section.read_phobos_coord3(&format!("LaserTrail{slot}.FLH"), [0, 0, 0]);
-            let on_turret = section.read_phobos_bool(
-                &format!("LaserTrail{slot}.IsOnTurret"),
-                false,
-            );
+            let on_turret =
+                section.read_phobos_bool(&format!("LaserTrail{slot}.IsOnTurret"), false);
             attachments.push(LaserTrailAttachment {
                 type_index,
                 flh,
@@ -2689,6 +2699,7 @@ impl ArtRegistry {
         let mut anim_runtime_configs = AnimConfigs::default();
         let mut kratos_anim_keys = Vec::new();
         let mut anim_theater_flags = HashMap::new();
+        let mut anim_cell_drawer_unspecified = LookupSet::default();
         let laser_trails = crate::rules::laser_trail_type::LaserTrailRegistry::from_ini(ini);
 
         for section_name in ini.section_names() {
@@ -2725,8 +2736,7 @@ impl ArtRegistry {
             let y_draw_offset: i32 = section.read_int("YDrawOffset", 0);
             let x_draw_offset: i32 = section.read_int("XDrawOffset", 0);
             let use_turret_shadow: bool = section.read_bool("UseTurretShadow", false);
-            let weapon1_turret_locked: bool =
-                section.read_bool("Weapon1TurretLocked", false);
+            let weapon1_turret_locked: bool = section.read_bool("Weapon1TurretLocked", false);
             let building_anims: Vec<BuildingAnimConfig> = parse_building_anims(section, ini);
             let foundation = section
                 .is_present("Foundation")
@@ -2883,7 +2893,11 @@ impl ArtRegistry {
             if !vera_only {
                 can_hide_things.insert(section_key.clone(), can_hide);
                 occupy_heights.insert(section_key.clone(), occupy_height);
-                anim_runtime_configs.insert(section_name.to_ascii_uppercase(), anim_runtime_config);
+                let anim_key = section_name.to_ascii_uppercase();
+                if !section.is_present("ShouldUseCellDrawer") {
+                    anim_cell_drawer_unspecified.insert(anim_key.clone());
+                }
+                anim_runtime_configs.insert(anim_key, anim_runtime_config);
                 anim_theater_flags.insert(section_key.clone(), (anim_theater, anim_new_theater));
             }
             let (entries, entry_names) = if vera_only {
@@ -3004,6 +3018,7 @@ impl ArtRegistry {
             phobos: false,
             kratos: false,
             anim_theater_flags,
+            anim_cell_drawer_unspecified,
             scheduler_anim_types: BTreeSet::new(),
             anim_types_affecting_play: LookupSet::default(),
             anim_folder_files: BTreeMap::new(),
@@ -3029,6 +3044,7 @@ impl ArtRegistry {
             phobos: false,
             kratos: false,
             anim_theater_flags: HashMap::new(),
+            anim_cell_drawer_unspecified: LookupSet::default(),
             scheduler_anim_types: BTreeSet::new(),
             anim_types_affecting_play: LookupSet::default(),
             anim_folder_files: BTreeMap::new(),
@@ -3280,6 +3296,20 @@ impl ArtRegistry {
             self.phobos = phobos;
             self.kratos = kratos;
             self.refresh_anim_types_affecting_play();
+        }
+    }
+
+    /// Phobos `[AudioVisual] Anim.ShouldUseCellDrawer=` seeds every
+    /// AnimType before its ART section is read; an own key overrides it.
+    pub(crate) fn apply_phobos_anim_cell_drawer_default(&mut self, phobos: bool, default: bool) {
+        if !phobos || default {
+            return;
+        }
+        let keys: Vec<String> = self.anim_cell_drawer_unspecified.iter().cloned().collect();
+        for key in keys {
+            if let Some(config) = self.anim_runtime_configs.get_mut(&key) {
+                config.should_use_cell_drawer = false;
+            }
         }
     }
 
@@ -5837,7 +5867,10 @@ mod deezire_compat_art_tests {
                 .find(|anim| anim.native_slot == slot)
                 .unwrap_or_else(|| panic!("slot {slot} reads"))
         };
-        assert_eq!((slot(4).x, slot(4).y, slot(4).y_sort, slot(4).z_adjust), (-16, -12, 543, 5));
+        assert_eq!(
+            (slot(4).x, slot(4).y, slot(4).y_sort, slot(4).z_adjust),
+            (-16, -12, 543, 5)
+        );
         assert_eq!((slot(17).x, slot(17).y, slot(17).y_sort), (0, -100, 724));
         assert_eq!(slot(7).z_adjust, -50);
         assert_eq!(slot(7).y_sort, 724);
@@ -5900,15 +5933,15 @@ mod deezire_compat_art_tests {
         bank.read_pass(&art, "UNIT", &sounds);
         let bound = bank.bound_sounds(&sounds);
         assert!(
-            bound
-                .iter()
-                .any(|sound| sound.action == 38 && sound.frame == 2 && sound.sound_id == "OreTruckHarvest"),
+            bound.iter().any(|sound| sound.action == 38
+                && sound.frame == 2
+                && sound.sound_id == "OreTruckHarvest"),
             "ShovelSounds binds to the Shovel action: {bound:?}"
         );
         assert!(
-            bound
-                .iter()
-                .any(|sound| sound.action == 36 && sound.frame == 1 && sound.sound_id == "RocketeerCrash"),
+            bound.iter().any(|sound| sound.action == 36
+                && sound.frame == 1
+                && sound.sound_id == "RocketeerCrash"),
             "AirDeathFinishSounds binds to the AirDeathFinish action: {bound:?}"
         );
 

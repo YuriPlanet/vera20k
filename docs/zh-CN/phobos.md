@@ -226,6 +226,22 @@ lang: zh-CN
 - [向自身位置自动开火与复仇武器](phobos-autofire-revenge.md)（`AutoTargetOwnPosition=`、`AutoTargetOwnPosition.Self=`、`RevengeWeapon=`、`RevengeWeapon.AffectsHouse=` 与 `SuppressRevengeWeapons*=`）
 - [运输乘客、开顶射击与共享弹药](phobos-transport-passengers.md)（`PassengerDeletion.*`、`OpenTopped.*`/`OpenTransport.*` 覆盖键、`Ammo.Shared*`、`Passengers.SyncOwner*` 与 `ReloadInTransport`）
 - [上了运输工具的伊文仍保有炸弹](ares-ivan-bomb-abductor.md)（安放者登车后仍记击杀；没有对应的键）
+- [混乱状态单位索敌](phobos-berzerk-targeting.md)（`[CombatDamage] BerzerkTargeting`）
+- [禁止参与基地中心计算](phobos-ignore-for-base-center.md)（`[TechnoType] IgnoreForBaseCenter`）
+- [主动攻击无威胁建筑](phobos-no-threat-buildings.md)（`[General] AutoTarget(.AI).NoThreatBuildings`、`[Weapon] AttackNoThreatBuildings`）
+- [晋升后的装填速度](phobos-veteran-reload.md)（`[General]`/`[TechnoType]` `VeteranReload`、`VeteranEmptyReload`）
+- [低部署优先级](phobos-low-deploy-priority.md)（`[Phobos] PriorityDeployFiltering`、`[TechnoType] LowDeployPriority`）
+- [狂暴任务](phobos-berzerk-mission.md)（`[CombatDamage] BerzerkMission`）
+- [重新计算连发](phobos-recount-burst.md)（`[General]`/`[TechnoType]` `RecountBurst`）
+- [停止装填与停止装弹](phobos-no-rearm.md)（`[General]`/`[TechnoType]` `NoRearm.*`、`NoReload.*`）
+- [晋升动画与乘员晋升](phobos-promote.md)（`[General]`/`[AudioVisual]`/`[TechnoType]` `Promote.*`）
+- [驾驶员被杀时的乘客处理](phobos-driver-killed.md)（`[CombatDamage]`/`[TechnoType]` `DriverKilled.*`）
+- [血量与弹药自动转换](phobos-convert-auto.md)（`[TechnoType]` `Convert.Health.*`、`Ammo.AutoConvert*`）
+- [所属方变化转换](phobos-convert-owner.md)（`[TechnoType]` `Convert.HumanToComputer`、`Convert.ComputerToHuman`）
+- [吞噬泰伯利亚](phobos-tiberium-eater.md)（`[TechnoType]` `TiberiumEater.*`）
+- [出售 EVA 语音](phobos-eva-sold.md)（`[TechnoType]` `EVA.Sold`）
+- [单位创建语音](phobos-voice-created.md)（`[TechnoType]` `VoiceCreated`，`[AudioVisual] IsVoiceCreatedGlobal`）
+- [死亡时掉落箱子](phobos-drop-crate.md)（`[TechnoType]` `DropCrate`）
 
 <a id="reference-only"></a>
 ## 仅供参考

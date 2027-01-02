@@ -53,7 +53,7 @@ zuerst `DestroySound=`, dann ein Listeneintrag über
 `ScenarioClass::Random.RandomRanged(0, size - 1)`. Die Ziehung gehört damit zum
 deterministischen RNG-Strom der Szene. Eine leere Liste zeichnet keine Animation.
 
-## Restpunkte
+## Kompatibilitätshinweise
 
 - `HasDamagedFrames=yes` ändert nur die Standard-Zykluslänge. Der beschädigte
   Frame-Offset und der Zerfallsarm (`TerrainClass_Draw_PickFrame @ 0x0071C1FE`

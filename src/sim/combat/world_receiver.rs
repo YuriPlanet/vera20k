@@ -1888,6 +1888,29 @@ fn commit_entity(
                 break 'receiver;
             }
         }
+        if shield.response_attack
+            && let Some(ping) = receiver_entry_stages::shield_response_attack(
+                &world.substrate.entities,
+                &world.interner,
+                &world.substrate.voxel_anims,
+                &world.terrain_objects,
+                world.map.resolved_terrain.as_ref(),
+                rules,
+                event.target_id,
+            )
+        {
+            under_attack_events.push(ping);
+        }
+        if shield.raise_shield_broken {
+            let context = crate::sim::world::UninitContext::new(rules).with_effects(run.effects());
+            world.dispatch_object_tag_event(
+                event.target_id,
+                600,
+                Some(event.target_id),
+                None,
+                context,
+            );
+        }
         // Wasm module `DamageIncoming` (RFC 0001 appendix 4.5, preview):
         // after the infantry head, Foot's parasite prefix and the Phobos
         // shield, before the Unkillable arm (death prevention), the subject
@@ -2081,9 +2104,24 @@ fn commit_entity(
             // The class setter: Infantry's (`0x0051B1F0`) also resets its
             // action and path head.
             let _ = world.assign_target_represented(target.target_id, None, rules, run.effects());
+            let mission = if rules.phobos() {
+                // Phobos replaces the stock six-byte push Hunt / QueueMission
+                // at `0x701DAE` (`Ext/Techno/Hooks.ReceiveDamage.cpp:543-553`)
+                // with `SetDestination(NULL, false)` (vt+0x480 mode 0, which
+                // keeps the NavQueue) and `QueueMission(BerzerkMission, false)`.
+                let _ = world.assign_destination_keeping_queue(
+                    target.target_id,
+                    None,
+                    rules,
+                    run.effects(),
+                );
+                rules.phobos_globals.berzerk_mission
+            } else {
+                MissionType::Hunt
+            };
             let _ = world.mission_queue_exact(
                 target.target_id,
-                MissionId::from_known(MissionType::Hunt),
+                MissionId::from_known(mission),
                 0,
                 world.session.binary_frame(),
                 &crate::sim::mission::authority::LiveReadyInputProvider { rules },

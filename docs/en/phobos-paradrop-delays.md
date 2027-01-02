@@ -68,7 +68,7 @@ A drop's spacing decides when units land, so the globals and every authored
 type override enter `RuleSet::simulation_config_hash` under
 `phobos-paradrop-delay-v1`. Default values add no tag.
 
-## Residuals
+## Compatibility notes
 
 VERA applies that removal at the `AircraftClass::AI` step, after the object's
 mission dispatch, where native's locomotion edge check runs earlier in the

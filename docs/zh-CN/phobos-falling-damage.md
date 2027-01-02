@@ -54,6 +54,6 @@ Phobos 的 `ObjectClass_Update_FallingDown_ToDead`（`0x5F4021`，`src/Ext/Techn
 - `sim/movement/per_cell.rs` — 单位存活者 `UpdatePosition` 使用的 reason 1（`During`），它跳过 reason 0 和 2 才有的 MCV 展开重试（`UnitClass::Per_Cell_Process @ 0x00739EC0`）。
 - `rules/ruleset/config_hash.rs` — Phobos 启用时，全局和每类型值进入多人规则摘要。
 
-## 残留
+## 兼容说明
 
 - 自定义比例用 binary64 计算，并按 Rust 的饱和浮点转整数规则向零截断。Phobos 使用 binary32 读取和原生 `static_cast<int>`；常见零售数值结果一致，超出整数范围时 VERA 饱和，而不是触发未定义的原生转换。

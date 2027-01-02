@@ -3,6 +3,7 @@
 
 #[cfg(test)]
 use crate::map::entities::EntityCategory;
+use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
@@ -128,6 +129,20 @@ pub(crate) fn phobos_dock_direction(
     PhobosDockDirection::Fallback
 }
 
+/// The aircraft's `LandingDir` step of Phobos `AircraftExt::GetLandingDir`,
+/// used by the production-exit and GrandOpening production queries before
+/// their `PoseDir.Production` fallback.
+pub(crate) fn phobos_type_landing_dir(
+    object: &ObjectType,
+    current_facing: Option<u16>,
+) -> Option<u8> {
+    let dir = object.phobos_landing_dir?;
+    if object.airport_bound || dir >= 0 {
+        return Some(dir as u8);
+    }
+    Some(current_facing.map_or(0, |facing| (facing >> 8) as u8))
+}
+
 /// `AircraftClass::Landing_Direction @ 0x0041B760` (IFlyControl `+0x10`):
 /// the heading an aircraft lands facing, as a 16-bit word. In stock radio
 /// contact (`0x0065AE30`) it is the slot-0 contact's (`0x0065AD40`)
@@ -168,7 +183,12 @@ pub(crate) fn landing_direction(
         .and_then(|id| entities.get(id));
     let stock = || -> u16 {
         if let Some(contact) = contact {
-            return dir8(entities.body_facing_current(contact.stable_id(), frame).expect("live contact")).wrapping_shl(13);
+            return dir8(
+                entities
+                    .body_facing_current(contact.stable_id(), frame)
+                    .expect("live contact"),
+            )
+            .wrapping_shl(13);
         }
         if entity
             .passenger_role()
@@ -224,7 +244,10 @@ pub(crate) fn landing_direction(
         // `DirType` is the high byte of the 16-bit facing, not stock's
         // three-bit octant.
         if !contact.category().is_structure() && !airport_bound {
-            return entities.body_facing_current(contact.stable_id(), frame).expect("live contact") & 0xFF00;
+            return entities
+                .body_facing_current(contact.stable_id(), frame)
+                .expect("live contact")
+                & 0xFF00;
         }
     }
 
@@ -236,7 +259,10 @@ pub(crate) fn landing_direction(
         // AirportBound=false and LandingDir < 0: land on the current heading.
         // `GetDir()` quantizes PrimaryFacing to its direction byte; the raw
         // 16-bit word can carry lower bits, so mask it like the DirType cast.
-        return entities.body_facing_current(entity.stable_id(), frame).expect("live aircraft") & 0xFF00;
+        return entities
+            .body_facing_current(entity.stable_id(), frame)
+            .expect("live aircraft")
+            & 0xFF00;
     }
 
     // Phobos `GetLandingDir` has two defaults. A field landing (no dock or
@@ -303,7 +329,8 @@ mod tests {
         pad.set_type_ref_for_test(pad_ref);
         pad.seldom.radio_contacts.set_capacity(2);
         sim.substrate.entities.insert(plane);
-        *sim.substrate.entities.body_facing_mut_for_test(1).unwrap() = FacingClass::new(body_facing, 4);
+        *sim.substrate.entities.body_facing_mut_for_test(1).unwrap() =
+            FacingClass::new(body_facing, 4);
         sim.substrate.entities.insert(pad);
         sim
     }
@@ -344,9 +371,7 @@ mod tests {
             "the global docking default is a Phobos input"
         );
         assert!(!rules.general.aircraft_docking_dir_default_to_pose_dir);
-        assert!(
-            !object(&rules, "PAD").phobos_aircraft_docking_dir_default_to_pose_dir(false)
-        );
+        assert!(!object(&rules, "PAD").phobos_aircraft_docking_dir_default_to_pose_dir(false));
         rules.install_art_data(ArtRegistry::from_ini(&IniFile::from_str(
             "[PAD]\nAircraftDockingDir.DefaultToPoseDir=yes\n",
         )));
@@ -494,6 +519,28 @@ mod tests {
         assert_eq!(pad.phobos_aircraft_docking_dir(Some(1)), Some(44));
         assert_eq!(pad.phobos_aircraft_docking_dir(Some(2)), Some(9));
         assert_eq!(pad.phobos_aircraft_docking_dir(None), Some(9));
+    }
+
+    /// Production exits and GrandOpening take the type's `LandingDir` before
+    /// `PoseDir.Production`; a negative value keeps the current heading unless
+    /// the type is airport-bound, which masks the value to a direction byte.
+    #[test]
+    fn production_landing_dir_precedes_pose_default() {
+        let explicit = rules(7, "AirportBound=no\nLandingDir=23\n", "");
+        assert_eq!(
+            phobos_type_landing_dir(object(&explicit, "PLANE"), Some(99 << 8)),
+            Some(23)
+        );
+        let current = rules(7, "AirportBound=no\nLandingDir=-1\n", "");
+        assert_eq!(
+            phobos_type_landing_dir(object(&current, "PLANE"), Some(99 << 8)),
+            Some(99)
+        );
+        let airport = rules(7, "AirportBound=yes\nLandingDir=-1\n", "");
+        assert_eq!(
+            phobos_type_landing_dir(object(&airport, "PLANE"), Some(99 << 8)),
+            Some(255)
+        );
     }
 
     #[test]

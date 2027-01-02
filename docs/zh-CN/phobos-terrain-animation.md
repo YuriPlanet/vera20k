@@ -31,7 +31,7 @@ DestroySound=TERRDIE               ; 摧毁时播放的 VocClass 条目
 
 摧毁时，标准 `TerrainClass_TakeDamage_NowDead_Add @ 0x0071BB2C` 路径调用 `PlayDestroyEffects`：先播放 `DestroySound=`，再由 `ScenarioClass::Random.RandomRanged(0, size - 1)` 选择列表中的一项，因此抽取属于场景的确定性 RNG 流。空列表不播放动画。
 
-## 残留
+## 兼容说明
 
 - `HasDamagedFrames=yes` 在本页只影响默认循环长度；受损帧偏移、崩解帧分支（`TerrainClass_Draw_PickFrame @ 0x0071C1FE` 与 `TerrainClass_AI_Crumbling @ 0x0071C812`）以及 `HasCrumblingFrames=`/`CrumblingSound=` 属于[地形对象的损伤帧、倒塌动画与可通行/可建造](phobos-terrain-objects.md)。
 - `AnimationLength=0` 是允许读入的整数，但无法构成可用循环；请视为不支持的自定义数据。

@@ -222,8 +222,13 @@ pub(crate) fn house_added_to_game(
     let owner = entity.owner();
     let category = entity.category();
     let nominal_survivor = entities.nominal_survivor(stable_id);
+    let object = interner.object_type(entity.type_ref(), rules);
     if let Some(house) = houses.get_mut(&owner) {
-        house.add_to_game_tracking(entity, nominal_survivor);
+        let factors = object.map_or_else(
+            || house.cost_factors(),
+            |object| house.cost_factors_for(object),
+        );
+        house.add_to_game_tracking(entity, &factors, nominal_survivor);
         if category.is_structure() {
             let drain = power_system::building_power_drain(entity, status, rules, interner);
             power_states.house_mut(owner).add_building_drain(drain);
@@ -289,6 +294,7 @@ pub(crate) fn begin_house_removed_from_game(
 /// Deactivates and EVA line drained.
 pub(crate) fn finish_house_removed_from_game(
     entities: &mut EntityStore,
+    interner: &StringInterner,
     houses: &mut Houses,
     power_states: &mut PowerStates,
     stable_id: u64,
@@ -301,7 +307,11 @@ pub(crate) fn finish_house_removed_from_game(
     if let Some(entity) = entities.get(stable_id)
         && let Some(house) = houses.get_mut(&owner)
     {
-        house.remove_from_game_tracking(entity);
+        let factors = interner.object_type(entity.type_ref(), rules).map_or_else(
+            || house.cost_factors(),
+            |object| house.cost_factors_for(object),
+        );
+        house.remove_from_game_tracking(entity, &factors);
     }
     // When the money takes its Ares form (`RuleSet::ares_form`): the
     // building's store leaves the House's (`0x00502801..0x00502821`,
@@ -1493,6 +1503,7 @@ impl Simulation {
             self.apply_call_follow_ups(rules, effects);
             finish_house_removed_from_game(
                 &mut self.substrate.entities,
+                &self.interner,
                 &mut self.houses,
                 &mut self.power_states,
                 stable_id,
@@ -1532,6 +1543,12 @@ impl Simulation {
             stable_id,
             new_owner,
         );
+        // `0x7015C9`'s Foot arm runs before the caller's tracking work: a
+        // human<->computer change converts the Foot through the old type's
+        // keys and fixes its mission, with the old owner still installed.
+        if rules.phobos() {
+            self.phobos_convert_on_owner_change(stable_id, new_owner, rules, effects);
+        }
         phobos_tracking_change_owner(
             &self.substrate.entities,
             &self.substrate.phobos_limbo_control,

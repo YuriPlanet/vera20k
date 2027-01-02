@@ -65,8 +65,8 @@ use selection::{
 };
 #[cfg(all(test, tests_app_input_d_z))]
 use unit_orders::{
-    deploy_key_command, deploy_key_commands, queue_area_guard_orders, queue_scatter_orders,
-    queue_stop_orders,
+    deploy_key_command, deploy_key_commands, deploy_key_commands_filtered, queue_area_guard_orders,
+    queue_scatter_orders, queue_stop_orders,
 };
 pub use unit_orders::{
     Deployment, panel_deployment, queue_deploy_undeploy_for_selected, queue_guard_for_selected,

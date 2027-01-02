@@ -36,11 +36,10 @@ FactoryPlant.MaxCount=-1              ; 整数，默认 -1（无限制）
 - Phobos 的 `BuildingClass_Captured_FactoryPlant1/2`（`0x448A31`、`0x449149`，`Hooks.cpp:452-495`）在换主时把它从旧 House 移除并加入新 House。
 - Phobos 的 `TechnoTypeClass_CostOf_FactoryPlant`（`0x711F39`）和 `TechnoTypeClass_RefundAmount_FactoryPlant`（`0x711FDF`，`src/Ext/TechnoType/Hooks.cpp:98-124`）在原生造价/退款公式读取前，把栈上的 FactoryPlant 系数乘以 `HouseExt::GetRestrictedFactoryPlantMult`。
 - `GetRestrictedFactoryPlantMult`（`src/Ext/House/Body.cpp:560-609`）按顺序遍历受限列表，按 `ArrayIndex` 应用 `FactoryPlant.MaxCount`，检查 `AllowTypes`/`DisallowTypes`，乘上对应的 `*CostBonus`，最后返回 `1.0 - (1.0 - mult) * TechnoTypeExt::FactoryPlant_Multiplier`。
-- VERA 把规则保存在 `ObjectType`（`exclude_from_multiple_factory_bonus`、`factory_plant_allow_types`、`factory_plant_disallow_types`、`factory_plant_max_count`），把受限列表保存在 `HouseBaseState::restricted_plants`，把按目标的系数保存在 `HouseCostFactors::restricted_factory_plant`。`Simulation::cost_of`、`type_refund`、击杀经验造价和退款路径都通过 `HouseState::cost_factors_for(object)` 取系数，因此同一个系数会进入所有生产价格。
+- VERA 把规则保存在 `ObjectType`（`exclude_from_multiple_factory_bonus`、`factory_plant_allow_types`、`factory_plant_disallow_types`、`factory_plant_max_count`），把受限列表保存在 `HouseBaseState::restricted_plants`，把按目标的系数保存在 `HouseCostFactors::restricted_factory_plant`。`Simulation::cost_of`、`type_refund`、击杀经验造价和退款路径都通过 `HouseState::cost_factors_for(object)` 取系数，因此同一个系数会进入所有生产价格。House 武力值在加入与移除时同样使用按目标的系数；RA2 基地防御造价权重则按 game.exe `Cost_Of` 只使用国家系数。
 
-## 残留
+## 兼容说明
 
 - `FactoryPlant.MaxCount` 只统计受限列表。非受限工厂仍按普通 House+140 系数累计，不受该键限制。
 - Phobos 的 `FactoryPlant_Multiplier` 存储为 `float`；VERA 的 Ares 字段是 binary64，在最终公式中收窄到 binary32。收窄丢失低位时，结果可能与 Phobos 相差一个 f32 ulp。
 - `FactoryPlant.AllowTypes` 或 `DisallowTypes` 中未注册的科技类型永远不会匹配，该工厂对该目标不产生效果。
-- RA2 AI 基地防御的造价权重和 House 武力值统计仍使用目标类型确定前抓取的 House 宽系数。受限工厂因此会影响玩家价格、退款和击杀经验，但不影响这两项 AI 统计。

@@ -118,3 +118,163 @@ fn promotion_event_carries_the_promoted_objects_type() {
     types.sort();
     assert_eq!(types, ["DEFAULT", "HERO", "SILENT"]);
 }
+
+/// Phobos `Promote.VeteranAnimation=`/`Promote.EliteAnimation=`: the type
+/// list replaces the `[AudioVisual]` fallback per tier; the first sample is
+/// silent, a veteran crossing plays the veteran list and an elite crossing
+/// plays the elite list, each attached to the promoted object.
+#[test]
+fn promote_animation_plays_on_rank_crossing_with_type_and_global_lists() {
+    let mut rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+        "[General]\nPhobos=yes\nVeteranCombat=1.0\n\
+         [Countries]\n0=Americans\n1=Russians\n2=Civilian\n\
+         [Sides]\n0=Americans\n1=Russians\n2=Civilian\n\
+         [Americans]\nSide=Americans\n[Russians]\nSide=Russians\n\
+         [Civilian]\nSide=Civilian\n\
+         [AudioVisual]\nPromote.VeteranAnimation=GV\nPromote.EliteAnimation=GE\n\
+         [InfantryTypes]\n0=GLOBAL\n1=TYPED\n\
+         [GLOBAL]\nStrength=100\nSpeed=4\n\
+         [TYPED]\nStrength=100\nSpeed=4\n\
+         Promote.VeteranAnimation=TV\nPromote.EliteAnimation=TE\n\
+         [Animations]\n0=GV\n1=GE\n2=TV\n3=TE\n\
+         [GV]\nLoopCount=1\nRate=450\n\
+         [GE]\nLoopCount=1\nRate=450\n\
+         [TV]\nLoopCount=1\nRate=450\n\
+         [TE]\nLoopCount=1\nRate=450\n",
+    ))
+    .expect("promote animation rules");
+    let mut art = crate::rules::art_data::ArtRegistry::from_ini(&IniFile::from_str(
+        "[GV]\nEnd=10\n[GE]\nEnd=10\n[TV]\nEnd=10\n[TE]\nEnd=10\n",
+    ));
+    for name in ["GV", "GE", "TV", "TE"] {
+        art.bind_anim_frame_count_for_test(name, 10);
+    }
+    rules.replace_art_registry_for_test(art);
+    assert!(
+        !rules.ares(),
+        "promotion fixture stays on the stock/Phobos arm"
+    );
+    assert!(rules.phobos());
+    assert_eq!(rules.phobos_promote_globals.veteran_animation, ["GV"]);
+    assert_eq!(rules.phobos_promote_globals.elite_animation, ["GE"]);
+    assert!(rules.has_anim_type("GV"));
+    assert!(rules.has_anim_type("TV"));
+    assert!(
+        rules
+            .object("GLOBAL")
+            .unwrap()
+            .phobos_promote_veteran_animation
+            .is_empty()
+    );
+    let typed = rules.object("TYPED").unwrap();
+    assert_eq!(typed.phobos_promote_veteran_animation, ["TV"]);
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x50_AA_01);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let global = sim
+        .spawn_object("GLOBAL", "Americans", 10, 10, 0, &rules)
+        .expect("global unit");
+    let typed = sim
+        .spawn_object("TYPED", "Americans", 12, 10, 0, &rules)
+        .expect("typed unit");
+    sim.object_ai_stage(Some(&rules));
+    assert_eq!(sim.anims().count(), 0, "first sample stays silent");
+
+    let spawned_for = |sim: &Simulation, owner: u64| -> Vec<String> {
+        sim.anims()
+            .filter(|(_, anim)| anim.owner_entity() == Some(owner))
+            .map(|(_, anim)| sim.interner.resolve(anim.type_id()).to_owned())
+            .collect()
+    };
+
+    for id in [global, typed] {
+        sim.substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .veterancy
+            .set_veteran();
+    }
+    sim.object_ai_stage(Some(&rules));
+    assert_eq!(spawned_for(&sim, global), ["GV"]);
+    assert_eq!(spawned_for(&sim, typed), ["TV"]);
+    for id in [global, typed] {
+        assert!(
+            sim.anims()
+                .filter(|(_, anim)| anim.owner_entity() == Some(id))
+                .all(|(_, anim)| anim.invoker() == Some(id)),
+            "SetInvoker(pThis, pThis->Owner) makes the promoted object the anim invoker"
+        );
+    }
+
+    for id in [global, typed] {
+        sim.substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .veterancy
+            .set_elite();
+    }
+    sim.object_ai_stage(Some(&rules));
+    assert_eq!(spawned_for(&sim, global), ["GV", "GE"]);
+    assert_eq!(spawned_for(&sim, typed), ["TV", "TE"]);
+}
+
+/// Phobos hooks the Ares promotion call (`Hooks.Ares.cpp:75-80, 531, 667`),
+/// so an Ares rank update plays the same tier animation on a sampled crossing.
+#[test]
+fn promote_animation_plays_on_ares_rank_crossing() {
+    let mut rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+        "[General]\nAres=yes\nPhobos=yes\nVeteranCombat=1.0\n\
+         [Countries]\n0=Americans\n1=Russians\n2=Civilian\n\
+         [Sides]\n0=Americans\n1=Russians\n2=Civilian\n\
+         [Americans]\nSide=Americans\n[Russians]\nSide=Russians\n\
+         [Civilian]\nSide=Civilian\n\
+         [AudioVisual]\nPromote.VeteranAnimation=GV\nPromote.EliteAnimation=GE\n\
+         [InfantryTypes]\n0=HERO\n\
+         [HERO]\nStrength=100\nSpeed=4\n\
+         [Animations]\n0=GV\n1=GE\n\
+         [GV]\nLoopCount=1\nRate=450\n\
+         [GE]\nLoopCount=1\nRate=450\n",
+    ))
+    .expect("Ares promote animation rules");
+    let mut art = crate::rules::art_data::ArtRegistry::from_ini(&IniFile::from_str(
+        "[GV]\nEnd=10\n[GE]\nEnd=10\n",
+    ));
+    for name in ["GV", "GE"] {
+        art.bind_anim_frame_count_for_test(name, 10);
+    }
+    rules.replace_art_registry_for_test(art);
+    assert!(rules.ares());
+    assert!(rules.phobos());
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x50_AB_01);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let hero = sim
+        .spawn_object("HERO", "Americans", 10, 10, 0, &rules)
+        .expect("hero unit");
+    sim.object_ai_stage(Some(&rules));
+    assert_eq!(sim.anims().count(), 0, "first sample stays silent");
+    let spawned_for = |sim: &Simulation| -> Vec<String> {
+        sim.anims()
+            .filter(|(_, anim)| anim.owner_entity() == Some(hero))
+            .map(|(_, anim)| sim.interner.resolve(anim.type_id()).to_owned())
+            .collect()
+    };
+    sim.substrate
+        .entities
+        .get_mut(hero)
+        .unwrap()
+        .veterancy
+        .set_veteran();
+    sim.object_ai_stage(Some(&rules));
+    assert_eq!(spawned_for(&sim), ["GV"]);
+    sim.substrate
+        .entities
+        .get_mut(hero)
+        .unwrap()
+        .veterancy
+        .set_elite();
+    sim.object_ai_stage(Some(&rules));
+    assert_eq!(spawned_for(&sim), ["GV", "GE"]);
+}

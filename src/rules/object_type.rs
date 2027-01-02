@@ -42,6 +42,7 @@ mod reader;
 
 pub use phobos_drop_pod::PhobosDropPod;
 pub use phobos_drop_pod::ResolvedDropPod;
+pub(crate) use reader::read_phobos_anim_vector;
 
 use crate::rules::threat_coefficients;
 
@@ -1153,6 +1154,15 @@ pub struct ObjectType {
     /// Phobos `TechnoTypeExt::OpenTopped_DecloakToFire`; `None` inherits
     /// `[General] OpenTopped.DecloakToFire`.
     open_topped_decloak_to_fire: Option<bool>,
+    /// Phobos `TechnoTypeExt::OpenTopped_FireWhileMoving`; `None` inherits
+    /// `[General] OpenTopped.FireWhileMoving`.
+    open_topped_fire_while_moving: Option<bool>,
+    /// Phobos `TechnoTypeExt::OpenTopped_FireWhileMoving_BasedOnDestination`;
+    /// `None` inherits `[General] OpenTopped.FireWhileMoving.BasedOnDestination`.
+    open_topped_fire_while_moving_based_on_destination: Option<bool>,
+    /// Phobos `TechnoTypeExt::OpenTransport_FireWhileMoving`; `None` inherits
+    /// `[General] OpenTransport.FireWhileMoving`.
+    open_transport_fire_while_moving: Option<bool>,
     /// Phobos `TechnoTypeExt::OpenTransport_RangeBonus`
     /// (`OpenTransport.RangeBonus=` on the passenger); `None` inherits
     /// `[CombatDamage] OpenTransport.RangeBonus=`.
@@ -1554,6 +1564,76 @@ pub struct ObjectType {
     /// Phobos `NoQueueUpToEnter.BoardDistance=` (`Nullable<int>`): this
     /// transport type's boarding radius; `None` inherits `[General]`.
     pub phobos_no_queue_up_to_enter_board_distance: Option<i32>,
+    /// Phobos `IgnoreForBaseCenter=` (`Valueable<bool>`, default no): excludes
+    /// this TechnoType from House base-centre calculations and the opening
+    /// view's starting-techno scan (`Ext/House/Hooks.cpp:94-120`).
+    pub phobos_ignore_for_base_center: bool,
+    /// Phobos `NoRearm.UnderEMP=`, `NoRearm.Temporal=`, `NoReload.UnderEMP=`
+    /// and `NoReload.Temporal=` (`Ext/TechnoType/Body.cpp:1054-1057`,
+    /// `Nullable<bool>`): hold the rearm / ammo-reload timers while EMP'd or
+    /// deactivated, or while held by a Temporal weapon.
+    pub phobos_no_rearm_under_emp: Option<bool>,
+    pub phobos_no_rearm_temporal: Option<bool>,
+    pub phobos_no_reload_under_emp: Option<bool>,
+    pub phobos_no_reload_temporal: Option<bool>,
+    /// Phobos `RecountBurst=` (`Ext/TechnoType/Body.cpp:1031`,
+    /// `Nullable<bool>`): unset falls back to `[General] RecountBurst=`.
+    pub phobos_recount_burst: Option<bool>,
+    /// Phobos `LowDeployPriority=` (`Ext/TechnoType/Body.cpp:767`, default
+    /// `no`): the deploy key skips this type when the selection's priority
+    /// outranks it and `[Phobos] PriorityDeployFiltering=yes`.
+    pub phobos_low_deploy_priority: bool,
+    /// Phobos `HighDeployPriority=` (`Ext/TechnoType/Body.cpp:769`, default
+    /// `no`): raises the multi-object selection priority so only high-priority
+    /// types deploy while `[Phobos] PriorityDeployFiltering=yes`.
+    pub phobos_high_deploy_priority: bool,
+    /// Phobos `DeployForbidTypes=` (`Ext/TechnoType/Body.cpp:770`,
+    /// `ValueableVector<TechnoTypeClass*>`): in a multi-object selection, this
+    /// type skips its deploy event when any selected object has one of these
+    /// types, regardless of `PriorityDeployFiltering`. Names are resolved
+    /// against the complete type list and stored in canonical spelling.
+    pub phobos_deploy_forbid_types: Vec<String>,
+    /// Phobos `VeteranReload=` (`Ext/TechnoType/Body.cpp:1062`,
+    /// `Nullable<double>`): reload duration multiplier for a promoted object
+    /// holding the `RELOAD` ability; `None` inherits `[General] VeteranReload=`.
+    pub phobos_veteran_reload: Option<f64>,
+    /// Phobos `VeteranEmptyReload=` (`Ext/TechnoType/Body.cpp:1063`,
+    /// `Nullable<double>`): the same multiplier for an empty clip holding
+    /// `EMPTY_RELOAD`; `None` inherits `[General] VeteranEmptyReload=`. Both
+    /// global and type unset fall back to `VeteranReload`.
+    pub phobos_veteran_empty_reload: Option<f64>,
+    /// Phobos `Promote.IncludeSpawns=` (`Ext/TechnoType/Body.cpp:800`,
+    /// `Nullable<bool>`): unset falls back to `[General] Promote.IncludeSpawns=`.
+    pub phobos_promote_include_spawns: Option<bool>,
+    /// Phobos `Promote.VeteranAnimation=` (`Ext/TechnoType/Body.cpp:1128`,
+    /// `ValueableVector<AnimTypeClass*>`): a non-empty list replaces the
+    /// `[AudioVisual] Promote.VeteranAnimation=` fallback for this type.
+    pub phobos_promote_veteran_animation: Vec<String>,
+    /// Phobos `Promote.EliteAnimation=` (`Ext/TechnoType/Body.cpp:1129`,
+    /// `ValueableVector<AnimTypeClass*>`): a non-empty list replaces the
+    /// `[AudioVisual] Promote.EliteAnimation=` fallback for this type.
+    pub phobos_promote_elite_animation: Vec<String>,
+    /// Phobos `DriverKilled.KeptPassengers=` / `.KillPassengers=`
+    /// (`Ext/TechnoType/Body.cpp:969-970`), consumed by the driver-change
+    /// passenger pass.
+    pub phobos_driver_killed: crate::rules::phobos_driver_killed::PhobosDriverKilled,
+    /// Phobos `Convert.Health*` and `Ammo.AutoConvert*`
+    /// (`Ext/TechnoType/Body.cpp:1155,1193-1197`): a Foot converts when its
+    /// health ratio or instance ammo enters the configured band.
+    pub phobos_convert: crate::rules::phobos_convert::PhobosConvert,
+    /// Phobos `EVA.Sold` (`Ext/TechnoType/Body.cpp:844`): unset keeps the
+    /// stock sale line, `Some(None)` is explicit silence, and
+    /// `Some(Some(name))` replaces the cue. `None` when absent or Phobos is
+    /// off; `RuleSet::bind_type_eva_references` canonicalizes the name
+    /// against the fixed EVA catalog.
+    pub phobos_eva_sold: Option<Option<String>>,
+    /// Phobos `TechnoTypeExt` keys owned by
+    /// [`crate::rules::phobos_techno_extras::PhobosTechnoExtras`].
+    pub phobos_techno_extras: crate::rules::phobos_techno_extras::PhobosTechnoExtras,
+    /// Phobos `TechnoTypeExt::TiberiumEaterType`: retained across Rules passes
+    /// from `TiberiumEater.TransDelay` by the type reader and published here
+    /// only while Phobos plays.
+    pub phobos_tiberium_eater: Option<crate::rules::phobos_tiberium_eater::PhobosTiberiumEaterType>,
 
     // -- Phobos custom Chrono/Teleport settings --
     /// Phobos `TechnoTypeExt::WarpOut` (`ValueableVector<AnimTypeClass*>`):

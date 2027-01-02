@@ -1916,6 +1916,8 @@ fn apply_sidebar_action_inner(
         }
         SidebarAction::Deploy => {
             let mut sounds = UiSounds::default();
+            let priority_deploy_filtering =
+                match_state.match_presentation.priority_deploy_filtering();
             let (input, match_audio, mut bus) = match_state.input_command_bus(
                 platform,
                 renderer,
@@ -1925,7 +1927,14 @@ fn apply_sidebar_action_inner(
                 shell_rules,
                 settings,
             );
-            queue_deploy_undeploy_for_selected(input, &mut bus, match_audio, strings, &mut sounds);
+            queue_deploy_undeploy_for_selected(
+                input,
+                &mut bus,
+                match_audio,
+                strings,
+                &mut sounds,
+                priority_deploy_filtering,
+            );
             play_ui_sounds(
                 crate::app::shell_rules::active_rules(
                     rules_source,

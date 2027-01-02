@@ -38,7 +38,7 @@ Phobos 在 `AircraftExt::PlaceReinforcementAircraft`（`src/Ext/Aircraft/Body.cp
 - `sim/superweapon/paradrop.rs` 与 `sim/world/airstrike_aircraft.rs` — 侦察机、伞兵和空袭共用的生成调用方。
 - `rules/ruleset/config_hash.rs` — Phobos 对局中由 `phobos-reinforcement-aircraft-edge-v1` 哈希新边缘键；原有的 `phobos-reinforcement-aircraft-spawn-v1` 保持旧形状。
 
-## 残留
+## 兼容说明
 
 - 距离使用零售正弦/余弦表与 x87 截断，而不是 Phobos 的 C++ `Math::cos`/`Math::sin`；两种舍入路径不一致时，坐标可能相差一个 lepton。
 - 高度与目标朝向在 Unlimbo 成功之后应用。被拒绝的 Ares 飞机仍留在 limbo，与原版路径一致。

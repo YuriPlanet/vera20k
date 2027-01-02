@@ -121,15 +121,10 @@ Unkraut hinzu.
   Typs und ruft für die Entladung eines Fahrzeugs
   `src/sim/ares_tiberium_storage.rs::phobos_store_tiberium` auf.
 
-## Restpunkte
+## Kompatibilitätshinweise
 
 - VERA hält ganze Ballen, wo native Speichermengen Floats sind; ein positiver
   `HarvesterDumpAmount=` unter 1 entlädt daher einen ganzen Ballen pro Vorgang.
-- `Harvester.CanGuardArea.RequireTarget=` nutzt den passiven Greatest-Threat-Scan
-  mit Area-Guard-Maske, aber ohne die aufruf-lokalen Sichtlinien- und
-  Nebeleingaben von `Target_And_Estimate_Damage`.
-- `DefaultToGuardArea=` und `Anim.ShouldUseCellDrawer=` aus demselben
-  Phobos-Abschnitt sind nicht portiert.
 - VERA lehnt einen außerhalb des Bereichs liegenden `Storage.TiberiumIndex=`
   oder eine Quelle bzw. ein Ziel mit Wert 0 ab und behält den ursprünglichen
   Slot; Phobos prüft diese Werte nicht.

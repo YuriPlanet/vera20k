@@ -35,8 +35,8 @@ Nonprovocative=false               ; 布尔值
 伤害本身不变：掉血、死亡以及检查实际伤害的触发器仍照常运行。弹头只抑制警报、
 AI 防御响应、报告、attacked 触发器事件和自动报复。手动指令和脚本攻击仍然有效。
 
-## 残余差异
+## 说明
 
 Ares 的 EMP 警告有意不抑制（Phobos 也不抑制）。VERA20K 没有需要抑制的
-CombatAlert 路径。ShieldClass 的 `ResponseAttack` 路径尚未实现；在未启用护盾时，
-上述响应路径就是完整覆盖范围。
+CombatAlert 路径。`ShieldClass::ResponseAttack` 路径同样会被抑制：`Nonprovocative=yes`
+弹头的护盾吸收包不会发出建筑受袭或矿车受袭响应。

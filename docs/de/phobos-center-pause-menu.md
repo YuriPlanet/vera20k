@@ -32,6 +32,6 @@ Quelle: der `[Sidebar]` eingelesene `src/Phobos.INI.cpp` (Standard `false`) und 
 - `app/loading/init_helpers.rs` – liest den Schalter neben den Superwaffen-Seitenleisteneinstellungen aus derselben Datei.
 - `app/frontend/skirmish_shell_render/in_game_shell.rs` – wendet es an, wenn ein aktives Spiel-Shell angelegt wird, sodass das Pausenmenü, die Spielsteuerung, Abbruch und Diplomatie alle die Platzierungsfarben `0x72F540` teilen.
 
-## Reste
+## Kompatibilitätshinweise
 
 - Der Hintergrund wird immer noch auf den gesamten Rahmen beschränkt, während `0x72F540` ihn zeichnet: Kunst, die breiter als das Schlachtfeld ist, verläuft unter der rechten Spalte, die danach malt, anstatt am Rand der Spalte abgeschnitten zu werden.

@@ -1420,11 +1420,20 @@ pub fn mission_guard(
     if combat_weapon::is_armed(entity, obj, &substrate.entities, rules, interner) {
         let empty_garrison = obj.can_be_occupied && entity.passenger_role().occupants().is_empty();
         let has_target = substrate.entities.attack_target_of(id).is_some();
+        let active_superweapon = crate::sim::superweapon::building_first_active_sw_idx(
+            &substrate.entities,
+            interner,
+            houses,
+            rules,
+            entity.owner(),
+            obj,
+        )
+        .is_some();
         if let Some(entity) = substrate.entities.get_mut(id) {
             // `0x00449701`.
             entity.mission_leaf.set_building_ready_latch(1);
         }
-        if !obj.emp_pulse_cannon && !empty_garrison && has_target {
+        if !obj.emp_pulse_cannon && !active_superweapon && !empty_garrison && has_target {
             queue_and_commence(
                 &mut *substrate,
                 interner,

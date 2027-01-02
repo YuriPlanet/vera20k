@@ -622,6 +622,20 @@ impl SoundRegistry {
         })
     }
 
+    /// Phobos `NullableIdx<VocClass>::Read` (`Utilities/TemplateDef.h:1922`):
+    /// registered names resolve to the fixed catalog id, `none`/`<none>` and
+    /// blank values store native `-1` (`Some(None)`), and missing or unknown
+    /// names retain the previous pass's state.
+    pub(crate) fn read_phobos_nullable_reference(
+        &self,
+        section: Option<&IniSection>,
+        key: &str,
+    ) -> Option<Option<String>> {
+        section?.read_phobos_nullable_index_presence(key, None, |name| {
+            self.resolve_nullable_reference(name)
+        })
+    }
+
     /// Ares NullableIdx<Voc>1000E9D0: ReadString2048, FindIndex7514D0
     /// through1000D520, then none only if lookup failed. A registered name
     /// spelled `none` is still a cue. Unset and explicit -1 stay distinct.
@@ -1287,6 +1301,28 @@ impl EvaRegistry {
     /// `VoxClass::PlayEVA`'s `stricmp` scan: the entry for an event name.
     pub fn entry(&self, event_name: &str) -> Option<&EvaEntry> {
         self.entry_by_index(self.index_of(event_name)?)
+    }
+
+    /// Phobos `NullableIdx<VoxClass>::Read` (`Utilities/TemplateDef.h:1922`):
+    /// every projected rules pass resolves its trimmed string with
+    /// `VoxClass::FindIndex` first, then `INIClass::IsBlank` (`none`/`<none>`)
+    /// stores native `-1`. An unknown name logs a parse failure and keeps the
+    /// previous pass's state, so `Some(None)` is silence, `Some(Some(name))`
+    /// is a registered `[DialogList]` identity, and `None` stays unset.
+    pub(crate) fn read_phobos_nullable_reference(
+        &self,
+        section: Option<&IniSection>,
+        key: &str,
+    ) -> Option<Option<String>> {
+        section?.read_phobos_nullable_index_presence(key, None, |name| {
+            if let Some(entry) = self.entry(name) {
+                Some(Some(entry.name.clone()))
+            } else if crate::rules::ini_parser::is_native_none_type_name(name) {
+                Some(None)
+            } else {
+                None
+            }
+        })
     }
 
     /// VoxClass::FindIndex753250. The action reader's operand is not trimmed;

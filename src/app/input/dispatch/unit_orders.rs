@@ -393,6 +393,7 @@ pub fn queue_deploy_undeploy_for_selected(
     match_audio: &mut MatchAudioState,
     strings: &Strings,
     sounds: &mut UiSounds,
+    priority_deploy_filtering: bool,
 ) {
     input.cancel_unit_target();
     let selected_ids = selected_stable_ids_in_order(
@@ -416,7 +417,13 @@ pub fn queue_deploy_undeploy_for_selected(
             return;
         };
         let local_owner = sim.interner().get(&owner);
-        deploy_key_commands(sim, bus.rules(), &selected_ids, local_owner)
+        deploy_key_commands_filtered(
+            sim,
+            bus.rules(),
+            &selected_ids,
+            local_owner,
+            priority_deploy_filtering,
+        )
     };
     // Selection730AF0 sends DEPLOY9 through Techno6FFE00. During
     // Planning Mode that reaches639FD0 and the NoDeploy refusal at638238,
@@ -481,6 +488,26 @@ pub(super) fn deploy_key_commands(
     selection: &[u64],
     local_owner: Option<crate::sim::intern::InternedId>,
 ) -> Vec<Command> {
+    deploy_key_commands_filtered(sim, rules, selection, local_owner, false)
+}
+
+/// [`deploy_key_commands`] with the client switch for the Phobos
+/// `ProcessDeployCommand_DeployFilter` hook at `0x730D0F`
+/// (`Ext/Techno/Hooks.Misc.cpp:941-993`): for a multi-object selection, the
+/// whole raw selection gives every selected techno's `HighDeployPriority` /
+/// `LowDeployPriority` rank (high 1, normal 0, all-low -1). `DeployForbidTypes`
+/// always blocks an object when any selected type, including its own type, is
+/// listed. With
+/// `[Phobos] PriorityDeployFiltering=yes`, a high rank deploys only
+/// high-priority objects and any non-negative rank drops low-priority objects.
+/// A single-object selection is never filtered.
+pub(super) fn deploy_key_commands_filtered(
+    sim: &crate::sim::world::Simulation,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    selection: &[u64],
+    local_owner: Option<crate::sim::intern::InternedId>,
+    priority_deploy_filtering: bool,
+) -> Vec<Command> {
     let control = sim.control_projection();
     let selected = selection.iter().copied().filter(|id| {
         !sim.session().has_custom_control_grants()
@@ -494,8 +521,7 @@ pub(super) fn deploy_key_commands(
         .next()
         .and_then(|id| sim.entities().get(id));
     if let Some(building) = first.filter(|entity| {
-        entity.category().is_structure()
-            && entity.passenger_role().occupants().count() > 0
+        entity.category().is_structure() && entity.passenger_role().occupants().count() > 0
     }) {
         return deploy_key_command_with(sim, &control, rules, building.stable_id(), local_owner)
             .into_iter()
@@ -515,6 +541,7 @@ pub(super) fn deploy_key_commands(
         }
     }
     let mixed = found_deployed && found_undeployed;
+    let priority = deploy_priority_snapshot(sim, rules, selection);
     selected
         .filter(|&id| {
             rules.is_none_or(|rules| {
@@ -524,9 +551,95 @@ pub(super) fn deploy_key_commands(
             }) && sim.entities().get(id).is_some()
                 && !sim.entities().berserk_is_active(id)
                 && !(mixed && deployed(id) == Some(true))
+                && !deploy_filter_skips(sim, rules, &priority, id, priority_deploy_filtering)
         })
         .filter_map(|id| deploy_key_command_with(sim, &control, rules, id, local_owner))
         .collect()
+}
+
+/// The hook's per-frame selection facts over the raw ordered selection:
+/// every selected techno type's ID and the highest priority rank. Phobos
+/// caches this per frame from `ObjectClass::CurrentObjects`; recomputing it
+/// from the same selection is equivalent and keeps no hidden frame state.
+struct DeployPrioritySnapshot {
+    active: bool,
+    selected_types: Vec<String>,
+    rank: i8,
+}
+
+fn deploy_priority_snapshot(
+    sim: &crate::sim::world::Simulation,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    selection: &[u64],
+) -> DeployPrioritySnapshot {
+    let mut snapshot = DeployPrioritySnapshot {
+        active: selection.len() > 1 && rules.is_some(),
+        selected_types: Vec::new(),
+        rank: -1,
+    };
+    let Some(rules) = rules else {
+        return snapshot;
+    };
+    if !snapshot.active {
+        return snapshot;
+    }
+    for &id in selection {
+        let Some(entity) = sim.entities().get(id) else {
+            continue;
+        };
+        let Some(object) = sim.interner().object_type(entity.type_ref(), rules) else {
+            continue;
+        };
+        let type_id = object.id.to_ascii_uppercase();
+        if !snapshot.selected_types.contains(&type_id) {
+            snapshot.selected_types.push(type_id);
+        }
+        if object.phobos_high_deploy_priority {
+            snapshot.rank = 1;
+        } else if snapshot.rank < 0 && !object.phobos_low_deploy_priority {
+            snapshot.rank = 0;
+        }
+    }
+    snapshot
+}
+
+/// `ProcessDeployCommand_DeployFilter` (`Ext/Techno/Hooks.Misc.cpp:941-993`):
+/// `DeployForbidTypes` applies regardless of `PriorityDeployFiltering`, while
+/// the rank rules run only when the client switch is on.
+fn deploy_filter_skips(
+    sim: &crate::sim::world::Simulation,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    priority: &DeployPrioritySnapshot,
+    id: u64,
+    priority_deploy_filtering: bool,
+) -> bool {
+    if !priority.active {
+        return false;
+    }
+    let Some(rules) = rules else {
+        return false;
+    };
+    let Some(entity) = sim.entities().get(id) else {
+        return false;
+    };
+    let Some(object) = sim.interner().object_type(entity.type_ref(), rules) else {
+        return false;
+    };
+    if object.phobos_deploy_forbid_types.iter().any(|forbidden| {
+        priority
+            .selected_types
+            .iter()
+            .any(|selected| selected.eq_ignore_ascii_case(forbidden))
+    }) {
+        return true;
+    }
+    if !priority_deploy_filtering {
+        return false;
+    }
+    if priority.rank > 0 && !object.phobos_high_deploy_priority {
+        return true;
+    }
+    object.phobos_low_deploy_priority && priority.rank >= 0
 }
 
 /// The deploy walk's deployer state: a `Deployer=` infantryman

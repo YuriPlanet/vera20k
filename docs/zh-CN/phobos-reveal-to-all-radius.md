@@ -40,7 +40,7 @@ RevealToAll.Radius=2     ; 整数，单位为格；默认取 [BuildingType] 的 
 - `sim/world/house_sight.rs` —— `RevealToAll=` 揭示及重揭示时传给
   `UpdateSight` 的半径，按 `RuleSet::phobos()` 门控。
 
-## 残留差异
+## 兼容说明
 
 - **即使没写键，Phobos 也会替换原版揭示。** Phobos 总是传
   `pType->Sight` 这个非 0 半径，因此 Phobos 开启时，`RevealToAll=` 建筑的

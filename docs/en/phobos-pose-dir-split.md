@@ -98,16 +98,17 @@ Source: `src/Ext/Rules/Body.h`, `src/Ext/Rules/Body.cpp`,
   stock bytes.
 - `sim/production/production_queue.rs`: `exit_aircraft` chooses the Unlimbo
   direction from an explicit docking override, the building's current facing
-  when the effective `AircraftDockingDir.DefaultToPoseDir` is false, or stock
-  `PoseDir`; the production direction from an explicit override or
+  when the effective `AircraftDockingDir.DefaultToPoseDir` is false, the
+  aircraft type's `LandingDir`, or stock `PoseDir`; the production direction
+  from an explicit override, the aircraft type's `LandingDir`, or
   `pose_dir_production`. It then snaps `barrel_facing` (SecondaryFacing, which
   Fly draws) to that production direction, and `body_facing` too when
   `ExtendedAircraftMissions` is on.
 - `sim/building_art.rs`: `grand_opening`'s HoverPad block constructs the
   first `[General] PadAircraft` at the dock, faces it with an explicit
-  `AircraftDockingDir*` or `pose_dir_production`, queues Guard, and sends
-  HELLO/TETHER. The effective `DefaultToPoseDir=false` is not consulted for
-  this production query.
+  `AircraftDockingDir*`, the PadAircraft type's `LandingDir`, or
+  `pose_dir_production`, queues Guard, and sends HELLO/TETHER. The effective
+  `DefaultToPoseDir=false` is not consulted for this production query.
 - `sim/aircraft/landing_base.rs`: `landing_direction`'s field fallback returns
   `rules.pose_dir_field() << 8`; the stock path keeps its contact/passenger
   eight-way rounding, and the custom landing-direction branches own their
@@ -118,15 +119,11 @@ Source: `src/Ext/Rules/Body.h`, `src/Ext/Rules/Body.cpp`,
 - `rules/ruleset/config_hash.rs`: either override enters the multiplayer
   rules digest while Phobos plays.
 
-## Residuals
+## Notes
 
 A spawnee's `SpawnOwner` facing, `LandingDir`, `AircraftDockingDir*` and the
 contact/dock branches are owned by the custom landing-directions feature in the
-flight update; this feature feeds their `PoseDir.Field` fallback.
-
-Factory exits and GrandOpening do not consult the aircraft's `LandingDir`: an
-explicit docking direction and `PoseDir.Production` are covered, but a type
-whose `LandingDir` should precede production still uses the pose default.
-`AircraftDockingDir.DefaultToPoseDir=false` is covered for the first factory
-query (`0x443FC7`, non-production), which supplies Unlimbo. GrandOpening is a
-production query, so that false default does not change it.
+flight update; this feature feeds their `PoseDir.Field` fallback. Factory exits
+and GrandOpening consult the aircraft's `LandingDir` after an explicit docking
+override and before `PoseDir.Production` (or stock `PoseDir` for the Unlimbo
+direction), matching `AircraftExt::GetLandingDir`.

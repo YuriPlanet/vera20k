@@ -123,10 +123,10 @@ the stock radius, class bits and ring walk:
   `[General] CloseEnough=` / 256. The value is a one-time arrival radius and
   resets after a completed check. `12002` (`SetMoveMissionEndMode`) accepts
   only `0..=2`; other arguments keep the old mode.
-- No leader, any airport-bound landed aircraft below its type's `Ammo=`, or a
-  team whose live members are all unarmed and not in agent/engineer mode
-  clears the retry count and the random pick and steps without coordinating
-  an attack.
+- No leader, any live (`IsAlive`, health > 0), on-map, non-sinking
+  airport-bound landed aircraft below its type's `Ammo=`, or a team whose live
+  members are all unarmed and not in agent/engineer mode clears the retry
+  count and the random pick and steps without coordinating an attack.
 - A retained focus is rechecked on every visit: it must be alive, selectable
   by the leader's current weapon, not friendly (unless mind-controlled), and
   neither immune nor illegal. A failed check clears it and selects again.
@@ -196,6 +196,7 @@ the stock radius, class bits and ring walk:
   native occupancy, building footprint or overlay refusal boundary differs
   from that combination, the chosen cell can differ; the fallback to the
   target cell when no nearby cell exists is the same.
-- Native `IsUnitAvailable(..., true)` also rejects a target in the `Absorbed`
-  state. VERA does not model that state yet, so an absorbed target can still
-  count as available.
+
+The Phobos availability checks reject an object that is in the `Absorbed`
+state or sinking, matching `ScriptExt::IsUnitAvailable(..., true)` for the
+focus, member and random-list scans.

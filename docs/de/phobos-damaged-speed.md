@@ -96,7 +96,7 @@ als binary64-Literal gelesen wird.
 - Tests decken die Regelsuche, den Phobos-aus-Pfad, die Obergrenze sowie das
   neue Drive-Ziel mit Typüberschreibung und globalem Rückfall ab.
 
-## Restabweichungen
+## Kompatibilitätshinweise
 
 - Phobos liest den globalen Skalar bei jeder `RulesClass_Addition` und den
   Typwert beim Lesen der Klasse. VERA20K löst die effektiven Regeln nach den

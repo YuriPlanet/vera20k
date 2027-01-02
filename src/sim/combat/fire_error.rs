@@ -304,6 +304,20 @@ pub struct FirerFacts {
     pub transporter_allow_firing_if_attacked_by_locomotor: bool,
     /// Resolved `OpenTopped.DecloakToFire` (constructor default false).
     pub transporter_decloak_to_fire: bool,
+    /// Resolved `OpenTopped.FireWhileMoving` on the transport type.
+    pub transporter_fire_while_moving: bool,
+    /// Resolved `OpenTransport.FireWhileMoving` on the passenger type.
+    pub open_transport_fire_while_moving: bool,
+    /// Resolved `OpenTopped.FireWhileMoving.BasedOnDestination`.
+    pub transporter_fire_while_moving_based_on_destination: bool,
+    /// The transport locomotor is really moving now (`Is_Really_Moving_Now`).
+    pub transporter_really_moving: bool,
+    /// The transport locomotor is moving now (`Is_Moving_Now`).
+    pub transporter_moving_now: bool,
+    /// The transport has a destination.
+    pub transporter_has_destination: bool,
+    /// The transport type has `BalloonHover=yes`.
+    pub transporter_balloon_hover: bool,
     /// `+0x504` and, for a Unit, `+0x6D8` DeathFrameCounter (vt+0x37C).
     pub emp_remaining: i32,
     pub death_frame_counter: i32,
@@ -402,6 +416,13 @@ impl Default for FirerFacts {
             transporter_allow_firing_if_deactivated: true,
             transporter_allow_firing_if_attacked_by_locomotor: true,
             transporter_decloak_to_fire: false,
+            transporter_fire_while_moving: true,
+            open_transport_fire_while_moving: true,
+            transporter_fire_while_moving_based_on_destination: false,
+            transporter_really_moving: false,
+            transporter_moving_now: false,
+            transporter_has_destination: false,
+            transporter_balloon_hover: false,
             emp_remaining: 0,
             death_frame_counter: -1,
             webbed: false,
@@ -646,6 +667,9 @@ pub struct FireFacts {
     pub kratos: bool,
     /// [`RuleSet::phobos`](crate::rules::ruleset::RuleSet::phobos).
     pub phobos: bool,
+    /// Phobos `[CombatDamage] BerzerkTargeting=` (default `all`): the houses a
+    /// berserk firer may target (`Ext/Techno/Hooks.Firing.cpp:370`).
+    pub berzerk_targeting: crate::rules::phobos_shields::AffectedHouse,
     pub class: FirerClass,
     /// `[0x00A8ED84]`.
     pub frame: i32,
@@ -719,6 +743,15 @@ pub trait FireQuery {
     /// (`src/Ext/Techno/Hooks.Firing.cpp:355..383`). The default allows, for
     /// query owners that keep no AttachEffect state.
     fn attach_effect_gate(&mut self, _weapon_index: i32) -> bool {
+        true
+    }
+    /// Phobos `EnumFunctions::CanTargetHouse(BerzerkTargeting, firer, target)`
+    /// (`Ext/Techno/Hooks.Firing.cpp:370`). The default allows, for query
+    /// owners with no House graph.
+    fn can_target_berzerk_house(
+        &mut self,
+        _flags: crate::rules::phobos_shields::AffectedHouse,
+    ) -> bool {
         true
     }
     /// Kratos `TechnoClass_CanFire` (`0x6FC339`): the target's folded
@@ -1190,6 +1223,13 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
         }
         // T17 `0x006FC24D..0x006FC29D`: a cloaked target this house cannot
         // sense takes only a harmless shot from an ally.
+        // Phobos `TechnoClass_CanFire` berzerk arm (`Ext/Techno/Hooks.Firing.cpp:370`):
+        // a berserk firer may target only the houses `[CombatDamage]
+        // BerzerkTargeting=` admits.
+        if facts.phobos && firer.berserk && !query.can_target_berzerk_house(facts.berzerk_targeting)
+        {
+            return Illegal;
+        }
         if query.visual_state() == 5
             && !query.sensor()
             && (weapon_value(facts, query) > 0 || !query.allied())
@@ -1345,6 +1385,22 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
             && !firer.transporter_allow_firing_if_attacked_by_locomotor
         {
             return Illegal;
+        }
+        if !firer.transporter_fire_while_moving
+            || !firer.open_transport_fire_while_moving
+            || !weapon.fire_while_moving
+        {
+            if !firer.transporter_fire_while_moving_based_on_destination {
+                if firer.transporter_really_moving {
+                    return Illegal;
+                }
+            } else if firer.transporter_balloon_hover {
+                if firer.transporter_moving_now {
+                    return Illegal;
+                }
+            } else if firer.transporter_has_destination {
+                return Illegal;
+            }
         }
     }
     // T34 `0x006FC5D5`: only Chrono shots join an erase.

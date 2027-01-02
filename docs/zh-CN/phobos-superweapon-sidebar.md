@@ -98,7 +98,7 @@ python -m tools.run_test_map sw-sidebar --interactive
 - `app/in_game_dispatch.rs` 与 `app/in_game_dispatch/hotkeys.rs` —— 点击路径与位置/切换命令。
 - `app/persistence/phobos_settings.rs` —— `[Phobos] SuperWeaponSidebar.RequiredSignificance`，由 `RA2MD.INI` 播种。
 
-## 残留差异
+## 兼容说明
 
 VERA 按界面框的高度居中这一列（布局移动侧边栏时则按战场高度），并把列锚定在 Powers 字段的角加上布局偏移；Phobos 按 `DSurface::ViewBounds.Height` 居中，并锚定在桌面左缘。步距、间隙、容量、排序与绘制层次均与源码一致。
 

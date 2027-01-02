@@ -97,7 +97,7 @@ aus, mit Explosion, Trümmern, Klängen und Todeswaffe.
   Mehrspieler-Regelhash ein, solange Phobos läuft und ein Wert vom Standard
   abweicht.
 
-## Restabweichungen
+## Kompatibilitätshinweise
 
 - `Explodes.KillPassengers` sperrt nur die eingebettete Passagierschleife des
   Todeszweigs (`0x00702603..0x00702667`). `ObjectClass::UnInit`, ein Absturz

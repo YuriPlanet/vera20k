@@ -985,6 +985,47 @@ impl SpawnHost for WorldSpawn<'_, '_> {
             .unwrap_or(i32::MAX)
     }
 
+    /// Phobos `SpawnManagerClass_AI_PromoteSpawns @ 0x6B7282`
+    /// (`Ext/Techno/Hooks.Misc.cpp:216-238`): with the owner type's
+    /// `Promote.IncludeSpawns.Get([General])`, each slot child whose Veterancy
+    /// is below the owner's takes `Veterancy.Add(owner - child)`.
+    fn promote_spawned_ranks(&mut self) {
+        let rules = self.context.rules();
+        if !rules.phobos() {
+            return;
+        }
+        let include = self.owner_type().is_some_and(|object| {
+            object
+                .phobos_promote_include_spawns
+                .unwrap_or(rules.phobos_promote_globals.include_spawns)
+        });
+        if !include {
+            return;
+        }
+        let Some(owner_rank) = self
+            .sim
+            .substrate
+            .entities
+            .get(self.owner_id)
+            .map(|owner| owner.veterancy.raw())
+        else {
+            return;
+        };
+        let children: Vec<u64> = self
+            .manager_ref()
+            .slots()
+            .iter()
+            .filter_map(|slot| slot.spawn())
+            .collect();
+        for child in children {
+            if let Some(entity) = self.sim.substrate.entities.get_mut(child) {
+                entity
+                    .veterancy
+                    .promote_toward(owner_rank, rules.general.veteran_cap);
+            }
+        }
+    }
+
     fn child_missile_spawn(&self, child: u64) -> bool {
         self.child_type(child)
             .is_some_and(|kind| kind.missile_spawn)

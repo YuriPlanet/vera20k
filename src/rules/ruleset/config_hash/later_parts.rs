@@ -303,22 +303,6 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
         fold: fold_phobos_build_limit_group,
     },
     DigestPart {
-        tag: "phobos-autofire-revenge-v1",
-        under: 0x89A5_B05D,
-        keys: &[
-            "AutoFire",
-            "AutoTargetOwnPosition",
-            "AutoFire.TargetSelf",
-            "AutoTargetOwnPosition.Self",
-            "RevengeWeapon",
-            "RevengeWeapon.AffectsHouses",
-            "RevengeWeapon.AffectsHouse",
-            "SuppressRevengeWeapons",
-            "SuppressRevengeWeapons.Types",
-        ],
-        fold: fold_phobos_autofire_revenge,
-    },
-    DigestPart {
         tag: "phobos-warhead-extensions-v1",
         under: 0xB43D_EA87,
         keys: &[
@@ -405,7 +389,610 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
         ],
         fold: fold_phobos_infantry_flh,
     },
+    DigestPart {
+        tag: "phobos-autofire-revenge-v1",
+        under: 0xBF13_C35D,
+        keys: &[
+            "AutoFire",
+            "AutoTargetOwnPosition",
+            "AutoFire.TargetSelf",
+            "AutoTargetOwnPosition.Self",
+            "RevengeWeapon",
+            "RevengeWeapon.AffectsHouses",
+            "RevengeWeapon.AffectsHouse",
+            "SuppressRevengeWeapons",
+            "SuppressRevengeWeapons.Types",
+        ],
+        fold: fold_phobos_autofire_revenge,
+    },
+    DigestPart {
+        tag: "phobos-berzerk-targeting-v1",
+        under: 0xBF13_C35D,
+        keys: &["BerzerkTargeting"],
+        fold: fold_phobos_berzerk_targeting,
+    },
+    DigestPart {
+        tag: "phobos-ignore-for-base-center-v1",
+        under: 0xBF13_C35D,
+        keys: &["IgnoreForBaseCenter"],
+        fold: fold_phobos_ignore_for_base_center,
+    },
+    DigestPart {
+        tag: "phobos-no-threat-buildings-v1",
+        under: 0xBF13_C35D,
+        keys: &[
+            "AutoTarget.NoThreatBuildings",
+            "AutoTargetAI.NoThreatBuildings",
+            "AttackNoThreatBuildings",
+        ],
+        fold: fold_phobos_no_threat_buildings,
+    },
+    DigestPart {
+        tag: "phobos-veteran-reload-v1",
+        under: 0xBF13_C35D,
+        keys: &["VeteranReload", "VeteranEmptyReload"],
+        fold: fold_phobos_veteran_reload,
+    },
+    DigestPart {
+        tag: "phobos-low-deploy-priority-v1",
+        under: 0xBF13_C35D,
+        keys: &[
+            "LowDeployPriority",
+            "HighDeployPriority",
+            "DeployForbidTypes",
+        ],
+        fold: fold_phobos_low_deploy_priority,
+    },
+    DigestPart {
+        tag: "phobos-berzerk-mission-v1",
+        under: 0xBF13_C35D,
+        keys: &["BerzerkMission"],
+        fold: fold_phobos_berzerk_mission,
+    },
+    DigestPart {
+        tag: "phobos-recount-burst-v1",
+        under: 0xBF13_C35D,
+        keys: &["RecountBurst"],
+        fold: fold_phobos_recount_burst,
+    },
+    DigestPart {
+        tag: "phobos-no-rearm-v1",
+        under: 0xBF13_C35D,
+        keys: &[
+            "NoRearm.UnderEMP",
+            "NoRearm.Temporal",
+            "NoReload.UnderEMP",
+            "NoReload.Temporal",
+        ],
+        fold: fold_phobos_no_rearm,
+    },
+    DigestPart {
+        tag: "phobos-promote-v1",
+        under: 0xBF13_C35D,
+        keys: &[
+            "Promote.IncludeSpawns",
+            "Promote.VeteranAnimation",
+            "Promote.EliteAnimation",
+        ],
+        fold: fold_phobos_promote,
+    },
+    DigestPart {
+        tag: "phobos-driver-killed-v1",
+        under: 0xBF13_C35D,
+        keys: &["DriverKilled.KeptPassengers", "DriverKilled.KillPassengers"],
+        fold: fold_phobos_driver_killed,
+    },
+    DigestPart {
+        tag: "phobos-convert-auto-v1",
+        under: 0xBF13_C35D,
+        keys: &[
+            "Convert.HumanToComputer",
+            "Convert.ComputerToHuman",
+            "Convert.Health",
+            "Convert.Health.AbovePercent",
+            "Convert.Health.BelowPercent",
+            "Ammo.AutoConvertType",
+            "Ammo.AutoConvertMinimumAmount",
+            "Ammo.AutoConvertMaximumAmount",
+        ],
+        fold: fold_phobos_convert_auto,
+    },
+    DigestPart {
+        tag: "phobos-eva-sold-v1",
+        under: 0xBF13_C35D,
+        keys: &["EVA.Sold"],
+        fold: fold_phobos_eva_sold,
+    },
+    DigestPart {
+        tag: "phobos-voice-created-v1",
+        under: 0xBF13_C35D,
+        keys: &["IsVoiceCreatedGlobal", "VoiceCreated"],
+        fold: fold_phobos_voice_created,
+    },
+    DigestPart {
+        tag: "phobos-drop-crate-v1",
+        under: 0xBF13_C35D,
+        keys: &["DropCrate"],
+        fold: fold_phobos_drop_crate,
+    },
+    DigestPart {
+        tag: "phobos-tiberium-eater-v1",
+        under: 0xBF13_C35D,
+        keys: &[
+            "TiberiumEater.TransDelay",
+            "TiberiumEater.CashMultiplier",
+            "TiberiumEater.AmountPerCell",
+            "TiberiumEater.Cell0",
+            "TiberiumEater.Cell1",
+            "TiberiumEater.Cell2",
+            "TiberiumEater.Cell3",
+            "TiberiumEater.Display",
+            "TiberiumEater.Display.Houses",
+            "TiberiumEater.Display.Offset",
+            "TiberiumEater.Anims",
+            "TiberiumEater.Anims.Tiberium0",
+            "TiberiumEater.Anims.Tiberium1",
+            "TiberiumEater.Anims.Tiberium2",
+            "TiberiumEater.Anims.Tiberium3",
+            "TiberiumEater.AnimMove",
+            "TiberiumEater.UnderEMP",
+        ],
+        fold: fold_phobos_tiberium_eater,
+    },
+    DigestPart {
+        tag: "phobos-transport-fire-while-moving-v1",
+        under: 0xBF13_C35D,
+        keys: &[
+            "OpenTopped.FireWhileMoving",
+            "OpenTopped.FireWhileMoving.BasedOnDestination",
+            "OpenTransport.FireWhileMoving",
+        ],
+        fold: fold_phobos_transport_fire_while_moving,
+    },
+    DigestPart {
+        tag: "phobos-default-to-guard-area-v1",
+        under: 0xBF13_C35D,
+        keys: &["DefaultToGuardArea"],
+        fold: fold_phobos_default_to_guard_area,
+    },
+    DigestPart {
+        tag: "phobos-sell-sound-v1",
+        under: 0xBF13_C35D,
+        keys: &["SellSound"],
+        fold: fold_phobos_sell_sound,
+    },
 ];
+
+/// Phobos `VoiceCreated` and `[AudioVisual] IsVoiceCreatedGlobal`: the
+/// produced-object voice and the EVA-suppression switch, folded when Phobos
+/// plays and either the switch is on or a type sets the key.
+fn fold_phobos_voice_created(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let is_global = rules.phobos_globals.is_voice_created_global;
+    let mut types: Vec<(String, Option<String>)> = rules
+        .object_list
+        .iter()
+        .filter_map(|object| {
+            object
+                .phobos_techno_extras
+                .voice_created
+                .as_ref()
+                .map(|voice| (object.id.to_ascii_uppercase(), voice.clone()))
+        })
+        .collect();
+    types.sort();
+    if is_global || !types.is_empty() {
+        (is_global, types).hash(hasher);
+    }
+}
+
+/// Phobos `DropCrate`: per-type fixed `[Powerups]` slot dropped on death,
+/// folded when Phobos plays and any type sets the key.
+fn fold_phobos_drop_crate(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let mut types: Vec<(String, usize)> = rules
+        .object_list
+        .iter()
+        .filter_map(|object| {
+            object
+                .phobos_techno_extras
+                .drop_crate
+                .map(|slot| (object.id.to_ascii_uppercase(), slot))
+        })
+        .collect();
+    types.sort();
+    if !types.is_empty() {
+        types.hash(hasher);
+    }
+}
+
+/// Phobos `TiberiumEater` (`TechnoTypeExt::TiberiumEaterType`): the per-type
+/// cell offsets, value multiplier, display settings and animations, folded
+/// when Phobos plays and any type carries the optional type object.
+fn fold_phobos_tiberium_eater(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let mut types: Vec<(
+        String,
+        &crate::rules::phobos_tiberium_eater::PhobosTiberiumEaterType,
+    )> = rules
+        .object_list
+        .iter()
+        .filter_map(|object| {
+            object
+                .phobos_tiberium_eater
+                .as_ref()
+                .map(|eater| (object.id.to_ascii_uppercase(), eater))
+        })
+        .collect();
+    types.sort_by(|left, right| left.0.cmp(&right.0));
+    if !types.is_empty() {
+        types.hash(hasher);
+    }
+}
+
+/// Phobos `EVA.Sold`: per-type sale-line override (a cue name or explicit
+/// silence), folded when Phobos plays and any type sets the key.
+fn fold_phobos_eva_sold(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let mut types: Vec<(String, Option<Option<String>>)> = rules
+        .object_list
+        .iter()
+        .filter_map(|object| {
+            object
+                .phobos_eva_sold
+                .as_ref()
+                .map(|value| (object.id.to_ascii_uppercase(), Some(value.clone())))
+        })
+        .collect();
+    types.sort();
+    if !types.is_empty() {
+        types.hash(hasher);
+    }
+}
+
+/// Phobos `TechnoTypeExt::SellSound` (`Ext/TechnoType/Body.cpp:846`): the
+/// per-type sale cue, folded when Phobos plays and any type sets the key.
+fn fold_phobos_sell_sound(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let mut types: Vec<(String, Option<Option<String>>)> = rules
+        .object_list
+        .iter()
+        .filter_map(|object| {
+            object
+                .phobos_techno_extras
+                .sell_sound
+                .as_ref()
+                .map(|value| (object.id.to_ascii_uppercase(), Some(value.clone())))
+        })
+        .collect();
+    types.sort();
+    if !types.is_empty() {
+        types.hash(hasher);
+    }
+}
+
+/// Phobos `Convert.HumanToComputer`, `Convert.ComputerToHuman`,
+/// `Convert.Health*` and `Ammo.AutoConvert*`: per-type conversion targets and
+/// bands, folded when Phobos plays and any value differs from its default.
+fn fold_phobos_convert_auto(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let default_value = (
+        None::<String>,
+        None::<String>,
+        None::<String>,
+        (-1.0_f64).to_bits(),
+        (-1.0_f64).to_bits(),
+        None::<String>,
+        -1,
+        -1,
+    );
+    let mut types: Vec<(
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        u64,
+        u64,
+        Option<String>,
+        i32,
+        i32,
+    )> = rules
+        .object_list
+        .iter()
+        .filter_map(|object| {
+            let convert = &object.phobos_convert;
+            let value = (
+                convert.human_to_computer.clone(),
+                convert.computer_to_human.clone(),
+                convert.health.clone(),
+                convert.above_percent.to_bits(),
+                convert.below_percent.to_bits(),
+                convert.ammo_target.clone(),
+                convert.ammo_min,
+                convert.ammo_max,
+            );
+            (value != default_value).then(|| {
+                (
+                    object.id.to_ascii_uppercase(),
+                    value.0,
+                    value.1,
+                    value.2,
+                    value.3,
+                    value.4,
+                    value.5,
+                    value.6,
+                    value.7,
+                )
+            })
+        })
+        .collect();
+    types.sort();
+    if !types.is_empty() {
+        types.hash(hasher);
+    }
+}
+
+/// Phobos `DriverKilled.*` passenger handling, global and per type, folded
+/// when Phobos plays and a value differs from its false/unset default.
+fn fold_phobos_driver_killed(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let globals = &rules.phobos_globals;
+    let mut types: Vec<(String, Option<bool>, Option<bool>)> = rules
+        .object_list
+        .iter()
+        .filter_map(|object| {
+            let settings = &object.phobos_driver_killed;
+            (settings.kept_passengers.is_some() || settings.kill_passengers.is_some()).then(|| {
+                (
+                    object.id.to_ascii_uppercase(),
+                    settings.kept_passengers,
+                    settings.kill_passengers,
+                )
+            })
+        })
+        .collect();
+    types.sort();
+    if globals.driver_killed_kept_passengers
+        || globals.driver_killed_kill_passengers
+        || !types.is_empty()
+    {
+        (
+            globals.driver_killed_kept_passengers,
+            globals.driver_killed_kill_passengers,
+            types,
+        )
+            .hash(hasher);
+    }
+}
+
+/// Phobos `Promote.*`: the spawner rank-lift fallback and the two promotion
+/// animation lists, global and per type, folded when Phobos plays and a value
+/// differs from its constructor default.
+fn fold_phobos_promote(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let globals = &rules.phobos_promote_globals;
+    let mut types: Vec<(String, Option<bool>, Vec<String>, Vec<String>)> = rules
+        .object_list
+        .iter()
+        .filter_map(|object| {
+            let value = (
+                object.phobos_promote_include_spawns,
+                object.phobos_promote_veteran_animation.clone(),
+                object.phobos_promote_elite_animation.clone(),
+            );
+            (value != (None, Vec::new(), Vec::new()))
+                .then(|| (object.id.to_ascii_uppercase(), value.0, value.1, value.2))
+        })
+        .collect();
+    types.sort();
+    if globals.include_spawns
+        || !globals.veteran_animation.is_empty()
+        || !globals.elite_animation.is_empty()
+        || !types.is_empty()
+    {
+        (
+            globals.include_spawns,
+            &globals.veteran_animation,
+            &globals.elite_animation,
+            types,
+        )
+            .hash(hasher);
+    }
+}
+
+/// Phobos `NoRearm.*` / `NoReload.*`: the four globals and any per-type
+/// overrides, folded when Phobos plays and a value differs from its default.
+fn fold_phobos_no_rearm(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let globals = &rules.phobos_globals;
+    let global_tuple = (
+        globals.no_rearm_under_emp,
+        globals.no_rearm_temporal,
+        globals.no_reload_under_emp,
+        globals.no_reload_temporal,
+    );
+    let mut types: Vec<(String, [Option<bool>; 4])> = rules
+        .object_list
+        .iter()
+        .filter_map(|object| {
+            let values = [
+                object.phobos_no_rearm_under_emp,
+                object.phobos_no_rearm_temporal,
+                object.phobos_no_reload_under_emp,
+                object.phobos_no_reload_temporal,
+            ];
+            (values != [None; 4]).then(|| (object.id.to_ascii_uppercase(), values))
+        })
+        .collect();
+    types.sort();
+    if global_tuple != (false, false, false, false) || !types.is_empty() {
+        (global_tuple, types).hash(hasher);
+    }
+}
+
+/// Phobos `RecountBurst`: the global flag and any per-type override, folded
+/// when Phobos plays and a value differs from its default.
+fn fold_phobos_recount_burst(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let mut types: Vec<(String, bool)> = rules
+        .object_list
+        .iter()
+        .filter_map(|object| {
+            object
+                .phobos_recount_burst
+                .map(|value| (object.id.to_ascii_uppercase(), value))
+        })
+        .collect();
+    types.sort();
+    if rules.phobos_globals.recount_burst || !types.is_empty() {
+        (rules.phobos_globals.recount_burst, types).hash(hasher);
+    }
+}
+
+/// Phobos `[CombatDamage] BerzerkMission=`: folded when Phobos plays and the
+/// mission differs from the constructor default Hunt.
+fn fold_phobos_berzerk_mission(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    if rules.phobos_globals.berzerk_mission != crate::rules::mission_data::MissionType::Hunt {
+        rules.phobos_globals.berzerk_mission.hash(hasher);
+    }
+}
+
+/// Phobos `ProcessDeployCommand_DeployFilter`: per-type `LowDeployPriority`,
+/// `HighDeployPriority` and `DeployForbidTypes`, folded when Phobos plays and
+/// any type differs from its default.
+fn fold_phobos_low_deploy_priority(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let mut types: Vec<(String, bool, bool, Vec<String>)> = rules
+        .object_list
+        .iter()
+        .filter_map(|object| {
+            let value = (
+                object.phobos_low_deploy_priority,
+                object.phobos_high_deploy_priority,
+                object.phobos_deploy_forbid_types.clone(),
+            );
+            (value != (false, false, Vec::new()))
+                .then(|| (object.id.to_ascii_uppercase(), value.0, value.1, value.2))
+        })
+        .collect();
+    types.sort_by(|left, right| left.0.cmp(&right.0));
+    if !types.is_empty() {
+        types.hash(hasher);
+    }
+}
+
+/// Phobos `VeteranReload`/`VeteranEmptyReload`: global pair and per-type
+/// overrides, folded when Phobos plays and a value differs from its default.
+fn fold_phobos_veteran_reload(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let globals = (
+        rules.phobos_globals.veteran_reload.bits(),
+        rules
+            .phobos_globals
+            .veteran_empty_reload
+            .map(crate::util::native_x87::NativeF64Bits::bits),
+    );
+    let default_globals = (crate::util::native_x87::NativeF64Bits::ONE.bits(), None);
+    let mut types: Vec<(String, Option<u64>, Option<u64>)> = rules
+        .object_list
+        .iter()
+        .filter_map(|object| {
+            let value = (
+                object.phobos_veteran_reload.map(f64::to_bits),
+                object.phobos_veteran_empty_reload.map(f64::to_bits),
+            );
+            (value != (None, None)).then(|| (object.id.to_ascii_uppercase(), value.0, value.1))
+        })
+        .collect();
+    types.sort();
+    if globals != default_globals || !types.is_empty() {
+        (globals, types).hash(hasher);
+    }
+}
+
+/// Phobos `AutoTarget(.AI).NoThreatBuildings` and the weapon
+/// `AttackNoThreatBuildings` override: folded only when Phobos plays and a
+/// value differs from the constructor defaults (`no` human, `yes` AI, unset
+/// per weapon).
+fn fold_phobos_no_threat_buildings(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let globals = (
+        rules.phobos_globals.auto_target_no_threat_buildings,
+        rules.phobos_globals.auto_target_ai_no_threat_buildings,
+    );
+    let defaults = (false, true);
+    let mut weapons: Vec<(String, bool)> = rules
+        .weapons_iter()
+        .filter_map(|weapon| {
+            weapon
+                .phobos_attack_no_threat_buildings
+                .map(|value| (weapon.id.to_ascii_uppercase(), value))
+        })
+        .collect();
+    weapons.sort();
+    if globals != defaults || !weapons.is_empty() {
+        (globals, weapons).hash(hasher);
+    }
+}
+
+/// Phobos `[CombatDamage] BerzerkTargeting=`: folds only when Phobos plays and
+/// the list differs from the constructor default `all`.
+fn fold_phobos_berzerk_targeting(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if rules.phobos()
+        && rules.phobos_globals.berzerk_targeting
+            != crate::rules::phobos_shields::AffectedHouse::ALL
+    {
+        rules.phobos_globals.berzerk_targeting.hash(hasher);
+    }
+}
+
+/// Phobos `IgnoreForBaseCenter`: per-type exclusion from the House base
+/// centre and the opening-view starting-techno scan. Types without the flag
+/// fold nothing, keeping the digest of rules before this part.
+fn fold_phobos_ignore_for_base_center(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let mut entries: Vec<String> = rules
+        .object_list
+        .iter()
+        .filter(|object| object.phobos_ignore_for_base_center)
+        .map(|object| object.id.to_ascii_uppercase())
+        .collect();
+    entries.sort();
+    if !entries.is_empty() {
+        entries.hash(hasher);
+    }
+}
 
 /// Older rules with ordinary turrets can have allocated but empty voice
 /// slots. They must keep their existing digest. Resolved voice overrides
@@ -836,6 +1423,58 @@ fn fold_phobos_transport_passengers(rules: &RuleSet, hasher: &mut PartHasher<'_>
             object.passengers_sync_owner_revert_on_exit().hash(hasher);
         }
     }
+}
+
+/// Phobos `OpenTopped.FireWhileMoving`,
+/// `OpenTopped.FireWhileMoving.BasedOnDestination` and
+/// `OpenTransport.FireWhileMoving` globals and per-type values.
+fn fold_phobos_transport_fire_while_moving(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let g = &rules.phobos_globals;
+    let globals_changed = !g.open_topped_fire_while_moving
+        || g.open_topped_fire_while_moving_based_on_destination
+        || !g.open_transport_fire_while_moving;
+    let types: BTreeMap<String, (Option<bool>, Option<bool>, Option<bool>)> = rules
+        .object_list
+        .iter()
+        .filter_map(|object| {
+            let values = (
+                object.open_topped_fire_while_moving(),
+                object.open_topped_fire_while_moving_based_on_destination(),
+                object.open_transport_fire_while_moving(),
+            );
+            (values.0.is_some() || values.1.is_some() || values.2.is_some())
+                .then(|| (object.id.to_ascii_uppercase(), values))
+        })
+        .collect();
+    if !globals_changed && types.is_empty() {
+        return;
+    }
+    g.open_topped_fire_while_moving.hash(hasher);
+    g.open_topped_fire_while_moving_based_on_destination
+        .hash(hasher);
+    g.open_transport_fire_while_moving.hash(hasher);
+    types.hash(hasher);
+}
+
+/// Phobos `[General] DefaultToGuardArea=` and the per-type effective values.
+fn fold_phobos_default_to_guard_area(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let enabled: Vec<_> = rules
+        .object_list
+        .iter()
+        .filter(|object| object.default_to_guard_area)
+        .map(|object| object.id.to_ascii_uppercase())
+        .collect();
+    if !rules.general.phobos_default_to_guard_area && enabled.is_empty() {
+        return;
+    }
+    rules.general.phobos_default_to_guard_area.hash(hasher);
+    enabled.hash(hasher);
 }
 
 /// Phobos `SWTypeExt` extensions and `[General] AISuperWeaponDelay=`. The

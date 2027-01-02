@@ -60,7 +60,7 @@ cost = max(cost, 1)
 
 并恢复 `max(step, 1)` 点血量。VERA 的对应实现是 `sim/radio/receive.rs::unit_repair_terms`，`SeparateRepair` 只出现在周期维修的无线电载荷中。
 
-## 残留
+## 兼容说明
 
 - Phobos 的 `0x44C836` 钩子只在 `Mission_Repair` 被调度时运行。VERA 改为由 Repair AI 每帧运行周期分支，使短于原版 `ReloadRate` 的自定义速率生效；原版访问与装弹周期仍保持 `ReloadRate * 900`。
 - Armory 的速率是本项目按需求说明增加的 VERA 行为；Phobos 的钩子列表不包含 `0x44BAFA`。

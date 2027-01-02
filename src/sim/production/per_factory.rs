@@ -32,7 +32,7 @@ use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::production::ProductionState;
 use crate::sim::world::{
     CallFollowUps, FrameEffects, SimSoundEvent, Simulation, cost_of, entity_object_type,
-    owner_is_human,
+    house_is_human_player,
 };
 
 fn is_entity_selling(mission: crate::sim::mission::MissionCom) -> bool {
@@ -49,13 +49,15 @@ pub(crate) fn player_factory_holder_admits(
     building_id: u64,
     owner_id: InternedId,
 ) -> bool {
-    entities.get_with_hot(building_id).is_some_and(|(entity, hot)| {
-        entity.category().is_structure()
-            && entity.owner() == owner_id
-            && !hot.status().in_limbo()
-            && hot.status().is_object_alive()
-            && !is_entity_selling(hot.mission())
-    })
+    entities
+        .get_with_hot(building_id)
+        .is_some_and(|(entity, hot)| {
+            entity.category().is_structure()
+                && entity.owner() == owner_id
+                && !hot.status().in_limbo()
+                && hot.status().is_object_alive()
+                && !is_entity_selling(hot.mission())
+        })
 }
 
 use super::CancelOutcome;
@@ -466,10 +468,11 @@ fn pull(
             index += 1;
             continue;
         }
-        let Some(obj) =
-            sim.interner
-                .object_type_in_category(demand.type_id(), category.object_category(), rules)
-        else {
+        let Some(obj) = sim.interner.object_type_in_category(
+            demand.type_id(),
+            category.object_category(),
+            rules,
+        ) else {
             sim.production.demand_mut().remove(index);
             continue;
         };
@@ -776,8 +779,7 @@ pub(super) fn promote_or_remove_holder(
     let FactoryHolder::PlayerBuilding(building_id, category) = holder else {
         return;
     };
-    let still_alive =
-        player_factory_holder_admits(&sim.substrate.entities, building_id, owner_id);
+    let still_alive = player_factory_holder_admits(&sim.substrate.entities, building_id, owner_id);
     if !still_alive
         || sim
             .production
@@ -933,7 +935,7 @@ pub(crate) fn deliver_completed_per_factory_mobiles(
             }
         }
         if exit == BuildingExit::Placed {
-            if owner_is_human(&sim.session, &sim.houses, owner_id)
+            if house_is_human_player(&sim.session, &sim.houses, owner_id)
                 && let Some((factory_entity, factory_status)) =
                     sim.substrate.entities.get_with_status(delivery_building_id)
             {
@@ -952,6 +954,7 @@ pub(crate) fn deliver_completed_per_factory_mobiles(
                     ),
                 });
             }
+            super::production_placement::emit_voice_created(sim, rules, owner_id, entity_id);
             sim.production
                 .edit_factories()
                 .complete_production_holder(holder, sim.session.binary_frame());
@@ -964,13 +967,9 @@ pub(crate) fn deliver_completed_per_factory_mobiles(
                 owner_id,
                 built,
             );
-            sim.raise_module_event(
-                rules,
-                effects,
-                ModuleEvent::birth(entity_id, receiver),
-            );
+            sim.raise_module_event(rules, effects, ModuleEvent::birth(entity_id, receiver));
             promote_or_remove_holder(sim, rules, owner_id, holder, effects);
-            finish_match_clone(sim,rules,clone_ticket,overlay_registry,effects);
+            finish_match_clone(sim, rules, clone_ticket, overlay_registry, effects);
         } else if exit == BuildingExit::Failed {
             // A terminal exit failure, as stock's PLACE tail treats one
             // (`production_placement`): the product is abandoned and refunded.
@@ -1502,9 +1501,9 @@ mod tests {
 
     #[test]
     fn waiting_orders_hash_only_when_present_and_survive_a_save() {
+        use super::super::demand::DemandQueue;
         use std::collections::hash_map::DefaultHasher;
         use std::hash::Hasher;
-        use super::super::demand::DemandQueue;
         let digest = |queue: &DemandQueue| {
             let mut hasher = DefaultHasher::new();
             queue.hash_state(&mut hasher);
@@ -1703,9 +1702,7 @@ mod tests {
 
     #[test]
     fn per_factory_abandonment_emits_facts_for_player_building_holder() {
-        use crate::sim::production::lifecycle_events_tests::{
-            begin_capture, captured, listen_for,
-        };
+        use crate::sim::production::lifecycle_events_tests::{begin_capture, captured, listen_for};
         use vera20k_wasm_ext_abi::triggers::{
             EVENT_FACTORY_PRODUCT_ABANDONED, EVENT_PRODUCTION_CANCELLED,
         };
@@ -1725,7 +1722,10 @@ mod tests {
             .and_then(|object| object.entity_id)
             .expect("held limbo product");
         let balance = factory.balance();
-        assert!(balance > 0 && balance < 700, "partial build balance={balance}");
+        assert!(
+            balance > 0 && balance < 700,
+            "partial build balance={balance}"
+        );
         listen_for(
             &mut sim,
             &[EVENT_FACTORY_PRODUCT_ABANDONED, EVENT_PRODUCTION_CANCELLED],
@@ -1766,38 +1766,22 @@ mod tests {
         order(&mut sim, &rules, owner, "GAPOWR", &[]).expect("power plant");
         advance(&mut sim, &rules, 800);
         let powr = sim.intern("GAPOWR");
-        let held =
-            super::super::ready_building_entity_for_owner(&sim, &rules, owner, powr)
-                .expect("completed building in independent yard");
+        let held = super::super::ready_building_entity_for_owner(&sim, &rules, owner, powr)
+            .expect("completed building in independent yard");
         assert_eq!(
-            sim.module_held_product(
-                owner,
-                ProductionCategory::Building,
-                Some(powr),
-                true
-            ),
+            sim.module_held_product(owner, ProductionCategory::Building, Some(powr), true),
             Some(held),
             "module product witness names the PlayerBuilding-held building"
         );
         sim.substrate
-            .mission_assign_exact(
-                1,
-                MissionId::from_known(MissionType::Selling),
-                0,
-            )
+            .mission_assign_exact(1, MissionId::from_known(MissionType::Selling), 0)
             .unwrap();
         assert!(
-            super::super::ready_building_entity_for_owner(&sim, &rules, owner, powr)
-                .is_none(),
+            super::super::ready_building_entity_for_owner(&sim, &rules, owner, powr).is_none(),
             "a selling yard no longer offers its held building"
         );
         assert_eq!(
-            sim.module_held_product(
-                owner,
-                ProductionCategory::Building,
-                Some(powr),
-                true
-            ),
+            sim.module_held_product(owner, ProductionCategory::Building, Some(powr), true),
             None
         );
         let powr_obj = rules.object("GAPOWR").unwrap();
@@ -1853,22 +1837,12 @@ mod tests {
             .and_then(|object| object.entity_id)
             .expect("completed product entity");
         assert_eq!(
-            sim.module_held_product(
-                owner,
-                ProductionCategory::Building,
-                Some(powr),
-                true
-            ),
+            sim.module_held_product(owner, ProductionCategory::Building, Some(powr), true),
             Some(id),
             "a non-empty queue behind a ready building does not hide the product"
         );
         assert_eq!(
-            sim.module_held_product(
-                owner,
-                ProductionCategory::Building,
-                Some(powr),
-                false
-            ),
+            sim.module_held_product(owner, ProductionCategory::Building, Some(powr), false),
             None,
             "an in-progress witness still requires an empty queue"
         );
@@ -1887,22 +1861,158 @@ mod tests {
         let record = sim
             .encode_place_building_record(owner, powr, (6, 12), &rules)
             .expect("place record");
-        let envelope =
-            CommandEnvelope::synchronized(record, u64::MAX);
-        let (executed, spawned) = sim.apply_due_commands(
-            &[envelope],
-            &rules,
-            1,
-            &mut FrameEffects::default(),
-        );
+        let envelope = CommandEnvelope::synchronized(record, u64::MAX);
+        let (executed, spawned) =
+            sim.apply_due_commands(&[envelope], &rules, 1, &mut FrameEffects::default());
         assert_eq!(
             (executed, spawned),
             (1, true),
             "a per-factory PlaceRecord must report the placed building as a spawn"
         );
-        let (placed, status) = sim.entities().get_with_status(held).expect("placed building");
+        let (placed, status) = sim
+            .entities()
+            .get_with_status(held)
+            .expect("placed building");
         assert!(!status.in_limbo());
         assert_eq!((placed.position.rx(), placed.position.ry()), (6, 12));
         assert_eq!(placed.owner(), owner);
+    }
+
+    /// Phobos `Ext/House/Hooks.UnitFromFactory.cpp:15-23`: the per-factory
+    /// delivery path announces a produced object's `VoiceCreated=` under the
+    /// owner's human-player gate, queueing it on the object when
+    /// `[AudioVisual] IsVoiceCreatedGlobal=yes` and playing it positionally
+    /// otherwise.
+    #[test]
+    fn per_factory_delivery_speaks_voice_created_for_a_human_owner_only() {
+        let deliver = |is_global: bool, human: bool, voice: Option<&str>| {
+            let (mut sim, mut rules, owner) = setup_with(PER_FACTORY_RULES, human);
+            rules.set_phobos_for_test(true);
+            rules.phobos_globals.is_voice_created_global = is_global;
+            rules
+                .object_mut_for_test("MTNK")
+                .expect("fixture MTNK")
+                .phobos_techno_extras
+                .voice_created = voice.map(|name| Some(name.to_owned()));
+            place_building(&mut sim, &rules, 1, "GACNST", (6, 6));
+            place_building(&mut sim, &rules, 2, "GAWEAP", (10, 10));
+            order(&mut sim, &rules, owner, "MTNK", &[]).expect("tank order");
+            sim.sound_events.take_for_test();
+            advance(&mut sim, &rules, 800);
+            let mtnk = sim.intern("MTNK");
+            let created: Vec<u64> =
+                sim.substrate
+                    .entities
+                    .ids_of_categories(|category| category.is_unit())
+                    .into_iter()
+                    .filter(|&id| {
+                        sim.substrate.entities.get(id).is_some_and(|entity| {
+                            entity.owner() == owner && entity.type_ref() == mtnk
+                        })
+                    })
+                    .collect();
+            assert!(!created.is_empty(), "the factory delivered a tank");
+            let events = sim.sound_events.take_for_test();
+            (events, rules, owner, created)
+        };
+
+        let (events, rules, _, created) = deliver(true, true, Some("VoiceUnitCreated"));
+        let cue = rules.sound_name("VoiceUnitCreated");
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                SimSoundEvent::UnitVoiceRequested { owner, sound_id }
+                    if created.contains(owner) && *sound_id == cue
+            )),
+            "global switch latches the created voice on the delivered tank"
+        );
+
+        let (events, rules, owner, _) = deliver(false, true, Some("VoiceUnitCreated"));
+        let cue = rules.sound_name("VoiceUnitCreated");
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                SimSoundEvent::VocAt {
+                    sound_id,
+                    audible_to: Some([a, b]),
+                    ..
+                } if *sound_id == cue && *a == owner && *b == owner
+            )),
+            "positional arm plays the created cue for its owner"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, SimSoundEvent::UnitVoiceRequested { .. }))
+        );
+
+        let (events, rules, _, _) = deliver(true, false, Some("VoiceUnitCreated"));
+        let cue = rules.sound_name("VoiceUnitCreated");
+        assert!(
+            !events.iter().any(|event| match event {
+                SimSoundEvent::UnitVoiceRequested { sound_id, .. }
+                | SimSoundEvent::VocAt { sound_id, .. } => *sound_id == cue,
+                _ => false,
+            }),
+            "a computer owner gets no created voice"
+        );
+
+        let (events, _, _, _) = deliver(true, true, None);
+        assert!(
+            !events.iter().any(|event| matches!(
+                event,
+                SimSoundEvent::UnitVoiceRequested { .. } | SimSoundEvent::VocAt { .. }
+            )),
+            "an unset VoiceCreated adds no voice event"
+        );
+    }
+
+    /// `HouseClass::IsHumanPlayer @ 0x0050B6F0` gates both `EVA_UnitReady`
+    /// (`SimSoundEvent::UnitComplete`) and the Phobos `VoiceCreated` arm.
+    /// In a skirmish only the current player's house qualifies, so another
+    /// human house's per-factory delivery must not emit `UnitComplete`.
+    #[test]
+    fn per_factory_unit_complete_uses_the_current_player_gate() {
+        let deliver = |current_is_owner: bool| {
+            let (mut sim, rules, owner) = setup_with(PER_FACTORY_RULES, true);
+            let other = sim.intern("Russians");
+            sim.houses
+                .register(crate::sim::house_state::HouseState::new(
+                    other, 1, None, true, 50_000, 10,
+                ));
+            // A live base keeps the other human house from being defeated the
+            // moment the skirmish frame updates its house.
+            super::super::tests::spawn_structure(&mut sim, &rules, 3, "Russians", "GACNST", 16, 16);
+            sim.session
+                .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+            sim.session
+                .set_current_house_for_test(Some(if current_is_owner { owner } else { other }));
+            place_building(&mut sim, &rules, 1, "GACNST", (6, 6));
+            place_building(&mut sim, &rules, 2, "GAWEAP", (10, 10));
+            order(&mut sim, &rules, owner, "MTNK", &[]).expect("tank order");
+            sim.sound_events.take_for_test();
+            advance(&mut sim, &rules, 800);
+            sim.sound_events
+                .take_for_test()
+                .into_iter()
+                .filter(|event| {
+                    matches!(
+                        event,
+                        SimSoundEvent::UnitComplete { owner: event_owner, .. }
+                            if *event_owner == owner
+                    )
+                })
+                .count()
+        };
+        assert_eq!(
+            deliver(false),
+            0,
+            "a human house that is not the current player stays silent in skirmish"
+        );
+        assert_eq!(
+            deliver(true),
+            1,
+            "the current player hears EVA_UnitReady for the delivered tank"
+        );
     }
 }

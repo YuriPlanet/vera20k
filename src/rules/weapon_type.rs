@@ -322,6 +322,11 @@ pub struct WeaponType {
     /// when `no`, `SkipWeaponPicking` cannot be taken even though the
     /// shrapnel/Splits hooks test no driver-killed state themselves.
     pub(crate) phobos_can_target_driver_killed: bool,
+    /// Phobos `AttackNoThreatBuildings=` (`Ext/WeaponType/Body.cpp:206`,
+    /// `Nullable<bool>`): whether the scanner may auto-target an enemy
+    /// building that is unarmed or poses no threat; `None` falls back to
+    /// `[General] AutoTarget(.AI).NoThreatBuildings=.`
+    pub(crate) phobos_attack_no_threat_buildings: Option<bool>,
     /// Phobos `CanTarget`, `CanTarget.MinHealth`/`MaxHealth` and
     /// `CanTargetVeterancy`, read for `Splits.UseWeaponTargeting`.
     pub(crate) phobos_weapon_targeting: crate::rules::phobos_airburst::PhobosWeaponTargeting,
@@ -464,6 +469,24 @@ impl WeaponType {
     /// `All`/`0.0`/`1.0`/`All`.
     pub const fn weapon_targeting(&self) -> crate::rules::phobos_airburst::PhobosWeaponTargeting {
         self.phobos_weapon_targeting
+    }
+
+    /// Phobos `AttackNoThreatBuildings=` resolved against the human/AI
+    /// `[General]` pair (`Ext/Techno/Hooks.cpp:1852-1858`); off unless Phobos
+    /// plays.
+    pub fn phobos_attack_no_threat_buildings(
+        &self,
+        rules: &crate::rules::ruleset::RuleSet,
+        human: bool,
+    ) -> bool {
+        if !rules.phobos() {
+            return false;
+        }
+        self.phobos_attack_no_threat_buildings.unwrap_or(if human {
+            rules.phobos_globals.auto_target_no_threat_buildings
+        } else {
+            rules.phobos_globals.auto_target_ai_no_threat_buildings
+        })
     }
 
     /// Phobos `LaserZAdjust=`, `[AudioVisual] LaserZAdjust` as its default;
@@ -752,6 +775,9 @@ impl WeaponType {
             }),
             phobos_can_target_driver_killed: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_ares_bool("CanTarget.DriverKilled", true)
+            }),
+            phobos_attack_no_threat_buildings: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("AttackNoThreatBuildings", None)
             }),
             phobos_weapon_targeting: crate::rules::phobos_switch::phobos_read(|| {
                 crate::rules::phobos_airburst::read_weapon_targeting(section)

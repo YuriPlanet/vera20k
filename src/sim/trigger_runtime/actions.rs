@@ -678,6 +678,28 @@ impl Simulation {
             | 96
             | 109 => self.execute_superweapon_action(input, effects, frame_effects),
             506 if rules.phobos() => self.execute_superweapon_action(input, effects, frame_effects),
+            600 if rules.phobos() => {
+                // Phobos `TActionExt::SetDropCrate` (`Ext/TAction/Body.cpp:690-720`):
+                // Value is the override flag (`0` disables, `1` names Param3's
+                // `[Powerups]` slot) and lands on every techno whose tag chain
+                // lists a trigger typed like the firing one.
+                let Some(live) = context.live_index else {
+                    return true;
+                };
+                let Some(firing_type) = self.trigger_runtime.trigger_type_index(live) else {
+                    return true;
+                };
+                let Some(firing_id) = self
+                    .trigger_runtime
+                    .trigger_type_id(firing_type)
+                    .map(str::to_owned)
+                else {
+                    return true;
+                };
+                let param3 = action.entry.params.get(2).map_or(0, |text| crt_atoi(text));
+                self.phobos_set_drop_crate(&firing_id, action.value.unwrap_or(0), param3);
+                Some(true)
+            }
             // RESIDUAL (dormant, no retail map uses action 49 or 50): action 49, Zoom In (`0x006DEEB8`),
             // sets Tactical's zoom factor from Rules, locks input (0x00A8ED9C), hides the cursor,
             // cancels the drag (0x006938C0) and sleeps 1000 ms; action 50, Zoom Out (`0x006DEF35`),

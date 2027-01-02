@@ -70,7 +70,7 @@ The Ares paradrop hook in `src/Misc/Hooks.Ares.cpp` shares the same helper.
   hashes the new edge keys; `phobos-reinforcement-aircraft-spawn-v1` keeps its
   old shape.
 
-## Residuals
+## Compatibility notes
 
 - The distance uses the retail sine/cosine table and x87 truncation, not
   Phobos' C++ `Math::cos`/`Math::sin`; a coordinate can differ by a lepton

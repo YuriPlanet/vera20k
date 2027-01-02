@@ -41,7 +41,7 @@ ReadyToNextMission.MovingCheck=   ; 布尔，默认 false（跳过移动读取�
   被跳过的读取不再需要移动器答案。
 - `sim/mission/authority.rs` — `evaluate_ready` 每次就绪查询解析一次该值。
 
-## 残留
+## 兼容说明
 
 - 只有移动读取可配置；其余就绪判定（部署锁存、开火与坠落状态、工厂接触和
   步兵 Doing）保持原版。

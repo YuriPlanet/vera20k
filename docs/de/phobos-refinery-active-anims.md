@@ -33,6 +33,6 @@ Der Schlüssel wird beim Laden der Regeln aus dem BuildingType-ART gelesen. Er i
 - `sim/building_art_storage.rs` — Lagerbestandsaktualisierungen überspringen den Stufentausch.
 - `rules/ruleset/config_hash.rs` — die Typ-Flags gehen in die Gebäude-Slot-Konfiguration ein.
 
-## Restpunkte
+## Kompatibilitätshinweise
 
 - Ein Speicherstand mit dem Schlüssel, der mit ART ohne diesen Schlüssel geöffnet wird, behält seine gespeicherten Animations-Slots; die nächste Lagerbestandsaktualisierung nimmt den nativen Stufentausch wieder auf.

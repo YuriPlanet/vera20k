@@ -1787,7 +1787,9 @@ mod tests {
                  WarpIn=WIN1\n\
                  Chronoshift.WarpOut=COUT\n\
                  Chronoshift.WarpIn=CIN\n\
-                 WarpAway=AWAY\n",
+                 WarpAway=AWAY\n\
+                 [Animations]\n\
+                 0=WOUT1\n1=WOUT2\n2=WIN1\n3=COUT\n4=CIN\n5=AWAY\n",
             ))
             .unwrap();
         assert_eq!(rules.general.phobos_chrono_sparkle_display_delay, 0);

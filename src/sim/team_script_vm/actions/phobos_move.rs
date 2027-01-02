@@ -9,13 +9,13 @@
 //! says the team has reached it. The persistent close-enough and end-mode
 //! values are `TeamExt` state, not per-action state.
 
-use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::{RuleSet, Simulation, TeamTarget, team_leader, team_phobos_move_mission};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::sim::combat::{PhobosTargetType, TargetKind, ThreatOrder};
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
 use crate::sim::mission::{MissionId, MissionType};
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use crate::sim::team_script_vm::team_ai::team_member_initiated;
 use crate::sim::timer::CdTimer;
 use crate::sim::world::FrameEffects;
@@ -238,7 +238,9 @@ impl SimTeamPhobosMove for Simulation {
                 .is_some_and(|(entity, core)| {
                     let status = core.status();
                     core.is_alive()
+                        && status.is_object_alive()
                         && !status.in_limbo()
+                        && !entity.sinking().is_active()
                         && entity.category().is_aircraft()
                         && !in_air(entity, status.on_bridge(), self.resolved_terrain())
                         && self
@@ -603,15 +605,14 @@ impl SimTeamPhobosMove for Simulation {
         let target = self.entities().get(target_id)?;
         let passenger = self.entities().get(passenger_id)?;
         let passenger_object = self.interner().object_type(passenger.type_ref(), rules)?;
-        let (speed_type, movement_zone) =
-            if passenger.category().is_aircraft() {
-                (
-                    crate::rules::locomotor_type::SpeedType::Track,
-                    crate::rules::locomotor_type::MovementZone::Normal,
-                )
-            } else {
-                (passenger_object.speed_type, passenger_object.movement_zone)
-            };
+        let (speed_type, movement_zone) = if passenger.category().is_aircraft() {
+            (
+                crate::rules::locomotor_type::SpeedType::Track,
+                crate::rules::locomotor_type::MovementZone::Normal,
+            )
+        } else {
+            (passenger_object.speed_type, passenger_object.movement_zone)
+        };
         let target_cell = (target.position.rx(), target.position.ry());
         let mut last_candidate = None;
         for extra in 1..=10i32 {
@@ -837,7 +838,7 @@ impl SimTeamPhobosMove for Simulation {
     }
 }
 
-fn unit_available(
+pub(super) fn unit_available(
     entity: &GameEntity,
     status: crate::sim::entity_store::HotStatus,
     health: crate::sim::combat::Health,
@@ -846,6 +847,8 @@ fn unit_available(
         && !status.in_limbo()
         && health.current() > 0
         && entity.passenger_role().transporter().is_none()
+        && !entity.house_tracking_latches().is_absorbed()
+        && !entity.sinking().is_active()
 }
 
 fn in_air(

@@ -58,15 +58,13 @@ globalen Werte und jede gesetzte Typ-Abweichung unter
 `phobos-paradrop-mission-v1` in `RuleSet::simulation_config_hash` ein.
 Standardwerte fügen kein Tag hinzu.
 
-## Restpunkte
+## Hinweise
 
-Der Hook setzt außerdem `TechnoExt::OnParachuted`; dieses transiente Merkmal
-gehört zum separaten Fallschaden-Merkmal und wird hier nicht verändert. Da
-dieser Port es nicht setzt, fehlt einem abgesetzten Infanteristen oder Fahrzeug
-die Ausnahme vom Fallschaden, sobald Phobos' Fallschaden-Merkmal portiert ist;
-derzeit hat das Merkmal hier noch keinen Verbraucher. Ein Name außerhalb der
-Tabelle wird bei den globalen Werten ignoriert und behält bei einem Typ die
-bisherige Abweichung; nur eigene Daten erreichen diesen Fall.
+Der Hook setzt außerdem `TechnoExt::OnParachuted` am abgesetzten Insassen; die
+Lande-Logik des Fallschadens verbraucht es und überspringt den eigenen
+Landeschaden. Ein Name außerhalb der Tabelle wird bei den globalen Werten
+ignoriert und behält bei einem Typ die bisherige Abweichung; nur eigene Daten
+erreichen diesen Fall.
 
 VERA startet die Infanterie-Sequenz über den vorhandenen
 `infantry_do_action(DO_PARADROP, force)`-Einstieg statt über einen wörtlichen

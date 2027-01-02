@@ -30,6 +30,6 @@ CenterPauseMenuBackground=false  ; boolean, default no
 - `app/loading/init_helpers.rs` — 与超级武器侧边栏设置一起，从同一文件读取该开关。
 - `app/frontend/skirmish_shell_render/in_game_shell.rs` — 活动对局外框布局时应用，使暂停菜单、游戏控制、中止与外交共用 `0x72F540` 绘制出的位置。
 
-## 残留
+## 兼容说明
 
 - 背景仍按 `0x72F540` 的绘制方式裁剪到整个外框：比战场更宽的美术会压到右列下方（右列后画），而不是在列的边缘被切断。

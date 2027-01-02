@@ -48,7 +48,7 @@ retail read.
 - `sim/production/production_repair.rs` — `repair_step_cost`, with the retail
   x87 share, the hook's binary64 integer fallback and its binary64 fixed share.
 
-## Residuals
+## Compatibility notes
 
 - Only the cost is configurable. The health one repair tick adds still comes
   from `RepairStep` (vt+0xB4, `0x00712120`).

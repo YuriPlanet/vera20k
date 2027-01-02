@@ -72,7 +72,7 @@ and Guard only keep it while the target remains reachable.
   source/target/InRange owner with a caller-chosen weapon record, which is how
   `ExtraDistance` widens the test without forking the range rules.
 
-## Residuals
+## Compatibility notes
 
 - Phobos adds `ExtraDistance` directly to the `WeaponType` record's `Range`.
   VERA clones the record for the check and uses `saturating_add`, so a mapped

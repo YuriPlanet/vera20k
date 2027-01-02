@@ -174,7 +174,23 @@ the chosen entry changes (yellow band crossing, damage, recovery) and
 `IdleAnim.TemporalAction` take `none`, `hides`, `temporal`, `paused` or
 `pausedtemporal` (default `hides`): `hides` removes the animation, `paused`
 pauses it, and `temporal` carries the temporal-attachment pause. Restoring
-power clears both states.
+power clears both states. `IdleAnim.DetachOnCloak` (ART AnimType key, default
+`yes`) removes the idle animation while its owner is cloaked or cloaking and
+recreates it after decloak. Entering a map tube (`AreAnimsHidden`) also
+removes the idle animation and leaving the tube restores it.
+
+When `SyncShieldToAnother` transfers a shield, the source's attached idle
+`AnimClass` pointer moves with it instead of being replaced on the
+destination's next visit. A destination shield that is replaced drops its old
+idle animation through the ordinary animation deletion path, and a source
+Building that loses its shield through `clear_source_building_shield` clears
+only its own pointer.
+
+A shield packet that absorbs damage and leaves a non-negative remainder raises
+the attached-tag `TriggerEvent::ShieldBroken` (event 600) on the victim; a
+positive packet also runs Phobos `ResponseAttack` for a provocative warhead,
+emitting the building-under-attack line or the harvester-attacked alert even
+when no damage reaches health. `Nonprovocative=yes` suppresses that response.
 
 ## Type conversion
 
@@ -241,30 +257,7 @@ The shield state is saved, with active shields hashed under
 records the build capability. A catalog without a bound entry leaves the
 object shield-less.
 
-## Residuals
-
-This chain owns damage, recovery, break/respawn state, the shield bar, the
-shield tint, the break/hit/respawn animations and weapons, idle animations,
-the warhead `Shield.*` modifiers, type conversion and deploy transfer. These
-parts are still open:
-
-- `IdleAnim.DetachOnCloak`: VERA's `AnimType` does not read this flag, so a
-  cloaked object keeps its idle animation where Phobos would remove it.
-- `AreAnimsHidden` has no VERA producer; no external state hides the idle
-  animation yet.
-- `SyncShieldToAnother` moves the shield state but starts a fresh idle
-  animation on the destination's next visit instead of carrying the source's
-  attached `AnimClass` pointer across. A destination that already had a shield
-  loses that shield's `AnimClass` without `KillAnim`, and a source Building
-  dropped through `clear_source_building_shield` has the same gap.
-- `ShieldBroken`: a shield that absorbs damage and returns a non-negative
-  remainder does not raise Phobos's attached-tag `TriggerEvent::ShieldBroken`,
-  so triggers listening for that break event do not fire.
-- `ResponseAttack`/`Nonprovocative`: when a shield absorbs the whole packet
-  (`Shield.PassPercent=0`) VERA does not emit Phobos's building-under-attack
-  or harvester-attacked radar/EVA response, and `Nonprovocative` is unread.
-
-The negative-damage parasite arm is already covered upstream in VERA: the
+The negative-damage parasite arm is also covered upstream in VERA: the
 `FootClass::ReceiveDamage` prefix removes the eater on any negative packet
 before the shield stage runs, so the Phobos `ParasiteEatingMe` branch adds no
 second removal.

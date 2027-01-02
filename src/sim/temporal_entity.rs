@@ -41,6 +41,14 @@ impl GameEntity {
                 && self.is_warping_in())
     }
 
+    /// Native `TechnoClass+0x270` `WarpingOut`: the Chrono/Temporal warp-out
+    /// byte plus Phobos `ChronoSphereDelay`, which re-sets the byte in state
+    /// 7 and clears it when the extra delay reaches zero.
+    #[inline]
+    pub fn is_warping_out(&self, status: crate::sim::entity_store::HotStatus) -> bool {
+        status.is_warped_out() || self.seldom.warp_in_extra_delay.get() > 0
+    }
+
     /// The native class visits the erase head even after +270 clears. A quiet
     /// turn may skip this prologue only when it has no warp work at all.
     #[inline]

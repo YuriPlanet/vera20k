@@ -232,6 +232,22 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Automatic fire on own position and revenge weapons](phobos-autofire-revenge.md) (`AutoTargetOwnPosition=`, `AutoTargetOwnPosition.Self=`, `RevengeWeapon=`, `RevengeWeapon.AffectsHouse=` and `SuppressRevengeWeapons*=`)
 - [Transport passengers, open-topped fire and shared ammo](phobos-transport-passengers.md) (`PassengerDeletion.*`, `OpenTopped.*`/`OpenTransport.*` overrides, `Ammo.Shared*`, `Passengers.SyncOwner*` and `ReloadInTransport`)
 - [An Ivan in a transport keeps his bombs](ares-ivan-bomb-abductor.md) (a planter who boards one still gets the credit; no key)
+- [Berzerk targeting](phobos-berzerk-targeting.md) (`[CombatDamage] BerzerkTargeting`)
+- [IgnoreForBaseCenter](phobos-ignore-for-base-center.md) (`[TechnoType] IgnoreForBaseCenter`)
+- [Auto-targeting non-threatening buildings](phobos-no-threat-buildings.md) (`[General] AutoTarget(.AI).NoThreatBuildings`, `[Weapon] AttackNoThreatBuildings`)
+- [Reload speed on promotion](phobos-veteran-reload.md) (`[General]`/`[TechnoType]` `VeteranReload`, `VeteranEmptyReload`)
+- [Low deploy priority](phobos-low-deploy-priority.md) (`[Phobos] PriorityDeployFiltering`, `[TechnoType] LowDeployPriority`)
+- [Berserk mission](phobos-berzerk-mission.md) (`[CombatDamage] BerzerkMission`)
+- [Recount burst](phobos-recount-burst.md) (`[General]`/`[TechnoType]` `RecountBurst`)
+- [No rearm and no reload holds](phobos-no-rearm.md) (`[General]`/`[TechnoType]` `NoRearm.*`, `NoReload.*`)
+- [Promotion animations and promoted spawns](phobos-promote.md) (`[General]`/`[AudioVisual]`/`[TechnoType]` `Promote.*`)
+- [Driver-killed passenger handling](phobos-driver-killed.md) (`[CombatDamage]`/`[TechnoType]` `DriverKilled.*`)
+- [Health and ammo auto-conversion](phobos-convert-auto.md) (`[TechnoType]` `Convert.Health.*`, `Ammo.AutoConvert*`)
+- [Owner-change conversion](phobos-convert-owner.md) (`[TechnoType]` `Convert.HumanToComputer`, `Convert.ComputerToHuman`)
+- [Tiberium eater](phobos-tiberium-eater.md) (`[TechnoType]` `TiberiumEater.*`)
+- [Sold EVA cue](phobos-eva-sold.md) (`[TechnoType]` `EVA.Sold`)
+- [Sound on unit creation](phobos-voice-created.md) (`[TechnoType]` `VoiceCreated`, `[AudioVisual] IsVoiceCreatedGlobal`)
+- [Drop a crate on death](phobos-drop-crate.md) (`[TechnoType]` `DropCrate`)
 
 ## Reference only
 

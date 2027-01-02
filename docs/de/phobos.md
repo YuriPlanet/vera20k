@@ -236,6 +236,22 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Automatisches Feuer auf die eigene Position und Rachewaffen](phobos-autofire-revenge.md) (`AutoTargetOwnPosition=`, `AutoTargetOwnPosition.Self=`, `RevengeWeapon=`, `RevengeWeapon.AffectsHouse=` und `SuppressRevengeWeapons*=`)
 - [Transportpassagiere, offene Feuerluken und geteilte Munition](phobos-transport-passengers.md) (`PassengerDeletion.*`, Overrides für `OpenTopped.*`/`OpenTransport.*`, `Ammo.Shared*`, `Passengers.SyncOwner*` und `ReloadInTransport`)
 - [Ein Ivan im Transporter behält seine Bomben](ares-ivan-bomb-abductor.md) (wer einsteigt, bekommt die Abschüsse weiter gutgeschrieben; kein Schlüssel)
+- [Berzerk-Zielauswahl](phobos-berzerk-targeting.md) (`[CombatDamage] BerzerkTargeting`)
+- [IgnoreForBaseCenter](phobos-ignore-for-base-center.md) (`[TechnoType] IgnoreForBaseCenter`)
+- [Bedrohungslose Gebäude automatisch angreifen](phobos-no-threat-buildings.md) (`[General] AutoTarget(.AI).NoThreatBuildings`, `[Weapon] AttackNoThreatBuildings`)
+- [Nachladegeschwindigkeit nach Beförderung](phobos-veteran-reload.md) (`[General]`/`[TechnoType]` `VeteranReload`, `VeteranEmptyReload`)
+- [Niedrige Einsatzpriorität](phobos-low-deploy-priority.md) (`[Phobos] PriorityDeployFiltering`, `[TechnoType] LowDeployPriority`)
+- [Berserk-Mission](phobos-berzerk-mission.md) (`[CombatDamage] BerzerkMission`)
+- [Burst neu zählen](phobos-recount-burst.md) (`[General]`/`[TechnoType]` `RecountBurst`)
+- [Kein Nachladen und kein Munitionsnachladen](phobos-no-rearm.md) (`[General]`/`[TechnoType]` `NoRearm.*`, `NoReload.*`)
+- [Beförderungsanimationen und beförderte Spawns](phobos-promote.md) (`[General]`/`[AudioVisual]`/`[TechnoType]` `Promote.*`)
+- [Passagierbehandlung beim Fahrertod](phobos-driver-killed.md) (`[CombatDamage]`/`[TechnoType]` `DriverKilled.*`)
+- [Automatische Gesundheits- und Munitionsumwandlung](phobos-convert-auto.md) (`[TechnoType]` `Convert.Health.*`, `Ammo.AutoConvert*`)
+- [Besitzerwechsel-Umwandlung](phobos-convert-owner.md) (`[TechnoType]` `Convert.HumanToComputer`, `Convert.ComputerToHuman`)
+- [Tiberiumfresser](phobos-tiberium-eater.md) (`[TechnoType]` `TiberiumEater.*`)
+- [Verkaufs-EVA-Cue](phobos-eva-sold.md) (`[TechnoType]` `EVA.Sold`)
+- [Ton bei Einheitenerstellung](phobos-voice-created.md) (`[TechnoType]` `VoiceCreated`, `[AudioVisual] IsVoiceCreatedGlobal`)
+- [Kiste beim Tod abwerfen](phobos-drop-crate.md) (`[TechnoType]` `DropCrate`)
 
 <a id="reference-only"></a>
 ## Nur zur Referenz

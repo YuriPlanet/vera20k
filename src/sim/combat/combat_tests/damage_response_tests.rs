@@ -1095,6 +1095,55 @@ fn phobos_psychedelic_stacking_modes_combine_the_active_timer() {
     );
 }
 
+/// Phobos `[CombatDamage] BerzerkMission=` (`Ext/Rules/Body.cpp:615`,
+/// hook `0x701DAE`): the berserk onset queues the authored mission, an
+/// unknown name keeps the constructor Hunt, and the hook's
+/// `SetDestination(NULL, false)` clears NavCom while keeping NavQueue.
+#[test]
+fn phobos_berzerk_mission_is_configurable_and_clears_the_destination() {
+    assert_eq!(
+        phobos_psychedelic_rules("", "").phobos_globals.berzerk_mission,
+        MissionType::Hunt
+    );
+    let authored = phobos_psychedelic_rules("BerzerkMission=Area Guard", "");
+    assert_eq!(authored.phobos_globals.berzerk_mission, MissionType::AreaGuard);
+    assert_eq!(
+        psychedelic_hit(&authored, false, 0, 25).2,
+        Some(MissionType::AreaGuard)
+    );
+    let unknown = phobos_psychedelic_rules("BerzerkMission=NotAMission", "");
+    assert_eq!(unknown.phobos_globals.berzerk_mission, MissionType::Hunt);
+    assert_eq!(
+        psychedelic_hit(&unknown, false, 0, 25).2,
+        Some(MissionType::Hunt)
+    );
+    let rules = phobos_psychedelic_rules("", "");
+    let (sim, ids, _, _) = retail_arena_hit_by(
+        &rules,
+        &[
+            ("TESTUNIT", "Russians", false, 10),
+            ("TESTUNIT", "Americans", false, 14),
+        ],
+        false,
+        ("TESTWH", 20),
+        |sim, ids| {
+            sim.substrate
+                .entities
+                .get_mut(ids[0])
+                .unwrap()
+                .navigation
+                .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::cell(9, 9)));
+        },
+    );
+    let victim = sim.substrate.entities.get(ids[0]).unwrap();
+    assert!(sim.substrate.entities.berserk(ids[0]).is_active());
+    assert_eq!(
+        victim.navigation.nav_com(),
+        None,
+        "SetDestination(NULL, false) clears NavCom before QueueMission"
+    );
+}
+
 /// A Chaos Drone's gas (`PsychGasCreate`, `Psychedelic=yes`) returns result 1
 /// from TechnoClass's Psychedelic arm (`0x00701DBA`), and the Infantry
 /// receiver's tail follows (`0x00518BB2..`). With a source a Fraidycat

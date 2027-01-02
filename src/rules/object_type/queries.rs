@@ -17,6 +17,27 @@ use super::{BuildCategory, DOCK_CONTACT_LIMIT, FactoryType, HouseMasks, Infantry
 use super::{InfantryInfiltration, InfantryPips, ObjectCategory, ObjectType, PipScale};
 
 impl ObjectType {
+    /// Phobos `EVA.Sold=` (`Ext/TechnoType/Body.cpp:844`): unset keeps the
+    /// stock sale line, `Some(None)` is explicit silence, and
+    /// `Some(Some(name))` is the replacement cue.
+    pub fn phobos_eva_sold(&self) -> Option<Option<&str>> {
+        self.phobos_eva_sold.as_ref().map(|value| value.as_deref())
+    }
+
+    pub(crate) fn bind_phobos_eva_sold(&mut self, value: Option<Option<String>>) {
+        self.phobos_eva_sold = value;
+    }
+
+    /// Phobos `TechnoTypeExt::SellSound` (`Ext/TechnoType/Body.cpp:846`):
+    /// unset falls back to `[AudioVisual] SellSound=`, `Some(None)` is native
+    /// `-1` silence, and `Some(Some(name))` is the positional per-type cue.
+    pub fn phobos_sell_sound(&self) -> Option<Option<&str>> {
+        self.phobos_techno_extras
+            .sell_sound
+            .as_ref()
+            .map(|value| value.as_deref())
+    }
+
     /// A storage building has capacity but no production or field pump.
     pub fn is_fuel_reserve(&self) -> bool {
         self.category == ObjectCategory::Building
@@ -1555,6 +1576,21 @@ impl ObjectType {
         self.open_topped_decloak_to_fire
     }
 
+    /// Phobos `TechnoTypeExt::OpenTopped_FireWhileMoving`.
+    pub fn open_topped_fire_while_moving(&self) -> Option<bool> {
+        self.open_topped_fire_while_moving
+    }
+
+    /// Phobos `TechnoTypeExt::OpenTopped_FireWhileMoving_BasedOnDestination`.
+    pub fn open_topped_fire_while_moving_based_on_destination(&self) -> Option<bool> {
+        self.open_topped_fire_while_moving_based_on_destination
+    }
+
+    /// Phobos `TechnoTypeExt::OpenTransport_FireWhileMoving`.
+    pub fn open_transport_fire_while_moving(&self) -> Option<bool> {
+        self.open_transport_fire_while_moving
+    }
+
     /// Phobos `TechnoTypeExt::OpenTransport_RangeBonus`.
     pub fn open_transport_range_bonus(&self) -> Option<i32> {
         self.open_transport_range_bonus
@@ -2639,6 +2675,12 @@ impl ObjectType {
                     .filter_map(|name| name.as_deref()),
             )
             .chain(airstrike_voices)
+            .chain(
+                self.phobos_techno_extras
+                    .sell_sound
+                    .as_ref()
+                    .and_then(|name| name.as_deref()),
+            )
             .chain(
                 self.sequence_sounds
                     .iter()

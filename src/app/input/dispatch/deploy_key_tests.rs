@@ -1,6 +1,6 @@
 //! Tests for the Deploy key's per-object command choice.
 
-use super::{deploy_key_command, deploy_key_commands};
+use super::{deploy_key_command, deploy_key_commands, deploy_key_commands_filtered};
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::Command;
@@ -254,6 +254,141 @@ fn the_deploy_key_skips_an_object_neither_controllable_nor_active() {
 /// The first walk (`0x00730B8C..0x00730C0E`) counts deployed and
 /// undeployed `Deployer=` infantry, berserk ones included; a mixed
 /// selection deploys only its undeployed members.
+/// Phobos `LowDeployPriority=` behind `[Phobos] PriorityDeployFiltering=`
+/// (hook `0x730D0F`): a low-priority techno is dropped from a multi-object
+/// deploy when the selection also holds one that is not low priority; turning
+/// the client switch off orders both.
+#[test]
+fn the_deploy_key_drops_a_low_priority_techno_beside_a_higher_one() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n[VehicleTypes]\n0=LOWPRI\n1=HIGHPRI\n2=PLAIN\n\
+         [LOWPRI]\nIsSimpleDeployer=yes\nLowDeployPriority=yes\n\
+         [HIGHPRI]\nIsSimpleDeployer=yes\nHighDeployPriority=yes\n\
+         [PLAIN]\nStrength=100\n",
+    ))
+    .expect("deploy key rules");
+    let mut sim = player_sim();
+    let mut spawn = |type_id: &str, rx: u16| {
+        sim.spawn_object_limbo_at_height(type_id, "Americans", rx, 10, 0, 0, &rules)
+            .expect("the deploy key fixture builds")
+    };
+    let (low, high, other_low, plain) = (
+        spawn("LOWPRI", 10),
+        spawn("HIGHPRI", 11),
+        spawn("LOWPRI", 12),
+        spawn("PLAIN", 13),
+    );
+    let owner = sim.session().current_house();
+    let filtered = |selection: &[u64], on: bool| {
+        deploy_key_commands_filtered(&sim, Some(&rules), selection, owner, on)
+    };
+    assert_eq!(
+        filtered(&[low, high], true),
+        [Command::DeployMcv { entity_id: high }]
+    );
+    assert_eq!(
+        filtered(&[low, high], false),
+        [
+            Command::DeployMcv { entity_id: low },
+            Command::DeployMcv { entity_id: high },
+        ]
+    );
+    // A selection of low-priority objects alone is not filtered.
+    assert_eq!(
+        filtered(&[low, other_low], true),
+        [
+            Command::DeployMcv { entity_id: low },
+            Command::DeployMcv {
+                entity_id: other_low
+            },
+        ]
+    );
+    // The raw selected object counts even when the deploy walk refuses it:
+    // PLAIN neither deploys nor sets LowDeployPriority, so LOWPRI is dropped
+    // and PLAIN emits no command.
+    assert!(filtered(&[low, plain], true).is_empty());
+}
+
+/// `ProcessDeployCommand_DeployFilter` (`Ext/Techno/Hooks.Misc.cpp:941-993`):
+/// `HighDeployPriority=yes` on any selected type drops non-high deployers while
+/// the client switch is on; `DeployForbidTypes=` drops its owner regardless of
+/// the switch.
+#[test]
+fn the_deploy_key_filters_high_priority_and_forbidden_types() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\n[VehicleTypes]\n0=HIGH\n1=NORMAL\n2=LOW\n3=FORBID\n4=SELF\n\
+         [HIGH]\nIsSimpleDeployer=yes\nHighDeployPriority=yes\n\
+         [NORMAL]\nIsSimpleDeployer=yes\n\
+         [LOW]\nIsSimpleDeployer=yes\nLowDeployPriority=yes\n\
+         [FORBID]\nIsSimpleDeployer=yes\nDeployForbidTypes=NORMAL\n\
+         [SELF]\nIsSimpleDeployer=yes\nDeployForbidTypes=SELF\n",
+    ))
+    .expect("deploy key rules");
+    let mut sim = player_sim();
+    let mut spawn = |type_id: &str, rx: u16| {
+        sim.spawn_object_limbo_at_height(type_id, "Americans", rx, 10, 0, 0, &rules)
+            .expect("the deploy key fixture builds")
+    };
+    let (high, normal, low, forbid, self_forbid, self_forbid_other) = (
+        spawn("HIGH", 10),
+        spawn("NORMAL", 11),
+        spawn("LOW", 12),
+        spawn("FORBID", 13),
+        spawn("SELF", 14),
+        spawn("SELF", 15),
+    );
+    let owner = sim.session().current_house();
+    let filtered = |selection: &[u64], on: bool| {
+        deploy_key_commands_filtered(&sim, Some(&rules), selection, owner, on)
+    };
+    assert_eq!(
+        filtered(&[normal, high], true),
+        [Command::DeployMcv { entity_id: high }],
+        "only high-priority types deploy in a high-rank selection"
+    );
+    assert_eq!(
+        filtered(&[normal, high], false),
+        [
+            Command::DeployMcv { entity_id: normal },
+            Command::DeployMcv { entity_id: high },
+        ],
+        "the switch disables priority filtering"
+    );
+    assert_eq!(
+        filtered(&[low, normal], true),
+        [Command::DeployMcv { entity_id: normal }],
+        "a normal type sets rank 0 and drops low priority"
+    );
+    assert_eq!(
+        filtered(&[forbid, normal], false),
+        [Command::DeployMcv { entity_id: normal }],
+        "DeployForbidTypes applies even with priority filtering off"
+    );
+    assert_eq!(
+        filtered(&[forbid, low], false),
+        [
+            Command::DeployMcv { entity_id: forbid },
+            Command::DeployMcv { entity_id: low },
+        ],
+        "the forbid list only names its listed selected type"
+    );
+    assert_eq!(
+        filtered(&[forbid], false),
+        [Command::DeployMcv { entity_id: forbid }],
+        "a single-object selection is never filtered"
+    );
+    assert_eq!(
+        filtered(&[self_forbid, self_forbid_other], false),
+        [],
+        "a type whose DeployForbidTypes names itself is forbidden by its own selected type"
+    );
+    assert_eq!(
+        filtered(&[self_forbid, normal], false),
+        [Command::DeployMcv { entity_id: normal }],
+        "the self-forbidden type is skipped without filtering the other selected type"
+    );
+}
+
 #[test]
 fn a_mixed_selection_deploys_only_its_undeployed_deployers() {
     let rules = RuleSet::from_ini(&IniFile::from_str(

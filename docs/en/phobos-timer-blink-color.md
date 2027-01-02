@@ -58,7 +58,7 @@ entry keeps the earlier choice.
   Scenario and each blackout line their own blink, and `step_countdown`
   starts it on their first `00:00` draw.
 
-## Residuals
+## Compatibility notes
 
 - `none` stores scheme -1, which Phobos then reads as `ColorScheme::Array[-1]`,
   memory before the array. VERA20K prints the native third entry instead, as

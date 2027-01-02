@@ -43,7 +43,7 @@ binary64 构建乘 `RepairPercent=`，因此落在舍入边界的份额可能与
 - `sim/production/production_repair.rs` — `repair_step_cost`，含原版 x87 份额、
   钩子的 binary64 整数回退与 binary64 的修正份额。
 
-## 残留
+## 兼容说明
 
 - 只有费用可配置；维修一次增加的血量仍由 `RepairStep`（vt+0xB4，
   `0x00712120`）决定。

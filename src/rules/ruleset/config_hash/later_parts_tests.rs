@@ -189,6 +189,10 @@ const KEYS_OUTSIDE_THE_DIGEST: &[&str] = &[
     "Tint.Color",
     "Tint.Intensity",
     "Tint.VisibleToHouses",
+    // Phobos Anim.ShouldUseCellDrawer global default: drawing only.
+    "Anim.ShouldUseCellDrawer",
+    // Phobos AnimType DetachOnCloak controls presentation detach only.
+    "DetachOnCloak",
     // Phobos warhead extensions: these keys only pick sounds, animations,
     // money text or other client-side presentation.
     "ChangeOwner.MindControlAnim",

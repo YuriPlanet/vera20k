@@ -29,6 +29,6 @@ Sidebar.GDIPositions=         ; boolean
 - `ui/sidebar/layout_spec.rs` — `for_theme_and_positions`，把美术主题与 GDI/NOD 坐标选择分开。
 - `app/presentation/sidebar_render.rs` — 经由现有的主题/阵营所有者解析当前阵营，并装入选定的布局。
 
-## 残留
+## 兼容说明
 
 - 外观随所配置的阵营；对局中途换阵营时，侧边栏沿用现有的主题切换流程重建。

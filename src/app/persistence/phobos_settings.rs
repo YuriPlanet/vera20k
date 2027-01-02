@@ -39,6 +39,11 @@ pub struct PhobosClientSettings {
     /// exact-case key, default false; the static `true` at `:71` is overwritten
     /// before use). `LaserTrailClass::Update` returns early for hidden trails.
     pub hide_laser_trail_effects: bool,
+    /// `[Phobos] PriorityDeployFiltering=`, default `yes`
+    /// (`Phobos.INI.cpp:46`, read `:94`): enables the deploy filter's
+    /// `HighDeployPriority` / `LowDeployPriority` rank rules. The per-type
+    /// `DeployForbidTypes` list is applied independently of this switch.
+    pub priority_deploy_filtering: bool,
 }
 
 impl Default for PhobosClientSettings {
@@ -54,6 +59,7 @@ impl Default for PhobosClientSettings {
             show_weeds_counter: true,
             type_select_use_ifv_mode: true,
             hide_laser_trail_effects: false,
+            priority_deploy_filtering: true,
         }
     }
 }
@@ -92,6 +98,10 @@ pub fn read(settings_dir: &Path) -> PhobosClientSettings {
             .read_bool("TypeSelectUseIFVMode", defaults.type_select_use_ifv_mode),
         hide_laser_trail_effects: section
             .read_bool("HideLaserTrailEffects", defaults.hide_laser_trail_effects),
+        priority_deploy_filtering: section.read_bool(
+            "PriorityDeployFiltering",
+            defaults.priority_deploy_filtering,
+        ),
     }
 }
 

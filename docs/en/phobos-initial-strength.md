@@ -83,7 +83,7 @@ they can differ from the exact decimal by the same float rounding as Phobos.
   `InitialStrength.Cloning` values enter the multiplayer simulation digest;
   values equal to stock keep the earlier digest.
 
-## Residuals
+## Compatibility notes
 
 - Phobos uses a C++ `double` to `int` cast after the multiplication. VERA uses
   the same `f64` arithmetic and Rust's truncating, saturating cast: ordinary

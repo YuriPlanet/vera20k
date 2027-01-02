@@ -29,6 +29,9 @@ OpenTopped.AllowFiringIfDeactivated=yes
 OpenTopped.AllowFiringIfAttackedByLocomotor=yes
 OpenTopped.ShareTransportTarget=yes
 OpenTopped.DecloakToFire=no
+OpenTopped.FireWhileMoving=yes
+OpenTopped.FireWhileMoving.BasedOnDestination=no
+OpenTransport.FireWhileMoving=yes
 
 [TransportType]
 OpenTopped.RangeBonus=                 ; Ganzzahl; unset nutzt [CombatDamage] OpenToppedRangeBonus
@@ -39,10 +42,13 @@ OpenTopped.AllowFiringIfDeactivated=   ; Boolean; unset nutzt [General]
 OpenTopped.AllowFiringIfAttackedByLocomotor= ; Boolean; unset nutzt [General]
 OpenTopped.ShareTransportTarget=       ; Boolean; unset nutzt [General]
 OpenTopped.DecloakToFire=              ; Boolean; unset nutzt [General]
+OpenTopped.FireWhileMoving=            ; Boolean; unset nutzt [General]
+OpenTopped.FireWhileMoving.BasedOnDestination= ; Boolean; unset nutzt [General]
 
 [PassengerType]
 OpenTransport.RangeBonus=              ; Ganzzahl; unset nutzt [CombatDamage] OpenTransport.RangeBonus
 OpenTransport.DamageMultiplier=        ; Gleitkomma; unset nutzt [CombatDamage] OpenTransport.DamageMultiplier
+OpenTransport.FireWhileMoving=         ; Boolean; unset nutzt [General]
 
 [CombatDamage]
 OpenTransport.RangeBonus=0
@@ -52,9 +58,10 @@ OpenTransport.DamageMultiplier=1.0
 - Zur Reichweite der Passagierwaffe addieren sich `OpenTopped.RangeBonus` des Transports und `OpenTransport.RangeBonus` des Passagiers. Jedes Feld fällt zuerst auf seinen globalen Wert zurück, dann werden beide Boni in Leptonen zur Reichweite addiert. `GetCurrentFirepowerMultiplier` und die tatsächlichen `FireAt`-Schadensstufen wenden die Schadensmultiplikatoren von Transport und Passagier getrennt mit ihren globalen Vorgaben an; `GetCurrentFirepowerMultiplier` multipliziert beide Faktoren nur, solange der Passagier noch einen lebenden `Transporter` hat, während die `FireAt`-Schadensstufe nur `InOpenToppedTransport` prüft und ihr f32-Produkt multipliziert. Diese Typschlüssel wirken nur bei aktivem Phobos, und `[General] Phobos=no` behält den globalen Originalmultiplikator.
 - `OpenTopped.IgnoreRangefinding=yes` lässt Transport und KI mit der eigenen Waffenreichweite des Transports statt mit der des Passagiers suchen; der globale Schlüssel liefert die Vorgabe. Bei aktivem Phobos wählt `GetWeaponRange` (`0x7012C0`, Hook `0x7012C2`) die Waffe jedes Passagiers gegen das Ziel des Transports (`OpenTransportWeapon` oder `SelectWeapon`) und lässt nur `FireInTransport=yes`-Passagierwaffen die Transportreichweite verringern; ohne Phobos bleibt die bisherige Reichweite der aktuellen Waffe.
 - Die maximale Reichweite einer Chronosphären-Warpwaffe nutzt bei aktivem Phobos `OpenTopped.WarpDistance` des Transports und fällt sonst auf `[CombatDamage] OpenToppedWarpDistance` zurück; ohne Phobos gilt immer der globale Wert.
-- Solange der Transport offline/deaktiviert ist (`is_offline()`, z. B. Robot-Tank-Stromausfall `Deactivation`, nicht EMP oder `Paralyzed`), dürfen Passagiere standardmäßig weiter feuern; `OpenTopped.AllowFiringIfDeactivated=no` lässt solche Schüsse `Illegal` liefern. Ein von einer `IsLocomotor`-Waffe betroffener Transport folgt `OpenTopped.AllowFiringIfAttackedByLocomotor` (VERAs Näherung siehe Reste).
+- Solange der Transport offline/deaktiviert ist (`is_offline()`, z. B. Robot-Tank-Stromausfall `Deactivation`, nicht EMP oder `Paralyzed`), dürfen Passagiere standardmäßig weiter feuern; `OpenTopped.AllowFiringIfDeactivated=no` lässt solche Schüsse `Illegal` liefern. Ein von einer `IsLocomotor`-Waffe betroffener Transport folgt `OpenTopped.AllowFiringIfAttackedByLocomotor` (VERAs Näherung siehe Kompatibilitätshinweise).
 - `OpenTopped.ShareTransportTarget=no` verhindert, dass der Transport ein nicht-leeres Angriffsziel an seine Passagiere weitergibt; Aufrufe, die das Ziel löschen (`NULL`), werden weiter durchgereicht.
-- `OpenTopped.DecloakToFire=yes` überspringt in der Feuerprüfung eines Passagiers die Tarnblockade des Transports und enttarnt den Transport sofort still (entsprechend `Uncloak(true)` ohne `CloakSound`), sobald die `GetFireError`-Prüfung bei der Schusszulassung `Ok` liefert; das geschieht vor dem Verwerfen von Spinnweben-Zielen und einem Modul-Veto, sodass ein später abgebrochener Schuss den Transport dennoch enttarnt hinterlässt. `no` behält die Original-/Phobos-Tarnprüfung. Die `[General]`-Vorgabe ist der Konstruktorwert `false` (siehe Reste unten). Alle neuen Schlüssel wirken nur bei aktivem Phobos-Schalter.
+- `OpenTopped.DecloakToFire=yes` überspringt in der Feuerprüfung eines Passagiers die Tarnblockade des Transports und enttarnt den Transport sofort still (entsprechend `Uncloak(true)` ohne `CloakSound`), sobald die `GetFireError`-Prüfung bei der Schusszulassung `Ok` liefert; das geschieht vor dem Verwerfen von Spinnweben-Zielen und einem Modul-Veto, sodass ein später abgebrochener Schuss den Transport dennoch enttarnt hinterlässt. `no` behält die Original-/Phobos-Tarnprüfung. Die `[General]`-Vorgabe ist der Konstruktorwert `false` (siehe Kompatibilitätshinweis unten). Alle neuen Schlüssel wirken nur bei aktivem Phobos-Schalter.
+- `OpenTopped.FireWhileMoving`, `OpenTopped.FireWhileMoving.BasedOnDestination` und `OpenTransport.FireWhileMoving` haben die Vorgaben `yes`, `no` und `yes`. Ein Passagier darf nur dann während der Bewegung seines Transports feuern, wenn sowohl die `FireWhileMoving`-Werte von Transport und Passagier `yes` ergeben als auch die gewählte Waffe selbst `FireWhileMoving=yes` hat. Andernfalls liefert `CanFire` `Illegal`, solange der Transport sich tatsächlich bewegt (`BasedOnDestination=no`), ein `BalloonHover`-Transport sich bewegt (`BasedOnDestination=yes`) oder ein Nicht-`BalloonHover`-Transport ein Ziel hat (`BasedOnDestination=yes`). Erhält ein fahrender offener Unit ein neues Ziel, gibt jeder Passagier sein Lokomotor-/Temporalziel frei, das er während der Bewegung nicht beschießen kann; auch ein gewählter `IsLocomotor`- oder `Temporal`-Sprengkopf mit `FireWhileMoving=no` gibt dieses Ziel frei, selbst wenn Transport und Passagier Bewegungsfeuer erlauben.
 
 ## Geteilte Munition
 
@@ -132,10 +139,9 @@ ReloadInTransport=yes
 - `TechnoClass::GetWeaponState` `0x6FCA26` und Schusszeit `0x6FCD1D`: Enttarnung eines offenen Transports zum Feuern.
 - Hauptbesitzer: `src/sim/transport_reloaders.rs`, `src/sim/passenger.rs`, `src/sim/passenger/departure.rs`, `src/sim/world/sim_house_ownership.rs`, `src/sim/crew_survival.rs`, `src/sim/combat/fire_error.rs`, `src/sim/combat/world_fire.rs`, `src/sim/temporal.rs`.
 
-## Reste
+## Kompatibilitätshinweise
 
 - Globale Vorgabe von `OpenTopped.DecloakToFire`: Die Phobos-Dokumentation nennt `yes` als Standard, aber der `RulesExt`-Konstruktor (`Ext/Rules/Body.h:897`) initialisiert tatsächlich `false`; VERA folgt dem laufenden Konstruktorwert `false`, sodass nur ein ausdrückliches `yes` enttarnt.
-- `OpenTopped.FireWhileMoving`, `OpenTopped.FireWhileMoving.BasedOnDestination` und `OpenTransport.FireWhileMoving` werden noch nicht gelesen. Mit ihrer Vorgabe `true` gibt es keinen sichtbaren Unterschied, aber eine Mod mit `no` erhält die Schussbeschränkung während Bewegung nicht. Sie stehen nicht auf dieser Portierungsliste.
 - Enttarnungszeitpunkt: Die stille `0x6FCD1D`-Nebenwirkung läuft unmittelbar nach `GetFireError == Ok` bei der Schusszulassung (vor dem Verwerfen von Spinnweben-Zielen und einem Modul-Veto); reine Reichweiten-/Feuermöglichkeitsabfragen bleiben lesend und enttarnen nicht. Fragt eine Mod nur ab, ohne in die Schusszulassung zu gelangen, kann nativ bei der Abfrage enttarnen, VERA dagegen nicht.
 - `UpdateTransportReloaders` beschneidet tote/inaktive Einträge nicht, wie Phobos' Vektor; nur Ausstieg, Typumwandlung und UnInit entfernen Einträge.
 - Der `GetWeaponRange`-Hook `0x7012C2` ruft `SelectWeapon` für Passagiere über VERAs weltlosen Selektor auf (`NoTerrainObjects`, kein Gelände-/Allianzkontext, `binary_frame=0`); wählt eine Mod Passagierwaffen anhand von Zielgelände, Allianzen oder Frame-Zustand, kann der Index leicht abweichen. `OpenTransportWeapon`, `DrainWeapon` und `FireInTransport` sind abgedeckt.

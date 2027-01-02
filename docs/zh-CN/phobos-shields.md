@@ -109,7 +109,11 @@ Phobos 安装的钩子 `0x701900+0x6` 在 `TechnoClass::ReceiveDamage` 入口处
 
 `Powered` 护盾在科技对象被停用或受到 Ares EMP 时也会离线（`IsUnderEMP`），与 `ShieldClass::OnlineCheck` 一致。
 
-`IdleAnim` 让一个附着动画在护盾在线且有点数时持续存在。其 `Damageable` 槽位为 `IdleAnim`、`IdleAnim.ConditionYellow` 和 `IdleAnim.ConditionRed`；当科技对象自身处于黄色生命带时，`IdleAnimDamaged` 及其两个条件覆盖会取代它们。红色优先于黄色，未设的覆盖回退到基础条目，选择使用护盾自己的生命比例。选中的条目变化时（跨黄带、受伤、恢复）会重建动画，`RemainingIterations` 为 `0xFF`。`IdleAnim.OfflineAction` 与 `IdleAnim.TemporalAction` 接受 `none`、`hides`、`temporal`、`paused` 或 `pausedtemporal`（默认 `hides`）：`hides` 移除动画，`paused` 暂停，`temporal` 执行时间附着暂停。恢复供电会清除两种状态。
+`IdleAnim` 让一个附着动画在护盾在线且有点数时持续存在。其 `Damageable` 槽位为 `IdleAnim`、`IdleAnim.ConditionYellow` 和 `IdleAnim.ConditionRed`；当科技对象自身处于黄色生命带时，`IdleAnimDamaged` 及其两个条件覆盖会取代它们。红色优先于黄色，未设的覆盖回退到基础条目，选择使用护盾自己的生命比例。选中的条目变化时（跨黄带、受伤、恢复）会重建动画，`RemainingIterations` 为 `0xFF`。`IdleAnim.OfflineAction` 与 `IdleAnim.TemporalAction` 接受 `none`、`hides`、`temporal`、`paused` 或 `pausedtemporal`（默认 `hides`）：`hides` 移除动画，`paused` 暂停，`temporal` 执行时间附着暂停。恢复供电会清除两种状态。`IdleAnim.DetachOnCloak`（ART AnimType 键，默认 `yes`）在所有者隐身或正在隐身时移除常驻动画，解除隐身后重新创建。进入地图隧道（`AreAnimsHidden`）同样会移除常驻动画，离开隧道后恢复。
+
+`SyncShieldToAnother` 转移护盾时，源对象附着的常驻 `AnimClass` 指针随护盾一起迁移，而不是在目标下一次护盾访问时重建。被替换的目标护盾通过普通动画删除路径丢掉旧的常驻动画；源建筑经 `clear_source_building_shield` 丢掉护盾时只清空自己的指针。
+
+吸收伤害且剩余伤害非负的护盾包会在受击者上触发 attached-tag `TriggerEvent::ShieldBroken`（事件 600）；正伤害包在非 `Nonprovocative` 弹头下还会执行 Phobos 的 `ResponseAttack`，即使没有伤害到达生命值，也会发出建筑受袭提示或矿车受袭雷达/EVA 提示。`Nonprovocative=yes` 会抑制该响应。
 
 ## 类型转换
 
@@ -136,16 +140,4 @@ Phobos 安装的钩子 `0x701900+0x6` 在 `TechnoClass::ReceiveDamage` 入口处
 
 护盾状态会存档，活动护盾在 `phobos-shield-v1`、暂存护盾在 `phobos-shield-saved-v1` 下参与哈希，存档还会记录构建能力。目录里没有绑定条目时，对象就没有护盾。
 
-## 残留
-
-这条链负责伤害、恢复、击破/重生状态、护盾条、护盾着色、击破/命中/重生动画与武器、常驻动画、弹头 `Shield.*` 修正、类型转换与部署转移。以下部分仍未实现：
-
-- `IdleAnim.DetachOnCloak`：VERA 的 `AnimType` 不读取该标志，因此隐身对象会保留常驻动画，而 Phobos 会移除它。
-- `AreAnimsHidden` 在 VERA 中没有生产者，暂时没有外部状态能隐藏常驻动画。
-- `SyncShieldToAnother` 会转移护盾状态，但目标在下一次护盾访问时重新生成常驻动画，而不是把源对象的 `AnimClass` 指针一起搬过去。目的地原本已有护盾时，其 `AnimClass` 会被直接丢弃，不执行 `KillAnim`；源建筑经 `clear_source_building_shield` 丢弃护盾时也有同样缺口。
-- `ShieldBroken`：护盾吸收伤害并返回非负剩余伤害后，VERA 不会派发 Phobos 的 attached-tag `TriggerEvent::ShieldBroken`，监听该击破事件的触发器不会触发。
-- `ResponseAttack`/`Nonprovocative`：护盾完全吸收伤害（`Shield.PassPercent=0`）时，VERA 不会像 Phobos 那样发出建筑受袭或矿车受袭的雷达/EVA 提示，`Nonprovocative` 也未读取。
-
 负伤害移除寄生体已由 VERA 上游覆盖：`FootClass::ReceiveDamage` 前缀在任何负伤害包进入护盾阶段之前就移除寄生体，因此 Phobos 的 `ParasiteEatingMe` 分支不会产生第二次移除。
-
-这些都不改变吸收/恢复的点数；它们改变护盾的外观，以及目标检查读取哪一套装甲。

@@ -34,6 +34,9 @@ impl RulesPassProcessor {
                 read_member(&mut self.families, family, index)
                     .phobos_initial_strength
                     .apply_pass(&raw);
+                read_member(&mut self.families, family, index)
+                    .phobos_tiberium_eater
+                    .apply_pass(&raw);
                 // Owned copies of the member's id and body as this pass left
                 // them: the reads below take the processor mutably, and a
                 // Building's InvisibleInGame derivation writes the body before

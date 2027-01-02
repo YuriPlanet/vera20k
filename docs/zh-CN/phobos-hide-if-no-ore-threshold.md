@@ -24,6 +24,6 @@ HideIfNoOre.Threshold=0            ; integer
 
 由于 `Get_Tiberium_Value` 等于 `TiberiumClass::Value * (OverlayData + 1)`，这个阈值是资源值而不是密度：在原版 `Riparius Value=25` 下，阈值 `60` 会让密度 0 和 1（25、50）上的动画隐藏，而从密度 2（75）起继续绘制。这正是该标签存在的用途——“矿石长到一定程度前先隐藏”。`Value=` 为负的自定义类型则在任何密度下都隐藏，因为此时格子值总是小于或等于阈值。
 
-## 残留
+## 兼容说明
 
 本功能不加载 Phobos DLL，也不建立完整的 mod 兼容性。

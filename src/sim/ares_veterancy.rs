@@ -47,21 +47,39 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) {
-        let Some(entity) = self.substrate.entities.get(id) else {
+        let Some((mut level, cached)) = self
+            .substrate
+            .entities
+            .get(id)
+            .map(|entity| (entity.veterancy.level(), entity.veterancy.rank_cache()))
+        else {
             return;
         };
-        let mut level = entity.veterancy.level();
-        let cached = entity.veterancy.rank_cache();
         if cached == level {
             return;
+        }
+        // Phobos `TechnoExt::ShowPromoteAnim`: Ares replaces the stock
+        // promotion block the `0x6FA07A` hook sits in, so the Ares rank
+        // update plays the same tier animation on a sampled crossing.
+        if cached != LEVEL_UNSAMPLED
+            && rules.phobos()
+            && let Some(owner) = self.substrate.entities.get(id).map(|entity| entity.owner())
+        {
+            self.show_promote_anim(rules, id, owner, level);
         }
         // The rank a promotion reached, for the Wasm module `Promoted`.
         let mut promoted = None;
         if cached != LEVEL_UNSAMPLED
-            && let Some(object) = entity_object_type(&self.interner, entity, rules)
+            && let Some(object) = self
+                .substrate
+                .entities
+                .get(id)
+                .and_then(|entity| entity_object_type(&self.interner, entity, rules))
         {
             let ext = object.ares_veterancy();
-            if ext.include_passengers() {
+            if ext.include_passengers()
+                && let Some(entity) = self.substrate.entities.get(id)
+            {
                 let raw = entity.veterancy.raw();
                 // A copy: each passenger's own rank update below runs through
                 // `&mut self` (its promotion and its own passengers), so the

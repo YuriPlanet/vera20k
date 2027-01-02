@@ -1251,6 +1251,13 @@ pub(crate) fn recalculate_house_base_geometry(
             let Some(object) = interner.object_type(entity.type_ref(), rules) else {
                 continue;
             };
+            // Phobos `HouseClass_RecalcCenter_LimboDelivery`
+            // (`Ext/House/Hooks.cpp:94-105`, `0x4FD1CD`/`0x4FD463`): an
+            // `IgnoreForBaseCenter=yes` building is skipped like an illegal
+            // coordinate, leaving both the weighted numerator and denominator.
+            if object.phobos_ignore_for_base_center {
+                continue;
+            }
             buildings.push(ProjectionBuilding {
                 cost: cost_of(interner, &*houses, owner, object, rules),
                 coord: crate::sim::movement::ground_pose::object_get_coords(

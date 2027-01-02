@@ -171,7 +171,19 @@ mod phobos_crush_tilt_tests;
 #[path = "phobos_custom_wake_tests.rs"]
 mod phobos_custom_wake_tests;
 pub mod phobos_damaged_speed;
+pub mod phobos_convert;
+#[cfg(all(test, tests_rules_o_z))]
+#[path = "phobos_techno_extras_tests.rs"]
+mod phobos_techno_extras_tests;
+pub mod phobos_techno_extras;
+#[cfg(all(test, tests_rules_o_z))]
+#[path = "phobos_convert_tests.rs"]
+mod phobos_convert_tests;
+#[cfg(all(test, tests_rules_o_z))]
+#[path = "phobos_eva_sold_tests.rs"]
+mod phobos_eva_sold_tests;
 pub mod phobos_dropship_loadout;
+pub mod phobos_driver_killed;
 #[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_explodes_tests.rs"]
 mod phobos_explodes_tests;
@@ -205,6 +217,10 @@ pub mod phobos_passenger_deletion;
 pub mod phobos_pause_menu;
 pub mod phobos_placement_preview;
 pub mod phobos_power_plant_enhancer;
+pub mod phobos_promote;
+#[cfg(all(test, tests_rules_o_z))]
+#[path = "phobos_promote_tests.rs"]
+mod phobos_promote_tests;
 #[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_prone_speed_tests.rs"]
 mod phobos_prone_speed_tests;
@@ -229,6 +245,10 @@ pub mod phobos_superweapon;
 mod phobos_superweapon_switch_tests;
 pub mod phobos_sw_sidebar;
 pub mod phobos_switch;
+#[cfg(all(test, tests_rules_o_z))]
+#[path = "phobos_tiberium_eater_tests.rs"]
+mod phobos_tiberium_eater_tests;
+pub mod phobos_tiberium_eater;
 #[cfg(all(test, tests_rules_o_z))]
 #[path = "phobos_targeting_delay_tests.rs"]
 mod phobos_targeting_delay_tests;

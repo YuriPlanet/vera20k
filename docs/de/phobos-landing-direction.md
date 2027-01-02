@@ -71,9 +71,10 @@ dann auf die Retail-Pose-Standards zurück: Eine Lande- oder Linklandung
 verwendet `PoseDir=` als 256-Wege-Byte, eine Feldlandung (ohne Landeplatz oder
 Link) verwendet Phobos `PoseDir.Field`, dessen Standard 32 × `[AudioVisual]
 PoseDir=` ist; damit bleibt die originale Achtelrichtung für Feldlandungen
-erhalten. Der `false`-Zweig wird bei Produktionsabfragen übersprungen, daher
-erreichen Fabrikausgänge und Grand Opening weiterhin `PoseDir.Production`,
-sofern das Gebäude keine ausdrückliche Landeplatzrichtung hat.
+erhalten. Der `false`-Zweig wird bei Produktionsabfragen übersprungen, aber
+Fabrikausgänge und Grand Opening fragen nach einer ausdrücklichen
+Dock-Richtung und vor `PoseDir.Production` weiterhin `LandingDir` des
+Flugzeugs ab.
 
 Ein Retail-Spiel (Phobos aus) behält den Retail-Pfad: Kontakt- und
 Passagierrichtung werden als Achtelrichtung um 13 verschoben, `PoseDir` ebenso.
@@ -118,15 +119,18 @@ obigen Standards.
 - `src/rules/ruleset/assets.rs` — projiziert die ART-Überschreibung auf den
   BuildingType.
 - `src/sim/aircraft/landing_base.rs` — der originale und der Phobos-Zweig von
-  `landing_direction` sowie `phobos_dock_direction`, die gemeinsame
-  Gebäudeseite für Flugupdate, Produktionsausgang und Grand Opening.
+  `landing_direction`, `phobos_dock_direction`, die gemeinsame Gebäudeseite
+  für Flugupdate, Produktionsausgang und Grand Opening, sowie
+  `phobos_type_landing_dir` für den Flugzeugtyp-Schritt.
 - `src/sim/production/production_queue.rs` — die Unlimbo-Richtung bei
-  `0x443FC7` verwendet die Gebäudeausrichtung, wenn der effektive Standard
-  `false` ist; die Produktionsrichtung bei `0x44402E` verwendet weiterhin die
-  ausdrückliche Überschreibung oder `PoseDir.Production`.
+  `0x443FC7` verwendet die Gebäudeausrichtung bei effektivem Standard `false`,
+  dann `LandingDir` des Flugzeugs, dann das originale `PoseDir`; die
+  Produktionsrichtung bei `0x44402E` verwendet die ausdrückliche
+  Überschreibung, `LandingDir` oder `PoseDir.Production`.
 - `src/sim/building_art.rs` — das Grand Opening eines HoverPad verwendet die
-  ausdrückliche Gebäuderichtung vor `PoseDir.Production`; der `false`-Standard
-  betrifft Nicht-Produktionsabfragen und ändert es nicht.
+  ausdrückliche Gebäuderichtung, `LandingDir` des `PadAircraft`-Typs, dann
+  `PoseDir.Production`; der `false`-Standard betrifft
+  Nicht-Produktionsabfragen und ändert es nicht.
 - `src/sim/world/fly_process.rs` — beide Aufrufer verwenden die zurückgegebene
   16-Bit-Richtung direkt.
 - `src/rules/ruleset/config_hash.rs` — `phobos-landing-direction-v1` deckt das
@@ -157,7 +161,7 @@ Regressionstests: `phobos_reads_landing_and_docking_directions`,
 `an_airfield_puts_each_aircraft_it_builds_on_its_own_pad` und
 `a_hover_pad_grand_opening_spawns_its_pad_aircraft`.
 
-## Restpunkte
+## Kompatibilitätshinweise
 
 - `AircraftDockingDir.DefaultToPoseDir` wird nur bei aktivem Phobos gelesen. Eine
   reine ART-Überschreibung schaltet Phobos nicht selbst ein; wie bei anderen

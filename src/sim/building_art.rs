@@ -245,8 +245,7 @@ impl Simulation {
         let Some((entity, core)) = self.substrate.entities.get_with_core(id) else {
             return;
         };
-        if !entity.category().is_structure()
-            || (entity.building_art.actually_placed() && !captured)
+        if !entity.category().is_structure() || (entity.building_art.actually_placed() && !captured)
         {
             return;
         }
@@ -647,6 +646,9 @@ impl Simulation {
             let z = u8::try_from(center.z / crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS)
                 .unwrap_or(0);
             let facing = if rules.phobos() {
+                let landing_dir = rules.object(type_id).and_then(|object| {
+                    crate::sim::aircraft::landing_base::phobos_type_landing_dir(object, None)
+                });
                 self.substrate
                     .entities
                     .get(id)
@@ -660,24 +662,25 @@ impl Simulation {
                         )
                     })
                     .and_then(|direction| direction.override_dir())
+                    .or(landing_dir)
                     .unwrap_or_else(|| rules.pose_dir_production())
             } else {
                 rules.pose_dir_production()
             };
             let bracket = self.open_object_placement_scope();
-            if let Some(spawned) = self.construct_object_limbo_at_height(
-                type_id, owner, rx, ry, facing, z, rules, effects,
-            ) && self
-                .reveal_constructed_object_at_coord_with_overlay_context(
-                    spawned,
-                    center,
-                    facing,
-                    crate::sim::world::PlacementEvidence::EvaluateMark,
-                    rules,
-                    registry,
-                    effects,
-                )
-                .is_some()
+            if let Some(spawned) = self
+                .construct_object_limbo_at_height(type_id, owner, rx, ry, facing, z, rules, effects)
+                && self
+                    .reveal_constructed_object_at_coord_with_overlay_context(
+                        spawned,
+                        center,
+                        facing,
+                        crate::sim::world::PlacementEvidence::EvaluateMark,
+                        rules,
+                        registry,
+                        effects,
+                    )
+                    .is_some()
             {
                 let frame = self.session.binary_frame();
                 let _ = self.mission_queue_exact(

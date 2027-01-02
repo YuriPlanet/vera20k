@@ -302,3 +302,115 @@ fn phobos_restricted_plant_multiplies_the_refund_factory_factor() {
     );
     assert_eq!(refund, 200, "800 cost * 0.5 plant * 0.5 restricted plant");
 }
+
+/// Phobos `BuildingClass_Mi_Selling_EVASold_Plug` (hook `0x44AB22`,
+/// `Ext/Building/Hooks.Selling.cpp:104-120`) jumps past stock's
+/// `VoxClass::PlayEVA(EVA_StructureSold)` on every upgrade-refund visit; the
+/// host sale at `0x449CC1` keeps its line.
+#[test]
+fn phobos_silences_upgrade_refund_eva_lines_but_keeps_the_host_sale_line() {
+    let (mut sim, mut rules, owner) = sale_world();
+    rules.set_phobos_for_test(true);
+    let a = sim.interner.get("UP_A").unwrap();
+    let b = sim.interner.get("UP_B").unwrap();
+    sim.substrate
+        .entities
+        .get_mut(1)
+        .unwrap()
+        .set_building_upgrades_for_test(2, [Some(a), Some(b), None]);
+    begin_selling(
+        &mut sim.substrate,
+        &sim.interner,
+        &mut sim.sound_events,
+        &sim.houses,
+        sim.map.resolved_terrain.as_ref(),
+        sim.session.binary_frame(),
+        &rules,
+        1,
+        crate::sim::building_construction::BuildingDown::commenced(0, false),
+    );
+    let count = |sim: &Simulation| {
+        sim.sound_events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event,
+                    SimSoundEvent::StructureSold { owner: speaker, .. } if *speaker == owner
+                )
+            })
+            .count()
+    };
+    for frame in [1, 2] {
+        sim.session.set_binary_frame_for_test(frame);
+        sim.visit_building_down(1, &rules, None, &mut FrameEffects::default());
+        assert_eq!(count(&sim), 0, "upgrade refund frame {frame} stays silent");
+    }
+    sim.session.set_binary_frame_for_test(3);
+    sim.visit_building_operational_for_test(1, &rules, None, &mut FrameEffects::default());
+    sell_stage_zero(&mut sim, &rules, 1, &mut FrameEffects::default());
+    sell_stage_one(&mut sim, &rules, None, 1, &mut FrameEffects::default());
+    assert!(
+        sim.entities().mission(1).unwrap().handler_state() >= 2,
+        "the host sale reaches the completing visit"
+    );
+    sell_complete(&mut sim, &rules, None, 1, &mut FrameEffects::default());
+    assert!(
+        sim.entities()
+            .status(1)
+            .is_none_or(|status| !status.is_object_alive()),
+        "the host sale completed"
+    );
+    assert_eq!(count(&sim), 1, "the host sale announces once");
+}
+
+/// Phobos `BuildingClass_Mi_Selling_EVASold_UndeploysInto` (hook
+/// `0x449CC1`, `Ext/Building/Hooks.Selling.cpp:63-79`) plays the sale line
+/// when `!ArchiveTarget || !UndeploysInto`: a conyard sold without a redeploy
+/// destination is announced, unlike stock's type-only check.
+#[test]
+fn phobos_announces_a_sold_undeployable_building_without_an_archive_target() {
+    let run = |phobos: &str| {
+        let mut rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\n{phobos}RefundPercent=50%\n[Countries]\n0=C0\n\
+             [BuildingTypes]\n0=YARD\n[VehicleTypes]\n0=MCV\n\
+             [YARD]\nStrength=1000\nCost=800\nConstructionYard=yes\n\
+             UndeploysInto=MCV\n[MCV]\nStrength=1000\nSpeed=6\n"
+        )))
+        .unwrap();
+        rules.set_buildup_control_for_test("YARD", [0, 4, 1]);
+        let mut sim = Simulation::new();
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        sim.resolve_type_handles(&rules);
+        sim.session.set_game_mode(
+            crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
+        );
+        sim.session.game_options_mut_for_test().mcv_redeploy = false;
+        let owner = sim.interner.intern("H0");
+        let country = sim.interner.intern("C0");
+        sim.houses
+            .register(HouseState::new(owner, 0, Some(country), true, 1000, 10));
+        crate::sim::production::tests::spawn_structure(&mut sim, &rules, 1, "H0", "YARD", 10, 10);
+        *sim.power_states.house_mut(owner) = PowerState::settled_for_test();
+        sim.sound_events.take_for_test();
+        assert!(crate::sim::production::sell_building_now_for_test(
+            &mut sim, &rules, 1
+        ));
+        assert!(
+            sim.entities()
+                .status(1)
+                .is_none_or(|status| !status.is_object_alive()),
+            "the conyard was sold, not redeployed"
+        );
+        sim.sound_events
+            .take_for_test()
+            .into_iter()
+            .filter(|event| matches!(event, SimSoundEvent::StructureSold { .. }))
+            .count()
+    };
+    assert_eq!(run("Phobos=yes\n"), 1);
+    assert_eq!(
+        run(""),
+        0,
+        "stock keeps the type-only UndeploysInto silence"
+    );
+}

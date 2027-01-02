@@ -61,7 +61,7 @@ impl RuleSet {
         );
         let (rules, reads) = crate::rules::ares_switch::record(|| Self::project(processed));
         let mut rules = rules?;
-        rules.bind_grinding_type_lists();
+        rules.bind_phobos_type_lists();
         // A save from before this PR's master switches has an empty
         // `phobos_inputs` and no marker. It must keep the answer it was saved
         // with: its keys still decide, but the new `[General] Ares/Kratos/
@@ -94,6 +94,7 @@ impl RuleSet {
             rules
                 .phobos_globals
                 .build_limit_group_not_buildable_if_queue_match = false;
+            rules.phobos_globals.is_voice_created_global = false;
             rules.anim_remap_default_color_scheme = crate::rules::house_colors::HouseColorIndex(0);
             rules.anim_remap_use_invoker_fallback = false;
             for terrain in rules.terrain_object_types.values_mut() {
@@ -108,6 +109,9 @@ impl RuleSet {
             let id = crate::rules::phobos_radiation::DEFAULT_RADIATION_WARHEAD_ID;
             let mut warhead = WarheadType::from_ini_section(id, IniSection::empty());
             warhead.kratos_damage_text = rules.kratos_damage_text_default.clone();
+            warhead.bind_ares_rules(Some(
+                &crate::rules::ares_warhead::AresWarheadRules::default(),
+            ));
             rules.warhead_types.push(warhead);
             rules.warheads.insert(
                 id.to_owned(),
@@ -151,6 +155,11 @@ impl RuleSet {
                 object.subterranean_height = None;
                 object.subterranean_speed = None;
                 object.build_limit_group = Default::default();
+                // Phobos `EVA.Sold=` only replaces a sale line while Phobos
+                // plays; with the switch off the stock line stays.
+                object.phobos_eva_sold = None;
+                object.phobos_techno_extras = Default::default();
+                object.phobos_tiberium_eater = None;
             }
             // `Jumpjet*=` warhead overrides and `SuppressRevengeWeapons*`
             // only apply while Phobos is on; with the switch off the target's
@@ -181,6 +190,7 @@ impl RuleSet {
         let ini = processed.ini();
         let lepton_offset = self.general.phobos_lepton_mind_control_offset;
         let ring_offset = self.general.phobos_mind_control_ring_offset;
+        let default_to_guard_area = self.general.phobos_default_to_guard_area;
         let prevent_scatter = self.combat_damage.phobos_warhead_prevent_scatter;
         // `LeptonMindControlOffset=` is an Ares type key: only an INI read the
         // Ares way reaches it, so otherwise the global seed stands for every
@@ -194,6 +204,8 @@ impl RuleSet {
             let section = ini.section_or_empty(&object.id);
             object.mind_control_ring_offset =
                 section.read_int("MindControlRingOffset", ring_offset);
+            object.default_to_guard_area =
+                section.read_bool("DefaultToGuardArea", default_to_guard_area);
             object.lepton_mind_control_offset = if ares_read {
                 section.read_int("LeptonMindControlOffset", lepton_offset)
             } else {
@@ -201,9 +213,15 @@ impl RuleSet {
             };
         }
         for warhead in &mut self.warhead_types {
+            let synthetic =
+                warhead.id == crate::rules::phobos_radiation::DEFAULT_RADIATION_WARHEAD_ID;
             let section = ini.section_or_empty(&warhead.id);
             if let Some(ares_rules) = warhead.ares_rules_mut() {
-                ares_rules.seed_prevent_scatter(section, prevent_scatter);
+                if synthetic {
+                    ares_rules.seed_synthetic_prevent_scatter(prevent_scatter);
+                } else {
+                    ares_rules.seed_prevent_scatter(section, prevent_scatter);
+                }
             }
         }
     }
@@ -520,6 +538,12 @@ impl RuleSet {
             }
             if let Some(handle) = self.object_category_index.get(category, name) {
                 self.object_list[handle.0 as usize].initial_strength = state.initial_strength();
+            }
+        }
+        for (category, name, state) in processed.techno_phobos_tiberium_eater_states() {
+            if let Some(handle) = self.object_category_index.get(category, name) {
+                self.object_list[handle.0 as usize].phobos_tiberium_eater =
+                    state.current().cloned();
             }
         }
         for (category, name, retained) in processed.techno_combat_states() {
@@ -1120,12 +1144,13 @@ impl RuleSet {
         }
     }
 
-    /// Resolve Phobos' grinder `ValueableVector<TechnoTypeClass*>` fields
-    /// after the complete type list exists. The native parser trims each
+    /// Resolve Phobos' `ValueableVector<TechnoTypeClass*>` fields
+    /// (`Grinding.AllowTypes`/`.DisallowTypes` and `DeployForbidTypes`) after
+    /// the complete type list exists. The native parser trims each
     /// comma-separated token, skips blank/`none` and keeps only names `Find`
     /// resolves; storing raw strings would turn a typo into an empty allow
-    /// list that rejects every victim.
-    fn bind_grinding_type_lists(&mut self) {
+    /// list that rejects every victim or a forbid entry that never matches.
+    fn bind_phobos_type_lists(&mut self) {
         let known: Vec<(String, String)> = self
             .object_list
             .iter()
@@ -1150,6 +1175,9 @@ impl RuleSet {
             if object.category == ObjectCategory::Building {
                 object.grinding_allow_types = resolve(&object.grinding_allow_types);
                 object.grinding_disallow_types = resolve(&object.grinding_disallow_types);
+            }
+            if !object.phobos_deploy_forbid_types.is_empty() {
+                object.phobos_deploy_forbid_types = resolve(&object.phobos_deploy_forbid_types);
             }
         }
     }
@@ -1513,6 +1541,16 @@ impl RuleSet {
                 // VocClass::FindByName (`0x007514D0`, first _strcmpi match).
                 object.bind_sequence_sounds(sounds);
             }
+            if phobos {
+                // Phobos `TechnoTypeExt::SellSound` (`Ext/TechnoType/Body.cpp:846`)
+                // and `VoiceCreated` (`:853`): nullable `VocClass` indices
+                // resolved against SOUNDMD after the type readers ran,
+                // replaying every projected rules pass.
+                object.phobos_techno_extras.sell_sound =
+                    sounds.read_phobos_nullable_reference(section, "SellSound");
+                object.phobos_techno_extras.voice_created =
+                    sounds.read_phobos_nullable_reference(section, "VoiceCreated");
+            }
         }
         self.rebuild_sound_names();
     }
@@ -1586,6 +1624,16 @@ impl RuleSet {
                         "EVA_TechBuildingLost",
                     ));
                 }
+            }
+        }
+        if self.phobos() {
+            for object in &mut self.object_list {
+                // Phobos `TechnoTypeExt::EVA.Sold` (`Ext/TechnoType/Body.cpp:844`):
+                // a nullable `[DialogList]` index resolved against the fixed
+                // catalog after the type readers ran.
+                let resolved =
+                    eva.read_phobos_nullable_reference(ini.section(&object.id), "EVA.Sold");
+                object.bind_phobos_eva_sold(resolved);
             }
         }
     }
@@ -1908,6 +1956,8 @@ impl RuleSet {
         let phobos_airburst = crate::rules::phobos_airburst::PhobosAirburstGlobals::from_ini(ini);
         let phobos_globals = crate::rules::phobos_globals::PhobosGlobals::from_ini(ini);
         let phobos_visuals = crate::rules::phobos_globals::PhobosVisuals::from_ini(ini);
+        let phobos_promote_globals =
+            crate::rules::phobos_promote::PhobosPromoteGlobals::from_ini(ini);
         let side_sw_sidebar_art: Vec<
             crate::rules::phobos_sw_sidebar::SuperWeaponSidebarSideArt,
         > = country_side_registry
@@ -2170,6 +2220,7 @@ impl RuleSet {
             phobos_airburst,
             phobos_globals,
             phobos_visuals,
+            phobos_promote_globals,
             side_sw_sidebar_art,
             side_extensions: country_side_registry.side_extensions,
             side_indices: country_side_registry.side_indices,

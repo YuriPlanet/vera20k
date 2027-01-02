@@ -10,15 +10,32 @@ use crate::sim::world::sim_state_access::effective_shared_cell_dummy;
 use crate::sim::world::sim_state_access::rng_state;
 
 fn fixture() -> (Simulation, RuleSet, OverlayTypeRegistry, [InternedId; 2]) {
+    fixture_with_ignore(false)
+}
+
+fn fixture_with_ignore(
+    ignore: bool,
+) -> (Simulation, RuleSet, OverlayTypeRegistry, [InternedId; 2]) {
     let (mut sim, rules, registry) = crate::sim::world::entry_test_fixture::fixture_with_rules(
-        "[Countries]\n0=LocalCountry\n1=OtherCountry\n[LocalCountry]\n[OtherCountry]\n\
-         [General]\nBaseUnit=BASEUNIT\n\
-         [VehicleTypes]\n0=BASEUNIT\n1=OTHERUNIT\n\
-         [BASEUNIT]\nStrength=300\nSpeed=5\nSpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
-         [OTHERUNIT]\nStrength=300\nSpeed=5\nSpeedType=Track\nMovementZone=Normal\nDeploysInto=YARD\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
-         [BuildingTypes]\n0=YARD\n1=OTHER\n\
-         [YARD]\nStrength=500\nCost=1000\nFoundation=1x1\nConstructionYard=yes\nFactory=BuildingType\n\
-         [OTHER]\nStrength=500\nCost=1000\nFoundation=1x1\nUndeploysInto=BASEUNIT\n",
+        &format!(
+            "[Countries]\n0=LocalCountry\n1=OtherCountry\n[LocalCountry]\n[OtherCountry]\n\
+             [General]\nBaseUnit=BASEUNIT\n\
+             [VehicleTypes]\n0=BASEUNIT\n1=OTHERUNIT\n\
+             [BASEUNIT]\nStrength=300\nSpeed=5\nSpeedType=Track\nMovementZone=Normal\n\
+             Locomotor={{4A582741-9839-11d1-B709-00A024DDAFD1}}\n{}\
+             [OTHERUNIT]\nStrength=300\nSpeed=5\nSpeedType=Track\nMovementZone=Normal\n\
+             DeploysInto=YARD\n\
+             Locomotor={{4A582741-9839-11d1-B709-00A024DDAFD1}}\n\
+             [BuildingTypes]\n0=YARD\n1=OTHER\n\
+             [YARD]\nStrength=500\nCost=1000\nFoundation=1x1\nConstructionYard=yes\n\
+             Factory=BuildingType\n\
+             [OTHER]\nStrength=500\nCost=1000\nFoundation=1x1\nUndeploysInto=BASEUNIT\n",
+            if ignore {
+                "IgnoreForBaseCenter=yes\n"
+            } else {
+                ""
+            }
+        ),
     );
     let houses = std::array::from_fn(|i| {
         let name = sim.interner.intern(if i == 0 { "Local" } else { "Other" });
@@ -386,7 +403,14 @@ fn opening_view_averages_player_technos_else_takes_the_base() {
     let ([ux, uy], [bx, by]) = (location(&sim, unit), location(&sim, building));
     let (x, y) = ((ux + bx) / 2, (uy + by) / 2);
     assert_eq!(
-        opening_view_on_player_technos(&sim.substrate.entities, &sim.session, &sim.houses, None),
+        opening_view_on_player_technos(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            &sim.interner,
+            &rules,
+            None,
+        ),
         Some(([x, y, 0], ((x / 256) as u16, (y / 256) as u16)))
     );
     // The non-campaign post-map pass publishes it for the loader.
@@ -425,12 +449,26 @@ fn opening_view_averages_player_technos_else_takes_the_base() {
         .set_base_center((18, 19));
     let [x, y, _] = house_base_coordinate(&sim.houses, houses[0], None, false);
     assert_eq!(
-        opening_view_on_player_technos(&sim.substrate.entities, &sim.session, &sim.houses, None),
+        opening_view_on_player_technos(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            &sim.interner,
+            &rules,
+            None,
+        ),
         Some(([x, y, 0], (18, 19)))
     );
     clear_base(&mut sim, houses[0]);
     assert_eq!(
-        opening_view_on_player_technos(&sim.substrate.entities, &sim.session, &sim.houses, None),
+        opening_view_on_player_technos(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            &sim.interner,
+            &rules,
+            None,
+        ),
         None
     );
 }
@@ -452,6 +490,10 @@ fn opening_view_keeps_both_axes_for_a_large_starting_force() {
         crate::map::playfield::PlayfieldBounds::from_normalized_local_size(504, 2, 5, 500, 500),
     ));
     let kind = sim.interner.intern("MTNK");
+    let rules = RuleSet::from_ini(
+        &crate::rules::ini_parser::IniFile::from_str("[VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=300\n"),
+    )
+    .unwrap();
     // A map can give the local house units before the opening camera runs.
     // Both sums exceed i32 even though every unit fits in the playable area.
     for id in 0..20_000u16 {
@@ -478,7 +520,47 @@ fn opening_view_keeps_both_axes_for_a_large_starting_force() {
         sim.substrate.entities.insert_pair((tank, hot));
     }
     assert_eq!(
-        opening_view_on_player_technos(&sim.substrate.entities, &sim.session, &sim.houses, None),
+        opening_view_on_player_technos(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            &sim.interner,
+            &rules,
+            None,
+        ),
         Some(([140_800, 128_000, 0], (550, 500)))
     );
+}
+
+/// Phobos `DisplayClass_ComputeStartPosition_IllegalCoords`
+/// (`Ext/House/Hooks.cpp:111-120`, `0x4AC534`): an `IgnoreForBaseCenter=yes`
+/// starting techno is skipped from both the sum and the count, leaving the
+/// House base coordinate in place; the key absent keeps the scanned centre.
+#[test]
+fn an_ignored_starting_techno_leaves_the_start_position_scan() {
+    for (ignore, expected) in [(true, (18, 19)), (false, (16, 17))] {
+        let (mut sim, rules, _, houses) = fixture_with_ignore(ignore);
+        assert_eq!(
+            rules
+                .object("BASEUNIT")
+                .unwrap()
+                .phobos_ignore_for_base_center,
+            ignore
+        );
+        spawn(&mut sim, &rules, "BASEUNIT", "Local", 16, 17);
+        sim.houses
+            .get_mut(&houses[0])
+            .unwrap()
+            .set_base_center((18, 19));
+        let view = opening_view_on_player_technos(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            &sim.interner,
+            &rules,
+            None,
+        )
+        .expect("the current House has a base coordinate");
+        assert_eq!(view.1, expected, "IgnoreForBaseCenter={ignore}");
+    }
 }

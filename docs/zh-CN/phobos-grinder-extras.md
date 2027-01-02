@@ -54,7 +54,7 @@ Phobos Build #36 移除了 `Grinding.DisplayRefund`、`Grinding.DisplayRefund.Ho
 - `sim/building_entry.rs` —— `can_grind_techno`、退款累计、`grinding_extras` 和武器自伤。
 - `sim/world/world_orders.rs`、`sim/mission/eaten.rs` —— 点击准入与拒绝后的 destination 清理。
 
-## 残留
+## 兼容说明
 
 - 回收站的开火状态（上次开火帧和累计退款）随建筑存档保存；读入没有这些状态的旧存档时，两者从 0 开始。
 - 武器判定所用的退款是回收站所有者余额的实际增量，包含 Ares 劫持者退款；不足 `RequiredCredits` 时不会开火，累计值不会丢失。

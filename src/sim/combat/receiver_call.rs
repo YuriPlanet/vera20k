@@ -628,7 +628,7 @@ pub(super) fn resolve_receive_damage_with_input(
         invulnerable,
         // `+0x270` (vtable `+0x1D4`, `0x00701AB1`): a Chrono teleport's
         // warp-out or a Temporal warp.
-        warping_out: !receiver_flags.ignore_defenses && target_status.is_warped_out(),
+        warping_out: !receiver_flags.ignore_defenses && target.is_warping_out(target_status),
         bunker_blocked,
         // A module's `ImmunityFlags` replaces each gate's native immunity.
         radiation_immune: warhead.is_some_and(|warhead| warhead.radiation)

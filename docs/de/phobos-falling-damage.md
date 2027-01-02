@@ -110,7 +110,7 @@ Fall-Update-Routine von `ObjectClass::AI`. Die Typwerte werden in
 - `rules/ruleset/config_hash.rs` — bei aktivem Phobos gehen globale und
   Typwerte in die Mehrspieler-Regelprüfsumme ein.
 
-## Restpunkte
+## Kompatibilitätshinweise
 
 - Der benutzerdefinierte Anteil wird in binary64 berechnet und mit Rusts
   sättigender Float-zu-Integer-Konvertierung gegen null abgeschnitten. Phobos

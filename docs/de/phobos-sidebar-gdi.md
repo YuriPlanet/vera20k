@@ -31,6 +31,6 @@ Der unten beschriebene Code ist im aktuellen Spiel inaktiv. Er lässt sich weder
 - `ui/sidebar/layout_spec.rs` – `for_theme_and_positions`, wodurch das Kunstthema von der GDI/NOD-Koordinatenauswahl getrennt bleibt.
 - `app/presentation/sidebar_render.rs` – löst die aktive Seite über den vorhandenen Theme-/Seitenbesitzer auf und installiert das gewählte Layout.
 
-## Reste
+## Kompatibilitätshinweise
 
 - Der Stil folgt der konfigurierten Seite; Durch einen Seitenwechsel während des Spiels wird die Seitenleiste anhand des vorhandenen Themenübergangs neu erstellt.

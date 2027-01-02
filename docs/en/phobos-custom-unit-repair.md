@@ -96,7 +96,7 @@ and heals `max(step, 1)`. VERA keeps this in
 `sim/radio/receive.rs::unit_repair_terms`; the `SeparateRepair` flag travels
 only on the periodic arm's radio payload.
 
-## Residuals
+## Compatibility notes
 
 - Phobos' `0x44C836` hook runs only when `Mission_Repair` is dispatched. VERA
   runs the periodic arm from the Repair AI every frame so a rate shorter than

@@ -46,7 +46,7 @@ Sinkable.SquidGrab=       ; 布尔，默认取 [General] Sinkable.SquidGrab
 
 来源：`src/Ext/Unit/Hooks.cpp` 中 `0x00737DE2`、`0x007364DC` 和 `0x00629C67` 的钩子；`src/Ext/UnitType/Body.h` 的 `UnitTypeExt::Sinkable`、`SinkSpeed` 与 `Sinkable_SquidGrab`；以及 `src/Ext/Rules/Body.cpp` 中的 `[General]` 字段。
 
-## 残留
+## 兼容说明
 
 - `Sinkable=yes` 不会让单位在非 Water 格或 warping 进入时沉没；这两项原版检查位于覆盖之后。
 - `SinkSpeed` 不做截断。负值会让舰体上升而不是下沉，这与 Phobos 原始 `Valueable<int>` 的行为一致。

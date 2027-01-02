@@ -3,8 +3,8 @@
 use crate::map::entities::EntityCategory;
 use crate::sim::ammo_state::TechnoAmmo;
 use crate::sim::cloak_disguise_state::{CloakRuntime, DisguiseRuntime, StealthAbility};
-use crate::sim::combat::state::BaseDefenseResponseState;
 use crate::sim::combat::Health;
+use crate::sim::combat::state::BaseDefenseResponseState;
 use crate::sim::components::{NavigationState, Position};
 use crate::sim::entity_store::HotStatus;
 use crate::sim::intern::InternedId;
@@ -1089,6 +1089,32 @@ pub struct Seldom {
     /// by `CanAutoCloak`'s rearm gate while Phobos plays.
     #[serde(default)]
     can_cloak_during_rearm: bool,
+    /// Phobos `TechnoExt::LastWeaponType` (`Ext/Techno/Body.h:51`): the
+    /// weapon section the last `FireAt` used, compared by identity for
+    /// `RecountBurst` (`Ext/Techno/Hooks.Firing.cpp:611-632`).
+    #[serde(default)]
+    pub phobos_last_weapon_type: Option<InternedId>,
+    /// Phobos `TechnoExt::DropCrate` (`Ext/Techno/Body.h`): the per-object
+    /// override written only by trigger action 600 (`TActionExt::SetDropCrate`,
+    /// `Ext/TAction/Body.cpp:690-720`). `-1` unset, `0` disables, `1` uses
+    /// `phobos_drop_crate_type` (`Ext/Techno/Body.Internal.cpp:275-299`).
+    #[serde(default = "drop_crate_instance_default")]
+    phobos_drop_crate: i32,
+    /// Phobos `TechnoExt::DropCrateType`: the `[Powerups]` slot the action's
+    /// `Param3` names; read only while `phobos_drop_crate == 1`.
+    #[serde(default = "drop_crate_instance_default")]
+    phobos_drop_crate_type: i32,
+    /// Phobos `FootExt::TiberiumEater_Timer` (`Ext/Foot/Body.h`, started by
+    /// `FootExt::UpdateTiberiumEater` after a successful eat): default is
+    /// `TimerStruct`'s unstarted state (`StartTime -1`, `TimeLeft 0`).
+    #[serde(default)]
+    pub tiberium_eater_timer: crate::sim::timer::CdTimer,
+}
+
+/// The constructor's initial value for the Phobos `DropCrate` instance
+/// override fields: neither an override nor a slot is set.
+fn drop_crate_instance_default() -> i32 {
+    -1
 }
 
 /// The Ares 3.0 extension state of an object (its TechnoExt and BuildingExt
@@ -1317,10 +1343,44 @@ impl GameEntity {
         &mut self.seldom.passenger_deletion_timer
     }
 
+    /// Phobos `FootExt::TiberiumEater_Timer`; default is the unstarted
+    /// `TimerStruct` (`in_progress` false, serialized as `UNSTARTED_TIMER`).
+    pub fn tiberium_eater_timer(&self) -> crate::sim::timer::CdTimer {
+        self.seldom.tiberium_eater_timer
+    }
+
+    pub fn tiberium_eater_timer_mut(&mut self) -> &mut crate::sim::timer::CdTimer {
+        &mut self.seldom.tiberium_eater_timer
+    }
+
     /// Phobos `TechnoExt::CanCloakDuringRearm`, set by the weapon that last
     /// started this object's rearm timer (`0x6FCFE0`, `rearm_after_fire`).
     pub fn can_cloak_during_rearm(&self) -> bool {
         self.seldom.can_cloak_during_rearm
+    }
+
+    /// Phobos `TechnoExt::DropCrate`: the per-instance action-600 override,
+    /// `-1` when unset, `0` when suppressed, `1` when selecting
+    /// [`Self::phobos_drop_crate_type`]. Kept private to the entity owner so
+    /// the slot stays closed; writable only through
+    /// [`Self::set_phobos_drop_crate`].
+    pub fn phobos_drop_crate(&self) -> i32 {
+        self.seldom.phobos_drop_crate
+    }
+
+    /// Write the action-600 per-instance override (`DropCrate`, and when
+    /// `value == 1` its `Param3` powerup slot).
+    pub fn set_phobos_drop_crate(&mut self, value: i32, crate_type: i32) {
+        self.seldom.phobos_drop_crate = value;
+        if value == 1 {
+            self.seldom.phobos_drop_crate_type = crate_type;
+        }
+    }
+
+    /// Phobos `TechnoExt::DropCrateType`: the powerup slot read while
+    /// [`Self::phobos_drop_crate`] is `1`.
+    pub fn phobos_drop_crate_type(&self) -> i32 {
+        self.seldom.phobos_drop_crate_type
     }
 
     /// Whether an Ares ChronoWarp holds this building warped out. Only Ares
@@ -1434,6 +1494,11 @@ impl GameEntity {
         &mut self.seldom.house_tracking_latches
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_absorbed_for_test(&mut self, absorbed: bool) {
+        self.seldom.house_tracking_latches.enter_absorber(absorbed);
+    }
+
     /// Includes timers and the last identity even after a disguise was lost.
     #[inline]
     pub fn disguise_state(&self) -> Option<&DisguiseRuntime> {
@@ -1482,6 +1547,18 @@ impl GameEntity {
     /// The authoritative Techno reload clock, preserved verbatim in saves.
     pub fn ammo_reload_timer(&self) -> crate::sim::timer::CdTimer {
         self.seldom.ammo_reload_timer
+    }
+
+    /// Phobos `UpdateRearmInEMPState` / `UpdateRearmInTemporal`: whether the
+    /// Techno `ReloadTimer` is in progress (`InProgress`: started with time
+    /// left at `frame`).
+    pub fn ammo_reload_in_progress(&self, frame: i32) -> bool {
+        self.seldom.ammo_reload_timer.in_progress(frame)
+    }
+
+    /// Hold the ammo-reload countdown for one visit with `StartTime++`.
+    pub fn delay_ammo_reload_one_frame(&mut self) {
+        self.seldom.ammo_reload_timer.delay(1);
     }
 
     /// Ares BuildingClass_FireLaser (10016490) starts this clock (YRpp's
@@ -1535,6 +1612,26 @@ impl GameEntity {
         object: &crate::rules::object_type::ObjectType,
         now: i32,
     ) {
+        self.start_reloading_ammo_inner(object, None, now);
+    }
+
+    /// `StartReloading6FB080` with the Phobos `ScaleReloadDurationForVeterancy`
+    /// hook (`Ext/Techno/Hooks.Firing.cpp:1180-1218`) on both duration arms.
+    pub fn start_reloading_ammo_with_rules(
+        &mut self,
+        object: &crate::rules::object_type::ObjectType,
+        rules: &crate::rules::ruleset::RuleSet,
+        now: i32,
+    ) {
+        self.start_reloading_ammo_inner(object, Some(rules), now);
+    }
+
+    fn start_reloading_ammo_inner(
+        &mut self,
+        object: &crate::rules::object_type::ObjectType,
+        rules: Option<&crate::rules::ruleset::RuleSet>,
+        now: i32,
+    ) {
         let Some(ammo) = self.ammo() else {
             return;
         };
@@ -1542,7 +1639,8 @@ impl GameEntity {
         if current >= object.ammo {
             return;
         }
-        let duration = if current == 0 && object.empty_reload != -1 {
+        let empty = current == 0 && object.empty_reload != -1;
+        let duration = if empty {
             object.empty_reload
         } else {
             let quotient = if object.pip_wrap() == 0 {
@@ -1560,6 +1658,12 @@ impl GameEntity {
                     .wrapping_mul(quotient)
                     .wrapping_mul(quotient),
             )
+        };
+        let duration = match rules {
+            Some(rules) if rules.phobos() => {
+                scale_reload_for_veterancy(self, object, rules, duration, empty)
+            }
+            _ => duration,
         };
         self.seldom.ammo_reload_timer.start(now, duration);
     }
@@ -2191,7 +2295,6 @@ impl GameEntity {
         assert_eq!(self.category, EntityCategory::Unit);
         self.seldom.is_unit_follower = is_follower;
     }
-
 }
 
 impl GameEntity {
@@ -2417,13 +2520,10 @@ impl GameEntity {
     /// [`EntityStore`](crate::sim::entity_store::EntityStore) parasite column
     /// and is registered from that column, not here.
     pub fn held_anims(&self) -> impl Iterator<Item = u64> + '_ {
-        [
-            self.parachute_animation(),
-            self.emp_sparkle(),
-        ]
-        .into_iter()
-        .flatten()
-        .chain(self.attached_effect_anims())
+        [self.parachute_animation(), self.emp_sparkle()]
+            .into_iter()
+            .flatten()
+            .chain(self.attached_effect_anims())
     }
 
     /// Retail gamemd.exe TechnoClass::Detach710410, then
@@ -2788,8 +2888,7 @@ impl GameEntity {
     }
 
     pub fn building_power_health_sample(&self) -> Option<i32> {
-        (self.category.is_structure())
-            .then_some(self.building.building_power_health_sample.get())
+        (self.category.is_structure()).then_some(self.building.building_power_health_sample.get())
     }
 
     pub fn hash_building_health_sample(&self, hasher: &mut impl std::hash::Hasher) {
@@ -3138,3 +3237,61 @@ mod tesla_charging_entity;
 mod world_gap_generator_entity;
 #[path = "world/world_spawn/construction_entity.rs"]
 mod world_world_spawn_construction_entity;
+
+/// Phobos `ScaleReloadDurationForVeterancy`
+/// (`Ext/Techno/Hooks.Firing.cpp:1180-1193`): a non-positive duration and a
+/// rank without the matching additional ability leave it untouched; an
+/// accepted scale is `max(1, SafeMultiply(duration, multiplier))` with the
+/// product clamped into `i32` before truncating. The empty-clip arm falls back
+/// from `VeteranEmptyReload=` to `VeteranReload=` (`:1188-1191`).
+fn scale_reload_for_veterancy(
+    entity: &GameEntity,
+    object: &crate::rules::object_type::ObjectType,
+    rules: &crate::rules::ruleset::RuleSet,
+    duration: i32,
+    empty: bool,
+) -> i32 {
+    use crate::rules::phobos_crit::PhobosAbilityFlags;
+    use crate::sim::combat::veterancy_state::VeterancyRank;
+
+    if duration <= 0 || !rules.phobos() {
+        return duration;
+    }
+    let rank = entity.veterancy.rank_kind();
+    if matches!(rank, VeterancyRank::Rookie) {
+        return duration;
+    }
+    let elite = matches!(rank, VeterancyRank::Elite);
+    let slot = if empty {
+        PhobosAbilityFlags::EMPTY_RELOAD
+    } else {
+        PhobosAbilityFlags::RELOAD
+    };
+    if !object.phobos_abilities().has(slot, elite) {
+        return duration;
+    }
+    let globals = &rules.phobos_globals;
+    let multiplier = if empty {
+        object
+            .phobos_veteran_empty_reload
+            .or_else(|| {
+                globals
+                    .veteran_empty_reload
+                    .map(|value| f64::from_bits(value.bits()))
+            })
+            .unwrap_or(f64::from_bits(globals.veteran_reload.bits()))
+    } else {
+        object
+            .phobos_veteran_reload
+            .unwrap_or(f64::from_bits(globals.veteran_reload.bits()))
+    };
+    let product = f64::from(duration) * multiplier;
+    let clamped = if product > f64::from(i32::MAX) {
+        i32::MAX
+    } else if product < f64::from(i32::MIN) {
+        i32::MIN
+    } else {
+        product as i32
+    };
+    clamped.max(1)
+}

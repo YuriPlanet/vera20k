@@ -161,7 +161,7 @@ URL, not a test map handle.
 - `app/persistence/phobos_settings.rs` — `[Phobos]
   SuperWeaponSidebar.RequiredSignificance`, seeded from `RA2MD.INI`.
 
-## Residuals
+## Compatibility notes
 
 VERA centres the column on the interface frame's height (the battlefield's
 height in a moved layout) and anchors it at the Powers field's corner plus the

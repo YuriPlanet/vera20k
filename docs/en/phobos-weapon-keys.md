@@ -142,7 +142,7 @@ weapon is not affected.
   `phobos-ambient-damage-ignore-target-v1` enter the multiplayer rules digest
   only while Phobos plays and the value differs from its constructor default.
 
-## Residuals
+## Compatibility notes
 
 - Phobos caches the last disk laser radius and its 16 `DrawCoords` in class
   statics and rebuilds the ring only when the radius changes, so returning to

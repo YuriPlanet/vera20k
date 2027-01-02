@@ -59,6 +59,10 @@ impl RuleSet {
         self.art_registry = art;
         self.art_registry
             .set_play_switches(self.phobos(), self.kratos());
+        self.art_registry.apply_phobos_anim_cell_drawer_default(
+            self.phobos(),
+            self.general.phobos_anim_should_use_cell_drawer,
+        );
         self.art_registry
             .apply_anim_type_read_states(&self.anim_type_art_read_states);
         self.art_registry

@@ -2312,6 +2312,63 @@ fn emit_admitted_fire_with_launch(
         }
     }
     let weapon = selected.weapon;
+    // Phobos `TechnoClass_FireAt_UpdateWeaponType @ 0x6FDD7D`
+    // (`Ext/Techno/Hooks.Firing.cpp:609-633`), after the LimboLaunch arm and
+    // before FireAt's InLimbo refusal: with `RecountBurst` on, a weapon change
+    // recounts the retained burst index against the previous weapon; a
+    // positive remaining ROF re-arms the shot and refuses this one, otherwise
+    // the index resets. The weapon is stored on every call.
+    if rules.phobos() {
+        let weapon_ref = world.interner.intern(selected.weapon_id);
+        let (last_ref, index, ae_mult, last_fire) = world
+            .substrate
+            .entities
+            .slot_of(snap.stable_id)
+            .and_then(|slot| {
+                let entity = world.substrate.entities.get(snap.stable_id)?;
+                Some((
+                    entity.seldom.phobos_last_weapon_type,
+                    entity.seldom.weapon_burst.index(),
+                    entity.phobos_rof_multiplier(),
+                    world.substrate.entities.last_fire_frame_at(slot).frame(),
+                ))
+            })
+            .unwrap_or((None, 0, 1.0, 0));
+        let changed = last_ref != Some(weapon_ref);
+        let recount = obj
+            .phobos_recount_burst
+            .unwrap_or(rules.phobos_globals.recount_burst);
+        if recount && index != 0 && changed {
+            if let Some(last) = last_ref
+                .and_then(|last| rules.weapon(world.interner.resolve(last)))
+                .filter(|last| last.burst != 0)
+            {
+                let frame = binary_frame as i32;
+                let ratio = f64::from(index) / f64::from(last.burst);
+                let rof = (ratio * f64::from(last.rof) * ae_mult) as i32;
+                let rof = rof.wrapping_sub(frame.wrapping_sub(last_fire as i32));
+                if rof > 0 {
+                    if let Some((entity, rearm)) = world
+                        .substrate
+                        .entities
+                        .get_mut_with_rearm_timer(snap.stable_id)
+                    {
+                        entity.set_charge_turret_delay(rof);
+                        rearm.start(frame, rof);
+                        entity.seldom.weapon_burst.reset();
+                        entity.seldom.phobos_last_weapon_type = Some(weapon_ref);
+                    }
+                    return None;
+                }
+            }
+            if let Some(entity) = world.substrate.entities.get_mut(snap.stable_id) {
+                entity.seldom.weapon_burst.reset();
+            }
+        }
+        if let Some(entity) = world.substrate.entities.get_mut(snap.stable_id) {
+            entity.seldom.phobos_last_weapon_type = Some(weapon_ref);
+        }
+    }
     emission_stages::pre_launch_hooks(
         &mut world.substrate.entities,
         &world.terrain_objects,

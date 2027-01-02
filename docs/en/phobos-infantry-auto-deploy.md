@@ -47,7 +47,7 @@ Source: `src/Ext/Infantry/Hooks.cpp`, `src/Ext/InfantryType/Body.cpp` and
   that the retail Doing 27..30 entry also uses, after the Foot body when the
   key resolves true.
 
-## Residuals
+## Compatibility notes
 
 - The deploy request itself belongs to the existing `Do_Action(27)` owner; the
   arm only decides when to ask.
