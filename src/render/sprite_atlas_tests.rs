@@ -130,6 +130,41 @@ fn one_object_world(
 }
 
 #[test]
+fn shp_vehicle_keys_keep_partial_facing_blocks_without_wrapping() {
+    use crate::rules::ini_parser::IniFile;
+
+    // Walk slot 0 fits, slot 1 starts at 65534, and all later slots start
+    // beyond the key range. The other sequences still have all eight slots.
+    let art = IniFile::from_str(
+        "[SHPUNIT]\nFacings=8\nWalkFrames=3\nStartWalkFrame=65531\n\
+         StandingFrames=1\nStartStandFrame=7\nFiringFrames=2\nStartFiringFrame=20\n",
+    );
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str("[VehicleTypes]\n0=SHPUNIT\n[SHPUNIT]\nImage=SHPUNIT\nStrength=100\n"),
+        &art,
+    )
+    .unwrap();
+    rules.install_art_data(ArtRegistry::from_ini(&art));
+
+    let mut needed = HashSet::new();
+    let _ = insert_object_keys(
+        &mut needed,
+        "SHPUNIT",
+        EntityCategory::Unit,
+        HouseColorIndex(2),
+        Some(&rules),
+        None,
+    );
+    let frames: HashSet<_> = needed.iter().map(|key| key.frame).collect();
+    let expected = (7..15).chain(20..36).chain(65531..=u16::MAX).collect();
+    assert_eq!(frames, expected);
+
+    // A short image still resolves the original logical key to a standing pose.
+    let last = needed.iter().find(|key| key.frame == u16::MAX).unwrap();
+    assert_eq!(shp_frame_index(last, 8, false), Some(0));
+}
+
+#[test]
 #[ignore = "slow; CI runs it"]
 fn retail_shp_vehicle_keys_include_the_native_embedded_shadow_half() {
     let Some(battle) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("C3Y03MD.MAP")
