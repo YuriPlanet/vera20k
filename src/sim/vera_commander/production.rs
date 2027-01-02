@@ -1070,7 +1070,7 @@ pub(crate) fn plan_with_roster(
         && !e.invulnerable && profiles.get(e.type_id).is_some_and(|p| p.cost>=600 && !p.is_wall)
         && !view.contacts().any(|gun| {let r=aa_reach(gun);r>0
             && distance_sq(gun.cell,e.cell)<=(r.min(100)+2).pow(2)}));
-    let mobile_screen = pressure && view.contacts().filter(|e| profiles.get(e.type_id)
+    let mobile_screen = tuning.next_gen && view.contacts().filter(|e| profiles.get(e.type_id)
         .is_some_and(|p| aa_reach(e)>0 && p.speed>0)).take(4).count() >= 4;
     let drones_most = if tuning.drone_percent < 0 {
         i64::MAX
@@ -1518,8 +1518,11 @@ pub(crate) fn plan_with_roster(
                     || (profile.airport_bound && profile.hits_ground() && !situation.hold_jets)) {
                 entry.0 = entry.0.saturating_mul(3);
             }
+            // A close-range bomb drop can demolish a base, but its nominal
+            // damage against ship armor is not a reason to chase a moving fleet.
+            let bomber = tuning.next_gen && super::army::bomb_drop(profile);
             if (profile.naval && profile.hits_ships && naval_target.is_some_and(|ship| profile.rate_vs(ship) > 0))
-                || (profile.flies && !situation.hold_jets && air_target.is_some_and(|ship| profile.rate_vs(ship) > 0))
+                || (profile.flies && !bomber && !situation.hold_jets && air_target.is_some_and(|ship| profile.rate_vs(ship) > 0))
             {
                 entry.0 = entry.0.saturating_mul(3);
             }
@@ -1534,15 +1537,18 @@ pub(crate) fn plan_with_roster(
                 _ => 0,
             };
             entry.0 = entry.0.saturating_mul(100 + bonus) / 100;
+            // Mobile AA can follow an airship around a fixed defense.
+            // Price that exposure even when there are no mind controllers.
+            if bomber && mobile_screen && entry.0 > 0 {
+                entry.0 = bomber_bid(entry.0, air_wing_cost, i64::from(cost), air_defense);
+            }
             if pressure && entry.0>0 && (profile.hits_ground() || drone(profile)) {
                 let immune = profile.immune_psionics;
                 let favorable = controllers.iter().any(|q| profile.rate_vs(q)>0
                     && (immune || profile.ground_range>q.ground_range));
                 let fast_wing = airborne_infantry(profile) && profile.speed > 6
                     && profile.ground_range > 3;
-                let factor = if profile.flies && !profile.airport_bound && profile.speed<=6
-                    && profile.ground_range<=3 && mobile_screen { 20 }
-                    else if fast_wing && air_gap && mobile_air_count < 24 { 190 }
+                let factor = if fast_wing && air_gap && mobile_air_count < 24 { 190 }
                     else if drone(profile) && immune && drones < drones_most { 240 }
                     else if !profile.flies && favorable && !profile.naval { 165 }
                     else if !immune && !profile.flies && profile.kind==Kind::Vehicle
@@ -2173,6 +2179,30 @@ fn mixed_defense_refills_the_missing_role_before_extending_the_screen() {
     assert!(counter_share(1, 12) < counter_share(4, 6));
     assert_eq!(counter_share(6, 6), None);
     assert_eq!(counter_share(0, 0), None);
+}
+
+// Preserve the first option against undefended sites. Once an entire
+// wave is in the air, extra bombers compete with counters to its screen.
+fn bomber_bid(score: i128, wing: i64, cost: i64, defense: i64) -> i128 {
+    let cost = cost.max(1);
+    if defense < cost {
+        score
+    } else if wing < cost {
+        score / 2
+    } else if wing < 3 * cost {
+        score / 5
+    } else {
+        score / 10
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_mobile_screen_discourages_repeating_a_costly_bomber_wave() {
+    assert_eq!(bomber_bid(100, 5000, 2000, 800), 100);
+    assert_eq!(bomber_bid(100, 0, 2000, 7000), 50);
+    assert_eq!(bomber_bid(100, 2000, 2000, 7000), 20);
+    assert_eq!(bomber_bid(100, 8000, 2000, 7000), 10);
 }
 
 /// Stop the extra preference at three dozen. This is neither a quota nor a

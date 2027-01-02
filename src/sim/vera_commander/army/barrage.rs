@@ -13,7 +13,7 @@ pub(super) fn heavy_bomber(u: &Own, profiles: &Profiles) -> bool {
     u.kind == Kind::Air && profiles.get(u.type_id).is_some_and(bomb_drop)
 }
 
-fn bomb_drop(p: &Profile) -> bool {
+pub(crate) fn bomb_drop(p: &Profile) -> bool {
     p.flies && !p.airport_bound && p.passengers == 0 && p.speed <= 6
         && p.ground_range <= 3 && p.rate_vs_buildings() > 0
 }

@@ -86,6 +86,7 @@ mod shore;
 pub(crate) mod reach;
 pub(crate) mod spy_watch;
 mod barrage;
+pub(crate) use barrage::bomb_drop;
 mod bombing;
 pub(crate) mod rewards;
 mod staging;
