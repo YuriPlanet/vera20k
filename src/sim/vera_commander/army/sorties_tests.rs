@@ -1072,3 +1072,28 @@ fn a_reserved_site_recalls_the_flight_without_a_second_stop() {
         assert!(!recall.iter().any(|command|matches!(command,Command::Stop{..})));
     }
 }
+
+#[test]
+fn armed_loiter_keeps_the_flight_available_and_releases_on_an_opening() {
+    let mut a = arena(&[(1,(10,10)),(2,(11,10)),(3,(12,10))]);
+    a.sees(50,"POWR",(65,40));
+    a.flak(60,(64,40));
+    let tuning=BrainTuning {next_gen:true, ..air_routes()};
+    let mut state=ArmyState::default();
+    let moves=a.strike(&tuning,&mut state);
+    assert_eq!(moves.len(),3);
+    assert!(state.orders.values().all(|o|o.kind==ORBIT),"{moves:?}");
+    a.next_think(|jet| {jet.airborne=true;jet.cell=(39,26);});
+    a.view.seen.retain(|e|e.id!=60);
+    a.memory.objects.remove(&60);
+    a.strike(&tuning,&mut state);
+    assert!(state.orders.values().all(|o|o.target==50),"{:?}",state.orders);
+}
+
+#[test]
+fn air_defense_prices_the_attack_without_forbidding_it() {
+    let (gain,loss,damage)=weigh(2400,1100,950,3600,80,40);
+    assert!(damage>=950 && gain>loss && loss>0);
+    let (gain,loss,damage)=weigh(2400,1100,950,3600,530,90);
+    assert!(damage<950 && loss>gain);
+}

@@ -1246,3 +1246,45 @@ fn phobos_mind_control_threat_delay_blocks_retaliation_until_expiry() {
         "a retaliator not allied to the original owner ignores the delay"
     );
 }
+
+#[test]
+fn commander_air_strike_keeps_a_building_under_fire() {
+    use crate::sim::scenario_session::ScenarioGameMode;
+    let (mut sim, mut rules) = retaliation_gate_world(
+        "VICTIM", EntityCategory::Unit, "SOURCE", EntityCategory::Unit, false,
+    );
+    let mode = ScenarioGameMode::from_legacy_nonzero(true);
+    sim.install_session_admission(mode, None, mode.stock_rule_policy(None));
+    let source = sim.substrate.entities.get(GATE_SOURCE).unwrap().owner();
+    let mut building = make_entity(3, "SRCBLDG", 22, 5, 200);
+    building.set_owner_for_test(source);
+    building.set_type_ref_for_test(sim.interner.intern("SRCBLDG"));
+    building.set_category_for_test(EntityCategory::Structure);
+    insert_marked(&mut sim.substrate.entities, building);
+    let victim = sim.substrate.entities.get_mut(GATE_VICTIM).unwrap();
+    let owner = victim.owner();
+    victim.position.set_exact_z_leptons_for_test(Some(512));
+    sim.substrate.entities.mission_mut_for_test(GATE_VICTIM).unwrap()
+        .set_current_for_test(MissionId::from_known(MissionType::Attack), 0);
+    sim.substrate.entities.attack_target_mut_for_test(GATE_VICTIM).unwrap()
+        .set_for_test(Some(TargetKind::Entity(3)));
+    let reacts = |sim: &crate::sim::world::Simulation, rules: &RuleSet| {
+        combat_targeting::should_retaliate_from_substrate(
+            &sim.substrate, &sim.bombs, &sim.interner, &sim.terrain_objects, &sim.session,
+            &sim.fog, &sim.house_alliances, &sim.active_wave_links, &*sim.team_script_vm,
+            &sim.houses, &sim.map, &sim.power_states, rules, GATE_VICTIM, GATE_SOURCE,
+        )
+    };
+    assert!(reacts(&sim, &rules), "ordinary computer");
+    let house = sim.houses.get_mut(&owner).unwrap();
+    house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
+    house.play_ai_profile(crate::rules::vera_ai::AiProfile::Adaptive, &rules, 0, 0);
+    assert!(!reacts(&sim, &rules), "live commander");
+    sim.houses.get_mut(&owner).unwrap().use_recorded_commander(false);
+    assert!(!reacts(&sim, &rules), "recorded commander");
+    rules.general.player_return_fire = true;
+    assert!(reacts(&sim, &rules), "explicit return fire");
+    rules.general.player_return_fire = false;
+    sim.substrate.entities.get_mut(GATE_VICTIM).unwrap().position.set_exact_z_leptons_for_test(Some(0));
+    assert!(reacts(&sim, &rules), "on the ground");
+}

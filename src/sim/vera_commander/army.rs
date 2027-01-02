@@ -85,6 +85,11 @@ pub(super) mod salvage;
 mod shore;
 pub(crate) mod reach;
 pub(crate) mod spy_watch;
+mod barrage;
+mod air_raids;
+pub(crate) use barrage::bomb_drop;
+mod bombing;
+pub(crate) use bombing::approach_loss;
 pub(crate) mod rewards;
 mod staging;
 pub(crate) mod insertion;
@@ -458,7 +463,19 @@ pub(crate) fn reach_cell(
     around: (u16, u16),
     radius: i32,
 ) -> Option<(u16, u16)> {
-    let Some(map) = sim.zone_grid().and_then(|grid| grid.map_for(reach.zone)) else {
+    let Some(grid) = sim.zone_grid() else {
+        return Some(around);
+    };
+    reach_cell_in_grid(grid, reach, around, radius)
+}
+
+fn reach_cell_in_grid(
+    grid: &ZoneGrid,
+    reach: Reach,
+    around: (u16, u16),
+    radius: i32,
+) -> Option<(u16, u16)> {
+    let Some(map) = grid.map_for(reach.zone) else {
         return Some(around);
     };
     for r in 0..=radius {
@@ -1496,6 +1513,7 @@ pub(crate) fn think_keeping(
     }
     if tuning.next_gen {
         lift::release(sim,rules,view,profiles,state,orders);
+        barrage::evade(sim, view, profiles, state, orders, &mut resting);
         charge_defenses(sim, view, profiles, state, orders);
     }
     if tuning.next_gen && tuning.deploy_infantry {
@@ -1509,9 +1527,6 @@ pub(crate) fn think_keeping(
     }
     if tuning.next_gen && !tuning.turtle {
         specialists::act(sim, rules, view, profiles, state, orders, &mut resting);
-    }
-    if tuning.next_gen && tuning.kite_air {
-        kite::evade_naval_aa(sim, view, profiles, state, orders);
     }
     if tuning.kite_air {
         kite::kite_air(sim, tuning.next_gen, view, profiles, state, orders, log);
@@ -1567,9 +1582,14 @@ pub(crate) fn think_keeping(
             Kind::Infantry | Kind::Vehicle if shuttle != Some(unit.id) => walkers.push(unit),
             Kind::Air if airport_bound(profiles, unit) => strike.push(unit),
             Kind::Air => fliers.push(unit),
+            Kind::Naval if tuning.next_gen && tuning.multi_tactics && !tuning.turtle
+                && barrage::reload(sim,view,profiles,state,orders,unit) => orders.hold(unit.id),
             Kind::Naval => naval.push(unit),
             _ => {}
         }
+    }
+    if tuning.next_gen && tuning.multi_tactics && !tuning.turtle {
+        bombing::screen(sim, view, profiles, state, orders, &mut naval);
     }
     let (enemy_units, enemy_defenses) = view.known_enemy(memory, profiles);
 
@@ -1591,7 +1611,27 @@ pub(crate) fn think_keeping(
         .map(|&(_, cell, _)| cell)
         .or_else(|| view.rival_start());
     if tuning.next_gen {
+        if tuning.multi_tactics && tuning.kite_air && !tuning.turtle
+            && let Some(grid) = dangers
+        {
+            bombing::raid_opening(sim, rules, view, profiles, grid, state, orders, &fliers);
+        }
+        if tuning.kite_air {
+            kite::evade_naval_aa(sim, view, profiles, state, orders);
+        }
         fliers.retain(|unit| !orders.held(unit.id));
+    }
+    // Slow bombers cannot afford to turn around on each home alarm.
+    let mut bombers = Vec::new();
+    if tuning.next_gen && tuning.multi_tactics && !tuning.turtle {
+        fliers.retain(|u| {
+            if barrage::heavy_bomber(u, profiles) {
+                bombers.push(*u);
+                false
+            } else {
+                true
+            }
+        });
     }
     // Infantry on its way into its Bio Reactors leaves the army meanwhile
     // (`FillBioReactors=`).
@@ -2582,6 +2622,17 @@ pub(crate) fn think_keeping(
         state.wave.retain(|id| !drain_taken.contains(id));
         state.relief.retain(|id| !drain_taken.contains(id));
     }
+    if tuning.next_gen && tuning.multi_tactics && !tuning.turtle && !raided && !threatened
+        && state.mode != Mode::Retreat
+    {
+        main.extend(bombers.iter().copied());
+        barrage::coordinate(sim, rules, view, profiles, dangers, state, orders, &mut main, &mut naval, &strike, enemy_home);
+        main.retain(|u| !barrage::heavy_bomber(u, profiles));
+    } else if !bombers.is_empty() {
+        barrage::coordinate(sim, rules, view, profiles, dangers, state, orders, &mut bombers, &mut Vec::new(), &strike, enemy_home);
+    } else {
+        state.barrage = None;
+    }
     let flank_taken = tactics::manage_flank_wing(
         sim,
         rules,
@@ -2601,6 +2652,11 @@ pub(crate) fn think_keeping(
         main.retain(|unit| !flank_taken.contains(&unit.id));
         state.wave.retain(|id| !flank_taken.contains(id));
         state.relief.retain(|id| !flank_taken.contains(id));
+    }
+    if tuning.next_gen && tuning.multi_tactics && !tuning.turtle && !raided && !threatened
+        && state.mode != Mode::Retreat
+    {
+        air_raids::raid(sim, rules, view, profiles, state, orders, &mut main);
     }
     tactics::manage_spies(
         sim,
@@ -3894,8 +3950,11 @@ fn advance_with_team(
         }
         // Take free shots at exposed miners on the way in. At the objective
         // keep the rest of the wave focused unless it faces a real threat.
+        let support = state.barrage.as_ref().map(|b| b.goal);
         let contacts = view.seen.iter().filter(|e| {
-            (!on_site && e.kind == Kind::Harvester)
+            support.is_some_and(|goal| profiles.get(e.type_id)
+                .is_some_and(|gun| barrage::covering(goal, e.cell, gun)))
+                || (!on_site && e.kind == Kind::Harvester)
                 || (contested
                     && (e.kind.fights() || e.kind == Kind::Defense)
                     && (!on_site || objective::threatens(e, &force, profiles)))

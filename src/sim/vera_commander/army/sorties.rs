@@ -33,6 +33,64 @@ const STRIKE_NEAR: i32 = 10;
 /// Eagles were measured to fly home at), and to stay over its target.
 pub(super) const JET_TILE_FRAMES: i64 = 18;
 const DWELL_FRAMES: i64 = 90;
+const ORBIT: u8 = 61;
+const RECALLED: u8 = 62;
+
+pub(super) fn waiting(state: &ArmyState, unit: &Own) -> bool {
+    unit.airborne && unit.ammo_full && state.orders.get(&unit.id).is_some_and(|o| o.kind == ORBIT)
+}
+
+// Stage only a healthy, fully armed flight when there is a real target
+// for one load. Both legs of the orbit and the way home must be clear.
+pub(super) fn stage(sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles, grid: &Dangers,
+    state: &mut ArmyState, orders: &mut Orders<'_>, ready: &[&Own]) {
+    let Some(lead) = ready.first() else { return };
+    let Some(p) = profiles.get(lead.type_id) else { return };
+    let home = airfield(sim, view, lead);
+    let fire = grid.fire_at(profiles,p);
+    if !fire.iter().any(|&d| d>0) && !ready.iter().any(|jet| waiting(state,jet)) {return;}
+    let goal = view.seen.iter().filter_map(|e| {
+        if bridges::spare_site(sim,rules,view,profiles,state,e)
+            || crate::sim::commander_bridge::strike_sheltered(sim,rules,e.id) {return None;}
+        let t = profiles.get(e.type_id)?;
+        if e.invulnerable || !e.kind.building() || t.is_wall || t.is_insignificant
+            || distance_sq(e.cell,home) < 32*32 {return None;}
+        let damage:i64 = ready.iter().filter(|u|u.type_id==lead.type_id && u.hp>=p.hp).filter_map(|u| profiles.get(u.type_id))
+            .map(|a|a.sortie_vs(t)).sum();
+        (damage>=i64::from(e.hp.max(1))).then_some((t.building_worth * 100 /
+            i64::from(20+isqrt(distance_sq(e.cell,home))), e.cell,e.hp,p.sortie_vs(t)))
+    }).max();
+    let clear = |a,b| grid.lost_along(&fire, 1, JET_TILE_FRAMES, a,b)==Some(0)
+        && grid.threats.iter().zip(&fire).all(|(t,&rate)| rate==0
+            || distance_sq(t.cell,b)>(t.range(profiles).clamp(1,64)+6).pow(2));
+    let lane = goal.and_then(|(_,goal,hp,load)| (16..=32).step_by(4).find_map(|d| {
+        let near = toward(goal,home,d);
+        let far = toward(goal,home,d+10);
+        let pilots=ready.iter().filter(|jet| jet.type_id==lead.type_id && jet.hp>=p.hp
+            && clear(jet.cell,near) && clear(jet.cell,far)
+            && clear(near,airfield(sim,view,jet))).count() as i64;
+        (pilots*load>=i64::from(hp) && distance_sq(home,far)>8*8 && clear(home,near)
+            && clear(near,far)).then_some((near,far))
+    }));
+    for &jet in ready {
+        let active = waiting(state,jet);
+        if let Some((near,far)) = lane
+            && jet.type_id == lead.type_id && jet.hp>=p.hp && clear(jet.cell,near)
+            && clear(jet.cell,far) && clear(near,airfield(sim,view,jet))
+        {
+            let previous = state.orders.get(&jet.id).filter(|_| active).map(|o|decode_cell_key(o.target));
+            let next = match previous {
+                Some(at) if (at==far || at==near) && distance_sq(jet.cell,at)>8*8 => at,
+                Some(at) if at==near => far,
+                _ => near,
+            };
+            orders.move_with_kind(state,&[jet],ORBIT,next);
+        } else if active {
+            let turn=Ways::default().next(sim,grid,profiles,jet,airfield(sim,view,jet));
+            orders.move_with_kind(state,&[jet],RECALLED,turn);
+        }
+    }
+}
 /// The most targets one plan finds ways to, ranked first by likely kills, then by gain.
 const PLAN_TARGETS: usize = 10;
 
@@ -190,6 +248,12 @@ pub(super) fn plan<'a>(
             tuning.air_lessons,
         );
         let hp = i64::from(object.hp.max(1));
+        let over = if tuning.next_gen {
+            let local = dangers.threats.iter().zip(&fire).filter(|(g,_)|
+                distance_sq(g.cell,object.cell) <= (g.range(profiles).clamp(1,64)+1).pow(2))
+                .map(|(_,rate)| *rate).sum::<i64>();
+            over.max(local * DWELL_FRAMES / air_hp)
+        } else { over };
         let (gain, loss, damage) = weigh(worth, sortie, hp, air.value, way.lost, over);
         let required = loss.saturating_mul(1 + marks.len() as i64);
         if gain <= required {
@@ -243,7 +307,7 @@ pub(super) fn plan<'a>(
 /// on the way out takes, and `over`, what the fire over the target takes;
 /// the way home is counted as the way out. The gain counts only the share
 /// of the strike that gets there; the loss is the aircraft's `value` lost.
-fn weigh(worth: i64, sortie: i64, hp: i64, value: i64, there: i64, over: i64) -> (i64, i64, i64) {
+pub(super) fn weigh(worth: i64, sortie: i64, hp: i64, value: i64, there: i64, over: i64) -> (i64, i64, i64) {
     let lost = (there * 2 + over).min(1000);
     let arrive = 1000 - there.min(1000);
     let damage = sortie * arrive / 1000;
@@ -385,6 +449,22 @@ pub(super) fn fly(
     let mut ways = Ways::default();
     let mut recalled_shared = None;
     for &unit in strike.iter().filter(|unit| unit.airborne) {
+        if tuning.next_gen && let Some(last)=state.orders.get(&unit.id)
+            && matches!(last.kind,ORBIT|RECALLED) {
+            let home=airfield(sim,view,unit);
+            let safe=last.kind==ORBIT && unit.ammo_full && profiles.get(unit.type_id).is_some_and(|p| {
+                let fire=dangers.fire_at(profiles,p);
+                let next=decode_cell_key(last.target);
+                unit.hp>=p.hp && [next,home].into_iter().all(|at| dangers.lost_along(
+                    &fire,1,JET_TILE_FRAMES,unit.cell,at)==Some(0))
+            });
+            if !safe {
+                let next=ways.next(sim,dangers,profiles,unit,home);
+                orders.move_with_kind(state,&[unit],RECALLED,next);
+                orders.hold(unit.id);
+            }
+            continue;
+        }
         // Where the target is now: in sight, else where it was last seen
         // while it is not known to have moved off. It is attacked only in
         // sight or, a building, where it stands.

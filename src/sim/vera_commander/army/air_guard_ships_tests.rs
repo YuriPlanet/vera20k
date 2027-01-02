@@ -122,7 +122,15 @@ Strength=2000
 Armor=heavy
 Cost=2000
 Speed=2
-Primary=Gun
+MovementZone=Fly
+ConsideredAircraft=yes
+Primary=Bomb
+[Bomb]
+Damage=250
+ROF=50
+Range=1
+Projectile=Cannon
+Warhead=AP
 [Medusa]
 Damage=60
 ROF=20
@@ -588,6 +596,76 @@ fn ships_relieve_a_screen_and_counter_shore_bombardment(){
         let commands=arena.think(&v,&Memory::default(),&tuning);
         assert!(commands.iter().any(|c|matches!(c,Command::Attack{attacker_id:5..=9,target_id:70})),"{commands:?}");
     }
+}
+
+#[test]
+fn barrage_waits_for_the_other_approach_and_launches_together() {
+    use crate::sim::vera_commander::army::barrage::coordinate;
+    use crate::sim::vera_commander::view::Seen;
+    let a = arena();
+    let mut view = a.view();
+    view.base_center = (10, 40);
+    view.own = vec![a.own(10, "ZEP", Kind::Air, (10, 40))];
+    for (id, name, kind) in [(70, "POWR", Kind::Building), (71, "AEGIS", Kind::Naval)] {
+        view.seen.push(Seen {
+            id,
+            owner: a.enemy,
+            type_id: a.key(name),
+            kind,
+            cell: (60, 40),
+            hp: 800,
+            on_bridge: false,
+            cargo: vec![],
+            invulnerable: false,
+        });
+    }
+    let mut state = ArmyState::default();
+    let step = |v: &View, s: &mut ArmyState| {
+        let mut orders = Orders::new(v.owner, 1, v.frame);
+        let mut group = v.own.iter().collect();
+        coordinate(
+            &a.sim, &a.rules,
+            v,
+            &a.profiles,
+            None,
+            s,
+            &mut orders,
+            &mut group,
+            &mut vec![],
+            &[],
+            Some((60, 40)),
+        );
+        assert!(group.is_empty());
+    };
+    step(&view, &mut state);
+    view.own[0].cell = state.barrage.as_ref().unwrap().sites[&10];
+    view.frame += 30;
+    step(&view, &mut state);
+    assert!(state.barrage.as_ref().unwrap().fired.is_none());
+    view.own.push(a.own(11, "ZEP", Kind::Air, (10, 40)));
+    view.frame += 30;
+    step(&view, &mut state);
+    let plan = state.barrage.as_ref().unwrap();
+    assert!(plan.fired.is_none());
+    assert!(super::super::barrage::covering(plan.goal, view.seen[1].cell,
+        a.profiles.get(view.seen[1].type_id).unwrap()));
+    assert_ne!(plan.sites[&10], plan.sites[&11]);
+    view.own[1].cell = plan.sites[&11];
+    view.frame += 30;
+    step(&view, &mut state);
+    assert_eq!(state.barrage.as_ref().unwrap().fired, Some(view.frame));
+    view.frame += 900;
+    state.mode = crate::sim::vera_commander::army::Mode::Retreat;
+    step(&view, &mut state);
+    assert!([10, 11].iter().all(|id| state.orders[id].target == 70));
+    let buildings = std::mem::take(&mut view.seen);
+    view.frame += 90;
+    step(&view, &mut state);
+    assert!([10, 11].iter().all(|id| state.orders[id].kind == crate::sim::vera_commander::army::MOVE));
+    view.seen = vec![buildings[0].clone()];
+    view.frame += 90;
+    step(&view, &mut state);
+    assert!([10, 11].iter().all(|id| state.orders[id].target == 70));
 }
 #[test]
 fn coastal_raid_rejects_inland_sites_and_guarded_approaches() {

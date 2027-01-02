@@ -1437,6 +1437,20 @@ const HISTORY: &[Writer] = &[
             Fields("HouseClaim", &["by_mod_layer"]),
         ],
     },
+    // Older commanders start without pending bomber flight paths and launcher progress.
+    Writer {
+        layout: 0xC7CC_1547,
+        after: &[0x9AD2_E705],
+        adds: &[
+            Fields("ArmyState", &["barrage", "barrage_retry", "sortie_progress", "bomb_runs"]),
+        ],
+    },
+    // Merge bomber flight plans with stacked rules modules.
+    Writer {
+        layout: 0x95EA_F39C,
+        after: &[0xEC49_47C1, 0xC7CC_1547],
+        adds: &[],
+    },
     // Older worlds have no timed charges planted on frozen terrain.
     Writer {
         layout: 0xB2CE_B846,
@@ -1487,6 +1501,12 @@ const HISTORY: &[Writer] = &[
         after: &[0x9645_885F, 0x8702_DB0C],
         adds: &[],
     },
+    // Preserve bomber flight plans alongside current loadout and extension state.
+    Writer {
+        layout: 0xB042_65EC,
+        after: &[0x95EA_F39C, 0xAF2F_5E5F],
+        adds: &[],
+    },
     // What this merges.
     Writer {
         layout: 0x97E3_04EA,
@@ -1497,6 +1517,12 @@ const HISTORY: &[Writer] = &[
     Writer {
         layout: 0xC0F5_D3D6,
         after: &[0xAF2F_5E5F, 0xEA5B_103E],
+        adds: &[],
+    },
+    // Preserve bomber flight plans alongside current cloak and extension state.
+    Writer {
+        layout: 0xAC91_7B24,
+        after: &[0xB042_65EC, 0xC0F5_D3D6],
         adds: &[],
     },
     // The build version and main's later writers were added on separate branches.
@@ -1519,6 +1545,12 @@ const HISTORY: &[Writer] = &[
             Variant("Command", "HandOver"),
             Variant("Command", "Presence"),
         ],
+    },
+    // Preserve the commander state and the player takeover settings together.
+    Writer {
+        layout: 0xA9B8_B00F,
+        after: &[0xAC91_7B24, 0xE94A_E689],
+        adds: &[],
     },
     // The build version and Computer Takeover were added on separate branches.
     Writer {
@@ -1672,11 +1704,23 @@ const HISTORY: &[Writer] = &[
         after: &[0xE7D1_8C6C, 0xB2FA_7556],
         adds: &[],
     },
+    // Preserve bomber plans alongside main's Phobos superweapons.
+    Writer {
+        layout: 0x97BB_C3BD,
+        after: &[0xA9B8_B00F, 0xC065_9263],
+        adds: &[],
+    },
     // Suspended-frame navigation requests and the superweapon branch were
     // added on separate branches.
     Writer {
         layout: 0xE15C_B71E,
         after: &[0xED02_FB2B, 0xC065_9263],
+        adds: &[],
+    },
+    // Preserve air raid plans alongside suspended navigation requests.
+    Writer {
+        layout: 0xABC4_1BB0,
+        after: &[0x97BB_C3BD, 0xE15C_B71E],
         adds: &[],
     },
     // Phobos AutoTargetOwnPosition and RevengeWeapon type keys. Older saves
@@ -1694,6 +1738,12 @@ const HISTORY: &[Writer] = &[
             ],
         )],
     },
+    // Combine air raid plans and Phobos target rules.
+    Writer {
+        layout: 0xF3D2_689C,
+        after: &[0xABC4_1BB0, 0x89A5_B05D],
+        adds: &[],
+    },
     // Phobos warhead extensions: ChangeOwner.SetAsMindControl's persistent
     // unit-mind-controlled flag and UnlimboDetonate.KeepSelected's hidden
     // limbo-launcher selection memo. Older saves begin with both false.
@@ -1704,6 +1754,12 @@ const HISTORY: &[Writer] = &[
             Fields("MindControlLink", &["unit_mind_controlled"]),
             Fields("FootParasite", &["limbo_selected"]),
         ],
+    },
+    // Preserve bomber plans and the Phobos warhead flags.
+    Writer {
+        layout: 0xC1C5_5072,
+        after: &[0xF3D2_689C, 0xB43D_EA87],
+        adds: &[],
     },
 ];
 

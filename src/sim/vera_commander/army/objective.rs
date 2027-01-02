@@ -286,6 +286,7 @@ pub(super) fn engage<'a>(
     if targets.is_empty() {
         return;
     }
+    let support = state.barrage.as_ref().map(|b| b.goal);
     // Leave most of the column moving when an exposed miner passes.
     let mut miner_slots = units.len().div_ceil(3);
     for &unit in units {
@@ -306,7 +307,8 @@ pub(super) fn engage<'a>(
                 }
                 let d = distance_sq(enemy.cell, unit.cell);
                 let damage = damage_in_reach(sim, unit, p, enemy, other, d);
-                if damage == 0 || (enemy.kind == Kind::Defense && other.rate_vs(p) <= 0) {
+                let flak = support.is_some_and(|at| super::barrage::covering(at, enemy.cell, other));
+                if damage == 0 || (!flak && enemy.kind == Kind::Defense && other.rate_vs(p) <= 0) {
                     return None;
                 }
                 let hp = orders.remaining_hp(enemy);
@@ -315,7 +317,7 @@ pub(super) fn engage<'a>(
                 }
                 let score = target_value(p, other, hp, damage, aimed_at(state, unit, enemy));
                 Some((
-                    (score, std::cmp::Reverse(d), std::cmp::Reverse(enemy.id)),
+                    (flak, score, std::cmp::Reverse(d), std::cmp::Reverse(enemy.id)),
                     enemy,
                     damage,
                 ))

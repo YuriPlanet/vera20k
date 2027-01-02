@@ -204,11 +204,19 @@ pub(super) fn strike_air(
                     }
                 }
             }
-            let anti_air = cover.anti_air_vs(&air, profiles);
+            let mut anti_air = cover.anti_air_vs(&air, profiles);
+            if tuning.next_gen && let Some(lead)=ready.first().and_then(|u|profiles.get(u.type_id)) {
+                let visible=view.contacts().filter(|e|profiles.get(e.type_id).is_some_and(|g|g.open_topped))
+                    .flat_map(|e|e.cargo.iter().filter_map(move |&r|
+                        profiles.part(Part::Rider(e.type_id,r)).filter(|g|
+                            distance_sq(e.cell,object.cell)<=(g.air_range.clamp(0,100)+1).pow(2))))
+                    .map(|r|r.rate_vs(lead)).sum::<i64>();
+                anti_air+=visible;
+            }
             // Strike when the cover's anti-air fire is small next to the strike.
             let odds = ratio(&air, &cover, profiles);
             let needed = 10000 * (1 + marks.len() as i64);
-            if anti_air > 0 && odds * i64::from(tuning.air_percent) < needed {
+            if !tuning.next_gen && anti_air > 0 && odds * i64::from(tuning.air_percent) < needed {
                 continue;
             }
             let raider = intruders.iter().any(|enemy| enemy.id == id);
@@ -232,6 +240,14 @@ pub(super) fn strike_air(
             let risk = (anti_air * STRIKE_EXPOSURE_FRAMES / 1000 * 100 / air.hp.max(1)).min(100);
             let distance = i64::from(isqrt(distance_sq(object.cell, view.base_center)));
             let mut score = taken * (100 - risk) / 100 * 100 / (60 + distance);
+            let mut delivered=sortie;
+            if tuning.next_gen {
+                let exposure=anti_air.saturating_mul(STRIKE_EXPOSURE_FRAMES)/air.hp.max(1);
+                let (gain,loss,damage)=sorties::weigh(worth,sortie,hp,air.value,exposure/2,exposure/2);
+                delivered=damage;
+                if gain<=loss || damage==0 || (below_quota(ready.len()) && damage<hp) { continue; }
+                score=(gain-loss)*100/(60+distance);
+            }
             if tuning.multi_tactics
                 && state.mode == Mode::Advance
                 && (profile.kind == Kind::Defense || profile.power > 0)
@@ -242,7 +258,7 @@ pub(super) fn strike_air(
             let score = priority(
                 profile,
                 sim.interner().object_type(object.type_id, rules),
-                sortie,
+                delivered,
                 hp,
                 score,
             );
@@ -253,7 +269,7 @@ pub(super) fn strike_air(
         let Some(((tier, _), target, safe)) = best else {
             break;
         };
-        if below_quota(ready.len()) && (!safe || tier < 2) {
+        if !tuning.next_gen && below_quota(ready.len()) && (!safe || tier < 2) {
             break;
         }
         if tuning.next_gen
@@ -427,7 +443,7 @@ fn strike_by_ways(
     let ready: Vec<&Own> = strike
         .iter()
         .copied()
-        .filter(|unit| unit.ammo_full && !unit.airborne && !orders.held(unit.id))
+        .filter(|unit| unit.ammo_full && (!unit.airborne || (tuning.next_gen && sorties::waiting(state,unit))) && !orders.held(unit.id))
         .collect();
     let below_quota = |count: usize| {
         if tuning.group_forces {
@@ -474,6 +490,9 @@ fn strike_by_ways(
             sim, rules, view, memory, profiles, tuning, state, dangers, ready, intruders, &marks,
             &claimed,
         ) else {
+            if tuning.next_gen && marks.is_empty() && claimed.is_empty() {
+                sorties::stage(sim,rules,view,profiles,dangers,state,orders,ready);
+            }
             return;
         };
         let direct = plan
@@ -481,7 +500,7 @@ fn strike_by_ways(
             .turns
             .first()
             .is_none_or(|&turn| turn == plan.target.cell);
-        if below_quota(ready.len()) && (!direct || !plan.lethal || plan.loss > 0) {
+        if below_quota(ready.len()) && (!plan.lethal || (!tuning.next_gen && (!direct || plan.loss > 0))) {
             break;
         }
         if tuning.next_gen && !plan.lethal && strike.iter().any(|j| !j.airborne && !j.ammo_full) {

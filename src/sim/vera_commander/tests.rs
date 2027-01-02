@@ -6767,6 +6767,19 @@ fn expansion_defense_checks_weapon_power_and_spending_limits() {
 }
 
 #[test]
+fn a_sortie_counts_the_payload_once_per_ready_slot() {
+    for (slots, expected) in [(2,480),(3,720)] {
+        let text = SPAWNER_RULES.replace("DRED","RENAMED")
+            .replace("SpawnsNumber=2",&format!("SpawnsNumber={slots}"));
+        let rules = RuleSet::from_ini(&IniFile::from_str(&text)).unwrap();
+        let ty = rules.object("RENAMED").unwrap();
+        assert_eq!(model::sortie_damage(ty,&rules,5,10*10),Some(expected));
+        assert_eq!(model::sortie_damage(ty,&rules,5,26*26),None);
+        assert_eq!(model::sortie_damage(rules.object("DEST").unwrap(),&rules,5,4),None);
+    }
+}
+
+#[test]
 fn a_bridge_trip_does_not_staff_a_tech_capture() {
     let sites = [(19, (12, 9))];
     assert!(covers_tech(None, &sites));

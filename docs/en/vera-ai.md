@@ -419,7 +419,11 @@ In a LAN game, turns between command frames run at the next one.
   fire is weak (VERA AI's anti-aircraft units step back from a slower flier
   that bombs the ground, such as a Kirov, when it comes over them, and fire
   on from their reach, `KiteAir=`), and sends Terror Drones after enemy
-  vehicles and miners. It counts the defenses that stop when it breaks the
+  vehicles and miners. Under player rules, an airborne unit attacking a
+  building keeps its target when hit unless the rules enable
+  `PlayerReturnFire=yes`. A Kirov can still drop a bomb on a threat
+  along its route and resume the building attack.
+  It counts the defenses that stop when it breaks the
   power plants feeding them (`PowerTargets=`). A building its land army
   has twice failed to get
   at, such as a naval yard out in the water, is left to its fliers, ships

@@ -73,6 +73,8 @@ pub(crate) struct Profile {
     /// Sight, in cells.
     pub sight: i32,
     pub speed: i32,
+    /// Absolute flight speed in leptons per frame for jumpjet routes.
+    pub jumpjet_pace: Option<i32>,
     /// The longest reach of its weapons, in cells, and of those that hit
     /// the ground.
     pub range: i32,
@@ -181,6 +183,7 @@ pub(crate) struct Profile {
     /// The deployed weapon may acquire this armour without an attack order.
     pub deployed_auto: [bool; ARMORS],
     pub deployed_range: i32,
+    pub mobile_range: [i32; ARMORS],
     pub walking_vs: [i32; ARMORS],
     pub walking_vs_air: [i32; ARMORS],
     /// Health per 1000 frames its weapon mends on an object of each armor
@@ -286,10 +289,26 @@ const RIDER_REACH: i32 = 2;
 /// warhead's verses, the warhead, and whether it reaches aircraft and the
 /// ground.
 struct SpawnBlows {
+    volley: i64,
     rate: i64,
     warhead: String,
     aa: bool,
     ag: bool,
+}
+
+/// One fully replenished sortie before interception, using the same
+/// payload and armor modifiers as the sustained damage estimate.
+pub(super) fn sortie_damage(object: &ObjectType, rules: &RuleSet, armor: usize, distance: i32) -> Option<i64> {
+    object.weapon_list.iter().flatten().filter_map(|id| {
+        let w = rules.weapon(id)?;
+        if !w.spawner || w.never_use || (w.range_leptons / 256).clamp(0,64).pow(2) < distance {
+            return None;
+        }
+        let blows = spawn_blows(object,w,rules)?;
+        let factor = *rules.warhead(&blows.warhead)?.verses_f64.get(armor)?;
+        let dealt = (blows.volley as f64 * factor).round() as i64;
+        (blows.ag && dealt > 0).then_some(dealt)
+    }).max()
 }
 
 /// The blows of `object`'s spawns (`Spawns=`, `SpawnsNumber=`) that its
@@ -318,6 +337,7 @@ fn spawn_blows(
         let missile = rules.missile_spawn.params(family);
         let cycle = (i64::from(object.spawn_regen_rate) + MISSILE_FLIGHT_FRAMES).max(launch);
         return Some(SpawnBlows {
+            volley: i64::from(missile.damage.max(0)) * count,
             rate: i64::from(missile.damage.max(0)) * count * 1000 / cycle,
             warhead: missile.warhead.clone(),
             aa: false,
@@ -335,6 +355,7 @@ fn spawn_blows(
         * i64::from(spawn.ammo.max(1));
     let cycle = (i64::from(object.spawn_reload_rate) + SORTIE_FRAMES).max(launch);
     Some(SpawnBlows {
+        volley: blow * count,
         rate: blow * count * 1000 / cycle,
         warhead: weapon.warhead.clone()?,
         aa,
@@ -618,6 +639,7 @@ impl Profile {
             armor: armor_index(&object.armor).index().min(ARMORS - 1),
             sight: i32::from(crate::sim::vision::sight_radius(object.sight, rules.ares())),
             speed: object.speed.max(0),
+            jumpjet_pace: object.jumpjet.then(|| object.jumpjet_params.speed.to_num::<i32>()),
             range: 0,
             ground_range: 0,
             air_range: 0,
@@ -695,6 +717,7 @@ impl Profile {
             deployed_vs_air: [0; ARMORS],
             deployed_auto: [false; ARMORS],
             deployed_range: 0,
+            mobile_range: [0; ARMORS],
             walking_vs: [0; ARMORS],
             walking_vs_air: [0; ARMORS],
             repair: [0; ARMORS],
@@ -994,6 +1017,7 @@ impl Profile {
                         (&mut profile.walking_vs, &mut profile.walking_vs_air)
                     };
                     if ag {
+                        if !deployed && ground>vs[armor] {profile.mobile_range[armor]=range;}
                         vs[armor] = vs[armor].max(ground);
                     }
                     if aa {
@@ -1180,6 +1204,14 @@ impl Profile {
         tuning.next_gen && tuning.kite_air && self.mobile_gunship()
     }
 
+    pub(crate) fn sustained_raider(&self) -> bool {
+        self.flies && !self.airport_bound && self.hits_land && !self.only_submerged
+            && self.hits_ground() && self.passengers == 0 && !self.repairs()
+            && !self.drains_buildings && self.speed > 6 && self.ground_range > 3
+            && self.rate_vs_buildings() > 0
+            && (!self.simple_deployer || self.mobile_gunship())
+    }
+
     pub(crate) fn mobile_gunship(&self) -> bool {
         self.simple_deployer
             && self.deployed_range > 0
@@ -1278,6 +1310,7 @@ struct ProfilesTable {
     /// Each infantry type's profile as it fires out of an `OpenTopped=`
     /// carrier or occupied building, sorted by `(carrier, rider)`.
     riders: Vec<((InternedId, InternedId), u32)>,
+    air_rider_by_pip: BTreeMap<(InternedId, u32), InternedId>,
     /// Each `Gunner=` carrier's profile as a hull (`Part::Hull`) and as an
     /// anti-aircraft hull (`Part::AirHull`), indexed by `InternedId::index()`.
     hulls: Vec<u32>,
@@ -1370,6 +1403,7 @@ impl Profiles {
             .collect();
         let mut gunners_map = BTreeMap::new();
         let mut riders_map = BTreeMap::new();
+        let mut air_rider_by_pip = BTreeMap::new();
         let mut hulls = vec![MISSING_PROFILE; max_id];
         let mut air_hulls = vec![MISSING_PROFILE; max_id];
         for &(carrier_id, carrier) in objects.iter().filter(|(_, object)| object.passengers > 0) {
@@ -1399,6 +1433,16 @@ impl Profiles {
                     let idx = profiles.len() as u32;
                     profiles.push(profile);
                     riders_map.insert((carrier_id, member_id), idx);
+                    // An observer sees the pip. If several seats look identical,
+                    // budget for the strongest plausible anti-air weapon.
+                    let power = |i: u32| profiles[i as usize].vs_air.iter().copied().max().unwrap_or(0);
+                    if power(idx) > 0 && crate::sim::passenger::PassengerCargo::size_fits_transport(
+                        0,member.size,carrier.passengers,carrier.size_limit) {
+                        let entry = air_rider_by_pip.entry((carrier_id, member.pip())).or_insert(member_id);
+                        if power(idx) > power(riders_map[&(carrier_id, *entry)]) {
+                            *entry = member_id;
+                        }
+                    }
                 }
             }
         }
@@ -1588,6 +1632,7 @@ impl Profiles {
                 by_type,
                 gunners,
                 riders,
+                air_rider_by_pip,
                 hulls,
                 air_hulls,
                 lifts,
@@ -1633,6 +1678,10 @@ impl Profiles {
     }
 
     #[inline]
+    pub(crate) fn air_rider(&self, hull: InternedId, pip: u32) -> Option<InternedId> {
+        self.table.air_rider_by_pip.get(&(hull, pip)).copied()
+    }
+
     pub(crate) fn occupant_for_pip(&self, pip: u32) -> Option<InternedId> {
         self.table
             .occupant_by_pip

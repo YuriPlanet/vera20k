@@ -976,9 +976,9 @@ pub(crate) fn plan_with_roster(
             }
         }
     }
-    let pressure = air_pressure(by_owner.values().sum(),by_owner.values().copied().max().unwrap_or(0),local_air);
+    let air_value = air_pressure(by_owner.values().sum(),by_owner.values().copied().max().unwrap_or(0),local_air);
     let urgent_air = local_air >= 1200 && aa_cover_cost * 2 < local_air;
-    let needs_cover = tuning.next_gen && pressure >= 1200 && aa_cover_cost * 2 < pressure
+    let needs_cover = tuning.next_gen && air_value >= 1200 && aa_cover_cost * 2 < air_value
         && (urgent_air || carriers < 2 || carriers * 2 < armor);
 
     let needs_armor = tuning.next_gen
@@ -989,7 +989,10 @@ pub(crate) fn plan_with_roster(
     // A larger army can afford to fly against more anti-air cover.
     // Keep the broader preference for fliers under a third of army value.
     let air_defense = if tuning.next_gen {
-        situation.enemy.parts().filter_map(|(part, count, _)| {
+        let seats = view.contacts().filter(|e|profiles.get(e.type_id).is_some_and(|p|p.open_topped))
+            .flat_map(|e|e.cargo.iter().filter_map(move |&id|profiles.part(Part::Rider(e.type_id,id))))
+            .map(|r|i64::from(r.cost.max(0))).sum::<i64>();
+        seats + situation.enemy.parts().filter_map(|(part, count, _)| {
             let p = profiles.part(part)?;
             p.hits_air().then_some(count * i64::from(p.cost) / 100)
         }).sum::<i64>()
@@ -1037,13 +1040,68 @@ pub(crate) fn plan_with_roster(
     };
     let seats = tuning.fill_carriers
         && (!situation.gunner_seats.is_empty() || !situation.rider_seats.is_empty());
-    // Terror drones on land and the most it keeps (`DronePercent=`): a drone
-    // catches one vehicle at a time.
+    // Count the capacity of live control weapons. A single multi-target
+    // controller can take an entire line even before another one appears.
+    let mut slots = 0i64;
+    let mut captures = 0i64;
+    let mut controllers = Vec::new();
+    if tuning.next_gen && situation.land_reach && !tuning.turtle {
+        for e in view.contacts() {
+            let Some(p) = profiles.get(e.type_id) else { continue };
+            if !p.vs_ground.iter().zip(&p.vs_plain).any(|(all, plain)| all > plain) {
+                continue;
+            }
+            let manager = sim.entities().get(e.id).and_then(|u| u.capture_manager());
+            slots += i64::from(manager.map_or(1, |m| m.max_control().max(1)));
+            if let Some(m) = manager {
+                captures += m.victims().filter(|&id| m.original_owner(id) == Some(owner)).count() as i64;
+            }
+            controllers.push(p);
+        }
+    }
+    let pressure = control_pressure(slots, captures);
+    let aa = |p:&Profile| p.hits_air() && p.air_range>0;
+    let aa_reach = |e:&super::view::Seen| {
+        let hull=profiles.get(e.type_id).filter(|q|aa(q)).map_or(0,|q|q.air_range);
+        e.cargo.iter().filter_map(|&id|profiles.part(Part::Rider(e.type_id,id)))
+            .filter(|r|aa(r)).fold(hull,|range,r|range.max(r.air_range))
+    };
+    let air_gap = pressure && view.contacts().any(|e| e.kind.building()
+        && !e.invulnerable && profiles.get(e.type_id).is_some_and(|p| p.cost>=600 && !p.is_wall)
+        && !view.contacts().any(|gun| {let r=aa_reach(gun);r>0
+            && distance_sq(gun.cell,e.cell)<=(r.min(100)+2).pow(2)}));
+    let mobile_screen = tuning.next_gen && view.contacts().filter(|e| profiles.get(e.type_id)
+        .is_some_and(|p| aa_reach(e)>0 && p.speed>0)).take(4).count() >= 4;
     let drones_most = if tuning.drone_percent < 0 {
         i64::MAX
     } else {
-        (i64::from(situation.enemy_vehicles) * i64::from(tuning.drone_percent) / 100).max(2)
+        let usual = (i64::from(situation.enemy_vehicles) * i64::from(tuning.drone_percent) / 100).max(2);
+        if pressure && tuning.drone_percent > 0 {
+            usual.max(i64::from(situation.enemy_vehicles) / 2)
+        } else { usual }
     };
+    let reserve_for_counters = pressure && !situation.income_inactive
+        && !situation.save_for_mcv && !situation.wants_mcv
+        && money.saturating_sub(situation.building_reserve) >= 5000;
+    let mut wing = 0;
+    let mut air_screen_count = 0;
+    let mut answers = [0i64; 2];
+    let mut hunters = 0;
+    if reserve_for_counters {
+        for id in super::supply::supplied(sim, view, profiles, |u| u.kind.fights()) {
+            let Some(p) = profiles.get(id) else { continue };
+            wing += i64::from(p.sustained_raider()
+                && sim.interner().object_type(id, rules).is_some_and(|ty| ty.ammo <= 0));
+            if let Some(role) = land_answer(p, &controllers) { answers[role] += 1; }
+            hunters += i64::from(drone(p) && p.immune_psionics);
+            air_screen_count += i64::from(p.kind == Kind::Vehicle && p.hits_air());
+        }
+    }
+    let wing_goal = if air_gap { (slots * 3).clamp(6, 24) } else { 0 };
+    let screen_goal = if needs_cover || local_air >= 1200 {
+        // Build a screen before a large raid reaches the perimeter.
+        (local_air.max(air_value / 2) / 1000).clamp(4, 18)
+    } else { 0 };
     // A test opponent's own units (`FavorUnits=`).
     let favored: Vec<InternedId> = tuning
         .favor_units
@@ -1323,6 +1381,10 @@ pub(crate) fn plan_with_roster(
                 continue;
             }
             let cost = cost_of(sim.interner(), sim.houses(), owner, object, rules);
+            let bomber = tuning.next_gen && super::army::bomb_drop(profile);
+            if bomber && !can_field_bomber(sim, view, profiles, profile, cost, mobile_screen, air_defense) {
+                continue;
+            }
             scratch_with.clone_from(army);
             scratch_with.add(type_id, profile, profile.hp);
             let mut score = worth(&scratch_with, situation, base, profile.speed, cost, profiles);
@@ -1449,7 +1511,8 @@ pub(crate) fn plan_with_roster(
             {
                 let applied = if entry.3.is_some() { 100 } else { siege_applied };
                 entry.0 = siege_opportunity(entry.0, applied);
-            } else if needs_armor && kind == UnitChoiceKind::Unit && line_vehicle(profile) {
+            } else if needs_armor && kind == UnitChoiceKind::Unit && line_vehicle(profile)
+                && (!pressure || land_answer(profile, &controllers).is_some()) {
                 entry.0 = entry.0.saturating_mul(2);
             }
             if prep && profile.chrono_striker && money >= cost {
@@ -1462,8 +1525,10 @@ pub(crate) fn plan_with_roster(
                     || (profile.airport_bound && profile.hits_ground() && !situation.hold_jets)) {
                 entry.0 = entry.0.saturating_mul(3);
             }
+            // A close-range bomb drop can demolish a base, but its nominal
+            // damage against ship armor is not a reason to chase a moving fleet.
             if (profile.naval && profile.hits_ships && naval_target.is_some_and(|ship| profile.rate_vs(ship) > 0))
-                || (profile.flies && !situation.hold_jets && air_target.is_some_and(|ship| profile.rate_vs(ship) > 0))
+                || (profile.flies && !bomber && !situation.hold_jets && air_target.is_some_and(|ship| profile.rate_vs(ship) > 0))
             {
                 entry.0 = entry.0.saturating_mul(3);
             }
@@ -1478,6 +1543,22 @@ pub(crate) fn plan_with_roster(
                 _ => 0,
             };
             entry.0 = entry.0.saturating_mul(100 + bonus) / 100;
+            if bomber && entry.0 > 0 && (mobile_screen || air_defense >= i64::from(cost)) {
+                entry.0 /= if air_defense >= i64::from(cost) * 4 { 4 } else { 2 };
+            }
+            if pressure && entry.0>0 && (profile.hits_ground() || drone(profile)) {
+                let immune = profile.immune_psionics;
+                let favorable = land_answer(profile, &controllers).is_some();
+                let fast_wing = airborne_infantry(profile) && profile.speed > 6
+                    && profile.ground_range > 3;
+                let factor = if fast_wing && air_gap && mobile_air_count < 24 { 190 }
+                    else if drone(profile) && immune && drones < drones_most { 240 }
+                    else if !profile.flies && favorable && !profile.naval { 165 }
+                    else if !immune && !profile.flies && profile.kind==Kind::Vehicle
+                        && !profile.hits_air() && !profile.repairs() { 70 }
+                    else { 100 };
+                entry.0 = entry.0.saturating_mul(factor) / 100;
+            }
             if tuning.next_gen && situation.land_reach && !needs_cover
                 && kind == UnitChoiceKind::Unit && entry.0 > 0
             {
@@ -1547,6 +1628,44 @@ pub(crate) fn plan_with_roster(
         if !favored.is_empty() && scored.iter().any(|entry| favored.contains(&entry.2)) {
             scored.retain(|entry| favored.contains(&entry.2));
         }
+        let counter = if reserve_for_counters
+            && (kind == UnitChoiceKind::Unit || (kind == UnitChoiceKind::Infantry
+                && !infantry_waits && !scored.iter().any(|entry| entry.4)))
+            && (!needs_cover || air_screen_count > 0 || kind == UnitChoiceKind::Unit)
+        {
+            // Ties retain the normal score order. Use only legal, affordable
+            // candidates and count hosts that the actual weapon can take.
+            scored.iter().enumerate().filter_map(|(i, entry)| {
+                let p = profiles.get(entry.2)?;
+                let ty = rules.type_array_at(category, entry.1)?;
+                if entry.0 <= 0 || cost_of(sim.interner(), sim.houses(), owner, ty, rules)
+                    > money.saturating_sub(situation.building_reserve) { return None; }
+                let share = if p.kind == Kind::Vehicle && p.hits_air() {
+                    if urgent_air && air_screen_count < 3 { Some(0) }
+                    else { counter_share(air_screen_count, screen_goal) }
+                } else if drone(p) && p.immune_psionics && tuning.drone_percent != 0 {
+                    let hosts = view.contacts().filter(|e| {
+                        if e.invulnerable || e.kind != Kind::Vehicle
+                            || !profiles.get(e.type_id).is_some_and(|q| p.rate_vs(q) > 0) { return false; }
+                        let Some((unit, core)) = sim.entities().get_with_core(e.id) else { return false };
+                        sim.interner().object_type(e.type_id, rules).is_some_and(|victim|
+                            crate::sim::combat::combat_weapon::ParasiteVictimFacts::of(
+                                unit, core.status(), core.health(), victim, sim.resolved_terrain(),
+                                sim.entities().parasite(e.id).eater(),
+                            ).admits(false))
+                    }).count() as i64;
+                    counter_share(hunters, hosts.min(drones_most))
+                } else if let Some(role) = land_answer(p, &controllers) {
+                    // A small ranged battery and an immune screen can
+                    // share the queue with air cover and airborne raiders.
+                    let need = (slots + captures).clamp(3, 10);
+                    counter_share(answers[role], if role == 0 { need } else { (need + 1) / 2 })
+                } else if p.sustained_raider() && ty.ammo <= 0 {
+                    counter_share(wing, wing_goal)
+                } else { None };
+                Some((share?, i))
+            }).min().map(|(_, i)| scored.remove(i).1)
+        } else { None };
         let mut specialist = None;
         if tuning.next_gen
             && !needs_cover
@@ -1703,6 +1822,7 @@ pub(crate) fn plan_with_roster(
             .chain(field_guard)
             .chain(line_guard)
             .chain(repairer)
+            .chain(counter)
             .chain(transport)
             .chain(first_ship.filter(|_| kind == UnitChoiceKind::NavalUnit))
             .chain(lift)
@@ -2042,6 +2162,105 @@ mod tests;
 #[path = "raid_land_first_tests.rs"]
 mod raid_land_first_tests;
 
+// Separate a land gun's actual reach against each controller from
+// its best weapon against unrelated armor. Immunity also lets it close.
+fn land_answer(gun: &Profile, controllers: &[&Profile]) -> Option<usize> {
+    if gun.kind != Kind::Vehicle || gun.flies || gun.naval || gun.parasite || gun.speed <= 0
+        || gun.repairs() || gun.gunner || gun.open_topped || !gun.hits_land {
+        return None;
+    }
+    controllers.iter().any(|c| gun.vs_plain[c.armor] > 0
+        && (gun.immune_psionics || gun.damaging_range[c.armor] >= c.ground_range.saturating_add(2)))
+        .then_some(usize::from(gun.immune_psionics))
+}
+
+fn control_pressure(slots: i64, captives: i64) -> bool {
+    slots + captives >= 3
+}
+
+#[test]
+fn control_capacity_counts_multiple_slots_and_current_losses() {
+    assert!(control_pressure(3, 0));
+    assert!(control_pressure(2, 1));
+    assert!(!control_pressure(1, 0));
+    assert!(!control_pressure(0, 0));
+}
+
+// Compare how much of each force is already in service or on order.
+// An immediate air raid gets the first screen. Once it exists a persistent
+// deficit in one role must not consume every production cycle.
+fn counter_share(have: i64, want: i64) -> Option<i64> {
+    (want > have).then(|| (have + 1) * 1000 / want)
+}
+
+#[test]
+fn mixed_defense_refills_the_missing_role_before_extending_the_screen() {
+    assert!(counter_share(0, 6) < counter_share(5, 10));
+    assert!(counter_share(1, 12) < counter_share(4, 6));
+    assert_eq!(counter_share(6, 6), None);
+    assert_eq!(counter_share(0, 0), None);
+}
+
+// A production commitment and its object in the factory exit count once.
+// Completed production less survivors is a conservative attrition signal,
+// not a kill count. Reassess the enemy screen before replacing a loss.
+fn can_field_bomber(
+    sim: &Simulation, view: &View, profiles: &Profiles, bomber: &Profile, cost: i32,
+    mobile_screen: bool, air_defense: i64,
+) -> bool {
+    let matches = |id| profiles.get(id).is_some_and(super::army::bomb_drop);
+    let live = view.own.iter().filter(|u| u.hp > 0 && matches(u.type_id)).count();
+    if live >= 2 || super::supply::pending(sim, view).any(matches) {
+        return false;
+    }
+    let Some(house) = sim.houses().get(&view.owner) else { return false };
+    let mut built = 0;
+    for kind in [UnitChoiceKind::Unit, UnitChoiceKind::NavalUnit,
+                 UnitChoiceKind::Infantry, UnitChoiceKind::Aircraft] {
+        for &(index, _, idx) in profiles.production_candidates(kind) {
+            if super::army::bomb_drop(profiles.profile_at(idx)) {
+                built += house.produced_count(kind.category(), index as i32).max(0) as usize;
+            }
+        }
+    }
+    let screened = mobile_screen || air_defense >= i64::from(cost.max(1));
+    let Some(budget) = bomber_risk_budget(live, built, screened) else { return false };
+    view.contacts().any(|e| {
+        e.kind.building() && e.hp > 0 && !e.invulnerable
+            && profiles.get(e.type_id).is_some_and(|b| !b.is_wall && !b.is_insignificant
+                && !b.capturable_tech && bomber.rate_vs(b) > 0
+                && (b.construction_yard || b.is_tech_building || b.factory.is_some() || b.refinery)
+                && b.cost >= cost / 2)
+            && super::army::approach_loss(view, profiles, view.base_center, bomber.hp, bomber, e.cell) <= budget
+    })
+}
+
+// Maximum forecast damage in thousandths of a full hull. Only expand
+// an intact wing against an exposed objective. A screen that has already
+// stopped a wave needs to be dismantled before sending another one.
+fn bomber_risk_budget(live: usize, built: usize, screened: bool) -> Option<i64> {
+    if live >= 2 || (screened && (live > 0 || built > 0)) || (live > 0 && built > live) {
+        None
+    } else if screened || built > 0 || live > 0 {
+        Some(0)
+    } else {
+        Some(350)
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn replacing_an_intercepted_bomber_requires_a_new_opening() {
+    assert_eq!(bomber_risk_budget(0, 0, false), Some(350));
+    assert_eq!(bomber_risk_budget(0, 0, true), Some(0));
+    assert_eq!(bomber_risk_budget(0, 1, true), None);
+    assert_eq!(bomber_risk_budget(0, 1, false), Some(0));
+    assert_eq!(bomber_risk_budget(1, 1, true), None);
+    assert_eq!(bomber_risk_budget(1, 1, false), Some(0));
+    assert_eq!(bomber_risk_budget(1, 2, false), None);
+    assert_eq!(bomber_risk_budget(2, 2, false), None);
+}
+
 /// Stop the extra preference at three dozen. This is neither a quota nor a
 /// minimum group size for an attack.
 fn wing_room(count: usize, air: i64, army: i64, land: bool) -> bool {
@@ -2056,4 +2275,23 @@ fn gunship_wing_grows_past_a_third_without_crowding_out_the_army() {
     assert!(wing_room(20, 22000, 50000, true));
     assert!(wing_room(24, 26400, 60000, false));
     assert!(!wing_room(36, 39600, 90000, false));
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn counter_armor_uses_actual_reach_or_immunity_and_drops_lost_capabilities() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else { return };
+    let rules = &retail.rules;
+    let profile = |id| Profile::of(rules.object(id).unwrap(), rules);
+    let control = profile("YURI");
+    let targets = [&control];
+    assert_eq!(land_answer(&profile("MTNK"), &targets), None);
+    let mut ranged = profile("SREF");
+    assert_eq!(land_answer(&ranged, &targets), Some(0));
+    ranged.damaging_range[control.armor] = control.ground_range + 1;
+    assert_eq!(land_answer(&ranged, &targets), None);
+    ranged.immune_psionics = true;
+    assert_eq!(land_answer(&ranged, &targets), Some(1));
+    ranged.vs_plain[control.armor] = 0;
+    assert_eq!(land_answer(&ranged, &targets), None);
 }

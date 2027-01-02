@@ -59,20 +59,19 @@ impl Threat {
     /// Its fire at one unit of `own`, per 1000 frames: an occupied
     /// building's is its occupants'.
     pub(crate) fn rate_vs(&self, profiles: &Profiles, own: &Profile) -> i64 {
-        if self.cargo.is_empty() {
-            return profiles
-                .get(self.type_id)
-                .map_or(0, |their| their.rate_vs(own));
-        }
-        self.cargo
+        let Some(hull) = profiles.get(self.type_id) else { return 0 };
+        let base = hull.rate_vs(own);
+        if self.cargo.is_empty() || (hull.open_topped && !own.flies) { return base; }
+        let riders: i64 = self.cargo
             .iter()
             .filter_map(|&rider| profiles.part(Part::Rider(self.type_id, rider)))
             .map(|rider| rider.rate_vs(own))
-            .sum()
+            .sum();
+        if hull.open_topped { base + riders } else { riders }
     }
 
     /// How far its fire carries, in cells.
-    fn range(&self, profiles: &Profiles) -> i32 {
+    pub(crate) fn range(&self, profiles: &Profiles) -> i32 {
         let own = profiles
             .get(self.type_id)
             .map_or(0, |profile| profile.range);
@@ -144,11 +143,11 @@ impl Dangers {
                 self.add(threat, reach);
             }
         }
-        for enemy in &view.seen {
+        for enemy in view.contacts() {
             // An aircraft that reloads at an airfield strikes where it is
             // sent, not where it was seen.
             if let Some(profile) = profiles.get(enemy.type_id)
-                && enemy.kind.fights()
+                && (enemy.kind.fights() || (profile.open_topped && !enemy.cargo.is_empty()))
                 && !profile.airport_bound
             {
                 self.add(
@@ -158,9 +157,10 @@ impl Dangers {
                         hp: enemy.hp,
                         defense: false,
                         repulse: false,
-                        cargo: Vec::new(),
+                        cargo: enemy.cargo.clone(),
                     },
-                    profile.range + MARGIN,
+                    enemy.cargo.iter().filter_map(|&r| profiles.part(Part::Rider(enemy.type_id, r)))
+                        .map(|p| p.range).fold(profile.range, i32::max) + MARGIN,
                 );
             }
         }
