@@ -395,12 +395,194 @@ fn reactor_recruits_and_idle_infantry_must_fit_the_same_seat() {
         let rifle = rules.object("E1").unwrap();
         let initiate = rules.object("INIT").unwrap();
         let chosen = super::train_for_power(
-            &a.sim, &rules, &view, &state, demand, [(0, rifle), (1, initiate)].into_iter(),
+            &a.sim, &rules, &view, &state, demand, [(0, rifle), (1, initiate)].into_iter(), false,
         );
         assert_eq!(chosen.map(|(index, _, enough)| (index, enough)), Some((1, true)));
         assert!(super::train_for_power(
-            &a.sim, &rules, &view, &state, demand, std::iter::once((0, rifle)),
+            &a.sim, &rules, &view, &state, demand, std::iter::once((0, rifle)), false,
         ).is_none());
         assert_eq!(fill(&a, &rules, &mut state, demand), (None, vec![a.infantry[2]]));
     }
+}
+
+#[test]
+fn a_held_recruit_provides_no_power_and_a_real_trip_keeps_its_owner() {
+    use super::super::jobs::Job;
+    let rules = rules();
+    let a = arena(&rules, AiProfile::Adaptive);
+    let profiles = Profiles::new(a.sim.interner(), &rules);
+    let mut view = View::read(&a.sim, &rules, &profiles, a.owner, false, false).unwrap();
+    let tuning = rules
+        .ai_rules(AiProfile::Adaptive)
+        .vera_brain_tuning()
+        .unwrap()
+        .clone();
+    let [held, assigned, free, ..] = a.infantry;
+    let mut state = ArmyState::default();
+    state.rally = (12, 12);
+    let mut orders = Orders::new(a.owner, 1, view.frame);
+    orders.hold(held);
+    assert!(orders.jobs.claim(assigned, Job::Conversion));
+    let wanted = need(150, 300, 0);
+    let left = fill_bio_reactors(
+        &a.sim,
+        &rules,
+        &view,
+        &profiles,
+        &tuning,
+        &mut state,
+        &mut orders,
+        Some(wanted),
+        &mut Vec::new(),
+    );
+    assert_eq!(left, Some(wanted));
+    assert_eq!(sent_into(orders, a.reactor), vec![free]);
+    let mut next = Orders::new(a.owner, 2, view.frame + 1);
+    let seats = reactors(&a.sim, &rules, &view);
+    super::reserve_crew(&a.sim, &mut view, &state, &mut next, &seats);
+    assert!(next.held(free));
+    assert!(!next.jobs.claim(free, Job::Conversion));
+    assert!(!view.army().any(|u| u.id == free));
+    assert!(!next.held(held));
+    // No commands were applied to the arena. This request must expire.
+    view.frame += 31;
+    assert!(on_the_way(&a.sim, &rules, &view, &state).is_empty());
+}
+
+#[test]
+fn clone_preparation_stops_at_the_rules_based_reserve() {
+    assert_eq!(super::advance_margin(650, 150, 150, 100), None);
+    assert_eq!(
+        super::advance_margin(649, 150, 150, 100),
+        Some(need(649, 150, 500))
+    );
+    assert_eq!(super::advance_margin(600, 150, 100, 50), None);
+}
+
+#[test]
+fn queued_waiter_stays_reserved_while_parked_past_dispatch_window() {
+    let rules = rules();
+    let mut a = arena(&rules, AiProfile::Adaptive);
+    let profiles = Profiles::new(a.sim.interner(), &rules);
+    let mut view = View::read(&a.sim, &rules, &profiles, a.owner, false, false).unwrap();
+    let tuning = rules
+        .ai_rules(AiProfile::Adaptive)
+        .vera_brain_tuning()
+        .unwrap()
+        .clone();
+    let [first, waiter, ..] = a.infantry;
+    let mut state = ArmyState::default();
+    state.rally = (12, 12);
+    let mut orders = Orders::new(a.owner, 1, view.frame);
+    let left = fill_bio_reactors(
+        &a.sim,
+        &rules,
+        &view,
+        &profiles,
+        &tuning,
+        &mut state,
+        &mut orders,
+        Some(need(150, 300, 0)),
+        &mut Vec::new(),
+    );
+    assert_eq!(left, None);
+    assert_eq!(sent_into(orders, a.reactor), vec![first, waiter]);
+
+    // First entrant has a live Enter destination; second is parked waiting
+    // in `pending_entry` with `nav_com = None` (e.g. ring-2+ waiting cell).
+    let first_ent = a.sim.entity_mut_for_test(first).unwrap();
+    first_ent
+        .navigation
+        .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::object(
+            a.reactor,
+        )));
+    a.sim
+        .entities_mut_for_test()
+        .mission_mut(first)
+        .unwrap()
+        .set_current_for_test(crate::sim::mission::MissionId::from_known(MissionType::Enter), 0);
+    let waiter_ent = a.sim.entity_mut_for_test(waiter).unwrap();
+    let note = waiter_ent.note_names();
+    waiter_ent.install_pending_entry(a.reactor, note);
+
+    view.frame += 31;
+    assert_eq!(on_the_way(&a.sim, &rules, &view, &state), vec![first, waiter]);
+
+    // Once the engine clears `pending_entry`, the parked waiter is released.
+    a.sim
+        .entity_mut_for_test(waiter)
+        .unwrap()
+        .clear_pending_entry();
+    assert_eq!(on_the_way(&a.sim, &rules, &view, &state), vec![first]);
+}
+
+#[test]
+fn phobos_no_queue_up_to_enter_reactor_still_accepts_idle_infantry() {
+    let rules = reactor_rules("NoQueueUpToEnter=yes\n[General]\nPhobos=yes\nNoQueueUpToEnter=yes\n");
+    let mut a = arena(&rules, AiProfile::Adaptive);
+    let [first, second, ..] = a.infantry;
+    assert_eq!(
+        a.sim.module_seat_entry_action(
+            a.owner,
+            first,
+            a.reactor,
+            crate::sim::world::EntryBaseAction::Select,
+            &rules,
+        ),
+        Some(crate::sim::world::EntryClickAction::Grind)
+    );
+    let profiles = Profiles::new(a.sim.interner(), &rules);
+    let mut view = View::read(&a.sim, &rules, &profiles, a.owner, false, false).unwrap();
+    let tuning = rules
+        .ai_rules(AiProfile::Adaptive)
+        .vera_brain_tuning()
+        .unwrap()
+        .clone();
+    let mut state = ArmyState::default();
+    state.rally = (12, 12);
+    let mut orders = Orders::new(a.owner, 1, view.frame);
+    let left = fill_bio_reactors(
+        &a.sim,
+        &rules,
+        &view,
+        &profiles,
+        &tuning,
+        &mut state,
+        &mut orders,
+        Some(need(150, 300, 0)),
+        &mut Vec::new(),
+    );
+    assert_eq!(left, None);
+    let eaten: Vec<u64> = orders
+        .into_groups()
+        .into_iter()
+        .flatten()
+        .filter_map(|envelope| match envelope.payload {
+            Command::MegaMission {
+                entity_id,
+                mission: MissionType::Eaten,
+                destination: Some(TargetKind::Entity(target)),
+                ..
+            } if target == a.reactor => Some(entity_id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(eaten, vec![first, second]);
+
+    for id in [first, second] {
+        a.sim
+            .entity_mut_for_test(id)
+            .unwrap()
+            .navigation
+            .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::object(
+                a.reactor,
+            )));
+        a.sim
+            .entities_mut_for_test()
+            .mission_mut(id)
+            .unwrap()
+            .set_current_for_test(crate::sim::mission::MissionId::from_known(MissionType::Eaten), 0);
+    }
+    view.frame += 31;
+    assert_eq!(on_the_way(&a.sim, &rules, &view, &state), vec![first, second]);
 }
