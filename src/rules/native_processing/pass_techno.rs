@@ -189,6 +189,16 @@ impl RulesPassProcessor {
                         .offsets
                         .read_unit_multi_turret(&fixed_art.section_or_empty(&image));
                 }
+                // Phobos `InfantryTypeExt::LoadFromINIFile` reads the prone and
+                // deployed firing FLH ART fields for the Infantry family only.
+                if family == RulesTypeFamily::Infantry && phobos_art_image_swap {
+                    slots.offsets.read_infantry_phobos_flh(
+                        &fixed_art.section_or_empty(&image),
+                        slots.turret_count,
+                        slots.weapon_count,
+                        slots.multi_weapon,
+                    );
+                }
                 // TechnoRead716090..7160A4 reaches LoadVoxel5F8110 only
                 // with the retained Voxel byte. Later Image changes cannot
                 // rename a resource whose load was skipped.
