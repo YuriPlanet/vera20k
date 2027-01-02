@@ -38,6 +38,8 @@ fn attack_move(entity_id: u64, cell: Cell) -> Command {
 }
 
 pub(crate) struct Orders<'a> {
+    exchange: Option<super::exchange::Exchange<'a>>,
+    pub(super) budget: super::exchange::Budget,
     owner: InternedId,
     tick: u64,
     frame: u32,
@@ -64,6 +66,8 @@ impl<'a> Orders<'a> {
             frame,
             commander_control: true,
             avoid: None,
+            exchange: None,
+            budget: Default::default(),
             jobs: super::jobs::Jobs::default(),
             groups: Vec::new(),
             hold: BTreeSet::new(),
@@ -75,6 +79,22 @@ impl<'a> Orders<'a> {
     pub(crate) fn with_commander_control(mut self, enabled: bool) -> Self {
         self.commander_control = enabled;
         self
+    }
+
+    pub(crate) fn coordinate_fire(
+        &mut self,
+        sim: &'a super::Simulation,
+        rules: &'a super::RuleSet,
+        view: &'a super::View,
+        profiles: &'a super::Profiles,
+    ) {
+        self.exchange = Some(super::exchange::Exchange {
+            sim,
+            rules,
+            view,
+            profiles,
+        });
+        self.budget.launched(sim, rules, view, profiles);
     }
 
     pub(crate) fn with_structure_avoidance(mut self, avoid: StructureAvoidance<'a>) -> Self {
@@ -332,7 +352,47 @@ impl<'a> Orders<'a> {
     }
 
     pub(crate) fn attack(&mut self, state: &mut ArmyState, units: &[&Own], enemy: &Seen) {
-        self.issue_attack(state, units, enemy.id);
+        use super::exchange::Choice;
+        let Some(exchange) = self.exchange.filter(|_| enemy.kind.fights()) else {
+            return self.issue_attack(state, units, enemy.id);
+        };
+        let mut ordinary = Vec::new();
+        for &unit in units {
+            if self.held(unit.id) {
+                continue;
+            }
+            match exchange.select(&self.budget, unit, enemy, state.orders.get(&unit.id)) {
+                None => ordinary.push(unit),
+                Some(Choice::Fire(id, damage)) => {
+                    self.issue_attack(state, &[unit], id);
+                    if state
+                        .orders
+                        .get(&unit.id)
+                        .is_some_and(|o| o.kind == ATTACK && o.target == id)
+                    {
+                        self.budget.reserve(unit.id, id, damage);
+                    }
+                }
+                Some(Choice::Hold) => self.hold(unit.id),
+                Some(Choice::Disengage) => {
+                    if exchange.locked(unit, enemy) && unit.mission == Some(MissionType::Attack) {
+                        self.push([Command::Stop { entity_id: unit.id }]);
+                    }
+                    state.orders.insert(
+                        unit.id,
+                        LastOrder {
+                            kind: super::exchange::BREAK_CONTACT,
+                            target: enemy.id,
+                            frame: self.frame,
+                        },
+                    );
+                    self.hold(unit.id);
+                }
+            }
+        }
+        if !ordinary.is_empty() {
+            self.issue_attack(state, &ordinary, enemy.id);
+        }
     }
 
     pub(super) fn strike(&mut self, state: &mut ArmyState, units: &[&Own], enemy: &Seen) {

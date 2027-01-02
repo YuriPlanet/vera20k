@@ -1192,6 +1192,9 @@ fn think_with_cache(
         ));
     let mut outlook = army::reach::Outlook::default();
     if controls_forces {
+        if tuning.next_gen {
+            orders.coordinate_fire(sim,rules,&view,profiles);
+        }
         let (army_outlook, team_report) = army::think_keeping(
             sim,
             rules,

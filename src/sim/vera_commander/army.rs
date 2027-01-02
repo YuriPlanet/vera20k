@@ -73,6 +73,8 @@ pub(crate) use bio_reactors::{fill_bio_reactors, on_the_way, train_for_power};
 mod liquidation;
 pub(super) mod strategy;
 mod objective;
+mod drop_defense;
+mod exchange;
 mod intercept;
 mod escorts;
 mod lift;
@@ -1420,6 +1422,9 @@ pub(crate) fn think_keeping(
     let frame = view.frame;
     let mut outlook = reach::Outlook::default();
     prepare_flanks(state, tuning);
+    if tuning.next_gen {
+        drop_defense::direct(sim, rules, view, profiles, orders);
+    }
     // The army it started with, as each enemy is taken to have.
     if state.start_army == 0 && frame < START_ARMY_FRAMES {
         let army: Vec<&Own> = view.army().collect();
