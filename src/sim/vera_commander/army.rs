@@ -37,15 +37,23 @@ pub(crate) mod island_ore;
 pub(crate) mod evacuation;
 pub(super) mod fields;
 mod transports;
+mod access;
 pub(crate) mod tech_rides;
 use transports::{DROP_FAIL_CELLS, DROP_FAIL_FRAMES, air_drops, ferry};
 mod jet_repair;
 mod sorties;
 mod strikes;
+mod sea_contact;
 pub(super) mod shipyard;
 mod support;
 pub(crate) use strikes::{AIR_LESSON_HOLD, air_marks, coastal_raid};
 pub(crate) mod counterbattery;
+pub(crate) mod air_screen;
+pub(crate) mod sub_support;
+mod contacts;
+pub(crate) mod flotilla;
+pub(crate) mod air_alarm;
+pub(crate) mod sonar;
 use strikes::{hold_drones, hunt_with_drones, lead_navy, note_strike_losses, strike_air};
 mod bridges;
 mod claims;
@@ -125,6 +133,10 @@ pub(crate) use crate::sim::commander_state::{
 // Enemies destroyed this close to an attack's middle count as its
 // progress, as they do for kill credit (`commander_bridge`).
 use crate::sim::commander_state::{Approach, PROGRESS_CELLS, TeamPosture, TeamReport, TeamRole};
+
+// Shared by the fleet planner and recovery. This is a formation order,
+// even while a ship at its station is in AreaGuard.
+const WAIT_FOR_FLEET: u8 = 32;
 
 const MOVE: u8 = 1;
 const ATTACK_MOVE: u8 = 2;
@@ -1479,6 +1491,13 @@ pub(crate) fn think_keeping(
     } else {
         BTreeSet::new()
     };
+    if tuning.next_gen {
+        air_screen::relieve(sim, rules, view, profiles, state, orders);
+        if !tuning.turtle {
+            sub_support::rescue(sim, rules, view, profiles, state, orders);
+        }
+        air_screen::evade(sim, view, profiles, state, orders);
+    }
     if tuning.next_gen && !tuning.turtle {
         evacuation::spread(sim, rules, view, profiles, state, orders, &mut resting);
     }
@@ -1488,6 +1507,7 @@ pub(crate) fn think_keeping(
     if tuning.next_gen {
         oil_post::intercept(sim, view, profiles, state, orders, &mut resting);
         if !tuning.turtle {
+            access::clear(sim, rules, view, profiles, state, orders, &mut resting);
             tech_rides::secure_power(sim,rules,view,profiles,state,orders,&mut resting);
         }
     }
@@ -1497,6 +1517,7 @@ pub(crate) fn think_keeping(
     if tuning.next_gen {
         lift::release(sim,rules,view,profiles,state,orders);
         charge_defenses(sim, view, profiles, state, orders);
+
     }
     if tuning.next_gen && tuning.deploy_infantry {
         fields::guard(sim, rules, view, profiles, state, orders, &mut resting);
@@ -1515,6 +1536,14 @@ pub(crate) fn think_keeping(
     }
     if tuning.kite_air {
         kite::kite_air(sim, tuning.next_gen, view, profiles, state, orders, log);
+    }
+    if tuning.next_gen && !tuning.turtle && tuning.air_defense {
+        // Bomb avoidance and escape from naval AA take the first move.
+        counterbattery::defend_sites(sim, rules, view, profiles, state, orders, &mut resting, tuning.base_radius, true);
+        air_alarm::intercept(sim, view, profiles, state, orders, &mut resting);
+        strikes::relief(sim, rules, view, profiles, state, orders, &mut resting);
+        strikes::coastal_picket(sim, rules, view, profiles, state, orders, &mut resting);
+        air_screen::finish_raid(sim, rules, view, profiles, state, orders, &mut resting);
     }
     tactics::manage_siege_choppers(sim, view, profiles, tuning, state, orders, log);
     // The enemy fire its units go around (`Routes=`).
@@ -1545,7 +1574,14 @@ pub(crate) fn think_keeping(
     }
     // Land units on the ground, fliers that stay with the army, aircraft
     // that strike from airfields, ships, and transports.
+    if tuning.next_gen && !tuning.turtle {
+        strikes::torpedoes(sim, rules, view, profiles, state, orders);
+        sea_contact::guard_screen(sim, view, memory, profiles, state, orders);
+    }
     let shuttle = state.tech_ride.map(|r| r.carrier);
+    if tuning.next_gen && !tuning.turtle {
+        counterbattery::defend_sites(sim, rules, view, profiles, state, orders, &mut resting, tuning.base_radius, false);
+    }
     let mut walkers = Vec::new();
     let mut fliers = Vec::new();
     let mut naval = Vec::new();
@@ -1567,9 +1603,52 @@ pub(crate) fn think_keeping(
             Kind::Infantry | Kind::Vehicle if shuttle != Some(unit.id) => walkers.push(unit),
             Kind::Air if airport_bound(profiles, unit) => strike.push(unit),
             Kind::Air => fliers.push(unit),
+            Kind::Naval if tuning.next_gen && strikes::evading(state, unit, view.frame) => orders.hold(unit.id),
             Kind::Naval => naval.push(unit),
             _ => {}
         }
+    }
+    // Keep a live bombardment through the fleet and salvo planners.
+    // Recovery and immediate evasive orders have already had first choice.
+    let sea_curtain = tuning.next_gen && !tuning.turtle && tuning.multi_tactics
+        && superweapons::shield_fleet(sim, rules, view, profiles, state, orders, &naval);
+    if sea_curtain { naval.retain(|s| !orders.held(s.id)); }
+    if tuning.next_gen && !tuning.turtle {
+        state.torpedo_watch.retain(|&id,(target,_,_)| view.unit(id).is_some_and(|ship|
+            sim.entities().attack_target_of(id).and_then(|t|t.object_id()) == Some(*target)
+                || state.orders.get(&id).is_some_and(|o| strikes::changing_lane(o, ship, view.frame))));
+        // Reserve a clear rescue shot before unrelated fleet pressure
+        // or escort assignments can pull its owner out of reach.
+        sonar::direct(sim, rules, view, profiles, state, orders, &mut naval, true);
+        // Give threatened launchers their withdrawal and air screen before
+        // a distant surface action can take the available escorts.
+        strikes::protect_launchers(sim, rules, view, profiles, state, orders, &naval);
+        if tuning.air_guard_ships {
+            strikes::screen_air(sim, rules, view, profiles, state, orders, &mut naval);
+        }
+        // A withdrawing launcher still needs a surface escort. Reserve
+        // the pair before either can be assigned to a different fight.
+        escorts::screen(sim, rules, view, profiles, state, orders, &naval);
+        naval.retain(|u| !orders.held(u.id));
+        sea_contact::bank(sim, rules, view, profiles, state, orders, &walkers);
+        sea_contact::suppress(sim, rules, view, profiles, state, orders, &naval, &fliers);
+        sea_contact::close_on_launcher(sim, rules, view, profiles, state, orders, &naval);
+        sea_contact::support(sim, rules, view, profiles, state, orders, &naval);
+        sea_contact::local_exchange(sim, rules, view, profiles, state, orders, &naval);
+        naval.retain(|ship| !orders.held(ship.id));
+        for ship in &naval {
+            if strikes::intercept_ferry(sim, rules, view, profiles, state, orders, ship)
+                || strikes::reposition(sim, rules, view, profiles, state, orders, ship)
+                || counterbattery::firing(sim, rules, view, profiles, ship) {
+                orders.hold(ship.id);
+            }
+        }
+        air_screen::cover(sim, rules, view, profiles, state, orders, &fliers);
+        sub_support::stage(sim, rules, view, profiles, state, orders, &fliers);
+        sonar::direct(sim, rules, view, profiles, state, orders, &mut naval, false);
+        contacts::engage(sim, rules, view, profiles, state, orders, &naval);
+        counterbattery::coastal_support(sim, rules, view, profiles, state, orders, &naval, &walkers);
+        flotilla::assemble(sim, rules, view, profiles, state, orders, &mut naval);
     }
     let (enemy_units, enemy_defenses) = view.known_enemy(memory, profiles);
 
@@ -1773,6 +1852,9 @@ pub(crate) fn think_keeping(
     }
     if tuning.mend_routes {
         outlook.mends = reach::Mends::plan(sim, view, profiles, state, outlook.land.as_ref());
+        if tuning.next_gen {
+            outlook.mends.add_sites(sim, view, state);
+        }
     }
     let land_open = outlook
         .land
@@ -2546,6 +2628,7 @@ pub(crate) fn think_keeping(
     // Multi-tactic coordination: superweapons (Iron Curtain / Chronosphere),
     // Floating Disc power drains, two-prong flank wings, Spies, and C4 ops.
     let chrono_taken = superweapons::manage_superweapons(
+        sea_curtain,
         sim,
         rules,
         view,
@@ -2763,17 +2846,17 @@ pub(crate) fn think_keeping(
             sim, rules, view, memory, profiles, tuning, state, orders, &strike, &priority,
             dangers, log,
         );
-        if tuning.next_gen && tuning.air_guard_ships {
-            strikes::screen_air(sim, view, profiles, state, orders, &mut naval);
+        if tuning.next_gen && tuning.air_guard_ships && tuning.turtle {
+            strikes::screen_air(sim, rules, view, profiles, state, orders, &mut naval);
         }
         if tuning.next_gen && !tuning.turtle {
-            counterbattery::respond(sim,view,profiles,state,orders,&mut naval);
+            counterbattery::respond(sim,rules,view,profiles,state,orders,&mut naval);
         }
         // Ships that hit aircraft keep to the water by the base while it
         // remembers enemy aircraft (`AirGuardShips=`); the navy goes on
         // without them.
         let ship_guard = post_air_guard_ships(
-            sim, view, memory, profiles, tuning, state, orders, &naval, log,
+            sim, rules, view, memory, profiles, tuning, state, orders, &naval, log,
         );
         let naval: Vec<&Own> = naval
             .into_iter()

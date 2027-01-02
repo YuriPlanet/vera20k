@@ -1877,6 +1877,89 @@ fn a_second_yard_does_not_pull_industry_to_the_front() {
 }
 
 #[test]
+fn the_last_remote_yard_still_has_an_air_defense_budget() {
+    use crate::sim::ai_tower_caps::{Towers, defense_center, industrial_center};
+    let rules = tech_rules();
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 8000);
+    let base = sim.substrate.entities.iter_sorted()
+        .find(|(_, e)| e.owner() == owner && e.position.rx() == 30)
+        .map(|(id, _)| id).unwrap();
+    sim.spawn_object("YARD", "Russians", 49, 30, 0, &rules).unwrap();
+    sim.despawn_entity_for_test(base);
+    let center = |sim: &Simulation| defense_center(
+        &sim.substrate.entities, &sim.interner, &rules, owner,
+    );
+    assert_eq!(center(&sim), None, "one distant factory is not a base");
+    sim.spawn_object("REFN", "Russians", 29, 24, 0, &rules).unwrap();
+    assert!(center(&sim).is_some());
+    assert_eq!(industrial_center(&sim.substrate.entities, &sim.interner, &rules, owner), None);
+    let caps = Towers::of_house(&sim.substrate.entities, &sim.interner, sim.houses(), &rules, owner, 0);
+    assert_eq!(caps.remote_yards, 1);
+    sim.spawn_object("WEAP", "Russians", 49, 36, 0, &rules).unwrap();
+    assert_eq!(center(&sim), None, "the surviving yard now has its own industry");
+}
+
+#[test]
+fn forward_yard_matches_an_airborne_raider_to_a_working_aa_weapon() {
+    let rules = tech_rules_with_extra(
+        false,
+        "[InfantryTypes]\n0=PATROL\n[PATROL]\nStrength=100\nJumpJet=yes\nSpeed=7\nPrimary=GUN\n\
+         [BuildingTypes]\n16=SCREEN\n17=LOST\n\
+         [SCREEN]\nStrength=300\nIsBaseDefense=yes\nAntiAirValue=10\nPrimary=Arc\nAdjacent=4\n\
+         [LOST]\nStrength=300\nIsBaseDefense=yes\nAntiAirValue=10\nPrimary=GUN\nAdjacent=4\n\
+         [Arc]\nDamage=40\nROF=30\nRange=8\nWarhead=AP\nProjectile=Sky\n[Sky]\nAA=yes\nAG=no\n",
+    );
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 8000);
+    let yard = sim.spawn_object("YARD", "Russians", 49, 30, 0, &rules).unwrap();
+    let enemy = sim.interner.get("Americans").unwrap();
+    let id = sim.interner.get("PATROL").unwrap();
+    let screen = rules.object("SCREEN").unwrap();
+    // An idle AA tower may still have a normal home site.
+    assert!(tech_site(&sim, &rules, owner, screen).is_none_or(|at| at.0 < 43));
+    sim.vera_commander_mut(owner).unwrap().memory.objects.insert(991, Remembered {
+        owner: enemy, type_id: id, cell: (59, 31), hp: 100, seen: 0,
+        building: false, lost: false, cargo: vec![],
+    });
+    let flier = rules.object("PATROL").unwrap();
+    assert!(flier.jumpjet);
+    for id in ["PILL", "LOST"] {
+        let tower = rules.object(id).unwrap();
+        assert!(!crate::sim::ai_tower_caps::yard_gun(&rules, tower, flier));
+    }
+    assert!(crate::sim::ai_tower_caps::yard_gun(&rules, screen, flier));
+    let local_request = |sim: &Simulation| crate::sim::ai_tower_caps::yard_air_request(
+        &sim.substrate.entities, &sim.interner, sim.houses(), &rules, owner, 0, screen,
+    );
+    assert!(local_request(&sim));
+    assert!(!crate::sim::ai_tower_caps::yard_air_request(
+        &sim.substrate.entities, &sim.interner, sim.houses(), &rules, owner, 2701, screen,
+    ));
+    let mut caps = crate::sim::ai_tower_caps::Towers::of_house(
+        &sim.substrate.entities, &sim.interner, sim.houses(), &rules, owner, 0,
+    );
+    caps.anti_air = crate::sim::ai_tower_caps::AIR_MOST;
+    assert!(!caps.allows(&rules, screen));
+    assert!(caps.yard_air_room(&rules, screen));
+    let mut powered = screen.clone();
+    powered.cost = 3000;
+    powered.power = -200;
+    caps.spare_power = 500;
+    assert!(caps.yard_air_room(&rules, &powered));
+    caps.powered = crate::sim::ai_tower_caps::POWERED_MOST;
+    assert!(!caps.yard_air_room(&rules, &powered));
+    caps.anti_air += 1;
+    assert!(!caps.yard_air_room(&rules, screen));
+    let at = tech_site(&sim, &rules, owner, screen).expect("cover the exposed yard");
+    assert!(at.0 > 43);
+    sim.spawn_object("SCREEN", "Russians", at.0 as u16, at.1 as u16, 0, &rules).unwrap();
+    assert!(!local_request(&sim));
+    assert!(crate::sim::ai_tower_caps::yard_raiders(
+        &sim.substrate.entities, &sim.interner, &rules, owner, (30, 30),
+        sim.substrate.entities.get(yard).unwrap(), std::iter::once((id, (59, 31))),
+    ).is_empty());
+}
+
+#[test]
 fn a_forward_yard_faces_a_recent_land_raider_with_a_matching_tower() {
     let rules = tech_rules_with_extra(
         false,
@@ -2260,4 +2343,20 @@ fn an_oversized_build_radius_only_searches_the_map() {
         admits(&sim, &rules, owner, lab, (i32::from(site.0), i32::from(site.1))),
         Some(site)
     );
+}
+
+#[test]
+fn a_second_interceptor_covers_an_unprotected_factory() {
+    let rules = tech_rules_with_extra(false,
+        "[AA]\nPrimary=Screen\n[Screen]\nDamage=40\nRange=6\nProjectile=Rocket\nWarhead=AP\n[Rocket]\nAA=yes\nAG=no\n");
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 5000);
+    sim.spawn_object("AA", "Russians", 34, 31, 0, &rules).unwrap();
+    let mut tower = rules.object("AA").unwrap().clone();
+    tower.id = "OtherScreen".into();
+    let at = tech_site(&sim, &rules, owner, &tower).unwrap();
+    assert!(i32::from(at.0-26).pow(2) + i32::from(at.1-30).pow(2) <= 25);
+    assert!(i32::from(at.0-34).pow(2) + i32::from(at.1-31).pow(2) >= 9);
+    let mut lost = rules.object("PILL").unwrap().clone();
+    lost.id = tower.id;
+    assert!(super::air_screen(&sim.open_site_test(&rules, owner, &lost).unwrap()).is_none());
 }

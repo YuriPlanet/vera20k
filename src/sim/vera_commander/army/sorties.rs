@@ -66,6 +66,8 @@ pub(super) fn plan<'a>(
     intruders: &[&Seen],
     marks: &[(u16, u16)],
     claimed: &std::collections::BTreeSet<u64>,
+    short_flight: bool,
+    rearming: bool,
 ) -> Option<StrikePlan<'a>> {
     let lead = profiles.get(ready.first()?.type_id)?;
     let air = force_of(ready, profiles);
@@ -118,6 +120,7 @@ pub(super) fn plan<'a>(
             worth = worth * 3 / 2;
         }
         let hp = i64::from(object.hp.max(1));
+        if (short_flight || rearming) && sortie < hp { continue; }
         let whole = broken(worth, sortie, hp);
         let distance = i64::from(isqrt(distance_sq(object.cell, from)));
         let rank = strikes::priority(
@@ -127,6 +130,7 @@ pub(super) fn plan<'a>(
             hp,
             whole * 100 / (60 + distance),
         );
+        let rank = counterbattery::air_rank(sim, object, view, profiles, rank, tuning.next_gen);
         options.push((rank, object, worth, sortie, profile));
     }
     options.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.id.cmp(&b.1.id)));
@@ -142,7 +146,7 @@ pub(super) fn plan<'a>(
                 .then_some((other.cell, other.type_id, profile, other.hp))
         })
         .collect();
-    let mut best: Option<((u8, i64), StrikePlan<'a>)> = None;
+    let mut best: Option<((u8, (u8, i64)), StrikePlan<'a>)> = None;
     let mut support_strike: Option<StrikePlan<'a>> = None;
     let push = support::Push::current(view,state,profiles,tuning);
     for &(_, object, worth, sortie, profile) in options.iter().take(PLAN_TARGETS) {
@@ -191,6 +195,10 @@ pub(super) fn plan<'a>(
         );
         let hp = i64::from(object.hp.max(1));
         let (gain, loss, damage) = weigh(worth, sortie, hp, air.value, way.lost, over);
+        if (short_flight || rearming) && damage < hp { continue; }
+        if !tuning.next_gen && short_flight && (loss > 0 || way.turns.first().is_some_and(|&at| at != object.cell)) {
+            continue;
+        }
         let required = loss.saturating_mul(1 + marks.len() as i64);
         if gain <= required {
             if marks.is_empty() && profile.kind==Kind::Defense && profile.hits_ground()
@@ -220,6 +228,7 @@ pub(super) fn plan<'a>(
             hp,
             net,
         );
+        let net = counterbattery::air_rank(sim, object, view, profiles, net, tuning.next_gen);
         if best
             .as_ref()
             .is_none_or(|(top, plan)| net > *top || net == *top && object.id < plan.target.id)
@@ -243,7 +252,7 @@ pub(super) fn plan<'a>(
 /// on the way out takes, and `over`, what the fire over the target takes;
 /// the way home is counted as the way out. The gain counts only the share
 /// of the strike that gets there; the loss is the aircraft's `value` lost.
-fn weigh(worth: i64, sortie: i64, hp: i64, value: i64, there: i64, over: i64) -> (i64, i64, i64) {
+pub(super) fn weigh(worth: i64, sortie: i64, hp: i64, value: i64, there: i64, over: i64) -> (i64, i64, i64) {
     let lost = (there * 2 + over).min(1000);
     let arrive = 1000 - there.min(1000);
     let damage = sortie * arrive / 1000;

@@ -1365,6 +1365,34 @@ fn idle(harvester: &Harvester<'_>, moved: bool) -> bool {
     }
 }
 
+// Count returning miners in a threatened cluster, but never interrupt
+// their trip to the refinery, a dock handoff, or a full load.
+pub(super) fn can_space(sim: &Simulation, rules: &RuleSet, u: &Own) -> bool {
+    use MissionType::{AreaGuard, Guard, Harvest, Sleep};
+    let Some(m) = sim.miner(u.id) else { return false };
+    if m.cargo().len() >= m.capacity_bales() as usize
+        || sim.interner().object_type(u.type_id, rules).is_none_or(|ty| !ty.harvester || ty.weeder)
+    {
+        return false;
+    }
+    match u.mission {
+        Some(Guard | AreaGuard | Sleep) | None => true,
+        Some(Harvest) => sim.entities().get(u.id)
+            .and_then(|e| e.miner_state(Some(m), sim.entities().mission(u.id)?))
+            .is_some_and(|s| matches!(s, MinerState::Harvest | MinerState::SearchOre | MinerState::WaitNoOre)),
+        _ => false,
+    }
+}
+
+pub(super) fn live_ore(sim: &Simulation, rules: &RuleSet, cell: (u16, u16)) -> bool {
+    let Some(grid) = sim.overlay_grid() else { return false };
+    cell.0 < grid.width() && cell.1 < grid.height()
+        && sim.resolved_terrain().and_then(|m| m.cell(cell.0, cell.1))
+            .is_some_and(|c| !c.outside_playfield && c.land_type == LandType::Tiberium.as_index())
+        && crate::sim::tiberium::tiberium_cell_view(grid, rules.overlay_registry(),
+            &rules.tiberium_types, cell).is_ok_and(|ore| ore.is_some_and(|o| o.overlay_data > 0))
+}
+
 /// Whether `harvester` is actively outbound to or mining a field (not docked,
 /// returning, unloading, waiting, or off-harvest).
 fn actively_working(harvester: &Harvester<'_>) -> bool {
@@ -1431,6 +1459,7 @@ pub(super) fn route(
     routes: &mut Routes,
     raw_ore: &OreScan,
     opens: Opens<'_>,
+    reserved: &dyn Fn(u64) -> bool,
     groups: &mut Vec<Vec<CommandEnvelope>>,
     log: &mut Vec<String>,
 ) {
@@ -1449,6 +1478,8 @@ pub(super) fn route(
     let mut due: Vec<(usize, Why)> = Vec::new();
     for (index, harvester) in harvesters.iter().enumerate() {
         let id = harvester.own.id;
+        // An emergency ore click already chose this trip's destination.
+        if reserved(id) { continue; }
         let tracked = routes.harvesters.get(&id).copied();
         let moved = tracked.is_none_or(|tracked| tracked.cell != harvester.own.cell);
         // An automatic return can have no legal *ground* route. A normal

@@ -910,6 +910,20 @@ fn defer_robot_center(
     {
         return false;
     }
+    // A controller powers the entire type. A rebuilt controller also
+    // satisfies old base-plan nodes while its construction animates.
+    if house.base_projection().buildings().iter().any(|&id| {
+        substrate.entities.get_with_hot(id).is_some_and(|(b, hot)| {
+            b.owner() == owner && hot.status().is_live_on_map(hot.is_alive())
+                && !hot.status().is_dying() && !b.building_down(hot.mission())
+                && hot.mission().queued().known() != Some(MissionType::Selling)
+                && crate::sim::world::entity_object_type(interner, b, rules)
+                    .and_then(|t| t.powers_unit.as_deref())
+                    .is_some_and(|unit| unit.eq_ignore_ascii_case(name))
+        })
+    }) {
+        return true;
+    }
     // A lab needed by the tank may itself depend on the center.
     // Waiting for the tank order here would block both indefinitely.
     let supplies = |entry| supplies_prerequisite(rules, ty.base_plan_type_index, entry);
@@ -3090,7 +3104,7 @@ fn open_site(
             .filter(|n| n.type_or_control == ty.base_plan_type_index)
             .map(|n| n.retry_count).max().unwrap_or(0)
     } else { 0 };
-    let search = |anchor: (u16, u16), max_reach: i32| {
+    let search = |anchor: (u16, u16), max_reach: i32, compact: bool| {
         let mut alternatives = Vec::new();
         if anchor == (0, 0) {
             return None;
@@ -3105,7 +3119,7 @@ fn open_site(
                     }
                     let (x, y) = (center.0 + dx - width / 2, center.1 + dy - height / 2);
                     if let Some(site) =
-                        test.admits_cached(x, y, center_level, Some(&providers), walls.as_ref())
+                        test.admits_with_spacing(x, y, center_level, Some(&providers), walls.as_ref(), compact)
                     {
                         if retry <= 0 { return Some(site); }
                         alternatives.push(site);
@@ -3118,7 +3132,7 @@ fn open_site(
         }
         (!alternatives.is_empty()).then(|| alternatives[retry as usize % alternatives.len()])
     };
-    if let Some(site) = search(center, OPEN_SITE_REACH) {
+    if let Some(site) = search(center, OPEN_SITE_REACH, false) {
         return Some(site);
     }
     if !ty.naval && !remote {
@@ -3127,7 +3141,7 @@ fn open_site(
     // A distant expansion or an allied construction area may be the first
     // part of this house's build area to reach a usable shore.
     let has_mobile = rules.has_mobile_base_normal();
-    substrate.entities.iter_sorted().find_map(|(id, provider)| {
+    let around_providers = |compact: bool| substrate.entities.iter_sorted().find_map(|(id, provider)| {
         let status = substrate.entities.status(id)?;
         let category = provider.category();
         if status.in_limbo()
@@ -3137,7 +3151,7 @@ fn open_site(
             return None;
         }
         let provider_type = crate::sim::world::entity_object_type(interner, provider, rules)?;
-        if !ty.naval && (provider.owner() != owner || !provider_type.needs_engineer) {
+        if !ty.naval && (provider.owner() != owner || (!compact && !provider_type.needs_engineer)) {
             return None;
         }
         if !crate::sim::production::entity_provides_build_area_for_owner(
@@ -3164,7 +3178,14 @@ fn open_site(
         let reach = crate::sim::production::build_area_reach_cells(ty)
             .saturating_add(i32::from(w.max(h)))
             .clamp(0, OPEN_SITE_REACH);
-        search(anchor, reach)
+        search(anchor, reach, compact)
+    });
+    around_providers(false).or_else(|| {
+        // A strict empty ring can strand a completed utility forever
+        // on a built-up island. Keep real build limits and leave doors
+        // free, but try a tight fit before discarding the building.
+        if !remote || ty.naval { return None; }
+        search(center, OPEN_SITE_REACH, true).or_else(|| around_providers(true))
     })
 }
 
@@ -3183,21 +3204,22 @@ pub(crate) fn shore_yard_site(
         let z = map.zone_at(u16::try_from(x).ok()?, u16::try_from(y).ok()?, MovementLayer::Ground);
         (z != 0).then_some(z)
     };
-    let mut covered = BTreeSet::new();
+    let mut yards = BTreeMap::new();
     for (e, status) in test.substrate.entities.values_of_category_with_status(EntityCategory::Structure) {
         if e.owner() != owner || status.in_limbo() || status.is_dying() { continue; }
         if let Some(b) = test.interner.object_type(e.type_ref(), rules)
             && b.naval && b.factory_type() == Some(FactoryType::UnitType)
         {
             let (w,h) = crate::sim::ai_base_site::foundation_size(b);
-            if let Some(z) = zone(i32::from(e.position.rx()) + w/2, i32::from(e.position.ry()) + h/2) {
-                covered.insert(z);
+            let center = (i32::from(e.position.rx()) + w/2, i32::from(e.position.ry()) + h/2);
+            if let Some(z) = zone(center.0, center.1) {
+                yards.entry(z).or_insert_with(Vec::new).push(center);
             }
         }
     }
     // Extend along a shore only with a regular utility building, after
     // the first yard ran out of legal sites. Never expose a reactor.
-    if !ty.naval && (!covered.is_empty() || !house.base_plan().nodes().iter().any(|n|
+    if !ty.naval && (!yards.is_empty() || !house.base_plan().nodes().iter().any(|n|
         n.retry_count > 0 && rules.building_type_at(n.type_or_control).is_some_and(|b| b.naval)))
     { return None; }
     let size = crate::sim::ai_base_site::foundation_size(ty);
@@ -3248,9 +3270,20 @@ pub(crate) fn shore_yard_site(
                 };
                 // A power plant only bridges the way to a sea worth sailing.
                 if !ty.naval && !targets.contains(&z) { continue; }
-                let useful = targets.contains(&z) && !covered.contains(&z);
+                let useful = targets.contains(&z) && !yards.contains_key(&z);
                 let home = (cx-i32::from(origin.0)).abs()+(cy-i32::from(origin.1)).abs();
-                let active = ty.naval && targets.contains(&z) && covered.contains(&z);
+                // A second repair and production site should remain usable
+                // when the first shore comes under fire. Beyond two siege
+                // ranges, prefer proximity to home over extra separation.
+                let distance = if ty.naval {
+                    let gap = 2 * crate::sim::ai_tower_caps::SIEGE_RANGE + size.0.max(size.1);
+                    yards.get(&z).into_iter().flatten().map(|&(a, b)| {
+                        (gap * gap - (cx - a).pow(2) - (cy - b).pow(2)).max(0)
+                    }).max().unwrap_or(0)
+                } else {
+                    distance
+                };
+                let active = ty.naval && targets.contains(&z) && yards.contains_key(&z);
                 let rank = if useful { 0 } else if active { 1 } else { 2 };
                 choices.insert((exposed,rank,distance,home,site), useful || capacity && active);
             }
@@ -3335,6 +3368,18 @@ impl OpenSiteTest<'_> {
         providers: Option<&crate::sim::production::BuildAreaProviders>,
         walls: Option<&W>,
     ) -> Option<(i16, i16)> {
+        self.admits_with_spacing(x, y, center_level, providers, walls, false)
+    }
+
+    fn admits_with_spacing<W: Fn(u16, u16) -> bool>(
+        &self,
+        x: i32,
+        y: i32,
+        center_level: i32,
+        providers: Option<&crate::sim::production::BuildAreaProviders>,
+        walls: Option<&W>,
+        compact: bool,
+    ) -> Option<(i16, i16)> {
         let ty = self.ty;
         let substrate = self.substrate;
         let (width, height) = crate::sim::ai_base_site::foundation_size(ty);
@@ -3371,13 +3416,14 @@ impl OpenSiteTest<'_> {
                     let (Ok(cx), Ok(cy)) = (u16::try_from(cx), u16::try_from(cy)) else {
                         return true;
                     };
-                    inner
-                        || substrate
-                            .occupancy
-                            .first_building_on_layer(cx, cy, MovementLayer::Ground)
-                            .is_none()
-                            && !self.terrain_objects.cell_index().contains_key(&(cx, cy))
-                            && !walls.is_some_and(|blocked| blocked(cx, cy))
+                    if inner { return true; }
+                    if walls.is_some_and(|blocked| blocked(cx, cy)) { return false; }
+                    if let Some(id) = substrate.occupancy.first_building_on_layer(cx, cy, MovementLayer::Ground) {
+                        return compact && substrate.entities.get(id)
+                            .and_then(|e| crate::sim::world::entity_object_type(self.interner, e, self.rules))
+                            .is_some_and(|p| !crate::sim::ai_tech_sites::has_door_or_dock(p));
+                    }
+                    compact || !self.terrain_objects.cell_index().contains_key(&(cx, cy))
                 })
             })
         };
@@ -3630,6 +3676,11 @@ fn gap_search(
         for dy in -OPEN_SITE_REACH..=OPEN_SITE_REACH {
             let (x, y) = (center.0 + dx, center.1 + dy);
             let Some(field) = project(x, y) else { continue };
+            // Do not spend another generator on the fringe of a field
+            // while its center would still be inside the first one.
+            if existing.iter().any(|f| f.covers(i32::from(field.rx as i16), i32::from(field.ry as i16))) {
+                continue;
+            }
             let mut value = 0_i64;
             let mut count = 0;
             for asset in &assets {
@@ -4719,6 +4770,13 @@ pub(crate) fn find_node_with(
                             == Some(node.type_or_control)
                     {
                         caps.allows_request(rules, ty, grid.get(&owner), session.binary_frame())
+                            // Only an explicit order can spend the outpost
+                            // allowance. Recheck the uncovered approach.
+                            || (caps.yard_air_room(rules, ty)
+                                && crate::sim::ai_tower_caps::yard_air_request(
+                                    &substrate.entities, interner, houses, rules, owner,
+                                    session.battle_frame(), ty,
+                                ))
                     } else {
                         caps.allows(rules, ty)
                     }

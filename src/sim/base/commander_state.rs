@@ -374,6 +374,16 @@ impl ArmyState {
     }
 }
 
+/// A deployed fleet survives local combat orders. Empty stations mean
+/// the group has closed ranks and can engage its objective.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct NavalWave {
+    pub ships: Vec<u64>,
+    pub target: u64,
+    pub started: u32,
+    pub stations: BTreeMap<u64, (u16, u16)>,
+}
+
 /// The army's state between thinks.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ArmyState {
@@ -405,6 +415,14 @@ pub struct ArmyState {
     pub reach_cell: (u16, u16),
     pub strike_target: Option<u64>,
     pub naval_target: Option<u64>,
+    #[serde(default)]
+    pub naval_waves: Vec<NavalWave>,
+    /// First assembly frame by ship. Local shots can replace its last order.
+    #[serde(default)]
+    pub naval_muster: BTreeMap<u64, u32>,
+    /// Ship to (target, target health, first frame without progress).
+    #[serde(default)]
+    pub torpedo_watch: BTreeMap<u64, (u64, i32, u32)>,
     pub orders: BTreeMap<u64, LastOrder>,
     pub factories_rally: (u16, u16),
     /// Transports on their way.

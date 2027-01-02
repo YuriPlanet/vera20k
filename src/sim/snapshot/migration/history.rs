@@ -1428,6 +1428,14 @@ const HISTORY: &[Writer] = &[
         after: &[0xC301_EB3F],
         adds: &[Fields("ArmyState", &["pending_sales"])],
     },
+    // Older commanders start without pending ship firing progress.
+    Writer {
+        layout: 0xCD3E_903F,
+        after: &[0x9AD2_E705],
+        adds: &[
+            Fields("ArmyState", &["torpedo_watch"]),
+        ],
+    },
     // Older saves have no stacked Multi-Mod rules.wasm layers or layer claims.
     Writer {
         layout: 0xEC49_47C1,
@@ -1436,6 +1444,18 @@ const HISTORY: &[Writer] = &[
             Variant("ModuleSource", "ModLayer"),
             Fields("HouseClaim", &["by_mod_layer"]),
         ],
+    },
+    // Ship firing progress and stacked mod layers were saved on separate branches.
+    Writer {
+        layout: 0xAE2F_0189,
+        after: &[0xCD3E_903F, 0xEC49_47C1],
+        adds: &[],
+    },
+    // Existing saves start without deployed naval formations.
+    Writer {
+        layout: 0x8E09_5012,
+        after: &[0xAE2F_0189],
+        adds: &[Fields("ArmyState", &["naval_waves"])],
     },
     // Older worlds have no timed charges planted on frozen terrain.
     Writer {
@@ -1448,6 +1468,18 @@ const HISTORY: &[Writer] = &[
         layout: 0xBCC8_2534,
         after: &[0xB2CE_B846],
         adds: &[Fields("ProjectilePayload", &["ice_charge_cell"])],
+    },
+    // Merge saved naval formations and ice charges.
+    Writer {
+        layout: 0xB463_C294,
+        after: &[0x8E09_5012, 0xBCC8_2534],
+        adds: &[],
+    },
+    // Older fleets begin timing their next assembly on the first scan.
+    Writer {
+        layout: 0x9531_59D7,
+        after: &[0xB463_C294],
+        adds: &[Fields("ArmyState", &["naval_muster"])],
     },
     // Phobos `TechnoExt::CanCloakDuringRearm`: older saves have no record of
     // whether the weapon behind the running rearm timer has DecloakToFire=no.
@@ -1462,6 +1494,12 @@ const HISTORY: &[Writer] = &[
         layout: 0x9AF0_7497,
         after: &[0xBCC8_2534],
         adds: &[Fields("PathBatch", &["trips", "standing"])],
+    },
+    // Keep naval muster state and path progress for blocked units.
+    Writer {
+        layout: 0xF4AB_A963,
+        after: &[0x9531_59D7, 0x9AF0_7497],
+        adds: &[],
     },
     // No player in an older loadout phase has said that they still choose, so
     // it waits for all of them until its countdown ends, as it did.
@@ -1487,6 +1525,12 @@ const HISTORY: &[Writer] = &[
         after: &[0x9645_885F, 0x8702_DB0C],
         adds: &[],
     },
+    // Preserve naval formations alongside current loadout and extension state.
+    Writer {
+        layout: 0xDDA8_436F,
+        after: &[0xF4AB_A963, 0xAF2F_5E5F],
+        adds: &[],
+    },
     // What this merges.
     Writer {
         layout: 0x97E3_04EA,
@@ -1497,6 +1541,12 @@ const HISTORY: &[Writer] = &[
     Writer {
         layout: 0xC0F5_D3D6,
         after: &[0xAF2F_5E5F, 0xEA5B_103E],
+        adds: &[],
+    },
+    // Preserve naval formations alongside current cloak and extension state.
+    Writer {
+        layout: 0x91DB_C99D,
+        after: &[0xDDA8_436F, 0xC0F5_D3D6],
         adds: &[],
     },
     // The build version and main's later writers were added on separate branches.
@@ -1519,6 +1569,12 @@ const HISTORY: &[Writer] = &[
             Variant("Command", "HandOver"),
             Variant("Command", "Presence"),
         ],
+    },
+    // Preserve the commander state and the player takeover settings together.
+    Writer {
+        layout: 0xE804_6E00,
+        after: &[0x91DB_C99D, 0xE94A_E689],
+        adds: &[],
     },
     // The build version and Computer Takeover were added on separate branches.
     Writer {
@@ -1672,11 +1728,23 @@ const HISTORY: &[Writer] = &[
         after: &[0xE7D1_8C6C, 0xB2FA_7556],
         adds: &[],
     },
+    // Preserve naval formation state alongside main's Phobos superweapons.
+    Writer {
+        layout: 0xFDF5_4D29,
+        after: &[0xE804_6E00, 0xC065_9263],
+        adds: &[],
+    },
     // Suspended-frame navigation requests and the superweapon branch were
     // added on separate branches.
     Writer {
         layout: 0xE15C_B71E,
         after: &[0xED02_FB2B, 0xC065_9263],
+        adds: &[],
+    },
+    // Preserve naval formation state alongside suspended navigation requests.
+    Writer {
+        layout: 0xD64A_663E,
+        after: &[0xFDF5_4D29, 0xE15C_B71E],
         adds: &[],
     },
     // Phobos AutoTargetOwnPosition and RevengeWeapon type keys. Older saves
@@ -1694,6 +1762,12 @@ const HISTORY: &[Writer] = &[
             ],
         )],
     },
+    // Combine naval orders and Phobos target rules.
+    Writer {
+        layout: 0xE0F1_753C,
+        after: &[0xD64A_663E, 0x89A5_B05D],
+        adds: &[],
+    },
     // Phobos warhead extensions: ChangeOwner.SetAsMindControl's persistent
     // unit-mind-controlled flag and UnlimboDetonate.KeepSelected's hidden
     // limbo-launcher selection memo. Older saves begin with both false.
@@ -1704,6 +1778,12 @@ const HISTORY: &[Writer] = &[
             Fields("MindControlLink", &["unit_mind_controlled"]),
             Fields("FootParasite", &["limbo_selected"]),
         ],
+    },
+    // Preserve naval orders and the Phobos warhead flags.
+    Writer {
+        layout: 0xE5F0_C9F5,
+        after: &[0xE0F1_753C, 0xB43D_EA87],
+        adds: &[],
     },
     // Phobos InfantryTypeExt prone/deployed simple and per-burst firing FLH
     // overrides. Older saves had none.
@@ -1747,6 +1827,12 @@ const HISTORY: &[Writer] = &[
     Writer {
         layout: 0x8D35_983E,
         after: &[0xFC30_B5E1, 0xCB16_8B2F],
+        adds: &[],
+    },
+    // Preserve naval orders and overlapping bridge spans.
+    Writer {
+        layout: 0xB72F_EC53,
+        after: &[0xE5F0_C9F5, 0x8D35_983E],
         adds: &[],
     },
 ];

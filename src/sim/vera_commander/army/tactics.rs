@@ -1083,33 +1083,44 @@ pub(super) fn manage_drain_fliers(
         return Vec::new();
     };
     let contact = view.contact(target_id);
+    let mut sent = Vec::new();
     for &disc in &squad {
-        if let Some(contact) = contact
-            && distance_sq(disc.cell, target_cell) <= 18 * 18
+        let Some(p) = profiles.get(disc.type_id) else { continue };
+        let guns = air_screen::arcs(view, profiles, p);
+        let clear = |at| strikes::safe_course(disc.cell, at, &guns, |_| true)
+            && guns.iter().all(|&(c, r)| distance_sq(at, c) > r * r);
+        if clear(target_cell) {
+            if let Some(contact) = contact
+                && distance_sq(disc.cell, target_cell) <= 18 * 18
+            {
+                orders.attack(state, &[disc], contact);
+            } else {
+                orders.move_to(state, &[disc], target_cell);
+            }
+        } else if let Some(grid) = dangers
+            && let Some(way) = route::find(sim, grid, &grid.fire_at(profiles, p),
+                i64::from(disc.hp), None, disc.cell, target_cell, &[])
+            && way.lost < 250
+            && let Some(step) = way.next_from(disc.cell, tuning.leash)
+            && clear(step)
         {
-            orders.attack(state, &[disc], contact);
-        } else {
-            let disc_force = force_of(&[disc], profiles);
-            let step = dangers
-                .and_then(|grid| {
-                    let fire = grid.defense_fire_at(profiles, &disc_force);
-                    route::find(sim, grid, &fire, disc_force.hp, None, disc.cell, target_cell, &[])
-                })
-                .and_then(|way| way.next_from(disc.cell, tuning.leash))
-                .unwrap_or(target_cell);
             orders.move_to(state, &[disc], step);
+        } else {
+            continue;
         }
+        sent.push(disc.id);
     }
+    if sent.is_empty() { return sent; }
     if view.frame % 600 < tuning.think_frames.max(1) as u32 {
         log.push(format!(
             "drain op: {} {} heading to drain {} at {:?}",
-            squad.len(),
+            sent.len(),
             sim.interner().resolve(squad[0].type_id),
             sim.interner().resolve(target_type),
             target_cell
         ));
     }
-    squad.iter().map(|u| u.id).collect()
+    sent
 }
 
 fn patrol_range(sim: &Simulation, rules: &RuleSet, guard: &Seen) -> i32 {

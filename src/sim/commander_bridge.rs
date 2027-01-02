@@ -33,6 +33,56 @@ use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::{FrameEffects, Simulation, TypeTechLevels};
 
+/// Local engagement radius shared by explicit orders and automatic
+/// relaunches. The engine's unlimited launcher remains legal for players.
+pub fn anti_sub_patrol_radius(
+    entities: &EntityStore, interner: &StringInterner, rules: &RuleSet, ship: u64,
+) -> Option<i32> {
+    use crate::sim::combat::{combat_weapon, threat_range_leptons};
+    use crate::sim::mission::MissionType;
+    let entity = entities.get(ship)?;
+    let ty = interner.object_type(entity.type_ref(), rules)?;
+    let wing = interner.object_type(interner.get(ty.spawns.as_deref()?)?, rules)?;
+    // NavalTargeting=2 is the submerged-only target policy.
+    if !ty.naval || wing.naval_targeting != 2 || wing.missile_spawn
+        || !ty.weapon_list.iter().flatten().any(|id| rules.weapon(id).is_some_and(|w| w.spawner && !w.never_use))
+    {
+        return None;
+    }
+    let slot = |i| combat_weapon::weapon_range(entity, ty, i, entities, rules, interner);
+    let weapon = slot(0).max(slot(1));
+    let guard = threat_range_leptons(ty, 0, weapon, Some(MissionType::Guard));
+    let scan = if guard > 0 { guard } else { weapon };
+    let sensors = i32::from(ty.sensors_sight);
+    let range = if scan > 0 { scan / 256 } else {
+        i32::from(crate::sim::vision::sight_radius(ty.sight, rules.ares()))
+    };
+    Some(if sensors > 0 { range.min(sensors) } else { range }.clamp(0, 64))
+}
+
+/// A move or stop can leave a live target in the spawn manager after
+/// the ship has broken contact. Decline a new sortie from that stale lock.
+pub(crate) fn out_of_patrol_range(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    houses: &crate::sim::houses::Houses,
+    rules: &RuleSet,
+    ship: u64,
+    target: u64,
+) -> bool {
+    let (Some(parent), Some(enemy)) = (entities.get(ship), entities.get(target)) else {
+        return false;
+    };
+    let Some(radius) = anti_sub_patrol_radius(entities, interner, rules, ship) else {
+        return false;
+    };
+    houses.get(&parent.owner()).is_some_and(|h| h.plays_commander()
+        && h.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen))
+        && interner.object_type(enemy.type_ref(), rules).is_some_and(|ty| ty.underwater)
+        && distance_sq((parent.position.rx(), parent.position.ry()),
+            (enemy.position.rx(), enemy.position.ry())) > radius * radius
+}
+
 /// Faster Adaptive production is limited to the opening battle frames.
 pub const OPENING_FRAMES: u32 = 3600;
 
@@ -2130,10 +2180,21 @@ pub fn planned_sea(
     capacity: bool,
     memory: &crate::sim::commander_state::Memory,
 ) -> Option<bool> {
+    planned_sea_site(sim, rules, owner, ty, capacity, memory).map(|(_, useful)| useful)
+}
+
+/// Keep the chosen coast so the commander can assess that same body of water.
+pub fn planned_sea_site(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    ty: &ObjectType,
+    capacity: bool,
+    memory: &crate::sim::commander_state::Memory,
+) -> Option<((i16, i16), bool)> {
     // A running commander job owns the observations until it commits.
     let test = sim.open_site_test(rules, owner, ty)?;
     crate::sim::ai_base_building::shore_yard_site(&test, capacity, Some(memory))
-        .map(|(_, useful)| useful)
 }
 
 /// Classify the live delivery, including a secondary weapon or a modded
@@ -2364,6 +2425,22 @@ pub fn incoming_impacts<'r>(sim: &Simulation, rules: &'r RuleSet) -> Vec<Incomin
             })
         })
         .chain(rockets)
+        .chain(crate::sim::superweapon::lightning_storm::pending_bolts(sim, rules)
+            .into_iter().filter_map(|([x, y, _], frames, house)| {
+                let warhead = rules.warhead(&rules.general.lightning_warhead)?;
+                let spread = warhead.cell_spread_f64;
+                let damage = rules.general.lightning_damage;
+                if damage <= 0 || !spread.is_finite() || spread < 0.0 {
+                    return None;
+                }
+                Some(IncomingImpact {
+                    cell: (u16::try_from(x >> 8).ok()?, u16::try_from(y >> 8).ok()?),
+                    radius: spread.ceil().min(128.0) as i32,
+                    descending: true,
+                    profile: ImpactProfile::Falling { frames },
+                    warhead, damage, source: crate::sim::combat::RAD_NO_ATTACKER, house,
+                })
+            }))
         .collect()
 }
 

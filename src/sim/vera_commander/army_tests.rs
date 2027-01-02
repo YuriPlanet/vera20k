@@ -6056,3 +6056,35 @@ fn engineers_walk_to_a_useful_airport_before_riding_to_oil() {
         &ArmyState::default()
     ));
 }
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn repair_capacity_counts_the_local_backlog_separately_from_production_speed() {
+    use super::super::{model, needs_naval_repairs, view};
+    use model::Kind;
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else { return };
+    let rules = &retail.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena(rules, 7);
+    sim.intern_rule_type_ids(rules);
+    let profiles = model::Profiles::new(sim.interner(), rules);
+    let key = |name| sim.interner().get(name).unwrap();
+    let base = view::Own { type_id: key("YAYARD"), kind: Kind::Building, ..engineer_at(1, (20, 20)) };
+    let mut units = vec![base];
+    for i in 0..6 {
+        units.push(view::Own {
+            type_id: key("BSUB"),
+            kind: Kind::Naval,
+            hp: 340,
+            docked: i < 3,
+            ..engineer_at(2 + i, (24, 20))
+        });
+    }
+    let mut v = huts_view(1000, units, vec![]);
+    assert!(needs_naval_repairs(&v, &profiles, 3));
+    assert!(!needs_naval_repairs(&v, &profiles, 4));
+    v.own[6].cell = (80, 80);
+    assert!(!needs_naval_repairs(&v, &profiles, 3));
+    v.own[6].cell = (24, 20);
+    v.own[6].hp = 1190;
+    assert!(!needs_naval_repairs(&v, &profiles, 3));
+}

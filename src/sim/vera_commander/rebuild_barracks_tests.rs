@@ -226,3 +226,39 @@ fn adaptive_opening_builds_power_barracks_refinery_then_factory() {
         sim.spawn_object(name, "Russians", x, y, 0, &rules).unwrap();
     }
 }
+
+#[test]
+fn a_lost_sensor_uses_one_replacement_slot_before_other_open_work() {
+    use crate::sim::base_plan::{BasePlanNode, pack_base_plan_cell};
+    use crate::sim::commander_bridge::fixtures::insert_base_plan_node;
+
+    let ini = RULES.replace("NARADR", "WATCH")
+        .replace("[WATCH]", "[WATCH]\nRadar=yes\nSensorArray=yes\nSensorsSight=15");
+    let rules = RuleSet::from_ini(&clear_ground_ini(&ini)).unwrap();
+    let radar = index(&rules, "WATCH");
+    let other = index(&rules, "NAHAND");
+    let tuning = BrainTuning { next_gen: true, ..BrainTuning::default() };
+    let (mut sim, owner) = arena(&rules, 0);
+    let id = sim.spawn_object("WATCH", "Russians", 14, 2, 0, &rules).unwrap();
+    let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+    insert_base_plan_node(house, 0, BasePlanNode {
+        type_or_control: radar,
+        packed_cell: pack_base_plan_cell(14, 2),
+        filled: true,
+        retry_count: 0,
+    });
+    insert_base_plan_node(house, 1, BasePlanNode {
+        type_or_control: other,
+        ..Default::default()
+    });
+    sim.despawn_entity_for_test(id);
+    for _ in 0..2 {
+        super::move_building_ahead(&mut sim, &rules, owner, radar, &tuning);
+    }
+    let nodes = sim.houses()[&owner].base_plan().nodes();
+    assert_eq!(nodes.len(), 2);
+    assert_eq!(nodes[0].type_or_control, radar);
+    assert!(!nodes[0].filled);
+    assert_eq!(nodes[0].packed_cell, 0);
+    assert_eq!(nodes[1].type_or_control, other);
+}

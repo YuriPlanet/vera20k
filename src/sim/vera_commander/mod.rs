@@ -638,7 +638,14 @@ fn move_building_ahead(
     if site_failed(house, wanted) {
         return;
     }
-    if tuning.rebuild_barracks && barracks_indices(rules).any(|index| index == wanted) {
+    // A lost prerequisite can leave a filled slot before the first
+    // open one. Reuse it before promotion inserts a second request.
+    // A live radar with a local sensor can still be expanded on purpose.
+    let replace_tech = tuning.next_gen && rules.building_type_at(wanted).is_some_and(|ty| {
+        ty.grinding || rules.is_build_tech(&ty.id)
+            || rules.build_radar_types.iter().any(|id| id.eq_ignore_ascii_case(&ty.id))
+    });
+    if replace_tech || tuning.rebuild_barracks && barracks_indices(rules).any(|index| index == wanted) {
         sim.reopen_lost_base_node(owner, wanted);
     }
     sim.bring_base_building_forward(owner, wanted);
@@ -1033,6 +1040,9 @@ fn think_with_cache(
         capture_fate::leave_to_fate(&mut view, sim, rules, &mut state.army.raiders);
     }
     let sell_captures = controls_forces && tuning.next_gen;
+    if controls_forces && tuning.next_gen && !tuning.turtle {
+        view.note_dives(&state.memory, profiles);
+    }
     view.remember(&mut state.memory);
     state.army.scout = None;
     state.army.strategy.scouting = Default::default();
@@ -1240,7 +1250,7 @@ fn think_with_cache(
     army::captured_sites::sell_captures(
         sim, rules, &view, profiles, &mut state.army, &mut orders, sell_captures,
     );
-    let mut groups = orders.into_groups();
+    let mut harvest = Vec::new();
     // Where its harvesters mine, weighed for each trip (`HarvesterRoute=`).
     // Nothing commits it yet to open a way it cannot drive.
     if controls_forces && tuning.harvester_route {
@@ -1254,10 +1264,13 @@ fn think_with_cache(
             routes,
             raw_ore,
             &|_, _| false,
-            &mut groups,
+            &|id| orders.held(id),
+            &mut harvest,
             &mut log,
         );
     }
+    let mut groups = orders.into_groups();
+    groups.extend(harvest);
     let factories = production::Factories::of(&view, profiles, rules, sim);
     let mut free_engineers = 0usize;
     let mut covering_tech = 0usize;
@@ -1338,6 +1351,10 @@ fn think_with_cache(
             && safe_for_engineer(&view, tuning.next_gen, cell)
             && home_infantry_reach.is_none_or(|home| {
                 army::tech_rides::site_reach(sim, home.zone(), cell) == Some(home)
+                    || (tuning.next_gen && !tuning.turtle
+                        && army::tech_rides::can_deliver_through_wall(
+                            sim, rules, &view, profiles, &state.army, &roster, cell,
+                        ))
             })
     };
     let pending_engineers = if tuning.next_gen {
@@ -1390,6 +1407,7 @@ fn think_with_cache(
                                     && !army::hut_given_up(&state.army, id, view.frame)));
                 }
                 (cut_off || (tuning.mend_bridges && (near || mends.ore.contains(&id))))
+                    && (!tuning.mend_routes || mends.worthwhile(sim, &view, profiles, id))
                     && army::usable_hut(&view, &state.army, tuning, id, cell)
                     && (sim.zone_grid().is_none()
                         || home_infantry_reach
@@ -1496,7 +1514,24 @@ fn think_with_cache(
     // expansion. Another factory must not order the same replacement MCV.
     let mut vehicle_busy = false;
     let mut ship_busy = false;
-    let replace_yard = tuning.next_gen && !has_yard && !has_mcv && factories.war_factories > 0;
+    // A captured construction yard can keep the building queue alive
+    // without providing the prerequisites of the owner's native tree.
+    let native = house_mcv(sim, rules, owner);
+    let lost_tree = tuning.next_gen && has_yard && native.is_some_and(|mcv| {
+        mcv.deploys_into.as_deref().is_some_and(|yard| {
+            let owns = |id| {
+                let ty = sim.interner().resolve(id);
+                ty.eq_ignore_ascii_case(yard) || ty.eq_ignore_ascii_case(&mcv.id)
+            };
+            !view.own.iter().any(|u| owns(u.type_id))
+                && !supply::pending(sim, &view).any(owns)
+                && !view.own.iter().any(|u| u.passengers > 0 && sim.entities().get(u.id)
+                    .and_then(|e| e.passenger_role().cargo()).is_some_and(|cargo|
+                        cargo.passengers().iter().any(|&id| sim.entities().get(id).is_some_and(|e| owns(e.type_ref())))))
+                && roster.can_build(sim, rules, mcv)
+        })
+    });
+    let replace_yard = tuning.next_gen && ((!has_yard && !has_mcv) || lost_tree) && factories.war_factories > 0;
     let mut mcv_owed = None;
     let mut current_ship = None;
     for (_, factory) in sim.production().factories().holders_insertion_ordered() {
@@ -1554,10 +1589,21 @@ fn think_with_cache(
             committed_mcv,
             slave_miner_economy,
         );
-    let island_site = (expansion_ready && !early_mcv && !committed_mcv
-        && (1..army::expand::EARLY_EXPAND_YARDS).contains(&yard_count)
+    // A road to an opponent says nothing about access to a separate ore
+    // field. A mature economy can fund an additional island even after
+    // the early land expansion quota has been filled.
+    let mature_island = tuning.next_gen && tuning.expand_bases && !lost_tree
+        && factories.naval_yards > 0 && factories.war_factories > 0
+        && refineries >= REFINERIES_FIRST && money >= 6000 && own_army_value >= 8000
+        && !matches!(state.army.strategy.approach, Approach::LastStand | Approach::Defend);
+    let island_economy = tuning.next_gen && tuning.expand_bases && !land_reach
+        && factories.naval_yards > 0 && factories.war_factories > 0
+        && refineries > 0 && !lost_tree && !matches!(state.army.strategy.approach, Approach::LastStand | Approach::Defend);
+    let island_site = ((expansion_ready || island_economy || mature_island)
+        && !early_mcv && !committed_mcv && yard_count > 0
+        && (yard_count < army::expand::EARLY_EXPAND_YARDS || mature_island)
         && !tuning.turtle && !slave_miner_economy
-        && (money >= 3000 || (transports > 0 && money >= 1500)))
+        && (money >= 3000 || (transports > 0 && money >= if island_economy { 900 } else { 1500 })))
         .then(|| army::island_ore::site(sim, rules, &view, &state.memory, &state.army)).flatten();
     // Match the land queue's first legal expansion MCV. The owner list
     // can start with an unavailable or differently sized vehicle.
@@ -1606,7 +1652,7 @@ fn think_with_cache(
     });
     let need_lift = island && !have_lift && !ordered_lift && factories.naval_yards > 0
         && transports < tuning.ferry_transports.max(1);
-    let wants_mcv = early_mcv || have_lift
+    let wants_mcv = lost_tree || early_mcv || have_lift
         || (!has_yard && !committed_mcv)
         || (tuning.expand_bases
             && army::expand::wants_expansion_mcv(
@@ -1751,7 +1797,7 @@ fn think_with_cache(
         hold_jets: tuning.air_lessons
             && army::air_marks(&state.army, frame).count() >= army::AIR_LESSON_HOLD,
         stranded_army: stranded_army(tuning, land_reach, factories.naval_yards, has_yard, has_mcv),
-        save_for_mcv: early_mcv || have_lift || (replace_yard && !committed_mcv),
+        save_for_mcv: early_mcv || have_lift || (replace_yard && (!committed_mcv || lost_tree)),
         replacing_yard: replace_yard,
         income_inactive: !army::strategy::income_active(
             &view,
@@ -1806,6 +1852,14 @@ fn think_with_cache(
         situation.raid_carrier = prepare_spy.then(|| request(true)).flatten()
             .or_else(|| prepare_capture.then(|| request(false)).flatten());
     }
+    if tuning.next_gen && tuning.smart_macro && !tuning.turtle && factories.war_factories > 0
+        && factories.barracks > 0 && harvesters >= 2 && !situation.incoming_siege
+        && !situation.income_inactive && !situation.wants_mcv && !situation.save_for_mcv
+        && situation.repair_carrier.is_none() && situation.raid_carrier.is_none()
+        && !situation.lift_wanted && situation.transports_wanted == 0
+    {
+        situation.raid_carrier = army::tech_rides::power_car(sim,rules,&view,profiles,&state.army,&roster);
+    }
     // More refineries as the match goes on, what an island base needs, and
     // a radar, battle lab and economy multipliers once the base has its
     // first refineries and war factory (`RadarFrames=`, `LabFrames=`).
@@ -1848,7 +1902,7 @@ fn think_with_cache(
         && plans_strategy
         && tuning.expand_bases
         && has_yard
-        && (REFINERIES_FIRST..FIELD_REFINERIES_MOST).contains(&refineries)
+        && refineries >= REFINERIES_FIRST
         && wanted_refinery
             .and_then(|i| rules.building_type_at(i))
             .is_some_and(crate::sim::commander_bridge::stationary_refinery);
@@ -1857,12 +1911,16 @@ fn think_with_cache(
             sim, rules, &view, profiles, rules.building_type_at(wanted_refinery?)?,
         ))
         .flatten();
-    let arriving = landed.or_else(|| reserve_field
+    let inbound = (landed.is_none() && reserve_field && refineries < FIELD_REFINERIES_MOST)
         .then(|| army::expand::arriving(sim, rules, &view, &state.memory, profiles, &state.army))
-        .flatten());
+        .flatten();
+    let crossing = inbound.filter(|&(_, kind)| tuning.next_gen && kind == model::Kind::Transport);
+    let arriving = landed.or_else(|| inbound.map(|(goal, _)| goal));
     let field_target = || {
         if refineries < REFINERIES_FIRST {
             REFINERIES_FIRST
+        } else if landed.is_some() {
+            refineries + 1
         } else if refineries >= FIELD_REFINERIES_MOST {
             refineries
         } else {
@@ -2134,14 +2192,19 @@ fn think_with_cache(
         let yard = rules.building_type_at(index)?;
         let failed = site_failed(house, index);
         if factories.naval_yards == 0 && !failed { return None; }
-        // Extra yards share the ship queue. Only invest in faster production
-        // when a warship is in production and another yard really speeds it up.
+        // Ship production shares a queue, but each working repair bay
+        // can treat a different hull. Do not add bays the base cannot fund.
+        let spare = money.saturating_sub(situation.building_reserve);
+        let repair_demand = yard.unit_repair && factories.naval_yards > 0
+            && spare >= yard.cost.max(1).saturating_mul(3)
+            && needs_naval_repairs(&view, profiles, factories.naval_yards);
+        // Outside a repair backlog, require a real production benefit.
         let capacity = (!land_reach || view.contacts().any(|e| e.kind == model::Kind::Naval)) && !situation.save_for_mcv && !situation.wants_mcv
-            && current_ship.and_then(|id| profiles.get(id)).is_some_and(|p|
+            && (repair_demand || (current_ship.and_then(|id| profiles.get(id)).is_some_and(|p|
                 p.kind == model::Kind::Naval && p.hits_ships)
-            && !yard.exclude_from_multiple_factory_bonus()
-            && yard_capacity(factories.naval_yards, money.saturating_sub(situation.building_reserve),
-                yard.cost, rules.production.multiple_factory.bits())
+                && !yard.exclude_from_multiple_factory_bonus()
+                && yard_capacity(factories.naval_yards, spare, yard.cost,
+                    rules.production.multiple_factory.bits())))
             && sim.power_states().get(&owner).is_some_and(|power| {
                 let (output, drain) = power.effective_totals();
                 output.saturating_add(yard.power) > drain
@@ -2193,7 +2256,8 @@ fn think_with_cache(
             towers.limit_to_grid(power, sim.session().binary_frame());
         }
         if !towers.anti_air_room()
-            || (towers.air.salvo == 0 && towers.air.value <= anti_air_defenses(&view, profiles))
+            || (towers.air.salvo == 0 && towers.air.value <= anti_air_defenses(&view, profiles)
+                && army::air_alarm::incoming(&view, profiles).is_none())
         {
             return None;
         }
@@ -2279,7 +2343,7 @@ fn think_with_cache(
         }
         if refineries == 0 { refinery() } else { first_war_factory() }
     };
-    let can_defend = econ_ready && money >= 2000;
+    let can_defend = econ_ready && money > 0;
     let outpost_raids = if tuning.next_gen && yard_count >= 2
         && (can_defend || view.formation.force.hp > 0)
     {
@@ -2303,7 +2367,10 @@ fn think_with_cache(
                 return None;
             }
             let cost = sim.cost_of(owner, tower, rules).max(0);
-            if cost > money / 2 {
+            // A remote yard with no air cover can lose its only build
+            // radius before the ordinary two-tower reserve accumulates.
+            let airborne = profiles.get(raid.type_id).is_some_and(|p| p.flies);
+            if !yard_budget(airborne, money, cost) {
                 return None;
             }
             sim.yard_tower_site(rules, owner, tower, raid)?;
@@ -2381,6 +2448,55 @@ fn think_with_cache(
             .max_by_key(|ty| ty.gap_radius_in_cells)
             .map(|ty| ty.base_plan_type_index)
     };
+    // A land route does not protect the shore. On a mixed map, open a
+    // useful sea early with spare funds, or respond to a rival fleet now.
+    // On disconnected starts the first yard remains a prerequisite.
+    let first_sea = || {
+        if !tuning.next_gen || tuning.turtle || factories.naval_yards != 0
+            || factories.war_factories == 0 || refineries == 0 || situation.save_for_mcv
+        { return None; }
+        let house = sim.houses().get(&owner)?;
+        if !house.ai_production().naval_allowed() { return None; }
+        // A list entry can lose its factory or switch production categories.
+        // Test the same capability that production and primary selection use.
+        let index = rules.shipyard_types.iter().find_map(|name| {
+            if !profiles.get(sim.interner().get(name)?).is_some_and(army::shipyard::is_yard) {
+                return None;
+            }
+            wanted_from_roster(sim, rules, &view, Some(&roster), std::slice::from_ref(name))
+        })?;
+        let ty = rules.building_type_at(index)?;
+        let cost = sim.cost_of(owner, ty, rules);
+        if site_failed(house, index) { return None; }
+        if !land_reach {
+            if cost > money { return None; }
+            crate::sim::commander_bridge::planned_sea(sim, rules, owner, ty, false, &state.memory)?;
+            return Some(index);
+        }
+        if production::land_raid(&view, profiles) || situation.incoming_siege
+            || situation.approach == Approach::LastStand || situation.wants_mcv
+        {
+            return None;
+        }
+        // A working economy can pay in instalments. With only one refinery
+        // or stalled income, respond to a real fleet only if fully funded.
+        let surplus = money >= TECH_FIRST_CREDITS && money >= cost;
+        let steady = refineries >= first_refineries && !situation.income_inactive;
+        if money < cost && (!steady || money < cost / 4) { return None; }
+        let (site, useful) = crate::sim::commander_bridge::planned_sea_site(
+            sim, rules, owner, ty, false, &state.memory,
+        )?;
+        if !useful { return None; }
+        let (w, h) = profiles.get(sim.interner().get(&ty.id)?)?.foundation;
+        let center = (
+            u16::try_from(site.0).ok()?.saturating_add(w / 2),
+            u16::try_from(site.1).ok()?.saturating_add(h / 2),
+        );
+        match army::shipyard::interest(sim, &view, profiles, center)? {
+            army::shipyard::Interest::EnemyNavy => Some(index),
+            army::shipyard::Interest::SharedCoast => (surplus || steady).then_some(index),
+        }
+    };
     state.wanted_building = power_plant(true)
         .or(urgent_depot)
         .or_else(opening)
@@ -2388,8 +2504,14 @@ fn think_with_cache(
         .or_else(lost_barracks)
         // Secure the landing before a local defense fills the only foundation.
         .or_else(|| landed.and_then(|_| refinery()))
+        .or_else(|| crossing.and_then(|_| refinery()))
         .or_else(air_defense)
-        .or_else(exposed_yard)
+        // A viable defense at a raided outpost outranks an optional port.
+        .or_else(|| if land_reach {
+            exposed_yard().or_else(first_sea)
+        } else {
+            first_sea().or_else(exposed_yard)
+        })
         .or_else(grinder)
         .or_else(|| {
         if refineries >= first_refineries && (tuning.smart_macro || money >= TECH_FIRST_CREDITS) {
@@ -2449,7 +2571,7 @@ fn think_with_cache(
                 trip.product = Some(id);
                 Some(trip)
             }
-            (prior, None) if requesting && (landed.is_some() || best_ore_value().is_none_or(|v| v < FIELD_MIN_VALUE)) => {
+            (prior, None) if requesting && (landed.is_some() || crossing.is_some() || best_ore_value().is_none_or(|v| v < FIELD_MIN_VALUE)) => {
                 arriving.map(|goal| {
                     // Repeated requests while the yard is busy must not reset the deadline.
                     prior.filter(|r| r.goal == goal && r.product.is_none()).unwrap_or(
@@ -3049,9 +3171,9 @@ fn outpost_raiders<'a>(
     view: &'a view::View,
     profiles: &model::Profiles,
 ) -> Vec<(&'a view::Seen, crate::sim::ai_tower_caps::YardRaid)> {
-    use crate::sim::ai_tower_caps::{industrial_center, yard_raiders};
+    use crate::sim::ai_tower_caps::{defense_center, yard_raiders};
     let owner = view.owner;
-    let Some(core) = industrial_center(entities, interner, rules, owner) else {
+    let Some(core) = defense_center(entities, interner, rules, owner) else {
         return Vec::new();
     };
     let mut result = Vec::new();
@@ -3082,6 +3204,22 @@ fn outpost_raiders<'a>(
     result
 }
 
+fn yard_budget(airborne: bool, money: i32, cost: i32) -> bool {
+    if airborne {
+        money >= cost.saturating_add(cost / 4)
+    } else {
+        money >= 2000 && cost <= money / 2
+    }
+}
+
+#[test]
+fn an_exposed_yard_can_afford_one_air_defense_before_a_second() {
+    assert!(yard_budget(true, 1400, 1000));
+    assert!(!yard_budget(true, 1100, 1000));
+    assert!(!yard_budget(false, 1400, 500));
+    assert!(yard_budget(false, 2000, 1000));
+}
+
 /// A nearby short-range attacker may warrant a tower even if all of
 /// the existing towers are near the home yard.
 fn expansion_defense(
@@ -3104,7 +3242,8 @@ fn expansion_defense(
             .type_array_ids(ObjectCategory::Building)
             .iter()
             .filter_map(|id| rules.building_type_at(rules.building_type_index(id)?))
-            .filter(|b| yard_gun(rules, b, threat) && caps.allows(rules, b))
+            .filter(|b| yard_gun(rules, b, threat)
+                && (caps.allows(rules, b) || target.flies && caps.yard_air_room(rules, b)))
             .filter(|b| {
                 interner
                     .get(&b.id)
@@ -3388,6 +3527,31 @@ fn shared_thinks_hold_the_period_after_one_phase_change() {
 #[cfg(all(test, tests_sim_commander))]
 #[path = "home_rally_tests.rs"]
 mod home_rally_tests;
+
+fn needs_naval_repairs(view: &view::View, profiles: &model::Profiles, yards: i32) -> bool {
+    // Count returning ships and the line just outside the bays. A remote
+    // fight alone is not evidence that another yard would see any use.
+    let mut busy = 0;
+    let mut waiting = 0;
+    for u in view.army().filter(|u| u.kind == model::Kind::Naval && u.hp > 0) {
+        let Some(p) = profiles.get(u.type_id) else { continue };
+        if p.organic || u.hp >= p.hp {
+            continue;
+        }
+        if u.docked || u.mission == Some(crate::rules::mission_data::MissionType::Enter) {
+            busy += 1;
+        } else if u.hp * 5 < p.hp * 4
+            && view.own.iter().any(|b| {
+                b.kind.building()
+                    && profiles.get(b.type_id).is_some_and(|q| q.naval_factory)
+                    && model::distance_sq(b.cell, u.cell) <= 16 * 16
+            })
+        {
+            waiting += 1;
+        }
+    }
+    busy >= yards && busy + waiting >= 2 * yards
+}
 
 fn yard_capacity(yards: i32, spare: i32, cost: i32, multiplier: u32) -> bool {
     // Positive IEEE-754 factors below one reduce the time per ship.

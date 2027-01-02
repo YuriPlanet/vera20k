@@ -199,6 +199,11 @@ impl<'a> Orders<'a> {
         by_dest
     }
 
+    pub(super) fn search_water(&mut self, state: &mut ArmyState, ship: &Own, at: Cell) {
+        self.issue(state, &[ship], super::strikes::SEARCH_WATER, cell_key(at), None,
+            |id| attack_move(id, at));
+    }
+
     pub(crate) fn attack_move(&mut self, state: &mut ArmyState, units: &[&Own], cell: Cell) {
         self.move_with_kind(state, units, ATTACK_MOVE, cell);
     }
@@ -348,7 +353,15 @@ impl<'a> Orders<'a> {
     }
 
     fn issue_attack_kind(&mut self, state: &mut ArmyState, units: &[&Own], kind: u8, target: u64) {
-        self.issue(state, units, kind, target, None, |attacker_id| {
+        let mut direct = Vec::new();
+        for &unit in units {
+            if let Some(at) = self.avoid.as_ref().and_then(|a| a.patrol_approach(unit, target)) {
+                self.move_to_exact(state, unit, at);
+            } else {
+                direct.push(unit);
+            }
+        }
+        self.issue(state, &direct, kind, target, None, |attacker_id| {
             Command::Attack {
                 attacker_id,
                 target_id: target,
@@ -462,10 +475,14 @@ impl<'a> Orders<'a> {
     /// `units` fire on `cell`, as a player's force-fire there, and hold to
     /// it for the rest of this think.
     pub(crate) fn fire_at_cell(&mut self, state: &mut ArmyState, units: &[&Own], cell: Cell) {
+        self.cell_shot(state, units, cell, FIRE_CELL);
+    }
+
+    pub(super) fn cell_shot(&mut self, state: &mut ArmyState, units: &[&Own], cell: Cell, kind: u8) {
         self.issue(
             state,
             units,
-            FIRE_CELL,
+            kind,
             cell_key(cell),
             None,
             |attacker_id| Command::ForceAttackCell {

@@ -964,6 +964,32 @@ fn cloud(
     Some((stage, frames, [at.x, at.y, at.z]))
 }
 
+/// Read only the visible clouds still due to strike. Do not sample the
+/// scatter generator or reuse an animation after its bolt has landed.
+pub(crate) fn pending_bolts(sim: &Simulation, rules: &RuleSet) -> Vec<([i32; 3], i32, Option<InternedId>)> {
+    let mut result = Vec::new();
+    for slot in 0..sim.lightning_storm.instance_count() {
+        let storm = sim.lightning_storm.instance(slot);
+        // The Ares extension may override both the damage and warhead.
+        if storm.ares_super.is_some() {
+            continue;
+        }
+        for &id in &storm.clouds_manifesting {
+            if let Some((stage, frames, coords)) = cloud(
+                &sim.substrate.entities,
+                &sim.substrate.anims,
+                &sim.interner,
+                sim.map.resolved_terrain.as_ref(),
+                rules,
+                id,
+            ) {
+                result.push((coords, (frames / 2 + 1 - stage).max(0), storm.owner));
+            }
+        }
+    }
+    result
+}
+
 /// Process's scattered cloud (`0x0053A980..0x0053AA92`): up to three tries,
 /// each offsetting the storm's cell by `RandomRanged(-spread/2, spread/2)` on
 /// X, then on Y (`LightningCellSpread=` halved by an arithmetic shift, word

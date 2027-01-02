@@ -370,11 +370,29 @@ fn a_missile_from_another_house_adds_to_the_known_launcher() {
 #[test]
 fn bomber_warning_leaves_time_to_build_before_weapon_range() {
     let mut b = base_with_rules(&RULES.replace("ZEP", "BOMBER"));
-    b.remember(1, "BOMBER", (25, 6), 2000);
+    b.remember(1, "BOMBER", (29, 6), 2000);
     assert_eq!(b.threat().value, 0);
     let memory = &b.sim.houses()[&b.owner].vera_commander().unwrap().memory;
     let own = own_buildings(b.sim.entities(), b.sim.interner(), &b.rules, b.owner);
     assert_eq!(air_threat_of(true, memory, b.sim.interner(), &b.rules, &own).value, 2000);
+}
+
+#[test]
+fn multiple_heavy_bombers_need_more_than_two_local_defenses() {
+    let mut b = base_with_rules(&RULES.replace("ZEP", "BOMBER"));
+    let seen = |b: &Base| {
+        let memory = &b.sim.houses()[&b.owner].vera_commander().unwrap().memory;
+        let own = own_buildings(b.sim.entities(), b.sim.interner(), &b.rules, b.owner);
+        air_threat_of(true, memory, b.sim.interner(), &b.rules, &own)
+    };
+    b.remember(1, "BOMBER", (33, 6), 2000);
+    b.spawn("FLAK", (6, 12));
+    b.spawn("GATL", (2, 6));
+    assert!(seen(&b).covered);
+    b.remember(2, "BOMBER", (34, 6), 2000);
+    assert!(!seen(&b).covered);
+    b.spawn("FLAK", (9, 6));
+    assert!(seen(&b).covered);
 }
 
 /// A jet that reloads at an airfield threatens within 20 cells of a
@@ -547,7 +565,9 @@ fn anti_aircraft_defenses_follow_the_threat_up_to_four() {
     assert_eq!(covered.towers(0).anti_air_cap(), 2);
     covered.remember(2, "ZEP", (8, 8), 2000);
     assert_eq!(covered.towers(0).anti_air_cap(), 3);
-    assert!(!covered.allows("FLAK", 0), "two reach all it threatens");
+    assert!(covered.allows("FLAK", 0), "a second heavy bomber needs another gun");
+    covered.spawn("FLAK", (9, 6));
+    assert!(!covered.allows("FLAK", 0), "three guns cover both bombers");
 }
 
 /// Power-hungry defenses: one per 5000 of its biggest raid of the last
@@ -820,6 +840,26 @@ fn working_carriers_and_missile_launchers_have_different_payloads() {
         b.remember(1, "DRED", (20, 6), 800);
         assert_eq!(b.towers(0).air, AirThreat::default());
     }
+}
+
+#[test]
+fn covered_missiles_do_not_hide_a_bomber_wave_or_staffed_power() {
+    let mut b = base();
+    b.spawn("FLAK", (5, 10));
+    b.spawn("FLAK", (10, 10));
+    b.remember(1, "DRED", (15, 6), 130);
+    assert!(b.towers(0).air.covered);
+    b.remember(2, "ZEP", (21, 6), 2000);
+    b.remember(3, "ZEP", (22, 6), 2000);
+    let mut towers = b.towers(0);
+    assert!(!towers.air.covered);
+    assert!(towers.air.uncovered_missiles.is_empty());
+    towers.spare_power = -100;
+    let mut grid = crate::sim::power_system::PowerState::default();
+    grid.set_total_output_for_test(50);
+    assert!(towers.allows_request(&b.rules, b.ty("FLAK"), Some(&grid), 0));
+    grid.set_total_drain_for_test(1);
+    assert!(!towers.allows_request(&b.rules, b.ty("FLAK"), Some(&grid), 0));
 }
 
 #[test]

@@ -948,6 +948,131 @@ impl KnownPower {
     }
 }
 
+/// Compare structural damage with what a successful strike would switch off.
+/// Count each owner's grid separately, including generators outside range.
+#[derive(Default)]
+pub(super) struct Bombardment {
+    grids: BTreeMap<InternedId, KnownPower>,
+    screens: Vec<((u16,u16), i32)>,
+}
+impl Bombardment {
+    pub(super) fn read(view: &View, profiles: &Profiles) -> Self {
+        let mut result = Self::default();
+        for e in view.seen.iter().filter(|e| e.kind.building() && e.hp > 0) {
+            if let Some(p) = profiles.get(e.type_id) {
+                result.grids.entry(e.owner).or_default().observe(p, || p.building_worth);
+            }
+        }
+        for e in view.contacts().filter(|e| e.hp > 0) {
+            if let Some(p) = profiles.get(e.type_id).filter(|p| p.hits_air() && p.air_range > 0) {
+                result.screens.push((e.cell, p.air_range.min(64)));
+            }
+        }
+        result
+    }
+
+    /// Estimate how much of a flight passes under AA. Crossing the
+    /// center of a screen costs more than clipping its edge. Overlaps add.
+    pub(super) fn exposure(&self, from: (u16,u16), to: (u16,u16)) -> i64 {
+        self.screens.iter().map(|&(cell, radius)| {
+            let r2 = radius * radius;
+            let d = distance_to_way_sq(cell, from, to);
+            if d > r2 { 0 } else { 1 + 5 * i64::from(r2 - d) / i64::from(r2) }
+        }).sum()
+    }
+
+    /// One extra round of fixed cost keeps an easy, cheap kill from
+    /// automatically beating a valuable building just over one salvo.
+    pub(super) fn return_on_fire(value: i64, hp: i64, volley: i64, exposure: i64) -> i64 {
+        let rounds = 1 + (hp.max(1) - 1) / volley.max(1);
+        value.saturating_mul(1024) / (1 + rounds) / (8 + exposure)
+    }
+
+    pub(super) fn blackout(&self, owner: InternedId, site: &Profile) -> i64 {
+        2 * self.grids.get(&owner).map_or(0, |grid| grid.disabled_value(i64::from(site.power)))
+    }
+
+    pub(super) fn worth(&self, owner: InternedId, site: &Profile, screened: bool) -> i64 {
+        let loss = self.blackout(owner, site);
+        let value = site.building_worth + if site.is_tech_building { i64::from(site.cost.max(0)) } else { 0 };
+        // A launcher can clear the screen itself or knock out its grid.
+        // Ordinary buildings behind it cost more sorties to destroy.
+        if loss > 0 {
+            value + loss
+        } else if screened && site.hits_air() {
+            value * 2
+        } else if screened {
+            value / 2
+        } else {
+            value
+        }
+    }
+}
+
+/// Give a single launcher time to try a fallback shot. Other launchers
+/// share the retry delay even if the first one moves or changes targets.
+pub(super) fn reserve_sortie(state: &mut ArmyState, target: u64, now: u32) {
+    if !state.avoid.iter().any(|&(id, until)| id == target && now < until) {
+        state.avoid.push((target, now.saturating_add(1200)));
+    }
+}
+
+/// A missile aimed at a moving ground unit is likely to hit an empty
+/// cell. Also reject a short stop between steps of a longer movement.
+pub(super) fn mobile_sortie_ok(entities: &crate::sim::entity_store::EntityStore, state: &ArmyState, e: &Seen, now: u32) -> bool {
+    !state.avoid.iter().any(|&(id, until)| id == e.id && now < until)
+        && entities.get(e.id).is_some_and(|u| u.navigation.nav_com().is_none())
+        && !matches!(
+            entities.mission(e.id).and_then(|m| m.current().known()),
+            Some(MissionType::Move | MissionType::AttackMove | MissionType::Enter | MissionType::Retreat)
+        )
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn bombardment_values_only_the_defenses_a_power_cut_would_disable() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &retail.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 7, 96);
+    sim.intern_rule_type_ids(rules);
+    let profiles = Profiles::new(sim.interner(), rules);
+    let key = |name: &str| sim.interner().get(name).unwrap();
+    let owner = key("Americans");
+    let other = key("Russians");
+    let mut sites = Bombardment::default();
+    let score = Bombardment::return_on_fire;
+    assert!(score(2500, 250, 300, 0) > score(3000, 950, 300, 0));
+    assert!(score(6000, 400, 300, 0) > score(1000, 50, 300, 0));
+    sites.screens.push(((10, 10), 4));
+    let blocked = sites.exposure((1, 10), (20, 10));
+    let clear = sites.exposure((20, 1), (20, 10));
+    assert!(blocked > sites.exposure((1, 14), (20, 14)));
+    assert_eq!(clear, 0);
+    assert!(score(2500, 500, 300, clear) > score(3000, 500, 300, blocked));
+    let mut generator = profiles.get(key("GAPOWR")).unwrap().clone();
+    generator.power = 100;
+    let mut screen = profiles.get(key("NASAM")).unwrap().clone();
+    screen.power = -75;
+    screen.powered = true;
+    assert!(screen.hits_air());
+    sites.grids.entry(owner).or_default().observe(&screen, || screen.building_worth);
+    assert_eq!(sites.blackout(owner, &generator), 0);
+    sites.grids.entry(owner).or_default().observe(&generator, || generator.building_worth);
+    assert!(sites.blackout(owner, &generator) > 0);
+    assert_eq!(sites.blackout(other, &generator), 0);
+    let priority = sites.worth(owner, &generator, true);
+    sites.grids.entry(owner).or_default().observe(&generator, || generator.building_worth);
+    assert!(sites.worth(owner, &generator, true) < priority);
+    assert_eq!(sites.blackout(owner, &generator), 0);
+    let active = sites.worth(owner, &screen, true);
+    screen.hits_air = false;
+    assert!(sites.worth(owner, &screen, true) < active);
+    generator.power = 0;
+    assert_eq!(sites.blackout(owner, &generator), 0);
+}
+
 /// The best enemy building to attack: its worth over its defense and its
 /// distance from the units that reach it, by the share of the army that
 /// does. Among those about as good as the best, the one `lean` leans to.

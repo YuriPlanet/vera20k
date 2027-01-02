@@ -302,6 +302,10 @@ fn legacy_storm_stop_keeps_retail_clouds_until_production_process_finishes_them(
     let (present, manifesting) = sim.lightning_storm.clouds_for_test();
     let before = (present.to_vec(), manifesting.to_vec());
     assert_eq!((before.0.len(), before.1.len()), (1, 1));
+    let pending = lightning_storm::pending_bolts(&sim, &rules);
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].2, Some(owner));
+    assert!(pending[0].1 > 0);
     let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
     assert!(run(&mut sim, &rules, &numeric_action(45, "0"), None));
     let (present, manifesting) = sim.lightning_storm.clouds_for_test();
@@ -330,6 +334,7 @@ fn legacy_storm_stop_keeps_retail_clouds_until_production_process_finishes_them(
             break;
         }
     }
+    assert!(lightning_storm::pending_bolts(&sim, &rules).is_empty());
     assert!(!lightning_storm::raging(&sim.lightning_storm));
     assert_eq!(sim.lightning_storm.first_owner(), None);
     assert_eq!(sim.lightning_storm.globals_for_test().5, (0, 0));

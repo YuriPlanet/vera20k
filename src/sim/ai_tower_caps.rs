@@ -221,6 +221,27 @@ pub fn industrial_center(
     rules: &RuleSet,
     owner: InternedId,
 ) -> Option<(u16, u16)> {
+    yard_center(entities, interner, rules, owner, false)
+}
+
+/// Losing the original yard must not remove air cover from the remaining
+/// outpost. Only defense uses a surviving industrial cluster as its anchor.
+pub fn defense_center(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    owner: InternedId,
+) -> Option<(u16, u16)> {
+    yard_center(entities, interner, rules, owner, true)
+}
+
+fn yard_center(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    owner: InternedId,
+    defense: bool,
+) -> Option<(u16, u16)> {
     let mut yards = Vec::new();
     let mut industry = Vec::new();
     for &id in entities.owned_ids(owner, EntityCategory::Structure) {
@@ -248,8 +269,12 @@ pub fn industrial_center(
             industry.push(pos);
         }
     }
-    if yards.len() < 2 {
-        return None;
+    if let [(_, yard)] = yards.as_slice() {
+        if !defense || industry.iter().any(|&at| distance_sq(at, *yard) <= 16 * 16) {
+            return None;
+        }
+        return industry.iter().copied().find(|&at|
+            industry.iter().filter(|&&p| distance_sq(at, p) <= 16 * 16).nth(1).is_some());
     }
     yards
         .into_iter()
@@ -355,6 +380,29 @@ pub struct YardRaid {
     pub(crate) approach: (u16, u16),
 }
 
+pub(crate) fn yard_air_request(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    rules: &RuleSet,
+    owner: InternedId,
+    frame: u32,
+    tower: &ObjectType,
+) -> bool {
+    let Some(brain) = houses.get(&owner).and_then(|h| h.vera_commander()) else { return false };
+    let Some(core) = defense_center(entities, interner, rules, owner) else { return false };
+    let contacts = brain.memory.objects.values().filter(|e| {
+        !e.building && e.owner != owner && !e.lost && e.hp > 0
+            && frame.saturating_sub(e.seen) <= 2700
+            && interner.object_type(e.type_id, rules).is_some_and(|ty| flies(ty) && yard_gun(rules, tower, ty))
+    }).map(|e| (e.type_id, e.cell)).collect::<Vec<_>>();
+    !contacts.is_empty() && entities.owned_ids(owner, EntityCategory::Structure).iter().any(|&id| {
+        entities.get(id).is_some_and(|yard| {
+            !yard_raiders(entities, interner, rules, owner, core, yard, contacts.iter().copied()).is_empty()
+        })
+    })
+}
+
 /// The nearest short-range attacker of each type at a remote yard.
 /// Decide which guns work once per type, even in a large formation.
 pub fn yard_raiders(
@@ -399,7 +447,7 @@ pub fn yard_raiders(
                 unit.category,
                 ObjectCategory::Infantry | ObjectCategory::Vehicle
             ) || unit.naval
-                || flies(unit)
+                || unit.airport_bound
                 || unit.harvester
                 || unit.resource_gatherer
                 || unit.slaved
@@ -411,7 +459,7 @@ pub fn yard_raiders(
             }
             let reach = damaging_land_weapon(rules, unit, building)
                 .map(cells)
-                .filter(|&r| r <= 7)?;
+                .filter(|&r| flies(unit) || r <= 7)?;
             let guns: Vec<_> = entities
                 .owned_ids(owner, EntityCategory::Structure)
                 .iter()
@@ -484,7 +532,8 @@ pub(crate) fn yard_gun_range(
     tower: &ObjectType,
     attacker: &ObjectType,
 ) -> Option<std::ops::RangeInclusive<i64>> {
-    let fits = match attacker.category {
+    let airborne = flies(attacker);
+    let fits = airborne || match attacker.category {
         ObjectCategory::Infantry => tower.anti_infantry_value > 0,
         ObjectCategory::Vehicle => tower.anti_armor_value > 0,
         _ => false,
@@ -508,7 +557,18 @@ pub(crate) fn yard_gun_range(
         return None;
     }
     const CELL_SQUARED: i64 = 256 * 256;
-    let w = damaging_land_weapon(rules, tower, attacker)?;
+    let w = if airborne {
+        // Match the anti-air weapon against the actual flier. A longer
+        // ground weapon on the same tower cannot cover this approach.
+        weapons(rules, tower).find_map(|(gun, projectile)| {
+            let armor = rules.weapon_warhead(gun)?.interaction(attacker.armor_id());
+            (projectile?.aa && gun.damage > 0 && cells(gun) > 0 && armor.can_fire()
+                && armor.can_passively_acquire() && f64::from_bits(armor.multiplier().bits()) > 0.0)
+                .then_some(gun)
+        })?
+    } else {
+        damaging_land_weapon(rules, tower, attacker)?
+    };
     let near = i64::from(w.minimum_range_leptons.max(0));
     let far = if w.range_leptons < 0 {
         i64::from(cells(w)) * 256
@@ -740,6 +800,7 @@ fn air_threat_of(
     // Missiles bound for a different shore do not increase the number
     // of guns needed over this particular building.
     let mut threatened = vec![None::<Incoming>; targets.len()];
+    let mut bombers = vec![0usize; targets.len()];
     for object in memory.objects.values() {
         if object.building {
             continue;
@@ -780,7 +841,11 @@ fn air_threat_of(
             && ty.passengers == 0;
         let near = if let Some(ship) = launch {
             ship.radius
-        } else if ty.airport_bound || bomber {
+        } else if bomber {
+            // A short-range heavy aircraft can cross the old warning
+            // radius before a second interceptor is built.
+            (AIR_REACH + ty.speed.clamp(1, 6) * 4).min(44)
+        } else if ty.airport_bound {
             AIR_REACH
         } else {
             reach + AIR_MARGIN
@@ -799,6 +864,7 @@ fn air_threat_of(
                 // A jet's own reach is small; what it may strike is the
                 // building it is over.
                 if distance <= hit_sq {
+                    bombers[index] += usize::from(bomber);
                     let approach = threatened[index].get_or_insert_default();
                     if let Some(ship) = launch {
                         approach.add(ship, distance, object.cell);
@@ -845,18 +911,19 @@ fn air_threat_of(
     let mut uncovered_missiles = Vec::new();
     let mut any = false;
     let mut covered = true;
-    for (&cell, incoming) in targets.iter().zip(&threatened) {
+    for ((&cell, incoming), count) in targets.iter().zip(&threatened).zip(bombers) {
         let Some(incoming) = incoming else {
             continue;
         };
         any = true;
-        if incoming.shots == 0 {
+        if incoming.shots == 0 || count > 0 {
+            let needed = (AIR_COVER + count.saturating_sub(1)).min(AIR_MOST);
             covered &= defenses
                 .iter()
                 .filter(|&&(at, r)| distance_sq(at, cell) <= r)
-                .take(AIR_COVER)
+                .take(needed)
                 .count()
-                >= AIR_COVER;
+                >= needed;
         }
         for (_, armor, ..) in incoming.uncovered(rules, cell, &guns) {
             covered = false;
@@ -924,6 +991,9 @@ pub struct Towers {
     pub spare_power: i64,
     /// Its defenses that hit aircraft ([`Tower::AntiAir`]).
     pub anti_air: usize,
+    /// Separated construction sites outside the industrial core. Only a
+    /// requested weapon for a local raid can use this reserve.
+    pub remote_yards: usize,
     /// Its power-hungry defenses ([`Tower::Powered`]).
     pub powered: usize,
     /// Use a separate Grand Cannon allowance for adaptive France.
@@ -987,6 +1057,19 @@ impl Towers {
             raid,
             ..Self::default()
         };
+        if warn_bombers && own.iter().any(|b| b.ty.construction_yard)
+            && let Some(core) = defense_center(entities, interner, rules, owner)
+        {
+            let mut posts = Vec::new();
+            for yard in own.iter().filter(|b| b.ty.construction_yard) {
+                if distance_sq(core, yard.cell) > 14 * 14
+                    && posts.iter().all(|&at| distance_sq(at, yard.cell) > 14 * 14)
+                {
+                    posts.push(yard.cell);
+                }
+            }
+            towers.remote_yards = posts.len();
+        }
         for building in &own {
             if siege_cannon(rules, building.ty) {
                 towers.cannons += 1;
@@ -1131,6 +1214,16 @@ impl Towers {
         power: Option<&crate::sim::power_system::PowerState>,
         frame: u32,
     ) -> bool {
+        // A staffed plant can generate more than its type's base output.
+        // The planning and placement checks both have the actual grid.
+        if !self.power_for(ty) && self.air.value > 0 && self.anti_air_room()
+            && matches!(tower(rules, ty), Some(Tower::AntiAir { .. }))
+            && let Some(grid) = power
+        {
+            return Self::live_power(grid, frame) >= -i64::from(ty.power)
+                && (self.anti_air < self.ordinary_air_cap()
+                    || (!self.air.uncovered_missiles.is_empty() && self.air.can_intercept(rules, ty)));
+        }
         self.allows(rules, ty)
             || (matches!(tower(rules, ty), Some(Tower::AntiAir { .. }))
                 && self.anti_air_room()
@@ -1139,6 +1232,21 @@ impl Towers {
                 && self.power_for(ty)
                 && (ty.power >= 0
                     || power.is_some_and(|grid| Self::live_power(grid, frame) >= -i64::from(ty.power))))
+    }
+
+    /// The caller has a specific uncovered yard and a compatible weapon.
+    /// Ordinary defense planning and missile coverage keep their own caps.
+    pub fn yard_air_room(&self, rules: &RuleSet, ty: &ObjectType) -> bool {
+        self.remote_yards > 0
+            && self.anti_air < AIR_MOST.saturating_add(self.remote_yards)
+            && self.power_for(ty)
+            && match tower(rules, ty) {
+                Some(Tower::AntiAir { .. }) => true,
+                Some(Tower::Powered) => self.powered < POWERED_MOST
+                    && self.powered < self.powered_cap().saturating_add(self.remote_yards)
+                    && air_reach(rules, ty) > 0,
+                _ => false,
+            }
     }
 
     /// Ordinary defense nodes can use the usual air or ground budget.

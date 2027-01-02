@@ -795,7 +795,7 @@ fn island_ore_needs_a_landing_craft_only_across_a_channel() {
                 let arriving = |sim: &Simulation, view: &View| {
                     super::arriving(sim, &rules, view, &state.memory, &profiles, &state.army)
                 };
-                assert_eq!(arriving(&sim, &view), Some(goal));
+                assert_eq!(arriving(&sim, &view), Some((goal, Kind::Transport)));
                 view.frame += 30;
                 assert_eq!(arriving(&sim, &view), None);
                 let steer = |sim: &mut Simulation, (x, y)| {
@@ -807,7 +807,13 @@ fn island_ore_needs_a_landing_craft_only_across_a_channel() {
                 assert_eq!(arriving(&sim, &view), None);
                 steer(&mut sim, goal);
                 view.frame = 8000;
-                assert_eq!(arriving(&sim, &view), Some(goal));
+                assert_eq!(arriving(&sim, &view), Some((goal, Kind::Transport)));
+                // The construction queue can work during the last stretch.
+                let craft = view.own.iter_mut().find(|u| u.id == ship).unwrap();
+                craft.cell = (goal.0 - 18, goal.1);
+                assert_eq!(arriving(&sim, &view), Some((goal, Kind::Transport)));
+                view.own.iter_mut().find(|u| u.id == ship).unwrap().cell = (goal.0 - 28, goal.1);
+                assert_eq!(arriving(&sim, &view), None);
             }
         }
     }

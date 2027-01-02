@@ -415,6 +415,21 @@ pub(crate) fn spawn_manager_ai(
         owner_id,
         UninitContext::new(rules).with_effects(frame_effects),
     ) {
+        // Apply the commander's local patrol policy before a docked
+        // aircraft can launch again. Never recall a sortie already in flight.
+        let manager = host.manager_ref();
+        if manager.update_timer().expired(host.frame())
+            && let Some(TargetKind::Entity(target)) = manager.current_target()
+            && manager.slots().iter().any(|s| s.state() == SpawnSlotState::ReadyDocked)
+            && manager.slots().iter().all(|s| matches!(s.state(),
+                SpawnSlotState::ReadyDocked | SpawnSlotState::Reloading | SpawnSlotState::Regenerating))
+            && crate::sim::commander_bridge::out_of_patrol_range(
+                &host.sim.substrate.entities, &host.sim.interner, &host.sim.houses,
+                rules, owner_id, target,
+            )
+        {
+            clear_all_targets(&mut host);
+        }
         // The native range check (0x006B7B43) runs only on leaving Idle.
         // Check again before the wing can renew a pursuit or turn back
         // from its return flight. A cleared target uses the normal recall.

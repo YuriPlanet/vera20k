@@ -79,6 +79,7 @@ pub(crate) struct Profile {
     pub ground_range: i32,
     /// The farthest reach of its weapons that hit aircraft, in cells.
     pub air_range: i32,
+    pub high_air_bonus: i32,
     /// The widest splash of its weapons that hit the ground, in cells,
     /// rounded up (`CellSpread=`).
     pub splash: i32,
@@ -286,10 +287,26 @@ const RIDER_REACH: i32 = 2;
 /// warhead's verses, the warhead, and whether it reaches aircraft and the
 /// ground.
 struct SpawnBlows {
+    volley: i64,
     rate: i64,
     warhead: String,
     aa: bool,
     ag: bool,
+}
+
+/// One fully replenished sortie before interception, using the same
+/// payload and armor modifiers as the sustained damage estimate.
+pub(super) fn sortie_damage(object: &ObjectType, rules: &RuleSet, armor: usize, distance: i32) -> Option<i64> {
+    object.weapon_list.iter().flatten().filter_map(|id| {
+        let w = rules.weapon(id)?;
+        if !w.spawner || w.never_use || (w.range_leptons / 256).clamp(0,64).pow(2) < distance {
+            return None;
+        }
+        let blows = spawn_blows(object,w,rules)?;
+        let factor = *rules.warhead(&blows.warhead)?.verses_f64.get(armor)?;
+        let dealt = (blows.volley as f64 * factor).round() as i64;
+        (blows.ag && dealt > 0).then_some(dealt)
+    }).max()
 }
 
 /// The blows of `object`'s spawns (`Spawns=`, `SpawnsNumber=`) that its
@@ -318,6 +335,7 @@ fn spawn_blows(
         let missile = rules.missile_spawn.params(family);
         let cycle = (i64::from(object.spawn_regen_rate) + MISSILE_FLIGHT_FRAMES).max(launch);
         return Some(SpawnBlows {
+            volley: i64::from(missile.damage.max(0)) * count,
             rate: i64::from(missile.damage.max(0)) * count * 1000 / cycle,
             warhead: missile.warhead.clone(),
             aa: false,
@@ -335,6 +353,7 @@ fn spawn_blows(
         * i64::from(spawn.ammo.max(1));
     let cycle = (i64::from(object.spawn_reload_rate) + SORTIE_FRAMES).max(launch);
     Some(SpawnBlows {
+        volley: blow * count,
         rate: blow * count * 1000 / cycle,
         warhead: weapon.warhead.clone()?,
         aa,
@@ -621,6 +640,7 @@ impl Profile {
             range: 0,
             ground_range: 0,
             air_range: 0,
+            high_air_bonus: object.air_range_bonus.map_or(0, |v| v.to_num::<i32>()),
             splash: 0,
             air_splash: 0,
             vs_ground: [0; ARMORS],
@@ -831,6 +851,11 @@ impl Profile {
             let Some(warhead) = warhead_name.and_then(|name| rules.warhead(name)) else {
                 continue;
             };
+            // A disarm tool can target a bomb on a flier. Its nominal
+            // damage and AA projectile do not make it an anti-air gun.
+            if warhead.bomb_disarm {
+                continue;
+            }
             let (aa, ag) = match &spawns {
                 Some(spawns) => (spawns.aa, spawns.ag),
                 None => reach_of(weapon, rules),
@@ -1711,6 +1736,29 @@ impl Profiles {
                 (idx != MISSING_PROFILE).then_some(idx)
             }
         }
+    }
+
+    /// The active gunner replaces the hull weapon. Open-topped passengers
+    /// contribute separately. High-altitude range belongs to the platform.
+    pub(crate) fn mounted_weapons<'a>(
+        &'a self,
+        id: InternedId,
+        hull: &'a Profile,
+        cargo: &'a [InternedId],
+    ) -> impl Iterator<Item = (&'a Profile, i32)> + 'a {
+        let primary = cargo.first().filter(|_| hull.gunner)
+            .and_then(|&gunner| self.part(Part::Gunner(id, gunner)))
+            .unwrap_or(hull);
+        let passengers = cargo.iter().filter(|_| hull.occupy_fire || hull.open_topped)
+            .filter_map(move |&rider| self.part(Part::Rider(id, rider)));
+        std::iter::once(primary).chain(passengers).map(|gun| {
+            let reach = if gun.air_range > 0 {
+                gun.air_range.saturating_add(hull.high_air_bonus).clamp(0, 128)
+            } else {
+                0
+            };
+            (gun, reach)
+        })
     }
 
     /// The profile `part` fights with.

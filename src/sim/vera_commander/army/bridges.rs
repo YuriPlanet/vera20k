@@ -115,6 +115,31 @@ fn naval_scans_cannot_miss_the_window_between_turns() {
     assert_eq!(scans, [32, 212, 392]);
 }
 
+fn bridge_station(
+    from: (u16, u16),
+    span: (u16, u16),
+    range: i32,
+    safe_water: impl Fn((u16, u16)) -> bool,
+) -> Option<(u16, u16)> {
+    if distance_sq(from, span) <= range * range && safe_water(from) {
+        return Some(from);
+    }
+    strikes::firing_water(from, span, range, |cell| {
+        distance_sq(cell, span) >= 3 * 3 && safe_water(cell)
+    })
+}
+
+#[test]
+fn a_guarded_bridge_has_to_offer_a_safe_firing_position() {
+    let span = (108, 104);
+    let position = bridge_station((117, 99), span, 6, |cell| {
+        cell.1 < span.1 && distance_sq(cell, (107, 104)) > 6 * 6
+    }).unwrap();
+    assert!(position.0 > 108);
+    assert_eq!(bridge_station((117, 99), span, 6, |_| false), None);
+    assert_eq!(bridge_station(position, span, 6, |_| true), Some(position));
+}
+
 // A naval passage is independent of shelling a crowded bridge deck.
 // Search once per nearby fleet, then verify only the chosen span on later thinks.
 fn channel(
@@ -197,29 +222,27 @@ fn channel(
                     {
                         continue;
                     }
-                    let sign = if side(2) == sea.component() { 1 } else { -1 };
                     let safe = |cell| {
-                        !view.contacts().any(|e| {
-                            profiles.get(e.type_id).is_some_and(|p| {
-                                p.rate_vs(gun) > 0
-                                    && p.ground_range > 0
-                                    && distance_sq(e.cell, cell)
-                                        <= p.ground_range
-                                            .min(if p.underwater { 8 } else { 32 })
+                        !strikes::shore_blocked(view, profiles, gun, ship.cell, cell)
+                            && !view.contacts().any(|e| {
+                                profiles.get(e.type_id).is_some_and(|p| {
+                                        p.rate_vs(gun) > 0
+                                        && p.ground_range > 0
+                                        && distance_sq(e.cell, cell)
+                                            <= p.ground_range
+                                                .min(if p.underwater { 8 } else { 32 })
                                             .pow(2)
+                                })
                             })
-                        })
                     };
-                    let pos = if dist <= r * r && safe(ship.cell) {
-                        ship.cell
-                    } else {
-                        let Some(pos) = (3..=r as i16).rev().map(|d| offset(sign * d)).find(|&c| {
-                            water.zone_at(c.0, c.1, MovementLayer::Ground) == sea.component()
-                                && safe(c)
-                        }) else {
-                            continue;
-                        };
-                        pos
+                    // The same shore batteries that would drive a ship
+                    // off station must also veto the approach. Look along
+                    // the bank for an oblique shot if the center is covered.
+                    let Some(pos) = bridge_station(ship.cell, at, r, |c| {
+                        water.zone_at(c.0, c.1, MovementLayer::Ground) == sea.component()
+                            && safe(c)
+                    }) else {
+                        continue;
                     };
                     let key = (!threat, ship.cell != pos, dist, at, ship.id, pos);
                     best = Some(best.map_or(key, |old| std::cmp::min(old, key)));
@@ -595,6 +618,8 @@ pub(super) fn engineers(
             .copied()
             .filter(|hut| !claimed_huts.contains(&hut.0))
             .filter(|hut| usable_hut(view, state, tuning, hut.0, hut.1))
+            .filter(|hut| !tuning.next_gen || !tuning.mend_routes || current_trip==Some(hut.0)
+                || mends.worthwhile(sim, view, profiles, hut.0))
             .filter(|hut| engineer_reaches(sim, profiles, engineer, hut.1, 2))
             .collect();
         // The bridge that opens the most first (`MendRoutes=`): the way to
@@ -617,7 +642,14 @@ pub(super) fn engineers(
             .filter(|tech| {
                 !claimed_tech.contains(&tech.0)
                     && !hut_given_up(state, tech.0, frame)
-                    && safe(tech.1)
+                    && (safe(tech.1)
+                        // A passing aircraft must not send a committed
+                        // engineer back to a different bridge at the door.
+                        || tuning.next_gen && current_trip == Some(tech.0)
+                            && distance_sq(engineer.cell, tech.1) <= 12 * 12
+                            && !view.contacts().any(|e| e.kind != Kind::Air
+                                && (e.kind.fights() || e.kind == Kind::Defense || !e.cargo.is_empty())
+                                && distance_sq(e.cell, tech.1) <= 100))
                     && tech_rides::can_walk_to_site(sim, profiles, engineer, tech.1)
             })
             .collect();
@@ -709,10 +741,13 @@ pub(super) fn engineers(
             false
         };
 
-        // A bridge that joins its home to ore goes before a tech building
-        // too (`MendRoutes=`).
-        let completing = tuning.next_gen && tech_candidates.first().is_some_and(|&(id, cell)|
-            Some(id) == current_trip && distance_sq(engineer.cell, cell) <= 12 * 12);
+        // Stay on a reachable power capture. Its entrance can open while
+        // this engineer is approaching a bridge on the same route.
+        let completing = tuning.next_gen && tech_candidates.first().is_some_and(|&(id, cell)| {
+            let d = distance_sq(engineer.cell,cell);
+            (Some(id) == current_trip && d <= 12*12)
+                || super::super::prefers_tech_power(sim,rules,view.owner,id,d)
+        });
         if !completing && (cut_off || route_hut) {
             let (sent_hut, hut_blocked) =
                 try_huts(state, orders, &mut claimed_huts, &mut blocked, log);

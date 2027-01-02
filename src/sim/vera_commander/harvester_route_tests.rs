@@ -40,12 +40,17 @@ fn miner_rules(range:i32) -> RuleSet {
 }
 
 fn miner_site_rules(range: i32, defense: &str) -> RuleSet {
+    mineral_fixture(range, defense, "")
+}
+
+fn mineral_fixture(range: i32, defense: &str, extra: &str) -> RuleSet {
     use crate::sim::arena_fixture::clear_ground_ini;
     let text = format!(
         "[AI]\nBuildConst=GACNST\nBuildRefinery=GAREFN\nBuildWeapons=GAWEAP\n\
          [Countries]\n0=Americans\n1=Russians\n\
          [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
          [BuildingTypes]\n0=GACNST\n1=GAREFN\n2=GAWEAP\n3=GAPILL\n4=PATCH\n\
+         {extra}\n\
          [AircraftTypes]\n0=SORTIE\n[SORTIE]\nAirportBound=yes\nAmmo=1\nSpeed=14\nStrength=180\nCost=1000\nPrimary=Cannon\nOwner=Americans\n\
          [VehicleTypes]\n0=HARV\n1=CMIN\n2=HTNK\n3=FIELD\n4=RIG\n5=PATROL\n6=ROAD\n7=SHUTTLE\n[SHUTTLE]\nStrength=1000\nCost=1400\nSpeed=6\nHarvester=yes\nDock=GAREFN\nTeleporter=yes\nOwner=Americans,Russians\nTechLevel=1\n\
          [PATROL]\nConsideredAircraft=yes\nAirportBound=yes\nAmmo=1\nSpeed=10\nStrength=200\nPrimary=Cannon\n\
@@ -1923,6 +1928,7 @@ fn houses_share_clustered_ore_for_one_think() {
         &mut routes,
         &raw_ore,
         &|_, _| false,
+        &|_| false,
         &mut groups,
         &mut log,
     );
@@ -2518,6 +2524,54 @@ fn a_deployed_miner_respects_the_production_modules_rally_orders() {
         vera20k_wasm_ext_abi::Status::Ok,
     );
     assert!(!escapes(&sim));
+}
+
+#[test]
+fn imminent_enemy_sphere_splits_working_miners_with_one_real_ore_click() {
+    use crate::sim::superweapon::SuperWeaponInstance;
+    let rules = mineral_fixture(5, "",
+        "[SuperWeaponTypes]\n0=ShiftGrid\n[ShiftGrid]\nType=ChronoSphere\nRechargeTime=1\nPreClick=yes");
+    for (returning, converging) in [(false, false), (true, false), (false, true)] {
+        let (mut sim, owner) = arena(&rules, if converging { &[ORE, (25,31)] } else { &[ORE] }, &[], &[]);
+        let left = harvester(&mut sim, &rules, (19, 31), MissionType::Harvest,
+            if returning { MinerState::ReturnToRefinery } else { MinerState::Harvest }, 2);
+        let right = harvester(&mut sim, &rules, (21, 31), MissionType::Harvest, MinerState::Harvest, 2);
+        if converging {
+            for id in [left, right] {
+                sim.entity_mut_for_test(id).unwrap().navigation.set_nav_com_for_test(Some(
+                    crate::sim::components::NavTargetRef::cell(20, 31)));
+            }
+        }
+        let options = BrainTuning { next_gen: true, turtle: false, ..tuning(true) };
+        set_frame(&mut sim, 3000);
+        assert!(sent(&sim, &rules, owner, &options, &mut explored_state(), &mut Routes::default()).is_empty());
+        let other = sim.interner().get("Americans").unwrap();
+        let id = sim.interner().get("ShiftGrid").unwrap();
+        let mut sphere = SuperWeaponInstance::new(id, other, 0);
+        sphere.set_is_active_for_test(true);
+        sphere.set_is_ready_for_test(true);
+        crate::sim::commander_bridge::fixtures::insert_super_weapon(&mut sim, other, id, sphere);
+        let profiles = model::Profiles::new(sim.interner(), &rules);
+        let groups = think_and_route(&sim, &rules, &profiles, &options, owner,
+            &mut explored_state(), Dice::new(1), true, &mut Routes::default());
+        let clicks: Vec<_> = groups.iter().flatten().filter_map(|e| match e.payload {
+            Command::MegaMission { entity_id, mission: MissionType::Harvest,
+                destination: Some(TargetKind::Cell(x, y)), .. } => Some((entity_id, (x, y))),
+            _ => None,
+        }).collect();
+        assert_eq!(clicks.len(), 1, "expected one ore click, got {clicks:?}");
+        let (mover, at) = clicks[0];
+        assert_eq!(mover, if returning { right } else { left });
+        assert!(super::live_ore(&sim, &rules, at));
+        let other_x = if mover == left { 21 } else { 19 };
+        assert!(at.0.abs_diff(other_x) > 2 || at.1.abs_diff(31) > 2);
+        sim.apply_house_order_groups(groups, &rules, &mut crate::sim::world::FrameEffects::default());
+        assert!(super::heading(&sim, mover, ORE).contains(&Some(at)));
+        // The first truck has not moved yet. Its accepted destination
+        // already resolves the cluster, so leave the second one alone.
+        set_frame(&mut sim, 3030);
+        assert!(sent(&sim, &rules, owner, &options, &mut explored_state(), &mut Routes::default()).is_empty());
+    }
 }
 
 #[test]

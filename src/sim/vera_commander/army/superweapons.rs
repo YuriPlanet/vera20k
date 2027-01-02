@@ -10,10 +10,14 @@
 //!   passable 3x3 landing zone (never hitting friendly infantry).
 
 mod grid;
+mod fleet;
+pub(super) use fleet::shield_fleet;
+
+pub(super) const SPHERE_WARNING: u32 = 180;
 
 pub(super) fn imminent_sphere(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> bool {
     find_ready_super(sim, rules, owner, SuperWeaponKind::ChronoSphere).is_some()
-        || sphere_eta(sim, rules, owner).is_some_and(|eta| eta <= 180)
+        || sphere_eta(sim, rules, owner).is_some_and(|eta| eta <= SPHERE_WARNING as i32)
 }
 
 pub(super) fn staging(order: &LastOrder, frame: u32) -> bool {
@@ -40,6 +44,7 @@ const MIN_IC_PUSH_UNITS: usize = 2;
     reason = "commander superweapon pass inputs, kept explicit"
 )]
 pub(super) fn manage_superweapons(
+    sea_curtain: bool,
     sim: &Simulation,
     rules: &RuleSet,
     view: &View,
@@ -65,7 +70,9 @@ pub(super) fn manage_superweapons(
         return Vec::new();
     }
 
-    try_iron_curtain(sim, rules, view, profiles, state, orders, main, tuning.next_gen, log);
+    if !sea_curtain {
+        try_iron_curtain(sim, rules, view, profiles, state, orders, main, tuning.next_gen, log);
+    }
     try_chronosphere(
         sim,
         rules,

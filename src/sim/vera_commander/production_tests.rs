@@ -541,6 +541,81 @@ fn save_for_best_disables_without_active_income_and_relaxes_after_bounded_wait()
 }
 
 #[test]
+fn a_bombardment_ship_and_a_picket_do_not_replace_surface_hunters() {
+    let (rules, mut sim, owner) = arena_with(10000,
+        "[VehicleTypes]\n6=CLOSE\n7=PICKET\n[CLOSE]\nStrength=500\nCost=650\nSpeed=8\nNaval=yes\nMovementZone=Water\nTechLevel=1\nOwner=Americans,Russians\nPrerequisite=GAYARD\nPrimary=Bite\n[Bite]\nDamage=20\nROF=30\nRange=1\nWarhead=AP\nProjectile=SHELL\n[PICKET]\nStrength=500\nCost=500\nSpeed=6\nNaval=yes\nMovementZone=Water\nPrimary=PeaGun\nSecondary=Flak\n[Flak]\nDamage=20\nROF=30\nRange=8\nWarhead=AP\nProjectile=AA\n[AA]\nAG=no\nAA=yes\n");
+    sim.spawn_object("GAWEAP", "Russians", 6, 6, 0, &rules).unwrap();
+    sim.spawn_object("GAYARD", "Russians", 12, 6, 0, &rules).unwrap();
+    sim.spawn_object("SHELLER", "Russians", 12, 12, 0, &rules).unwrap();
+    sim.spawn_object("PICKET", "Russians", 14, 12, 0, &rules).unwrap();
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let tuning = BrainTuning {next_gen:true,..Default::default()};
+    let decide = |sim:&mut Simulation| {
+        crate::sim::arena_fixture::flood(sim,&rules,32,(0..32).flat_map(|y|(10..32).map(move |x|(x,y))));
+        let mut view = view::View::read(sim,&rules,&profiles,owner,false,false).unwrap();
+        view.seen.push(view::Seen{id:100,owner:sim.interner().get("Americans").unwrap(),
+            type_id:sim.interner().get("SHELLER").unwrap(),kind:Kind::Naval,cell:(19,8),
+            hp:600,on_bridge:false,cargo:vec![],invulnerable:false});
+        let factories = Factories::of(&view,&profiles,&rules,sim);
+        let situation = Situation {naval_reach:true, ..Default::default()};
+        plan(sim,&rules,&view,&profiles,&factories,&situation,&tuning).0.naval[0]
+    };
+    assert_eq!(decide(&mut sim),index(&rules,ObjectCategory::Vehicle,"BOAT"));
+    crate::sim::arena_fixture::flat_ground(&mut sim,&rules);
+    sim.spawn_object("BOAT","Russians",17,14,0,&rules).unwrap();
+    assert_eq!(decide(&mut sim),index(&rules,ObjectCategory::Vehicle,"CLOSE"));
+}
+
+#[test]
+fn a_contested_coast_can_put_a_patrol_before_an_optional_ferry() {
+    let (rules, mut sim, owner) = arena_with(2500,
+        "[BOAT]\nNavalTargeting=2\n[VehicleTypes]\n6=PATROL\n7=LIFT\n\
+         [PATROL]\nStrength=100\nCost=500\nSpeed=6\nNaval=yes\nMovementZone=Water\nSpeedType=Float\nTechLevel=1\nOwner=Americans,Russians\nPrerequisite=GAYARD\nPrimary=PeaGun\n\
+         [LIFT]\nStrength=200\nCost=600\nSpeed=6\nNaval=yes\nPassengers=6\nSizeLimit=6\nMovementZone=AmphibiousCrusher\nTechLevel=1\nOwner=Americans,Russians\nPrerequisite=GAYARD\n"
+    );
+    // A pair of submarine-only craft does not cover surface vessels.
+    for x in [13, 14] {
+        sim.spawn_object("BOAT", "Russians", x, 16, 0, &rules).unwrap();
+    }
+    crate::sim::arena_fixture::flood(&mut sim, &rules, 32,
+        (0..32).flat_map(|y| (12..18).map(move |x| (x,y))));
+    sim.spawn_object("GAWEAP", "Russians", 6, 6, 0, &rules).unwrap();
+    sim.spawn_object("GAYARD", "Russians", 13, 10, 0, &rules).unwrap();
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let mut view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let tuning = BrainTuning { smart_macro: true, next_gen: true, ..Default::default() };
+    let foe = enemy(&sim, &profiles, "GOOD", 8);
+    let mut s = Situation {
+        land_reach: true, naval_reach: true, transports_wanted: 1,
+        enemy: foe.clone(), enemy_units: foe, ..Default::default()
+    };
+    let first = |v: &view::View, situation: &Situation| {
+        let factories = Factories::of(v, &profiles, &rules, &sim);
+        let p = plan(&sim, &rules, v, &profiles, &factories, situation, &tuning).0;
+        p.naval.first().copied()
+    };
+    let ferry = Some(index(&rules, ObjectCategory::Vehicle, "LIFT"));
+    assert_eq!(first(&view, &s), ferry);
+    let factory = sim.interner().get("GAWEAP").unwrap();
+    view.seen.push(view::Seen {
+        id: 99, owner: sim.interner().get("Americans").unwrap(),
+        type_id: factory, kind: profiles.get(factory).unwrap().kind,
+        cell: (20, 12), hp: 1000, on_bridge: false, cargo: vec![], invulnerable: false,
+    });
+    assert_eq!(first(&view, &s), Some(index(&rules, ObjectCategory::Vehicle, "PATROL")));
+    s.tech_shuttle = sim.interner().get("LIFT");
+    assert_eq!(first(&view, &s), Some(index(&rules, ObjectCategory::Vehicle, "PATROL")));
+    s.incoming_siege = true;
+    assert_eq!(first(&view, &s), ferry);
+    s.incoming_siege = false;
+    s.building_reserve = i32::MAX;
+    assert_eq!(first(&view, &s), ferry);
+    s.building_reserve = 0;
+    s.island_load = sim.interner().get("GOOD");
+    assert_eq!(first(&view, &s), ferry);
+}
+
+#[test]
 fn a_land_route_does_not_starve_the_first_bombardment_ship() {
     let (rules, mut sim, owner) = arena(10000);
     sim.spawn_object("GAWEAP", "Russians", 6, 6, 0, &rules).unwrap();
@@ -567,6 +642,27 @@ fn a_land_route_does_not_starve_the_first_bombardment_ship() {
     assert!(!decide(&building, true, 0).naval_first);
     sim.spawn_object("SHELLER", "Russians", 12, 12, 0, &rules).unwrap();
     assert!(!decide(&sim, true, 0).naval_first);
+    for x in 13..=15 {
+        sim.spawn_object("BOAT", "Russians", x, 12, 0, &rules).unwrap();
+    }
+    let next = decide(&sim, true, 0);
+    assert_eq!(next.naval.first(), first.naval.first());
+    assert_eq!(next.lead[1], 1);
+    assert_eq!(decide(&sim, true, 8000).lead[1], 0);
+    assert_eq!(decide(&sim, false, 0).lead[1], 0);
+    // The second launcher no longer needs double its price after a
+    // full screen is afloat. Do not spend its savings on more escorts.
+    for x in 16..=18 {
+        sim.spawn_object("BOAT", "Russians", x, 12, 0, &rules).unwrap();
+    }
+    crate::sim::arena_fixture::flood(&mut sim, &rules, 32,
+        (0..32).flat_map(|y| (10..32).map(move |x| (x,y))));
+    let more = decide(&sim, true, 8800);
+    assert_eq!(more.naval.first(), first.naval.first());
+    assert_eq!(more.lead[1], 1);
+    let escort = index(&rules, ObjectCategory::Vehicle, "BOAT");
+    assert!(!more.naval.contains(&escort));
+    assert!(!decide(&sim, true, 9500).naval.contains(&escort));
 }
 
 #[test]
@@ -1542,6 +1638,29 @@ fn specialist_uses_ares_enemy_and_relative_damage_rules() {
 }
 
 #[test]
+fn a_separate_yard_promotes_the_available_long_range_gun_after_a_rules_change() {
+    let (rules, mut sim, owner) = arena_with(10000, "[General]\nNPatch=yes\n\
+        [SHELLER]\nPrimary=PeaGun\n[VehicleTypes]\n6=NEW_HULL\n\
+        [NEW_HULL]\nStrength=600\nCost=2000\nSpeed=5\nNaval=yes\nMovementZone=Water\n\
+        TechLevel=1\nOwner=Americans,Russians\nPrerequisite=GAYARD\nPrimary=Cannon\n");
+    sim.spawn_object("GAWEAP", "Russians", 6, 6, 0, &rules).unwrap();
+    sim.spawn_object("GAYARD", "Russians", 12, 6, 0, &rules).unwrap();
+    sim.spawn_object("SHELLER", "Russians", 12, 12, 0, &rules).unwrap();
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let factories = Factories::of(&view, &profiles, &rules, &sim);
+    let foe = enemy(&sim, &profiles, "GOOD", 8);
+    let situation = Situation {
+        naval_reach: true, land_reach: true, enemy: foe.clone(),
+        enemy_units: foe, ..Default::default()
+    };
+    let tuning = BrainTuning { next_gen: true, ..Default::default() };
+    let result = plan(&sim, &rules, &view, &profiles, &factories, &situation, &tuning).0;
+    assert_eq!(result.lead[1], 1);
+    assert_eq!(result.naval[0], index(&rules, ObjectCategory::Vehicle, "NEW_HULL"));
+}
+
+#[test]
 fn spare_carriers_lose_priority_until_ground_armor_catches_up() {
     assert_eq!(balance_armor(1, 0, true, false), 100);
     assert!(balance_armor(8, 4, true, false) < 100);
@@ -1868,4 +1987,18 @@ fn a_flying_vehicle_waits_for_factory_release_and_only_ferries_cover_ferry_order
         vec![ferry]
     );
     assert!(!view.own.iter().any(|u| u.type_id == ferry));
+}
+
+#[test]
+fn shore_support_follows_the_equipped_weapon_and_surface_targeting() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else { return };
+    let rules = &retail.rules;
+    let sub = model::Profile::of(rules.object("BSUB").unwrap(), rules);
+    for (name, role) in [("TELE", ShoreRole::Lift), ("DISK", ShoreRole::Air), ("YTNK", ShoreRole::Screen)] {
+        let mut unit = rules.object(name).unwrap().clone();
+        unit.id = "CoastalVariant".into();
+        assert!(shore_role(rules, &unit, &model::Profile::of(&unit, rules), &sub) == Some(role), "{name}");
+        unit.naval_targeting = 6;
+        assert!(shore_role(rules, &unit, &model::Profile::of(&unit, rules), &sub).is_none());
+    }
 }

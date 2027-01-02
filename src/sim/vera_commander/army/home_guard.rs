@@ -262,6 +262,7 @@ pub(super) fn threat_from(
 )]
 pub(super) fn post_air_guard_ships(
     sim: &Simulation,
+    rules: &crate::rules::ruleset::RuleSet,
     view: &View,
     memory: &Memory,
     profiles: &Profiles,
@@ -310,7 +311,8 @@ pub(super) fn post_air_guard_ships(
                 post,
                 AIR_GUARD_SHIPS_WATER,
             )?;
-            Some((ship, water))
+            (!tuning.next_gen || super::strikes::safe_post(sim, rules, view, profiles, ship, water))
+                .then_some((ship, water))
         })
         .collect();
     candidates.sort_by_key(|&(ship, water)| (distance_sq(ship.cell, water), ship.id));

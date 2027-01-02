@@ -742,6 +742,30 @@ pub(super) enum OreRoute {
     Ferry { home: Reach, hover: Reach, through_walls: Option<Reach> },
 }
 
+// A mobile weapon can cover the field before there is any enemy
+// building to mark it. Do the same survey for a paid MCV and the
+// mainland bid competing with its ferry. Recheck when the guard moves.
+fn contested_field(sim: &Simulation, rules: &RuleSet, view: &View, field: (u16,u16), yard: &ObjectType) -> bool {
+    let vehicle = yard.undeploys_into.as_deref().and_then(|id|rules.object(id));
+    let armor = crate::rules::armor::armor_index(&vehicle.unwrap_or(yard).armor).index();
+    view.contacts().any(|e| {
+        if !e.kind.fights() || e.hp <= 0 { return false; }
+        let d = distance_sq(field,e.cell);
+        let Some(actor) = sim.entities().get(e.id) else { return false };
+        let Some(ty) = sim.interner().object_type(e.type_id,rules) else { return false };
+        (0..2).any(|slot| {
+            let Some(w) = crate::sim::combat::combat_weapon::weapon_for_index(
+                ty, actor.veterancy.rank(), slot,
+            ).and_then(|r| r.weapon(rules)) else { return false };
+            !w.never_use && w.damage > 0 && w.range_leptons > 0
+                && d <= ((w.range_leptons / 256).min(64) + 4).pow(2)
+                && rules.weapon_projectile(w).is_some_and(|p| p.ag)
+                && rules.weapon_warhead(w).is_some_and(|wh| !wh.mind_control
+                    && wh.verses_f64.get(armor).is_some_and(|&v|v>0.0))
+        })
+    })
+}
+
 // Once the craft leaves, the MCV's own land component identifies a
 // landing. A mainland yard or rival across the water still cannot serve it.
 fn ground_route(sim: &Simulation, view: &View, profiles: &Profiles, reach: Option<Reach>) -> OreRoute {
@@ -847,7 +871,8 @@ pub(super) fn expansion_ore_site(
                 && (matches!(route, OreRoute::Land(_))
                     || (!obj.lost && reach.is_some_and(|r| reaches(sim, r, obj.cell, 3))))
         });
-        if enemy_near {
+        if enemy_near || (matches!(route, OreRoute::Land(_))
+            && contested_field(sim, rules, view, ore_cell, building_ty)) {
             continue;
         }
         let home_d = distance_sq(ore_cell, view.base_center);
@@ -916,7 +941,7 @@ pub(crate) fn arriving(
     memory: &Memory,
     profiles: &Profiles,
     state: &ArmyState,
-) -> Option<(u16, u16)> {
+) -> Option<((u16, u16), Kind)> {
     view.own.iter().find_map(|unit| {
         if unit.in_team || !matches!(unit.kind, Kind::Mcv | Kind::Transport) {
             return None;
@@ -926,7 +951,10 @@ pub(crate) fn arriving(
             return None;
         }
         let goal = super::decode_cell_key(order.target);
-        if distance_sq(unit.cell, goal) > 12 * 12 {
+        // Start a ferry's reserved refinery on the final approach. The
+        // live destination and actual MCV cargo are still required.
+        let radius = if unit.kind == Kind::Transport { 24 } else { 12 };
+        if distance_sq(unit.cell, goal) > radius * radius {
             return None;
         }
         // New orders take effect after this decision. On later turns use the
@@ -942,7 +970,8 @@ pub(crate) fn arriving(
             return super::island_ore::aboard(sim, profiles, unit)
                 .then(|| super::island_ore::site(sim, rules, view, memory, state))
                 .flatten()
-                .filter(|&site| final_leg(unit.cell, goal, site));
+                .filter(|&site| distance_sq(goal, site) <= 4 && distance_sq(unit.cell, site) <= radius * radius)
+                .map(|at| (at, unit.kind));
         }
         let yard = mcv_deploy_building(sim, rules, unit.type_id)?;
         let reach = reach_of(sim, profiles, unit);
@@ -959,6 +988,7 @@ pub(crate) fn arriving(
             enemy,
         )
         .filter(|&site| final_leg(unit.cell, goal, site))
+        .map(|at| (at, unit.kind))
     })
 }
 
@@ -1366,7 +1396,17 @@ pub(super) fn manage_mcv(
                 enemy_home, tuning.shore_check,
             )
         };
-        let (dest, reason) = if let Some(site) = coast {
+        // The ferry leaves immediately. The new land component is the
+        // durable indication that this truck still needs its island site.
+        let route = ground_route(sim, view, profiles, reach);
+        let landing = if tuning.next_gen && matches!(route, OreRoute::Landed(_)) {
+            expansion_ore_site(sim, view, memory, rules, state, route,
+                Some(mcv.id), building_ty, enemy_home)
+        } else { None };
+        let (dest, reason) = if let Some(site) = landing {
+            ore_trip = true;
+            (Some(site), "island ore expansion")
+        } else if let Some(site) = coast {
             (Some(site), "coastal naval yard")
         } else if yards.is_empty() {
             let nearby = |radius| deployable_mcv_cell(

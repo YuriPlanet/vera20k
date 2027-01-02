@@ -61,6 +61,33 @@ pub(crate) struct StructureAvoidance<'a> {
 }
 
 impl<'a> StructureAvoidance<'a> {
+    pub(super) fn patrol_approach(&self, unit: &Own, target: u64) -> Option<(u16, u16)> {
+        if unit.kind != super::Kind::Naval {
+            return None;
+        }
+        let enemy = self.view.contact(target)?;
+        if !self.profiles.get(enemy.type_id)?.underwater {
+            return None;
+        }
+        let r = crate::sim::commander_bridge::anti_sub_patrol_radius(self.entities, self.interner, self.rules, unit.id)?;
+        if distance_sq(unit.cell, enemy.cell) <= r * r {
+            return None;
+        }
+        // A straight projection can end inland. Keep the patrol range
+        // gate even when no firing position is reachable.
+        let zone = self.profiles.get(unit.type_id)?.zone;
+        let reach = self.unit_reach(zone, unit.cell, false);
+        let wet = |(x, y): (u16, u16)| {
+            reach.is_some() && self.candidate_passable(zone, reach, x.into(), y.into(), false, false).is_some()
+        };
+        let post = super::strikes::approach_cell(unit.cell, enemy.cell, r);
+        Some(if wet(post) {
+            post
+        } else {
+            super::strikes::firing_water(unit.cell, enemy.cell, r, wet).unwrap_or(unit.cell)
+        })
+    }
+
     pub(crate) fn new(
         sim: &'a Simulation,
         rules: &'a RuleSet,

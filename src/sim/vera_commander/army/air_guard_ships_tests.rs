@@ -16,6 +16,11 @@ use crate::sim::vera_commander::view::Remembered;
 /// A power plant; an Aegis-like cruiser that hits only aircraft and a
 /// destroyer-like ship that hits only the ground; a Kirov-like bomber.
 const RULES: &str = "\
+[Water]
+Float=100%
+Amphibious=100%
+Foot=0%
+Track=0%
 [OverlayTypes]
 0=PRIZE
 1=EMPTY
@@ -264,6 +269,7 @@ impl Arena {
         let mut orders = Orders::new(view.owner, u64::from(view.frame), view.frame);
         let kept = post_air_guard_ships(
             &self.sim,
+            &self.rules,
             view,
             memory,
             &self.profiles,
@@ -565,7 +571,7 @@ fn aa_ships_intercept_and_break_off_under_surface_fire() {
     let mut naval = vec![&view.own[2], hybrid];
     let mut orders = Orders::new(view.owner, 1, view.frame);
     super::super::strikes::screen_air(
-        &arena.sim, &view, &arena.profiles, &mut ArmyState::default(), &mut orders, &mut naval,
+        &arena.sim, &arena.rules, &view, &arena.profiles, &mut ArmyState::default(), &mut orders, &mut naval,
     );
     assert_eq!(naval.iter().map(|u| u.id).collect::<Vec<_>>(), [4]);
     assert!(orders.into_groups().into_iter().flatten().any(|order| {
@@ -594,7 +600,8 @@ fn coastal_raid_rejects_inland_sites_and_guarded_approaches() {
     use crate::sim::vera_commander::view::Seen;
     let a = arena();
     let mut view = a.view();
-    let raid = |v:&View|super::super::coastal_raid(&a.sim,v,&a.profiles,a.profiles.get(a.key("DEST")).unwrap(),Some((42,40)));
+    let free = Default::default();
+    let raid = |v:&View|super::super::coastal_raid(&a.sim,v,&a.profiles,a.profiles.get(a.key("DEST")).unwrap(),Some(((42,40), &free)));
     view.seen.push(Seen {id:60,owner:a.enemy,type_id:a.key("POWR"),kind:Kind::Building,
         cell:(65,40),hp:750,on_bridge:false,cargo:vec![],invulnerable:false});
     assert!(raid(&view).is_none());
@@ -603,6 +610,53 @@ fn coastal_raid_rejects_inland_sites_and_guarded_approaches() {
     view.seen.push(Seen {id:61,owner:a.enemy,type_id:a.key("DEST"),kind:Kind::Naval,
         cell:(45,40),hp:800,on_bridge:false,cargo:vec![],invulnerable:false});
     assert!(raid(&view).is_none());
+}
+
+#[test]
+fn a_routine_post_must_not_undo_the_surface_escape() {
+    use crate::sim::vera_commander::view::Seen;
+    let a = arena();
+    let mut v = a.view();
+    let ship = a.own(4, "HYD", Kind::Naval, (45, 16));
+    let safe = |v: &View, dest| super::super::strikes::safe_post(&a.sim, &a.rules, v, &a.profiles, &ship, dest);
+    assert!(safe(&v, (45, 48)));
+    v.seen.push(Seen {
+        id: 61, owner: a.enemy, type_id: a.key("DEST"), kind: Kind::Naval,
+        cell: (45, 32), hp: 800, on_bridge: false, cargo: Vec::new(), invulnerable: false,
+    });
+    assert!(!safe(&v, (45, 48)));
+    let fleet = [&ship];
+    assert!(super::super::strikes::safe_advance(&a.sim, &a.rules, &v, &a.profiles, &fleet, (45,48), true).is_empty());
+    assert_eq!(super::super::strikes::safe_advance(&a.sim, &a.rules, &v, &a.profiles, &fleet, (45,48), false).len(), 1);
+    assert!(safe(&v, (45, 10)));
+    v.seen.last_mut().unwrap().type_id = a.key("ZEP");
+    assert!(safe(&v, (45, 48)));
+    v.seen.clear();
+    assert!(safe(&v, (45, 48)));
+}
+
+#[test]
+fn a_raider_breaks_off_when_a_new_gun_covers_its_firing_position() {
+    use crate::sim::vera_commander::view::Seen;
+    let a = arena();
+    let mut v = a.view();
+    v.own.retain(|u| u.kind.building());
+    v.own.push(a.own(10, "DEST", Kind::Naval, (45, 40)));
+    v.seen.push(Seen {
+        id: 60, owner: a.enemy, type_id: a.key("POWR"), kind: Kind::Building,
+        cell: (53, 40), hp: 750, on_bridge: false, cargo: vec![], invulnerable: false,
+    });
+    let tuning = BrainTuning { next_gen: true, ..on() };
+    let fire = |v: &View| a.think(v, &Memory::default(), &tuning);
+    let before = fire(&v);
+    assert!(before.iter().any(|c| matches!(c, Command::Attack { attacker_id: 10, target_id: 60 })), "{before:?}");
+    v.seen.push(Seen {
+        id: 61, owner: a.enemy, type_id: a.key("TANK"), kind: Kind::Vehicle,
+        cell: (51, 40), hp: 400, on_bridge: false, cargo: vec![], invulnerable: false,
+    });
+    let after = fire(&v);
+    assert!(after.iter().any(|c| matches!(c, Command::Move { entity_id: 10, target_rx, .. } if *target_rx < 45)), "{after:?}");
+    assert!(!after.iter().any(|c| matches!(c, Command::Attack { attacker_id: 10, target_id: 60 })));
 }
 
 #[test]
@@ -816,4 +870,82 @@ fn a_stopped_infantry_collector_aims_at_the_live_crate() {
     assert!(matches!(sent.as_slice(), [Command::Move {
         entity_id: 92, target_rx: 20, target_ry: 30
     }]), "{sent:?}");
+}
+
+#[test]
+fn a_quiet_home_post_does_not_reverse_the_fleet() {
+    let arena = arena();
+    let mut view = arena.view();
+    view.own.retain(|u| u.id > 4);
+    let ships: Vec<_> = view.army().collect();
+    let mut orders = Orders::new(view.owner, u64::from(view.frame), view.frame);
+    lead_navy(&arena.sim, &arena.rules, &view, &Memory::default(), &arena.profiles,
+        &BrainTuning { next_gen: true, ..on() }, &mut ArmyState::default(), &mut orders,
+        &ships, &[], &mut Vec::new());
+    assert!(commands(orders).is_empty());
+}
+
+#[test]
+fn coastal_ships_do_not_share_occupied_or_newly_ordered_gun_positions() {
+    use crate::sim::vera_commander::view::Seen;
+    let a = arena();
+    let mut view = a.view();
+    let hull = a.profiles.get(a.key("DEST")).unwrap();
+    let ship = a.own(10, "DEST", Kind::Naval, (42,40));
+    view.seen.push(Seen {id:60,owner:a.enemy,type_id:a.key("POWR"),kind:Kind::Building,
+        cell:(53,40),hp:750,on_bridge:false,cargo:vec![],invulnerable:false});
+    let mut orders = Orders::new(view.owner, 1, view.frame);
+    let shot = |v: &View, orders: &Orders<'_>| {
+        let taken = super::super::strikes::claimed_water(&a.sim, v, &a.profiles, orders, &ship);
+        super::super::coastal_raid(&a.sim, v, &a.profiles, hull, Some((ship.cell, &taken))).map(|r| r.1)
+    };
+    let first = shot(&view, &orders).unwrap();
+    assert_ne!(first, ship.cell);
+    view.own.push(a.own(11, "DEST", Kind::Naval, first));
+    let second = shot(&view, &orders).unwrap();
+    assert_ne!(first, second);
+    let other = a.own(12, "DEST", Kind::Naval, (42,43));
+    orders.move_to_exact(&mut ArmyState::default(), &other, second);
+    view.own.push(other);
+    let next = shot(&view, &orders);
+    assert_ne!(next, Some(second));
+    assert_ne!(next, Some(first));
+    view.own.clear();
+    assert_eq!(shot(&view, &orders), Some(first));
+}
+
+#[test]
+fn a_local_battery_can_finish_a_yard_or_remove_a_light_coastal_gun() {
+    use crate::sim::vera_commander::view::Seen;
+    for (object, kind, x) in [("TANK",Kind::Vehicle,51), ("PIER",Kind::Building,49)] {
+        let mut a = arena();
+        let mut view = a.view();
+        view.own.clear();
+        for (n, ty) in ["DEST","HYD","DEST","HYD","AEGIS"].into_iter().enumerate() {
+            let y = 37+n as u16;
+            let id = a.sim.spawn_object(ty, "Russians", 47, y, 0, &a.rules).unwrap();
+            view.own.push(a.own(id,ty,Kind::Naval,(47,y)));
+        }
+        let id = a.sim.spawn_object(object,"Americans",x,39,0,&a.rules).unwrap();
+        view.seen = vec![Seen { id, owner:a.enemy, type_id:a.key(object), kind,
+            cell:(x,39),hp:140,on_bridge:false,cargo:vec![],invulnerable:false }];
+        let check = |v:&View| {
+            let fleet = v.own.iter().collect::<Vec<_>>();
+            let mut orders = Orders::new(v.owner,1,v.frame);
+            let mut state = ArmyState::default();
+            super::super::sea_contact::local_exchange(&a.sim, &a.rules, v, &a.profiles,
+                &mut state, &mut orders, &fleet);
+            commands(orders).into_iter().filter(|c| matches!(c,Command::Attack {target_id,..} if *target_id==id)).count()
+        };
+        assert_eq!(check(&view),4,"{object}");
+        view.seen[0].invulnerable=true;
+        assert_eq!(check(&view),0);
+        view.seen[0].invulnerable=false;
+        if kind==Kind::Vehicle {
+            view.seen[0].hp=9000;
+            assert_eq!(check(&view),0);
+        }
+        view.own.truncate(1);
+        assert_eq!(check(&view),0);
+    }
 }
