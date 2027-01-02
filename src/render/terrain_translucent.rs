@@ -88,6 +88,8 @@ impl TranslucentRecord {
         let [rx, ry, rw, rh] = draw.rect;
         let selector = instance.draw_state.native_selector_bits() & 7;
         let reads_depth = u32::from(draw.draw.render_z != RenderZPolicy::None);
+        let subpixel =
+            u32::from(instance.draw_state.fx_flags & crate::render::draw_state::FX_SUBPIXEL != 0);
         let earlier = draw.earlier << slot_shift;
         Self {
             quad: [x, y, width, height],
@@ -100,7 +102,7 @@ impl TranslucentRecord {
                 instance.z_adjust.to_bits(),
                 instance.z_gradient,
                 instance.source_palette,
-                selector | (reads_depth << 3),
+                selector | (reads_depth << 3) | (subpixel << 4),
             ],
             earlier: [
                 earlier as u32,
@@ -140,6 +142,9 @@ fn instance_replayable(
     instance: &SpriteInstance,
     page: &BatchTexture,
 ) -> bool {
+    if instance.draw_state.fx_flags & crate::render::draw_state::FX_SUBPIXEL != 0 {
+        return false;
+    }
     let whole = |value: f32| value.is_finite() && value.fract() == 0.0;
     if !instance.position.into_iter().all(whole)
         || !instance

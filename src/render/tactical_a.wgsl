@@ -28,6 +28,17 @@ fn world_block_corner(world_rel: vec2f) -> vec2f {
     );
 }
 
+// A smoothed unit's corner when `FX_SUBPIXEL` is set at `zoom > 1.0`: keeps the
+// CPU-quantized target-pixel anchor so moving units glide 1 physical pixel at
+// a time without pixel crawl, while preserving `world_block_corner` at zoom
+// <= 1.0 and on all static sprites.
+fn world_sprite_corner(world_rel: vec2f, subpixel: bool) -> vec2f {
+    if (subpixel && camera.zoom > 1.0) {
+        return world_rel * camera.zoom + vec2f(ZOOM_BLOCK_SHIFT) + camera.subpixel_offset;
+    }
+    return world_block_corner(world_rel);
+}
+
 // VERA-only: a quad point `l` world pixels from its top left, shaped by the
 // instance's affine (stored as its offset from identity, so zero is none).
 fn sprite_affine(l: vec2f, a: vec4f) -> vec2f {

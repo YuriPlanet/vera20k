@@ -62,7 +62,9 @@ fn vs_translucent(
     );
     let rec = records[slot];
     let local = quad_pos[idx];
-    let pixel_pos = world_block_corner(rec.quad.xy + local * rec.quad.zw - camera.camera_pos);
+    let subpixel = (rec.params.w & 16u) != 0u;
+    let pixel_pos =
+        world_sprite_corner(rec.quad.xy + local * rec.quad.zw - camera.camera_pos, subpixel);
     let clip_x = (pixel_pos.x / camera.screen_size.x) * 2.0 - 1.0;
     let clip_y = 1.0 - (pixel_pos.y / camera.screen_size.y) * 2.0;
 
@@ -137,8 +139,9 @@ fn apply_replayed(
     if !in_packed_rect(vec2u(position), rec.rect_packed) {
         return dst;
     }
-    let p0 = world_block_corner(rec.quad.xy - camera.camera_pos);
-    let p1 = world_block_corner(rec.quad.xy + rec.quad.zw - camera.camera_pos);
+    let subpixel = (rec.params.w & 16u) != 0u;
+    let p0 = world_sprite_corner(rec.quad.xy - camera.camera_pos, subpixel);
+    let p1 = world_sprite_corner(rec.quad.xy + rec.quad.zw - camera.camera_pos, subpixel);
     let span = p1 - p0;
     if span.x <= 0.0 || span.y <= 0.0
         || position.x < p0.x || position.y < p0.y

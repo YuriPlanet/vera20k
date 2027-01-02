@@ -73,6 +73,11 @@ pub const FX_EDGE: u32 = 1 << 8;
 /// Voxel body waterline clip. `sinking_row` carries Techno+3CA's retained
 /// world row; ordinary alpha remains in its own lane.
 pub const FX_SINKING_CLIP: u32 = 1 << 7;
+/// VERA-only: place this sprite's quad at its quantized target-pixel position
+/// instead of snapping corners to whole world pixels when zoomed in
+/// (`camera.zoom > 1.0`). Stripped from `fx_flags` by the vertex shaders so
+/// fragment paths never observe it.
+pub const FX_SUBPIXEL: u32 = 1 << 9;
 
 /// Resolved native visual character; the simulation owns the query and clock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

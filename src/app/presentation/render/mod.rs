@@ -274,6 +274,58 @@ pub fn render_game<S>(
         atlas.set_hd_voxels(zooms_in);
     }
     state.renderer.unit_frame.set_hd_voxels(zooms_in);
+    // When Follow Camera is active and motion interpolation is running, glide
+    // the draw camera smoothly with the followed unit's interpolated anchor
+    // instead of stepping at simulation tick rate.
+    let spectator_camera = {
+        #[cfg(feature = "telemetry-dashboard")]
+        {
+            state.renderer.spectator_view_size().is_some()
+        }
+        #[cfg(not(feature = "telemetry-dashboard"))]
+        {
+            false
+        }
+    };
+    let follow_world_pt = (!spectator_camera)
+        .then(|| state.match_state.input.follow_target())
+        .flatten()
+        .filter(|_| {
+            state
+                .match_state
+                .match_presentation
+                .effects()
+                .unit_motion()
+                .sampling()
+        })
+        .and_then(|follow_id| {
+            let frame = state
+                .match_state
+                .match_presentation
+                .frame(state.match_state.sim_runtime)?;
+            let entity = frame.object(follow_id)?;
+            if !entity.is_object_alive() || !entity.selected {
+                return None;
+            }
+            state
+                .match_state
+                .match_presentation
+                .effects()
+                .unit_motion()
+                .follow_world_point(entity)
+        });
+    if let Some(world_pt) = follow_world_pt {
+        let (input, world) = state.match_state.camera_mut();
+        crate::app::input::camera::center_camera_on_world_point(
+            state.platform,
+            state.renderer,
+            state.frontend.screen,
+            input,
+            world,
+            state.settings,
+            (world_pt[0], world_pt[1]),
+        );
+    }
     let (input, world) = state.match_state.camera_mut();
     crate::app::input::camera::clamp_camera_to_playable_area(
         state.platform,
@@ -308,6 +360,13 @@ pub fn render_game<S>(
         frame_scale,
         crate::app::presentation::instances::depth_axis(state.match_state.match_presentation),
     );
+    let world_camera = state.renderer.batch_renderer.camera_uniform();
+    state
+        .match_state
+        .match_presentation
+        .effects_mut()
+        .unit_motion_mut()
+        .set_draw_camera(world_camera.camera_pos, world_camera.zoom);
     update_native_z_origin(
         state.platform,
         state.renderer,

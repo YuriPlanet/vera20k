@@ -3086,7 +3086,7 @@ pub fn center_camera_on_lepton_point(
     center_camera_on_world_point(platform, renderer, screen, input, world, settings, world_pt);
 }
 
-fn center_camera_on_world_point(
+pub fn center_camera_on_world_point(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
