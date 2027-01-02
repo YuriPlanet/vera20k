@@ -543,7 +543,7 @@ fn load(request: &Request) -> Option<Ready> {
         dimension: Some(wgpu::TextureViewDimension::D2Array),
         ..Default::default()
     });
-    let pipeline = request.maker.make(device);
+    let pipeline = request.maker.make(device)?;
     let binding = pipeline.bind(
         device,
         [&view(&plan), &view(&ids), &array, &view(&waves)],
