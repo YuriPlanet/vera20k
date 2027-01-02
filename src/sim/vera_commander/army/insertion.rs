@@ -5,13 +5,75 @@ use crate::sim::intern::StringInterner;
 use crate::sim::commander_state::Insertion;
 type Cell = (u16, u16);
 
+// A defender can sell before capture. Count the economic loss of a forced
+// sale separately from the refund we might receive after a capture.
+fn margin(price: i64, their_refund: i64, our_refund: i64, delay: i64,
+          engineer: i64, ride: i64, exposure: i64) -> i64 {
+    let denial = (price - their_refund).max(0) + delay;
+    // Do not budget both refunds. A threatened driver can also be lost.
+    let return_on_capture = our_refund.max(0) + delay;
+    (if their_refund > 0 { denial.min(return_on_capture) } else { denial }) - engineer - ride * exposure.clamp(0, 1000) / 1000
+}
+
+fn capture_value(sim: &Simulation, rules: &RuleSet, v: &View, p: &Profiles, e: &Seen,
+    rider: InternedId, car: InternedId, loss: i64) -> i64 {
+    let Some(target) = p.get(e.type_id) else { return 0 };
+    let Some(ty) = sim.interner().object_type(e.type_id, rules) else { return 0 };
+    let Some(us) = sim.houses().get(&v.owner) else { return 0 };
+    let Some(them) = sim.houses().get(&e.owner) else { return 0 };
+    let sellable = !ty.unsellable && crate::sim::production::can_sell_building(sim, rules, e.id);
+    let refund = |house| if sellable {
+        i64::from(crate::sim::production::prospective_refund(rules, ty, house, sim.session().rule_policy()))
+    } else { 0 };
+    let price = i64::from(sim.cost_of(e.owner, ty, rules).max(0));
+    let other = v.contacts().any(|b| b.owner == e.owner && b.id != e.id && b.hp > 0
+        && b.kind.building() && p.get(b.type_id).is_some_and(|q| {
+            if target.construction_yard { q.construction_yard }
+            else if target.is_tech_building { b.type_id == e.type_id }
+            else if target.refinery { q.refinery }
+            else { target.factory.is_some() && q.factory == target.factory && q.naval_factory == target.naval_factory }
+        }));
+    let delay = if other { 0 }
+        else if target.construction_yard || target.is_tech_building { price / 2 }
+        else if target.factory.is_some() || target.refinery { price / 3 }
+        else { 0 };
+    let cost = |id| sim.interner().object_type(id, rules)
+        .map_or(0, |t| i64::from(sim.cost_of(v.owner, t, rules).max(0)));
+    // If a sale is illegal the defender gets no refund. The captured
+    // factory still denies production even if we cannot cash it in.
+    margin(price, refund(them), refund(us), delay, cost(rider), cost(car), loss)
+}
+
+// The order cursor admits infiltrators, including engineers, during
+// a sale. Actual building entry rejects an engineer then. A multi-engineer
+// damage action also cannot fund a capture-and-sell raid.
+fn capture_open(sim: &Simulation, rules: &RuleSet, id: u64, strength: i32) -> bool {
+    if sim.entities().mission(id).is_some_and(|m| m.current().known() == Some(MissionType::Selling))
+        || sim.entities().is_warped_out(id)
+    {
+        return false;
+    }
+    rules.ares() || sim.session().uses_campaign_world() || !sim.session().game_options().multi_engineer
+        || sim.entities().health(id).is_some_and(|hp|
+            hp.compare_ratio(strength, rules.general.condition_red)
+                != vera20k_util::util::native_x87::MaskedX87Ordering::Greater)
+}
+
+// Ares uses its own damage and capture thresholds. Ask the engine
+// once we have an actual passenger rather than guessing during production.
+fn can_take(sim: &Simulation, rules: &RuleSet, owner: InternedId, rider: u64, site: u64) -> bool {
+    !rules.ares() || sim.module_seat_engineer_building_action(owner, rider, site, rules)
+        == Some(crate::sim::world::EngineerBuildingAction::Capture)
+}
+
 fn prize(sim: &Simulation, rules: &RuleSet, profiles: &Profiles, e: &Seen) -> bool {
     e.kind.building()
-        && !e.invulnerable
+        && e.hp > 0 && !e.invulnerable
         && sim
             .interner()
             .object_type(e.type_id, rules)
-            .is_some_and(|ty| ty.capturable)
+            .is_some_and(|ty| ty.capturable && ty.is_engineer_repairable(rules.ares())
+                && !ty.is_1x1_with_undeploy() && capture_open(sim, rules, e.id, ty.strength))
         && profiles.get(e.type_id).is_some_and(|p| {
             !p.capturable_tech
                 && !p.bridge_hut
@@ -27,7 +89,26 @@ pub(super) fn reserved(state: &ArmyState, id: u64) -> bool {
     state
         .insertions
         .iter()
-        .any(|r| r.passenger == id || (r.released.is_none() && r.carrier == id))
+        .any(|r| (r.passenger == id && (r.target != 0 || r.released.is_none()))
+            || (r.released.is_none() && r.carrier == id))
+}
+
+// The coarse route can turn inside a building footprint. Never ask
+// the driver to reach that cell, even if its movement zone is connected.
+fn ground_turn(way: &route::Way, from: Cell, goal: Cell, blocked: impl Fn(Cell) -> bool) -> Option<Cell> {
+    way.turns.iter().copied()
+        .find(|&at| distance_sq(at, from) > 4 && !blocked(at))
+        .or_else(|| (!blocked(goal)).then_some(goal))
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_ground_raid_skips_turns_inside_a_foundation() {
+    let way = route::Way { turns: vec![(12, 8), (10, 5), (8, 1)], ..Default::default() };
+    for start in [(10, 10), (11, 10)] {
+        assert_eq!(ground_turn(&way, start, (8, 1), |c| c == (12, 8)), Some((10, 5)));
+        assert_eq!(ground_turn(&way, start, (8, 1), |_| true), None);
+    }
 }
 
 // A raid belongs to the passenger once the doors open. The carrier may
@@ -48,7 +129,7 @@ fn finish_drop(
             || !dash_except(sim, v, p, rider.cell, entrance(p, e, rider.cell), None, spy.speed)
         { return; }
     } else {
-        if !prize(sim, rules, p, e) { return; }
+        if !prize(sim, rules, p, e) || !can_take(sim, rules, v.owner, rider.id, e.id) { return; }
         raid.captor = sim.interner().type_array_index(rider.type_id,
             crate::rules::object_type::ObjectCategory::Infantry, rules).filter(|&i| i >= 0);
     }
@@ -334,7 +415,8 @@ pub(crate) fn request_carrier(
                 {
                     continue;
                 }
-            } else if !distant || !prize(sim, rules, p, e) {
+            } else if !distant || !prize(sim, rules, p, e)
+                || capture_value(sim, rules, v, p, e, rider, id, 0) <= 0 {
                 continue;
             }
             let ramp = reach.and_then(|road| {
@@ -437,6 +519,7 @@ pub(crate) fn opportunity(
                     && !s.insertions.iter().any(|r| r.target == e.id)
                     && distance_sq(e.cell, v.base_center) > 15 * 15
                     && prize(sim, rules, p, e)
+                    && capture_value(sim, rules, v, p, e, rider, u.type_id, 0) > 0
                     && unit_reaches(sim, p, u, e.cell, 4)
                     && approach(sim.zone_grid(), v, p, u, e, false).is_some()
             })
@@ -585,7 +668,10 @@ fn drive_loss(grid: &Dangers, fire: &[i64], p: &Profiles, way: &route::Way,
                 let threat = &grid.threats[i];
                 // A past defeat should steer the route, but is not another
                 // gun firing alongside the defenders we can see today.
-                if !threat.repulse && distance_sq(threat.cell, at) <= threat.range(p).clamp(1, 512).pow(2) {
+                let range = p.get(threat.type_id).map_or(0, |h| h.ground_range);
+                let reach = threat.cargo.iter().filter_map(|&id| p.part(Part::Rider(threat.type_id, id)))
+                    .map(|r| r.ground_range).fold(range, i32::max);
+                if !threat.repulse && reach > 0 && distance_sq(threat.cell, at) <= reach.min(512).pow(2) {
                     damage = damage.saturating_add(fire[i].max(0).saturating_mul(pace));
                 }
             }
@@ -613,9 +699,17 @@ fn drive_way(
         .saturating_mul(UNLOAD_FRAMES) / 1000;
     let budget = i64::from(u.hp) - ramp;
     if budget <= 0 || pace <= 0 { return None; }
-    let mut way = route::find_paced(sim, grid, fire, budget, Some(road),
-        (pace * i64::from(route::TILE) / 100).max(1), u.cell, exit, &[])?;
-    if !safe_approach(v, p, ty, u.cell, &way.turns) { return None; }
+    let find = |avoid: &[(Cell, i32)]| route::find_paced(sim, grid, fire, budget, Some(road),
+        (pace * i64::from(route::TILE) / 100).max(1), u.cell, exit, avoid);
+    let mut way = find(&[])?;
+    if !safe_approach(v, p, ty, u.cell, &way.turns) {
+        let avoid: Vec<_> = v.contacts().filter_map(|e| {
+            let r = uniform::guns(p, e).map(|gun| gun.control_range[ty.armor]).max()?;
+            (r > 0).then_some((e.cell, r.min(64) + 2))
+        }).collect();
+        way = find(&avoid)?;
+        if !safe_approach(v, p, ty, u.cell, &way.turns) { return None; }
+    }
     let drive = drive_loss(grid, fire, p, &way, u.cell, pace);
     if drive >= budget { return None; }
     way.lost = (drive + ramp) * 1000 / i64::from(u.hp);
@@ -655,6 +749,32 @@ fn can_enter(entities: &EntityStore, interner: &StringInterner, rules: &RuleSet,
     true
 }
 
+fn check_option(checked: &mut BTreeMap<rewards::Reward, u8>, reward: rewards::Reward) -> bool {
+    let n = checked.entry(reward).or_default();
+    if *n >= 3 { return false; }
+    *n += 1;
+    true
+}
+
+// A long bridge crossing may still be following one valid order. Keep
+// making progress toward the door, without crossing the final perimeter
+// until the actual dismount lane opens.
+fn staging_cells(from: Cell, goal: Cell, waypoint: Option<Cell>) -> impl Iterator<Item = Cell> {
+    let gap = distance_sq(from, goal);
+    waypoint.into_iter()
+        .chain([toward(goal, from, 14), toward(goal, from, 18), toward(from, goal, 9)])
+        .filter(move |&at| {
+            let left = distance_sq(at, goal);
+            left >= 12 * 12 && left < gap && distance_sq(at, from) > 4
+        })
+}
+
+// A moving patrol can block the door late in a long trip. Bound the pause
+// from the last successful leg, not just the original boarding time.
+fn wait_for_door(age: u32, since_motion: Option<u32>, distance: i32) -> bool {
+    age < 1800 && distance > 6 * 6 && (age < 180 || since_motion.is_some_and(|t| t < 150))
+}
+
 // The chosen door can close after boarding. Try other upgrades from the
 // current position before spending the only safe window on the return trip.
 fn alternate_drop(
@@ -671,10 +791,13 @@ fn alternate_drop(
         { return None; }
         let ty = sim.interner().object_type(e.type_id,rules)?;
         let (reward,value) = rewards::offer(sim,rules,v.owner,e.owner,ty,isqrt(distance_sq(car.cell,e.cell)))?;
-        (reward != rewards::Reward::Cash).then_some((std::cmp::Reverse(value),e))
+        (reward != rewards::Reward::Cash).then_some((std::cmp::Reverse(value),reward,e))
     }).collect();
-    options.sort_by_key(|&(rank,e)| (rank,e.id));
-    for (_,e) in options.into_iter().take(4) {
+    options.sort_by_key(|&(rank,_,e)| (rank,e.id));
+    let mut checked = BTreeMap::new();
+    for (_,reward,e) in options {
+        // Duplicate factories must not crowd out every barracks and lab.
+        if !check_option(&mut checked, reward) { continue; }
         let doors = ramps(sim, v, p, e, car.cell, road, Some(speed), taken.get(&e.id).copied());
         if let Some(way) = drive_to_door(sim, rules, v, p, grid, &fire, car, hull, doors.into_iter()) {
             let exit = *way.turns.last()?;
@@ -1064,10 +1187,16 @@ pub(super) fn manage_raids(
                                     || !unit_reaches(sim, p, rider, e.cell, 4))
                         } else {
                             distance_sq(e.cell, rider.cell) > 15 * 15 && prize(sim, rules, p, e)
+                                && can_take(sim, rules, v.owner, rider.id, e.id)
                         }
                 })
                 .collect();
-            targets.sort_by_key(|e| (std::cmp::Reverse(building_worth(p, e.type_id)), e.id));
+            targets.sort_by_cached_key(|e| {
+                let score = if spy { building_worth(p, e.type_id) } else {
+                    capture_value(sim, rules, v, p, e, rider.type_id, carriers[0].type_id, 0)
+                };
+                (std::cmp::Reverse(score), distance_sq(rider.cell, e.cell), e.id)
+            });
             // A valuable building across the water must not hide a reachable
             // target on the carrier's own shore.
             let found = targets.into_iter().find_map(|e| {
@@ -1102,6 +1231,23 @@ pub(super) fn manage_raids(
                     .copied()
                     .find(|u| {
                         p.get(u.type_id).is_some_and(|t| {
+                            if !spy {
+                                if capture_value(sim, rules, v, p, e, rider.type_id, u.type_id, 0) <= 0 {
+                                    return false;
+                                }
+                                if !t.flies && let Some(grid) = dangers {
+                                    let Some(road) = reach_of(sim, p, u) else { return false };
+                                    let exits = ramps(sim, v, p, e, u.cell, road, None, None);
+                                    let fire = raid_fire(sim.entities(), sim.interner(), rules, grid, v, p, t);
+                                    let doors = exits.into_iter().filter(|&at| {
+                                        p.get(rider.type_id).is_some_and(|walker| can_enter(sim.entities(),
+                                            sim.interner(), rules, v, p, walker, rider.hp, at, entrance(p, e, at)))
+                                    });
+                                    return drive_to_door(sim, rules, v, p, grid, &fire, u, t, doors)
+                                        .is_some_and(|way| capture_value(sim, rules, v, p, e,
+                                            rider.type_id, u.type_id, way.lost) > 0);
+                                }
+                            }
                             if !t.flies && reach_of(sim, p, u).and_then(|road|
                                 ramps(sim, v, p, e, u.cell, road, spy.then_some(p.get(rider.type_id)?.speed), None)
                                     .into_iter().find(|&at| !control_risk(v, p, t, at, at))).is_some()
@@ -1147,6 +1293,12 @@ pub(super) fn manage_raids(
         let rider = v.unit(r.passenger).filter(|u| !u.in_team && !u.docked);
         if let Some(t) = r.released {
             if r.spy {
+                if r.target == 0 {
+                    if rider.is_some() && frame.saturating_sub(t) < 450 {
+                        s.insertions.push(r);
+                    }
+                    continue;
+                }
                 // Finishing the automatic exit step can take most of the
                 // initial grace period. Keep a live capture at the door,
                 // but release a stalled or redirected passenger.
@@ -1228,7 +1380,13 @@ pub(super) fn manage_raids(
                 o.hold(r.passenger);
                 s.orders.remove(&r.passenger);
             }
-            s.insertion_retry = frame.saturating_add(450);
+            if !r.spy {
+                s.insertion_retry = frame.saturating_add(450);
+            } else if rider.is_some() {
+                r.released = Some(frame);
+                r.target = 0;
+                s.insertions.push(r);
+            }
             continue;
         }
         let air = p.get(u.type_id).is_some_and(|t| t.flies);
@@ -1242,7 +1400,7 @@ pub(super) fn manage_raids(
                             rewards::score(sim, rules, v.owner, e.owner, ty, 0).is_some()
                         })
                 } else {
-                    prize(sim, rules, p, e)
+                    prize(sim, rules, p, e) && can_take(sim, rules, v.owner, r.passenger, e.id)
                 }
         });
         let pace = rider.map(|w| w.type_id)
@@ -1358,7 +1516,7 @@ pub(super) fn manage_raids(
             }
             continue;
         }
-        if !r.boarded && r.spy && !air {
+        if !r.boarded && !air {
             r.since = frame;
         }
         r.boarded = true;
@@ -1467,11 +1625,12 @@ pub(super) fn manage_raids(
                     let doors = std::iter::once(at).chain(alternatives.iter().copied().skip(1));
                     drive_to_door(sim, rules, v, p, grid, &fire, u, ty, doors)
                 };
-                if let Some(way) = path {
-                    if !air && let Some(&exit) = way.turns.last() {
-                        exits.insert(e.id, exit);
-                    }
-                    o.move_to_exact(s, u, way.next_from(u.cell, 2).unwrap_or(at));
+                if let Some(way) = path
+                    && let Some(&exit) = way.turns.last()
+                    && let Some(next) = ground_turn(&way, u.cell, exit, |c| o.blocks_ground_cell(c, false))
+                {
+                    if !air { exits.insert(e.id, exit); }
+                    o.move_to_exact(s, u, next);
                     send = true;
                 }
             } else if !r.spy || air || p.get(u.type_id)
@@ -1491,10 +1650,34 @@ pub(super) fn manage_raids(
             o.move_to_exact(s,u,next);
             send = true;
         }
+        // A passing unit in a distant doorway need not send a loaded
+        // carrier home. Move only along a safe approach, outside the
+        // last stretch. The next observation still checks the actual exit.
+        if !send && r.spy && !air && age < 1200 && cover.is_none()
+            && let (Some(e), Some(grid), Some(hull)) = (target, dangers, p.get(u.type_id))
+            && distance_sq(u.cell, e.cell) > 20 * 20
+        {
+            let fire = raid_fire(sim.entities(), sim.interner(), rules, grid, v, p, hull);
+            let prior = s.orders.get(&u.id).filter(|o| o.kind == MOVE && o.frame >= r.since
+                && u.mission == Some(MissionType::Move)).map(|o| decode_cell_key(o.target));
+            let sites = staging_cells(u.cell, e.cell, prior).filter(|&at| !o.blocks_ground_cell(at, false)
+                && unit_reaches(sim, p, u, at, 0) && !control_risk(v, p, hull, at, at));
+            if let Some(way) = drive_to_door(sim, rules, v, p, grid, &fire, u, hull, sites)
+                && way.lost == 0
+                && let Some(&exit) = way.turns.last()
+                && let Some(next) = ground_turn(&way, u.cell, exit, |c| o.blocks_ground_cell(c, false))
+            {
+                r.turning = None;
+                o.move_to_exact(s, u, next);
+                send = true;
+            }
+        }
         // A patrol or a moving vehicle can close the exit for one
         // observation. Recheck from safety, with a bounded departure wait.
-        if !send && r.spy && !air && age < 180 && target.is_some()
-            && target.is_some_and(|e| distance_sq(u.cell, e.cell) > 12 * 12)
+        if !send && r.spy && !air
+            && target.is_some_and(|e| wait_for_door(age,
+                s.orders.get(&u.id).filter(|o| o.kind == MOVE && o.frame >= r.since)
+                    .map(|o| frame.saturating_sub(o.frame)),distance_sq(u.cell, e.cell)))
             && p.get(u.type_id).is_some_and(|hull| !v.contacts().any(|e| {
                 p.get(e.type_id).is_some_and(|g| g.rate_vs(hull) > 0
                     && distance_sq(e.cell, u.cell) <= (g.ground_range.clamp(1,64) + 2).pow(2))
@@ -1502,13 +1685,12 @@ pub(super) fn manage_raids(
         {
             if u.mission == Some(MissionType::Move) {
                 o.push([Command::Stop { entity_id: u.id }]);
-                s.orders.remove(&u.id);
             }
             s.insertions.push(r);
             continue;
         }
         if !send {
-            if r.target != 0 {
+            if r.target != 0 && !r.spy {
                 s.insertion_retry = frame.saturating_add(450);
             }
             // Keep control until the passenger is safely back on land.
@@ -1523,6 +1705,34 @@ pub(super) fn manage_raids(
             o.hold(raid.passenger);
         }
     }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_blocked_factory_does_not_cancel_a_long_trip_or_hide_other_rewards() {
+    use rewards::Reward::*;
+    let mut seen = BTreeMap::new();
+    let tries: Vec<_> = [Vehicles, Vehicles, Vehicles, Vehicles, Infantry, Research]
+        .into_iter().filter(|&r| check_option(&mut seen,r)).collect();
+    assert_eq!(tries, [Vehicles,Vehicles,Vehicles,Infantry,Research]);
+    assert!(wait_for_door(960, Some(60), 400));
+    assert!(!wait_for_door(960, Some(180), 400));
+    assert!(!wait_for_door(1850, Some(20), 400));
+    assert!(!wait_for_door(500, Some(10), 4));
+    let trip = |at| staging_cells((120, 119), (70, 81), Some(at)).collect::<Vec<_>>();
+    assert_eq!(trip((110, 110))[0], (110, 110));
+    assert!(!trip((138, 131)).contains(&(138, 131)));
+    assert!(!trip((73, 80)).contains(&(73, 80)));
+    assert!(trip((120, 119)).iter().any(|&at| distance_sq(at, (120, 119)) <= 100));
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn price_the_ride_and_the_delay_without_counting_both_sales() {
+    assert!(margin(2000,1000,1000,0,500,700,300)>0);
+    assert!(margin(2000,1000,1000,0,500,700,900)<0);
+    assert!(margin(2000,1000,1000,650,500,700,900)>0);
+    assert!(margin(500,250,250,0,500,700,0)<0);
 }
 
 #[cfg(all(test, tests_sim_commander))]
@@ -2073,6 +2283,63 @@ fn separate_engineers_board_separate_cars_and_spy_lands_outside_the_base() {
         e.payload,
         Command::SellBuilding { .. } | Command::CaptureBuilding { .. }
     )));
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn the_sale_window_only_closes_the_engineer_door() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::world::{FrameEffects, TickLane};
+    let mut rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n[Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [InfantryTypes]\n0=CREW\n1=MOLE\n[CREW]\nEngineer=yes\nMovementZone=Infantry\nSpeedType=Foot\nLocomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\nStrength=75\nSpeed=4\n\
+         [MOLE]\nAgent=yes\nInfiltrate=yes\nCanDisguise=yes\nMovementZone=Infantry\nSpeedType=Foot\nLocomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\nStrength=100\nSpeed=5\n\
+         [BuildingTypes]\n0=WORKS\n[WORKS]\nStrength=600\nCost=2000\nCapturable=yes\nRepairable=yes\nSpyable=yes\nFactory=UnitType\n"
+    )).unwrap();
+    rules.set_buildup_control_for_test("WORKS", [0, 17, 8]);
+    let mut sim = rival_arena_with_size(&rules, 8, 48);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    sim.session_mut_for_test().game_options_mut_for_test().short_game = false;
+    let works = sim.spawn_object("WORKS", "Russians", 26, 16, 0, &rules).unwrap();
+    let crew = sim.spawn_object("CREW", "Americans", 23, 16, 0, &rules).unwrap();
+    let spy = sim.spawn_object("MOLE", "Americans", 24, 16, 0, &rules).unwrap();
+    let step = |s: &mut Simulation| {
+        s.advance_app_frame(&[], &rules, 67, TickLane::Ordinary, &mut FrameEffects::default()).unwrap();
+    };
+    for _ in 0..150 { step(&mut sim); }
+    sim.session_mut_for_test().game_options_mut_for_test().multi_engineer = false;
+    assert!(sim.can_capture_or_infiltrate_building(crew, works, &rules));
+    assert!(capture_open(&sim, &rules, works, 600));
+    assert!(sim.can_capture_or_infiltrate_building(spy, works, &rules));
+    assert!(sim.apply_command("Russians", &Command::SellBuilding { entity_id: works }, Some(&rules)));
+    for _ in 0..10 {
+        if sim.entities().mission(works).unwrap().current().known() == Some(MissionType::Selling) { break; }
+        step(&mut sim);
+    }
+    assert_eq!(sim.entities().mission(works).unwrap().current().known(), Some(MissionType::Selling));
+    assert!(!capture_open(&sim, &rules, works, 600));
+    assert!(sim.can_capture_or_infiltrate_building(spy, works, &rules));
+    let owner = sim.interner().get("Americans").unwrap();
+    let mut defense = sim.clone();
+    assert!(defense.apply_command("Americans", &Command::CaptureBuilding {
+        engineer_id: crew, target_building_id: works,
+    }, Some(&rules)));
+    let enemy = defense.interner().get("Russians").unwrap();
+    for _ in 0..110 {
+        step(&mut defense);
+        assert_eq!(defense.entities().get(works).unwrap().owner(), enemy);
+    }
+    assert!(!sim.houses()[&owner].veteran_units());
+    assert!(sim.apply_command("Americans", &Command::CaptureBuilding {
+        engineer_id: spy, target_building_id: works,
+    }, Some(&rules)));
+    for _ in 0..130 {
+        step(&mut sim);
+        if sim.houses()[&owner].veteran_units() { break; }
+    }
+    assert!(sim.houses()[&owner].veteran_units());
+    assert!(sim.entities().is_object_alive(works));
 }
 
 #[cfg(all(test, tests_sim_commander))]
