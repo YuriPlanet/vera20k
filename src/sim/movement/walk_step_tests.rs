@@ -323,13 +323,13 @@ fn frames_to_head(speed: i32, limit: i32, crawls: Option<bool>, head: [i32; 2]) 
         z: 0,
     }));
     entity.locomotor = Some(loco);
+    entity.foot_speed.set_speed_fraction(SIM_ONE);
     let mut body = FacingClass::default();
     (0..2000).find(|&frame| {
         let now = walk_speed(
             &entity,
             entity.foot_speed.native_applied_fraction(),
             adjusted,
-            limit,
             crawls,
             None,
         );
@@ -371,4 +371,18 @@ fn a_crawling_or_paced_walker_still_arrives_by_its_own_speed() {
             }
         }
     }
+}
+
+#[test]
+fn paced_walker_completes_head_at_owner_speed_not_group_limit() {
+    // Twenty leptons east of the walker: within one 30-lepton step but well
+    // outside a 5-lepton group pace. Phobos compares the head with the owner's
+    // GetCurrentSpeed, so group pace must not delay completion.
+    let head = [25, 5];
+    assert_eq!(frames_to_head(30, i32::MAX, None, head), Some(0));
+    assert_eq!(
+        frames_to_head(30, 5, None, head),
+        Some(0),
+        "group pace must not shrink the Walk completion threshold"
+    );
 }

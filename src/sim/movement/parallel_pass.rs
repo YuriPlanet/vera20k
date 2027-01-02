@@ -1187,7 +1187,6 @@ fn compute_walk(
             entity,
             entity.foot_speed.native_applied_fraction(),
             adjusted_speed,
-            speed_limit,
             prone_crawls,
             prone_multiplier,
         )
