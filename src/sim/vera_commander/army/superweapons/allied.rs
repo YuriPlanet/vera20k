@@ -318,7 +318,8 @@ pub(super) fn reserve_curtain(
         let available = entities.owned_ids(sender, EntityCategory::Unit).iter()
             .filter(|&&id| here(id)).take(strike::MIN_GUNS).count();
         let price = sim.cost_of(sender, ty, rules).max(1);
-        let paid = strike::paid_toward_guns(sim, sender, gun, price, here);
+        let paid = strike::paid_toward_guns(
+            sim, sender, gun, price, strike::MIN_GUNS - available, here);
         let funds = crate::sim::credit_income::available_money(sim.houses(), sender);
         can_finish(available, price, paid, funds)
             && strike_partners(sim, rules, sender)

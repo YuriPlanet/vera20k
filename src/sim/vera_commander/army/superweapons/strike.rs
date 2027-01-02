@@ -178,7 +178,9 @@ pub(in crate::sim::vera_commander) fn preparing_first_raid(
         return false;
     };
     let price = sim.cost_of(owner, ty, rules).max(1);
-    let paid = paid_toward_guns(sim, owner, gun, price, |id| view.unit(id).is_some_and(here));
+    let paid = paid_toward_guns(sim, owner, gun, price, 9 - available, |id| {
+        view.unit(id).is_some_and(here)
+    });
     can_fill(available, money, price, paid)
 }
 
@@ -189,9 +191,13 @@ pub(in crate::sim::vera_commander) fn paid_toward_guns(
     owner: InternedId,
     gun: InternedId,
     price: i32,
+    missing: usize,
     here: impl Fn(u64) -> bool,
 ) -> i32 {
-    sim.production()
+    if missing == 0 {
+        return 0;
+    }
+    let payments = sim.production()
         .factories()
         .holders_insertion_ordered()
         .filter(|(_, f)| {
@@ -200,7 +206,24 @@ pub(in crate::sim::vera_commander) fn paid_toward_guns(
                     .is_some_and(|o| o.type_id == gun && !o.entity_id.is_some_and(&here))
         })
         .map(|(_, f)| price.saturating_sub(f.balance()).clamp(0, price))
-        .fold(0i32, i32::saturating_add)
+        .collect();
+    credit_orders(payments, missing)
+}
+
+// Payments belong to individual vehicles. Two half-paid orders cannot
+// replace one finished tank when the formation has a single vacancy.
+fn credit_orders(mut payments: Vec<i32>, missing: usize) -> i32 {
+    payments.sort_unstable_by(|a, b| b.cmp(a));
+    payments.into_iter().take(missing).fold(0i32, i32::saturating_add)
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn parallel_orders_only_count_toward_unfilled_cells() {
+    assert_eq!(credit_orders(vec![600, 600], 1), 600);
+    assert_eq!(credit_orders(vec![100, 900, 500], 2), 1400);
+    assert_eq!(credit_orders(vec![900], 0), 0);
+    assert_eq!(credit_orders(vec![700], 4), 700);
 }
 
 fn can_fill(available: usize, money: i32, gun: i32, paid: i32) -> bool {
