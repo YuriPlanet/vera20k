@@ -315,37 +315,104 @@ pub(super) fn cover(
     // Help a fighting submarine line from a clear angle. The wing's
     // earlier loss estimate already released affordable attacks on
     // active air defenses. Do not send the rest through overlapping fire.
-    let line: Vec<_> = view.army().filter(|s| !s.docked && s.kind == Kind::Naval
-        && profiles.get(s.type_id).is_some_and(|p| p.underwater && !p.organic && p.hits_ships))
+    let line: Vec<_> = view
+        .army()
+        .filter(|s| {
+            !s.docked
+                && s.kind == Kind::Naval
+                && profiles
+                    .get(s.type_id)
+                    .is_some_and(|p| p.underwater && !p.organic && p.hits_ships)
+        })
         .collect();
     if !line.is_empty() {
         for &u in fliers {
-            if !u.airborne || u.docked || u.in_team || u.passengers != 0 || orders.held(u.id) { continue; }
-            let Some(p) = profiles.get(u.type_id) else {continue};
-            if !p.hits_ships || !sim.interner().object_type(u.type_id,rules).is_some_and(|ty|
-                sustained(p, ty.ammo <= 0 && !ty.spawned && !ty.missile_spawn)) { continue; }
+            if !u.airborne || u.docked || u.in_team || u.passengers != 0 || orders.held(u.id) {
+                continue;
+            }
+            let Some(p) = profiles.get(u.type_id) else {
+                continue;
+            };
+            if !p.hits_ships
+                || !sim
+                    .interner()
+                    .object_type(u.type_id, rules)
+                    .is_some_and(|ty| {
+                        sustained(p, ty.ammo <= 0 && !ty.spawned && !ty.missile_spawn)
+                    })
+            {
+                continue;
+            }
             let guns = arcs(view, profiles, p);
-            let live = sim.entities().attack_target_of(u.id).and_then(|t|t.object_id());
-            let choice = view.contacts().filter_map(|e| {
-                let d = distance_sq(u.cell,e.cell);
-                if e.invulnerable || d > 24 * 24 || !orders.needs_fire(e)
-                    || !line.iter().any(|s|distance_sq(s.cell,e.cell)<=14*14) { return None; }
-                let q = profiles.get(e.type_id)?;
-                if !(e.kind == Kind::Naval || q.flies) || p.rate_vs(q)<=0
-                    || sim.entities().cloak(e.id).is_some_and(|c| c.state()!=0)
-                    || crate::sim::commander_bridge::strike_sheltered(sim,rules,e.id) { return None; }
-                let w = strikes::selected_weapon(sim,rules,u,e)?;
-                if w.never_use || w.drain_weapon || w.damage<=0 || w.range_leptons<=0
-                    || rules.weapon_projectile(w).is_none_or(|shot| if q.flies {!shot.aa} else {!shot.ag}) {return None;}
-                let r = (w.range_leptons/256).clamp(1,64);
-                let ready = tactics::can_fire_now(sim,rules,u.id,e.id);
-                if !ready && d <= r*r {return None;}
-                let at = if ready {u.cell} else {strikes::approach_cell(u.cell,e.cell,r)};
-                if guns.iter().any(|&(c,range)| distance_to_way_sq(c,u.cell,at)<=range*range) {return None;}
-                Some(((!(q.flies || q.hits_air()), live!=Some(e.id), !ready, d, e.id), e, at))
-            }).min_by_key(|a|a.0);
-            if let Some(((_,_,move_first,..),e,at))=choice {
-                if move_first {orders.move_to_exact(state,u,at);} else {orders.attack(state,&[u],e);}
+            let live = sim
+                .entities()
+                .attack_target_of(u.id)
+                .and_then(|t| t.object_id());
+            let choice = view
+                .contacts()
+                .filter_map(|e| {
+                    let d = distance_sq(u.cell, e.cell);
+                    if e.invulnerable
+                        || d > 24 * 24
+                        || !orders.needs_fire(e)
+                        || !line.iter().any(|s| distance_sq(s.cell, e.cell) <= 14 * 14)
+                    {
+                        return None;
+                    }
+                    let q = profiles.get(e.type_id)?;
+                    if !(e.kind == Kind::Naval || q.flies)
+                        || p.rate_vs(q) <= 0
+                        || sim.entities().cloak(e.id).is_some_and(|c| c.state() != 0)
+                        || crate::sim::commander_bridge::strike_sheltered(sim, rules, e.id)
+                    {
+                        return None;
+                    }
+                    let w = strikes::selected_weapon(sim, rules, u, e)?;
+                    if w.never_use
+                        || w.drain_weapon
+                        || w.damage <= 0
+                        || w.range_leptons <= 0
+                        || rules
+                            .weapon_projectile(w)
+                            .is_none_or(|shot| if q.flies { !shot.aa } else { !shot.ag })
+                    {
+                        return None;
+                    }
+                    let r = (w.range_leptons / 256).clamp(1, 64);
+                    let ready = tactics::can_fire_now(sim, rules, u.id, e.id);
+                    if !ready && d <= r * r {
+                        return None;
+                    }
+                    let at = if ready {
+                        u.cell
+                    } else {
+                        strikes::approach_cell(u.cell, e.cell, r)
+                    };
+                    if guns
+                        .iter()
+                        .any(|&(c, range)| distance_to_way_sq(c, u.cell, at) <= range * range)
+                    {
+                        return None;
+                    }
+                    Some((
+                        (
+                            !(q.flies || q.hits_air()),
+                            live != Some(e.id),
+                            !ready,
+                            d,
+                            e.id,
+                        ),
+                        e,
+                        at,
+                    ))
+                })
+                .min_by_key(|a| a.0);
+            if let Some(((_, _, move_first, ..), e, at)) = choice {
+                if move_first {
+                    orders.move_to_exact(state, u, at);
+                } else {
+                    orders.attack(state, &[u], e);
+                }
                 orders.hold(u.id);
             }
         }
@@ -532,4 +599,74 @@ fn the_rear_rank_attacks_while_the_wounded_front_rank_leaves() {
         );
         assert!(orders.iter().flatten().filter(|o|matches!(o.payload,Command::Attack{attacker_id,target_id} if attacker_id!=front && target_id==gun)).count()>=6,"{name} rear");
     }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn submarine_support_approaches_an_exposed_ship_but_stays_out_of_crossfire() {
+    use super::tests::{engineer_at, huts_view};
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &retail.rules;
+    let mut sim = crate::sim::arena_fixture::rival_water_arena(rules, 7, 96);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let id = sim
+        .spawn_object("DISK", "Russians", 38, 50, 0, rules)
+        .unwrap();
+    let line = sim
+        .spawn_object("BSUB", "Russians", 48, 50, 0, rules)
+        .unwrap();
+    let transport = sim
+        .spawn_object("LCRF", "Americans", 50, 50, 0, rules)
+        .unwrap();
+    let escort = sim
+        .spawn_object("AEGIS", "Americans", 48, 53, 0, rules)
+        .unwrap();
+    let key = |name: &str| sim.interner().get(name).unwrap();
+    let profiles = Profiles::new(sim.interner(), rules);
+    let wing = Own {
+        type_id: key("DISK"),
+        kind: Kind::Air,
+        airborne: true,
+        hp: 300,
+        ..engineer_at(id, (38, 50))
+    };
+    let boat = Own {
+        type_id: key("BSUB"),
+        kind: Kind::Naval,
+        hp: 400,
+        ..engineer_at(line, (48, 50))
+    };
+    let enemy = |id, name, cell| Seen {
+        id,
+        type_id: key(name),
+        kind: Kind::Naval,
+        owner: key("Americans"),
+        hp: 500,
+        cell,
+        cargo: vec![],
+        invulnerable: false,
+        on_bridge: false,
+    };
+    let mut view = huts_view(1000, vec![boat, wing.clone()], vec![]);
+    view.owner = key("Russians");
+    let check = |v: &View| {
+        let mut orders = Orders::new(v.owner, 0, v.frame);
+        cover(
+            &sim,
+            rules,
+            v,
+            &profiles,
+            &mut ArmyState::default(),
+            &mut orders,
+            &[&wing],
+        );
+        orders.held(id)
+    };
+    view.seen.push(enemy(transport, "LCRF", (50, 50)));
+    assert!(check(&view));
+    view.seen.push(enemy(escort, "AEGIS", (48, 53)));
+    assert!(!check(&view));
 }
