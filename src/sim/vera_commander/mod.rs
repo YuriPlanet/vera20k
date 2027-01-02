@@ -3242,7 +3242,8 @@ fn expansion_defense(
             .type_array_ids(ObjectCategory::Building)
             .iter()
             .filter_map(|id| rules.building_type_at(rules.building_type_index(id)?))
-            .filter(|b| yard_gun(rules, b, threat) && caps.allows(rules, b))
+            .filter(|b| yard_gun(rules, b, threat)
+                && (caps.allows(rules, b) || target.flies && caps.yard_air_room(rules, b)))
             .filter(|b| {
                 interner
                     .get(&b.id)

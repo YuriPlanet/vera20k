@@ -4770,6 +4770,13 @@ pub(crate) fn find_node_with(
                             == Some(node.type_or_control)
                     {
                         caps.allows_request(rules, ty, grid.get(&owner), session.binary_frame())
+                            // Only an explicit order can spend the outpost
+                            // allowance. Recheck the uncovered approach.
+                            || (caps.yard_air_room(rules, ty)
+                                && crate::sim::ai_tower_caps::yard_air_request(
+                                    &substrate.entities, interner, houses, rules, owner,
+                                    session.battle_frame(), ty,
+                                ))
                     } else {
                         caps.allows(rules, ty)
                     }

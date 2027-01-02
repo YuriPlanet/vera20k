@@ -355,6 +355,29 @@ pub struct YardRaid {
     pub(crate) approach: (u16, u16),
 }
 
+pub(crate) fn yard_air_request(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    rules: &RuleSet,
+    owner: InternedId,
+    frame: u32,
+    tower: &ObjectType,
+) -> bool {
+    let Some(brain) = houses.get(&owner).and_then(|h| h.vera_commander()) else { return false };
+    let Some(core) = industrial_center(entities, interner, rules, owner) else { return false };
+    let contacts = brain.memory.objects.values().filter(|e| {
+        !e.building && e.owner != owner && !e.lost && e.hp > 0
+            && frame.saturating_sub(e.seen) <= 2700
+            && interner.object_type(e.type_id, rules).is_some_and(|ty| flies(ty) && yard_gun(rules, tower, ty))
+    }).map(|e| (e.type_id, e.cell)).collect::<Vec<_>>();
+    !contacts.is_empty() && entities.owned_ids(owner, EntityCategory::Structure).iter().any(|&id| {
+        entities.get(id).is_some_and(|yard| {
+            !yard_raiders(entities, interner, rules, owner, core, yard, contacts.iter().copied()).is_empty()
+        })
+    })
+}
+
 /// The nearest short-range attacker of each type at a remote yard.
 /// Decide which guns work once per type, even in a large formation.
 pub fn yard_raiders(
@@ -943,6 +966,9 @@ pub struct Towers {
     pub spare_power: i64,
     /// Its defenses that hit aircraft ([`Tower::AntiAir`]).
     pub anti_air: usize,
+    /// Separated construction sites outside the industrial core. Only a
+    /// requested weapon for a local raid can use this reserve.
+    pub remote_yards: usize,
     /// Its power-hungry defenses ([`Tower::Powered`]).
     pub powered: usize,
     /// Use a separate Grand Cannon allowance for adaptive France.
@@ -1006,6 +1032,19 @@ impl Towers {
             raid,
             ..Self::default()
         };
+        if warn_bombers && own.iter().filter(|b| b.ty.construction_yard).nth(1).is_some()
+            && let Some(core) = industrial_center(entities, interner, rules, owner)
+        {
+            let mut posts = Vec::new();
+            for yard in own.iter().filter(|b| b.ty.construction_yard) {
+                if distance_sq(core, yard.cell) > 14 * 14
+                    && posts.iter().all(|&at| distance_sq(at, yard.cell) > 14 * 14)
+                {
+                    posts.push(yard.cell);
+                }
+            }
+            towers.remote_yards = posts.len();
+        }
         for building in &own {
             if siege_cannon(rules, building.ty) {
                 towers.cannons += 1;
@@ -1168,6 +1207,15 @@ impl Towers {
                 && self.power_for(ty)
                 && (ty.power >= 0
                     || power.is_some_and(|grid| Self::live_power(grid, frame) >= -i64::from(ty.power))))
+    }
+
+    /// The caller has a specific uncovered yard and a compatible weapon.
+    /// Ordinary defense planning and missile coverage keep their own caps.
+    pub fn yard_air_room(&self, rules: &RuleSet, ty: &ObjectType) -> bool {
+        self.remote_yards > 0
+            && self.anti_air < AIR_MOST.saturating_add(self.remote_yards)
+            && matches!(tower(rules, ty), Some(Tower::AntiAir { .. }))
+            && self.power_for(ty)
     }
 
     /// Ordinary defense nodes can use the usual air or ground budget.

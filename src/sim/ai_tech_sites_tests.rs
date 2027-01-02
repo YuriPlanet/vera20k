@@ -1904,9 +1904,22 @@ fn forward_yard_matches_an_airborne_raider_to_a_working_aa_weapon() {
         assert!(!crate::sim::ai_tower_caps::yard_gun(&rules, tower, flier));
     }
     assert!(crate::sim::ai_tower_caps::yard_gun(&rules, screen, flier));
+    let local_request = |sim: &Simulation| crate::sim::ai_tower_caps::yard_air_request(
+        &sim.substrate.entities, &sim.interner, sim.houses(), &rules, owner, 0, screen,
+    );
+    assert!(local_request(&sim));
+    let mut caps = crate::sim::ai_tower_caps::Towers::of_house(
+        &sim.substrate.entities, &sim.interner, sim.houses(), &rules, owner, 0,
+    );
+    caps.anti_air = crate::sim::ai_tower_caps::AIR_MOST;
+    assert!(!caps.allows(&rules, screen));
+    assert!(caps.yard_air_room(&rules, screen));
+    caps.anti_air += 1;
+    assert!(!caps.yard_air_room(&rules, screen));
     let at = tech_site(&sim, &rules, owner, screen).expect("cover the exposed yard");
     assert!(at.0 > 43);
     sim.spawn_object("SCREEN", "Russians", at.0 as u16, at.1 as u16, 0, &rules).unwrap();
+    assert!(!local_request(&sim));
     assert!(crate::sim::ai_tower_caps::yard_raiders(
         &sim.substrate.entities, &sim.interner, &rules, owner, (30, 30),
         sim.substrate.entities.get(yard).unwrap(), std::iter::once((id, (59, 31))),
