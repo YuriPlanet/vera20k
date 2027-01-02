@@ -31,8 +31,8 @@ and others need not install, use [HD art](hd-art.md) instead.)
 
 The files go in a mod's folder, as an SHP would:
 
-1. In the game, open **Options → Mods → New Mod** to make a mod with the original game's
-   files in it, such as `Mods/MyArt`. It already holds an `artmd.ini`.
+1. In the game, open **Options → Mods → Add Mod → Make Your Own** to make a mod with the
+   original game's files in it, such as `Mods/MyArt`. It already holds an `artmd.ini`.
 2. Put the `.png` and `.glb` files you make below directly in `Mods/MyArt/` (not in a
    subfolder), or pack them into an archive such as `expandmd50.mix`.
 3. Edit `Mods/MyArt/artmd.ini` and pick the mod.

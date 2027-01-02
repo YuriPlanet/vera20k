@@ -73,6 +73,7 @@
 //! - Part of sim/ — depends on rules/, sim/radio, sim/movement, sim/mission.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
+use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
@@ -102,7 +103,7 @@ use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::radio::{self, RadioMessage, RadioPayload, RadioResponse};
@@ -170,7 +171,6 @@ pub(crate) fn building_has_clear_foundation_exit(
     building_id: u64,
     rules: &RuleSet,
 ) -> bool {
-    use crate::map::resolved_terrain::NativeCellQuery;
     use crate::rules::locomotor_type::{MovementZone, SpeedType};
     use crate::sim::cell_rect::{
         CellPassabilityArgs, CellPassabilityMap, check_cell_passability, native_cell_ref,
@@ -1501,6 +1501,30 @@ fn distance_to_pad(
     ))
 }
 
+pub(crate) fn waiting_for_repair(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    unit: u64,
+) -> bool {
+    let Some((actor, hot)) = entities.get_with_hot(unit) else {
+        return false;
+    };
+    let sleep = MissionId::from_known(MissionType::Sleep);
+    (hot.mission().queued() == sleep || hot.mission().current() == sleep)
+        && actor
+            .seldom
+            .radio_contacts
+            .slot(0)
+            .and_then(|id| entities.get(id))
+            .is_some_and(|bay| {
+                bay.seldom.radio_contacts.contains(unit)
+                    && interner
+                        .object_type(bay.type_ref(), rules)
+                        .is_some_and(|t| t.unit_repair)
+            })
+}
+
 fn within_repair_radius(distance: i32, hover_or_ship: bool) -> bool {
     distance < if hover_or_ship { 200 } else { 100 }
 }
@@ -1905,6 +1929,20 @@ fn construction_yard_repair(
     1
 }
 
+/// ILocomotion+60 as the depot asks it at `0x0044C1FD`, `0x0044C26A`,
+/// `0x0044C350` and `0x0044C5E7`. Hover's `0x00516C70` stays true after
+/// Power_Off until the unit has landed; the other locomotors answer with the
+/// powered byte (`0x0055A930`).
+fn contact_is_powered(
+    entities: &EntityStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    unit: u64,
+) -> Option<bool> {
+    let (contact, status) = entities.get_with_status(unit)?;
+    let cells = terrain.map(NativeCellQuery::canonical);
+    crate::sim::movement::motion_query::is_powered(contact, status.on_bridge(), cells.as_ref())
+}
+
 /// BuildingClass::MissionRepairAndProduce44B780's UnitRepair arm. MissionCom
 /// owns status/dispatch; BuildingMissionLeaf owns the independent+620 progress;
 /// Techno RepairTick owns heal/payment. Original corpus: building_repair.depot_service.
@@ -2033,6 +2071,7 @@ pub(crate) fn mission_repair(
         };
         return plain.then_some(bunker_delay.unwrap_or(PLAIN_REPAIR_DELAY_FRAMES));
     }
+    let naval_bay = object.naval;
     let depot_mission = sim.substrate.entities.mission(depot)?;
     let status = depot_mission.handler_state();
     let current = depot_mission
@@ -2150,6 +2189,45 @@ pub(crate) fn mission_repair(
                 .set_handler_state(1);
             return Some(3);
         }
+        // A ship sent to a waiting cell while the pad was occupied can
+        // keep its link after stopping one cell short. Retry the actual pad.
+        if rules.general.fix_original_bugs
+            && naval_bay
+            && let Some((ship, hot)) = sim.substrate.entities.get_with_hot(unit)
+            && ship.category().is_unit()
+            && hot.mission().effective().known() == Some(MissionType::Enter)
+            && (hot.mission().queued() == MissionId::NONE
+                || matches!(
+                    hot.mission().queued().known(),
+                    Some(MissionType::Enter | MissionType::Guard | MissionType::AreaGuard)
+                ))
+            && ship.navigation.nav_com().is_none()
+            && ship.seldom.radio_contacts.slot(0) == Some(depot)
+            && distance_to_pad(
+                &sim.substrate.entities,
+                &sim.interner,
+                sim.map.resolved_terrain.as_ref(),
+                rules,
+                depot,
+                unit,
+            )
+            .is_some_and(|distance| (200..=768).contains(&distance))
+            && let Some((x, y)) = crate::sim::movement::building_dock_cell(
+                &sim.substrate.entities,
+                depot,
+                Some(unit),
+                sim.map.resolved_terrain.as_ref(),
+                rules,
+                &sim.interner,
+            )
+        {
+            let _ = sim.assign_destination_represented(
+                unit,
+                Some(crate::sim::components::NavTargetRef::cell(x, y)),
+                rules,
+                frame_effects,
+            );
+        }
         // Original44C7E5..44C808: active YR House53A130 returns false,
         // then ILoco+58 restores power while admission is still pending.
         if let Some(l) = sim
@@ -2177,9 +2255,13 @@ pub(crate) fn mission_repair(
         )
         .is_some_and(|d| d < 200)
         {
-            let contact = sim.substrate.entities.get(unit)?;
-            let powered = contact.locomotor.as_ref().is_some_and(|l| l.is_powered());
-            if powered {
+            if contact_is_powered(
+                &sim.substrate.entities,
+                sim.map.resolved_terrain.as_ref(),
+                unit,
+            ) == Some(true)
+            {
+                let contact = sim.substrate.entities.get(unit)?;
                 // `0x0044C243`: ILoco+0x5C, Hover's override included.
                 if crate::sim::movement::motion_query::is_moving(contact) == Some(false) {
                     locomotor_power_off(
@@ -2216,12 +2298,16 @@ pub(crate) fn mission_repair(
         if need_to_move != RadioResponse::Roger {
             // Original44C5AB..44C61B takes the same constant-false House
             // gate, queries ILoco+60 and powers on an unpowered contact.
-            if let Some(l) = sim
-                .substrate
-                .entities
-                .get_mut(unit)
-                .and_then(|e| e.locomotor.as_mut())
-                && !l.is_powered()
+            if contact_is_powered(
+                &sim.substrate.entities,
+                sim.map.resolved_terrain.as_ref(),
+                unit,
+            ) == Some(false)
+                && let Some(l) = sim
+                    .substrate
+                    .entities
+                    .get_mut(unit)
+                    .and_then(|e| e.locomotor.as_mut())
             {
                 l.power_on();
             }
@@ -2301,7 +2387,11 @@ pub(crate) fn mission_repair(
             if matches!(
                 contact_core.health().compare_ratio(typ.strength, 1.0),
                 Ordering::Equal | Ordering::Unordered
-            ) && contact.locomotor.as_ref().is_some_and(|l| !l.is_powered())
+            ) && contact_is_powered(
+                &sim.substrate.entities,
+                sim.map.resolved_terrain.as_ref(),
+                unit,
+            ) == Some(false)
             {
                 release_contact(sim, rules, depot, unit, true, frame_effects);
             }
@@ -2534,6 +2624,7 @@ mod tests {
              0=MTNK\n\
              1=HARV\n\
              2=DEST\n\
+             3=ROBO\n\
              [AircraftTypes]\n\
              [BuildingTypes]\n\
              0=GADEPT\n\
@@ -2555,6 +2646,12 @@ mod tests {
              Strength=600\n\
              Speed=6\n\
              Locomotor={{2BEA74E1-7CCA-11d3-BE14-00104B62A16C}}\n\
+             [ROBO]\n\
+             Name=Robot Tank\n\
+             Cost=700\n\
+             Strength=300\n\
+             Speed=6\n\
+             Locomotor={{4A582742-9839-11d1-B709-00A024DDAFD1}}\n\
              [GADEPT]\n\
              Name=Depot\n\
              UnitRepair=yes\n\
@@ -2595,9 +2692,9 @@ mod tests {
             category,
             0,
             5,
-            category == EntityCategory::Unit,
+            category.is_unit(),
         );
-        if category == EntityCategory::Unit {
+        if category.is_unit() {
             // A live Drive mover: the depot's class setter and the Process
             // corridor need its locomotor.
             ge.locomotor = Some(
@@ -2848,6 +2945,146 @@ mod tests {
             && entities
                 .get(DEPOT)
                 .is_some_and(|d| d.seldom.radio_contacts.contains(tank))
+    }
+
+    /// `0x0044C1FD` asks ILocomotion+60, which Hover (`0x00516C70`) answers
+    /// true above the ground whatever its powered byte says.
+    #[test]
+    fn service_waits_for_a_powered_off_hover_to_land() {
+        for (type_id, height, waits) in [
+            ("ROBO", 40, true),
+            ("ROBO", 1, true),
+            ("ROBO", 0, false),
+            ("MTNK", 40, false),
+        ] {
+            let (mut sim, rules) = powered_off_contact(type_id, 11, height, 100);
+            let rng = sim.scenario_rng.state();
+            let delay = mission_repair(
+                &mut sim,
+                &rules,
+                DEPOT,
+                None,
+                &mut crate::sim::world::FrameEffects::default(),
+            );
+            let entities = &sim.substrate.entities;
+            let unit = entities.get(1).unwrap();
+            let case = format!("{type_id} at height {height}");
+            assert_eq!(
+                entities.mission(DEPOT).unwrap().handler_state(),
+                if waits { 1 } else { 2 },
+                "{case}"
+            );
+            assert_eq!(
+                entities.health(1).unwrap().current(),
+                if waits { 100 } else { 108 },
+                "{case}"
+            );
+            assert_eq!(unit.navigation.nav_com().is_some(), waits, "{case}");
+            assert!(!unit.locomotor.as_ref().unwrap().is_powered(), "{case}");
+            let economy = sim.houses[&unit.owner()].economy();
+            assert_eq!(economy.spent_credits() == 0, waits, "{case}");
+            if waits {
+                assert_eq!(delay, Some(1), "{case}");
+                assert_eq!(sim.scenario_rng.state(), rng, "{case}");
+            }
+        }
+    }
+
+    /// `0x0044C5E7`: a contact still driving away from the pad gets its power
+    /// back only when ILocomotion+60 is false, so a descending Hover lands
+    /// first.
+    #[test]
+    fn a_hover_moving_off_the_pad_is_powered_on_after_landing() {
+        for (type_id, height, powered) in
+            [("ROBO", 40, false), ("ROBO", 0, true), ("MTNK", 40, true)]
+        {
+            let (mut sim, rules) = powered_off_contact(type_id, 14, height, 100);
+            assert!(sim.set_unit_destination(
+                1,
+                NavTargetRef::cell(18, 11),
+                &rules,
+                true,
+                &mut crate::sim::world::FrameEffects::default()
+            ));
+            let unit = sim.substrate.entities.get_mut(1).unwrap();
+            unit.locomotor.as_mut().unwrap().power_off();
+            mission_repair(
+                &mut sim,
+                &rules,
+                DEPOT,
+                None,
+                &mut crate::sim::world::FrameEffects::default(),
+            );
+            let unit = sim.substrate.entities.get(1).unwrap();
+            assert_eq!(
+                unit.locomotor.as_ref().unwrap().is_powered(),
+                powered,
+                "{type_id} at height {height}"
+            );
+            assert_eq!(sim.substrate.entities.health(1).unwrap().current(), 100);
+        }
+    }
+
+    /// `0x0044C350`: an undamaged contact is released only when ILocomotion+60
+    /// is false. Away from the pad, so the check at `0x0044C1FD` is skipped.
+    #[test]
+    fn an_undamaged_hover_is_released_after_landing() {
+        for (type_id, height, released) in
+            [("ROBO", 40, false), ("ROBO", 0, true), ("MTNK", 40, true)]
+        {
+            let (mut sim, rules) = powered_off_contact(type_id, 14, height, 300);
+            mission_repair(
+                &mut sim,
+                &rules,
+                DEPOT,
+                None,
+                &mut crate::sim::world::FrameEffects::default(),
+            );
+            let entities = &sim.substrate.entities;
+            let unit = entities.get(1).unwrap();
+            let case = format!("{type_id} at height {height}");
+            assert_eq!(!linked(entities, 1), released, "{case}");
+            assert_eq!(
+                unit.locomotor.as_ref().unwrap().is_powered(),
+                released,
+                "{case}"
+            );
+        }
+    }
+
+    /// A linked contact on Enter, of 300 full health, whose depot waits in state1.
+    fn powered_off_contact(type_id: &str, rx: u16, height: i32, hp: i32) -> (Simulation, RuleSet) {
+        let (mut sim, rules) = setup(0);
+        spawn_entity(
+            &mut sim.substrate.next_stable_object_id,
+            &mut sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &mut sim.interner,
+            1,
+            type_id,
+            EntityCategory::Unit,
+            rx,
+            11,
+            hp,
+        );
+        link_for_service(&mut sim.substrate.entities, 1);
+        for (id, mission) in [(DEPOT, MissionType::Repair), (1, MissionType::Enter)] {
+            sim.substrate
+                .mission_assign_exact(id, MissionId::from_known(mission), 0)
+                .unwrap();
+        }
+        let entities = &mut sim.substrate.entities;
+        entities
+            .mission_mut_for_test(DEPOT)
+            .unwrap()
+            .set_handler_state(1);
+        entities.estimated_health_mut_for_test(1).unwrap().reset(hp);
+        let unit = entities.get_mut(1).unwrap();
+        unit.locomotor.as_mut().unwrap().power_off();
+        unit.position.set_exact_z_leptons_for_test(Some(height));
+        unit.navigation
+            .set_nav_com_for_test(Some(NavTargetRef::Object { id: DEPOT }));
+        (sim, rules)
     }
 
     // --- A harvester at the depot ---

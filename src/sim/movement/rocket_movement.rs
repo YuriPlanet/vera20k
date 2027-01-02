@@ -206,9 +206,32 @@ impl RocketRuntime {
         self.mission_state
     }
 
+    /// Frames until the rocket reaches its aim in a straight line at its
+    /// current speed. A rocket that has not picked up speed has no limit.
+    pub fn frames_to_impact(&self, from: DriveCoord) -> i32 {
+        let speed = f64::from_bits(self.current_speed);
+        if !(speed > 0.0) {
+            return i32::MAX;
+        }
+        let gap = |a: i32, b: i32| f64::from(a) - f64::from(b);
+        let to = self.destination;
+        let (x, y, z) = (gap(from.x, to.x), gap(from.y, to.y), gap(from.z, to.z));
+        ((x * x + y * y + z * z).sqrt() / speed) as i32
+    }
+
+    /// Rank already sampled by the flight logic for this payload.
+    pub fn spawner_is_elite(&self) -> bool {
+        self.spawner_is_elite
+    }
+
     /// ILocomotion::Destination661FB0 copies the retained +14 coordinate.
     pub fn destination(&self) -> DriveCoord {
         self.destination
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_current_speed_for_test(&mut self, speed: f64) {
+        self.current_speed = speed.to_bits();
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -284,6 +307,10 @@ pub trait RocketHost {
     /// `Apply_area_damage @ 0x00489280(&coord, damage, owner, warhead, 1,
     /// null house)`.
     fn area_damage(&mut self, coord: [i32; 3], damage: i32, warhead: &str);
+    /// Kratos hook `0x66304F` in `RocketLocomotionClass::663030`: the rocket
+    /// is about to detonate, so its attached components receive
+    /// `OnRocketExplosion`. Defaults to nothing for hosts without extensions.
+    fn rocket_explosion(&mut self) {}
     /// Ares `RocketLocomotionClass_Explode_CustomMissile2` (Ares.dll
     /// 10060FF0, hook 0x663218): a bullet of the weapon's projectile with its
     /// damage, warhead and Bright, owner and target the rocket itself, is
@@ -703,6 +730,7 @@ fn detonate(
     ext: &RocketTypeExt<'_>,
     host: &mut impl RocketHost,
 ) {
+    host.rocket_explosion();
     host.tracker_remove();
     let impact = along_nose(rocket, &*host, M::load_i32(block.body_length));
     let elite = rocket.spawner_is_elite;

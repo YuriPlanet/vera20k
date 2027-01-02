@@ -39,6 +39,17 @@ Bereich, dessen low nicht unter high liegt) wird direkt verwendet, ein
 `0,2` verbraucht daher zwei Züge. Die `RandomRanged(3, 5)` im Feuerstoß sowie
 die Veteranen-, Insassen- und Bunkerfaktoren bleiben unverändert.
 
+## Schießen nach dem Legen von C4
+
+Mit eingeschaltetem Phobos kann Infanterie mit C4 als Sekundärwaffe, etwa Tanya
+und der Navy SEAL, nach dem Legen einer Ladung sofort schießen. Das Original
+behandelt das Legen wie einen Schuss innerhalb eines Feuerstoßes dieser Waffe
+und lässt sie `RandomRanged(3, 5)` Bilder warten. Der Phobos-Hook
+`TechnoClass_RearmDelay_BurstDelays` bei `0x006FD05E` gibt einem noch nicht
+begonnenen Feuerstoß keine Verzögerung und zieht keine Zufallszahl. Ein bereits
+begonnener Feuerstoß und Infanterie ohne Sekundärwaffe, etwa das Psi-Kommando,
+bleiben unverändert. Dafür gibt es keinen Schlüssel.
+
 ## Radius des Ufo-Lasers
 
 ```ini

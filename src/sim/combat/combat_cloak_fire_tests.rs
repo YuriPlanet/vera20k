@@ -25,15 +25,15 @@ fn boomer_rules() -> RuleSet {
 
 fn entities(target_type: &str) -> EntityStore {
     let mut store = EntityStore::new();
-    let mut bsub = GameEntity::test_default(1, "BSUB", "Soviet", 10, 10);
+    let bsub = GameEntity::test_default(1, "BSUB", "Soviet", 10, 10);
     // `BSUB` authors no `Turret=`, so the native body gate
     // (`UnitClass::GetFireError @ 0x00740FD0` step 17) compares its HULL
     // `+0x388` against the target. Face it east at the target one cell away so
     // this fixture exercises the DecloakToFire arm rather than turn-to-fire.
     let mut cloak = CloakRuntime::new(0);
     cloak.establish_unlimbo_fully_cloaked();
-    bsub.install_cloak(Some(Box::new(cloak)));
     store.insert(bsub);
+    store.install_cloak_record(1, cloak);
     store.body_facing_mut_for_test(1).unwrap().snap(0x4000, 0);
     store
         .attack_target_mut_for_test(1)
@@ -110,7 +110,7 @@ fn bsub_cruise_launcher_uncloaks_without_same_tick_fire_then_retry_fires() {
     );
 
     assert_eq!(
-        entities.get(1).unwrap().cloak().unwrap().state(),
+        entities.cloak(1).unwrap().state(),
         3,
         "0x736DF0 case 9 calls StartUncloaking"
     );
@@ -163,8 +163,9 @@ fn bsub_cruise_launcher_uncloaks_without_same_tick_fire_then_retry_fires() {
     );
 
     // Represent completion of StartUncloaking's ordinary state-3 progression.
-    let cloak = entities.get_mut(1).unwrap().cloak_mut_for_test().unwrap();
-    cloak.set_state_for_test(0);
+    entities
+        .update_cloak(1, |cloak| cloak.set_state_for_test(0))
+        .unwrap();
     let mut retry = CombatEmit::default();
     resolve_once(
         &mut entities,
@@ -200,7 +201,7 @@ fn bsub_boomer_torpedo_explicit_no_fires_while_fully_cloaked() {
 
     resolve_once(&mut entities, &rules, &mut interner, &mut sounds, &mut out);
 
-    assert_eq!(entities.get(1).unwrap().cloak().unwrap().state(), 2);
+    assert_eq!(entities.cloak(1).unwrap().state(), 2);
     assert_eq!(out.fire_events.len(), 1);
     assert_eq!(
         interner.resolve(out.fire_events[0].weapon_id),

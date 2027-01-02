@@ -147,10 +147,7 @@ pub fn set_place_beacon_mode(
     else {
         return effects;
     };
-    gadgets.repair_mode_on = next.repair;
-    gadgets.sell_mode_on = next.sell;
-    gadgets.place_beacon_mode_on = next.beacon;
-    gadgets.power_mode_on = false;
+    gadgets.apply_beacon_mode_transition(next.repair, next.sell, next.beacon);
     if next.beacon {
         crate::app::input::dispatch::unselect_all(ctx, sounds);
     }
@@ -475,9 +472,7 @@ mod tests {
                         cloak.set_building_stage_for_test(15);
                     }
                     sim.entities_mut_for_test()
-                        .get_mut(id)
-                        .unwrap()
-                        .set_cloak_for_test(Some(Box::new(cloak)));
+                        .set_cloak_for_test(id, Some(cloak));
                 }
             }
             let mut runtime = crate::sim::runtime::SimRuntime::from_simulation(sim);

@@ -26,6 +26,7 @@ use anyhow::{Context, Result};
 
 use crate::app::maps::{CatalogRemap, KeptRow, Maps};
 use crate::app::scenario_catalog::ScenarioCatalog;
+use crate::app::worker::Phase;
 use crate::assets::asset_manager::AssetManager;
 use crate::map::skirmish_scenarios::{
     SkirmishScenarioKind, SkirmishScenarioRecord, SkirmishScenarioSource,
@@ -34,6 +35,14 @@ use crate::map::source::{KeptMap, KeptMapFiles};
 use crate::ui::skirmish_shell::ChooseMapPromptKind;
 use crate::ui::skirmish_shell::online_map_folders::OnlineMapFolders;
 use crate::util::time::{Duration, Instant};
+
+/// Network-enabled browsers have a same-origin fetch transport. Other browser
+/// builds stay offline. Native clients use the usual HTTPS workers.
+pub const AVAILABLE: bool = crate::app::worker::THREADS || cfg!(feature = "wasm-net");
+
+#[cfg(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown"))]
+#[path = "map_library/browser.rs"]
+mod transport;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
@@ -51,78 +60,6 @@ pub struct OnlineMap {
     /// The catalog's copy of the map's header lines, for its preview.
     header: Arc<[u8]>,
 }
-
-enum Phase<T> {
-    /// The library has not been requested during this visit.
-    NotStarted,
-    Fetching {
-        result: Receiver<Result<T>>,
-        retried: bool,
-    },
-    /// The read failed; `retry_at` is the visit's one more try.
-    Failed { retry_at: Option<Instant> },
-    /// The catalog arrived, or this run needs none: final.
-    Ready,
-}
-
-impl<T> Default for Phase<T> {
-    fn default() -> Self {
-        Self::NotStarted
-    }
-}
-
-impl<T> Phase<T> {
-    /// The catalog and category feed share a retry policy but run independently.
-    fn poll(
-        &mut self,
-        online: bool,
-        start: impl FnOnce() -> Option<Receiver<Result<T>>>,
-    ) -> Option<Result<T>> {
-        let retried = match self {
-            Self::NotStarted if online => false,
-            Self::Failed { .. } if !online => {
-                *self = Self::NotStarted;
-                return None;
-            }
-            Self::Failed { retry_at: Some(at) } if Instant::now() >= *at => true,
-            Self::Fetching { result, retried } => {
-                let result = match result.try_recv() {
-                    Ok(result) => result,
-                    Err(TryRecvError::Empty) => return None,
-                    Err(TryRecvError::Disconnected) => {
-                        Err(anyhow::anyhow!("the library worker stopped"))
-                    }
-                };
-                *self = if result.is_ok() {
-                    Self::Ready
-                } else {
-                    Self::failed(*retried)
-                };
-                return Some(result);
-            }
-            _ => return None,
-        };
-        *self = start().map_or(Self::Ready, |result| Self::Fetching { result, retried });
-        None
-    }
-
-    fn failed(retried: bool) -> Self {
-        Self::Failed {
-            retry_at: (!retried).then(|| Instant::now() + CATALOG_RETRY),
-        }
-    }
-
-    fn next(&self, next_poll: Instant, online: bool) -> Option<Instant> {
-        match self {
-            Self::Fetching { .. } => Some(next_poll),
-            Self::Failed { retry_at } if online => *retry_at,
-            _ => None,
-        }
-    }
-}
-
-/// How long a failed catalog read waits before its one retry in a visit.
-const CATALOG_RETRY: Duration = Duration::from_secs(30);
 
 struct Download {
     sha256: String,
@@ -226,21 +163,12 @@ impl MapLibrary {
         assets: Option<&AssetManager>,
         online: bool,
     ) -> LibraryNews {
-        let fetched = self.phase.poll(online, || start_catalog(config));
-        let categories = self.categories.poll(online, || {
-            crate::app::worker::spawn(
-                "vera-map-categories",
-                Arc::new(AtomicBool::new(false)),
-                |_| fetch::categories(),
-            )
-        });
+        let wanted = online && AVAILABLE;
+        let fetched = self.phase.poll(wanted, || transport::catalog(config));
+        let categories = self.categories.poll(wanted, transport::categories);
         // The small public index carries battlefield sizes. Never block the
         // catalog on it, or infer map size from a scaled preview.
-        let dimensions = self.dimensions.poll(online, || {
-            crate::app::worker::spawn("vera-map-sizes", Arc::new(AtomicBool::new(false)), |_| {
-                fetch::dimensions()
-            })
-        });
+        let dimensions = self.dimensions.poll(wanted, transport::dimensions);
         let mut news = LibraryNews {
             refresh: fetched.is_some() || categories.is_some() || dimensions.is_some(),
             stars_moved: false,
@@ -316,11 +244,7 @@ impl MapLibrary {
         let received = Arc::new(AtomicUsize::new(0));
         let sha256 = map.sha256.clone();
         let length = map.byte_length;
-        let counter = Arc::clone(&received);
-        let Some(result) =
-            crate::app::worker::spawn("vera-map-download", Arc::clone(&cancel), move |cancel| {
-                fetch::map(&map.sha256, map.byte_length, cancel, &counter)
-            })
+        let Some(result) = transport::download(map, Arc::clone(&cancel), Arc::clone(&received))
         else {
             return ChooseMapPromptKind::DownloadFailed;
         };
@@ -539,7 +463,7 @@ pub fn catalog_preview(
 ) -> Option<crate::map::preview::DecodedPreview> {
     let ini =
         crate::rules::ini_parser::IniFile::from_bytes(catalog_header(maps, record_index)?).ok()?;
-    crate::map::preview::decode_preview_image_from_ini(&ini)
+    crate::map::preview::decode_menu_preview(&ini)
         .ok()
         .flatten()
 }
@@ -632,22 +556,6 @@ fn list_kept_file(
     Ok((index, None))
 }
 
-/// Reads the catalog in the background.
-fn start_catalog(config: &crate::app::config::Config) -> Option<Receiver<Result<Vec<OnlineMap>>>> {
-    let cache = config
-        .game_config()
-        .map(|config| config.paths.settings_dir().to_path_buf())?;
-    crate::app::worker::spawn(
-        "vera-map-library",
-        Arc::new(AtomicBool::new(false)),
-        move |_| {
-            let body = fetch::catalog(&cache)?;
-            // A damaged cached copy is read again in full next time.
-            read_catalog(&body).inspect_err(|_| fetch::forget(&cache))
-        },
-    )
-}
-
 #[derive(serde::Deserialize)]
 struct CatalogBody {
     maps: Vec<CatalogEntry>,
@@ -705,59 +613,92 @@ fn read_catalog(body: &[u8]) -> Result<Vec<OnlineMap>> {
         .collect())
 }
 
+#[cfg(not(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown")))]
+mod transport {
+    use super::*;
+    use crate::app::lobby_http::{Catalog, gallery_categories_get, lobby_get, read_limited};
+    use anyhow::ensure;
+
+    const CATALOG: Catalog = Catalog {
+        path: "/v1/library/catalog",
+        file: "MapLibrary.json",
+        tag_file: "MapLibrary.etag",
+        max_bytes: CATALOG_LIMIT,
+    };
+
+    /// Reads the catalog in the background.
+    pub(super) fn catalog(
+        config: &crate::app::config::Config,
+    ) -> Option<Receiver<Result<Vec<OnlineMap>>>> {
+        let cache = config
+            .game_config()
+            .map(|config| config.paths.settings_dir().to_path_buf())?;
+        crate::app::worker::spawn(
+            "vera-map-library",
+            Arc::new(AtomicBool::new(false)),
+            move |_| {
+                let body = CATALOG.read(&cache)?;
+                // A damaged cached copy is read again in full next time.
+                read_catalog(&body).inspect_err(|_| CATALOG.forget(&cache))
+            },
+        )
+    }
+
+    pub(super) fn dimensions() -> Option<Receiver<Result<HashMap<String, [u16; 2]>>>> {
+        crate::app::worker::spawn("vera-map-sizes", Arc::new(AtomicBool::new(false)), |_| {
+            let answer = lobby_get("/v1/library/index", None)?;
+            ensure!(answer.status == 200, "map index unavailable");
+            fetch::parse_dimensions(&read_limited(answer.body, INDEX_LIMIT, None)?)
+        })
+    }
+
+    pub(super) fn categories() -> Option<Receiver<Result<HashMap<String, Vec<String>>>>> {
+        crate::app::worker::spawn(
+            "vera-map-categories",
+            Arc::new(AtomicBool::new(false)),
+            |_| {
+                let Some(answer) = gallery_categories_get()? else {
+                    return Ok(Default::default());
+                };
+                ensure!(
+                    answer.status == 200,
+                    "the map category feed answered {}",
+                    answer.status
+                );
+                fetch::parse_categories(&read_limited(answer.body, CATEGORY_LIMIT, None)?)
+            },
+        )
+    }
+
+    pub(super) fn download(
+        map: OnlineMap,
+        cancel: Arc<AtomicBool>,
+        received: Arc<AtomicUsize>,
+    ) -> Option<Receiver<Result<Vec<u8>>>> {
+        crate::app::worker::spawn("vera-map-download", cancel, move |cancel| {
+            let path = format!("/v1/library/maps/{}", map.sha256);
+            let answer = lobby_get(&path, None)?;
+            ensure!(answer.status == 200, "{path} answered {}", answer.status);
+            let bytes = read_limited(
+                answer.body,
+                map.byte_length as u64,
+                Some((cancel, &received)),
+            )?;
+            fetch::verify_map(bytes, &map.sha256, map.byte_length)
+        })
+    }
+}
+
+const CATALOG_LIMIT: u64 = 32 * 1024 * 1024;
+const INDEX_LIMIT: u64 = 2 * 1024 * 1024;
+const CATEGORY_LIMIT: u64 = 1024 * 1024;
+
 mod fetch {
-    //! The library's HTTPS reads, on worker threads only.
+    use anyhow::{Context, Result, ensure};
 
-    use std::io::Read;
-    use std::path::Path;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-
-    use anyhow::{Context, Result, bail, ensure};
-
-    use crate::app::lobby_http::{gallery_categories_get, lobby_get};
-
-    /// A curated library of a few hundred maps is a few MB.
-    const MAX_CATALOG_BYTES: u64 = 32 * 1024 * 1024;
-    /// The last catalog and its ETag, so an unchanged one is not sent again.
-    const CACHE_FILE: &str = "MapLibrary.json";
-    const CACHE_TAG_FILE: &str = "MapLibrary.etag";
-
-    pub(super) fn forget(cache: &Path) {
-        let _ = std::fs::remove_file(cache.join(CACHE_TAG_FILE));
-        let _ = std::fs::remove_file(cache.join(CACHE_FILE));
-    }
-
-    /// `GET /v1/library/catalog`, revalidated against the cached copy.
-    pub(super) fn catalog(cache: &Path) -> Result<Vec<u8>> {
-        const PATH: &str = "/v1/library/catalog";
-        let cached_tag = std::fs::read_to_string(cache.join(CACHE_TAG_FILE)).ok();
-        let cached = std::fs::read(cache.join(CACHE_FILE)).ok();
-        let tag = cached_tag.as_deref().filter(|_| cached.is_some());
-        let answer = lobby_get(PATH, tag.map(str::trim))?;
-        match answer.status {
-            304 => cached.context("the cached catalog is gone"),
-            200 => {
-                let body = read_limited(answer.body, MAX_CATALOG_BYTES, None)?;
-                if let Some(tag) = answer.etag {
-                    // A failed write only costs the next run a full read.
-                    let _ = std::fs::create_dir_all(cache)
-                        .and_then(|()| std::fs::write(cache.join(CACHE_FILE), &body))
-                        .and_then(|()| std::fs::write(cache.join(CACHE_TAG_FILE), tag));
-                }
-                Ok(body)
-            }
-            status => bail!("{PATH} answered {status}"),
-        }
-    }
-
-    pub(super) fn dimensions() -> Result<std::collections::HashMap<String, [u16; 2]>> {
-        let answer = lobby_get("/v1/library/index", None)?;
-        ensure!(answer.status == 200, "map index unavailable");
-        let bytes = read_limited(answer.body, 2 * 1024 * 1024, None)?;
-        parse_dimensions(&bytes)
-    }
-
-    fn parse_dimensions(bytes: &[u8]) -> Result<std::collections::HashMap<String, [u16; 2]>> {
+    pub(super) fn parse_dimensions(
+        bytes: &[u8],
+    ) -> Result<std::collections::HashMap<String, [u16; 2]>> {
         let index: serde_json::Value = serde_json::from_slice(bytes)?;
         let maps = index["maps"].as_array().context("missing map index")?;
         Ok(maps
@@ -773,37 +714,18 @@ mod fetch {
             .collect())
     }
 
-    /// Optional presentation metadata from the owner of the website gallery.
-    pub(super) fn categories() -> Result<std::collections::HashMap<String, Vec<String>>> {
+    pub(super) fn parse_categories(
+        bytes: &[u8],
+    ) -> Result<std::collections::HashMap<String, Vec<String>>> {
         #[derive(serde::Deserialize)]
         struct Feed {
             categories: std::collections::HashMap<String, Vec<String>>,
         }
-        let Some(answer) = gallery_categories_get()? else {
-            return Ok(Default::default());
-        };
-        ensure!(
-            answer.status == 200,
-            "the map category feed answered {}",
-            answer.status
-        );
-        let bytes = read_limited(answer.body, 1024 * 1024, None)?;
-        let feed: Feed = serde_json::from_slice(&bytes).context("unreadable map categories")?;
+        let feed: Feed = serde_json::from_slice(bytes).context("unreadable map categories")?;
         Ok(feed.categories)
     }
 
-    /// `GET /v1/library/maps/<sha256>`: the whole map, checked against its
-    /// catalog length and SHA-256.
-    pub(super) fn map(
-        sha256: &str,
-        length: usize,
-        cancel: &AtomicBool,
-        received: &AtomicUsize,
-    ) -> Result<Vec<u8>> {
-        let path = format!("/v1/library/maps/{sha256}");
-        let answer = lobby_get(&path, None)?;
-        ensure!(answer.status == 200, "{path} answered {}", answer.status);
-        let bytes = read_limited(answer.body, length as u64, Some((cancel, received)))?;
+    pub(super) fn verify_map(bytes: Vec<u8>, sha256: &str, length: usize) -> Result<Vec<u8>> {
         ensure!(
             bytes.len() == length && crate::util::sha256::sha256_hex(&bytes) == sha256,
             "the downloaded map differs from the library's"
@@ -811,34 +733,18 @@ mod fetch {
         Ok(bytes)
     }
 
-    /// Reads at most `limit` bytes; a map download can be cancelled and
-    /// counts what has arrived.
-    fn read_limited(
-        mut source: impl Read,
-        limit: u64,
-        download: Option<(&AtomicBool, &AtomicUsize)>,
-    ) -> Result<Vec<u8>> {
-        let mut bytes = Vec::new();
-        let mut buffer = vec![0; 64 * 1024];
-        loop {
-            if download.is_some_and(|(cancel, _)| cancel.load(Ordering::Relaxed)) {
-                bail!("the download was cancelled");
-            }
-            let count = source.read(&mut buffer)?;
-            if count == 0 {
-                return Ok(bytes);
-            }
-            bytes.extend_from_slice(&buffer[..count]);
-            ensure!(bytes.len() as u64 <= limit, "the answer is too large");
-            if let Some((_, received)) = download {
-                received.store(bytes.len(), Ordering::Relaxed);
-            }
-        }
-    }
-
     #[cfg(all(test, tests_app_leaf))]
     mod tests {
         use super::*;
+
+        #[test]
+        fn only_keep_a_complete_map_with_the_catalog_digest() {
+            let map = b"map".to_vec();
+            let digest = crate::util::sha256::sha256_hex(&map);
+            assert!(verify_map(map.clone(), &digest, 4).is_err());
+            assert!(verify_map(b"bad".to_vec(), &digest, 3).is_err());
+            assert_eq!(verify_map(map.clone(), &digest, 3).unwrap(), map);
+        }
 
         #[test]
         fn index_dimensions_require_both_positive_sizes() {
@@ -853,16 +759,6 @@ mod fetch {
             .unwrap();
             assert_eq!(sizes.len(), 1);
             assert_eq!(sizes["good"], [160, 420]);
-        }
-
-        #[test]
-        fn a_map_download_counts_what_has_arrived() {
-            let cancel = AtomicBool::new(false);
-            let received = AtomicUsize::new(0);
-            let body = vec![7; 70_000];
-            let read = read_limited(&body[..], 70_000, Some((&cancel, &received))).unwrap();
-            assert_eq!(read.len(), 70_000);
-            assert_eq!(received.load(Ordering::Relaxed), 70_000);
         }
     }
 }
@@ -916,18 +812,6 @@ mod tests {
         );
         assert_eq!(record.display_name, "Frozen Lakes");
         assert_eq!(record.player_capacity, 4);
-    }
-
-    #[test]
-    fn a_failed_catalog_read_tries_once_more_in_the_visit() {
-        assert!(matches!(
-            Phase::<()>::failed(false),
-            Phase::Failed { retry_at: Some(_) }
-        ));
-        assert!(matches!(
-            Phase::<()>::failed(true),
-            Phase::Failed { retry_at: None }
-        ));
     }
 
     #[test]
@@ -1009,6 +893,7 @@ mod tests {
                     modes: vec![],
                     theme: Default::default(),
                     default_option_code: vec![],
+                    superweapon_disabled_code: None,
                 })),
                 ..Default::default()
             });

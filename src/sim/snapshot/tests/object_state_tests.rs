@@ -411,7 +411,7 @@ fn drive_ship_active_and_stashed_slope_phase_roundtrip_without_resample_or_rng()
         None,
         Some(&live_terrain),
         None,
-        &crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig::default(),
+        &crate::sim::pathfinding::TerrainSpeedConfig::default(),
         &mut restored.interner,
         None,
         &mut sound_events,
@@ -790,9 +790,8 @@ fn building_anim_slot_restore_rejects_invalid_graph_before_mutation() {
             5 => {
                 sim.substrate
                     .entities
-                    .get_mut(owner)
+                    .damage_fires_mut(owner)
                     .unwrap()
-                    .damage_fires_mut()
                     .set_slot_for_test(0, Some(999));
                 SnapshotRestoreError::MissingBuildingSlotAnim {
                     owner_id: owner,
@@ -803,9 +802,8 @@ fn building_anim_slot_restore_rejects_invalid_graph_before_mutation() {
             6 => {
                 sim.substrate
                     .entities
-                    .get_mut(owner)
+                    .damage_fires_mut(owner)
                     .unwrap()
-                    .damage_fires_mut()
                     .set_slot_for_test(0, Some(anim));
                 SnapshotRestoreError::DuplicateBuildingSlotAnim {
                     anim_id: anim,
@@ -816,10 +814,22 @@ fn building_anim_slot_restore_rejects_invalid_graph_before_mutation() {
                 }
             }
             _ => {
-                let entity = sim.substrate.entities.get_mut(owner).unwrap();
-                entity.building_art.anim_slots_mut_for_test()[3] = None;
-                entity.damage_fires_mut().set_slot_for_test(0, Some(anim));
-                entity.set_category_for_test(crate::map::entities::EntityCategory::Unit);
+                sim.substrate
+                    .entities
+                    .get_mut(owner)
+                    .unwrap()
+                    .building_art
+                    .anim_slots_mut_for_test()[3] = None;
+                sim.substrate
+                    .entities
+                    .damage_fires_mut(owner)
+                    .unwrap()
+                    .set_slot_for_test(0, Some(anim));
+                sim.substrate
+                    .entities
+                    .get_mut(owner)
+                    .unwrap()
+                    .set_category_for_test(crate::map::entities::EntityCategory::Unit);
                 SnapshotRestoreError::InvalidBuildingAnimSlotOwner {
                     owner_id: owner,
                     slot: 21,
@@ -1304,16 +1314,21 @@ fn gsi_04_15_active_tube_detachment_and_exact_z_roundtrip_hash() {
     let mut entity = GameEntity::test_default(entity_id, "MTNK", "Americans", 5, 7);
     entity.position.set_z_for_test(3);
     entity.position.set_exact_z_leptons_for_test(Some(-37));
-    entity.set_low_bridge_tube_state(Some(LowBridgeTubeMovementState::for_test(
-        TubeId(9),
-        2,
-        DriveCoord {
-            x: 1_536,
-            y: 2_048,
-            z: -19,
-        },
-    )));
     sim.substrate.entities.insert(entity);
+    sim.substrate
+        .entities
+        .set_low_bridge_tube_state(
+            entity_id,
+            Some(LowBridgeTubeMovementState::for_test(
+                TubeId(9),
+                2,
+                DriveCoord {
+                    x: 1_536,
+                    y: 2_048,
+                    z: -19,
+                },
+            )),
+        );
     let status = sim
         .substrate
         .entities
@@ -1352,8 +1367,11 @@ fn gsi_04_15_active_tube_detachment_and_exact_z_roundtrip_hash() {
     assert_eq!(restored_entity.position.z(), 3);
     assert_eq!(restored_entity.position.exact_z_leptons(), Some(-37));
     assert_eq!(
-        restored_entity.low_bridge_tube_state(),
-        Some(&LowBridgeTubeMovementState::for_test(
+        restored
+            .substrate
+            .entities
+            .low_bridge_tube_state(entity_id),
+        Some(LowBridgeTubeMovementState::for_test(
             TubeId(9),
             2,
             DriveCoord {
@@ -1427,15 +1445,12 @@ fn gsi_04_07_damage_v60_air_spatial_armor_berserk_hostile_hit_iq_smoke_capture_a
     let entity_id = sim.substrate.allocate_stable_id();
     let mut aircraft =
         crate::sim::game_entity::GameEntity::test_default(entity_id, "ORCA", "AMERICANS", 11, 7);
-    aircraft = aircraft.with_air_spatial_membership_for_test(Some(143), 91);
     aircraft
         .seldom
         .crate_multipliers
         .set_armor_multiplier_for_test(crate::util::native_x87::NativeF64Bits::from_bits(
             1.5_f64.to_bits(),
         ));
-    aircraft.berserk_mut().set_active_for_test(true);
-    aircraft.berserk_mut().set_timer_for_test(-17);
     aircraft
         .seldom
         .ai_sell_repair
@@ -1451,6 +1466,13 @@ fn gsi_04_07_damage_v60_air_spatial_armor_berserk_hostile_hit_iq_smoke_capture_a
         ),
     ));
     sim.substrate.entities.insert(aircraft);
+    sim.substrate
+        .entities
+        .with_air_spatial_membership_for_test(entity_id, Some(143), 91);
+    sim.substrate.entities.set_berserk_for_test(
+        entity_id,
+        crate::sim::combat::BerserkState::for_test(true, -17),
+    );
     sim.substrate
         .entities
         .insert(crate::sim::game_entity::GameEntity::test_default(
@@ -1503,26 +1525,17 @@ fn gsi_04_07_damage_v60_air_spatial_armor_berserk_hostile_hit_iq_smoke_capture_a
     sim.scenario_rng = crate::sim::rng::SimRng::new(0);
     let expected_hash = sim.state_hash();
 
-    {
-        let entity = sim.substrate.entities.get_mut(entity_id).unwrap();
-        *entity = entity
-            .clone()
-            .with_air_spatial_membership_for_test(Some(143), 92);
-    }
+    sim.substrate
+        .entities
+        .with_air_spatial_membership_for_test(entity_id, Some(143), 92);
     assert_ne!(sim.state_hash(), expected_hash, "vector order is hashed");
-    {
-        let entity = sim.substrate.entities.get_mut(entity_id).unwrap();
-        *entity = entity
-            .clone()
-            .with_air_spatial_membership_for_test(Some(144), 91);
-    }
+    sim.substrate
+        .entities
+        .with_air_spatial_membership_for_test(entity_id, Some(144), 91);
     assert_ne!(sim.state_hash(), expected_hash, "bucket identity is hashed");
-    {
-        let entity = sim.substrate.entities.get_mut(entity_id).unwrap();
-        *entity = entity
-            .clone()
-            .with_air_spatial_membership_for_test(Some(143), 91);
-    }
+    sim.substrate
+        .entities
+        .with_air_spatial_membership_for_test(entity_id, Some(143), 91);
     assert_eq!(sim.state_hash(), expected_hash);
     sim.substrate
         .entities
@@ -1541,29 +1554,24 @@ fn gsi_04_07_damage_v60_air_spatial_armor_berserk_hostile_hit_iq_smoke_capture_a
         .set_armor_multiplier_for_test(crate::util::native_x87::NativeF64Bits::from_bits(
             1.5_f64.to_bits(),
         ));
-    sim.substrate
-        .entities
-        .get_mut(entity_id)
-        .unwrap()
-        .berserk_mut()
-        .set_timer_for_test(-18);
+    sim.substrate.entities.set_berserk_for_test(
+        entity_id,
+        crate::sim::combat::BerserkState::for_test(true, -18),
+    );
     assert_ne!(sim.state_hash(), expected_hash, "berserk timer is hashed");
-    {
-        let entity = sim.substrate.entities.get_mut(entity_id).unwrap();
-        entity.berserk_mut().set_timer_for_test(-17);
-        entity.berserk_mut().set_active_for_test(false);
-    }
+    sim.substrate.entities.set_berserk_for_test(
+        entity_id,
+        crate::sim::combat::BerserkState::for_test(false, -17),
+    );
     assert_ne!(
         sim.state_hash(),
         expected_hash,
         "berserk active byte is hashed"
     );
-    sim.substrate
-        .entities
-        .get_mut(entity_id)
-        .unwrap()
-        .berserk_mut()
-        .set_active_for_test(true);
+    sim.substrate.entities.set_berserk_for_test(
+        entity_id,
+        crate::sim::combat::BerserkState::for_test(true, -17),
+    );
     sim.substrate
         .entities
         .get_mut(entity_id)
@@ -1658,11 +1666,11 @@ fn gsi_04_07_damage_v60_air_spatial_armor_berserk_hostile_hit_iq_smoke_capture_a
         .restore_after_snapshot_load()
         .expect("damage-Smoke pointer resolves through ParticleSystemStore");
     let entity = restored.substrate.entities.get(entity_id).unwrap();
-    assert_eq!(entity.air_spatial_bucket(), Some(143));
-    assert_eq!(entity.air_spatial_enter_order(), 91);
+    assert_eq!(restored.substrate.entities.air_spatial_bucket(entity_id), Some(143));
+    assert_eq!(restored.substrate.entities.air_spatial_enter_order(entity_id), 91);
     assert_eq!(entity.armor_multiplier().bits(), 1.5_f64.to_bits());
-    assert!(entity.berserk().is_active());
-    assert_eq!(entity.berserk().timer(), -17);
+    assert!(restored.substrate.entities.berserk_is_active(entity_id));
+    assert_eq!(restored.substrate.entities.berserk(entity_id).timer(), -17);
     assert!(entity.seldom.ai_sell_repair.was_attacked_by_enemy());
     assert_eq!(entity.seldom.damage_smoke_system_id.system(), Some(2));
     assert_eq!(

@@ -146,7 +146,7 @@ fn yards(sim: &Simulation) -> usize {
 #[test]
 fn deploy_carries_the_curtain_only_when_kept_on_deploy_allows_it() {
     use crate::sim::superweapon::invulnerability::{
-        InvulnKind, apply_invulnerability, is_invulnerable,
+        InvulnKind, is_invulnerable,
     };
 
     let fixture = |vehicle_extra: &str, extra: &str| {
@@ -200,16 +200,10 @@ fn deploy_carries_the_curtain_only_when_kept_on_deploy_allows_it() {
             _ => InvulnKind::ForceShield,
         };
         let frame = sim.session.binary_frame();
-        apply_invulnerability(
-            sim.substrate.entities.get_mut(id).unwrap(),
-            frame,
-            1000,
-            kind,
-        );
-        assert!(is_invulnerable(
-            sim.substrate.entities.get(id).unwrap().invulnerability(),
-            frame
-        ));
+        sim.substrate
+            .entities
+            .apply_invulnerability(id, frame, 1000, kind);
+        assert!(is_invulnerable(sim.substrate.entities.invulnerability(id).as_ref(), frame));
         tick(&mut sim, &rules, Some(Command::DeployMcv { entity_id: id }));
         let mut yard = None;
         for _ in 0..200 {
@@ -218,20 +212,14 @@ fn deploy_carries_the_curtain_only_when_kept_on_deploy_allows_it() {
                 .substrate
                 .entities
                 .values_with_status()
-                .find(|(e, status)| !status.is_dying() && e.category() == EntityCategory::Structure)
+                .find(|(e, status)| !status.is_dying() && e.category().is_structure())
                 .map(|(e, _)| e.stable_id());
             if yard.is_some() {
                 break;
             }
         }
         let yard = yard.expect("the MCV converts");
-        let carried_state = sim
-            .substrate
-            .entities
-            .get(yard)
-            .unwrap()
-            .invulnerability()
-            .copied();
+        let carried_state = sim.substrate.entities.invulnerability(yard);
         assert_eq!(
             carried_state.is_some(),
             carried,
@@ -249,7 +237,7 @@ fn deploy_carries_the_curtain_only_when_kept_on_deploy_allows_it() {
 #[test]
 fn undeploy_carries_the_curtain_only_when_kept_on_deploy_allows_it() {
     use crate::sim::superweapon::invulnerability::{
-        InvulnKind, apply_invulnerability, is_invulnerable,
+        InvulnKind, is_invulnerable,
     };
 
     let fixture = |building_extra: &str, extra: &str| {
@@ -297,16 +285,10 @@ fn undeploy_carries_the_curtain_only_when_kept_on_deploy_allows_it() {
             _ => InvulnKind::ForceShield,
         };
         let frame = sim.session.binary_frame();
-        apply_invulnerability(
-            sim.substrate.entities.get_mut(yard).unwrap(),
-            frame,
-            1000,
-            kind,
-        );
-        assert!(is_invulnerable(
-            sim.substrate.entities.get(yard).unwrap().invulnerability(),
-            frame
-        ));
+        sim.substrate
+            .entities
+            .apply_invulnerability(yard, frame, 1000, kind);
+        assert!(is_invulnerable(sim.substrate.entities.invulnerability(yard).as_ref(), frame));
         assert!(sim.undeploy_building(
             yard,
             false,
@@ -324,13 +306,7 @@ fn undeploy_carries_the_curtain_only_when_kept_on_deploy_allows_it() {
             .find(|e| sim.interner.resolve(e.type_ref()) == "MCV")
             .expect("the yard undeploys")
             .stable_id();
-        let carried_state = sim
-            .substrate
-            .entities
-            .get(mcv)
-            .unwrap()
-            .invulnerability()
-            .copied();
+        let carried_state = sim.substrate.entities.invulnerability(mcv);
         assert_eq!(
             carried_state.is_some(),
             carried,
@@ -357,7 +333,7 @@ fn a_deployed_yard_completes_its_buildup_after_the_conversion_frame() {
             .substrate
             .entities
             .iter_with_hot()
-            .find(|(_, e, hot)| !hot.status().is_dying() && e.category() == EntityCategory::Structure)
+            .find(|(_, e, hot)| !hot.status().is_dying() && e.category().is_structure())
             .map(|(_, e, hot)| (e, hot.mission()));
         if let Some((yard, yard_mission)) = yard {
             converted.get_or_insert(frame);

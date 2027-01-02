@@ -139,12 +139,13 @@ fn aircraft_lift_notice_damage_matches_original_controls() {
         let ground_damage = bullets
             .first()
             .map_or(0, |call| call["damage"].as_i64().unwrap() as i32);
-        assert!(!sim.jumpjet_crash_impact(
+        sim.jumpjet_crash_impact(
             falling,
             &rules,
             None,
-            &mut crate::sim::world::FrameEffects::default()
-        ));
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        assert!(!sim.navigation_requests_bridges_for_test());
         assert_eq!(
             sim.substrate
                 .entities
@@ -774,7 +775,7 @@ fn crash_fixture(input: &serde_json::Value, category: EntityCategory) -> (Simula
     entity
         .crash
         .set_crashing_for_test(int(input, "crashing", 1) != 0);
-    if category == EntityCategory::Aircraft {
+    if category.is_aircraft() {
         let loco = entity.locomotor.as_mut().unwrap();
         loco.set_fly_target_height(int(input, "target_height", 1500) as i32);
         loco.fly_runtime_mut()
@@ -908,13 +909,7 @@ fn crash_spin_multiplier_scales_the_written_rates_only() {
             &rules,
             &mut crate::sim::world::FrameEffects::default(),
         ));
-        let state = sim
-            .substrate
-            .entities
-            .get(1)
-            .unwrap()
-            .rocking()
-            .expect("Crash writes the spin");
+        let state = sim.substrate.entities.rocking(1).expect("Crash writes the spin");
         (
             state.vel_sideways().to_num::<f32>(),
             state.vel_forwards().to_num::<f32>(),
@@ -993,13 +988,7 @@ fn crash_spin_multiplier_does_not_scale_a_ground_crash() {
             &rules,
             &mut crate::sim::world::FrameEffects::default(),
         ));
-        let state = sim
-            .substrate
-            .entities
-            .get(1)
-            .unwrap()
-            .rocking()
-            .expect("Crash writes the spin");
+        let state = sim.substrate.entities.rocking(1).expect("Crash writes the spin");
         (
             state.vel_sideways().to_num::<f32>(),
             state.vel_forwards().to_num::<f32>(),
@@ -1035,13 +1024,156 @@ fn crash_spin_multiplier_at_or_below_zero_skips_the_spin_and_draws() {
             &mut crate::sim::world::FrameEffects::default(),
         ));
         assert!(
-            sim.substrate.entities.get(1).unwrap().rocking().is_none(),
+            sim.substrate.entities.rocking(1).is_none(),
             "{multiplier} skips the spin state"
         );
         assert_eq!(
             sim.scenario_rng.state(),
             before,
             "{multiplier} skips all three Scenario draws"
+        );
+    }
+}
+
+/// Two retail-like Jumpjets shot down in the air: `ZEP` as the Kirov, `DISK`
+/// as the Floating Disc, the only retail type with `TiltCrashJumpjet=yes`.
+fn jumpjet_crash_rules(phobos: bool) -> RuleSet {
+    let jumpjet = "Strength=300\nArmor=light\nSpeed=8\nROT=5\nSight=8\nCrashable=yes\n\
+         JumpJet=yes\nBalloonHover=yes\nJumpjetSpeed=20\nJumpjetClimb=20\n\
+         JumpjetHeight=1000\nJumpjetCrash=20\nMovementZone=Fly\nSpeedType=Winged\n\
+         Locomotor={92612C46-F71F-11d1-AC9F-006008055BB5}\n";
+    let mut rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&format!(
+        "[VehicleTypes]\n0=ZEP\n1=DISK\n[ZEP]\n{jumpjet}[DISK]\n{jumpjet}TiltCrashJumpjet=yes\n\
+         [Warheads]\n0=WH\n[WH]\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+    )))
+    .unwrap();
+    for kind in ["ZEP", "DISK"] {
+        rules.supply_loaded_voxel_for_test(kind);
+    }
+    rules.set_phobos_for_test(phobos);
+    rules
+}
+
+/// Phobos draws whatever angles a Jumpjet has, so it stops the crash spin of a
+/// type without `TiltCrashJumpjet=` instead. The original turns the angles of
+/// every type and draws only the Floating Disc's.
+#[test]
+fn phobos_keeps_a_falling_jumpjet_level_unless_its_type_tilts() {
+    use crate::sim::command::{Command, CommandEnvelope};
+    use crate::sim::world::path_grid_snapshot;
+
+    for (phobos, kind, spins) in [
+        (false, "ZEP", true),
+        (false, "DISK", true),
+        (true, "ZEP", false),
+        (true, "DISK", true),
+    ] {
+        let label = format!("{kind} phobos={phobos}");
+        let rules = jumpjet_crash_rules(phobos);
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 1);
+        let id = sim
+            .spawn_object(kind, "Americans", 10, 10, 64, &rules)
+            .expect("spawn");
+        let owner = sim.substrate.entities.get(id).unwrap().owner();
+        let mut step = |sim: &mut Simulation, orders: &[CommandEnvelope]| {
+            let grid = path_grid_snapshot(&sim.map.path_grid);
+            assert!(
+                sim.advance_tick(orders, Some(&rules), grid.as_deref(), None, 67)
+                    .frame_committed
+            );
+        };
+        let height = |sim: &Simulation| {
+            let entity = sim.substrate.entities.get(id).unwrap();
+            crate::sim::movement::ground_pose::position_world_coord(&entity.position).z
+        };
+        let order = CommandEnvelope::new(
+            owner,
+            sim.session.tick() + 1,
+            Command::Move {
+                entity_id: id,
+                target_rx: 20,
+                target_ry: 10,
+            },
+        );
+        step(&mut sim, &[order]);
+        for _ in 0..200 {
+            if height(&sim) > 800 {
+                break;
+            }
+            step(&mut sim, &[]);
+        }
+        assert!(height(&sim) > 800, "{label}: airborne");
+        assert_eq!(sim.substrate.entities.rocking_angles_native(id), [0.0; 2]);
+
+        let warhead = sim.interner.intern("WH");
+        sim.commit_direct_damage_receiver(
+            &rules,
+            None,
+            crate::sim::combat::EntityDamageEvent::direct_receiver(
+                id,
+                1000,
+                0,
+                crate::sim::combat::RAD_NO_ATTACKER,
+                None,
+                warhead,
+                crate::sim::combat::ReceiverCallFlags {
+                    ignore_defenses: false,
+                    arg6: false,
+                },
+            ),
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        assert!(
+            sim.substrate.entities.get(id).unwrap().crash.is_crashing(),
+            "{label}"
+        );
+        let mut tilts = Vec::new();
+        for _ in 0..600 {
+            step(&mut sim, &[]);
+            if !sim
+                .substrate
+                .entities
+                .status(id)
+                .is_some_and(|status| status.is_object_alive())
+            {
+                break;
+            }
+            tilts.push(sim.substrate.entities.rocking_angles_native(id));
+        }
+        assert!(
+            (10..600).contains(&tilts.len()),
+            "{label}: it falls and lands"
+        );
+        assert_eq!(
+            tilts.iter().any(|&angles| angles != [0.0; 2]),
+            spins,
+            "{label}: {tilts:?}"
+        );
+    }
+}
+
+/// The check at `0x0070B649` alone: it asks for the crash, the locomotor and
+/// the type key.
+#[test]
+fn phobos_stops_only_a_crashing_jumpjets_spin() {
+    use crate::rules::locomotor_type::LocomotorKind;
+
+    let rules = jumpjet_crash_rules(true);
+    for (kind, locomotor, crashing, stops) in [
+        ("ZEP", LocomotorKind::Jumpjet, true, true),
+        ("DISK", LocomotorKind::Jumpjet, true, false),
+        ("ZEP", LocomotorKind::Jumpjet, false, false),
+        ("ZEP", LocomotorKind::Fly, true, false),
+    ] {
+        let mut entity =
+            crate::sim::game_entity::GameEntity::test_default(1, kind, "Americans", 10, 10);
+        entity.locomotor = Some(LocomotorState::for_test_kind(locomotor));
+        entity.crash.set_crashing_for_test(crashing);
+        assert_eq!(
+            crate::sim::rocking::phobos_stops_crash_spin(&entity, rules.object(kind).unwrap()),
+            stops,
+            "{kind} {locomotor:?} crashing={crashing}"
         );
     }
 }

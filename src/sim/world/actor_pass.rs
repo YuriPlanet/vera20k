@@ -78,7 +78,7 @@ fn stationary_refuses_strength(
     if hp < object.strength
         && (view.healing.due()
             || entities.estimated_health_at(slot).get() != hp
-            || entity.behind_anim().is_some()
+            || entities.rare_links_at(slot).behind_anim.is_some()
             || view.rules.ares()
             || entity
                 .seldom
@@ -96,7 +96,7 @@ fn stationary_refuses_strength(
         // RateDown can even wind up a stationary vehicle with no target.
         || (object.is_gattling
             && (object.gattling_stages.rate_down() < 0
-                || *entity.gattling() != Default::default()))
+                || *entities.gattling_at(slot) != Default::default()))
 }
 
 /// A held mover passed `stationary_move` when it was parked. On a healing
@@ -153,27 +153,28 @@ fn stationary_move(
     {
         return None;
     }
+    let in_tube = entities.active_tube_at(slot).is_some();
     let entity = entities.get_slot(slot)?;
     let nav = &entity.navigation;
     if nav.destination_setter_owed()
         || nav.nav_com().is_none()
         || entity.ai_frozen(status)
-        || entity.active_tube().is_some()
+        || in_tube
         || entity.is_tethered()
         || entity.pending_entry().is_some()
         || entity.is_falling_down()
         || entity.sinking().is_active()
         || entity.is_unit_follower()
         || entity.unit_follower().is_some()
-        || entity.cloak().is_some()
+        || entities.cloak(entity.stable_id()).is_some()
         || entity.capture_manager().is_some()
         || world.spawn_managers.get(entity.stable_id()).is_some()
-        || entity.invulnerability().is_some()
-        || entity.berserk().is_active()
+        || entities.invulnerability_at(slot).is_some()
+        || entities.berserk_is_active_at(slot)
         || entity.veterancy.rank_changed()
-        || entity.parasite().is_infested()
-        || entity.voxel_recoil_moves()
-        || crate::sim::rocking::updates(entity)
+        || entities.parasite_at(slot).is_infested()
+        || entities.voxel_recoil_moves_at(slot)
+        || entities.rocking_updates_at(slot)
     {
         return None;
     }
@@ -536,16 +537,10 @@ mod tests {
             for (stage, value, sound) in [(1, 0, false), (0, 3, false), (0, 0, true)] {
                 sim.substrate
                     .entities
-                    .get_mut(id)
-                    .unwrap()
-                    .set_gattling(GattlingState::from_fields(stage, value, sound));
+                    .set_gattling(id, GattlingState::from_fields(stage, value, sound));
                 assert!(!waits(&sim));
             }
-            sim.substrate
-                .entities
-                .get_mut(id)
-                .unwrap()
-                .set_gattling(Default::default());
+            sim.substrate.entities.set_gattling(id, Default::default());
             assert!(waits(&sim));
         }
         for request in [

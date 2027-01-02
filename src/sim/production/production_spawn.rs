@@ -20,7 +20,7 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
@@ -288,7 +288,9 @@ impl Simulation {
     /// Per_Cell_Process's factory clearance, CloakingTick's destination
     /// exclusion, `UnitClass::Is_Ready_To_Commence`'s contact read
     /// (`0x0074433C`) and [`Self::unit_in_contact_war_factory`] ask it.
-    pub(crate) fn is_weapons_factory(&self, id: u64, rules: &RuleSet) -> bool {
+    /// A read-only native mechanism query; external views still gate the
+    /// identity of the factory by their observation contract.
+    pub fn is_weapons_factory(&self, id: u64, rules: &RuleSet) -> bool {
         is_weapons_factory(&self.substrate.entities, &self.interner, id, rules)
     }
 }
@@ -302,7 +304,7 @@ impl Simulation {
 /// `TemporalClass::CanWarpTarget` (`0x0071AE50`), the Chrono Warp
 /// (`SuperClass::Launch 0x006CC7BC..0x006CC858`) and the locomotor imbue
 /// (`0x0046953E..0x004695E6`).
-pub(crate) fn unit_in_contact_war_factory(
+pub fn unit_in_contact_war_factory(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
     interner: &crate::sim::intern::StringInterner,
@@ -322,7 +324,7 @@ pub(crate) fn unit_war_factory_contact(
     rules: &RuleSet,
 ) -> Option<u64> {
     let unit = entities.get(id)?;
-    if unit.category() != crate::map::entities::EntityCategory::Unit {
+    if !unit.category().is_unit() {
         return None;
     }
     unit.seldom.radio_contacts.slot(0).filter(|&contact| {
@@ -343,7 +345,7 @@ pub(crate) fn is_weapons_factory(
     rules: &RuleSet,
 ) -> bool {
     entities.get(id).is_some_and(|building| {
-        building.category() == crate::map::entities::EntityCategory::Structure
+        building.category().is_structure()
             && entity_object_type(interner, building, rules)
                 .is_some_and(|object| object.weapons_factory)
     })

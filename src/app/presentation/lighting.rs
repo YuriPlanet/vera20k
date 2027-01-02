@@ -664,10 +664,11 @@ fn viewer_bucket(
 ///
 /// Read only: no simulation state, timer, RNG or detach is written.
 ///
-/// RESIDUAL: the `AnimClass_Draw_TintColor` hook (`0x00423420`) also applies
-/// the owner's custom tint to an owner-attached animation; building slot anims
-/// already take it, ordinary attached anims (AttachEffect and parachutes) do
-/// not yet.
+/// The Phobos `AnimClass_Draw_TintColor` hook (`0x00423420`) applies custom
+/// tint only to a building's slot animation (building custom tint, handled in
+/// `shp.rs`) and a Unit's `DeployAnim` (Unit custom tint, handled in
+/// `overlays.rs`). Ordinary animations, including AttachEffect and parachute
+/// animations, take no owner custom tint in Phobos.
 pub(crate) fn attach_effect_tint(
     entity: &crate::app::presentation::frame::ObjectRecord,
     simulation: &Simulation,
@@ -736,19 +737,53 @@ pub(crate) fn attach_effect_tint(
     (word, intensity)
 }
 
+/// Phobos `TechnoTypeExt::Tint`: the type's own tint, applied first by
+/// `TechnoExt::UpdateTintValues` (`Body.Update.cpp:1326..1330`) before
+/// AttachEffect and shield tints. The values stay read while Phobos is off,
+/// so the switch gates them here. Read only: no simulation state is written.
+fn techno_type_tint(
+    entity: &crate::app::presentation::frame::ObjectRecord,
+    simulation: &Simulation,
+    rules: &RuleSet,
+) -> (u16, i32) {
+    if !rules.phobos() {
+        return (0, 0);
+    }
+    let Some(tint) = simulation
+        .interner()
+        .object_type(entity.type_ref(), rules)
+        .map(|object| object.phobos_tint)
+    else {
+        return (0, 0);
+    };
+    if !tint.enabled() {
+        return (0, 0);
+    }
+    let bucket = viewer_bucket(entity, simulation);
+    if !tint.visible_to_houses.contains(bucket) {
+        return (0, 0);
+    }
+    (rgb565_word(tint.color), (tint.intensity * 1000.0) as i32)
+}
+
 /// The custom tint `TechnoExt::UpdateTintValues` aggregates from every owner:
-/// Phobos shields and AttachEffects, the simulation module's tint for every
-/// viewer, then client decorations on this screen (appendices 7.2 and 7.10). Each owner ORs in its RGB565
-/// word and adds its intensity, as one more AttachEffect would.
+/// the TechnoType's own `Tint.*`, AttachEffects, shields, the simulation
+/// module's tint for every viewer, then client decorations on this screen
+/// (appendices 7.2 and 7.10). Each owner ORs in its RGB565 word and adds its
+/// intensity, as one more AttachEffect would.
 pub(crate) fn custom_tint(
     entity: &crate::app::presentation::frame::ObjectRecord,
     simulation: &Simulation,
     rules: &RuleSet,
 ) -> (u16, i32) {
-    let base = shield_tint(entity, simulation, rules);
+    let base = techno_type_tint(entity, simulation, rules);
     let base = {
         let (effect_word, effect_intensity) = attach_effect_tint(entity, simulation, rules);
         (base.0 | effect_word, base.1 + effect_intensity)
+    };
+    let base = {
+        let (shield_word, shield_intensity) = shield_tint(entity, simulation, rules);
+        (base.0 | shield_word, base.1 + shield_intensity)
     };
     let base = with_module_tint(base, entity.module_tint());
     with_module_tint(base, entity.local_look().tint)
@@ -866,7 +901,7 @@ pub(crate) fn phobos_deploying_anim_unit<'a>(
         return None;
     }
     let unit = frame.object(anim.owner_entity()?)?;
-    (unit.category() == crate::map::entities::EntityCategory::Unit
+    (unit.category().is_unit()
         && unit.details().deployment == Some(anim.stable_id()))
     .then_some(unit)
 }
@@ -901,14 +936,14 @@ pub(crate) fn has_non_additive_effect_light(
         if curtained {
             return true;
         }
-        if entity.category() == crate::map::entities::EntityCategory::Structure
+        if entity.category().is_structure()
             && entity.place.airstrike_tint_active
         {
             return true;
         }
     }
     if voxel {
-        let is_unit = entity.category() == crate::map::entities::EntityCategory::Unit;
+        let is_unit = entity.category().is_unit();
         if entity.offline
             || (is_unit && rules.is_some_and(|r| r.ares()) && entity.emp_remaining() > 0)
         {
@@ -1140,9 +1175,9 @@ fn techno_effect_light_at(
         tint,
         light,
         TintLightState {
-            building: entity.category() == crate::map::entities::EntityCategory::Structure,
+            building: entity.category().is_structure(),
             custom_before_effects: matches!(draw, TechnoDraw::Voxel)
-                && entity.category() != crate::map::entities::EntityCategory::Unit,
+                && !entity.category().is_unit(),
             flashed: entity.flashed,
             curtain: entity.details().invulnerability.as_ref(),
             curtain_extra,
@@ -1150,7 +1185,7 @@ fn techno_effect_light_at(
             // Native `UpdateAirstrikeTint` advances only a Structure; a marked
             // non-building target keeps its colour word but no tint stage.
             airstrike_active: airstrike_active
-                && entity.category() == crate::map::entities::EntityCategory::Structure,
+                && entity.category().is_structure(),
             frame,
             custom_intensity,
         },
@@ -1283,8 +1318,8 @@ pub(crate) fn unit_voxel_effect_light(
 ) -> ([f32; 3], crate::render::palette_light::PaletteLight) {
     let mut light = light;
     let category = entity.category();
-    if category == crate::map::entities::EntityCategory::Unit
-        || category == crate::map::entities::EntityCategory::Aircraft
+    if category.is_unit()
+        || category.is_aircraft()
     {
         // Unit73BF95 and Aircraft706786 OR the custom shield tint into the
         // class word after their curtain/berserk arms. Phobos turns those arms
@@ -1296,12 +1331,12 @@ pub(crate) fn unit_voxel_effect_light(
                 phobos_techno_colour_word(
                     entity,
                     rules,
-                    category == crate::map::entities::EntityCategory::Unit,
+                    category.is_unit(),
                     false,
                     frame,
                 ) | custom
             } else {
-                let class = if category == crate::map::entities::EntityCategory::Unit {
+                let class = if category.is_unit() {
                     let curtain = if crate::sim::superweapon::invulnerability::is_invulnerable(
                         entity.details().invulnerability.as_ref(),
                         frame,
@@ -1326,7 +1361,7 @@ pub(crate) fn unit_voxel_effect_light(
         });
         light = light.with_colour_word(light.colour_word() | word);
     }
-    if category == crate::map::entities::EntityCategory::Unit
+    if category.is_unit()
         && rules.is_some_and(|rules| rules.ares())
     {
         use crate::rules::ares_cloak_power::DeactivateDim;
@@ -1465,6 +1500,94 @@ fn phobos_techno_colour_word(
 /// extends that word to every marked Techno through `GetTintColor`; a
 /// non-building target has no `+0x294` link, so the frame reads its serialized
 /// `AirstrikeTargetingMe` owner directly.
+/// The active `PaintballState` look of an object, when its host is alive, not
+/// berserk and not under an active Iron Curtain/Force Shield.
+fn paintball_look<'a>(
+    entity: &'a crate::app::presentation::frame::ObjectRecord,
+    sim: &Simulation,
+) -> Option<&'a crate::sim::kratos_attach_effect::KratosAePaintballLook> {
+    let look = entity.details().paintball.as_ref()?;
+    if entity.berserk
+        || crate::sim::superweapon::invulnerability::is_invulnerable(
+            entity.details().invulnerability.as_ref(),
+            sim.session().binary_frame(),
+        )
+    {
+        return None;
+    }
+    Some(look)
+}
+
+/// `TechnoStatus::DrawSHP_Paintball`/`DrawVXL_Paintball` colour override:
+/// while active and not berserk/iron-curtained, `Paintball` replaces the
+/// draw's RGB565 word with `Color2`. `IsHouseColor` resolves `pAEHouse` first
+/// and the host owner second through `HouseClass::LaserColor`, the same
+/// mapping as `house_laser_rgb` (`House+0x56FC`).
+pub(crate) fn paintball_colour_word(
+    entity: &crate::app::presentation::frame::ObjectRecord,
+    sim: &Simulation,
+    rules: &RuleSet,
+    house_colors: Option<&crate::map::houses::HouseColorMap>,
+) -> Option<u16> {
+    let look = paintball_look(entity, sim)?;
+    if !look.change_color {
+        return None;
+    }
+    if !look.is_house_color {
+        return Some(look.color_rgb565);
+    }
+    Some(look.house_color_rgb565(Some(entity.owner()), |house| {
+        let name = sim.interner().resolve(house);
+        if !sim.session().uses_campaign_world()
+            && (name.eq_ignore_ascii_case("Neutral") || name.eq_ignore_ascii_case("Special"))
+        {
+            return [0xFF; 3];
+        }
+        let index = house_colors
+            .and_then(|colors| {
+                colors.get(name).copied().or_else(|| {
+                    colors
+                        .iter()
+                        .find(|(candidate, _)| candidate.eq_ignore_ascii_case(name))
+                        .map(|(_, &color)| color)
+                })
+            })
+            .unwrap_or(crate::rules::house_colors::NO_REMAP);
+        crate::render::palette_light::house_laser_rgb(&rules.house_color_ramps, index)
+    }))
+}
+
+/// `GetBright(bright, Multiplier)` (`CastEx.h:131..147`): multiply the
+/// drawing's brightness scalar by `Paintball.BrightMultiplier`, clamped to
+/// 0..2000 and truncated.
+pub(crate) fn paintball_brightness_multiplier(
+    entity: &crate::app::presentation::frame::ObjectRecord,
+    sim: &Simulation,
+) -> Option<f32> {
+    let look = paintball_look(entity, sim)?;
+    (look.change_bright && look.bright_multiplier != 1.0).then_some(look.bright_multiplier)
+}
+
+/// Applies Paintball's colour word override and brightness multiplier to a
+/// finished SHP/VXL palette light.
+pub(crate) fn apply_paintball_light(
+    entity: &crate::app::presentation::frame::ObjectRecord,
+    sim: &Simulation,
+    rules: &RuleSet,
+    house_colors: Option<&crate::map::houses::HouseColorMap>,
+    mut light: crate::render::palette_light::PaletteLight,
+) -> crate::render::palette_light::PaletteLight {
+    if let Some(word) = paintball_colour_word(entity, sim, rules, house_colors) {
+        light = light.with_colour_word(word);
+    }
+    if let Some(multiplier) = paintball_brightness_multiplier(entity, sim) {
+        let scaled =
+            (f64::from(light.brightness()) * f64::from(multiplier)).clamp(0.0, 2000.0) as i32;
+        light = light.with_brightness(scaled);
+    }
+    light
+}
+
 pub(crate) fn shp_colour_word(
     entity: &crate::app::presentation::frame::ObjectRecord,
     sim: &Simulation,
@@ -1508,7 +1631,7 @@ pub(crate) fn shp_colour_word(
                 phobos_techno_colour_word(
                     entity,
                     rules,
-                    entity.category() == crate::map::entities::EntityCategory::Unit,
+                    entity.category().is_unit(),
                     shrouded,
                     sim.session().binary_frame(),
                 )

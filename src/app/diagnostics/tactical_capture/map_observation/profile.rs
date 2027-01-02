@@ -51,7 +51,7 @@ pub(super) struct MapPresentationProfile {
     /// `HdRadar=`: optional, off when absent.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) hd_radar: bool,
-    /// `SmoothSidebar=`: optional, off when absent.
+    /// Opt in to the smoothing used in play. Omit for a native reference.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) smooth_sidebar: bool,
     /// Optional mouse-wheel view distance (`MouseWheelZoom=`), as the
@@ -850,6 +850,7 @@ impl MapCaptureProfile {
                         | Command::SellBuilding { .. }
                         | Command::LaunchSuperWeapon { .. }
                         | Command::TogglePrimaryFactory { .. }
+                        | Command::HandOver { .. }
                 ),
                 "command is outside the map observation's ordinary order coverage"
             );

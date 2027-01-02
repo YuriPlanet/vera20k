@@ -18,7 +18,7 @@ impl GameEntity {
     ) -> bool {
         Self::under_emp(
             self.attachments().emp.remaining(),
-            (self.category() == crate::map::entities::EntityCategory::Unit)
+            (self.category().is_unit())
                 .then_some(unit_death_counter.get()),
         )
     }
@@ -43,6 +43,13 @@ impl GameEntity {
     pub fn set_emp_remaining_for_test(&mut self, remaining: i32) {
         if self.attachments().emp.remaining() != remaining {
             self.attachments_mut().emp.run_for(remaining);
+        }
+    }
+    /// Kratos `ImmuneEffect::ImmuneLogic`: `Immune.EMP=yes` writes the
+    /// Techno EMP lock counter to zero on every active frame.
+    pub fn clear_kratos_ae_emp_lock(&mut self) {
+        if self.attachments().emp.remaining() != 0 {
+            self.attachments_mut().emp.run_for(0);
         }
     }
     pub fn emp_sparkle(&self) -> Option<u64> {

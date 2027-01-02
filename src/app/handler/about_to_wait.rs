@@ -20,6 +20,33 @@ impl App {
         if self.about_to_wait_service_tick(event_loop) {
             return;
         }
+        // A desktop startup error is shown in its own modal window; while it
+        // is open the hidden game window must not render or service itself.
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        if self.shell_capture.is_none()
+            && self.hidden_run.is_none()
+            && let Some(state) = self.state.as_mut()
+            && crate::app::startup_popup::drive(state, event_loop)
+        {
+            return;
+        }
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        if self.shell_capture.is_none()
+            && self.hidden_run.is_none()
+            && let Some(state) = self.state.as_mut()
+            && (state.platform.dashboard_is_open() || state.match_state.cheat_panel().gifts_enabled())
+        {
+            let in_game = matches!(state.frontend.chrome.screen(), GameScreen::InGame)
+                && !state.exit.saying_goodbye();
+            state.platform.drive_dashboard(
+                event_loop,
+                state.match_state.cheat_panel_mut(),
+                &state.renderer,
+                &mut state.audio,
+                state.settings.color_vision_matrix(),
+                in_game,
+            );
+        }
         let shell_scroll_wake = match self.about_to_wait_services(event_loop) {
             ServiceWake::Return => return,
             ServiceWake::Wake(wake) => wake,
@@ -35,6 +62,18 @@ impl App {
             return;
         }
         self.about_to_wait_render(event_loop, shell_scroll_wake);
+        // A hidden spawn window with a test screen (`spawn_screen`) goes a
+        // visible window's way, but no RedrawRequested comes to it: the draw
+        // asked for above runs here.
+        if let Some(state) = self.state.as_mut()
+            && state.external_launch.screen().is_some()
+            && (state.platform.frame_pacer.render_deferred()
+                || state.platform.redraw_gate.next_pass(Instant::now())
+                    == crate::app::match_runtime::redraw_gate::NextPass::Draw)
+        {
+            event_loop.set_control_flow(ControlFlow::Poll);
+            self.window_event_redraw(event_loop);
+        }
     }
 
     /// Returns true when the event-loop pass must stop here.
@@ -222,6 +261,20 @@ impl App {
         {
             return ServiceWake::Return;
         }
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        if self.shell_capture.is_none()
+            && self.hidden_run.is_none()
+            && !state.platform.capture.running()
+            && !Self::invisible_spawn_window(&state.platform, &state.external_launch)
+        {
+            self.discord_presence.update(
+                state.settings.discord_presence(),
+                &state.frontend,
+                &state.match_state,
+                &state.maps,
+                &state.strings,
+            );
+        }
         Self::follow_window_full_screen(
             &mut state.platform,
             &state.config,
@@ -375,17 +428,6 @@ impl App {
                 &mut state.saved_games,
                 &mut state.audio.sfx_player,
             ),
-            crate::app::shell_mods::poll_mod_files(
-                &state.platform.window,
-                &state.renderer,
-                &mut state.shell_art,
-                &mut state.frontend.main_menu,
-                &mut state.frontend.mods,
-                &mut state.dialogs,
-                &state.process_assets,
-                &state.strings,
-                &state.settings,
-            ),
             #[cfg(any(
                 windows,
                 target_os = "macos",
@@ -417,7 +459,7 @@ impl App {
             Self::campaign_score_animation_deadline(&state.shell_art, &state.frontend),
         ];
         // Captures and hidden runs replay sealed input: they never read
-        // the library, the login page's counts or the map pictures, no
+        // the libraries, the login page's counts or the map pictures, no
         // box tells them of a mod, and they never check for an update.
         let live_deadline = if live {
             [
@@ -434,6 +476,12 @@ impl App {
                     &state.settings,
                 ),
                 Self::about_to_wait_poll_mods(state),
+                crate::app::shell_get_mods::poll_get_mods(
+                    &state.platform.window,
+                    state.config.game_config(),
+                    &mut state.frontend.mods,
+                    &mut state.dialogs,
+                ),
                 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
                 Self::poll_updater(state),
             ]
@@ -458,12 +506,13 @@ impl App {
             .is_some_and(|state| !state.renderer.gpu.has_surface())
         {
             let state = self.state.as_mut().expect("checked initialized app");
-            let wake = if Self::match_runs_while_hidden(
+            let match_running = Self::match_runs_while_hidden(
                 &state.platform,
                 &state.frontend,
                 &state.movie_player,
                 &state.match_state,
-            ) {
+            );
+            let wake = if match_running {
                 if Self::service_match_runtime(state, event_loop, true, true, false).quit_requested
                 {
                     return true;
@@ -478,6 +527,13 @@ impl App {
             let flow = if crate::app::input::ime::keyboard_active(state) {
                 ControlFlow::Poll
             } else {
+                // No surface and no running match: the loop is sleeping even
+                // when a bounded service deadline wakes it later.
+                if !match_running {
+                    crate::util::observability::set_background_phase(
+                        crate::util::observability::Phase::Sleeping,
+                    );
+                }
                 wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil)
             };
             event_loop.set_control_flow(flow);
@@ -613,7 +669,9 @@ impl App {
         {
             state.platform.frame_pacer.clear_render_continuation();
         }
-        if Self::invisible_spawn_window(&state.platform, &state.external_launch) {
+        if state.external_launch.screen().is_none()
+            && Self::invisible_spawn_window(&state.platform, &state.external_launch)
+        {
             // An invisible window receives no RedrawRequested; drive the
             // same frame directly, as the hidden capture drivers do. It
             // stands for a visible window, so a still picture is probed.
@@ -771,7 +829,11 @@ impl App {
             // window event (including the un-occlude edge). The shell's
             // services still wake it, so a lobby, a LAN room or a Quick
             // Match search keeps answering while the player is in
-            // another window.
+            // another window. A bounded service deadline is still a sleep,
+            // not a stalled frame loop.
+            crate::util::observability::set_background_phase(
+                crate::util::observability::Phase::Sleeping,
+            );
             event_loop.set_control_flow(
                 shell_scroll_wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil),
             );

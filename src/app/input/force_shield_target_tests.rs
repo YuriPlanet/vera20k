@@ -89,7 +89,7 @@ fn pointer_admission_matches_original_action_and_release() {
             other => panic!("unexpected native Super kind {other}"),
         };
         let before = sim.state_hash();
-        let accepted = super_weapon_pointer_target_is_valid(&sim, viewer, kind, picked);
+        let accepted = super_weapon_pointer_target_is_valid(&sim, false, viewer, kind, picked);
         assert_eq!(
             accepted,
             row["expected"]["event_count"] == 1,
@@ -112,7 +112,13 @@ fn pointer_admission_rechecks_directional_alliance_after_arming() {
         "target_kind": 6, "target_owner": 1, "local_allies": 0, "target_allies": 0
     }));
     let admitted = |sim: &Simulation| {
-        super_weapon_pointer_target_is_valid(sim, viewer, SuperWeaponKind::ForceShield, picked)
+        super_weapon_pointer_target_is_valid(
+            sim,
+            false,
+            viewer,
+            SuperWeaponKind::ForceShield,
+            picked,
+        )
     };
     assert!(!admitted(&sim));
     sim.house_alliances_mut_for_test()
@@ -139,6 +145,30 @@ fn pointer_admission_rechecks_directional_alliance_after_arming() {
 }
 
 #[test]
+fn ares_asks_the_players_own_alliance() {
+    for (local, target, stock, ares) in [
+        (0, 0, false, false),
+        (2, 0, false, true),
+        (0, 1, true, false),
+        (2, 1, true, true),
+    ] {
+        let (sim, viewer, picked) = pointer_scene(&serde_json::json!({
+            "target_kind": 6, "target_owner": 1, "local_allies": local, "target_allies": target
+        }));
+        let admitted = |ares| {
+            super_weapon_pointer_target_is_valid(
+                &sim,
+                ares,
+                viewer,
+                SuperWeaponKind::ForceShield,
+                picked,
+            )
+        };
+        assert_eq!((admitted(false), admitted(true)), (stock, ares));
+    }
+}
+
+#[test]
 fn stock_command_target_check_remains_separate_from_pointer_gate() {
     let ini = crate::rules::ini_parser::IniFile::from_str(
         "[SuperWeaponTypes]\n0=Shield\n[Shield]\nType=ForceShield\nAction=ForceShield\n",
@@ -149,6 +179,7 @@ fn stock_command_target_check_remains_separate_from_pointer_gate() {
     let shield = sim.intern("Shield");
     assert!(!super_weapon_pointer_target_is_valid(
         &sim,
+        false,
         viewer,
         SuperWeaponKind::ForceShield,
         None

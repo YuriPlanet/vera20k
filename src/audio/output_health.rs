@@ -37,10 +37,40 @@ pub fn parse_choice(saved: &str) -> Option<DeviceId> {
     saved.parse().ok()
 }
 
+/// The host every output asks for its device first.
+fn host() -> rodio::cpal::Host {
+    #[cfg(all(windows, any(test, feature = "test-support")))]
+    keep_enumerator_alive();
+    rodio::cpal::default_host()
+}
+
+/// cpal makes WASAPI's device enumerator once for the process, but only the
+/// thread that asked first keeps COM loaded for it. In the game that is no
+/// matter: the main thread holds COM until it exits. A test's thread ends with
+/// its test, and the next test to ask would call into an enumerator that is
+/// gone. So in tests the first to ask is a thread that never ends.
+/// <https://github.com/RustAudio/cpal/issues/1302>
+#[cfg(all(windows, any(test, feature = "test-support")))]
+fn keep_enumerator_alive() {
+    static KEPT: std::sync::Once = std::sync::Once::new();
+    KEPT.call_once(|| {
+        let (asked, wait) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            drop(rodio::cpal::default_host().default_output_device());
+            let _ = asked.send(());
+            loop {
+                std::thread::park();
+            }
+        });
+        // An error means that thread panicked; the caller then asks for itself.
+        let _ = wait.recv();
+    });
+}
+
 /// The device an output on `choice` should play on: the picked one while the
 /// host has it, else the system default.
 fn target_device(choice: Option<&DeviceId>) -> Option<Device> {
-    let host = rodio::cpal::default_host();
+    let host = host();
     choice
         .and_then(|id| host.device_by_id(id))
         .or_else(|| host.default_output_device())
@@ -86,7 +116,7 @@ fn output_device(device: &Device) -> Option<OutputDevice> {
 /// the system default. Read when Options opens and once a second while it is
 /// open.
 pub fn list_outputs() -> (Vec<OutputDevice>, Option<OutputDevice>) {
-    let host = rodio::cpal::default_host();
+    let host = host();
     let devices = host
         .output_devices()
         .map(|devices| {
@@ -295,6 +325,20 @@ impl OutputHealth {
 #[cfg(all(test, tests_audio))]
 mod tests {
     use super::*;
+
+    /// Each test asks from a thread of its own, and the first to ask may end
+    /// before the next one does.
+    #[cfg(windows)]
+    #[test]
+    fn devices_can_be_asked_for_after_the_first_thread_to_ask_ended() {
+        for _ in 0..16 {
+            let asked = std::thread::spawn(|| {
+                target_id(None);
+                list_outputs();
+            });
+            assert!(asked.join().is_ok());
+        }
+    }
 
     #[test]
     fn a_lost_device_asks_for_a_reopen_once_per_retry_period() {

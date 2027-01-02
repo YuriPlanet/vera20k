@@ -1,18 +1,12 @@
 import './styles.css';
 import './features/play.css';
 import './features/socialDock.css';
+import './features/startupChooser.css';
 import {
-  DEFAULT_AUDIO_CUE_EVENTS,
-  DEFAULT_ENGINE_SETTINGS,
-  cancelQuickMatchQueue,
-  configureDiscordRpc,
   detectInstall,
   fetchLobbyStats,
-  fetchLobbyStatus,
-  getDiscordRpcStatus,
   getEngineStatus,
   isTauriRuntime,
-  joinLobbyRoom,
   loadConfig,
   onDeepLink,
   onEngineExited,
@@ -32,7 +26,6 @@ import {
   sendLobbyCommand,
   takePendingDeepLinks,
   type DeepLinkAction,
-  type RetailArchiveStatus,
 } from './backend/tauriBridge';
 import { createAudioAndPresenceController } from './controllers/audioAndPresenceController';
 import { createEngineController } from './controllers/engineController';
@@ -43,9 +36,9 @@ import {
 } from './controllers/fileDropAndStartupController';
 import { createOnlineController, type LiveTickDirtyFlags } from './controllers/onlineController';
 import { createRoomActions, onlineSeqRuntime } from './controllers/roomActions';
+import { createStartupChooserController } from './controllers/startupChooserController';
 import { createUpdatesController } from './controllers/updatesController';
 import { initSpinningEarth, type EarthController } from './earth/spinningEarth';
-import { clampAudioVolume } from './features/audioCues';
 import { normalizeAvatarId, saveLocalPreviewAvatarId } from './features/avatars';
 import {
   captureOpenColorPicker,
@@ -58,27 +51,19 @@ import {
   installCustomSelects,
   restoreOrCloseCustomSelect,
 } from './features/customSelect';
-import { saveLocalRecentMaps } from './features/mapLibraryTools';
-import { DEFAULT_MENU_MUSIC_VOLUME, clampMenuMusicVolume } from './features/menuMusic';
 import { resolvePageRecipient } from './features/onlineCompat';
 import type { PreflightBannerHandlers, PreflightEngineSnapshot } from './features/preflight';
-import {
-  DEFAULT_RMG_ADVANCED,
-  RMG_HISTORY_MAX,
-  normalizeTranslateLang,
-  parseChatCommand,
-} from './features/rmgAndChat';
+import { normalizeTranslateLang, parseChatCommand } from './features/rmgAndChat';
 import type { SettingsTab } from './features/settingsModal';
 import { updateLiveDownloadProgressDom } from './features/updateModal';
-import { detectSystemUiLang, normalizeUiLang, type UiLang } from './i18n/translations';
+import { normalizeUiLang, type UiLang } from './i18n/translations';
 import type { ChatMessage, HostMapDraft } from './state/catalog';
-import { hydrateSkirmishSetup, persistConfig, recordRecentMap } from './state/persistence';
-import { hydratePreferences, isPage, pages } from './state/playPreferences';
+import { applyManualInstallDetection, programSelection, selectGameProgram } from './state/gameProgram';
+import { hydrateLauncherConfig, persistConfig, recordRecentMap } from './state/persistence';
+import { isPage } from './state/playPreferences';
 import { L, hasActiveRoom, isLiveOnline, state } from './state/store';
 import {
   applyUiScale,
-  normalizeBackdropMode,
-  normalizePathForCompare,
   preserveFocusedInputSelection,
   restoreScrollPositions,
   setStageDelegation,
@@ -136,7 +121,7 @@ import {
   registerModalHostHooks,
   renderLaunchOverlay,
 } from './views/modals/modalHost';
-import { renderModsProbe } from './views/mods';
+import { bindModPicker, renderModsProbe } from './views/mods';
 import { patchOpenLobbiesTelemetryDom, renderOpenLobbies } from './views/openLobbies';
 import { openMasteredMapInLauncher, renderProfile } from './views/profile';
 import {
@@ -153,14 +138,45 @@ import { renderWatchLive, resetWatchLiveSpotlight } from './views/watchLive';
 
 let earthCtrl: EarthController | null = null;
 
+function ensureEarthInitialized(): EarthController | null {
+  if (!earthCtrl) {
+    earthCtrl = initSpinningEarth(state.engine.backdropMode) ?? null;
+    earthCtrl?.setPaused('doc-hidden', document.hidden);
+  }
+  return earthCtrl;
+}
+
 function syncEarthBackdropState(): void {
   earthCtrl?.setMode(state.engine.backdropMode);
   earthCtrl?.setPaused('engine-running', Boolean(state.engine.running) && state.engine.pauseBackdropInGame);
 }
 
+function startTelemetryPoll(): void {
+  stopTelemetryPoll();
+  if (!isLiveOnline()) return;
+  telemetryPollTimer = setInterval(() => {
+    if (!state.online.connected) {
+      if (state.subTab === 'lobbies') checkForInterruptedGame();
+      void fetchLobbyStats(state.online.lobbyUrl)
+        .then((st) => {
+          if (st) {
+            state.online.stats = st;
+            patchChromeTelemetryDom(chromeCtx);
+            const stage = document.getElementById('main-stage');
+            if (stage && state.subTab === 'lobbies') {
+              patchOpenLobbiesTelemetryDom(stage);
+            }
+          }
+        })
+        .catch(() => {});
+    }
+  }, 30000);
+}
+
 function getPreflightSnapshot(): PreflightEngineSnapshot {
   return {
     veraBin: state.engine.veraBin,
+    rejectedVeraBin: state.engine.rejectedVeraBin,
     ra2Dir: state.engine.ra2Dir,
     ra2Valid: state.engine.ra2Valid,
     versionStr: state.engine.versionStr,
@@ -170,35 +186,6 @@ function getPreflightSnapshot(): PreflightEngineSnapshot {
     backdropMode: state.engine.backdropMode,
     backdropPaused: earthCtrl?.isPaused() ?? false,
   };
-}
-
-function applyManualInstallDetection(
-  det: {
-    ra2Dir: string | null;
-    ra2Valid: boolean;
-    isAppBundle: boolean;
-    veraDataDir: string | null;
-    retailArchives?: RetailArchiveStatus[];
-  } | null
-): void {
-  if (!det) return;
-  state.engine.isAppBundle = Boolean(state.engine.veraBin && det.isAppBundle);
-  state.engine.veraDataDir = det.veraDataDir;
-  if (!state.engine.ra2Dir) {
-    state.engine.ra2Valid = false;
-    state.engine.retailArchives = [];
-    return;
-  }
-  const sameRa2 =
-    Boolean(det.ra2Dir) &&
-    normalizePathForCompare(det.ra2Dir) === normalizePathForCompare(state.engine.ra2Dir);
-  if (sameRa2) {
-    state.engine.ra2Valid = det.ra2Valid;
-    state.engine.retailArchives = det.retailArchives ?? [];
-  } else {
-    state.engine.ra2Valid = false;
-    state.engine.retailArchives = [];
-  }
 }
 
 function hostRoomWithMap(draft: HostMapDraft): void {
@@ -342,6 +329,7 @@ function setTopSection(section: string, preferredSub?: string): void {
   if (nextSub === 'profile' || nextSub === 'badges') void onlineCtrl.ensureMyProfileLoaded(false);
   renderAll();
   if (nextSub === 'maps' && state.mapLibView === 'online') void onlineCtrl.ensureOnlineMapCatalog(false);
+  if (nextSub === 'mods') void engineCtrl.refreshMods();
 }
 
 function setSubTab(id: string): void {
@@ -353,6 +341,7 @@ function setSubTab(id: string): void {
   if (id === 'profile' || id === 'badges') void onlineCtrl.ensureMyProfileLoaded(false);
   renderAll();
   if (id === 'maps' && state.mapLibView === 'online') void onlineCtrl.ensureOnlineMapCatalog(false);
+  if (id === 'mods') void engineCtrl.refreshMods();
 }
 
 function openActiveRoom(): void {
@@ -403,11 +392,14 @@ function leaveQuickMatchQueueIfActive(notifyServer: boolean): void {
   stopQuickMatchSearchTimer();
   state.online.qm.inQueue = false;
   if (notifyServer && wasQueued && isLiveOnline() && state.online.connected) {
-    void cancelQuickMatchQueue().catch(() => {});
+    onlineCtrl.cancelQuickMatch();
   }
 }
 
 async function handleDeepLinkAction(action: DeepLinkAction, replayed = false): Promise<void> {
+  if (startupChooserCtrl.isOpen()) {
+    await startupChooserCtrl.enterFullLauncherFromChooser(undefined, { force: true });
+  }
   if (!replayed) {
     audioCtrl.triggerLobbyCue(
       'roomAlert',
@@ -474,19 +466,16 @@ async function handleDeepLinkAction(action: DeepLinkAction, replayed = false): P
       authModals.openOnlineAuthModal('signin');
       return;
     }
-    if (!action.password) {
-      const targetLower = action.roomName.toLowerCase();
-      const lockedMatch = getDisplayLobbies().find(
-        (r) => r.name.toLowerCase() === targetLower && r.locked
-      );
-      if (lockedMatch) {
-        authModals.openJoinPasswordModal(lockedMatch.name);
-        return;
-      }
+    const targetLower = action.roomName.toLowerCase();
+    // Joining the room again would bring it back without its settings.
+    if (onlineCtrl.staysIn(action.roomName)) {
+      leaveQuickMatchQueueIfActive(true);
+      openActiveRoom();
+      return;
     }
-    try {
-      const ev = await joinLobbyRoom(action.roomName, action.password || '');
-      onlineCtrl.applyLobbyEvents(ev);
+    const joined = () => {
+      // The page of a search begun since stays open, and the room may have closed.
+      if (state.qm.searching || !hasActiveRoom()) return;
       openActiveRoom();
       showToast(
         L(
@@ -498,9 +487,12 @@ async function handleDeepLinkAction(action: DeepLinkAction, replayed = false): P
         ),
         'success'
       );
-    } catch (err) {
-      showToast(String(err), 'warning');
-    }
+    };
+    const locked = !action.password && getDisplayLobbies().find(
+      (r) => r.name.toLowerCase() === targetLower && r.locked
+    );
+    if (locked) authModals.openJoinPasswordModal(locked.name, joined);
+    else await onlineCtrl.joinRoom(action.roomName, action.password || '', joined);
     return;
   }
 
@@ -578,6 +570,10 @@ const audioCtrl = createAudioAndPresenceController({
 });
 
 const engineCtrl = createEngineController({
+  onModChanged: () => {
+    if (state.user.activeMod && isQuickMatchQueued()) leaveQuickMatchQueueIfActive(true);
+    onlineCtrl.refreshRoomMod();
+  },
   renderAll: () => renderAll(),
   setTopSection: (s, sub) => setTopSection(s, sub),
   openAccountModal: (tab?: SettingsTab) => commandModals.openAccountModal(tab),
@@ -591,6 +587,8 @@ const engineCtrl = createEngineController({
   applyLobbyEvents: (ev) => onlineCtrl.applyLobbyEvents(ev),
   applyLobbySnapshot: (snap) => onlineCtrl.applyLobbySnapshot(snap),
   ensureMyProfileLoaded: (force) => onlineCtrl.ensureMyProfileLoaded(force),
+  abandonUnstartedMatch: (matchId) => onlineCtrl.abandonUnstartedMatch(matchId),
+  leaveQuickMatchRoom: (match) => onlineCtrl.leaveQuickMatchRoom(match),
 });
 
 const dropAndStartupCtrl = createFileDropAndStartupController({
@@ -598,6 +596,10 @@ const dropAndStartupCtrl = createFileDropAndStartupController({
   refreshEngineProbe: (silent) => engineCtrl.refreshEngineProbe(silent),
   refreshLocalCatalogs: () => engineCtrl.refreshLocalCatalogs(),
   triggerRealReplayLaunch: (path) => engineCtrl.triggerRealReplayLaunch(path),
+  beforeMapOrReplayDrop: () =>
+    startupChooserCtrl.isOpen()
+      ? startupChooserCtrl.enterFullLauncherFromChooser(undefined, { force: true })
+      : Promise.resolve(),
   getEarthCtrl: () => earthCtrl,
   menuMusicController: audioCtrl.menuMusicController,
 });
@@ -605,7 +607,6 @@ const dropAndStartupCtrl = createFileDropAndStartupController({
 const updatesCtrl = createUpdatesController({
   renderChrome: () => renderChrome(),
   refreshEngineProbe: (silent) => engineCtrl.refreshEngineProbe(silent),
-  resetLastVersionProbedBin: () => engineCtrl.resetLastVersionProbedBin(),
 });
 
 const onlineCtrl = createOnlineController({
@@ -616,6 +617,7 @@ const onlineCtrl = createOnlineController({
   openAccountModal: (tab?: SettingsTab) => commandModals.openAccountModal(tab),
   openOnlineAuthModal: (tab?: OnlineAuthTab) => authModals.openOnlineAuthModal(tab),
   openCreateRoomModal: (opts) => mapModals.openCreateRoomModal(opts),
+  openJoinPasswordModal: (roomName, joined) => authModals.openJoinPasswordModal(roomName, joined),
   getInstalledEngineVersionString: () => updatesCtrl.getInstalledEngineVersionString(),
   refreshUpdates: (silent) => updatesCtrl.refreshUpdates(silent),
   ensureQuickMatchProbeReady: () => engineCtrl.ensureQuickMatchProbeReady(),
@@ -633,9 +635,15 @@ const roomActions = createRoomActions({
   renderAll: () => renderAll(),
   openActiveRoom,
   openOnlineAuthModal: (tab?: OnlineAuthTab) => authModals.openOnlineAuthModal(tab),
-  openJoinPasswordModal: (roomName) => authModals.openJoinPasswordModal(roomName),
+  openJoinPasswordModal: (roomName, joined) => authModals.openJoinPasswordModal(roomName, joined),
   openWatchLaunchModal: (id) => authModals.openWatchLaunchModal(id),
   applyLobbyEvents: (ev) => onlineCtrl.applyLobbyEvents(ev),
+  joinRoom: (name, key, joined) => onlineCtrl.joinRoom(name, key, joined),
+  moveTo: (name, ask) => onlineCtrl.moveTo(name, ask),
+  newPicks: () => onlineCtrl.newPicks(),
+  outdatePicks: (heard) => onlineCtrl.outdatePicks(heard),
+  staysIn: (name) => onlineCtrl.staysIn(name),
+  failQuickMatch: (err) => onlineCtrl.failQuickMatch(err),
   publishHostOptions: (upload) => onlineCtrl.publishHostOptions(upload),
   sendGuestChoice: (obs) => onlineCtrl.sendGuestChoice(obs),
   isQuickMatchQueued,
@@ -648,6 +656,7 @@ const roomActions = createRoomActions({
 const authModals = createAuthAndPlayerModals({
   renderAll: () => renderAll(),
   applyLobbyEvents: (ev) => onlineCtrl.applyLobbyEvents(ev),
+  joinRoom: (name, key, joined) => onlineCtrl.joinRoom(name, key, joined),
   clearLocalOnlineSessionState: () => onlineCtrl.clearLocalOnlineSessionState(),
   openAccountModal: (tab?: SettingsTab) => commandModals.openAccountModal(tab),
   performSignIn: (req) => onlineCtrl.performSignIn(req),
@@ -665,9 +674,8 @@ const mapModals = createMapModals({
   setTopSection,
   hostRoomWithMap,
   syncAchievementsNow: (opts) => engineCtrl.syncAchievementsNow(opts),
-  applyLobbyEvents: (ev) => onlineCtrl.applyLobbyEvents(ev),
+  moveTo: (name, ask) => onlineCtrl.moveTo(name, ask),
   enterRoom: (r, asSpec) => roomActions.enterRoom(r, asSpec),
-  leaveQuickMatchQueueIfActive,
   openAccountModal: (tab?: SettingsTab) => commandModals.openAccountModal(tab),
   openOnlineAuthModal: (tab, prefill, inlineMsg, initialDeleteMode) =>
     authModals.openOnlineAuthModal(tab, prefill, inlineMsg, initialDeleteMode),
@@ -702,7 +710,6 @@ const commandModals = createCommandAndSettingsModals({
   setUiLang: (lang) => setUiLang(lang),
   toggleUiLang: () => toggleUiLang(),
   togglePlanetView: () => togglePlanetView(),
-  applyManualInstallDetection,
   importDroppedOrPickedMaps: (paths) => dropAndStartupCtrl.importDroppedOrPickedMaps(paths),
   handleDeepLinkAction,
   refreshEngineProbe: (silent) => engineCtrl.refreshEngineProbe(silent),
@@ -733,7 +740,33 @@ const chromeCtx: ChromeViewContext = {
   refreshCreditsLocale: () => audioCtrl.creditsRollController.refreshLocale(),
   syncOrbitViewActionsVisibility: () => audioCtrl.syncOrbitViewActionsVisibility(),
   refreshEngineProbe: (silent) => engineCtrl.refreshEngineProbe(silent),
+  isStartupChooserOpen: () => startupChooserCtrl.isOpen(),
 };
+
+const startupChooserCtrl = createStartupChooserController({
+  renderAll: () => renderAll(),
+  setTopSection,
+  closeLangMenu,
+  toggleLangMenu: (anchor) => toggleLangMenuWithCtx(chromeCtx, anchor),
+  openAccountModal: (tab) => commandModals.openAccountModal(tab),
+  openUpdatesCenter: () => updatesCtrl.openUpdatesCenter(),
+  startEngineInstallerDownload: () => updatesCtrl.startEngineInstallerDownload(),
+  refreshUpdates: (silent) => updatesCtrl.refreshUpdates(silent),
+  getPendingUpdateSummary: () => updatesCtrl.getPendingUpdateSummary(),
+  getInstalledEngineVersionString: () => updatesCtrl.getInstalledEngineVersionString(),
+  refreshEngineProbe: (silent) => engineCtrl.refreshEngineProbe(silent),
+  refreshLocalCatalogs: () => engineCtrl.refreshLocalCatalogs(),
+  applyLobbyStatus: (s) => onlineCtrl.applyLobbyStatus(s),
+  refreshRejoinOffer: () => onlineCtrl.refreshRejoinOffer(),
+  refreshOnlinePublicData: () => onlineCtrl.refreshOnlinePublicData(),
+  syncDiscordPresence: (force) => audioCtrl.syncDiscordPresence(force),
+  syncMenuMusicState: (fromGesture) => audioCtrl.syncMenuMusicState(fromGesture),
+  menuMusicController: audioCtrl.menuMusicController,
+  ensureEarthInitialized,
+  syncEarthBackdropState,
+  hideFileDropOverlay: () => dropAndStartupCtrl.hideFileDropOverlay(),
+  startTelemetryPoll,
+});
 
 const chatCtx: ChatDrawersContext = {
   setTopSection,
@@ -748,9 +781,13 @@ function getPreflightBannerHandlers(): PreflightBannerHandlers {
   return {
     onAutoDetect: () => {
       const { veraBin, ra2Dir } = state.engine;
-      void detectInstall(veraBin, ra2Dir).then((det) => {
-        if (!det || veraBin !== state.engine.veraBin || ra2Dir !== state.engine.ra2Dir) return;
-        state.engine.veraBin = det.veraBin;
+      const selection = programSelection();
+      void detectInstall(veraBin, ra2Dir).then(async (det) => {
+        if (!det || selection !== programSelection() || ra2Dir !== state.engine.ra2Dir) return;
+        if (!await selectGameProgram(det.veraBin, () => ra2Dir === state.engine.ra2Dir)) {
+          renderAll();
+          return;
+        }
         state.engine.ra2Dir = det.ra2Dir;
         applyManualInstallDetection(det);
         state.hdPreviewFailed.clear();
@@ -786,9 +823,14 @@ function getPreflightBannerHandlers(): PreflightBannerHandlers {
     onPickBin: () => {
       void pickVeraBinaryDialog().then(async (picked) => {
         if (!picked) return;
-        state.engine.veraBin = picked;
+        if (!await selectGameProgram(picked)) {
+          renderAll();
+          return;
+        }
+        const { ra2Dir } = state.engine;
         await persistConfig();
-        const det = await detectInstall(state.engine.veraBin, state.engine.ra2Dir).catch(() => null);
+        const det = await detectInstall(picked, ra2Dir).catch(() => null);
+        if (state.engine.veraBin !== picked || state.engine.ra2Dir !== ra2Dir) return;
         applyManualInstallDetection(det);
         renderAll();
         void engineCtrl.refreshEngineProbe(true);
@@ -832,6 +874,7 @@ registerModalHostHooks({
 
 function renderChrome(): void {
   renderChromeWithCtx(chromeCtx);
+  startupChooserCtrl.renderIfOpen();
 }
 
 function renderLiveActivityHud(): void {
@@ -1009,6 +1052,9 @@ function renderAll(): void {
           setTopSection,
           options: () => commandModals.openAccountModal(state.engine.ra2Valid && state.engine.veraBin ? 'game' : 'install'),
           commands: () => commandModals.openCommandPalette(),
+          openGameMenu: () => {
+            void engineCtrl.triggerRealDirectLaunch();
+          },
         });
       } else if (state.subTab === 'lobbies') {
         renderOpenLobbies(stage, {
@@ -1048,6 +1094,7 @@ function renderAll(): void {
           publishHostOptions: (upload) => onlineCtrl.publishHostOptions(upload),
           sendGuestChoice: (obs) => onlineCtrl.sendGuestChoice(obs),
           syncGuestMapAndReady: (rev, opts, retry) => onlineCtrl.syncGuestMapAndReady(rev, opts, retry),
+          retryMapUpload: () => onlineCtrl.retryMapUpload(),
           toggleGuestReady: () => onlineCtrl.toggleGuestReady(),
           startOnlineRoomMatch: () => onlineCtrl.startOnlineRoomMatch(),
           triggerResumeOnlineMatch: () => onlineCtrl.triggerResumeOnlineMatch(),
@@ -1146,10 +1193,11 @@ function renderAll(): void {
           renderAll,
           setTopSection,
           openSetup: () => commandModals.openAccountModal('install'),
-          isQuickMatchQueued,
-          leaveQuickMatchQueueIfActive,
+          selectMod: engineCtrl.selectMod,
+          canChangeMod: engineCtrl.canChangeMod,
+          openGameMenu: engineCtrl.triggerRealDirectLaunch,
           refreshEngineProbe: (silent) => engineCtrl.refreshEngineProbe(silent),
-          refreshLocalCatalogs: () => engineCtrl.refreshLocalCatalogs(),
+          refreshMods: engineCtrl.refreshMods,
         });
       } else if (state.subTab === 'replays') {
         renderReplays(stage, {
@@ -1186,6 +1234,7 @@ function renderAll(): void {
           triggerRealSkirmishLaunch: () => engineCtrl.triggerRealSkirmishLaunch(),
         });
       }
+      bindModPicker(stage, engineCtrl.selectMod, () => setTopSection('library', 'mods'), engineCtrl.canChangeMod());
       if (savedScroll) {
         restoreScrollPositions(stage, savedScroll);
       } else {
@@ -1385,6 +1434,9 @@ function wireStaticListeners(): void {
         document.activeElement.dispatchEvent(new Event('input', { bubbles: true }));
         return;
       }
+      if (startupChooserCtrl.handleKeydown(e, inInput)) {
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         if (!document.getElementById('modal-root')?.classList.contains('hidden')) return;
@@ -1451,7 +1503,11 @@ function wireStaticListeners(): void {
     });
     window.addEventListener('focus', () => {
       audioCtrl.setLauncherWindowFocused(true);
-      checkForInterruptedGame();
+      startupChooserCtrl.handleWindowFocus();
+      if (!startupChooserCtrl.isOpen()) {
+        if (state.subTab === 'mods' && !state.engine.importingMod) void engineCtrl.refreshMods();
+        checkForInterruptedGame();
+      }
       earthCtrl?.setPaused('window-blur', false);
     });
     dropAndStartupCtrl.wireWindowDragDropListeners();
@@ -1479,6 +1535,12 @@ async function boot(): Promise<void> {
   if (parsedUrlLang) state.lang = parsedUrlLang;
   document.documentElement.lang = state.lang;
   const urlView = params.get('view');
+  startupChooserCtrl.reset();
+  startupChooserCtrl.setBootUrlView(urlView);
+  const forceChooser = params.get('chooser') === '1';
+  const skipChooser =
+    params.get('skipChooser') === '1' || Boolean(urlView) || params.get('orbit') === '1';
+  const wantChooser = forceChooser || (isTauriRuntime() && !skipChooser);
   if (params.get('previewOverlay') === '1') {
     state.engine.previewOverlay = true;
   }
@@ -1513,18 +1575,26 @@ async function boot(): Promise<void> {
   window.addEventListener('resize', syncLauncherViewport);
   document.addEventListener('fullscreenchange', syncLauncherViewport);
   applyUiScale(state.engine.uiScale);
-  renderAll();
-  if (state.engine.audioCuesEnabled && state.engine.uiClickSoundsEnabled) {
-    audioCtrl.uiClickSound.preload();
+
+  if (wantChooser) {
+    startupChooserCtrl.openForBoot();
+  } else {
+    await startupChooserCtrl.bypassBeforeReveal();
+    renderAll();
+    if (state.engine.audioCuesEnabled && state.engine.uiClickSoundsEnabled) {
+      audioCtrl.uiClickSound.preload();
+    }
   }
-  earthCtrl = initSpinningEarth(state.engine.backdropMode) ?? null;
-  earthCtrl?.setPaused('doc-hidden', document.hidden);
-  syncEarthBackdropState();
 
   if (!isTauriRuntime()) {
-    audioCtrl.syncMenuMusicState();
-    if (urlView === 'credits') {
-      audioCtrl.openCreditsRoll();
+    if (startupChooserCtrl.isOpen()) {
+      startupChooserCtrl.setInstallKnown(true);
+      startupChooserCtrl.renderIfOpen();
+    } else {
+      audioCtrl.syncMenuMusicState();
+      if (urlView === 'credits') {
+        audioCtrl.openCreditsRoll();
+      }
     }
     void dropAndStartupCtrl.revealWhenReady();
     return;
@@ -1532,6 +1602,10 @@ async function boot(): Promise<void> {
 
   await onEngineStarted((runningState) => {
     state.engine.running = runningState;
+    if (startupChooserCtrl.isOpen()) {
+      startupChooserCtrl.renderIfOpen();
+      return;
+    }
     state.engine.handoffPhase = 'starting';
     if (audioCtrl.creditsRollController.isOpen()) {
       audioCtrl.closeCreditsRoll();
@@ -1541,6 +1615,7 @@ async function boot(): Promise<void> {
     renderAll();
   });
   await onEngineHandoff((handoff) => {
+    if (startupChooserCtrl.isOpen()) return;
     if (state.engine.running && state.engine.running.pid !== handoff.pid) return;
     state.engine.handoffPhase = handoff.phase;
     renderLaunchOverlay();
@@ -1554,6 +1629,9 @@ async function boot(): Promise<void> {
     }
   });
   await onEngineExited((exitEvent) => {
+    if (startupChooserCtrl.handleEngineExited(exitEvent)) {
+      return;
+    }
     engineCtrl.handleEngineExit(exitEvent);
     if (exitEvent.mode === 'online' && !exitEvent.watch && !state.online.resumableMatch) {
       void onlineCtrl.refreshRejoinOffer().then(() => renderAll());
@@ -1571,6 +1649,7 @@ async function boot(): Promise<void> {
   }
   await onInstallerDownloadProgress((progress) => {
     state.updates.downloadProgress = progress;
+    startupChooserCtrl.handleDownloadProgress(progress);
     updateLiveDownloadProgressDom(progress, state.lang);
   });
   await onDeepLink((action) => {
@@ -1601,99 +1680,9 @@ async function boot(): Promise<void> {
     state.engine.handoffPhase = 'dismissed';
   }
 
-  if (cfg) {
-    state.engine.veraBin = cfg.veraBin;
-    state.engine.ra2Dir = cfg.ra2Dir;
-    state.engine.customMapsDir = cfg.customMapsDir ?? null;
-    state.engine.hideOnLaunch = cfg.hideOnLaunch ?? false;
-    state.engine.autoCheckUpdates = cfg.autoCheckUpdates ?? true;
-    state.engine.shareLauncherCounts = cfg.shareLauncherCounts === true;
-    state.engine.skippedEngineVersion = cfg.skippedEngineVersion ?? null;
-    state.engine.skippedLauncherVersion = cfg.skippedLauncherVersion ?? null;
-    state.engine.discordRpcEnabled = cfg.discordRpcEnabled ?? false;
-    state.engine.discordAppId = cfg.discordAppId ?? null;
-    state.engine.audioCuesEnabled = cfg.audioCuesEnabled ?? true;
-    state.engine.audioCuesVolume = clampAudioVolume(cfg.audioCuesVolume ?? 70);
-    state.engine.audioCuesOnlyWhenUnfocused = cfg.audioCuesOnlyWhenUnfocused ?? false;
-    state.engine.desktopAlertsEnabled = cfg.desktopAlertsEnabled ?? true;
-    state.engine.uiClickSoundsEnabled = cfg.uiClickSoundsEnabled ?? true;
-    if (state.engine.audioCuesEnabled && state.engine.uiClickSoundsEnabled) {
-      audioCtrl.uiClickSound.preload();
-    }
-    state.engine.audioCueEvents = {
-      ...DEFAULT_AUDIO_CUE_EVENTS,
-      ...(cfg.audioCueEvents || {}),
-    };
-    state.engine.menuMusicEnabled = cfg.menuMusicEnabled ?? true;
-    state.engine.menuMusicVolume = clampMenuMusicVolume(
-      cfg.menuMusicVolume ?? DEFAULT_MENU_MUSIC_VOLUME
-    );
-    state.engine.menuMusicExtraTracks = Boolean(cfg.menuMusicExtraTracks ?? false);
-    state.engine.backdropMode = normalizeBackdropMode(cfg.backdropMode);
-    state.engine.pauseBackdropInGame = cfg.pauseBackdropInGame ?? true;
-    state.engine.engineSettings = {
-      ...DEFAULT_ENGINE_SETTINGS,
-      ...(cfg.engineSettings || {}),
-    };
-    state.skirmishPresets = Array.isArray(cfg.skirmishPresets) ? cfg.skirmishPresets : [];
-    if (cfg.skirmishSetup) {
-      hydrateSkirmishSetup(cfg.skirmishSetup);
-    }
-    hydratePreferences(cfg.playPreferences);
-    if (!urlView && isPage(state.lastPage)) {
-      state.topSection = pages[state.lastPage];
-      state.subTab = state.lastPage;
-    }
-    state.favoriteMaps = Array.isArray(cfg.favoriteMaps) ? cfg.favoriteMaps : [];
-    state.recentMaps = Array.isArray(cfg.recentMaps)
-      ? cfg.recentMaps.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
-      : [];
-    saveLocalRecentMaps(state.recentMaps);
-    state.favoriteReplays = Array.isArray(cfg.favoriteReplays) ? cfg.favoriteReplays : [];
-    state.savedMapSeeds = Array.isArray(cfg.savedMapSeeds) ? cfg.savedMapSeeds : [];
-    state.rmgHistory = state.savedMapSeeds.slice(0, RMG_HISTORY_MAX).map((s) => ({
-      code: s.code,
-      label: s.label,
-      seed: s.seed,
-      players: s.players,
-      size: 2,
-      mapType: 3,
-      theater: 0,
-      time: 1,
-      resources: 1,
-      fairStarts: true,
-      useAdvanced: false,
-      advanced: { ...DEFAULT_RMG_ADVANCED },
-      mapPath: s.mapPath ?? null,
-      createdEpochMs: s.createdEpochMs,
-    }));
-    applyUiScale(cfg.uiScale ?? 100);
-    syncEarthBackdropState();
-    audioCtrl.syncMenuMusicState();
-    if (cfg.lobbyUrl && cfg.lobbyUrl.trim()) {
-      state.online.lobbyUrl = cfg.lobbyUrl.trim().replace(/\/+$/, '');
-    }
-    state.user.name = cfg.playerName || state.user.name;
-    state.user.avatarId = normalizeAvatarId(cfg.avatarId);
-    const humanSeat = state.skirmish.seats.find((s) => !s.isAi);
-    if (humanSeat) humanSeat.name = state.user.name;
-    state.user.activeMod = cfg.activeMod;
-    const parsedCfgLang = normalizeUiLang(cfg.uiLang);
-    state.savedUiLang = parsedCfgLang;
-    if (!parsedUrlLang) {
-      state.lang = parsedCfgLang ?? detectSystemUiLang();
-    }
-    state.translateLang = normalizeTranslateLang(cfg.translateLang || state.translateLang);
-    document.documentElement.lang = state.lang;
-  } else {
-    state.savedUiLang = null;
-    if (!parsedUrlLang) {
-      state.lang = detectSystemUiLang();
-      document.documentElement.lang = state.lang;
-    }
-    syncEarthBackdropState();
-    audioCtrl.syncMenuMusicState();
-  }
+  hydrateLauncherConfig(cfg, urlView, parsedUrlLang, () => audioCtrl.uiClickSound.preload());
+  syncEarthBackdropState();
+  audioCtrl.syncMenuMusicState();
 
   if (!urlView && isTauriRuntime() && !state.lastPage && !state.engine.running && !state.online.connected) {
     state.topSection = 'home';
@@ -1706,86 +1695,71 @@ async function boot(): Promise<void> {
     audioCtrl.creditsRollController.syncMusicDisplay();
   }
 
-  const { veraBin, ra2Dir } = state.engine;
-  const detecting = detectInstall(veraBin, ra2Dir).catch(() => null);
+  if (startupChooserCtrl.isOpen() && runningNow) {
+    await startupChooserCtrl.bypassBeforeReveal();
+  }
+
+  const { ra2Dir } = state.engine;
+  const selection = programSelection();
+  const savedBin = cfg ? cfg.veraBin : state.engine.veraBin;
+  const detecting = detectInstall(savedBin, ra2Dir).catch(() => null);
   let installKnown = false;
   window.setTimeout(() => {
     if (installKnown) return;
-    renderAll();
+    if (startupChooserCtrl.isOpen()) startupChooserCtrl.renderIfOpen();
+    else renderAll();
     void dropAndStartupCtrl.revealWhenReady();
   }, APP_REVEAL_INSTALL_WAIT_MS);
   const det = await detecting;
-  installKnown = true;
-  // Detection can finish after the window opens. Never replace a newer manual choice,
-  // or label a stale saved path as ready based on a different detected folder.
-  if (det && veraBin === state.engine.veraBin && ra2Dir === state.engine.ra2Dir) {
-    state.engine.veraBin = det.veraBin;
-    state.engine.ra2Dir = det.ra2Dir;
-    applyManualInstallDetection(det);
+  // The player can change the retail folder while the program is being
+  // verified. Only a newer program selection supersedes the version check.
+  if (selection === programSelection()) {
+    const candidate = det ? det.veraBin : savedBin;
+    const result = await selectGameProgram(candidate);
+    if (det && result !== undefined && ra2Dir === state.engine.ra2Dir) {
+      state.engine.ra2Dir = det.ra2Dir;
+      applyManualInstallDetection(det);
+    }
   }
+  installKnown = true;
+  startupChooserCtrl.setInstallKnown(true);
   engineCtrl.syncAchievementsNow({ notify: false });
-  renderAll();
-  void dropAndStartupCtrl.revealWhenReady();
 
-  if (isLiveOnline()) {
-    state.qm.pool = null;
-    const existingLobbyStatus = await fetchLobbyStatus(state.online.lobbyUrl).catch(() => null);
-    if (existingLobbyStatus) onlineCtrl.applyLobbyStatus(existingLobbyStatus);
+  // Drain cold-start deep links only after install detection settles so live links arriving
+  // mid-boot queue in Rust until veraBin is populated.
+  const coldLinks = await takePendingDeepLinks().catch(() => []);
+  if (startupChooserCtrl.isOpen() && coldLinks.length > 0) {
+    await startupChooserCtrl.bypassBeforeReveal();
+  }
+
+  let rejoinChecked = false;
+  if (startupChooserCtrl.isOpen() && isLiveOnline()) {
+    rejoinChecked = true;
     if (await onlineCtrl.refreshRejoinOffer()) {
+      await startupChooserCtrl.bypassBeforeReveal();
       if (!urlView) setTopSection('multiplayer', 'lobbies');
-      renderAll();
     }
   }
 
-  await Promise.all([
-    state.engine.veraBin ? engineCtrl.refreshEngineProbe(true) : Promise.resolve(),
-    engineCtrl.refreshLocalCatalogs(),
-    isLiveOnline() ? onlineCtrl.refreshOnlinePublicData() : Promise.resolve(),
-  ]);
-
-  if (state.engine.discordRpcEnabled) {
-    void configureDiscordRpc(true, state.engine.discordAppId)
-      .then((st) => {
-        if (st) state.discord.status = st;
-        audioCtrl.syncDiscordPresence(true);
-      })
-      .catch(() => {});
-  } else {
-    void getDiscordRpcStatus()
-      .then((st) => {
-        if (st) state.discord.status = st;
-      })
-      .catch(() => {});
+  if (startupChooserCtrl.isOpen()) {
+    await startupChooserCtrl.preloadClassicMenuPreview(180);
+    startupChooserCtrl.renderIfOpen();
+    void dropAndStartupCtrl.revealWhenReady();
+    void startupChooserCtrl.ensureEngineVersionKnown().then(() => {
+      if (state.engine.autoCheckUpdates || !state.engine.veraBin) {
+        void updatesCtrl.refreshUpdates(true);
+      }
+    });
+    return;
   }
 
-  if (state.engine.autoCheckUpdates) {
-    void updatesCtrl.refreshUpdates(true);
-  }
+  renderAll();
+  void dropAndStartupCtrl.revealWhenReady();
 
-  const coldLinks = await takePendingDeepLinks().catch(() => []);
+  await startupChooserCtrl.finishFullLauncherBoot(rejoinChecked);
+
   if (coldLinks.length > 0) {
     void handleDeepLinkAction(coldLinks[coldLinks.length - 1]);
-  }
-
-  stopTelemetryPoll();
-  if (isLiveOnline()) {
-    telemetryPollTimer = setInterval(() => {
-      if (!state.online.connected) {
-        if (state.subTab === 'lobbies') checkForInterruptedGame();
-        void fetchLobbyStats(state.online.lobbyUrl)
-          .then((st) => {
-            if (st) {
-              state.online.stats = st;
-              patchChromeTelemetryDom(chromeCtx);
-              const stage = document.getElementById('main-stage');
-              if (stage && state.subTab === 'lobbies') {
-                patchOpenLobbiesTelemetryDom(stage);
-              }
-            }
-          })
-          .catch(() => {});
-      }
-    }, 30000);
   }
 }
 
@@ -1855,6 +1829,7 @@ export const __test = {
   performSignOut: onlineCtrl.performSignOut,
   joinAsSpectator: roomActions.joinAsSpectator,
   leaveActiveRoom: roomActions.leaveActiveRoom,
+  refreshRejoinOffer: onlineCtrl.refreshRejoinOffer,
   triggerResumeOnlineMatch: onlineCtrl.triggerResumeOnlineMatch,
   ensureHostMapProbed: onlineCtrl.ensureHostMapProbed,
   toggleRoomJoinQueue: roomActions.toggleRoomJoinQueue,
@@ -1883,6 +1858,10 @@ export const __test = {
   publishHostOptions: onlineCtrl.publishHostOptions,
   syncAchievementsNow: engineCtrl.syncAchievementsNow,
   triggerRealSkirmishLaunch: engineCtrl.triggerRealSkirmishLaunch,
+  isStartupChooserOpen: startupChooserCtrl.isOpen,
+  resetStartupChooser: startupChooserCtrl.reset,
+  enterFullLauncherFromChooser: startupChooserCtrl.enterFullLauncherFromChooser,
+  launchClassicFromChooser: startupChooserCtrl.launchClassic,
 };
 
 if (

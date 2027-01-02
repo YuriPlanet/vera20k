@@ -37,6 +37,9 @@ pub struct MatchPresentationInit {
     /// Phobos `[Phobos] TypeSelectUseIFVMode`: the client half of per-mode
     /// IFV type selection.
     pub type_select_use_ifv_mode: bool,
+    /// Phobos `[Phobos] HideLaserTrailEffects`: client-global switch that
+    /// suppresses LaserTrails whose type has `IsHideable=yes`, default `false`.
+    pub hide_laser_trail_effects: bool,
     pub superweapon_sidebar_required_significance: i32,
     pub software_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
     pub ra2_shell_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
@@ -83,7 +86,11 @@ pub struct MatchPresentationState {
     beacons: crate::app::match_runtime::beacons::BeaconManager,
     /// VERA’s local radar fields, controls and estimated contacts.
     radar_coverage: super::radar_coverage::RadarCoverage,
+    fog_memory: super::fog_memory::BuildingMemory,
     unit_panel: super::unit_panel::UnitPanel,
+    /// Where the players sharing the local House point, as they last sent
+    /// it, kept outside the simulation too.
+    teammate_cursors: crate::app::match_runtime::teammate_cursors::TeammateCursors,
     /// Shared dialog/chrome controller (`in_game_chrome`, `ui_modules`, and
     /// scenario modal dialogs that share it).
     dialog_ui: crate::ui::shell::controller::DialogController,
@@ -105,6 +112,8 @@ pub struct MatchPresentationState {
     detail: std::cell::RefCell<super::detail::DetailState>,
     /// Phobos placement preview SHP cache for the current placing type.
     placement_preview_art: super::placement_preview::PlacementPreviewArt,
+    /// Building-placement perimeter grid geometry reused across draw frames.
+    build_perimeter: super::build_perimeter::BuildPerimeterCache,
     /// The upgrade symbols' gain pop-ups (`upgrade_icons`).
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     upgrade_gains: super::upgrade_icons::UpgradeGains,
@@ -132,13 +141,16 @@ impl MatchPresentationState {
                 init.show_power_plant_enhancer_range,
                 init.show_weeds_counter,
                 init.type_select_use_ifv_mode,
+                init.hide_laser_trail_effects,
             ),
             huds: MatchHudTrees::new(),
             tooltips: init.tooltips,
             tactical_tip_cache: Default::default(),
             beacons: Default::default(),
             radar_coverage: Default::default(),
+            fog_memory: Default::default(),
             unit_panel: Default::default(),
+            teammate_cursors: Default::default(),
             dialog_ui: Default::default(),
             sinking_waterlines: Default::default(),
             surface_palette: Default::default(),
@@ -146,6 +158,7 @@ impl MatchPresentationState {
             kratos_damage_text: Default::default(),
             detail: Default::default(),
             placement_preview_art: Default::default(),
+            build_perimeter: Default::default(),
             #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
             upgrade_gains: Default::default(),
         }
@@ -265,6 +278,14 @@ impl MatchPresentationState {
         &mut self.radar_coverage
     }
 
+    pub(super) fn fog_memory(&self) -> &super::fog_memory::BuildingMemory {
+        &self.fog_memory
+    }
+
+    pub(super) fn fog_memory_mut(&mut self) -> &mut super::fog_memory::BuildingMemory {
+        &mut self.fog_memory
+    }
+
     pub fn unit_panel(&self) -> &super::unit_panel::UnitPanel {
         &self.unit_panel
     }
@@ -306,6 +327,22 @@ impl MatchPresentationState {
         );
         self.unit_panel
             .draw(frame, input, font, &self.radar_coverage);
+    }
+
+    pub fn teammate_cursors(
+        &self,
+    ) -> &crate::app::match_runtime::teammate_cursors::TeammateCursors {
+        &self.teammate_cursors
+    }
+
+    pub fn teammate_cursors_mut(
+        &mut self,
+    ) -> &mut crate::app::match_runtime::teammate_cursors::TeammateCursors {
+        &mut self.teammate_cursors
+    }
+
+    pub fn reset_teammate_cursors(&mut self) {
+        self.teammate_cursors = Default::default();
     }
 
     pub fn dialog_ui(&self) -> &crate::ui::shell::controller::DialogController {
@@ -379,6 +416,17 @@ impl MatchPresentationState {
 
     pub(crate) fn placement_preview_art(&self) -> &super::placement_preview::PlacementPreviewArt {
         &self.placement_preview_art
+    }
+
+    pub(super) fn build_perimeter_geometry<'a>(
+        &'a mut self,
+        obj: &crate::rules::object_type::ObjectType,
+        provider_cells: &[(u16, u16)],
+        map_width: u16,
+        map_height: u16,
+    ) -> super::build_perimeter::PerimeterGeometry<'a> {
+        self.build_perimeter
+            .geometry(obj, provider_cells, map_width, map_height)
     }
 
     /// The upgrade symbols' gain pop-ups.
@@ -486,6 +534,7 @@ impl MatchPresentationState {
         self.effects.reset_for_load();
         // Fresh starts and saved games can both reuse house and object IDs.
         self.radar_coverage.reset();
+        self.fog_memory = Default::default();
         self.unit_panel = Default::default();
         self.flying_credits.clear_on_load();
         self.kratos_damage_text.clear_on_load();
@@ -495,6 +544,7 @@ impl MatchPresentationState {
         self.super_timers.reset_for_load();
         self.surface_palette = None;
         self.placement_preview_art.reset();
+        self.build_perimeter.clear();
         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
         {
             self.upgrade_gains = Default::default();
@@ -1343,6 +1393,7 @@ mod replaced_world_tests {
             show_power_plant_enhancer_range: false,
             show_weeds_counter: false,
             type_select_use_ifv_mode: false,
+            hide_laser_trail_effects: false,
             superweapon_sidebar_required_significance: 0,
             software_cursor: None,
             ra2_shell_cursor: None,

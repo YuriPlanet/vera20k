@@ -102,6 +102,55 @@ fn the_walk_matches_native() {
         }
     }
 }
+/// A power plant is 2x2. The original measures to its middle, so one whose
+/// near edge is 4 cells away stays out, and asks whether its owner counts the
+/// player as an ally. Ares takes every building with a cell in the circle, of
+/// the owners the player counts as allies, that is not being warped away.
+#[test]
+fn an_ares_force_shield_reaches_buildings_by_their_cells() {
+    let Some(mut rules) = retail_rules_binding(&[("FORCSHLD", 20)]) else {
+        return;
+    };
+    for ares in [false, true] {
+        rules.set_ares_for_test(ares);
+        let (world_rules, mut sim, _) = world_with(rules, 64, &[]);
+        rules = world_rules;
+        let russians = sim.interner.intern("Russians");
+        let caster = sim.houses.get_mut(&russians).unwrap();
+        caster.set_is_human_for_test(true);
+        // The Russians count the Americans as allies, not the other way round.
+        sim.house_alliances_mut_for_test()
+            .entry("RUSSIANS".to_string())
+            .or_default()
+            .insert("AMERICANS".to_string());
+        let mut spawn = |kind: &str, owner: &str, at: (u16, u16)| {
+            sim.spawn_object_at_height(kind, owner, at.0, at.1, 0, 0, &rules)
+                .unwrap()
+        };
+        spawn("NATECH", "Russians", (10, 10));
+        let near = spawn("GAPOWR", "Russians", (37, 40));
+        let edge = spawn("GAPOWR", "Russians", (44, 40));
+        let out = spawn("GAPOWR", "Russians", (40, 45));
+        let ally = spawn("GAPOWR", "Americans", (40, 36));
+        let tank = spawn("MTNK", "Russians", (41, 41));
+        let warping = spawn("GAPOWR", "Russians", (42, 38));
+        let status = sim.substrate.entities.status_mut(warping).unwrap();
+        status.set_warped_out_for_test(true);
+        assess_power_for_test(
+            &mut sim.substrate.entities,
+            &sim.interner,
+            &mut sim.power_states,
+            sim.session.binary_frame(),
+            &rules,
+        );
+        charge_super(&mut sim, russians, FORCE_SHIELD);
+        click(&mut sim, &rules, russians, FORCE_SHIELD, (40, 40));
+        let shielded = [near, edge, out, ally, tank, warping]
+            .map(|id| sim.substrate.entities.invulnerability(id).is_some());
+        let expected = [true, ares, false, ares, false, !ares];
+        assert_eq!(shielded, expected, "ares {ares}");
+    }
+}
 
 /// SuperClass::AI's head called once a frame: the countdown after each call,
 /// and the call on which `SpecialSound=` plays at the stored coordinate.
@@ -303,8 +352,7 @@ fn retail_force_shield_shields_allied_buildings_and_fades() {
         let shield = |sim: &Simulation, id: u64| {
             sim.substrate
                 .entities
-                .get(id)
-                .and_then(|entity| entity.invulnerability())
+                .invulnerability(id)
                 .map(|state| (state.kind(), state.timer().duration()))
         };
         let shielded = Some((InvulnKind::ForceShield, 500));
@@ -386,8 +434,7 @@ fn a_bridge_cell_walks_from_the_ground_centre() {
     assert_eq!(
         sim.substrate
             .entities
-            .get(plant)
-            .and_then(|entity| entity.invulnerability())
+            .invulnerability(plant)
             .map(|state| state.kind()),
         Some(InvulnKind::ForceShield)
     );
@@ -597,9 +644,7 @@ mod sound_reference_history {
         assert_eq!(
             sim.substrate
                 .entities
-                .get(provider)
-                .unwrap()
-                .invulnerability()
+                .invulnerability(provider)
                 .unwrap()
                 .kind(),
             crate::sim::superweapon::invulnerability::InvulnKind::ForceShield

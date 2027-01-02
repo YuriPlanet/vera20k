@@ -67,7 +67,10 @@ pub(super) fn emit_projectile_shrapnel(
     };
 
     // 46A336..46A3C2: negative count uses the original firer's GetCoords.
-    let firer = world.substrate.entities.get_with_status(detonation.source_id);
+    let firer = world
+        .substrate
+        .entities
+        .get_with_status(detonation.source_id);
     let distance_cells = firer.map_or(0, |(firer, status)| {
         let coord = crate::sim::movement::ground_pose::object_get_coords(
             firer,
@@ -137,7 +140,7 @@ pub(super) fn emit_projectile_shrapnel(
     ) {
         Some(crate::sim::occupancy::CellObjectMember::Entity(id)) => {
             match world.substrate.entities.get(id) {
-                Some(object) if object.category() == EntityCategory::Structure => {
+                Some(object) if object.category().is_structure() => {
                     initial_target_building = affects_buildings.then_some(id);
                     affects_buildings
                 }
@@ -176,7 +179,8 @@ pub(super) fn emit_projectile_shrapnel(
         } else {
             match target {
                 ProjectileTarget::Entity(id) => {
-                    let Some((entity, status)) = world.substrate.entities.get_with_status(id) else {
+                    let Some((entity, status)) = world.substrate.entities.get_with_status(id)
+                    else {
                         return;
                     };
                     // `0x0046A614`: the object's GetCoords (vt+0x48), a
@@ -371,7 +375,7 @@ pub(super) fn emit_projectile_shrapnel(
                 let Some(target) = world.substrate.entities.get(id) else {
                     continue;
                 };
-                let is_building = target.category() == EntityCategory::Structure;
+                let is_building = target.category().is_structure();
                 if is_building {
                     // `Hooks.cpp:297-305`: never the emission's own building
                     // head, and not a building another child already hit when

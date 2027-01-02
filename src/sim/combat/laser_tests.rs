@@ -555,7 +555,7 @@ fn direct_laser_keeps_explicit_source_and_native_constructor_defaults() {
 }
 
 #[test]
-fn phobos_laser_follow_ignores_infantry_simple_prone_flh() {
+fn phobos_laser_follow_local_flh_excludes_simple_but_source_uses_it() {
     let rules = fixture_rules(&json!({
         "phobos": true,
         "laser_position_update": "all",
@@ -601,12 +601,34 @@ fn phobos_laser_follow_ignores_infantry_simple_prone_flh() {
     assert_eq!(
         follow.local_flh,
         crate::rules::flh::Flh::from([0, 0, 11]),
-        "LaserRT local FLH consults GetBurstFLH then the weapon FLH, not GetSimpleFLH"
+        "stored LaserRT local FLH consults GetBurstFLH then the weapon FLH, not GetSimpleFLH"
+    );
+    let update = tracking_update(&sim, &rules, &follow);
+    assert_eq!(
+        update.from,
+        Some(birth.from),
+        "the tracked source still calls GetFLH, whose Phobos hook falls back to the prone simple FLH"
+    );
+    sim.substrate
+        .entities
+        .get_mut(1)
+        .unwrap()
+        .infantry
+        .as_mut()
+        .unwrap()
+        .set_is_prone_for_test(false);
+    let standing = tracking_update(&sim, &rules, &follow)
+        .from
+        .expect("the standing source is tracked");
+    assert_eq!(
+        standing.z,
+        update.from.unwrap().z - 66,
+        "the prone source height used PronePrimaryFireFLH=77 instead of the weapon FLH=11"
     );
 }
 
 #[test]
-fn phobos_laser_follow_prone_without_posture_keys_ignores_standing_burst_flh() {
+fn phobos_laser_follow_prone_without_posture_keys_source_skips_standing_burst_flh() {
     let rules = fixture_rules(&json!({
         "phobos": true,
         "laser_position_update": "all",
@@ -653,6 +675,12 @@ fn phobos_laser_follow_prone_without_posture_keys_ignores_standing_burst_flh() {
         follow.local_flh,
         crate::rules::flh::Flh::from([0, 0, 11]),
         "prone infantry without posture keys skips the standing Burst.FLH table"
+    );
+    let update = tracking_update(&sim, &rules, &follow);
+    assert_eq!(
+        update.from,
+        Some(birth.from),
+        "the live tracked source also skips the standing Burst.FLH row and uses the weapon FLH"
     );
 }
 

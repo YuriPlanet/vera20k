@@ -89,7 +89,7 @@ pub(crate) fn bullet_land(
         };
         if let Some(crate::sim::occupancy::CellObjectMember::Entity(id)) = first
             && let Some(unit) = entities.get(id)
-            && unit.category() == crate::map::entities::EntityCategory::Unit
+            && unit.category().is_unit()
             && interner
                 .object_type(unit.type_ref(), rules)
                 .is_some_and(|kind| kind.naval && !kind.underwater)

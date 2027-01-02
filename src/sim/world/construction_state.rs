@@ -135,7 +135,7 @@ impl TypeFacts {
     /// empty hidden-occupancy profile, no other type's.
     pub fn new(category: EntityCategory) -> Self {
         let mut building = crate::util::sparse::Sparse::default();
-        if category == EntityCategory::Structure {
+        if category.is_structure() {
             *building = BuildingTypeFacts {
                 building_hidden_occupancy: Some(Box::default()),
                 ..BuildingTypeFacts::default()
@@ -152,9 +152,9 @@ impl TypeFacts {
     /// a building.
     pub fn stamp(&mut self, category: EntityCategory, obj: &ObjectType) {
         self.spawned_non_missile_aircraft =
-            category == EntityCategory::Aircraft && obj.spawned && !obj.missile_spawn;
+            category.is_aircraft() && obj.spawned && !obj.missile_spawn;
         self.foundation = obj.foundation.clone();
-        if category == EntityCategory::Structure {
+        if category.is_structure() {
             let building = &mut *self.building;
             building.building_hidden_occupancy = Some(Box::new(obj.hidden_occupancy));
             building.base_reservation_spacing = obj.base_reservation_spacing;

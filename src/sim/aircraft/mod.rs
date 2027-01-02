@@ -47,7 +47,6 @@ mod release_tests;
 #[cfg(all(test, tests_sim_a_b))]
 mod trailer_tests;
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::aircraft::carryall::is_carryall;
@@ -70,23 +69,6 @@ pub(crate) use leave_map::remove_aircraft_off_map;
 use std::ops::ControlFlow;
 pub(crate) use trailer::emit_aircraft_trailer;
 
-/// Batch driver for fixtures that dispatch every aircraft without the live
-/// object pass, returning the aircraft whose visit was a strike. Production
-/// dispatches each aircraft in its own LogicVector slot through
-/// [`dispatch_mission`].
-#[cfg(any(test, feature = "test-support"))]
-pub fn tick_aircraft_missions(
-    sim: &mut Simulation,
-    rules: &RuleSet,
-) -> std::collections::BTreeSet<u64> {
-    let order = sim.substrate.logic.snapshot();
-    order
-        .into_iter()
-        // This batch fixture has no resident overlay table.
-        .filter(|&id| dispatch_mission(sim, id, rules, &mut ObjectAiCtx::default()).is_some())
-        .collect()
-}
-
 /// Mission+0xBC as Mission_Move's and Mission_Attack's switches read it; a
 /// value past a byte reads as a state past each of their cases.
 pub fn handler_state(mission: crate::sim::mission::MissionCom) -> u8 {
@@ -100,7 +82,7 @@ pub(crate) fn attack_state(
     entity: &GameEntity,
     mission: crate::sim::mission::MissionCom,
 ) -> Option<u8> {
-    (entity.category() == EntityCategory::Aircraft
+    (entity.category().is_aircraft()
         && mission.current() == MissionId::from_known(MissionType::Attack))
     .then(|| handler_state(mission))
 }
@@ -160,7 +142,7 @@ pub(crate) fn restart_patrol_after_restore(
     entity: &mut GameEntity,
     mission: &mut crate::sim::mission::MissionCom,
 ) {
-    if entity.category() == EntityCategory::Aircraft
+    if entity.category().is_aircraft()
         && mission.current() == MissionId::from_known(MissionType::Patrol)
     {
         restart_patrol(entity, mission);
@@ -232,7 +214,7 @@ pub(crate) fn dispatch_mission(
     let now = sim.session.binary_frame();
     let (entity, hot) = sim.substrate.entities.get_with_hot(id)?;
     let mission = hot.mission();
-    if entity.category() != EntityCategory::Aircraft
+    if !entity.category().is_aircraft()
         || !(hot.status().is_active()
             && hot.is_alive()
             && mission.dispatch_timer().due(now))

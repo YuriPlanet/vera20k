@@ -35,6 +35,7 @@ mod npatch_tests;
 mod power;
 #[path = "building_art_storage.rs"]
 mod storage;
+pub(crate) use storage::storage_view;
 #[path = "building_art_super.rs"]
 mod super_anim;
 #[cfg(all(test, tests_sim_a_b))]
@@ -48,6 +49,7 @@ use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::ares_veterancy::update_ares_academy_membership;
 use crate::sim::building_art::power::apply_building_anim_power;
 use crate::sim::building_art::power::building_anim_power_flags;
+use crate::sim::building_art::storage::MapRefineryOpening;
 use crate::sim::building_art::storage::initialize_refinery_storage_anim;
 use crate::sim::building_upgrades::BuildingUpgradeArtNames;
 use crate::sim::dirty_cells::DirtyCells;
@@ -79,6 +81,7 @@ use crate::sim::world::house_is_human_player;
 use crate::sim::world::reveal_sight_to_current_house;
 pub(crate) use admission::disable_returned_tech_building;
 pub(crate) use admission::enable_building_after_owner_change;
+pub(crate) use admission::enable_cheat_placed_tech_building;
 pub(crate) use admission::finish_authored_building_enable;
 pub(crate) use admission::set_building_stuff_enabled;
 pub(crate) use admission::update_building_absorb_anim;
@@ -173,7 +176,7 @@ pub(crate) fn reposition_building_anim_slots(
     let Some(entity) = entities.get(id) else {
         return;
     };
-    if entity.category() != crate::map::entities::EntityCategory::Structure {
+    if !entity.category().is_structure() {
         return;
     }
     let slots = *entity.building_art.anim_slots();
@@ -242,7 +245,7 @@ impl Simulation {
         let Some((entity, core)) = self.substrate.entities.get_with_core(id) else {
             return;
         };
-        if entity.category() != crate::map::entities::EntityCategory::Structure
+        if !entity.category().is_structure()
             || (entity.building_art.actually_placed() && !captured)
         {
             return;
@@ -330,7 +333,21 @@ impl Simulation {
             }
         }
         if first_opening && refinery {
+            // Only the map's own buildings open under ScenarioInit at frame 0;
+            // a later scope here is an Ares re-placement, not a new building.
+            let map_opening =
+                (scenario_initialization && self.session.binary_frame() == 0).then(|| {
+                    let human = self.houses.get(&owner).is_some_and(|house| {
+                        house.is_controlled_by_human(self.session.rule_policy())
+                    });
+                    if human {
+                        MapRefineryOpening::BeforeIdleMode
+                    } else {
+                        MapRefineryOpening::AfterIdleMode
+                    }
+                });
             initialize_refinery_storage_anim(
+                map_opening,
                 self.object_placement_scope_depth(),
                 &mut self.substrate,
                 &mut self.interner,

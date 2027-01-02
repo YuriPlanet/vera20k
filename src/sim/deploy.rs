@@ -28,7 +28,7 @@ use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::teams::TeamRoster;
@@ -89,7 +89,7 @@ pub(crate) fn issue_order(
                 || crate::sim::mcv_deploy::is_mcv(&sim.interner, e, rules)
                 || crate::sim::unit_simple_deploy::is_simple_deployer(&sim.interner, e, rules)
                 || unit_fires_on_deploy(&sim.interner, e, rules)
-                || (e.category() == EntityCategory::Unit
+                || (e.category().is_unit()
                     && (e.bunker.link().installed_in().is_some()
                         || crate::sim::transport_unload::is_vehicle_transport_type(&sim.interner, e, rules))))
     }) {
@@ -163,7 +163,7 @@ pub fn unit_fires_on_deploy(
     entity: &crate::sim::game_entity::GameEntity,
     rules: &RuleSet,
 ) -> bool {
-    entity.category() == EntityCategory::Unit
+    entity.category().is_unit()
         && entity.bunker.link().installed_in().is_none()
         && interner
             .object_type(entity.type_ref(), rules)
@@ -217,16 +217,14 @@ impl Simulation {
     /// unit targets its own cell (vt+0x3C8), fires weapon 0 at the Target it
     /// then holds when GetFireError (vt+0x3C0, range checked) answers OK
     /// (FireAt vt+0x3CC), keeps that Target and returns one Scenario draw
-    /// `RandomRanged(0, 2)` plus 14. Returns the delay and whether the shot
-    /// changed bridge state.
+    /// `RandomRanged(0, 2)` plus 14. Returns the delay.
     pub(crate) fn unit_deploy_fire_unload(
         &mut self,
         id: u64,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
-    ) -> (i32, bool) {
-        let mut bridge_changed = false;
+    ) -> i32 {
         // Native always has a cell; without one VERA fires at nothing rather
         // than at a Target the unit held before.
         let targeted = own_map_cell(
@@ -270,23 +268,18 @@ impl Simulation {
                     .then_some(target)
             });
         if let Some(target) = shot {
-            bridge_changed = self
-                .commit_fire_visit(
-                    crate::sim::combat::world_fire::FireVisit::Direct {
-                        id,
-                        target,
-                        weapon_index: 0,
-                    },
-                    rules,
-                    overlay_registry,
-                    effects,
-                )
-                .bridge_state_changed;
+            self.commit_fire_visit(
+                crate::sim::combat::world_fire::FireVisit::Direct {
+                    id,
+                    target,
+                    weapon_index: 0,
+                },
+                rules,
+                overlay_registry,
+                effects,
+            );
         }
-        (
-            self.scenario_rng.next_range_u32_inclusive(0, 2) as i32 + 14,
-            bridge_changed,
-        )
+        self.scenario_rng.next_range_u32_inclusive(0, 2) as i32 + 14
     }
 }
 
@@ -383,6 +376,7 @@ pub fn can_deploy_slash_unload(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
+    let in_tube = entities.active_tube(id).is_some();
     let Some((entity, status)) = entities.get_with_status(id) else {
         return false;
     };
@@ -419,7 +413,7 @@ pub fn can_deploy_slash_unload(
             {
                 return false;
             }
-            if entity.active_tube().is_some() {
+            if in_tube {
                 return false;
             }
             let bunkered = entity.bunker.link().installed_in().is_some();
@@ -432,7 +426,7 @@ pub fn can_deploy_slash_unload(
                 return false;
             }
             if object.deploys_into.is_some()
-                && (entity.parasite().eater().is_some()
+                && (entities.parasite(id).eater().is_some()
                     || (crate::sim::mcv_deploy::deploys_into(interner, entity, rules)
                         .is_some_and(|yard| yard.construction_yard)
                         && entity.seldom.mind_control.controller().is_some()

@@ -38,6 +38,10 @@ pub(crate) struct ExternalLaunchReport {
     /// Wall time the match was on screen, in seconds (millisecond precision).
     pub(crate) duration_seconds: f64,
     pub(crate) opponents_left: bool,
+    /// `true` when the player left the match for now and can come back to it
+    /// (docs/en/spawn.md "Coming back"); absent otherwise.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) can_return: bool,
     /// The failure message of a `failed` launch.
     pub(crate) reason: Option<String>,
     /// Relay matches only: the match's network quality record.
@@ -88,6 +92,7 @@ impl ExternalLaunchReport {
             frames: progress.frames,
             duration_seconds: duration,
             opponents_left: progress.opponents_left,
+            can_return: false,
             reason: failure.map(str::to_owned),
             network_quality: None,
             frame_cost: progress.frame_cost.as_ref().and_then(|cost| cost.report()),
@@ -265,8 +270,9 @@ impl MatchSeedClock for SpawnSeedClock {
 /// delay is inside the cost the relay's pace reports carry; the unreported
 /// one is spent on each tick too but outside it, as a world copy for the
 /// picture is (2026-11-21, match 1e9fac21: 8 ms ticks, 55 frames a second).
-/// Both may be set; their tick delays add up. Read only for such launches;
-/// ordinary play never consults them.
+/// Both may be set; their tick delays add up. `spawn_screen` gives the
+/// hidden window a screen. Read only for such launches; ordinary play never
+/// consults them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct SpawnSlowPc {
     /// Each frame pass, drawn or not (the plan).
@@ -416,14 +422,16 @@ impl SpawnSlowPc {
 }
 
 /// Without a room, each network player supplies the same subset of their own
-/// rules to the probe and the launch. The building queue and automation need
-/// a room host.
+/// rules to the probe and the launch. The building queue, Dropships and
+/// automation need a room host.
 pub(super) fn unhosted_network_rules(
     own: &crate::rules::personal_rules::PersonalRules,
 ) -> crate::skirmish_launch::HostRules {
     let mut rules = crate::skirmish_launch::HostRules::from_own(own);
     rules.building_production_queue = false;
     rules.automation_allowed = false;
+    // A launch without a room has no host to share the economy settings.
+    rules.clear_economy_overrides();
     rules
 }
 
@@ -554,6 +562,7 @@ impl App {
                 SpawnTransport::Relay(relay) => {
                     progress.mode = ExternalLaunchMode::Relay;
                     progress.match_id = Some(relay.match_id.clone());
+                    progress.leave_keeps_place = relay.leave_keeps_place;
                     // A watcher stands in source 0's seat but is not that
                     // player (docs/en/spawn.md "Watching").
                     if relay.watch {
@@ -791,6 +800,8 @@ impl App {
             external_launch.map(ExternalLaunch::progress),
             failure,
         );
+        report.can_return =
+            failure.is_none() && external_launch.is_some_and(ExternalLaunch::place_kept);
         report.network_quality = network_quality.and_then(|quality| quality.report());
         if let Some(parts) =
             rules_mismatch.or_else(|| external_launch.and_then(ExternalLaunch::rules_mismatch))
@@ -1169,6 +1180,17 @@ mod tests {
     use crate::util::time::Instant;
 
     #[test]
+    fn unhosted_network_launch_keeps_skirmish_economy_local() {
+        let mut own = crate::rules::personal_rules::PersonalRules::default();
+        own.set_crate_minimum(64);
+        own.set_tiberium_value_percent(0);
+        own.set_terrain_deformation(true);
+        let rules = unhosted_network_rules(&own);
+        assert!(!rules.has_economy_overrides());
+        assert!(rules.terrain_deformation);
+    }
+
+    #[test]
     fn a_slow_plan_goes_linearly_between_its_points_and_holds_after() {
         use std::time::Duration;
         let plan = SpawnSlowPc::parse("120:10:2:6, 0:0:0,180:4:0").unwrap();
@@ -1252,6 +1274,28 @@ mod tests {
                 &serde_json::Value::Null,
                 &serde_json::json!(true)
             )
+        );
+    }
+
+    /// docs/en/spawn.md "Coming back": only a player who left for now can.
+    #[test]
+    fn report_says_when_the_player_can_return() {
+        let report = |launch: &ExternalLaunch, failure| {
+            let report = App::external_launch_report(Some(launch), None, failure, None);
+            let value: serde_json::Value = serde_json::from_str(&report.json()).unwrap();
+            (value["result"].clone(), value["can_return"].clone())
+        };
+        let mut launch = ExternalLaunch::default();
+        launch.record_result(|| Some((ExternalMatchResult::Quit, None)));
+        assert_eq!(
+            report(&launch, None),
+            ("quit".into(), serde_json::Value::Null)
+        );
+        launch.keep_place();
+        assert_eq!(report(&launch, None), ("quit".into(), true.into()));
+        assert_eq!(
+            report(&launch, Some("boom")),
+            ("failed".into(), serde_json::Value::Null)
         );
     }
 

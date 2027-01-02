@@ -6,7 +6,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::bridge_state::BridgeRuntimeState;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
 #[cfg(any(test, feature = "test-support"))]
@@ -254,7 +254,7 @@ fn clear_ground(size: u16) -> crate::map::resolved_terrain::ResolvedTerrainGrid 
 /// fixture already installed are kept, including a zone grid built before a
 /// later terrain change; rebuild zones after editing cells.
 pub fn supply_native_map(sim: &mut Simulation) {
-    use crate::sim::pathfinding::zone_map::ZoneGrid;
+    use crate::sim::pathfinding::zone::ZoneGrid;
 
     let supplies_ground = sim.map.resolved_terrain.is_none();
     if supplies_ground {
@@ -322,9 +322,9 @@ pub fn supply_native_map_keyed<K: Ord + Send + 'static>(sim: &mut Simulation, te
 fn native_zones(
     grid: &PathGrid,
     terrain: &crate::map::resolved_terrain::ResolvedTerrainGrid,
-) -> crate::sim::pathfinding::zone_map::ZoneGrid {
+) -> crate::sim::pathfinding::zone::ZoneGrid {
     let (width, height) = (terrain.width(), terrain.height());
-    crate::sim::pathfinding::zone_map::ZoneGrid::build_with_native_bridge_geometry(
+    crate::sim::pathfinding::zone::ZoneGrid::build_with_native_bridge_geometry(
         grid,
         terrain,
         &[],
@@ -374,8 +374,12 @@ pub fn install_status_miner_cargo(
 
 /// Explicit Foot+694 prior for an object-action consumer comparison. Actual
 /// attachment, detachment and parasite AI remain with the parasite owner.
-pub fn install_action_infestation(entity: &mut crate::sim::game_entity::GameEntity, owner: u64) {
-    entity.parasite_mut().set_eater_for_test(Some(owner));
+pub fn install_action_infestation(
+    entities: &mut crate::sim::entity_store::EntityStore,
+    id: u64,
+    owner: u64,
+) {
+    entities.set_eater_for_test(id, Some(owner));
 }
 
 /// Explicit retained-count prior for a drawing comparison. Capture and release

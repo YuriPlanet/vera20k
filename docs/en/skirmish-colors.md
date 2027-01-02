@@ -9,13 +9,35 @@ has a native address (`Game_GetLinkedColor`, `0x0069A310`).
 
 ## What stays as in the original
 
-- The first eight colours, their order, their swatches and their numbers (0 to 7).
+- By default the first eight colours keep their order, swatches and numbers (0 to 7).
 - An observer's colour number (8).
 - A Random colour. While one of the eight is free, Random draws from the eight exactly
   as gamemd does, so a match with eight players or fewer looks the same unless someone
   picks one of the new colours by hand. With more than eight players, Random then takes
   the new colours nobody holds, and reuses a colour only when every listed colour is
   taken.
+
+## Player colours in a mod
+
+In `uimd.ini`, the `[Colors]` section can pair a lobby swatch with the scheme used
+on units. For example, `Slot1.ColorScheme=Teal` looks up `Teal` by name in the
+rules. `Slot1.DisplayColor=0,128,128` sets the swatch in RGB. Without a valid RGB
+value the swatch uses the scheme colour.
+
+Start at slot 1 and provide at least eight distinct schemes in order. `Count` limits
+how many slots are read. VERA fills the remaining places from the lobby list,
+skipping duplicates. The observer keeps number 8, so the ninth player colour has
+number 9. Turning Ares off restores the normal list.
+
+For an offline client export with `UIGameMode` and `UIMapName`, VERA checks
+the active theme's `GameOptions.ini` under the launch directory. If the fourth
+field of each `[MPColors]` row gives a complete set of 9 to 30 player indices
+starting at zero, player and computer indices from 8 up skip the observer
+number on import. For example, client index 8 selects `Slot9`. Ordinary VERA
+launch files and network games continue to use priorities directly.
+
+Offline skirmishes also accept the default `SpecialHouseIsAlly=Yes` when the
+key is omitted. Network launches still require an explicit `No`.
 
 ## The list
 
@@ -140,5 +162,3 @@ colours. A team with no chosen colour keeps the plain text colour.
   game, into Random. It draws as a grey or other house colour, as before this list.
 - A map whose own rules change `[SkirmishColors]` changes what a picked colour is in
   that match; the lobby shows the list from the rules loaded before the map.
-- Ares' `uimd.ini` colour slots are still not read
-  ([R2](ares-sidebar-ui-hooks.md)).

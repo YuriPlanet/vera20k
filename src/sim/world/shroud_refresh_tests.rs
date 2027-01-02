@@ -66,7 +66,7 @@ fn actor(
 ) -> u64 {
     let typ = sim
         .interner
-        .intern(if category == EntityCategory::Structure {
+        .intern(if category.is_structure() {
             "GTGCAN"
         } else {
             "E1"
@@ -1665,7 +1665,7 @@ fn ares_regrowth_protects_ground_sight_but_aircraft_run_both_passes() {
                 UninitContext::new(&rules),
             );
         });
-        let aircraft = category == EntityCategory::Aircraft;
+        let aircraft = category.is_aircraft();
         assert_eq!(trace.walks.len(), if aircraft { 2 } else { 1 });
         for walk in trace.walks {
             assert!(

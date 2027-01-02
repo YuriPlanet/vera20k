@@ -26,7 +26,7 @@ use crate::sim::light_sources::{
     rebuild_lighting_sources_after_load, reinitialize_lighting_after_user_load,
 };
 use crate::sim::occupancy::RawCellOccupation;
-use crate::sim::pathfinding::zone_hierarchy::{ZONE_PRECHECK_LEVELS, ZoneLevelGraph};
+use crate::sim::pathfinding::zone::{ZONE_PRECHECK_LEVELS, ZoneLevelGraph};
 use crate::sim::world::{
     Simulation, bind_shared_cell_dummy, effective_shared_cell_dummy, intern_rule_type_ids,
     reconstruct_cellclass_dummy_for_map_resize, retain_process_state_for_load,
@@ -63,6 +63,8 @@ pub enum AdmittedSnapshotCheckError {
 /// Structural failures found before a deserialized simulation is admitted.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SnapshotRestoreError {
+    #[error("invalid match cheat in saved world: {0}")]
+    InvalidMatchCheat(String),
     #[error("a Wasm extension module in the save cannot run: {0}")]
     ExtModule(String),
     #[error(transparent)]
@@ -426,7 +428,7 @@ impl Simulation {
             .entities
             .iter_sorted()
             .find(|(_, entity)| {
-                entity.category() == crate::map::entities::EntityCategory::Structure
+                entity.category().is_structure()
             })
             .map(|(id, _)| id)
             .expect("simulation has a structure");
@@ -444,7 +446,7 @@ impl Simulation {
         process: crate::sim::world::SnapshotProcessState<'_>,
         rules: &crate::rules::ruleset::RuleSet,
         terrain_template: crate::map::resolved_terrain::ResolvedTerrainGrid,
-        terrain_speed_config: crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig,
+        terrain_speed_config: crate::sim::pathfinding::TerrainSpeedConfig,
         cells: PlayerSaveCells<'_, '_>,
     ) -> Result<(Simulation, SnapshotMapRestoreOutput), SnapshotRestoreError> {
         self.restore_world(
@@ -467,7 +469,7 @@ impl Simulation {
         )>,
         rules: &crate::rules::ruleset::RuleSet,
         terrain_template: crate::map::resolved_terrain::ResolvedTerrainGrid,
-        terrain_speed_config: crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig,
+        terrain_speed_config: crate::sim::pathfinding::TerrainSpeedConfig,
     ) -> Result<(Simulation, SnapshotMapRestoreOutput), SnapshotRestoreError> {
         let overlay_registry = rules.overlay_registry();
         self.validate_saved_interned_ids()?;
@@ -664,9 +666,11 @@ impl Simulation {
         restore_object_timers_after_player_load(&mut self.substrate, frame);
         for id in self.substrate.entities.keys_sorted() {
             self.substrate.restore_move_sound_state_after_load(id);
-            if let Some(entity) = self.substrate.entities.get_mut(id) {
+            if let Some((entity, parasite)) =
+                self.substrate.entities.with_entity_and_parasite(id)
+            {
                 simulation_restore::clear_transient_orders_after_load(entity);
-                if let Some(parasite) = entity.parasite_if_stored_mut() {
+                if !parasite.is_unlinked() {
                     parasite.restart_timers_after_load(frame);
                 }
             }
@@ -719,8 +723,10 @@ pub fn manager_state_fixture_for_test() -> (Simulation, u64) {
         false,
         &[],
     )));
-    entity.install_cloak(Some(Box::new(CloakRuntime::new(0))));
     sim.substrate.entities.insert(entity);
+    sim.substrate
+        .entities
+        .install_cloak_record(id, CloakRuntime::new(0));
     sim.substrate.install_miner_record(id, miner);
     sim.substrate
         .spawn_managers
@@ -765,8 +771,10 @@ pub fn seed_legacy_manager_entity_for_test(sim: &mut Simulation) -> u64 {
     entity.seed_legacy_spawn_for_test(spawn.clone());
     let manager = SlaveManager::new(slave_type, [None, None], 500, 25, 7);
     entity.seed_legacy_slave_for_test(manager.clone());
-    entity.install_cloak(Some(Box::new(CloakRuntime::new(0))));
     sim.substrate.entities.insert(entity);
+    sim.substrate
+        .entities
+        .install_cloak_record(id, CloakRuntime::new(0));
     sim.substrate.install_miner_record(id, miner);
     sim.substrate.spawn_managers.install(id, spawn);
     sim.substrate.install_slave_manager_record(id, manager);
@@ -800,7 +808,7 @@ mod tests {
     use crate::rules::locomotor_type::MovementZone;
     use crate::sim::movement::locomotor::MovementLayer;
     use crate::sim::pathfinding::PathGrid;
-    use crate::sim::pathfinding::zone_map::ZoneGrid;
+    use crate::sim::pathfinding::zone::ZoneGrid;
     use crate::sim::snapshot::{
         GameSnapshot, PlayerSaveCells, SnapshotRestoreError, snapshot_layout,
     };
@@ -820,8 +828,8 @@ mod tests {
             for id in [400, 7, 90] {
                 let mut actor = GameEntity::test_default(id, "MTNK", "Americans", 5, 6);
                 actor.install_capture_manager(Box::new(source.clone()));
-                actor.install_cloak(Some(Box::new(CloakRuntime::new(id as i32))));
                 actors.insert(actor);
+                actors.install_cloak_record(id, CloakRuntime::new(id as i32));
             }
             actors.remove(7).unwrap();
             let stored = actors.get(90).unwrap().capture_manager().unwrap();
@@ -878,7 +886,7 @@ mod tests {
                 let graph_b = hierarchy_b.level(level).unwrap();
                 assert_eq!(graph_a.record_slot_count(), graph_b.record_slot_count());
                 for slot in 0..graph_a.record_slot_count() {
-                    let zone = crate::sim::pathfinding::zone_map::ZoneId::try_from(slot).unwrap();
+                    let zone = crate::sim::pathfinding::zone::ZoneId::try_from(slot).unwrap();
                     assert_eq!(graph_a.record(zone), graph_b.record(zone));
                     assert_eq!(graph_a.edges(zone), graph_b.edges(zone));
                 }

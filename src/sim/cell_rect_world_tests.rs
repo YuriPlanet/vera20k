@@ -116,3 +116,47 @@ fn map_localsize_normalization_matches_native_executed_prefix() {
         );
     }
 }
+
+#[test]
+fn map_rect_and_native_start_bounds_derivations_agree_on_map_header() {
+    for (width, height) in [(16u32, 16u32), (50, 70), (100, 128), (128, 128)] {
+        let text = format!(
+            "[Map]\nTheater=TEMPERATE\nSize=0,0,{width},{height}\nLocalSize=2,4,{},{}\n\
+             [IsoMapPack5]\n1=DwALABwBAAIA/////wAAABEAAA==\n",
+            width - 4,
+            height - 8,
+        );
+        let map = crate::map::map_file::MapFile::from_bytes(text.as_bytes()).unwrap();
+        let from_header = crate::sim::cell_rect::NativeStartBounds::from_map_header(&map.header)
+            .expect("valid map header bounds");
+        let extent = (width + height) as u16;
+        let from_extents = crate::sim::cell_rect::NativeStartBounds::from_extents(extent, extent);
+        let mut sim = crate::sim::world::Simulation::new();
+        sim.install_playfield_from_map_header(&map.header);
+        sim.session.set_map_width_for_test(extent);
+        sim.session.set_map_height_for_test(extent);
+        let from_playfield = crate::sim::world::sim_map_services::map_rect(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+        );
+        let terrain =
+            crate::map::resolved_terrain::ResolvedTerrainGrid::build_generated_materialized_for_test(
+                &map,
+            );
+        let from_session =
+            crate::sim::cell_rect::native_start_bounds_from_session(&sim.session, &terrain);
+
+        assert_eq!(from_header, from_extents);
+        assert_eq!(from_header, from_session);
+        assert_eq!(from_playfield, Some(from_header.as_map_rect()));
+        assert_eq!(
+            from_header.as_map_rect(),
+            [
+                1,
+                1,
+                (width + height - 1) as i32,
+                (width + height - 1) as i32
+            ]
+        );
+    }
+}

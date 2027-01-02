@@ -15,9 +15,10 @@
 //! exchange and the current post-Logic visit while the client services its UI.
 
 use std::io;
-use std::net::SocketAddrV4;
+use std::net::SocketAddr;
 use std::num::NonZeroU32;
 
+pub mod automation;
 mod sequenced;
 mod startup;
 mod timing;
@@ -143,7 +144,7 @@ pub enum LiveCommandError {
     #[error("remote House {house_id} has no direct endpoint: {endpoint}")]
     UnboundPeer {
         house_id: i32,
-        endpoint: SocketAddrV4,
+        endpoint: SocketAddr,
     },
     #[error("MaxAhead must be nonnegative, got {0}")]
     InvalidMaxAhead(i32),
@@ -232,6 +233,15 @@ pub struct LiveCommandSession {
     current: Option<CurrentFrame>,
     last_service: Option<UdpServiceReport>,
     sequenced: Option<sequenced::SequencedSession>,
+    automation_lease: automation::LeaseOwner,
+    local_automation_guest: Option<LocalAutomationGuest>,
+}
+
+struct LocalAutomationGuest(Vec<u8>);
+impl std::fmt::Debug for LocalAutomationGuest {
+    fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result {
+        f.debug_struct("LocalAutomationGuest").field("length",&self.0.len()).finish()
+    }
 }
 
 impl LiveCommandSession {
@@ -246,6 +256,39 @@ impl LiveCommandSession {
         mode: LiveCommandMode,
         clock: Option<OrderingCertificate>,
     ) -> Result<Self, LiveCommandError> {
+        let begin = Self::prepare(
+            agreement,
+            &transport,
+            local_house,
+            initial_seed,
+            frame_send_rate,
+            mode,
+            clock,
+        )?;
+        Ok(begin(transport))
+    }
+
+    /// Everything that can refuse a start, while its owner still holds the
+    /// `transport` and can leave the match with it. The answer begins the
+    /// session [`Self::new`] makes, once it has the transport.
+    pub fn prepare(
+        agreement: StartupAgreement,
+        transport: &LanUdpTransport,
+        local_house: i8,
+        initial_seed: u32,
+        frame_send_rate: NonZeroU32,
+        mode: LiveCommandMode,
+        clock: Option<OrderingCertificate>,
+    ) -> Result<impl FnOnce(LanUdpTransport) -> Self + use<>, LiveCommandError> {
+        // Only a LAN room has the players accept a module.
+        if let Some(policy) = agreement.automation() {
+            if clock.is_some() || mode != LiveCommandMode::Lan
+                || !transport.lan_scope().is_some_and(|scope|
+                    scope.epoch == policy.room_nonce && scope.revision == policy.room_revision)
+            {
+                return Err(StartupError::InvalidAdmission.into());
+            }
+        }
         if local_house < 0 {
             return Err(LiveCommandError::InvalidLocalHouse(local_house));
         }
@@ -257,7 +300,7 @@ impl LiveCommandSession {
                 .ok_or(LiveCommandError::InvalidRemoteHouse(id))?;
             if endpoint.port() == 0
                 || endpoint.ip().is_unspecified()
-                || endpoint.ip().is_broadcast()
+                || crate::net::udp::is_broadcast_address(endpoint)
                 || endpoint.ip().is_multicast()
             {
                 return Err(LiveCommandError::UnboundPeer {
@@ -281,7 +324,7 @@ impl LiveCommandSession {
         };
         let sequenced = clock
             .map(|clock| {
-                sequenced::SequencedSession::new(&agreement, &transport, local_house, &clock)
+                sequenced::SequencedSession::new(&agreement, transport, local_house, &clock)
             })
             .transpose()?;
         let startup = startup::StartupHandshake::new(
@@ -291,9 +334,10 @@ impl LiveCommandSession {
             initial_seed,
             frame_send_rate,
         )?;
-        Ok(Self {
+        let exchange = CommandExchange::new(houses)?;
+        Ok(move |transport| Self {
             transport,
-            exchange: CommandExchange::new(houses)?,
+            exchange,
             startup,
             local_house,
             initial_seed,
@@ -303,14 +347,55 @@ impl LiveCommandSession {
             current: None,
             last_service: None,
             sequenced,
+            automation_lease: Default::default(),
+            local_automation_guest: None,
         })
     }
 
-    pub fn primary_addr(&self) -> io::Result<SocketAddrV4> {
+    /// What the room accepted, whether or not the Copilot is on.
+    pub fn automation_policy(&self) -> Option<automation::AutomationPolicy> {
+        self.startup.automation()
+    }
+
+    /// Exact bytes reviewed by the local authority in the Lobby.
+    /// Never a remotely provided path. The lease still checks certification.
+    pub fn install_local_automation_guest(&mut self,bytes:Vec<u8>)->Result<(),automation::AutomationError> {
+        use automation::AutomationError as E;
+        let policy=self.automation_policy().ok_or(E::Disabled)?;
+        if self.local_house!=policy.sender {return Err(E::Authority);}
+        if crate::util::sha256::sha256_bytes(&bytes)!=policy.guest_sha256 {return Err(E::GuestMismatch);}
+        if self.local_automation_guest.is_some() {return Err(E::Revoked);}
+        self.local_automation_guest=Some(LocalAutomationGuest(bytes));
+        Ok(())
+    }
+    /// The local guest can be used only until its one match lease ends.
+    /// The bytes stay installed after retirement to prevent a second install.
+    pub fn local_automation_guest(&self) -> Option<&[u8]> {
+        let guest = self.local_automation_guest.as_ref()?;
+        (!self.startup.failed() && self.automation_lease.active()).then_some(guest.0.as_slice())
+    }
+
+    /// One local lease a match, once the startup certified the policy.
+    pub fn claim_automation_authority(&mut self, guest: &[u8])
+        -> Result<automation::AuthorityLease, automation::AutomationError> {
+        use automation::AutomationError;
+        let policy = self.startup.automation().ok_or(AutomationError::Disabled)?;
+        if self.startup.failed() || !self.automation_lease.active() {
+            return Err(AutomationError::Revoked);
+        }
+        if !self.startup.released() { return Err(AutomationError::Unreleased); }
+        self.automation_lease.issue(policy, self.local_house, guest)
+    }
+
+    /// The local lease ends at once when a player leaves or the connection
+    /// fails. Orders already queued are ordinary commands and stay.
+    pub fn retire_automation_authority(&mut self) { self.automation_lease.revoke(); }
+
+    pub fn primary_addr(&self) -> io::Result<SocketAddr> {
         self.transport.primary_addr()
     }
 
-    pub fn alternate_addr(&self) -> io::Result<SocketAddrV4> {
+    pub fn alternate_addr(&self) -> io::Result<SocketAddr> {
         self.transport.alternate_addr()
     }
 
@@ -318,9 +403,37 @@ impl LiveCommandSession {
     ///lobby after gameplay. No second transport is constructed during return.
     pub fn into_transport(mut self) -> LanUdpTransport {
         if self.uses_sequenced_lockstep() {
-            self.transport.retire_relay();
+            self.transport.leave_relay();
         }
         self.transport
+    }
+
+    /// [`Self::into_transport`] for a player who may come back to the match
+    /// ([`LanUdpTransport::drop_relay`]).
+    pub fn into_transport_keeping_place(mut self) -> LanUdpTransport {
+        self.transport.drop_relay();
+        self.transport
+    }
+
+    /// The player closes the game that has loaded and waits for the start. The
+    /// relay calls it off for those who wait too, but tells nobody who is still
+    /// on the loading screen: `farewell`, a global message, does
+    /// ([`LanUdpTransport::abandon_start`]). Once the match runs, and for a
+    /// player on the way back to it, this does nothing: the relay's word alone
+    /// ends such a player's part.
+    pub fn abandon_start(&mut self, farewell: &[u8]) {
+        if self.awaits_relay_start() {
+            self.transport.abandon_start(farewell);
+        }
+    }
+
+    /// Whether this player's game waits for its relay to start the match,
+    /// which can still be called off.
+    pub fn awaits_relay_start(&self) -> bool {
+        self.uses_sequenced_lockstep()
+            && self.startup_pending()
+            && !self.restoring_match()
+            && !self.is_watching()
     }
 
     pub fn uses_sequenced_lockstep(&self) -> bool {
@@ -452,6 +565,14 @@ impl LiveCommandSession {
             .is_some_and(|session| session.slowed())
     }
 
+    /// The frames waiting here, as this PC's pace reports to the relay count
+    /// them, while they say how fast it runs the match: not while it rejoins,
+    /// leaves or watches one, or nobody plays.
+    pub fn pace_backlog(&self) -> Option<u32> {
+        let waiting = self.sequenced.as_ref()?.pace_backlog()?;
+        Some(u32::try_from(waiting).unwrap_or(u32::MAX))
+    }
+
     /// App-only counts of this match's ordered delivery.
     pub fn delivery_counters(&self) -> Option<DeliveryCounters> {
         self.sequenced
@@ -480,8 +601,8 @@ impl LiveCommandSession {
     }
 
     /// Shared pause is a relay timeline control, independent of local menus.
-    /// A direct LAN match has none, and one spread over several relays
-    /// leaves it unavailable.
+    /// A direct LAN match has none, and one spread over several relays leaves
+    /// it unavailable while an older relay is among them.
     pub fn multiplayer_pause(&self) -> Option<MultiplayerPauseStatus> {
         self.sequenced
             .as_ref()
@@ -514,8 +635,27 @@ impl LiveCommandSession {
             .is_some_and(|session| session.request_speed(frames_per_second))
     }
 
+    /// VERA: a bit for each participant of a relay match whom the others
+    /// wait for no longer where the games themselves wait: a player who left,
+    /// or whom the relay has not heard from for half a minute. A direct LAN
+    /// match has no relay to say so.
+    pub fn absent_sources(&self) -> u32 {
+        self.sequenced
+            .as_ref()
+            .map_or(0, |session| session.absent_sources())
+    }
+
+    /// VERA: a bit for each participant the relay lost touch with at some
+    /// time in this match, back since or not.
+    pub fn ever_silent_sources(&self) -> u32 {
+        self.sequenced
+            .as_ref()
+            .map_or(0, |session| session.ever_silent_sources())
+    }
+
     /// Authored presentation is a deliberate local hold on every player.
-    /// Only the host controls the shared relay clock for this boundary.
+    /// Whoever leads there stops the shared relay clock for it. Should they
+    /// not, having dropped out, another player does.
     pub fn set_narrative_hold(&mut self, hold: Option<NarrativeHold>) {
         if let Some(session) = &mut self.sequenced {
             session.set_narrative_hold(hold);
@@ -532,6 +672,7 @@ impl LiveCommandSession {
 
     /// This process replaces one that left a match under way (Networking.md).
     pub fn begin_match_restore(&mut self) {
+        self.retire_automation_authority();
         if let Some(session) = self.sequenced.as_mut() {
             session.begin_restore();
         }
@@ -543,6 +684,22 @@ impl LiveCommandSession {
         self.sequenced
             .as_ref()
             .is_some_and(|session| session.restoring())
+    }
+
+    /// VERA: whether this game should say again, at `frame`, that its player
+    /// is here ([`crate::sim::stand_in`]): once every so many frames, in a
+    /// match that plays on without a player who drops out. Not while it only
+    /// runs through what it missed, nor once its player leaves.
+    pub fn sign_due(&self, frame: u32, every: u32) -> bool {
+        self.sequenced
+            .as_ref()
+            .is_some_and(|session| session.sign_due(frame, every))
+    }
+
+    pub fn note_signed(&mut self, frame: u32) {
+        if let Some(session) = self.sequenced.as_mut() {
+            session.note_signed(frame);
+        }
     }
 
     /// VERA: this game watches the match instead of playing in it
@@ -569,6 +726,14 @@ impl LiveCommandSession {
             .is_some_and(|session| session.exit_requested())
     }
 
+    /// Whether the relay has every order of a player who leaves, so that the
+    /// others hear them even if this game closes now.
+    pub fn exit_delivered(&self) -> bool {
+        self.sequenced
+            .as_ref()
+            .is_some_and(|session| session.exit_delivered())
+    }
+
     pub fn recovery_status(
         &self,
         now_millis: u32,
@@ -591,7 +756,7 @@ impl LiveCommandSession {
 
     pub fn renew_relay(
         &mut self,
-        address: SocketAddrV4,
+        address: SocketAddr,
         ticket: &[u8],
         key: [u8; 32],
         payload_key: [u8; 32],
@@ -624,6 +789,9 @@ impl LiveCommandSession {
             &mut self.last_service,
             self.transport.service(now_wall_bucket),
         );
+        if self.last_service.as_ref().is_some_and(|report| report.failed_peer.is_some()) {
+            self.retire_automation_authority();
+        }
         if let Some(session) = &mut self.sequenced {
             session.service(&mut self.transport, now_wall_bucket.wrapping_shl(4));
         }
@@ -666,10 +834,15 @@ impl LiveCommandSession {
         )
     }
 
+    /// Global messages still held for sending or for their acknowledgement.
+    pub fn queued_global_sends(&self) -> usize {
+        self.transport.global().queued_send_count()
+    }
+
     pub fn send_terminal_global(
         &mut self,
         payload: &[u8],
-        recipients: &[SocketAddrV4],
+        recipients: &[SocketAddr],
     ) -> io::Result<()> {
         self.transport.send_terminal_global(payload, recipients)
     }
@@ -743,6 +916,7 @@ impl LiveCommandSession {
         if !self.exchange.remove_peer(house) {
             return false;
         }
+        self.retire_automation_authority();
         if !self.uses_sequenced_lockstep() {
             self.startup.abort();
         }
@@ -903,6 +1077,9 @@ impl LiveCommandSession {
             now_millis,
             latency_fudge,
         );
+        if result.is_err() || self.last_service.as_ref().is_some_and(|report| report.failed_peer.is_some()) {
+            self.retire_automation_authority();
+        }
         if result.is_err()
             && let Some(current) = &mut self.current
         {
@@ -1002,6 +1179,10 @@ impl LiveCommandSession {
                         return Ok(NetworkQueuePass::Waiting);
                     }
                     self.startup.release();
+                    if let Some(policy) = self.startup.automation() {
+                        log::info!(target: "copilot", "LAN automation policy certified: row={} sender={}",
+                            policy.authority_row, policy.sender);
+                    }
                     self.exchange.finish_initial_barrier();
                     //647B2E/647B32: only a successful initial wait clears
                     //manager response histories, after the peer-frame clear.

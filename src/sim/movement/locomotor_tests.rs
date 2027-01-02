@@ -71,6 +71,7 @@ fn walk_destination_and_cell_producer_match_original_startup_conversion() {
             coord,
             Some(&terrain),
             0,
+            crate::sim::entity_store::ParasiteFacts::default(),
         );
         let loco = entity.locomotor.as_ref().unwrap();
         let dest = loco.walk_destination().unwrap();

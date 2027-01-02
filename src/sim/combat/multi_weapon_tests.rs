@@ -186,10 +186,12 @@ fn multi_weapon_selects_across_three_slots_respecting_aa_verses_select_count_and
 }
 
 #[test]
-fn guard_admits_aircraft_only_when_the_aa_slot_is_selectable() {
+fn guard_admits_aircraft_when_any_multi_weapon_slot_can_target_air() {
     use super::combat_weapon::{get_weapon, passive_scan_class_bits};
-    for count in [2, 3] {
-        let rules = multi_weapon_rules(count, "");
+    // Phobos `TechnoTypeExt::UpdateAdditionalAttributes` (`Body.cpp:478-482`)
+    // ORs `AllowedThreats` over `0..WeaponCount`, not `MultiWeapon.SelectCount`.
+    for select_count in [2, 3] {
+        let rules = multi_weapon_rules(select_count, "");
         let (sim, mw) = spawn_arena(&rules);
         let entity = sim.entities().get(mw).unwrap();
         let obj = rules.object("MW").unwrap();
@@ -197,7 +199,10 @@ fn guard_admits_aircraft_only_when_the_aa_slot_is_selectable() {
         let mask = passive_scan_class_bits(&rules, obj, facts, |slot| {
             get_weapon(entity, obj, slot, sim.entities(), &rules, &sim.interner)
         });
-        assert_eq!(mask & 4 != 0, count == 3);
+        assert!(
+            mask & 4 != 0,
+            "SelectCount={select_count}: Weapon3's AA threat stays in the type mask"
+        );
     }
 }
 

@@ -26,7 +26,6 @@
 //! is dropped from its network (`TunnelData::InvalidatePointer @
 //! 100091E0`).
 
-use crate::map::entities::EntityCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
@@ -134,7 +133,7 @@ pub(crate) fn ares_tunnel_type(
     rules: &RuleSet,
 ) -> Option<usize> {
     let entity = entities.get(building)?;
-    if entity.category() != EntityCategory::Structure {
+    if !entity.category().is_structure() {
         return None;
     }
     let tunnel = interner
@@ -145,6 +144,18 @@ pub(crate) fn ares_tunnel_type(
         .ares_building_globals()
         .tunnel_max_cap(tunnel)
         .map(|_| tunnel)
+}
+
+/// Whether Ares plays in this game and `building_id` is one of its
+/// `[TunnelTypes]` buildings. Ares tunnel data is read in the Ares form
+/// (`RuleSet::ares_form`), the same gate the tunnel production paths use.
+pub(crate) fn is_ares_tunnel(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    building_id: u64,
+    rules: &RuleSet,
+) -> bool {
+    rules.ares_form() && ares_tunnel_type(entities, interner, building_id, rules).is_some()
 }
 
 /// CAN_LOAD's tunnel capacity test (`10017617`): MaxCap, read unsigned,
@@ -297,15 +308,13 @@ impl Simulation {
             .map(|(entity, mission)| {
                 entity.set_archive_target(None);
                 mission.clear_ai_counter();
-                if let Some(gattling) = entity.gattling_if_stored_mut() {
-                    gattling.set_value(0);
-                    gattling.set_stage(0);
-                }
                 entity.category()
             })
         else {
             return false;
         };
+        // Value + stage, after the borrow drops (mission clear first).
+        self.substrate.entities.clear_gattling_stage_value(foot);
         if let Some(controller) = self
             .substrate
             .entities
@@ -347,7 +356,7 @@ impl Simulation {
         }
         if let Some((entity, status)) = self.substrate.entities.get_mut_with_status(foot) {
             status.on_bridge_mut().store(false);
-            if category == EntityCategory::Unit {
+            if category.is_unit() {
                 // AbortMotion (vt+0x4C0).
                 entity.navigation.stop_moving();
             }

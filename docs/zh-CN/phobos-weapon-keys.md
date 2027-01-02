@@ -28,6 +28,10 @@ ROF.RandomDelay=                ; 同上；不设置则继承 [CombatDamage]
 
 原版 `TechnoClass_RearmDelay` 在 `0x006FD0B0` 抽取 `RandomRanged(0, 2)` 作为装填抖动。Phobos 的 `TechnoClass_RearmDelay_ROF` 钩子（`0x006FD0B5`）保留这次抽取，并用 `GetRangedRandomOrSingleValue(ROF.RandomDelay)` 的结果替换它：单个数值（或 low 不小于 high 的范围）直接使用，`low,high` 范围会再抽一次 `RandomRanged(low, high)`——因此默认的 `0,2` 范围会消耗两次抽取。连发中的 `RandomRanged(3, 5)` 以及老兵、驻军、掩体倍率均不变。
 
+## 埋设 C4 后开火
+
+开启 Phobos 后，副武器为 C4 的步兵（如谭雅、海豹部队）埋好炸药后可以立刻开火。原版把埋设当作该武器连发中的一发，要等 `RandomRanged(3, 5)` 帧。Phobos 的 `TechnoClass_RearmDelay_BurstDelays` 钩子（`0x006FD05E`）让尚未开始的连发没有延迟，也不抽随机数。已经开始的连发，以及没有副武器的步兵（如心灵突击队）不受影响。此行为没有对应的键。
+
 ## 飞碟激光半径
 
 ```ini

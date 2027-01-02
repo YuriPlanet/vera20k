@@ -197,7 +197,7 @@ impl Simulation {
         if object.category == ObjectCategory::Building {
             self.spawn_skirmish_buildings(owner, object, count, anchor, rules)
         } else {
-            self.spawn_skirmish_units(owner, object, count, anchor, rules)
+            self.spawn_skirmish_units(owner, object, count, anchor, rules, |_| {})
         }
     }
 
@@ -217,6 +217,16 @@ impl Simulation {
         {
             return Err("VERA:CheatUnit");
         }
+        Ok((object, self.skirmish_anchor(owner, at)?))
+    }
+
+    /// An explicit point must be playable. An implicit point follows the
+    /// house's base, falling back to a surviving unit before deployment.
+    pub(crate) fn skirmish_anchor(
+        &self,
+        owner: InternedId,
+        at: Option<(u16, u16)>,
+    ) -> Result<(u16, u16), &'static str> {
         let bounds = self.playfield_bounds().ok_or(if at.is_some() {
             "VERA:CheatPointAtMap"
         } else {
@@ -255,16 +265,17 @@ impl Simulation {
                 })
                 .ok_or("VERA:CheatNoBase")?,
         };
-        Ok((object, anchor))
+        Ok(anchor)
     }
 
-    fn spawn_skirmish_units(
+    pub(crate) fn spawn_skirmish_units(
         &mut self,
         owner: InternedId,
         object: &ObjectType,
         count: u16,
         (cx, cy): (u16, u16),
         rules: &RuleSet,
+        mut on_placed: impl FnMut(u64),
     ) -> Result<CheatEffect, &'static str> {
         let bounds = self.playfield_bounds().ok_or("VERA:CheatPointAtMap")?;
         let in_playfield = |cell: &crate::map::resolved_terrain::ResolvedTerrainCell| {
@@ -337,7 +348,7 @@ impl Simulation {
                 continue;
             }
             let type_id = self.interner.intern(&object.id);
-            if self
+            if let Some(id) = self
                 .spawn_resolved_object_at_height(
                     object,
                     type_id,
@@ -349,8 +360,9 @@ impl Simulation {
                     rules,
                     Some(rules.overlay_registry()),
                 )
-                .is_some_and(|id| self.entities().is_live_on_map(id))
+                .filter(|&id| self.entities().is_live_on_map(id))
             {
+                on_placed(id);
                 placed += 1;
                 if placed == count {
                     break;
@@ -419,6 +431,26 @@ impl Simulation {
             // temporary structure entity on Unlimbo, so their live-on-map
             // check would always be false; `Some(id)` already means revealed.
             if object.wall || is_upgrade || self.entities().is_live_on_map(id) {
+                crate::sim::building_art::enable_cheat_placed_tech_building(
+                    &mut self.substrate.entities,
+                    &mut self.substrate.call_follow_ups,
+                    &self.interner,
+                    id,
+                    rules,
+                );
+                // `spawn_resolved_object_at_height` only runs `grand_opening`
+                // for a human-controlled owner, so a cheat placement into an
+                // AI house would otherwise leave its ProduceCash timer dead.
+                // Arming here is idempotent for the human case (same frame).
+                crate::sim::credit_income::produce_cash_on_grand_opening(
+                    &self.interner,
+                    &self.session,
+                    &mut self.substrate,
+                    id,
+                    rules,
+                );
+                self.apply_world_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
+                self.apply_call_follow_ups(rules, &mut crate::sim::world::FrameEffects::default());
                 placed += 1;
                 if placed == count {
                     break;
@@ -734,6 +766,122 @@ Foundation=1x1
                 })
                 .count(),
             0
+        );
+    }
+
+    /// Skirmish fixture with a retail-style `NeedsEngineer=yes` oil derrick.
+    /// Rival base anchors keep the skirmish from ending before its first
+    /// ProduceCash payout.
+    fn cheat_needs_engineer_oil_fixture() -> (Simulation, RuleSet, InternedId, InternedId) {
+        let ini = IniFile::from_str(
+            "\
+[BuildingTypes]
+0=OIL
+1=GAPOWR
+[OIL]
+Strength=1000
+NeedsEngineer=yes
+ProduceCashStartup=1000
+ProduceCashAmount=20
+ProduceCashDelay=100
+[GAPOWR]
+Strength=750
+[Clear]
+Buildable=yes
+Float=0%
+",
+        );
+        let art = IniFile::from_str("[OIL]\nFoundation=1x1\n[GAPOWR]\nFoundation=2x2\n");
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).expect("rules");
+        rules.install_art_data(ArtRegistry::from_ini(&art));
+
+        let mut sim = Simulation::new();
+        crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
+        let owner = sim.interner.intern("Player");
+        sim.houses
+            .register(HouseState::new(owner, 0, None, true, 500, 10));
+        let ai = sim.interner.intern("Soviet");
+        sim.houses
+            .register(HouseState::new(ai, 1, None, false, 500, 10));
+        sim.spawn_object("GAPOWR", "Player", 40, 40, 0, &rules)
+            .expect("player base");
+        sim.spawn_object("GAPOWR", "Soviet", 44, 44, 0, &rules)
+            .expect("soviet base");
+        sim.session.set_current_house_for_test(Some(owner));
+        crate::sim::world::install_session_mode(
+            &mut sim.session,
+            &mut sim.mapgen_rng,
+            ScenarioGameMode::Skirmish,
+        );
+        sim.set_debug_session_context(crate::sim::cheats::DebugSessionContext::Offline);
+        (sim, rules, owner, ai)
+    }
+
+    /// Retail oil derricks (`CAOILD`) carry `NeedsEngineer=yes`. A cheat
+    /// placement skips engineer capture, so the finished building must still
+    /// get HasEngineer and its stuff enabled, or its ProduceCash payout is
+    /// gated off forever by `building_operational_state`.
+    #[test]
+    fn cheat_spawned_needs_engineer_oil_derrick_pays_cash() {
+        let (mut sim, rules, owner, _) = cheat_needs_engineer_oil_fixture();
+        assert_eq!(
+            sim.trainer_spawn_units("OIL", 1, Some((10, 10)), None, &rules),
+            Ok(CheatEffect::Spawned {
+                placed: 1,
+                requested: 1,
+                type_id: "OIL".into(),
+            })
+        );
+        let (id, _, _) = sim
+            .entities()
+            .iter_with_core()
+            .find(|(_, e, _)| sim.resolve(e.type_ref()) == "OIL")
+            .expect("oil entity");
+        let oil = sim.entities().get(id).expect("oil entity");
+        assert!(oil.building.building_has_engineer.is_set());
+        assert!(oil.building_art.stuff_enabled());
+        let grid = crate::sim::pathfinding::PathGrid::new(32, 32);
+        for _ in 0..150 {
+            let _ = sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
+        }
+        assert_eq!(
+            sim.houses[&owner].economy().credits(),
+            520,
+            "cheat-spawned oil derrick must pay its ProduceCash amount"
+        );
+    }
+
+    /// `trainer_spawn_units` can name an AI house. Its cheat placement does
+    /// not get `grand_opening`, so the ProduceCash timer must be armed by the
+    /// cheat placer itself for the derrick to pay its owner.
+    #[test]
+    fn cheat_spawned_needs_engineer_oil_derrick_for_ai_pays_cash() {
+        let (mut sim, rules, _, ai) = cheat_needs_engineer_oil_fixture();
+        assert_eq!(
+            sim.trainer_spawn_units("OIL", 1, Some((10, 10)), Some("Soviet"), &rules),
+            Ok(CheatEffect::Spawned {
+                placed: 1,
+                requested: 1,
+                type_id: "OIL".into(),
+            })
+        );
+        let (id, _, _) = sim
+            .entities()
+            .iter_with_core()
+            .find(|(_, e, _)| sim.resolve(e.type_ref()) == "OIL")
+            .expect("oil entity");
+        let oil = sim.entities().get(id).expect("oil entity");
+        assert_eq!(oil.owner(), ai);
+        assert!(oil.building.building_has_engineer.is_set());
+        assert!(oil.building_art.stuff_enabled());
+        let grid = crate::sim::pathfinding::PathGrid::new(32, 32);
+        for _ in 0..150 {
+            let _ = sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
+        }
+        assert_eq!(
+            sim.houses[&ai].economy().credits(),
+            520,
+            "cheat-spawned AI oil derrick must pay its ProduceCash amount"
         );
     }
 

@@ -4,7 +4,7 @@ fn tube_hierarchy_restore_prepares_detached_dummy_then_publishes_terminal_fields
     use crate::map::tubes::{ConstructedMapTube, NativeMapTubeReceipt, TubeNativeInit};
     use crate::rules::locomotor_type::MovementZone;
     use crate::sim::bridge_state::BridgeRuntimeState;
-    use crate::sim::pathfinding::zone_hierarchy::{
+    use crate::sim::pathfinding::test_support::{
         ZonePrecheckExclusions, ZonePrecheckOutcome, zone_precheck_flat,
     };
     let rules = load_fixture_rules();

@@ -11,6 +11,7 @@ use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::house_state::HouseState;
 use crate::sim::passenger::PassengerRole;
 use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioGameMode;
 use crate::sim::trigger_runtime::attach_object_trigger_tag;
 use crate::sim::trigger_runtime::classify_map_triggers;
 use crate::sim::trigger_runtime::initialize_trigger_definitions;
@@ -196,23 +197,13 @@ fn nominal_type_does_not_mark_ordinary_infantry_and_marker_changes_hash() {
     let mut sim = sim_with_houses(31);
     let house = sim.interner.intern("Americans");
     let id = spawn(&mut sim, &rules, "CTECH", "Americans", 10, 10);
-    assert!(
-        !sim.substrate
-            .entities
-            .get(id)
-            .unwrap()
-            .is_nominal_survivor()
-    );
+    assert!(!sim.substrate.entities.nominal_survivor(id));
     let counts = {
         let tracking = sim.houses[&house].tracking();
         (tracking.active_for_test(), tracking.infantry())
     };
     let before = sim.state_hash();
-    sim.substrate
-        .entities
-        .get_mut(id)
-        .unwrap()
-        .mark_nominal_survivor();
+    assert!(sim.substrate.entities.mark_nominal_survivor(id));
     assert_ne!(
         sim.state_hash(),
         before,
@@ -277,7 +268,7 @@ fn nominal_building_crew_matches_executed_first_admission() {
         assert_eq!(ids.len(), 1, "{input}");
         let survivor = sim.substrate.entities.get(ids[0]).unwrap();
         assert_eq!(
-            survivor.is_nominal_survivor(),
+            sim.substrate.entities.nominal_survivor(ids[0]),
             row["after"]["nominal"].as_u64().unwrap() != 0,
             "{input}"
         );
@@ -334,14 +325,7 @@ fn nominal_survivor_capture_and_snapshot_retain_counter_drift() {
     restored.restore_after_snapshot_load().unwrap();
     assert_eq!(restored.state_hash(), expected);
     for candidate in [&mut sim, &mut restored] {
-        assert!(
-            candidate
-                .substrate
-                .entities
-                .get(id)
-                .unwrap()
-                .is_nominal_survivor()
-        );
+        assert!(candidate.substrate.entities.nominal_survivor(id));
         candidate.uninit_with_rules(id, &rules);
         assert_eq!(candidate.houses[&second].tracking().active_for_test().1, -1);
         candidate.flush_pending_delete();
@@ -508,6 +492,104 @@ fn a_building_owing_no_survivor_draws_and_marks_nothing() {
             &mut crate::sim::world::FrameEffects::default(),
         );
         assert_eq!(sim.scenario_rng.state(), before);
+    }
+}
+
+/// [`rules`] on ground a building can stand on.
+fn buildable_rules() -> RuleSet {
+    RuleSet::from_ini_with_fixed_art_for_test(
+        &crate::sim::arena_fixture::clear_ground_ini(RULES),
+        &IniFile::from_str(ART),
+    )
+    .expect("buildable crew survival rules")
+}
+
+/// A YuriHuman Bio Reactor at (10, 10) with `count` Initiates inside.
+fn manned_reactor(sim: &mut Simulation, rules: &RuleSet, count: usize) -> u64 {
+    let reactor = spawn(sim, rules, "YAPOWR", "YuriHuman", 10, 10);
+    for _ in 0..count {
+        let id = sim
+            .construct_object_limbo_at_height(
+                "INIT",
+                "YuriHuman",
+                1,
+                1,
+                0,
+                0,
+                rules,
+                &mut FrameEffects::default(),
+            )
+            .expect("absorbed infantry");
+        sim.substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .set_passenger_role_for_test(PassengerRole::inside_for_test(reactor, false));
+        sim.substrate
+            .entities
+            .get_mut(reactor)
+            .unwrap()
+            .passenger_role_mut_for_test()
+            .cargo_mut()
+            .expect("reactor cargo")
+            .board_forced_chain(&[(id, 1.0)]);
+    }
+    reactor
+}
+
+/// The cells Phase B visits, by absorbed passengers. The fifth steps the
+/// cursor over the 2x2 list's terminator, so the walk reads the rest of that
+/// table row, 25 zero pairs, and then the 2x3 row to its terminator
+/// (`0x00442E38`, `0x00443021`).
+#[test]
+fn a_full_bio_reactors_survivor_cells_run_into_the_next_foundation_row() {
+    let rules = buildable_rules();
+    for passengers in 0..=5 {
+        let mut sim = sim_on_arena(5, &rules);
+        let reactor = manned_reactor(&mut sim, &rules, passengers);
+        let mut visited = Vec::new();
+        sim.spawn_building_survivors(
+            &rules,
+            None,
+            reactor,
+            |_, cell| visited.push(cell),
+            &mut FrameEffects::default(),
+        );
+        let expected = if passengers == 5 {
+            let mut cells = vec![(10, 10); 25];
+            cells.extend([(10, 10), (11, 10), (10, 11), (11, 11), (10, 12), (11, 12)]);
+            cells
+        } else {
+            [(10, 10), (11, 10), (10, 11), (11, 11)][passengers..].to_vec()
+        };
+        assert_eq!(visited, expected, "{passengers} passengers");
+    }
+}
+
+/// What the player sees when a Bio Reactor is destroyed: four Initiates
+/// inside take all four cells and no crewman follows them; behind five, the
+/// one crewman the building owes comes out as a sixth.
+#[test]
+fn a_destroyed_full_bio_reactor_also_releases_its_crewman() {
+    let rules = buildable_rules();
+    for (passengers, crew) in [(4, 0), (5, 1)] {
+        for seed in 1..=8 {
+            let mut sim = sim_on_arena(seed, &rules);
+            let reactor = manned_reactor(&mut sim, &rules, passengers);
+            let before = sim.substrate.entities.keys_sorted();
+            kill(&mut sim, &rules, reactor, ORDINARY);
+            let inside: Vec<_> = before.iter().copied().filter(|&id| id != reactor).collect();
+            assert_eq!(inside.len(), passengers);
+            let crewmen = new_ids(&sim, &before);
+            assert_eq!(crewmen.len(), crew, "{passengers} inside, seed {seed}");
+            for id in inside.into_iter().chain(crewmen) {
+                assert!(
+                    sim.entities().is_object_alive(id) && !sim.entities().in_limbo(id),
+                    "{passengers} inside, seed {seed}: {id} is on the map"
+                );
+                assert_eq!(type_name(&sim, id), "INIT");
+            }
+        }
     }
 }
 
@@ -761,6 +843,7 @@ fn signed_country_crew_type_and_rng_match_original() {
             techno_crew_type(
                 &mut sim.scenario_rng,
                 &rules,
+                row["country_side"].as_i64().unwrap() as i32,
                 row["country_side"].as_i64().unwrap() as i32,
                 row["armed"].as_bool().unwrap()
             )
@@ -1209,4 +1292,575 @@ fn campaign_player_control_escapee_joins_the_players_selection() {
             "{kind}: the escapee joins the selection"
         );
     }
+}
+
+/// Infantry `51B203..51B24F` runs inside `Assign_Target`, which the dying
+/// open-topped transport calls for a foreign escapee (`738104..73812A`): only
+/// a changed target (`51B201`) on a living passenger clears the fire latch
+/// (`51B211`) and requests Deployed/Prone/Ready through `Do_Action`. Retail
+/// E1 has the Ready sequence, so the request is admitted rather than refused
+/// before it can write Doing.
+#[test]
+fn foreign_open_topped_escapee_clears_fire_latch_and_doing() {
+    let Some(rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art() else {
+        return;
+    };
+    let mut sim = sim_on_arena(3, &rules);
+    let transport = spawn(&mut sim, &rules, "BFRT", "Americans", 10, 10);
+    let target = spawn(&mut sim, &rules, "MTNK", "Americans", 14, 10);
+    let passenger = sim
+        .construct_object_limbo_at_height(
+            "E1",
+            "Russians",
+            10,
+            10,
+            0,
+            0,
+            &rules,
+            &mut FrameEffects::default(),
+        )
+        .expect("passenger");
+    sim.substrate
+        .entities
+        .get_mut(passenger)
+        .unwrap()
+        .set_passenger_role_for_test(PassengerRole::inside_for_test(transport, true));
+    sim.substrate
+        .entities
+        .get_mut(transport)
+        .unwrap()
+        .passenger_role_mut()
+        .cargo_mut()
+        .expect("BFRT cargo")
+        .board_forced_chain(&[(passenger, rules.object("E1").unwrap().size)]);
+    sim.assign_target_represented(
+        passenger,
+        Some(crate::sim::combat::TargetKind::Entity(target)),
+        &rules,
+        &mut FrameEffects::default(),
+    )
+    .unwrap();
+    {
+        let actor = sim.substrate.entities.get_mut(passenger).unwrap();
+        actor.mission_leaf.set_infantry_doing_verified(8).unwrap();
+        actor.mission_leaf.set_foot_firing_sequence(1);
+    }
+    kill_with(&mut sim, &rules, None, transport, "Super", ORDINARY);
+    assert!(sim.entities().is_object_alive(passenger) && !sim.entities().in_limbo(passenger));
+    assert_eq!(sim.substrate.entities.attack_target_of(passenger), None);
+    let actor = sim.substrate.entities.get(passenger).unwrap();
+    assert_eq!(actor.mission_leaf.foot_firing_sequence_latch(), 0);
+    assert_eq!(
+        actor.mission_leaf.as_infantry().unwrap().doing(),
+        crate::sim::movement::infantry_action::DO_READY
+    );
+}
+
+/// Water, which no soldier walks on, at the cell.
+fn flood(sim: &mut Simulation, rx: u16, ry: u16) {
+    let water = crate::rules::terrain_rules::LandType::Water.as_index();
+    let costs = crate::rules::terrain_rules::SpeedCostProfile::ZERO;
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+    let cell = terrain.cell_mut_for_test(rx, ry).unwrap();
+    cell.land_type = water;
+    cell.base_land_type = water;
+    cell.speed_costs = costs;
+    cell.base_speed_costs = costs;
+}
+
+/// `ObjectClass::Unlimbo` (`0x005F4F3C`) refuses a vehicle's crewman any cell
+/// he cannot enter, on the floor or off it, where `InfantryClass::Unlimbo`
+/// picks no spot (`0x0051E021`). The refused crewman is deleted
+/// (`0x00738381`) and counts as no loss.
+#[test]
+fn a_destroyed_vehicles_crewman_needs_a_cell_he_can_enter() {
+    let rules = certain_crew_rules();
+    for lift in [0, 2] {
+        // The soldiers under the MCV, by owner, and what the cell is. A
+        // building's cell answers 7, as for an MCV on a Service Depot.
+        for (soldiers, ground, escapes) in [
+            (&[][..], "clear", true),
+            (&["AlliedHuman"][..], "clear", true),
+            (&["AlliedHuman"; 3][..], "clear", false),
+            (&["Russians"][..], "clear", false),
+            (&[][..], "building", false),
+            (&[][..], "water", false),
+        ] {
+            let context = format!("lift {lift}, over {soldiers:?}, {ground}");
+            let mut sim = sim_on_arena(9, &rules);
+            for owner in soldiers {
+                spawn(&mut sim, &rules, "E1", owner, 10, 10);
+            }
+            let mcv = sim.with_object_placement_scope(|sim| {
+                if ground == "building" {
+                    spawn(sim, &rules, "GAPOWR", "AlliedHuman", 10, 10);
+                }
+                spawn(sim, &rules, "AMCV", "AlliedHuman", 10, 10)
+            });
+            if ground == "water" {
+                flood(&mut sim, 10, 10);
+            }
+            let position = &mut sim.substrate.entities.get_mut(mcv).unwrap().position;
+            let mut at = crate::sim::movement::ground_pose::position_world_coord(position);
+            at.z += lift;
+            position.put_location(at);
+            let before = sim.substrate.entities.keys_sorted();
+            kill(&mut sim, &rules, mcv, ORDINARY);
+
+            let crew = new_ids(&sim, &before);
+            assert_eq!(crew.len(), usize::from(escapes), "{context}");
+            for id in crew {
+                let crewman = sim.substrate.entities.get(id).unwrap();
+                assert!(!sim.entities().in_limbo(id), "{context}");
+                assert_eq!(
+                    (crewman.position.rx(), crewman.position.ry()),
+                    (10, 10),
+                    "{context}"
+                );
+            }
+            let owner = sim.interner.intern("AlliedHuman");
+            let statistics = sim.houses.get(&owner).unwrap().stats();
+            assert_eq!(statistics.units_lost(), 1, "{context}: only the vehicle");
+        }
+    }
+}
+
+/// The crewman's Can_Enter_Cell alone: at level -1 a bridge cell answers for
+/// its deck, even to a crewman under it (`0x004D9E3E..0x004D9E5C`,
+/// `0x0051C0FB..0x0051C136`), it is skipped while `[0x00A8E7AC]` is raised
+/// (`0x005F4F1B`), and a refusal keeps only the constructor's draw.
+#[test]
+fn an_off_floor_crewman_is_refused_by_a_vehicle_on_the_plane_he_would_enter() {
+    const VEHICLE: u8 = crate::sim::cell_kernel::INFANTRY_OCCUPATION_VEHICLE_BIT;
+    let rules = rules();
+    for (bridge, on_bridge, ground_bits, deck_bits, scoped, admitted) in [
+        (false, false, 0, 0, false, true),
+        (false, false, VEHICLE, 0, false, false),
+        (false, false, 0, VEHICLE, false, true),
+        (false, false, VEHICLE, 0, true, true),
+        (true, true, 0, 0, false, true),
+        (true, true, VEHICLE, 0, false, true),
+        (true, true, 0, VEHICLE, false, false),
+        (true, true, 0, VEHICLE, true, true),
+        (true, false, 0, VEHICLE, false, false),
+    ] {
+        let context = format!(
+            "bridge {bridge}, on it {on_bridge}, {ground_bits:#x}/{deck_bits:#x}, scoped {scoped}"
+        );
+        let mut sim = sim_on_arena(31, &rules);
+        if bridge {
+            // A deck over water: the land under it does not matter.
+            flood(&mut sim, 15, 15);
+            let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+            let cell = terrain.cell_mut_for_test(15, 15).unwrap();
+            cell.bridge_facts.raw_flags |= crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
+            cell.has_bridge_deck = true;
+            cell.bridge_walkable = true;
+            cell.bridge_deck_level = cell.level + 4;
+        }
+        sim.substrate
+            .raw_cell_occupation
+            .mark_ground(15, 15, ground_bits);
+        sim.substrate
+            .raw_cell_occupation
+            .mark_deck(15, 15, deck_bits);
+        let owner = sim.interner.intern("Americans");
+        let exact = CrewUnlimbo::Exact {
+            rx: 15,
+            ry: 15,
+            z: if on_bridge { 4 } else { 0 },
+            raw_z: Some(if on_bridge { 416 } else { 2 }),
+            sub_x: SimFixed::from_num(94),
+            sub_y: SimFixed::from_num(147),
+            on_bridge,
+        };
+        let mut constructor_only = sim.scenario_rng.clone();
+        constructor_only.next_u32();
+        let construct = |sim: &mut Simulation| {
+            sim.construct_crew(&rules, "E1", owner, exact, &mut FrameEffects::default())
+        };
+        let id = if scoped {
+            sim.with_object_placement_scope(construct)
+        } else {
+            construct(&mut sim)
+        };
+        assert_eq!(id.is_some(), admitted, "{context}");
+        assert_eq!(new_ids(&sim, &[]).len(), usize::from(admitted), "{context}");
+        assert_eq!(
+            sim.scenario_rng.state(),
+            constructor_only.state(),
+            "{context}"
+        );
+    }
+}
+
+/// Neutral, Special and Other of one Country side, that side third or, with
+/// `Yuri` before it, fourth as in retail.
+fn special_houses(ares: bool, fourth: bool, mode: ScenarioGameMode) -> (Simulation, RuleSet) {
+    let _ares = crate::rules::ares_switch::read_ares_way(ares);
+    let ini = format!(
+        "{}\n[Countries]\n0=Americans\n1=Russians\n2=Neutral\n3=Special\n4=Other\n\
+         [Sides]\nAllied=Americans\nSoviet=Russians\n{}Civilian=Neutral,Special,Other\n",
+        RULES.replace("CrewEscape=50%", "CrewEscape=100%"),
+        if fourth { "Yuri=Nobody\n" } else { "" }
+    );
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(&ini),
+        &IniFile::from_str(ART),
+    )
+    .unwrap();
+    let mut sim = Simulation::with_seed(31);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    sim.session.set_game_mode(mode);
+    crate::sim::scenario_bootstrap::populate_special_houses(&mut sim, &Default::default(), &rules);
+    let other = sim.interner.intern("Other");
+    let side = if fourth { 3 } else { 2 };
+    sim.houses
+        .register(HouseState::new(other, side, Some(other), false, 0, 10));
+    for owner in ["Neutral", "Special", "Other"] {
+        let id = sim.interner.get(owner).unwrap();
+        assert_eq!(
+            sim.houses[&id].side_index(),
+            side,
+            "{owner}'s Country side is kept for its other readers"
+        );
+    }
+    (sim, rules)
+}
+
+/// A skirmish's Neutral and Special keep the House constructor's side
+/// (`0x004F6455..0x004F648A`): none when their Country's is past the third, as
+/// in retail, and none at all with Ares (hook 0x4F645F). Without one, their
+/// vehicles carry a Technician and their buildings nobody. Any other House of
+/// that Country's side, and a campaign's two, keep the side's own crew.
+#[test]
+fn neutral_houses_have_no_side_crew() {
+    use ScenarioGameMode::{Campaign, Skirmish};
+    for (ares, fourth, mode, special_side) in [
+        (false, false, Skirmish, true),
+        (true, false, Skirmish, false),
+        (false, true, Skirmish, false),
+        (true, true, Skirmish, false),
+        (true, false, Campaign, true),
+    ] {
+        let _ares = crate::rules::ares_switch::read_ares_way(ares);
+        for (owner, has_side) in [
+            ("Neutral", special_side),
+            ("Special", special_side),
+            ("Other", true),
+        ] {
+            let context = format!("{owner}, fourth side {fourth}, Ares {ares}, {mode:?}");
+            let (mut sim, rules) = special_houses(ares, fourth, mode);
+            let yard = spawn(&mut sim, &rules, "GACNST", owner, 10, 10);
+            let survivors = sim.building_survivor_count(&rules, yard);
+            assert_eq!(survivors > 0, has_side, "building: {context}");
+            let (mut sim, rules) = special_houses(ares, fourth, mode);
+            crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
+            let unit = spawn(&mut sim, &rules, "AMCV", owner, 10, 10);
+            let before = sim.substrate.entities.keys_sorted();
+            kill(&mut sim, &rules, unit, ORDINARY);
+            let crew: Vec<_> = new_ids(&sim, &before)
+                .into_iter()
+                .map(|id| type_name(&sim, id))
+                .collect();
+            let expected = match (has_side, fourth) {
+                (false, _) => "CTECH",
+                (true, false) => "INIT",
+                (true, true) => "E1",
+            };
+            assert_eq!(crew, [expected], "vehicle: {context}");
+        }
+    }
+}
+
+/// `0x00707D81..0x00707D8B` asks the Country's side, not the House's: Neutral's
+/// armed object still takes the 15% draw every armed object of a Country with
+/// a side takes, though either answer is a Technician.
+#[test]
+fn a_neutral_armed_object_still_draws_the_technician_roll() {
+    let (sim, rules) = special_houses(false, true, ScenarioGameMode::Skirmish);
+    for (owner, side) in [("Neutral", -1), ("Special", -1), ("Other", 3)] {
+        let house = &sim.houses[&sim.interner.get(owner).unwrap()];
+        assert_eq!(crew_side(&sim.session, &sim.interner, &rules, house), side);
+        for armed in [false, true] {
+            let mut rng = SimRng::new(31);
+            let before = rng.native_state_hex();
+            let crew = techno_crew_type(
+                &mut rng,
+                &rules,
+                side,
+                country_side(&sim.interner, &rules, house),
+                armed,
+            );
+            if side == -1 {
+                assert_eq!(crew.as_deref(), Some("CTECH"));
+            }
+            assert_eq!(rng.native_state_hex() != before, armed, "{owner}");
+        }
+    }
+}
+
+#[test]
+fn phobos_passengers_sync_owner_follows_transport_and_reverts_on_exit() {
+    use crate::sim::passenger::{
+        BoardingArm, DepartureFailure, DepartureRoute, board_passenger, depart_cargo_head,
+    };
+
+    let (mut sim, rules, overlays) = crate::sim::world::entry_test_fixture::fixture_with_rules(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [Sides]\nGDI=Americans\nNod=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [General]\nPhobos=yes\nPassengers.SyncOwner=yes\n\
+         [InfantryTypes]\n0=PAX\n[PAX]\nStrength=125\nSpeed=4\n\
+         Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n\
+         [VehicleTypes]\n0=HULL\n[HULL]\nStrength=300\nPassengers=2\n",
+    );
+    assert!(rules.phobos());
+    for (name, side) in [("Americans", 0), ("Russians", 1)] {
+        let owner = sim.interner.intern(name);
+        sim.houses
+            .register(HouseState::new(owner, side, None, false, 0, 10));
+    }
+    let american = sim.interner.intern("Americans");
+    let russian = sim.interner.intern("Russians");
+    let hull = spawn(&mut sim, &rules, "HULL", "Americans", 16, 15);
+    let pax = spawn(&mut sim, &rules, "PAX", "Americans", 17, 15);
+    assert!(board_passenger(
+        &mut sim,
+        &rules,
+        pax,
+        hull,
+        BoardingArm::InfantryTransport,
+        Some(&overlays),
+        &mut Default::default(),
+    ));
+    sim.change_owner_with_rules(
+        hull,
+        russian,
+        &rules,
+        Some(&overlays),
+        &mut Default::default(),
+    );
+    assert_eq!(sim.entities().get(pax).unwrap().owner(), russian);
+    let result = depart_cargo_head(
+        &mut sim,
+        &rules,
+        hull,
+        DepartureRoute::Vehicle,
+        |sim, passenger, _| {
+            assert_eq!(
+                sim.substrate.entities.get(passenger).unwrap().owner(),
+                american,
+                "the departing passenger reverts before placement"
+            );
+            Err(DepartureFailure::Placement)
+        },
+        &mut Default::default(),
+    );
+    assert_eq!(result, Err(DepartureFailure::Placement));
+    assert_eq!(sim.entities().get(pax).unwrap().owner(), american);
+}
+
+/// Phobos' dying-unit cargo owner restore (`0x737F80`) runs before Ares'
+/// survivor hook. The restore must not hold the exit-revert latch, so an
+/// `AutoDeath.OnOwnerChange.IgnoreRevertOnExit` passenger sees the restore as
+/// an ordinary owner change and remains marked for death.
+#[test]
+fn phobos_ares_dying_transport_restores_owner_before_survivors() {
+    use crate::sim::passenger::{BoardingArm, board_passenger};
+
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let (mut sim, rules, overlays) = crate::sim::world::entry_test_fixture::fixture_with_rules(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [Sides]\nGDI=Americans\nNod=Russians\n\
+         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+         [General]\nPhobos=yes\nPassengers.SyncOwner=yes\n\
+         [InfantryTypes]\n0=PAX\n[PAX]\nStrength=125\nSpeed=4\n\
+         Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n\
+         AutoDeath.Behavior=kill\nAutoDeath.OnOwnerChange=yes\n\
+         AutoDeath.OnOwnerChange.IgnoreRevertOnExit=yes\nAutoDeath.AllowLimboed=yes\n\
+         [VehicleTypes]\n0=HULL\n[HULL]\nStrength=300\nPassengers=2\n\
+         Crewed=no\nSurvivor.Pilots=0\nSurvivor.PassengerChance=100\n\
+         Survivor.ElitePassengerChance=100\n\
+         [Warheads]\n0=KILLWH\n\
+         [KILLWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    );
+    assert!(rules.ares() && rules.phobos());
+    for (name, side) in [("Americans", 0), ("Russians", 1)] {
+        let owner = sim.interner.intern(name);
+        sim.houses
+            .register(HouseState::new(owner, side, None, false, 0, 10));
+    }
+    let american = sim.interner.intern("Americans");
+    let russian = sim.interner.intern("Russians");
+    let hull = spawn(&mut sim, &rules, "HULL", "Americans", 16, 15);
+    let pax = spawn(&mut sim, &rules, "PAX", "Americans", 17, 15);
+    assert!(board_passenger(
+        &mut sim,
+        &rules,
+        pax,
+        hull,
+        BoardingArm::InfantryTransport,
+        Some(&overlays),
+        &mut Default::default(),
+    ));
+    sim.change_owner_with_rules(
+        hull,
+        russian,
+        &rules,
+        Some(&overlays),
+        &mut Default::default(),
+    );
+    assert_eq!(sim.entities().get(pax).unwrap().owner(), russian);
+    assert!(
+        sim.entities()
+            .get(pax)
+            .unwrap()
+            .seldom
+            .should_be_dead
+            .is_set(),
+        "the transport owner sync marked the passenger for AutoDeath"
+    );
+
+    let warhead = sim.interner.intern("KILLWH");
+    let hit = EntityDamageEvent::direct_receiver(
+        hull,
+        100_000,
+        0,
+        RAD_NO_ATTACKER,
+        None,
+        warhead,
+        ReceiverCallFlags {
+            ignore_defenses: false,
+            arg6: false,
+        },
+    );
+    sim.commit_noncombat_aoe_hits(&rules, Some(&overlays), &[hit], &mut Default::default());
+
+    let passenger = sim.entities().get(pax).expect("the passenger survived");
+    assert_eq!(
+        passenger.owner(),
+        american,
+        "the dying unit restores the passenger's recorded owner"
+    );
+    assert!(
+        passenger.seldom.should_be_dead.is_set(),
+        "the pre-Ares restore is not the exit-revert latch, so AutoDeath still fires"
+    );
+}
+
+/// Phobos' LeaveTransport hook (`0x4DE722`) runs after `RemoveFirstPassenger`
+/// and before the native gunner check/RemoveGunner (`0x4DE724..0x4DE742`).
+/// A temporal gunner's transfer back to the departing passenger samples the
+/// house ROF bias inside `RemoveGunner`, so the restored owner must already
+/// be visible there.
+#[test]
+fn phobos_departure_reverts_passenger_before_gunner_remove() {
+    use crate::rules::rule_policy::RulePolicy;
+    use crate::sim::house_state::HouseDifficulty;
+    use crate::sim::passenger::{BoardingArm, DepartureRoute, board_passenger, depart_cargo_head};
+
+    let (mut sim, mut rules, overlays) = crate::sim::world::entry_test_fixture::fixture_with_rules(
+        "[Countries]\n0=Americans\n1=Russians\n\
+             [Sides]\nGDI=Americans\nNod=Russians\n\
+             [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
+             [General]\nPhobos=yes\nPassengers.SyncOwner=yes\n\
+             [InfantryTypes]\n0=PAX\n[PAX]\nStrength=125\nSpeed=4\n\
+             Primary=TEMPGUN\n\
+             Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n\
+             [VehicleTypes]\n0=HULL\n1=DUMMY\n\
+             [HULL]\nStrength=300\nPassengers=2\nGunner=yes\n\
+             [DUMMY]\nStrength=1000\nSpeed=0\n\
+             [Weapons]\n0=TEMPGUN\n\
+             [TEMPGUN]\nDamage=1\nROF=200\nRange=5\n\
+             Projectile=InvisibleLow\nWarhead=TEMPWH\n\
+             [Projectiles]\n0=InvisibleLow\n\
+             [InvisibleLow]\nInviso=yes\n\
+             [Warheads]\n0=TEMPWH\n\
+             [TEMPWH]\nTemporal=yes\n\
+             Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    );
+    rules.general.difficulty_rows[HouseDifficulty::Hard.table_index()].rof = 1.5;
+    assert!(rules.phobos());
+    let american = sim.interner.intern("Americans");
+    let russian = sim.interner.intern("Russians");
+    sim.houses
+        .register(HouseState::new(american, 0, None, false, 0, 10));
+    let mut russian_house = HouseState::new(russian, 1, None, false, 0, 10);
+    russian_house.set_difficulty_from_rules_for_test(
+        HouseDifficulty::Hard,
+        &rules.general,
+        Default::default(),
+        RulePolicy::default(),
+        1,
+        0,
+    );
+    assert_eq!(russian_house.rof_bias().bits(), 1.5_f64.to_bits());
+    sim.houses.register(russian_house);
+
+    let hull = spawn(&mut sim, &rules, "HULL", "Americans", 16, 15);
+    let pax = spawn(&mut sim, &rules, "PAX", "Americans", 17, 15);
+    let dummy = spawn(&mut sim, &rules, "DUMMY", "Americans", 18, 15);
+    sim.temporal_initiate_warp(
+        pax,
+        Some(dummy),
+        &rules,
+        Some(&overlays),
+        &mut Default::default(),
+    );
+    assert!(board_passenger(
+        &mut sim,
+        &rules,
+        pax,
+        hull,
+        BoardingArm::InfantryTransport,
+        Some(&overlays),
+        &mut Default::default(),
+    ));
+    assert!(
+        sim.substrate
+            .entities
+            .get(hull)
+            .and_then(|entity| entity.temporal().link())
+            .is_some(),
+        "boarding moved the temporal link to the gunner transport"
+    );
+    sim.change_owner_with_rules(
+        hull,
+        russian,
+        &rules,
+        Some(&overlays),
+        &mut Default::default(),
+    );
+    assert_eq!(sim.entities().get(pax).unwrap().owner(), russian);
+    let frame = sim.session.binary_frame() as i32;
+    sim.substrate
+        .entities
+        .rearm_timer_mut(hull)
+        .unwrap()
+        .start(frame, 100);
+    assert!(
+        sim.substrate
+            .entities
+            .rearm_timer(hull)
+            .unwrap()
+            .remaining(frame)
+            != 0
+    );
+
+    let result = depart_cargo_head(
+        &mut sim,
+        &rules,
+        hull,
+        DepartureRoute::Vehicle,
+        |_, _, _| Ok(()),
+        &mut Default::default(),
+    );
+    assert_eq!(result, Ok(()));
+    assert_eq!(sim.entities().get(pax).unwrap().owner(), american);
+    let duration = sim.substrate.entities.rearm_timer(pax).unwrap().duration();
+    assert!(
+        (200..=202).contains(&duration),
+        "RemoveGunner must sample the restored American ROF bias (200..202), got {duration}"
+    );
 }

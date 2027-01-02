@@ -19,15 +19,18 @@ use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
-#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-pub use native::import::install_bundled_mod;
+/// How the name of a mod's folder starts while it is deleted
+/// (`app::mods::delete_folder`).
+/// Like every name with a dot in front, no list shows it.
+pub const DELETED: &str = ".vera20k-deleted-";
+
 #[cfg(any(
     windows,
     target_os = "linux",
     target_os = "macos",
     target_os = "android"
 ))]
-pub use native::import::{ModImport, PreparedModAppend, PreparedModImport};
+pub use native::import::{ModImport, PreparedModAppend, PreparedModImport, discard_abandoned};
 
 /// Whether `name`, a file in a mod's folder itself, is one of its text files:
 /// `strings.ini` or `strings.<tag>.ini` (where `<tag>` is a BCP-47 language
@@ -76,6 +79,8 @@ enum Storage {
     Loose(PathBuf),
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     Prepared(std::sync::Arc<tempfile::TempDir>),
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    Stack(std::sync::Arc<StackFolder>),
 }
 
 impl ModFolder {
@@ -87,7 +92,7 @@ impl ModFolder {
     /// The browser continues to use the files imported into its memory store.
     pub fn open(dir: &Path, stop: Option<&AtomicBool>) -> io::Result<Self> {
         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-        if let Some(prepared) = native::prepare(dir, stop)? {
+        if let Some(prepared) = native::prepare(dir, stop, None)? {
             return Ok(Self(Storage::Prepared(std::sync::Arc::new(prepared))));
         }
         #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
@@ -100,6 +105,8 @@ impl ModFolder {
             Storage::Loose(path) => path,
             #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
             Storage::Prepared(dir) => dir.path(),
+            #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+            Storage::Stack(stack) => stack.root(),
         }
     }
 
@@ -107,8 +114,63 @@ impl ModFolder {
         match &self.0 {
             Storage::Loose(_) => false,
             #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-            Storage::Prepared(_) => true,
+            Storage::Prepared(_) | Storage::Stack(_) => true,
         }
+    }
+
+    /// The mod that a finished stack folder holds.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    pub fn from_stack(stack: StackFolder) -> Self {
+        Self(Storage::Stack(std::sync::Arc::new(stack)))
+    }
+
+    /// Hardlink a regular file into `destination`, falling back to a streaming
+    /// copy across filesystems and rejecting symlinks or special files.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    pub fn link_or_copy_file(source: &Path, destination: &Path) -> io::Result<()> {
+        native::link_or_copy_file(source, destination)
+    }
+}
+
+/// The private folder a stack of mods is assembled in, deleted with the last
+/// [`ModFolder`] that uses it. It is beside the mods, on their drive, so that
+/// their files can be linked instead of copied. Where the drive has no links
+/// or the folder cannot be written it is in the system's temporary folder.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+#[derive(Debug)]
+pub struct StackFolder {
+    // Closed before the folder goes: Windows deletes no open file.
+    _lock: std::fs::File,
+    root: PathBuf,
+    folder: tempfile::TempDir,
+}
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+impl StackFolder {
+    pub fn create(mods_dir: &Path) -> io::Result<Self> {
+        native::stack::create(mods_dir)
+    }
+
+    /// The stack itself. The mods it is made of open beside it.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// [`ModFolder::open`] for a mod of this stack: what must be unpacked
+    /// for it is unpacked where the stack can link it.
+    pub fn open_mod(&self, dir: &Path) -> io::Result<ModFolder> {
+        let prepared = native::prepare(dir, None, Some(self.folder.path()))?;
+        Ok(match prepared {
+            Some(prepared) => ModFolder(Storage::Prepared(std::sync::Arc::new(prepared))),
+            None => ModFolder::loose(dir.to_path_buf()),
+        })
+    }
+
+    /// Delete the stacks of the mods in `mods_dir` whose game was closed
+    /// without its own cleanup. A running game's stack stays.
+    pub fn discard_closed(mods_dir: &Path) {
+        native::stack::discard_closed(mods_dir, native::stack::STARTING);
+        native::stack::discard_closed(&std::env::temp_dir(), native::stack::STARTING);
     }
 }
 
@@ -161,6 +223,8 @@ mod native {
         path: PathBuf,
         name: String,
         kind: Kind,
+        /// What an error calls it.
+        label: String,
     }
 
     impl Part {
@@ -171,6 +235,7 @@ mod native {
                 Kind::Directory => name,
             };
             Self {
+                label: path.display().to_string(),
                 path,
                 name: name.to_owned(),
                 kind,
@@ -209,7 +274,7 @@ mod native {
         Ok(())
     }
 
-    fn staging_directory(prefix: &'static str) -> tempfile::Builder<'static, 'static> {
+    pub(super) fn staging_directory(prefix: &'static str) -> tempfile::Builder<'static, 'static> {
         let mut builder = tempfile::Builder::new();
         builder.prefix(prefix);
         #[cfg(unix)]
@@ -218,6 +283,117 @@ mod native {
             builder.permissions(fs::Permissions::from_mode(0o700));
         }
         builder
+    }
+
+    pub(super) fn link_or_copy_file(source: &Path, destination: &Path) -> io::Result<()> {
+        let mut input = regular_file(source)?;
+        if let Some(parent) = destination.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        if destination.exists() || destination.is_symlink() {
+            fs::remove_file(destination)?;
+        }
+        if fs::hard_link(source, destination).is_err() {
+            let mut output = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(destination)?;
+            io::copy(&mut input, &mut output)?;
+        }
+        Ok(())
+    }
+
+    pub(super) mod stack {
+        use std::fs::{self, File};
+        use std::io;
+        use std::path::Path;
+        use std::time::{Duration, SystemTime};
+
+        use super::super::StackFolder;
+        use super::{regular_file, staging_directory};
+
+        /// Like the installer's own folders it starts with a dot, so no list
+        /// of mods shows it.
+        const PREFIX: &str = ".vera20k-stack-";
+        /// Locked while a game uses the folder. The system lets go of it
+        /// however the game ends.
+        const LOCK: &str = "lock";
+        /// A folder this new can belong to a game that has not locked it yet.
+        pub const STARTING: Duration = Duration::from_secs(60);
+
+        pub fn create(mods_dir: &Path) -> io::Result<StackFolder> {
+            let temporary = std::env::temp_dir();
+            match linking(mods_dir) {
+                Ok(stack) => Ok(stack),
+                Err(error) => {
+                    log::info!(
+                        "Assembling the mods in {}, not in {}: {error}",
+                        temporary.display(),
+                        mods_dir.display()
+                    );
+                    // Without the lock no other game deletes the folder.
+                    new_in(&temporary).map(|(stack, _)| stack)
+                }
+            }
+        }
+
+        /// A locked folder in `mods_dir`, if files there can be linked.
+        fn linking(mods_dir: &Path) -> io::Result<StackFolder> {
+            let (stack, locked) = new_in(mods_dir)?;
+            locked?;
+            let link = stack.folder.path().join("link");
+            fs::hard_link(stack.folder.path().join(LOCK), &link)?;
+            fs::remove_file(link)?;
+            Ok(stack)
+        }
+
+        fn new_in(parent: &Path) -> io::Result<(StackFolder, io::Result<()>)> {
+            let folder = staging_directory(PREFIX).tempdir_in(parent)?;
+            let lock = File::create_new(folder.path().join(LOCK))?;
+            let locked = lock.try_lock().map_err(io::Error::from);
+            let root = folder.path().join("mod");
+            fs::create_dir(&root)?;
+            let stack = StackFolder {
+                _lock: lock,
+                root,
+                folder,
+            };
+            Ok((stack, locked))
+        }
+
+        pub fn discard_closed(parent: &Path, starting: Duration) {
+            let Ok(entries) = fs::read_dir(parent) else {
+                return;
+            };
+            for entry in entries.flatten() {
+                let ours = entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| name.starts_with(PREFIX));
+                if !ours || !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    continue;
+                }
+                let folder = entry.path();
+                let is_new = fs::symlink_metadata(&folder)
+                    .and_then(|facts| facts.modified())
+                    .is_ok_and(|changed| {
+                        let age = SystemTime::now().duration_since(changed);
+                        age.is_ok_and(|age| age < starting)
+                    });
+                if is_new {
+                    continue;
+                }
+                match regular_file(&folder.join(LOCK)) {
+                    Ok(lock) if lock.try_lock().is_ok() => drop(lock),
+                    // An earlier try deleted the lock but not everything.
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    _ => continue,
+                }
+                if let Err(error) = fs::remove_dir_all(&folder) {
+                    log::warn!("Could not delete {}: {error}", folder.display());
+                }
+            }
+        }
     }
 
     fn invalid(message: impl Into<String>) -> io::Error {
@@ -368,11 +544,20 @@ mod native {
         }
     }
 
-    pub(super) fn prepare(dir: &Path, stop: Option<&AtomicBool>) -> io::Result<Option<TempDir>> {
+    /// `within`: the folder to assemble in, else the system's temporary one.
+    pub(super) fn prepare(
+        dir: &Path,
+        stop: Option<&AtomicBool>,
+        within: Option<&Path>,
+    ) -> io::Result<Option<TempDir>> {
         let Some(package) = package(dir, stop)? else {
             return Ok(None);
         };
-        let prepared = staging_directory("vera20k-mod-").tempdir()?;
+        let staging = staging_directory("vera20k-mod-");
+        let prepared = match within {
+            Some(folder) => staging.tempdir_in(folder)?,
+            None => staging.tempdir()?,
+        };
         package.expand(&mut Merge::new(prepared.path(), stop))?;
         Ok(Some(prepared))
     }
@@ -414,7 +599,7 @@ mod native {
                     Kind::Directory => self.directory(&part.path, Path::new(""), 0),
                 };
                 result.map_err(|error| {
-                    io::Error::new(error.kind(), format!("{}: {error}", part.path.display()))
+                    io::Error::new(error.kind(), format!("{}: {error}", part.label))
                 })?;
             }
             Ok(())
@@ -669,6 +854,12 @@ mod native {
     ))]
     pub(super) mod import {
         use super::*;
+        use crate::util::mod_package::DELETED;
+        use std::time::{Duration, SystemTime};
+
+        /// How the folders in `Mods` start whose files are not in place yet.
+        /// Like every name with a dot in front, no list shows them.
+        const STAGING: &str = ".vera20k-import-";
 
         /// The same ordered parts the Add Mod dialog shows and imports.
         #[derive(Debug)]
@@ -682,6 +873,8 @@ mod native {
         pub struct PreparedModImport {
             staged: TempDir,
             name: String,
+            /// The ZIP to delete once the mod is installed.
+            download: Option<PathBuf>,
         }
 
         /// A replacement tree or a final package layer, prepared under the same
@@ -731,6 +924,21 @@ mod native {
                 order_parts(&mut parts)?;
                 Ok(Self {
                     parts,
+                    manual_order: false,
+                })
+            }
+
+            /// One downloaded ZIP under its publisher's `file_name`, whatever
+            /// the file on disk is called.
+            pub fn downloaded(archive: &Path, file_name: &str) -> io::Result<Self> {
+                let metadata = fs::symlink_metadata(archive)?;
+                if is_link(&metadata) || !metadata.is_file() {
+                    return Err(invalid("the download is not a file"));
+                }
+                let mut part = Part::new(archive.to_owned(), file_name, Kind::Zip);
+                part.label = file_name.to_owned();
+                Ok(Self {
+                    parts: vec![part],
                     manual_order: false,
                 })
             }
@@ -863,7 +1071,7 @@ mod native {
                         merge.in_part.len(),
                     )
                 } else {
-                    let staged = staging_directory(".vera20k-import-").tempdir_in(mods)?;
+                    let staged = staging_directory(STAGING).tempdir_in(mods)?;
                     let mut originals = Vec::new();
                     snapshot(&target, staged.path(), 0, stop, &mut originals)?;
                     if crate::util::case_insensitive_path::find(staged.path(), "mod.ini").is_some()
@@ -912,7 +1120,7 @@ mod native {
                     }
                 }
                 // Stage next to the install so publishing is a single rename.
-                let staged = staging_directory(".vera20k-import-").tempdir_in(mods_dir)?;
+                let staged = staging_directory(STAGING).tempdir_in(mods_dir)?;
                 Merge::new(staged.path(), stop).apply(&self.parts)?;
                 if standalone && !is_game_root(staged.path())? {
                     return Err(invalid(
@@ -923,32 +1131,9 @@ mod native {
                 Ok(PreparedModImport {
                     staged,
                     name: self.name().to_owned(),
+                    download: None,
                 })
             }
-        }
-
-        /// Offer a release mod once, without selecting it. Unlike Add Mod,
-        /// never create a numbered copy. Record an existing folder too so
-        /// the next startup respects a player's deletion or rename.
-        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        pub fn install_bundled_mod(mods: &Path, archive: &Path) -> io::Result<()> {
-            let plan = ModImport::plan(&[archive.to_owned()])?;
-            let folder = plan.name().to_owned();
-            let receipt = mods.join(format!(".{folder}.installed"));
-            if receipt.try_exists()? {
-                return Ok(());
-            }
-            fs::create_dir_all(mods)?;
-            let _lock = install_lock(mods)?;
-            if receipt.try_exists()? {
-                return Ok(());
-            }
-            if crate::util::case_insensitive_path::find(mods, &folder).is_none() {
-                let incoming = plan.prepare(mods, &AtomicBool::new(false))?;
-                rename_new(incoming.staged.path(), &mods.join(folder))?;
-                let _ = incoming.staged.keep();
-            }
-            crate::util::file_system::write_new(receipt, b"")
         }
 
         impl PreparedModImport {
@@ -957,6 +1142,13 @@ mod native {
                     .path()
                     .parent()
                     .ok_or_else(|| invalid("missing Mods folder"))
+            }
+
+            /// The mod comes from this download, which an install that fails
+            /// keeps for another try.
+            pub fn from_download(mut self, archive: PathBuf) -> Self {
+                self.download = Some(archive);
+                self
             }
 
             pub fn install(self) -> io::Result<String> {
@@ -971,11 +1163,14 @@ mod native {
                     if crate::util::case_insensitive_path::find(mods_dir, &folder).is_some() {
                         continue;
                     }
-                    // Exclusive rename also protects a folder another program
-                    // may have made between our lookup and publication.
-                    match rename_new(self.staged.path(), &mods_dir.join(&folder)) {
+                    // Another program may have claimed the name since our lookup.
+                    match move_into_place(&self.staged, &mods_dir.join(&folder)) {
                         Ok(()) => {
                             let _ = self.staged.keep();
+                            if let Some(archive) = self.download {
+                                // One that stays goes with the next download.
+                                let _ = fs::remove_file(archive);
+                            }
                             return Ok(folder);
                         }
                         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
@@ -986,6 +1181,79 @@ mod native {
                     io::ErrorKind::AlreadyExists,
                     "every mod folder name is taken",
                 ))
+            }
+        }
+
+        /// Publish a complete folder under a new name while holding the import lock.
+        fn publish_directory(staged: &TempDir, to: &Path) -> io::Result<()> {
+            let result = rename_new(staged.path(), to);
+            #[cfg(target_os = "linux")]
+            let result = result.or_else(|error| reserve_and_rename(staged, to, error));
+            result
+        }
+
+        #[cfg(any(target_os = "linux", all(test, tests_util, unix)))]
+        fn reserve_and_rename(staged: &TempDir, to: &Path, error: io::Error) -> io::Result<()> {
+            use std::os::unix::fs::DirBuilderExt;
+
+            // eCryptfs rejects RENAME_NOREPLACE with EINVAL. Only retry errors
+            // indicating the flag or syscall may be unsupported.
+            if !matches!(
+                error.raw_os_error(),
+                Some(libc::EINVAL | libc::EOPNOTSUPP | libc::ENOSYS)
+            ) {
+                return Err(error);
+            }
+
+            // mkdir refuses any existing name, even an empty folder. A plain
+            // rename can replace our empty reservation with the whole tree,
+            // but cannot overwrite a file, link or nonempty directory.
+            fs::DirBuilder::new().mode(0o700).create(to)?;
+            fs::rename(staged.path(), to).inspect_err(|_| {
+                // Never remove files someone placed in the reservation.
+                let _ = fs::remove_dir(to);
+            })
+        }
+
+        /// Windows moves no folder while a program has one of its files open,
+        /// as a virus scanner does with new files for a moment. The game's
+        /// window waits too, so a second at most.
+        fn move_into_place(staged: &TempDir, to: &Path) -> io::Result<()> {
+            const ACCESS_DENIED: i32 = 5;
+            const SHARING_VIOLATION: i32 = 32;
+            const WAITS: u32 = 10;
+            let in_use = |error: &io::Error| {
+                let code = error.raw_os_error();
+                cfg!(windows) && matches!(code, Some(ACCESS_DENIED | SHARING_VIOLATION))
+            };
+            for _ in 0..WAITS {
+                match publish_directory(staged, to) {
+                    Err(error) if in_use(&error) => {
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                    done => return done,
+                }
+            }
+            publish_directory(staged, to)
+        }
+
+        /// Delete what an install or a deletion left in `mods_dir` when the
+        /// game was closed during it. What changed within `age` stays: another copy of the game
+        /// may be at work on it.
+        pub fn discard_abandoned(mods_dir: &Path, age: Duration) {
+            let now = SystemTime::now();
+            let is_old = |path: &Path| {
+                let changed = fs::symlink_metadata(path).and_then(|facts| facts.modified());
+                changed
+                    .is_ok_and(|changed| now.duration_since(changed).is_ok_and(|past| past >= age))
+            };
+            let listing = crate::util::case_insensitive_path::native_listing(mods_dir);
+            for path in listing.unwrap_or_default() {
+                let name = path.file_name().and_then(|name| name.to_str());
+                let left = |name: &str| name.starts_with(STAGING) || name.starts_with(DELETED);
+                if name.is_some_and(left) && is_old(&path) {
+                    let _ = fs::remove_dir_all(path);
+                }
             }
         }
 
@@ -1123,7 +1391,7 @@ mod native {
                     return Ok(0);
                 }
                 if let Some(name) = &self.package_layer {
-                    rename_new(self.staged.path(), &self.target.join(name))?;
+                    publish_directory(&self.staged, &self.target.join(name))?;
                 } else {
                     replace_directory(&self.staged, &self.target)?;
                 }
@@ -1234,6 +1502,72 @@ mod native {
                 Err(io::Error::last_os_error())
             }
         }
+
+        #[cfg(all(test, tests_util, unix))]
+        mod directory_tests {
+            use super::*;
+
+            #[test]
+            fn unsupported_exclusive_rename_moves_the_whole_staged_mod() {
+                for code in [libc::EINVAL, libc::EOPNOTSUPP, libc::ENOSYS] {
+                    let mods = tempfile::tempdir().unwrap();
+                    let target = mods.path().join("Example");
+                    let staged = staging_directory(STAGING).tempdir_in(mods.path()).unwrap();
+                    fs::create_dir(staged.path().join("maps")).unwrap();
+                    fs::write(staged.path().join("maps/first.map"), b"map").unwrap();
+                    reserve_and_rename(&staged, &target, io::Error::from_raw_os_error(code))
+                        .unwrap();
+                    assert!(!staged.path().exists());
+                    assert_eq!(fs::read(target.join("maps/first.map")).unwrap(), b"map");
+                }
+            }
+
+            #[test]
+            fn reservation_preserves_even_empty_folders_and_dangling_links() {
+                let mods = tempfile::tempdir().unwrap();
+                let staged = staging_directory(STAGING).tempdir_in(mods.path()).unwrap();
+                fs::write(staged.path().join("rules.ini"), b"new").unwrap();
+                let empty = mods.path().join("Empty");
+                let installed = mods.path().join("Installed");
+                let link = mods.path().join("Link");
+                let file = mods.path().join("File");
+                fs::create_dir(&empty).unwrap();
+                fs::create_dir(&installed).unwrap();
+                fs::write(installed.join("rules.ini"), b"mine").unwrap();
+                std::os::unix::fs::symlink("missing", &link).unwrap();
+                fs::write(&file, b"keep").unwrap();
+                for target in [&empty, &installed, &link, &file] {
+                    let error = io::Error::from_raw_os_error(libc::EINVAL);
+                    let refusal = reserve_and_rename(&staged, target, error).unwrap_err();
+                    assert_eq!(refusal.kind(), io::ErrorKind::AlreadyExists);
+                }
+                assert_eq!(fs::read_dir(empty).unwrap().count(), 0);
+                assert_eq!(fs::read(installed.join("rules.ini")).unwrap(), b"mine");
+                assert_eq!(fs::read_link(link).unwrap(), Path::new("missing"));
+                assert_eq!(fs::read(file).unwrap(), b"keep");
+                assert_eq!(fs::read(staged.path().join("rules.ini")).unwrap(), b"new");
+            }
+
+            #[test]
+            fn ordinary_errors_do_not_fall_back_and_failed_moves_drop_the_reservation() {
+                let mods = tempfile::tempdir().unwrap();
+                let staged = staging_directory(STAGING).tempdir_in(mods.path()).unwrap();
+                let target = mods.path().join("Example");
+                for code in [libc::EACCES, libc::EEXIST, libc::EIO] {
+                    let error = io::Error::from_raw_os_error(code);
+                    let refusal = reserve_and_rename(&staged, &target, error).unwrap_err();
+                    assert_eq!(refusal.raw_os_error(), Some(code));
+                    assert!(!target.exists());
+                }
+
+                // A directory cannot be moved inside itself, even on plain rename.
+                let nested = staged.path().join("child");
+                let error = io::Error::from_raw_os_error(libc::EINVAL);
+                assert!(reserve_and_rename(&staged, &nested, error).is_err());
+                assert!(!nested.exists());
+                assert!(staged.path().is_dir());
+            }
+        }
     }
 }
 
@@ -1263,72 +1597,6 @@ mod tests {
             zip.write_all(bytes).unwrap();
         }
         zip.finish().unwrap();
-    }
-
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    #[test]
-    fn bundled_mod_installs_once_and_respects_player_deletion() {
-        let temp = tempfile::tempdir().unwrap();
-        let mods = temp.path().join("Mods");
-        let package = temp.path().join("Example.zip");
-        let file = mods.join("Example/mod.ini");
-        write_zip(
-            &package,
-            &[("mod.ini", b"original")],
-            zip::CompressionMethod::Deflated,
-        );
-        install_bundled_mod(&mods, &package).unwrap();
-        assert_eq!(fs::read(&file).unwrap(), b"original");
-        fs::write(&file, b"custom").unwrap();
-        install_bundled_mod(&mods, &package).unwrap();
-        assert_eq!(fs::read(file).unwrap(), b"custom");
-        fs::remove_dir_all(mods.join("Example")).unwrap();
-        install_bundled_mod(&mods, &package).unwrap();
-        assert!(!mods.join("Example").exists());
-        assert!(!mods.join("Example 2").exists());
-    }
-
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    #[test]
-    fn bundled_mod_leaves_existing_folders_alone_in_any_case() {
-        let temp = tempfile::tempdir().unwrap();
-        let mods = temp.path().join("Mods");
-        let package = temp.path().join("Example.zip");
-        write_zip(
-            &package,
-            &[("mod.ini", b"bundled")],
-            zip::CompressionMethod::Stored,
-        );
-        write_files(&mods.join("eXample"), &[("mod.ini", b"personal")]);
-        install_bundled_mod(&mods, &package).unwrap();
-        assert_eq!(fs::read(mods.join("eXample/mod.ini")).unwrap(), b"personal");
-        assert!(!mods.join("Example 2").exists());
-        fs::remove_dir_all(mods.join("eXample")).unwrap();
-        install_bundled_mod(&mods, &package).unwrap();
-        assert!(!mods.join("Example").exists());
-    }
-
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    #[test]
-    fn broken_bundled_mod_can_be_retried_without_partial_files() {
-        let temp = tempfile::tempdir().unwrap();
-        let mods = temp.path().join("Mods");
-        let package = temp.path().join("Example.zip");
-        write_zip(
-            &package,
-            &[("mod.ini", b"first"), ("../bad", b"bad")],
-            zip::CompressionMethod::Stored,
-        );
-        assert!(install_bundled_mod(&mods, &package).is_err());
-        assert!(!mods.join("Example").exists());
-        assert!(!mods.join(".Example.installed").exists());
-        write_zip(
-            &package,
-            &[("mod.ini", b"good")],
-            zip::CompressionMethod::Stored,
-        );
-        install_bundled_mod(&mods, &package).unwrap();
-        assert_eq!(fs::read(mods.join("Example/mod.ini")).unwrap(), b"good");
     }
 
     /// A mod of wide menu pictures alone is one expanded mod, not parts to
@@ -1415,6 +1683,132 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
         assert!(error.to_string().contains("unsafe mod package path"));
         assert_eq!(fs::read_dir(package.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_stack_links_its_mods_beside_them_and_goes_with_its_game() {
+        let mods = tempfile::tempdir().unwrap();
+        write_files(&mods.path().join("Snow"), &[("snow.mix", b"snow")]);
+        fs::create_dir(mods.path().join("Pack")).unwrap();
+        write_zip(
+            &mods.path().join("Pack/part.zip"),
+            &[("rules.ini", b"rules")],
+            zip::CompressionMethod::Stored,
+        );
+        let stack = StackFolder::create(mods.path()).unwrap();
+        let folder = stack.root().parent().unwrap().to_owned();
+        assert_eq!(folder.parent(), Some(mods.path()));
+        let packed = stack.open_mod(&mods.path().join("Pack")).unwrap();
+        assert_eq!(packed.parent(), Some(&*folder));
+        for (source, name) in [
+            (mods.path().join("Snow/snow.mix"), "snow.mix"),
+            (packed.join("rules.ini"), "rules.ini"),
+        ] {
+            ModFolder::link_or_copy_file(&source, &stack.root().join(name)).unwrap();
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let links = fs::metadata(stack.root().join("snow.mix")).unwrap().nlink();
+            assert_eq!(links, 2);
+        }
+        drop(packed);
+        let active = ModFolder::from_stack(stack);
+        assert!(active.is_prepared());
+        assert_eq!(fs::read(active.join("rules.ini")).unwrap(), b"rules");
+
+        // Another start leaves a running game's stack alone, and one that is
+        // being made.
+        native::stack::discard_closed(mods.path(), std::time::Duration::ZERO);
+        assert!(active.join("snow.mix").is_file());
+        let crashed = mods.path().join(".vera20k-stack-crashed");
+        write_files(&crashed, &[("lock", b""), ("mod/snow.mix", b"copy")]);
+        StackFolder::discard_closed(mods.path());
+        assert!(crashed.is_dir());
+        native::stack::discard_closed(mods.path(), std::time::Duration::ZERO);
+        assert!(!crashed.exists());
+
+        drop(active);
+        assert!(!folder.exists());
+        assert_eq!(fs::read(mods.path().join("Snow/snow.mix")).unwrap(), b"snow");
+        // Without a Mods folder to write to, the system's temporary one.
+        let elsewhere = StackFolder::create(&mods.path().join("none")).unwrap();
+        assert!(elsewhere.root().is_dir());
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn what_a_closed_game_left_of_an_install_goes_once_it_is_old() {
+        use std::time::Duration;
+
+        let downloads = tempfile::tempdir().unwrap();
+        let mods = tempfile::tempdir().unwrap();
+        let package = downloads.path().join("Snow Rhino.zip");
+        write_zip(
+            &package,
+            &[("rules.ini", b"rules")],
+            zip::CompressionMethod::Stored,
+        );
+        let prepared = ModImport::plan(&[package])
+            .unwrap()
+            .prepare(mods.path(), &AtomicBool::new(false))
+            .unwrap();
+        // Closing the game runs no cleanup.
+        std::mem::forget(prepared);
+        write_files(&mods.path().join("Snow Rhino"), &[("rules.ini", b"mine")]);
+        fs::write(mods.path().join(".vera20k-import.lock"), b"").unwrap();
+        let deleted = mods.path().join(format!("{DELETED}Old"));
+        write_files(&deleted, &[("rules.ini", b"gone")]);
+        let in_mods = || fs::read_dir(mods.path()).unwrap().count();
+        assert_eq!(in_mods(), 4);
+        discard_abandoned(mods.path(), Duration::from_secs(3600));
+        assert_eq!(in_mods(), 4);
+        discard_abandoned(mods.path(), Duration::ZERO);
+        assert_eq!(in_mods(), 2);
+        assert!(mods.path().join("Snow Rhino/rules.ini").is_file());
+        assert!(mods.path().join(".vera20k-import.lock").is_file());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_install_waits_for_a_program_that_still_reads_the_new_files() {
+        use std::time::Duration;
+
+        let downloads = tempfile::tempdir().unwrap();
+        let package = downloads.path().join("Snow Rhino.zip");
+        write_zip(
+            &package,
+            &[("rules.ini", b"rules")],
+            zip::CompressionMethod::Stored,
+        );
+        for lets_go in [true, false] {
+            let mods = tempfile::tempdir().unwrap();
+            let prepared = ModImport::plan(std::slice::from_ref(&package))
+                .unwrap()
+                .prepare(mods.path(), &AtomicBool::new(false))
+                .unwrap();
+            let new_file = fs::read_dir(mods.path())
+                .unwrap()
+                .map(|entry| entry.unwrap().path().join("rules.ini"))
+                .find(|path| path.is_file())
+                .unwrap();
+            let reading = File::open(new_file).unwrap();
+            let installed = std::thread::scope(|scope| {
+                let kept = if lets_go {
+                    scope.spawn(move || {
+                        std::thread::sleep(Duration::from_millis(300));
+                        drop(reading);
+                    });
+                    None
+                } else {
+                    Some(reading)
+                };
+                let installed = prepared.install();
+                drop(kept);
+                installed
+            });
+            assert_eq!(installed.is_ok(), lets_go, "{installed:?}");
+        }
     }
 
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]

@@ -1,3 +1,4 @@
+import { gameProgramStatus } from '../state/gameProgram';
 import { gameText } from '../features/gameOptionsText';
 import { playText as t } from '../features/playText';
 import {
@@ -12,10 +13,11 @@ interface HomeActions {
   setTopSection(section: string, page?: string): void;
   options(): void;
   commands(): void;
+  openGameMenu?: () => void;
 }
 
 export function renderHome(stage: HTMLElement, install: PreflightEngineSnapshot, setup: PreflightBannerHandlers, actions: HomeActions) {
-  const ready = Boolean(install.veraBin && gameFilesReady(install));
+  const ready = gameProgramStatus(install) === 'ready' && gameFilesReady(install);
   const modes = [
     ['campaign', tr().nav.campaign, t('missions'), 'missions/all01umd'],
     ['skirmish', tr().nav.skirmish, t('computer'), 'theaters/desert'],
@@ -41,6 +43,7 @@ export function renderHome(stage: HTMLElement, install: PreflightEngineSnapshot,
         <button data-go="maps">${esc(tr().subNav.maps)}</button>
         <button data-go="mods">${esc(t('mods'))}</button>
         <button data-go="replays">${esc(tr().nav.replays)}</button>
+        ${actions.openGameMenu ? `<button data-go="classic">${esc(t('openMenu'))}</button>` : ''}
         <button data-go="commands">${esc(t('shortcuts'))}<kbd>${mac ? '⌘ K' : 'Ctrl K'}</kbd></button>
       </footer>
     </div>
@@ -52,6 +55,7 @@ export function renderHome(stage: HTMLElement, install: PreflightEngineSnapshot,
       if (!go) return;
       if (go === 'options') return actions.options();
       if (go === 'commands') return actions.commands();
+      if (go === 'classic') return actions.openGameMenu?.();
       if (go === 'setup') return setup.onOpenSettings();
       if (go === 'maps' || go === 'mods') return actions.setTopSection('library', go);
       actions.setTopSection(go);

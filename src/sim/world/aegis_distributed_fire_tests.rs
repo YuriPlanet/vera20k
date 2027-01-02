@@ -104,8 +104,8 @@ impl GuardScene {
             assert!(!actor_status.in_limbo());
             assert!(actor_status.cell_marked());
             assert!(actor_status.in_playfield());
-            assert_eq!(actor.air_tracker_cell(), (x as i16, y as i16));
-            assert!(actor.air_spatial_bucket().is_some());
+            assert_eq!(sim.substrate.entities.air_tracker_cell(id), (x as i16, y as i16));
+            assert!(sim.substrate.entities.air_spatial_bucket(id).is_some());
             assert_eq!(
                 crate::sim::occupancy::cell_list_layer_for_entity(
                     actor,
@@ -622,20 +622,8 @@ fn distributed_scan_preserves_retained_bucket_order_across_reentry_and_movement(
     };
     let [a, b] = [scene.targets[0], scene.targets[1]];
     assert_eq!(
-        scene
-            .sim
-            .substrate
-            .entities
-            .get(a)
-            .unwrap()
-            .air_spatial_bucket(),
-        scene
-            .sim
-            .substrate
-            .entities
-            .get(b)
-            .unwrap()
-            .air_spatial_bucket()
+        scene.sim.substrate.entities.air_spatial_bucket(a),
+        scene.sim.substrate.entities.air_spatial_bucket(b)
     );
     assert_eq!(
         scan(&mut scene),
@@ -657,16 +645,7 @@ fn distributed_scan_preserves_retained_bucket_order_across_reentry_and_movement(
         .unwrap()
         .position
         .set_rx_for_test(26);
-    assert_eq!(
-        scene
-            .sim
-            .substrate
-            .entities
-            .get(a)
-            .unwrap()
-            .air_tracker_cell(),
-        (30, 24)
-    );
+    assert_eq!(scene.sim.substrate.entities.air_tracker_cell(a), (30, 24));
     assert_eq!(
         scan(&mut scene),
         [TargetKind::Entity(b), TargetKind::Entity(a)]
@@ -677,17 +656,10 @@ fn distributed_scan_preserves_retained_bucket_order_across_reentry_and_movement(
         a,
         (26, 24),
     );
-    let actor = scene.sim.substrate.entities.get(a).unwrap();
-    assert_eq!(actor.air_tracker_cell(), (26, 24));
+    assert_eq!(scene.sim.substrate.entities.air_tracker_cell(a), (26, 24));
     assert_ne!(
-        actor.air_spatial_bucket(),
-        scene
-            .sim
-            .substrate
-            .entities
-            .get(b)
-            .unwrap()
-            .air_spatial_bucket()
+        scene.sim.substrate.entities.air_spatial_bucket(a),
+        scene.sim.substrate.entities.air_spatial_bucket(b)
     );
     let members = scan(&mut scene);
     assert_eq!(members.len(), 2);
@@ -1078,7 +1050,7 @@ fn full_map_span_controls_air_acquisition_and_blast_membership() {
         let id = scene.targets[0];
         let sim = &mut scene.sim;
         assert_eq!(
-            sim.substrate.entities.get(id).unwrap().air_spatial_bucket(),
+            sim.substrate.entities.air_spatial_bucket(id),
             Some(bucket),
             "grid {size}"
         );
@@ -1103,6 +1075,48 @@ fn full_map_span_controls_air_acquisition_and_blast_membership() {
             &mut FrameEffects::default(),
         );
         assert_eq!(health(sim) < before, reached, "grid {size}");
+    }
+}
+
+/// Retail Aegis and Kirov, 7 cells and 2 rows apart. On an 80-cell grid that
+/// is bucket (3, 1) from the Aegis, which the original's search leaves out:
+/// neither the scan nor an area hit finds the Kirov. Phobos (`0x412B40`)
+/// reads the whole square.
+#[test]
+fn an_aegis_finds_a_kirov_in_every_near_bucket_with_phobos() {
+    use crate::sim::combat::{RAD_NO_ATTACKER, world_receiver::apply_area_damage};
+    use crate::sim::projectile::ProjectileCoord;
+
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    for phobos in [false, true] {
+        let mut rules = retail.rules.clone();
+        rules.set_phobos_for_test(phobos);
+        let mut scene = water_scene(80, 38, &[(45, 40)], &rules);
+        let id = scene.targets[0];
+        let sim = &mut scene.sim;
+        assert_eq!(
+            eligible_air_target(sim, &rules, scene.aegis),
+            phobos.then_some(id),
+            "Phobos={phobos}"
+        );
+        let before = sim.substrate.entities.health(id).unwrap().current();
+        let nuke = sim.interner.intern("NUKE");
+        let center = 38 * 256 + 128;
+        apply_area_damage(
+            sim,
+            &rules,
+            None,
+            ProjectileCoord::new(center, center, 624),
+            240,
+            rules.warhead("NUKE").unwrap(),
+            true,
+            (RAD_NO_ATTACKER, None, nuke),
+            &mut FrameEffects::default(),
+        );
+        let after = sim.substrate.entities.health(id).unwrap().current();
+        assert_eq!(after < before, phobos, "Phobos={phobos}");
     }
 }
 
@@ -1131,12 +1145,7 @@ fn air_tracker_restore_keeps_entry_order_and_continues_across_bucket_boundary() 
     let scene = water_scene(80, 38, &[(45, 40), (44, 40)], &retail.rules);
     let (a, b) = (scene.targets[0], scene.targets[1]);
     let mut sim = scene.sim;
-    let order = sim
-        .substrate
-        .entities
-        .get(a)
-        .unwrap()
-        .air_spatial_enter_order();
+    let order = sim.substrate.entities.air_spatial_enter_order(a);
     let next = sim.substrate.next_air_tracker_order.current();
     for saved in [275, 211] {
         // Current and legacy membership for the retained cell (45,40).
@@ -1146,9 +1155,8 @@ fn air_tracker_restore_keeps_entry_order_and_continues_across_bucket_boundary() 
         let bytes = GameSnapshot::save(&sim, 0, 0, "tracker", 0);
         let mut loaded = GameSnapshot::load(&bytes).unwrap().sim;
         loaded.restore_after_snapshot_load().unwrap();
-        let entity = loaded.substrate.entities.get(a).unwrap();
-        assert_eq!(entity.air_spatial_bucket(), Some(275));
-        assert_eq!(entity.air_spatial_enter_order(), order);
+        assert_eq!(loaded.substrate.entities.air_spatial_bucket(a), Some(275));
+        assert_eq!(loaded.substrate.entities.air_spatial_enter_order(a), order);
         assert_eq!(loaded.substrate.next_air_tracker_order.current(), next);
         Simulation::aircraft_tracker_update_cell(
             &loaded.session,
@@ -1157,12 +1165,7 @@ fn air_tracker_restore_keeps_entry_order_and_continues_across_bucket_boundary() 
             (46, 40),
         );
         assert_eq!(
-            loaded
-                .substrate
-                .entities
-                .get(a)
-                .unwrap()
-                .air_spatial_enter_order(),
+            loaded.substrate.entities.air_spatial_enter_order(a),
             order
         );
         Simulation::aircraft_tracker_update_cell(
@@ -1172,16 +1175,15 @@ fn air_tracker_restore_keeps_entry_order_and_continues_across_bucket_boundary() 
             (44, 40),
         );
         let entities = &loaded.substrate.entities;
-        assert_eq!(entities.get(a).unwrap().air_spatial_bucket(), Some(274));
+        assert_eq!(entities.air_spatial_bucket(a), Some(274));
         assert!(
-            entities.get(a).unwrap().air_spatial_enter_order()
-                > entities.get(b).unwrap().air_spatial_enter_order()
+            entities.air_spatial_enter_order(a) > entities.air_spatial_enter_order(b)
         );
         let cell = crate::map::resolved_terrain::test_flat_cell(44, 40);
         let center = crate::sim::cell_rect::CellRef::Real(&cell);
         assert_eq!(
             entities
-                .airborne_in_query_order(&center, 1, (80, 80))
+                .airborne_in_query_order(&center, 1, (80, 80), false)
                 .collect::<Vec<_>>(),
             [b, a]
         );

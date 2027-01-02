@@ -5,6 +5,7 @@
 //! damage callbacks, radiation targets, death sounds, or shared object IDs.
 
 use super::{FrameEffects, SimFireEvent, SimSoundEvent, Simulation, UninitContext};
+#[cfg(test)]
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
@@ -52,25 +53,7 @@ pub(crate) struct DamageConsequences {
 }
 
 #[derive(Default)]
-pub struct DamageCommitReceipt {
-    pub(super) structure_destroyed: bool,
-    pub(crate) bridge_state_changed: bool,
-}
-
-impl DamageCommitReceipt {
-    /// Whether the damage changed a bridge's state: the trigger runtime's
-    /// `BridgeStateChanged` is the caller's to publish.
-    pub(crate) const fn bridge_state_changed(&self) -> bool {
-        self.bridge_state_changed
-    }
-
-    /// A nested transaction already delivered its effects. Retain only its
-    /// frame notifications in the outer transaction; never replay its work.
-    pub(crate) fn retain_frame_notifications(self, effects: &mut DeathEffects) {
-        effects.structure_destroyed |= self.structure_destroyed;
-        effects.bridge_state_changed |= self.bridge_state_changed;
-    }
-}
+pub struct DamageCommitReceipt {}
 
 impl DamageConsequences {
     #[cfg(test)]
@@ -182,11 +165,9 @@ impl DamageConsequences {
         let DeathEffects {
             despawned_ids: _,
             immediate_uninit_ids,
-            structure_destroyed,
             explosion_effects,
             voxel_debris,
             combat_light_requests,
-            bridge_state_changed,
             #[cfg(any(test, feature = "test-support"))]
                 wall_mutations: _,
             #[cfg(any(test, feature = "test-support"))]
@@ -206,11 +187,9 @@ impl DamageConsequences {
             return false;
         }
         immediate_uninit_ids.is_empty()
-            && !structure_destroyed
             && explosion_effects.is_empty()
             && voxel_debris.is_empty()
             && combat_light_requests.is_empty()
-            && !bridge_state_changed
             && death_sounds.is_empty()
             && smudge_spawn_requests.is_empty()
             && rad_detonations.is_empty()
@@ -253,9 +232,7 @@ impl DamageConsequences {
         }
 
         // Apply_area_damage already completed its bridge callbacks before
-        // returning to the caller's animation/cluster tail. Delivery carries
-        // only the resulting frame notification, never deferred gameplay.
-        let bridge_state_changed = effects.bridge_state_changed;
+        // returning to the caller's animation/cluster tail.
         #[cfg(any(test, feature = "test-support"))]
         debug_assert!(effects.tiberium_reduction_requests.is_empty());
         let mut light_deltas = Vec::new();
@@ -374,21 +351,7 @@ impl DamageConsequences {
         if ordinary {
             Simulation::flush_smudge_dirty(&mut world.map.smudge_grid, &mut world.dirty_cells);
         }
-        // Every commit tells the frame's end what it changed, as the receipt
-        // tells a caller that threads it: a note's commit has no caller to
-        // read the receipt. The cells themselves are already published:
-        // Mark(REMOVE) recalculates a building's cells (`unmark_entity_remove`)
-        // and each bridge driver publishes its own.
-        if effects.structure_destroyed {
-            world.navigation_requests.structure_left();
-        }
-        if bridge_state_changed {
-            world.navigation_requests.bridge_changed();
-        }
-        DamageCommitReceipt {
-            structure_destroyed: effects.structure_destroyed,
-            bridge_state_changed,
-        }
+        DamageCommitReceipt {}
     }
 }
 
@@ -657,7 +620,7 @@ pub(crate) fn admit_muzzle_anim(
         y: event.fire_coord.y,
         z: event.fire_coord.z,
     };
-    let is_building = event.firer_category == EntityCategory::Structure;
+    let is_building = event.firer_category.is_structure();
     let (rx, ry, sub_x, sub_y, level) = coord.to_cell_sub_z();
     let descriptor = crate::sim::components::AnimClassSpawnDescriptor {
         delay: 0,
@@ -756,13 +719,11 @@ mod muzzle_anim_tests {
 
         let mut sim = Simulation::new();
         let owner = sim.interner.intern("A");
-        let type_ref = sim
-            .interner
-            .intern(if category == EntityCategory::Structure {
-                "TOWER"
-            } else {
-                "TANK"
-            });
+        let type_ref = sim.interner.intern(if category.is_structure() {
+            "TOWER"
+        } else {
+            "TANK"
+        });
         let id = sim.substrate.allocate_stable_id();
         sim.substrate
             .entities
@@ -1005,13 +966,11 @@ mod muzzle_anim_tests {
 
         let mut sim = Simulation::new();
         let owner = sim.interner.intern("A");
-        let type_ref = sim
-            .interner
-            .intern(if category == EntityCategory::Structure {
-                "TOWER"
-            } else {
-                "TANK"
-            });
+        let type_ref = sim.interner.intern(if category.is_structure() {
+            "TOWER"
+        } else {
+            "TANK"
+        });
         let id = sim.substrate.allocate_stable_id();
         sim.substrate
             .entities

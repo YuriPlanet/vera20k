@@ -5,7 +5,6 @@
 //! predicate. Radio contacts own the pre-install approach.
 //!
 //! sim/ only — never render/ui/audio/net.
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_tunnel::AresTunnels;
@@ -31,7 +30,7 @@ use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
@@ -82,7 +81,7 @@ pub fn can_auto_deploy_here(
     let Some(obj) = interner.object_type(unit.type_ref(), rules) else {
         return false;
     };
-    if !obj.bunkerable || unit.parasite().eater().is_some() {
+    if !obj.bunkerable || entities.parasite(unit_id).eater().is_some() {
         return false;
     }
     if rules.phobos() {
@@ -179,7 +178,7 @@ pub(crate) fn install_bunker_link(
     if !substrate
         .entities
         .get(unit_id)
-        .is_some_and(|unit| unit.category() == EntityCategory::Unit)
+        .is_some_and(|unit| unit.category().is_unit())
         || substrate.entities.get(building_id).is_none()
     {
         return;
@@ -682,7 +681,7 @@ pub(crate) fn release_sell_destroy(
 fn is_release_unit(entities: &EntityStore, unit_id: u64) -> bool {
     entities
         .get(unit_id)
-        .is_some_and(|unit| unit.category() == EntityCategory::Unit)
+        .is_some_and(|unit| unit.category().is_unit())
 }
 
 /// Phobos `EjectBunkeredUnit`: seed `GetMapCoords() + (-1, +1)`, find the
@@ -747,6 +746,7 @@ fn queue_odd_foundation_eject(
             .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
             .as_ref(),
     );
+    let facts = substrate.entities.parasite_facts(unit_id, binary_frame);
     let Some((unit, status)) = substrate.entities.get_mut_with_status(unit_id) else {
         return;
     };
@@ -758,6 +758,7 @@ fn queue_odd_foundation_eject(
         coord,
         resolved_terrain.as_ref(),
         binary_frame,
+        facts,
     );
     let _ = mission_queue_exact(
         &substrate.occupancy,
@@ -1614,12 +1615,7 @@ mod tests {
                 type_name,
             );
             if admission["parasite"] == true {
-                sim.substrate
-                    .entities
-                    .get_mut(id)
-                    .unwrap()
-                    .parasite_mut()
-                    .set_eater_for_test(Some(99));
+                sim.substrate.entities.set_eater_for_test(id, Some(99));
             }
             assert_eq!(
                 can_auto_deploy_here(&sim.substrate.entities, &sim.interner, id, &rules),
@@ -1689,12 +1685,7 @@ mod tests {
                 "{type_name}"
             );
         }
-        sim.substrate
-            .entities
-            .get_mut(1)
-            .unwrap()
-            .parasite_mut()
-            .set_eater_for_test(Some(99));
+        sim.substrate.entities.set_eater_for_test(1, Some(99));
         assert!(
             !can_auto_deploy_here(&sim.substrate.entities, &sim.interner, 1, &rules),
             "a parasite still refuses BunkerableAnyway="

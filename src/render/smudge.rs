@@ -192,6 +192,8 @@ pub struct VisibleSmudges {
     pub instances: Vec<SmudgeInstance>,
     /// Ascending.
     pub walk: Vec<u32>,
+    /// Smudge type id for each emitted instance (parallel to `instances`).
+    pub type_ids: Vec<u16>,
 }
 
 impl VisibleSmudges {
@@ -332,7 +334,7 @@ fn visible_instances_in(
     [camera_x, camera_y, screen_w, screen_h]: [f32; 4],
     smooth_lighting: bool,
 ) -> VisibleSmudges {
-    let mut instances: Vec<(u32, SmudgeInstance)> = Vec::with_capacity(64);
+    let mut instances: Vec<(u32, u16, SmudgeInstance)> = Vec::with_capacity(64);
     let view_right: f32 = camera_x + screen_w;
     let view_bottom: f32 = camera_y + screen_h;
     // The whole window is exactly `iter_occupied`.
@@ -431,6 +433,7 @@ fn visible_instances_in(
         let walk = last_redraw_key(grid, definition, type_id, (rx, ry), collapsed);
         instances.push((
             walk,
+            type_id,
             SmudgeInstance {
                 position: [draw_x, draw_y],
                 size: placement.pixel_size,
@@ -450,9 +453,20 @@ fn visible_instances_in(
         ));
     }
     // Each cell holds one smudge, so the keys are unique.
-    instances.sort_unstable_by_key(|&(key, _)| key);
-    let (walk, instances) = instances.into_iter().unzip();
-    VisibleSmudges { instances, walk }
+    instances.sort_unstable_by_key(|&(key, _, _)| key);
+    let mut walk = Vec::with_capacity(instances.len());
+    let mut type_ids = Vec::with_capacity(instances.len());
+    let mut out = Vec::with_capacity(instances.len());
+    for (k, tid, inst) in instances {
+        walk.push(k);
+        type_ids.push(tid);
+        out.push(inst);
+    }
+    VisibleSmudges {
+        instances: out,
+        walk,
+        type_ids,
+    }
 }
 
 #[cfg(all(test, tests_render_s_z))]

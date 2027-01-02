@@ -83,7 +83,7 @@ fn orders(sim: &Simulation, rules: &RuleSet) -> Vec<Vec<CommandEnvelope>> {
         let Some(ty) = sim.interner().object_type(target.type_ref(), rules) else {
             continue;
         };
-        if ty.id.eq_ignore_ascii_case("MGTK")
+        if ty.category == crate::rules::object_type::ObjectCategory::Vehicle
             && ty.disguise_when_still
             && ty.legal_target
             && !ty.invisible
@@ -149,6 +149,7 @@ fn orders(sim: &Simulation, rules: &RuleSet) -> Vec<Vec<CommandEnvelope>> {
             // Keep the screen's Hidden veto even though the blink admits
             // the disguise at the manual attack cursor.
             if target.visual_character(
+                entities.cloak(target.stable_id()),
                 ty.cloaking_stages(rules.general.cloaking_stages),
                 false,
                 false,

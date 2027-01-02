@@ -339,9 +339,13 @@ fn advance_spawn_timer(
 /// `10027DAA..10027E02`): the owner is a Foot (flag 4) whose signed tube byte
 /// `+0x684` is not negative.
 pub(super) fn owner_in_tube(entities: &EntityStore, owner: Option<u64>) -> bool {
-    owner
-        .and_then(|id| entities.get(id))
-        .is_some_and(|owner| owner.category().is_foot() && owner.active_tube().is_some())
+    let Some(id) = owner else {
+        return false;
+    };
+    let in_tube = entities.active_tube(id).is_some();
+    entities
+        .get(id)
+        .is_some_and(|owner| owner.category().is_foot() && in_tube)
 }
 
 /// SmokeAI62C540 body; the shared dispatcher owns the subsequent EC tail.

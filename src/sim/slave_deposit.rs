@@ -6,7 +6,7 @@
 //! Evidence: docs/research/bridges/05-damage-collapse-repair-cabhut/
 //! LIVE_REPAIR_SLAVE_PREDICATE.md (original bodies, callers and retail limits).
 use crate::map::{
-    cell_index::NativeCellIdentity as Cell, entities::EntityCategory,
+    cell_index::NativeCellIdentity as Cell,
     resolved_terrain::ResolvedTerrainGrid,
 };
 use crate::rules::ruleset::RuleSet;
@@ -52,7 +52,7 @@ impl SlaveDepositQuery<'_> {
         let Some(owner) = self.entities.get(master) else {
             return false;
         };
-        let building = owner.category() == EntityCategory::Structure;
+        let building = owner.category().is_structure();
         let foundation = self
             .interner
             .object_type(owner.type_ref(), self.rules)

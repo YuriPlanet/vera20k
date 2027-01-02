@@ -13,6 +13,9 @@ fn live_column_digests_match_individual_reads_with_holes_and_live_mission_clocks
             store.count_mission_ai_visit(id);
         }
     }
+    // Keep both a paid unit and a free clone among the surviving rows.
+    store.set_production_start_price(2, 700);
+    store.record_match_free_clone(4224);
     for id in (1..=4224).step_by(59) {
         store.remove(id);
     }
@@ -25,6 +28,19 @@ fn live_column_digests_match_individual_reads_with_holes_and_live_mission_clocks
             hash_entity(
                 entity,
                 store.hot_of(id).unwrap(),
+                store.cloak(id),
+                store.damage_fires(id),
+                store.rocking(id),
+                store.berserk(id),
+                store.low_bridge_tube_state(id),
+                store.gattling(id),
+                store.kratos_aircraft_attitude(id),
+                store.rare_links(id),
+                store.invulnerability(id),
+                &store.foot_air_value(id),
+                store.parasite(id),
+                store.production_start_price(id),
+                store.nominal_survivor(id),
                 &sim.substrate.slave_managers,
                 &sim.substrate.spawn_managers,
                 &sim.substrate.miners,
@@ -963,6 +979,45 @@ mod mission_authority_hash_tests {
         let mut sim = Simulation::new();
         sim.substrate.entities.insert(entity);
         sim.state_hash()
+    }
+
+    fn hash_with_kratos_attitude(
+        attitude: Option<
+            vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude,
+        >,
+    ) -> u64 {
+        let mut sim = Simulation::new();
+        sim.substrate
+            .entities
+            .insert(GameEntity::test_default(1, "ORCA", "Americans", 5, 5));
+        if let Some(attitude) = attitude {
+            sim.substrate.entities.set_kratos_aircraft_attitude(1, attitude);
+        }
+        sim.state_hash()
+    }
+
+    #[test]
+    fn kratos_aircraft_attitude_folds_only_when_active() {
+        use vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude;
+        let absent = hash_with_kratos_attitude(None);
+        // Level pitch and target are `Some` but inactive: fold nothing.
+        assert_eq!(
+            absent,
+            hash_with_kratos_attitude(Some(KratosAircraftAttitude::setup([1, 2, 3], 4))),
+            "level attitude folds nothing"
+        );
+        let active = hash_with_kratos_attitude(Some(
+            KratosAircraftAttitude::from_radians(-0.2, -0.3, [1, 2, 3], 4),
+        ));
+        assert_ne!(absent, active, "active attitude folds 0x3a71");
+        // A different type_ref folds differently.
+        assert_ne!(
+            active,
+            hash_with_kratos_attitude(Some(
+                KratosAircraftAttitude::from_radians(-0.2, -0.3, [1, 2, 3], 7)
+            )),
+            "type_ref reaches the fold"
+        );
     }
 
     fn hash_mission(fixture: MissionTestFixture) -> u64 {
@@ -2192,9 +2247,10 @@ mod building_anim_slot_hash_tests {
         };
         let mut sim_one = Simulation::new();
         let wh_one = sim_one.interner.intern("AP");
-        let _ = sim_one
-            .projectiles
-            .spawn(1, make_spawn(ProjectilePayload::new(50, wh_one, None, false)));
+        let _ = sim_one.projectiles.spawn(
+            1,
+            make_spawn(ProjectilePayload::new(50, wh_one, None, false)),
+        );
         let mut sim_boosted = Simulation::new();
         let wh_boosted = sim_boosted.interner.intern("AP");
         let _ = sim_boosted.projectiles.spawn(
@@ -2709,22 +2765,25 @@ mod rocking_hash_tests {
             // Mutate only the rocking state of one — hashes must diverge.
             let mut a = a;
             let id = a.substrate.entities.values().next().unwrap().stable_id();
-            a.substrate.entities.get_mut(id).unwrap().set_rocking(Some({
-                let mut value = RockingState::default();
-                value.set_angle_sideways(SimFixed::lit("0.1"));
-                value
-            }));
+            assert!(a.substrate.entities.set_rocking_for_test(
+                id,
+                Some({
+                    let mut value = RockingState::default();
+                    value.set_angle_sideways(SimFixed::lit("0.1"));
+                    value
+                }),
+            ));
             assert_ne!(a.state_hash(), b.state_hash());
         }
         {
             let mut a = make_sim_with_one_vehicle();
             let b = make_sim_with_one_vehicle();
             let id = a.substrate.entities.values().next().unwrap().stable_id();
-            a.substrate
-                .entities
-                .get_mut(id)
-                .unwrap()
-                .set_rocking(Some(RockingState::default()));
+            assert!(
+                a.substrate
+                    .entities
+                    .set_rocking_for_test(id, Some(RockingState::default()))
+            );
             // a has Some(default), b has None — hashes must diverge.
             assert_ne!(a.state_hash(), b.state_hash());
         }
@@ -3028,5 +3087,75 @@ mod dynamic_terrain_hash_tests {
             drawn
         );
         assert_ne!(hash(|cell| cell.level = 4), drawn);
+    }
+}
+
+mod low_bridge_tube_hash_tests {
+    use super::Simulation;
+    use crate::map::entities::EntityCategory;
+    use crate::map::tube_facts::TubeId;
+    use crate::sim::combat::Health;
+    use crate::sim::components::DriveCoord;
+    use crate::sim::game_entity::GameEntity;
+    use vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState;
+
+    fn make_sim_with_one_vehicle() -> Simulation {
+        let mut sim = Simulation::new();
+        let owner = sim.interner.intern("Americans");
+        let type_id = sim.interner.intern("HTNK");
+        let id = sim.next_stable_object_id();
+        sim.set_next_stable_object_id_for_test(sim.next_stable_object_id() + 1);
+        let e = GameEntity::new_at_frame_zero_for_test(
+            id,
+            10,
+            10,
+            0,
+            0,
+            owner,
+            Health::new(400),
+            type_id,
+            EntityCategory::Unit,
+            0,
+            5,
+            true,
+        );
+        sim.substrate.entities.insert_pair(e);
+        sim
+    }
+
+    #[test]
+    fn low_bridge_tube_none_vs_some_and_raw_above_gate_contribute_to_hash() {
+        // None vs Some(cursor: 0): the discriminant alone must diverge,
+        // exactly as the old Option<Box<…>> fold did.
+        let mut a = make_sim_with_one_vehicle();
+        let b = make_sim_with_one_vehicle();
+        assert_eq!(a.state_hash(), b.state_hash());
+        let id = a.substrate.entities.values().next().unwrap().stable_id();
+        a.substrate.entities.set_low_bridge_tube_state(
+            id,
+            Some(LowBridgeTubeMovementState::for_test(
+                TubeId(0),
+                0,
+                DriveCoord::cell(1, 0, 0),
+            )),
+        );
+        assert_ne!(a.state_hash(), b.state_hash());
+
+        // Raw, not gated: a tube_id above the signed-byte gate is still
+        // folded unconditionally, and clearing it restores the hash.
+        let mut c = make_sim_with_one_vehicle();
+        let d = make_sim_with_one_vehicle();
+        let id = c.substrate.entities.values().next().unwrap().stable_id();
+        c.substrate.entities.set_low_bridge_tube_state(
+            id,
+            Some(LowBridgeTubeMovementState::for_test(
+                TubeId(128),
+                0,
+                DriveCoord::cell(1, 0, 0),
+            )),
+        );
+        assert_ne!(c.state_hash(), d.state_hash());
+        c.substrate.entities.set_low_bridge_tube_state(id, None);
+        assert_eq!(c.state_hash(), d.state_hash());
     }
 }

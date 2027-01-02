@@ -26,8 +26,8 @@ struct Camera {
 // (`zdepth_mip.x = max_lod`, 0 when no zoom-out mips are bound).
 // VERA-only, experimental (docs/en/zoom-one-pass.md): while the battlefield
 // draws zoomed in with HD art on, the atlas's HD binding
-// (`TileAtlas::bind_hd_twin`) binds its 2x twin at 0 (premultiplied, two
-// levels) with a linear sampler; the depth plane stays the 1x one, so a
+// (`TileAtlas::bind_hd_twin`) binds its 2x or 4x twin at 0 (premultiplied,
+// mipmapped) with a linear sampler; the depth plane stays the 1x one, so a
 // colour page larger than the depth plane is the twin.
 @group(1) @binding(0) var t_sprite: texture_2d<f32>;
 @group(1) @binding(1) var s_sprite: sampler;
@@ -35,12 +35,24 @@ struct Camera {
 @group(1) @binding(3) var t_mip: texture_2d<f32>;
 @group(1) @binding(4) var<uniform> zdepth_mip: vec4f;
 
+// Sample an unlit snow or water diamond. The ground pass then lights
+// both sides of the transition together.
+fn ice_terrain(art_uv: vec2f, local: vec2f, fallback: vec3f) -> vec3f {
+    if (art_uv.x < 0.0) { return fallback; }
+    let dims = vec2f(textureDimensions(t_sprite));
+    let scale = dims / vec2f(textureDimensions(t_zdepth));
+    let texel = round(art_uv * dims) + floor(local * scale);
+    let sample_color = textureLoad(t_sprite, vec2i(texel), 0);
+    if (sample_color.a < 0.5) { return fallback; }
+    return sample_color.rgb / sample_color.a;
+}
+
 // Slack below 100% zoom so wheel notches in and back out that land a rounding
 // error short of 1.0 stay on the pixel-exact path (matches hd_art::ZOOM_SLACK).
 const ZOOM_EXACT_MIN: f32 = 1.0 - 1e-4;
 
-// The deepest level an HD twin can have (`hd_terrain::MAX_LEVELS`); the
-// sampler stops at the last one it has.
+// The deepest level a 2x HD twin can have (`hd_terrain::MAX_LEVELS - 1`); a 4x
+// twin adds one finer level. The sampler stops at the last level present.
 const TWIN_LAST_LEVEL: f32 = 4.0;
 
 struct Instance {
@@ -53,7 +65,13 @@ struct Instance {
     @location(5) tint_alpha: vec4f,
     // `SpriteInstance::affine`: the quad's 2x2 shape about its top left.
     @location(6) affine: vec4f,
+    @location(7) ice_mask: u32,
+    @location(8) water_uv: u32,
+    @location(9) snow: vec4f,
+    @location(10) coast: f32,
     @location(11) z_adjust: f32,
+    @location(12) icy_uv: u32,
+    @location(13) snow_uv: vec2f,
     @location(14) palette_light: vec4u,
 };
 
@@ -66,7 +84,13 @@ struct VertexOutput {
     @location(4) @interpolate(flat) uv_origin: vec2f,
     @location(5) @interpolate(flat) uv_size: vec2f,
     @location(6) @interpolate(flat) world_rect: vec4f,
+    @location(7) @interpolate(flat) ice_mask: u32,
+    @location(8) @interpolate(flat) ice_origin: vec2f,
+    @location(9) @interpolate(flat) snow: vec4f,
+    @location(10) @interpolate(flat) ice_uvs: vec4f,
     @location(11) @interpolate(flat) palette_light: vec4u,
+    @location(12) @interpolate(flat) coast: u32,
+    @location(13) @interpolate(flat) icy_uv: vec2f,
 };
 
 @vertex
@@ -106,6 +130,15 @@ fn vs_main(
     output.uv_origin = instance.uv_origin;
     output.uv_size = instance.uv_size;
     output.world_rect = vec4f(origin_rel, corner_rel - origin_rel);
+    output.ice_mask = instance.ice_mask;
+    output.ice_origin = instance.position;
+    output.snow = instance.snow;
+    output.coast = u32(instance.coast);
+    let water_uv = select(vec2f(-1.0), unpack2x16unorm(instance.water_uv - 1u),
+        instance.water_uv != 0u);
+    output.ice_uvs = vec4f(instance.snow_uv, water_uv);
+    output.icy_uv = select(instance.snow_uv, unpack2x16unorm(instance.icy_uv - 1u),
+        instance.icy_uv != 0u);
     output.palette_light = instance.palette_light;
     return output;
 }
@@ -192,7 +225,8 @@ fn fs_main(input: VertexOutput) -> FragOutput {
         // keeps further off the tile's own corners.
         let dims = vec2f(page_size);
         let span = max(length(uv_dx * dims), length(uv_dy * dims));
-        let level = clamp(log2(max(span, 1e-6)), 0.0, TWIN_LAST_LEVEL);
+        let last_level = select(TWIN_LAST_LEVEL, TWIN_LAST_LEVEL + 1.0, twin_scale.x > 2.5);
+        let level = clamp(log2(max(span, 1e-6)), 0.0, last_level);
         let lod = select(level, floor(level), level > 1.0 && fract(level) < 1e-3);
         let uv = clamp_tile_uv(
             input.uv,
@@ -258,6 +292,11 @@ fn fs_main(input: VertexOutput) -> FragOutput {
         discard;
     }
     // GROUND_OVER
+    if (input.ice_mask != 0u) {
+        let pixel = floor(local_world) + vec2f(0.5);
+        color = vec4f(frozen_lake(color.rgb, input.ice_mask, input.coast, input.snow,
+            input.ice_origin, pixel, input.ice_uvs, input.icy_uv), color.a);
+    }
 
     // R8 depth atlas: byte 0..255 stored as 0..1, at the same level-0 texel.
     let z_byte: f32 = round(textureLoad(t_zdepth, depth_texel, 0).r * 255.0);

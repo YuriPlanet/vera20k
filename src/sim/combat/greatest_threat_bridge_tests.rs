@@ -336,6 +336,7 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
         .is_some();
     let scanner_as_target_base = techno_target_facts(
         firer,
+        world.substrate.entities.cloak(firer.stable_id()),
         scanner_status,
         obj,
         Some(terrain),
@@ -432,7 +433,12 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
             overlays: world.map.overlay_grid.as_ref(),
             power_states: &world.power_states,
         }),
-        scanner_facts: attacker_facts(firer, world.substrate.entities.mission(1).unwrap(), obj),
+        scanner_facts: attacker_facts_with_gattling_stage(
+            firer,
+            world.substrate.entities.mission(1).unwrap(),
+            obj,
+            world.substrate.entities.gattling(1).stage(),
+        ),
         fixed_weapon: None,
         slot_weapons: None,
         harvester_immune: false,

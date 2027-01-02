@@ -2,7 +2,6 @@
 //!
 //! Extracted from production_placement.rs for file-size limits.
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_rect::PlayfieldBounds;
@@ -19,7 +18,7 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::FrameEffects;
@@ -69,7 +68,7 @@ pub(crate) fn building_free_unit_site(
     entities
         .get_with_status(stable_id)
         .and_then(|(entity, status)| {
-            if entity.category() != EntityCategory::Structure || status.is_dying() {
+            if !entity.category().is_structure() || status.is_dying() {
                 return None;
             }
             let object = interner.object_type(entity.type_ref(), rules)?;
@@ -77,8 +76,8 @@ pub(crate) fn building_free_unit_site(
                 house.uses_player_economy_or_combat_rules(session.rule_policy())
             });
             if human
-                && entity.production_start_price() != 0
-                && entity.production_start_price() <= rules.type_cost(object)
+                && entities.production_start_price(stable_id) != 0
+                && entities.production_start_price(stable_id) <= rules.type_cost(object)
             {
                 return None;
             }

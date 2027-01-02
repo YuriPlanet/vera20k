@@ -310,6 +310,12 @@ AllowsManualAlliances=Yes
             },
         )
         .unwrap();
+    // Finish the load as the game does: the save doesn't carry the turn streams.
+    let restored = crate::sim::snapshot::player_restore::commit_restored_simulation(
+        restored,
+        crate::map::resolved_terrain::SharedCellDummy::fresh(),
+        &crate::sim::rng::MainRng::new(0),
+    );
     assert_eq!(
         restored.state_hash(),
         sim.state_hash(),

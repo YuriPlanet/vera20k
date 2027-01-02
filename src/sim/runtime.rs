@@ -1683,7 +1683,7 @@ pub fn finalize_constructed_scenario_for(
             .entities
             .values_with_status()
             .filter(|(entity, _)| {
-                entity.category() == crate::map::entities::EntityCategory::Structure
+                entity.category().is_structure()
             })
             .map(|(entity, status)| {
                 let country = sim

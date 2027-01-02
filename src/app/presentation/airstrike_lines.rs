@@ -239,6 +239,7 @@ pub(crate) fn composite(
     wall_ms: u32,
     shades: &AirstrikeShades,
     view: SurfaceLineViewport,
+    visible: impl Fn(DriveCoord, DriveCoord) -> bool,
 ) -> Vec<SurfaceDraw> {
     let mut draws = Vec::new();
     for call in calls {
@@ -262,7 +263,11 @@ pub(crate) fn composite(
                 coords: [from, to],
                 style,
             } => {
-                if let Some(shade) = shades.get(id) {
+                // The shade was sampled even for a hidden designation.
+                // Hide the target dot together with its line.
+                if visible(from, to)
+                    && let Some(shade) = shades.get(id)
+                {
                     // 70597E stores the dot at its client point, with no
                     // clip corner added. The original's battlefield starts
                     // at the surface's corner; a layout's comes in by it.

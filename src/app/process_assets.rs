@@ -412,6 +412,19 @@ impl ProcessAssets {
             });
     }
 
+    /// The declaration and root are enough for the lobby. Resolve and open
+    /// the module only when the player chooses to use it.
+    pub fn net_transport_module(
+        &self,
+    ) -> Option<(
+        crate::assets::mod_definition::NetTransportDecl,
+        std::path::PathBuf,
+    )> {
+        let decl = self.resources.net_transport.clone()?;
+        let dir = self.resources.mod_folder.as_deref()?;
+        Some((decl, dir.to_path_buf()))
+    }
+
     /// The launch's mod folder's files, or why they could not be read;
     /// `None` without a mod.
     fn mod_files(&self) -> Option<&Result<ModFiles, String>> {
@@ -433,6 +446,16 @@ impl ProcessAssets {
         };
         self.map_additions
             .get_or_init(|| {
+                if let Some(manifest) =
+                    crate::util::multi_mod_manifest::MapAdditionsManifest::read_from_mod_dir(dir)?
+                    && !manifest.files.is_empty()
+                {
+                    return crate::app::mod_additions::MapAdditions::read_explicit(
+                        dir,
+                        &manifest.files,
+                    )
+                    .map(|additions| additions.map(std::sync::Arc::new));
+                }
                 let mut names = Vec::from(assets.ini_roots().files().map(str::to_owned));
                 names.extend(crate::map::theater::theater_ini_names(assets));
                 crate::app::mod_additions::MapAdditions::read(dir, &names)
@@ -456,6 +479,34 @@ impl ProcessAssets {
         self.personal_rules.set_superweapon_limit(limit);
         if let Some(rules) = self.native_rules.as_mut() {
             rules.set_superweapon_limit(limit);
+        }
+    }
+
+    /// The skirmish Game Options' crate count/regen and Tiberium value/growth
+    /// overrides: the next offline scenario's rules read them.
+    pub fn set_crate_and_tiberium_settings(
+        &mut self,
+        crate_maximum: i32,
+        crate_minimum: i32,
+        crate_regen_minutes: i32,
+        tiberium_value_percent: u16,
+        tiberium_growth_percent: u16,
+    ) {
+        self.personal_rules.set_crate_maximum(crate_maximum);
+        self.personal_rules.set_crate_minimum(crate_minimum);
+        self.personal_rules.set_crate_regen_minutes(crate_regen_minutes);
+        self.personal_rules
+            .set_tiberium_value_percent(tiberium_value_percent);
+        self.personal_rules
+            .set_tiberium_growth_percent(tiberium_growth_percent);
+        if let Some(rules) = self.native_rules.as_mut() {
+            rules.set_crate_and_tiberium_settings(
+                crate_maximum,
+                crate_minimum,
+                crate_regen_minutes,
+                tiberium_value_percent,
+                tiberium_growth_percent,
+            );
         }
     }
 
@@ -522,6 +573,15 @@ impl ProcessAssets {
         self.personal_rules.set_unit_rebalance(on);
         if let Some(rules) = self.native_rules.as_mut() {
             rules.set_unit_rebalance(on);
+        }
+    }
+
+    /// The skirmish Game Options' Dropships box: the next offline scenario's
+    /// rules read it.
+    pub fn set_dropship_loadout(&mut self, on: bool) {
+        self.personal_rules.set_dropship_loadout(on);
+        if let Some(rules) = self.native_rules.as_mut() {
+            rules.set_dropship_loadout(on);
         }
     }
 
@@ -863,8 +923,8 @@ impl ProcessAssets {
         self.campaigns.as_ref()
     }
 
-    /// The media choice startup resolved: New Mod opens the game folder again
-    /// with it (`App::make_new_mod`).
+    /// The media choice startup resolved: a new mod opens the game folder
+    /// again with it (`shell_mods::make_new_mod`).
     pub fn media_archive_mode(&self) -> MediaArchiveMode {
         self.media_archive_mode
     }
@@ -1280,6 +1340,7 @@ impl ProcessAssets {
             building_production_queue: rules.personal_rules().building_production_queue(),
             fix_original_bugs: rules.personal_rules().fix_original_bugs(),
             unit_rebalance: rules.personal_rules().unit_rebalance(),
+            dropship_loadout: rules.personal_rules().dropship_loadout(),
             retail_pathfinding: rules.personal_rules().retail_pathfinding(),
             per_factory_queues: rules.personal_rules().per_factory_queues(),
             production_queue_limit: rules.personal_rules().production_queue_limit(),
@@ -1302,6 +1363,11 @@ impl ProcessAssets {
             ini_roots_stock: self.stock_ini_roots(),
             // As the digest counts it.
             ra2: crate::util::ra2_launch::enabled(),
+            crate_maximum: rules.personal_rules().crate_maximum(),
+            crate_minimum: rules.personal_rules().crate_minimum(),
+            crate_regen_minutes: rules.personal_rules().crate_regen_minutes(),
+            tiberium_value_percent: rules.personal_rules().tiberium_value_percent(),
+            tiberium_growth_percent: rules.personal_rules().tiberium_growth_percent(),
             resources: self.resource_selection(assets),
             mod_in_use: self.resources.mod_folder.as_deref().map(|dir| {
                 let (title, version) =

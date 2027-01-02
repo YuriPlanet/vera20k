@@ -71,7 +71,9 @@ pub(crate) use target_scan::{can_fire_at, weapon_at_index};
 pub use target_scan::passive_acquire_step;
 
 use super::{FrameAdvanceError, techno_ai_cloak, turret_rotate_sound};
-use super::{FrameEffects, ObjectKind, ObjectSubstrate, Simulation, bounce_terrain};
+use super::{
+    FrameEffects, NavigationRequests, ObjectKind, ObjectSubstrate, Simulation, bounce_terrain,
+};
 use crate::map::entities::EntityCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
@@ -106,11 +108,13 @@ impl ObjectAiCtx<'_> {
 pub(super) struct ObjectAiOutcome {
     #[cfg(any(test, feature = "test-support"))]
     pub(super) visited: bool,
-    pub(super) bridge_state_changed: bool,
     pub(super) destroyed_structure: bool,
     ownership_changed: bool,
     pub(super) landed: bool,
     pub(super) frame_error: Option<super::FrameAdvanceError>,
+    /// Structure-removal count when this visit began; a visit's own changes
+    /// compare against it instead of reading the frame-wide sticky flag.
+    structure_generation_at_entry: Option<u64>,
 }
 
 impl ObjectAiOutcome {
@@ -120,6 +124,19 @@ impl ObjectAiOutcome {
             visited: true,
             ..Default::default()
         }
+    }
+
+    fn visited_for(navigation: &NavigationRequests) -> Self {
+        Self {
+            structure_generation_at_entry: Some(navigation.structure_generation()),
+            ..Self::visited()
+        }
+    }
+
+    fn record_structure_changes(&mut self, navigation: &NavigationRequests) {
+        self.destroyed_structure |= self
+            .structure_generation_at_entry
+            .is_some_and(|entry| navigation.structure_generation() != entry);
     }
 
     pub(super) fn ownership_changed(&self) -> bool {
@@ -243,19 +260,21 @@ pub(crate) fn wave_update_context(
     let target_is_unit = match wave.target_ref() {
         Some(TargetKind::Entity(id)) => entities
             .get_if_object_alive(id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Unit),
+            .is_some_and(|entity| entity.category().is_unit()),
         _ => false,
     };
     let ares = ares_weapon.map(|weapon| {
         use crate::rules::ares_weapon::WaveReverseTarget;
         let target_class = match wave.target_ref() {
             Some(TargetKind::Entity(id)) => {
-                entities.get_if_object_alive(id).map(|entity| match entity.category() {
-                    EntityCategory::Unit => WaveReverseTarget::Vehicle,
-                    EntityCategory::Aircraft => WaveReverseTarget::Aircraft,
-                    EntityCategory::Structure => WaveReverseTarget::Building,
-                    EntityCategory::Infantry => WaveReverseTarget::Infantry,
-                })
+                entities
+                    .get_if_object_alive(id)
+                    .map(|entity| match entity.category() {
+                        EntityCategory::Unit => WaveReverseTarget::Vehicle,
+                        EntityCategory::Aircraft => WaveReverseTarget::Aircraft,
+                        EntityCategory::Structure => WaveReverseTarget::Building,
+                        EntityCategory::Infantry => WaveReverseTarget::Infantry,
+                    })
             }
             _ => None,
         };
@@ -377,7 +396,27 @@ impl Simulation {
     /// per-category AI position (see `Simulation::mission_host_promote`).
     #[cfg(any(test, feature = "test-support"))]
     pub fn object_ai_stage(&mut self, rules: Option<&RuleSet>) {
-        self.object_ai_stage_with(rules, &mut ObjectAiCtx::default());
+        let mut ctx = ObjectAiCtx::default();
+        let mut visited: Vec<u64> = Vec::new();
+        self.for_each_live_object(|sim, id| {
+            if sim.object_ai_visit_one(id, rules, &mut ctx) && cfg!(debug_assertions) {
+                visited.push(id);
+            }
+        });
+
+        #[cfg(debug_assertions)]
+        debug_assert_eq!(
+            visited
+                .iter()
+                .copied()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len(),
+            visited.len(),
+            "object_ai_stage visited one live object more than once",
+        );
+
+        #[cfg(not(debug_assertions))]
+        let _ = visited;
     }
 }
 
@@ -496,7 +535,7 @@ impl Simulation {
         rules: &RuleSet,
         ctx: &mut ObjectAiCtx<'_>,
     ) -> ObjectAiOutcome {
-        let mut outcome = ObjectAiOutcome::visited();
+        let mut outcome = ObjectAiOutcome::visited_for(&self.navigation_requests);
         // BulletClass::AI opens with ObjectClass::AI, which Ares'
         // `ObjectClass_Update_AlphaLight` (`0x005F3E70`, `10047730`) heads.
         if rules.ares() {
@@ -667,11 +706,11 @@ impl Simulation {
         // parity for the half-rate course-locked acceleration ramp, so the
         // Logic slot has to hand the flight loop the current frame.
         let target_is_aircraft = match projectile.target() {
-            crate::sim::projectile::ProjectileTarget::Entity(target) => {
-                self.substrate.entities.get_if_object_alive(target).is_some_and(|entity| {
-                    entity.category() == crate::map::entities::EntityCategory::Aircraft
-                })
-            }
+            crate::sim::projectile::ProjectileTarget::Entity(target) => self
+                .substrate
+                .entities
+                .get_if_object_alive(target)
+                .is_some_and(|entity| entity.category().is_aircraft()),
             _ => false,
         };
         let binary_frame = self.session.binary_frame();
@@ -802,12 +841,13 @@ impl Simulation {
         ctx: &mut ObjectAiCtx<'_>,
         outcome: &mut ObjectAiOutcome,
     ) {
-        outcome.bridge_state_changed |= self.commit_projectile_detonations(
+        self.commit_projectile_detonations(
             rules,
             ctx.overlay_registry,
             detonations,
             &mut ctx.effects,
         );
+        outcome.record_structure_changes(&self.navigation_requests);
         if terminal {
             let retired = self.retire_non_entity_object(
                 id,
@@ -830,7 +870,7 @@ impl Simulation {
         ctx: &mut ObjectAiCtx<'_>,
     ) -> ObjectAiOutcome {
         let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::BULLETS);
-        let mut outcome = ObjectAiOutcome::visited();
+        let mut outcome = ObjectAiOutcome::visited_for(&self.navigation_requests);
         let (updated, detonations) = prepared.into_commit();
         self.projectiles.commit_pure_flight(id, updated);
         // A prepared turn always detonated or expired.
@@ -966,7 +1006,7 @@ impl Simulation {
         let _visit_guard = crate::sim::world::unit_ai_profile::Guard::new(
             crate::sim::world::unit_ai_profile::VISIT,
         );
-        let mut outcome = ObjectAiOutcome::visited();
+        let mut outcome = ObjectAiOutcome::visited_for(&self.navigation_requests);
         let kind = {
             #[cfg(feature = "unit-ai-split")]
             let _classify_guard = crate::sim::world::unit_ai_profile::Guard::new(
@@ -999,7 +1039,7 @@ impl Simulation {
             Some(ObjectKind::Entity) => {}
             Some(ObjectKind::Anim) => {
                 match self.visit_anim(id, rules, ctx.overlay_registry, &mut ctx.effects) {
-                    Ok(changed) => outcome.bridge_state_changed = changed,
+                    Ok(()) => {}
                     Err(error) => {
                         outcome.frame_error = Some(super::FrameAdvanceError::new(
                             self.session.tick(),
@@ -1021,7 +1061,7 @@ impl Simulation {
             }
             Some(ObjectKind::VoxelAnim) => {
                 match self.visit_voxel_anim(id, rules, &mut ctx.effects) {
-                    Ok(changed) => outcome.bridge_state_changed = changed,
+                    Ok(()) => {}
                     Err(error) => {
                         outcome.frame_error = Some(super::FrameAdvanceError::new(
                             self.session.tick(),
@@ -1160,7 +1200,7 @@ impl Simulation {
         // `Simulation::visit_building_operational_for_test` repeats this order
         // for the tests that visit one building. Any other class answers no
         // edge there.
-        if category == Some(EntityCategory::Structure)
+        if category.is_some_and(|c| c.is_structure())
             && let Some(operational) = visit_building_operational(
                 &self.substrate.entities,
                 &self.interner,
@@ -1189,7 +1229,7 @@ impl Simulation {
         // `BuildingClass_AI_Radiation @ 0x43FB23` follows that edge sample and
         // runs for every live building each frame. The function keeps the
         // retail path inert while the game's Phobos switch is off.
-        if category == Some(EntityCategory::Structure)
+        if category.is_some_and(|c| c.is_structure())
             && let Some(dose) = building_radiation_dose(
                 &self.receiver_fixture,
                 &self.substrate.entities,
@@ -1199,22 +1239,22 @@ impl Simulation {
                 rules,
                 id,
             )
-            && let Some(receipt) = apply_radiation(
+        {
+            apply_radiation(
                 self,
                 rules,
                 id,
                 dose,
                 ctx.overlay_registry,
                 &mut ctx.effects,
-            )
-        {
-            outcome.bridge_state_changed |= receipt.bridge_state_changed;
-            outcome.destroyed_structure |= receipt.structure_destroyed;
+                || {},
+            );
+            outcome.record_structure_changes(&self.navigation_requests);
         }
         // `UnitClass::AI` opens with an offline Unit's sparks
         // (`0x007360C9..0x007361A4`), ahead of its tube and Temporal tests.
         // A Unit took none of the building blocks above, so it still stands.
-        if category == Some(EntityCategory::Unit) {
+        if category.is_some_and(|c| c.is_unit()) {
             deactivated_unit_sparks(
                 &mut self.substrate,
                 &self.interner,
@@ -1313,7 +1353,9 @@ impl Simulation {
         // Infantry traversing a map tunnel tube skip the temporal prologue and
         // ordinary mission body; vehicles still run temporal/death-frame checks
         // before deferring to the tunnel movement step later in the turn.
-        if entity.category() == EntityCategory::Infantry && !quiet && entity.active_tube().is_some()
+        if entity.category().is_infantry()
+            && !quiet
+            && self.substrate.entities.active_tube(id).is_some()
         {
             return outcome;
         }
@@ -1337,53 +1379,6 @@ impl Simulation {
         )
         .visited
     }
-
-    /// [`Simulation::object_ai_stage`] with the world context the dispatched
-    /// mission handler bodies need (the production spine entry).
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn object_ai_stage_with(
-        &mut self,
-        rules: Option<&RuleSet>,
-        ctx: &mut ObjectAiCtx<'_>,
-    ) {
-        let visited = self.object_ai_walk(cfg!(debug_assertions), rules, ctx);
-
-        #[cfg(debug_assertions)]
-        debug_assert_eq!(
-            visited
-                .iter()
-                .copied()
-                .collect::<std::collections::BTreeSet<_>>()
-                .len(),
-            visited.len(),
-            "object_ai_stage visited one live object more than once",
-        );
-
-        #[cfg(not(debug_assertions))]
-        let _ = visited;
-    }
-
-    /// The walk: visit every live, present object slot once in live order.
-    /// Objects on the SHP death sequence (the dying mark) retain their slot
-    /// while it runs but do not enter the ordinary per-category shell; an
-    /// infantry corpse does. When `record`, return the
-    /// visited ids in order (debug/test observation); otherwise the returned
-    /// `Vec` is empty and unallocated.
-    #[cfg(any(test, feature = "test-support"))]
-    fn object_ai_walk(
-        &mut self,
-        record: bool,
-        rules: Option<&RuleSet>,
-        ctx: &mut ObjectAiCtx<'_>,
-    ) -> Vec<u64> {
-        let mut visited: Vec<u64> = Vec::new();
-        self.for_each_live_object(|sim, id| {
-            if sim.object_ai_visit_one(id, rules, ctx) && record {
-                visited.push(id);
-            }
-        });
-        visited
-    }
 }
 
 impl crate::sim::world::ObjectSubstrate {
@@ -1392,10 +1387,15 @@ impl crate::sim::world::ObjectSubstrate {
     /// Attack. It neither reads nor clears the separate readiness latch+6D2.
     fn aircraft_ammo_after_commence(&mut self, id: u64) {
         let due = self.entities.slot_of(id).is_some_and(|slot| {
-            self.entities.category_at(slot) == EntityCategory::Aircraft
+            self.entities.category_at(slot).is_aircraft()
                 && self.entities.mission_at(slot).current().raw() != 1
         });
-        if due && let Some(ammo) = self.entities.get_mut_if_object_alive(id).and_then(GameEntity::ammo_mut) {
+        if due
+            && let Some(ammo) = self
+                .entities
+                .get_mut_if_object_alive(id)
+                .and_then(GameEntity::ammo_mut)
+        {
             ammo.consume_release(false);
         }
     }
@@ -1433,7 +1433,7 @@ fn unit_ai_turn(
     ctx: &mut ObjectAiCtx<'_>,
     outcome: &mut ObjectAiOutcome,
 ) {
-    if techno_ai_temporally_frozen(sim, id, quiet, rules, ctx, outcome) {
+    if techno_ai_temporally_frozen(sim, id, quiet, rules, ctx) {
         return;
     }
     if !unit_ai_header(sim, id, quiet, rules, ctx) {
@@ -1453,7 +1453,7 @@ fn infantry_ai_turn(
     ctx: &mut ObjectAiCtx<'_>,
     outcome: &mut ObjectAiOutcome,
 ) {
-    if techno_ai_temporally_frozen(sim, id, quiet, rules, ctx, outcome) {
+    if techno_ai_temporally_frozen(sim, id, quiet, rules, ctx) {
         return;
     }
     // InfantryClass::AI's Ready/Commence (51BC51), then its Health reset
@@ -1475,7 +1475,7 @@ fn structure_ai_turn(
     outcome: &mut ObjectAiOutcome,
 ) {
     let turret_rotate_sample = structure_ai_pre_temporal(sim, id, rules, ctx);
-    if techno_ai_temporally_frozen(sim, id, quiet, rules, ctx, outcome) {
+    if techno_ai_temporally_frozen(sim, id, quiet, rules, ctx) {
         return;
     }
     if !techno_ai_early_update(sim, id, rules, ctx) {
@@ -1493,7 +1493,7 @@ fn aircraft_ai_turn(
     outcome: &mut ObjectAiOutcome,
 ) {
     aircraft_ai_head(&mut sim.substrate.entities, id);
-    if techno_ai_temporally_frozen(sim, id, quiet, rules, ctx, outcome) {
+    if techno_ai_temporally_frozen(sim, id, quiet, rules, ctx) {
         return;
     }
     if !techno_ai_early_update(sim, id, rules, ctx) {
@@ -1522,12 +1522,11 @@ fn techno_ai_temporally_frozen(
     quiet: bool,
     rules: &RuleSet,
     ctx: &mut ObjectAiCtx<'_>,
-    outcome: &mut ObjectAiOutcome,
 ) -> bool {
     // A quiet unit is neither warped nor warping (`world::quiet_units`).
     // `quiet` is the mark the caller read with the entity: only an Aircraft
     // or a Structure, neither ever quiet, is written between.
-    !quiet && sim.temporal_ai_prologue(id, rules, ctx, &mut outcome.bridge_state_changed)
+    !quiet && sim.temporal_ai_prologue(id, rules, ctx)
 }
 
 /// Unit gates between TemporalClass::Update and TechnoClass::AI_Update's
@@ -1546,13 +1545,7 @@ fn unit_ai_header(
     if sim.unit_death_count(id, rules, ctx.overlay_registry, &mut ctx.effects) {
         return false;
     }
-    if !quiet
-        && sim
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(|entity| entity.active_tube().is_some())
-    {
+    if !quiet && sim.substrate.entities.active_tube(id).is_some() {
         return false;
     }
     // Unit7363C9..7363DE precedes Hunt/Ready/Foot AI, after the existing
@@ -1719,13 +1712,16 @@ fn techno_ai_early_update(
         sim.apply_call_follow_ups(rules, &mut ctx.effects);
         // A deletion's kill raises the module FatalDamage event, whose
         // trigger can convert this transport to or from an AutoDeath type.
-        auto_dies = sim.substrate.entities.get_if_object_alive(id).is_some_and(|entity| {
-            sim.interner
-                .object_type(entity.type_ref(), rules)
-                .is_some_and(|object| object.phobos_auto_death().behavior.is_some())
-        });
+        auto_dies = sim
+            .substrate
+            .entities
+            .get_if_object_alive(id)
+            .is_some_and(|entity| {
+                sim.interner
+                    .object_type(entity.type_ref(), rules)
+                    .is_some_and(|object| object.phobos_auto_death().behavior.is_some())
+            });
     }
-    #[cfg(feature = "phobos")]
     sim.apply_mind_control_range_limit(id, rules, ctx.overlay_registry, &mut ctx.effects);
     // Phobos `TechnoExt::OnEarlyUpdate` (`Ext/Techno/Body.Update.cpp:26-29`):
     // `CheckDeathConditions` runs after the mind-control range limit; a true
@@ -1793,7 +1789,7 @@ fn infantry_ai_body(
         return;
     }
     match dispatch_foot_mission(sim, id, rules, ctx) {
-        Ok(changed) => outcome.bridge_state_changed |= changed,
+        Ok(()) => outcome.record_structure_changes(&sim.navigation_requests),
         Err(error) => {
             outcome.frame_error = Some(super::FrameAdvanceError::new(
                 sim.session.tick(),
@@ -1832,6 +1828,7 @@ fn structure_ai_body(
         sim.session.binary_frame(),
         id,
         rules,
+        sim.session.is_offline_skirmish(),
     );
     // UpdateAnimation's depot raise (`0x00450A86..0x00450B34`) runs
     // just before its InfantryAbsorb block (`0x00450B34`).
@@ -1980,7 +1977,8 @@ fn structure_ai_body(
     if !mission_counter_step(sim, id, rules, ctx, outcome) {
         return;
     }
-    building_missions::dispatch(sim, id, rules, ctx, &mut outcome.bridge_state_changed);
+    building_missions::dispatch(sim, id, rules, ctx);
+    outcome.record_structure_changes(&sim.navigation_requests);
     if sim
         .substrate
         .entities
@@ -2044,7 +2042,8 @@ fn structure_ai_tail(
     // BuildingClass::UpdateRepairAndPower (`0x004401B6`): the
     // computer's low-credit sale or auto-repair start, then the
     // repair step.
-    building_missions::process_delayed_fire(sim, id, rules, ctx, &mut outcome.bridge_state_changed);
+    building_missions::process_delayed_fire(sim, id, rules, ctx);
+    outcome.record_structure_changes(&sim.navigation_requests);
     Simulation::update_tesla_charge(
         &sim.interner,
         &mut sim.substrate,
@@ -2123,10 +2122,14 @@ fn structure_ai_tail(
     // 0x440378) ahead of the range drop: a `Firestorm.Wall` section's
     // flicker and victims (`UpdateFirewall(false)`).
     if rules.ares()
-        && sim.substrate.entities.get_if_object_alive(id).is_some_and(|entity| {
-            sim.object_type(entity.type_ref(), rules)
-                .is_some_and(|object| object.building_type_ext().firestorm_wall)
-        })
+        && sim
+            .substrate
+            .entities
+            .get_if_object_alive(id)
+            .is_some_and(|entity| {
+                sim.object_type(entity.type_ref(), rules)
+                    .is_some_and(|object| object.building_type_ext().firestorm_wall)
+            })
     {
         sim.ares_update_firewall(id, false, rules, ctx.overlay_registry, &mut ctx.effects);
     }
@@ -2186,13 +2189,19 @@ fn structure_ai_retire_zero_health(
     // writes no timer. Anim retirement, Limbo/detach, survivor draws/smudges
     // and rubble stay with their existing owners.
     sim.clear_building_damage_fire_slots(id, rules);
-    let ready = sim.substrate.entities.get_if_object_alive(id).is_some_and(|entity| {
-        entity
-            .building
-            .pending_c4_detonation
-            .pending()
-            .is_none_or(|pending| pending.timer().remaining(sim.session.binary_frame() as i32) == 0)
-    });
+    let ready = sim
+        .substrate
+        .entities
+        .get_if_object_alive(id)
+        .is_some_and(|entity| {
+            entity
+                .building
+                .pending_c4_detonation
+                .pending()
+                .is_none_or(|pending| {
+                    pending.timer().remaining(sim.session.binary_frame() as i32) == 0
+                })
+        });
     if ready {
         let mut context = super::UninitContext::new(rules).with_effects(&mut ctx.effects);
         sim.techno_limbo_with_context(id, context.reborrow());
@@ -2351,10 +2360,8 @@ fn aircraft_ai_body(
     let flight = !sim.ext_modules.is_empty() && sim.service_flight(id, rules, &mut ctx.effects);
     // MissionClass::AI, inside this slot and before Fly Process
     // (FootClass::AI4DA530). A Mission_Attack strike fires here.
-    if let Some(receipt) = crate::sim::aircraft::dispatch_mission(sim, id, rules, ctx) {
-        outcome.bridge_state_changed |= receipt.bridge_state_changed;
-        outcome.destroyed_structure |= receipt.structure_destroyed;
-    }
+    let _ = crate::sim::aircraft::dispatch_mission(sim, id, rules, ctx);
+    outcome.record_structure_changes(&sim.navigation_requests);
     passive_acquire_step(sim, id, rules, ctx);
     if !techno_after_acquisition(sim, id, rules, ctx, outcome) {
         return;
@@ -2422,6 +2429,7 @@ use crate::sim::world::sim_map_services::map_size_diamond;
 use crate::sim::world::sim_state_access::effective_shared_cell_dummy;
 use crate::sim::world::turret_rotate_sound::sample_building_turret_rotation;
 pub(crate) use building_missile::emp_cannon_detonate_self;
+pub(crate) use building_missile::emp_weapon_slot_for;
 pub(crate) use building_missions::ares_prism_breaks_support;
 pub(crate) use building_missions::ares_prism_change_owner;
 pub(crate) use building_missions::ares_prism_shot_damage_add;

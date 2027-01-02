@@ -4,15 +4,18 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::settings::{game_directory, launch_settings};
-use super::ipc_types::{GeneratedMapResult, ProbeReport, VeraVersionReport};
+use super::ipc_types::{GeneratedMapResult, ProbeReport};
+use super::require_game_program;
 use super::spawn_ini::{build_random_map_sed, GenerateMapRequest};
 
+#[cfg(unix)]
+use std::os::unix::process::CommandExt as UnixCommandExt;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
@@ -177,6 +180,8 @@ pub struct EngineExitEvent {
     pub duration_seconds: f64,
     pub frames: u32,
     pub watch: bool,
+    /// The player left the match for now, and can reconnect to it.
+    pub can_return: bool,
     pub log_tail: Option<String>,
     pub run_dir: String,
 }
@@ -311,30 +316,6 @@ pub(super) fn new_headless_command(exe: &str) -> Command {
     cmd
 }
 
-/// Runs `vera20k --probe --version` and parses the single JSON line on stdout.
-/// Never falls back to bare `--version`, which starts the GUI game on older builds.
-pub fn query_version(vera_bin: &str) -> Result<VeraVersionReport, String> {
-    if !Path::new(vera_bin).is_file() {
-        return Err(format!("VERA20k binary not found: {vera_bin}"));
-    }
-
-    let out = new_headless_command(vera_bin)
-        .args(["--probe", "--version"])
-        .output()
-        .map_err(|e| format!("Failed to run vera20k --probe --version: {e}"))?;
-
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        return Err(format!(
-            "vera20k --probe --version failed: {}",
-            stderr.trim()
-        ));
-    }
-
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    parse_json_line_as(&stdout)
-}
-
 /// Runs `vera20k --probe` against the configured game folder, mod, and optional map.
 pub fn run_probe(
     vera_bin: &str,
@@ -398,6 +379,15 @@ pub(super) fn validate_probe_lang(lang: Option<&str>) -> Result<Option<&str>, St
     Ok(Some(tag))
 }
 
+// Use the same selection for probes, map generation, options and play.
+pub(super) fn mod_args(folder: Option<&str>) -> Vec<&str> {
+    match folder.map(str::trim).filter(|name| !name.is_empty()) {
+        Some(crate::config::PROFILE_MODS) => Vec::new(),
+        Some(name) => vec!["--mod", name],
+        None => vec!["--no-mod"],
+    }
+}
+
 fn run_probe_with_options(
     vera_bin: &str,
     ra2_dir: Option<&str>,
@@ -406,9 +396,7 @@ fn run_probe_with_options(
     room: Option<&ProbeRoom<'_>>,
     lang: Option<&str>,
 ) -> Result<ProbeReport, String> {
-    if !Path::new(vera_bin).is_file() {
-        return Err(format!("VERA20k binary not found: {vera_bin}"));
-    }
+    require_game_program(vera_bin)?;
 
     let clean_lang = validate_probe_lang(lang)?;
     let run_once = |with_lang: Option<&str>| -> Result<(bool, String, String), String> {
@@ -417,14 +405,7 @@ fn run_probe_with_options(
         if let Some(dir) = ra2_dir.filter(|s| !s.trim().is_empty()) {
             cmd.args(["--ra2-dir", dir]);
         }
-        match mod_folder.filter(|s| !s.trim().is_empty()) {
-            Some(m) => {
-                cmd.args(["--mod", m]);
-            }
-            None => {
-                cmd.arg("--no-mod");
-            }
-        }
+        cmd.args(mod_args(mod_folder));
         if let Some(map) = map_file.filter(|s| !s.trim().is_empty()) {
             cmd.args(["--map", map]);
         }
@@ -461,9 +442,7 @@ fn run_probe_with_options(
 
 /// Runs `vera20k --generate-map` using either a `VR1-…` share code or structured options.
 pub fn run_generate_map(req: &GenerateMapRequest) -> Result<GeneratedMapResult, String> {
-    if !Path::new(&req.vera_bin).is_file() {
-        return Err(format!("VERA20k binary not found: {}", req.vera_bin));
-    }
+    require_game_program(&req.vera_bin)?;
     if !Path::new(&req.ra2_dir).is_dir() {
         return Err(format!("RA2/YR game folder not found: {}", req.ra2_dir));
     }
@@ -502,14 +481,7 @@ pub fn run_generate_map(req: &GenerateMapRequest) -> Result<GeneratedMapResult, 
             "--output",
             &out_map.to_string_lossy(),
         ]);
-        match req.mod_folder.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            Some(m) => {
-                cmd.args(["--mod", m]);
-            }
-            None => {
-                cmd.arg("--no-mod");
-            }
-        }
+        cmd.args(mod_args(req.mod_folder.as_deref()));
     } else if let Some(opts) = &req.options {
         let sed_path = work_dir.join(format!("req_{ts}.sed"));
         fs::write(&sed_path, build_random_map_sed(opts))
@@ -523,14 +495,7 @@ pub fn run_generate_map(req: &GenerateMapRequest) -> Result<GeneratedMapResult, 
             "--output",
             &out_map.to_string_lossy(),
         ]);
-        match req.mod_folder.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            Some(m) => {
-                cmd.args(["--mod", m]);
-            }
-            None => {
-                cmd.arg("--no-mod");
-            }
-        }
+        cmd.args(mod_args(req.mod_folder.as_deref()));
     } else {
         return Err("Provide either a VR1 share code or random map options.".to_string());
     }
@@ -663,9 +628,7 @@ pub fn spawn_engine_managed_with_room(
     player: Option<(&crate::lobby_v4::rejoin::PlayerLaunch, bool)>,
 ) -> Result<LaunchResponse, String> {
     let exe_path = Path::new(vera_bin);
-    if !exe_path.is_file() {
-        return Err(format!("VERA20k binary not found: {vera_bin}"));
-    }
+    require_game_program(vera_bin)?;
     if !Path::new(ra2_dir).is_dir() {
         return Err(format!("RA2/YR game folder not found: {ra2_dir}"));
     }
@@ -752,12 +715,12 @@ pub fn spawn_engine_managed_with_room(
     launch_settings(&mut cmd, &launcher_cfg.player_name, &launcher_cfg.engine_settings);
     cmd.current_dir(&work_dir);
     let mut preview_parts = vec![format!("\"{vera_bin}\"")];
-    if let Some(m) = mod_folder.filter(|s| !s.trim().is_empty()) {
-        cmd.args(["--mod", m.trim()]);
-        preview_parts.push(format!("--mod \"{}\"", m.trim()));
-    } else {
-        cmd.arg("--no-mod");
-        preview_parts.push("--no-mod".to_string());
+    let selection = mod_args(mod_folder);
+    cmd.args(&selection);
+    match selection.as_slice() {
+        ["--mod", name] => preview_parts.push(format!("--mod \"{name}\"")),
+        ["--no-mod"] => preview_parts.push("--no-mod".into()),
+        _ => {}
     }
     if spawn_ini_text.is_some() {
         cmd.arg("-SPAWN");
@@ -806,6 +769,7 @@ pub fn spawn_engine_managed_with_room(
         hide_on_launch,
     );
 
+    let launched = player.map(|(launch, fresh)| (launch.clone(), fresh));
     let app_clone = app.clone();
     let running_clone = running.clone();
     let mode_owned = mode.to_string();
@@ -841,11 +805,19 @@ pub fn spawn_engine_managed_with_room(
                 })
         };
 
-        if let Some(id) = &match_id {
-            if matches!(result_str.as_str(), "won" | "lost" | "draw")
-                || (result_str == "quit" && exit_code == 0)
-            {
+        let can_return = !was_stopped
+            && report
+                .as_ref()
+                .and_then(|r| r.get("can_return"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+        if match_is_over(&result_str, exit_code, can_return) {
+            if let Some(id) = &match_id {
                 vera20k_util::util::match_rejoin::forget(&rejoin_dir, id);
+            }
+        } else if let (Some((launch, fresh)), false) = (launched, can_return) {
+            if let Some(lobby) = app_clone.try_state::<crate::lobby_v4::LobbyManager>() {
+                lobby.game_lost(launch, fresh);
             }
         }
         let reason = if was_stopped {
@@ -932,6 +904,7 @@ pub fn spawn_engine_managed_with_room(
             duration_seconds,
             frames,
             watch,
+            can_return,
             log_tail,
             run_dir: work_dir_clone.to_string_lossy().to_string(),
         };
@@ -949,6 +922,259 @@ pub fn spawn_engine_managed_with_room(
         command_preview,
         used_bundle_dir: use_bundle_dir,
     })
+}
+
+pub fn direct_launch_work_dir(vera_bin: &str) -> PathBuf {
+    vera_data_dir(Some(vera_bin))
+}
+
+pub fn read_text_file_tail(path: &Path, max_lines: usize) -> Option<String> {
+    let content = fs::read_to_string(path).ok()?;
+    let lines: Vec<&str> = content
+        .lines()
+        .map(str::trim_end)
+        .filter(|l| !l.trim().is_empty())
+        .collect();
+    if lines.is_empty() {
+        return None;
+    }
+    let start = lines.len().saturating_sub(max_lines);
+    Some(lines[start..].join("\n"))
+}
+
+fn open_direct_stderr_capture() -> Option<(PathBuf, fs::File)> {
+    let logs_dir = app_data_dir().join("logs");
+    fs::create_dir_all(&logs_dir).ok()?;
+    if let Ok(entries) = fs::read_dir(&logs_dir) {
+        let mut stale: Vec<(SystemTime, PathBuf)> = entries
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if name.starts_with("direct-stderr-") && name.ends_with(".log") {
+                    let mtime = e.metadata().ok()?.modified().unwrap_or(UNIX_EPOCH);
+                    Some((mtime, e.path()))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        stale.sort_by_key(|(mtime, _)| std::cmp::Reverse(*mtime));
+        for (_, path) in stale.into_iter().skip(4) {
+            let _ = fs::remove_file(path);
+        }
+    }
+    let path = logs_dir.join(format!("direct-stderr-{}.log", now_unix_ms()));
+    let file = fs::File::create(&path).ok()?;
+    Some((path, file))
+}
+
+/// Launches VERA20k directly into its original in-game menu and exits the launcher cleanly
+/// once the game window is up (or stays open and reports an error if startup fails early).
+pub fn spawn_engine_direct_and_exit(
+    app: &AppHandle,
+    running: &RunningEngine,
+    vera_bin: &str,
+    ra2_dir: &str,
+    mod_folder: Option<&str>,
+    label: &str,
+) -> Result<LaunchResponse, String> {
+    let exe_path = Path::new(vera_bin);
+    require_game_program(vera_bin)?;
+    if !Path::new(ra2_dir).is_dir() {
+        return Err(format!("RA2/YR game folder not found: {ra2_dir}"));
+    }
+
+    running.try_reserve(label)?;
+
+    let launcher_cfg = crate::config::load_config();
+    let use_bundle_dir = is_macos_app_bundle_exe(exe_path);
+
+    // Direct menu launches stage no spawn files and must use the persistent engine data folder
+    // so saves, replays, and logs stay intact across runs on every platform.
+    let work_dir = direct_launch_work_dir(vera_bin);
+    if let Err(e) = fs::create_dir_all(&work_dir) {
+        running.cancel_reservation();
+        return Err(format!("Failed to create VERA20k data dir: {e}"));
+    }
+    let _ = fs::remove_file(work_dir.join("spawn_result.json"));
+
+    let mut cmd = Command::new(vera_bin);
+    game_directory(&mut cmd, vera_bin, ra2_dir);
+    launch_settings(
+        &mut cmd,
+        &launcher_cfg.player_name,
+        &launcher_cfg.engine_settings,
+    );
+    cmd.current_dir(&work_dir);
+    #[cfg(unix)]
+    cmd.process_group(0);
+
+    let stderr_capture = open_direct_stderr_capture();
+    let stderr_path = stderr_capture.as_ref().map(|(p, _)| p.clone());
+    cmd.stdin(Stdio::null()).stdout(Stdio::null());
+    if let Some((_, file)) = stderr_capture {
+        cmd.stderr(Stdio::from(file));
+    } else {
+        cmd.stderr(Stdio::null());
+    }
+
+    let mut preview_parts = vec![format!("\"{vera_bin}\"")];
+    let selection = mod_args(mod_folder);
+    cmd.args(&selection);
+    match selection.as_slice() {
+        ["--mod", name] => preview_parts.push(format!("--mod \"{name}\"")),
+        ["--no-mod"] => preview_parts.push("--no-mod".into()),
+        _ => {}
+    }
+    let command_preview = preview_parts.join(" ");
+
+    let prev_log_sig = snapshot_engine_log(&work_dir);
+    let launch_time = SystemTime::now();
+
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            if let Some(ref p) = stderr_path {
+                let _ = fs::remove_file(p);
+            }
+            running.cancel_reservation();
+            return Err(format!("Failed to launch VERA20k: {e}"));
+        }
+    };
+
+    let pid = child.id();
+    let run_dir_str = work_dir.to_string_lossy().to_string();
+    let started_state = EngineRunningState {
+        pid,
+        mode: "direct".to_string(),
+        label: label.to_string(),
+        run_dir: run_dir_str.clone(),
+        started_epoch_ms: now_unix_ms(),
+    };
+    running.activate(started_state.clone());
+    let _ = app.emit("engine-started", &started_state);
+
+    let app_clone = app.clone();
+    let running_clone = running.clone();
+    let work_dir_clone = work_dir.clone();
+    let label_owned = label.to_string();
+
+    std::thread::spawn(move || {
+        let log_path = work_dir_clone.join("logs").join("ra2.log");
+        let fresh_threshold = launch_time
+            .checked_sub(Duration::from_millis(200))
+            .unwrap_or(UNIX_EPOCH);
+
+        let emit_exit = |status: Option<std::process::ExitStatus>| {
+            let exit_code = status.and_then(|s| s.code()).unwrap_or(1);
+            let was_stopped = running_clone.release_and_take_stopped(pid);
+            let result_str = if was_stopped {
+                "cancelled".to_string()
+            } else if exit_code == 0 {
+                "quit".to_string()
+            } else {
+                "failed".to_string()
+            };
+            let log_tail = if !was_stopped && exit_code != 0 {
+                stderr_path
+                    .as_deref()
+                    .and_then(|p| read_text_file_tail(p, 20))
+                    .or_else(|| read_latest_log_tail(&work_dir_clone, 40))
+            } else {
+                None
+            };
+            if let Some(ref p) = stderr_path {
+                let _ = fs::remove_file(p);
+            }
+            restore_main_window(&app_clone);
+            let _ = app_clone.emit(
+                "engine-exited",
+                &EngineExitEvent {
+                    pid,
+                    mode: "direct".to_string(),
+                    label: label_owned.clone(),
+                    exit_code,
+                    result: result_str,
+                    reason: None,
+                    failure: None,
+                    rules_parts: None,
+                    duration_seconds: 0.0,
+                    frames: 0,
+                    watch: false,
+                    can_return: false,
+                    log_tail,
+                    run_dir: work_dir_clone.to_string_lossy().to_string(),
+                },
+            );
+        };
+
+        const HANDOFF_TICKS: u32 = 50;
+        for tick in 0..HANDOFF_TICKS {
+            std::thread::sleep(Duration::from_millis(80));
+            if let Ok(Some(status)) = child.try_wait() {
+                emit_exit(Some(status));
+                return;
+            }
+
+            // If the user switched into the full launcher (e.g., via deep link), stay alive
+            // and track the running engine normally instead of exiting.
+            if app_clone
+                .try_state::<crate::LauncherWindowMode>()
+                .is_some_and(|m| m.is_full())
+            {
+                let status = child.wait().ok();
+                emit_exit(status);
+                return;
+            }
+
+            let cur_sig = fs::metadata(&log_path)
+                .ok()
+                .and_then(|m| Some((m.modified().ok()?, m.len())));
+            let log_updated = is_fresh_log_update(prev_log_sig, cur_sig, fresh_threshold);
+            let ready = log_updated
+                && fs::read_to_string(&log_path)
+                    .map(|txt| log_indicates_window_ready(&txt))
+                    .unwrap_or(false);
+
+            // Once VERA20k is up (or after ~4.0s fallback while still running), hand off and exit.
+            if ready || tick + 1 == HANDOFF_TICKS {
+                if app_clone
+                    .try_state::<crate::LauncherWindowMode>()
+                    .is_some_and(|m| m.is_full())
+                {
+                    let status = child.wait().ok();
+                    emit_exit(status);
+                    return;
+                }
+                hide_main_window(&app_clone);
+                let _ = app_clone.emit(
+                    "engine-handoff",
+                    &EngineHandoffEvent {
+                        pid,
+                        phase: "hidden".to_string(),
+                    },
+                );
+                std::thread::sleep(Duration::from_millis(120));
+                app_clone.exit(0);
+                return;
+            }
+        }
+    });
+
+    Ok(LaunchResponse {
+        pid,
+        run_dir: run_dir_str,
+        spawn_ini_path: String::new(),
+        command_preview,
+        used_bundle_dir: use_bundle_dir,
+    })
+}
+
+/// Whether a game that closed with this result leaves its player no match to
+/// reconnect to.
+pub(super) fn match_is_over(result: &str, exit_code: i32, can_return: bool) -> bool {
+    !can_return
+        && (matches!(result, "won" | "lost" | "draw") || (result == "quit" && exit_code == 0))
 }
 
 fn cleanup_staged_files(
