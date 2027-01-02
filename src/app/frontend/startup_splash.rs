@@ -331,19 +331,94 @@ fn progress_icon_size(bar_width: f32, scale: f32, aspect: f32) -> [f32; 2] {
     [(height * aspect).round().max(1.0), height.round().max(1.0)]
 }
 
-/// Horizon-only cold-startup progress bar shown while MIX archives, rules, and
-/// shell chrome load from the SD card. Strictly gated to `target_os = "horizon"`
-/// so desktop, Android, and WASM builds are unaffected.
+#[cfg(target_os = "horizon")]
+const HORIZON_PROGRESS_WGSL: &str = r#"
+struct Uniforms {
+    screen_size: vec2<f32>,
+    _pad: vec2<f32>,
+};
+@group(0) @binding(0) var<uniform> u: Uniforms;
+@group(1) @binding(0) var tex: texture_2d<f32>;
+@group(1) @binding(1) var samp: sampler;
+
+struct Instance {
+    @location(0) pos: vec2<f32>,
+    @location(1) size: vec2<f32>,
+    @location(2) tint: vec3<f32>,
+    @location(3) alpha: f32,
+};
+
+struct VsOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) tint: vec3<f32>,
+    @location(2) alpha: f32,
+};
+
+@vertex
+fn vs_main(@builtin(vertex_index) vid: u32, inst: Instance) -> VsOut {
+    var corners = array<vec2<f32>, 6>(
+        vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 0.0), vec2<f32>(0.0, 1.0),
+        vec2<f32>(1.0, 0.0), vec2<f32>(1.0, 1.0), vec2<f32>(0.0, 1.0),
+    );
+    let uv = corners[vid];
+    let px = inst.pos + uv * inst.size;
+    let ndc = vec2<f32>(
+        (px.x / u.screen_size.x) * 2.0 - 1.0,
+        1.0 - (px.y / u.screen_size.y) * 2.0,
+    );
+    var out: VsOut;
+    out.clip = vec4<f32>(ndc, 0.0, 1.0);
+    out.uv = uv;
+    out.tint = inst.tint;
+    out.alpha = inst.alpha;
+    return out;
+}
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let s = textureSample(tex, samp, in.uv);
+    return vec4<f32>(s.rgb * in.tint, s.a * in.alpha);
+}
+"#;
+
+#[cfg(target_os = "horizon")]
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct ProgressQuad {
+    pos: [f32; 2],
+    size: [f32; 2],
+    tint: [f32; 3],
+    alpha: f32,
+}
+
+#[cfg(target_os = "horizon")]
+struct ProgressTexture {
+    _texture: wgpu::Texture,
+    bind_group: wgpu::BindGroup,
+    width: u32,
+    height: u32,
+}
+
+/// Horizon-only cold-startup progress bar shown while shaders, MIX archives,
+/// rules, and shell chrome load. Strictly gated to `target_os = "horizon"` so
+/// desktop, Android, and WASM builds are unaffected.
 ///
-/// The bar itself is drawn purely procedurally. If the player places an optional
-/// `progress_arrow.png` inside their game directory, that sprite flies along the
-/// top edge of the bar; if absent, only the progress bar and localized label are
-/// displayed.
+/// Uses its own tiny 2D shader pipeline so the first frame appears immediately
+/// after `GpuContext::new`, before `BatchRenderer`'s 20 match pipelines finish
+/// compiling. If the player places an optional `progress_arrow.png` inside
+/// their game directory, that sprite flies along the top edge of the bar.
 #[cfg(target_os = "horizon")]
 pub struct HorizonStartupProgress {
-    indicator: Option<(BatchTexture, f32)>,
-    pixel_texture: BatchTexture,
-    font: BitFont,
+    pipeline: wgpu::RenderPipeline,
+    uniform_buffer: wgpu::Buffer,
+    uniform_bind_group: wgpu::BindGroup,
+    texture_layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    pixel_texture: ProgressTexture,
+    indicator: Option<(ProgressTexture, f32)>,
+    text_engine: crate::render::text_engine::TextEngine,
+    text_texture: Option<(u32, u32, ProgressTexture)>,
     label: String,
     started: Instant,
     displayed_progress: f32,
@@ -356,38 +431,241 @@ impl HorizonStartupProgress {
 
     pub fn new(
         gpu: &GpuContext,
-        batch: &BatchRenderer,
         uses_noto: bool,
         game_dir: Option<&std::path::Path>,
     ) -> Self {
-        let indicator = game_dir.and_then(|dir| Self::load_optional_indicator(gpu, batch, dir));
-        let pixel_texture = batch.create_texture(gpu, &[255, 255, 255, 255], 1, 1);
-        let mut font = BitFont::without_fnt(gpu.device(), gpu.queue(), batch);
-        font.set_noto(uses_noto);
+        use wgpu::util::DeviceExt as _;
+
+        let device = gpu.device();
+        let queue = gpu.queue();
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Horizon Startup Progress Shader"),
+            source: wgpu::ShaderSource::Wgsl(HORIZON_PROGRESS_WGSL.into()),
+        });
+        let uniform_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Horizon Startup Progress Uniform BGL"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: wgpu::BufferSize::new(16),
+                },
+                count: None,
+            }],
+        });
+        let texture_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Horizon Startup Progress Texture BGL"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Horizon Startup Progress Pipeline Layout"),
+            bind_group_layouts: &[Some(&uniform_layout), Some(&texture_layout)],
+            immediate_size: 0,
+        });
+        let attrs = [
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x2,
+                offset: 0,
+                shader_location: 0,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x2,
+                offset: 8,
+                shader_location: 1,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x3,
+                offset: 16,
+                shader_location: 2,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32,
+                offset: 28,
+                shader_location: 3,
+            },
+        ];
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Horizon Startup Progress Pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<ProgressQuad>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &attrs,
+                })],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: gpu.surface_format(),
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: gpu.pipeline_cache(),
+        });
+
+        let screen = [gpu.config().width as f32, gpu.config().height as f32, 0.0, 0.0];
+        let uniform_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Horizon Startup Progress Uniform"),
+            contents: bytemuck::cast_slice(&screen),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let uniform_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Horizon Startup Progress Uniform BG"),
+            layout: &uniform_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform_buffer.as_entire_binding(),
+            }],
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("Horizon Startup Progress Sampler"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let pixel_texture = Self::create_texture(
+            device,
+            queue,
+            &texture_layout,
+            &sampler,
+            &[255, 255, 255, 255],
+            1,
+            1,
+        );
+        let indicator = game_dir.and_then(|dir| {
+            Self::load_optional_indicator(device, queue, &texture_layout, &sampler, dir)
+        });
+        let mut text_engine = crate::render::text_engine::TextEngine::without_fnt(None);
+        text_engine.set_noto(uses_noto);
         let label = crate::i18n::tr("VERA:StartupLoading");
         Self {
-            indicator,
+            pipeline,
+            uniform_buffer,
+            uniform_bind_group,
+            texture_layout,
+            sampler,
             pixel_texture,
-            font,
+            indicator,
+            text_engine,
+            text_texture: None,
             label,
             started: Instant::now(),
             displayed_progress: 0.0,
         }
     }
 
+    fn create_texture(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        layout: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+        rgba: &[u8],
+        width: u32,
+        height: u32,
+    ) -> ProgressTexture {
+        use wgpu::util::DeviceExt as _;
+
+        let texture = device.create_texture_with_data(
+            queue,
+            &wgpu::TextureDescriptor {
+                label: Some("Horizon Startup Progress Texture"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                texture_binding_view_dimension: None,
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            },
+            wgpu::util::TextureDataOrder::LayerMajor,
+            rgba,
+        );
+        let view = texture.create_view(&Default::default());
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Horizon Startup Progress Texture BG"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(sampler),
+                },
+            ],
+        });
+        ProgressTexture {
+            _texture: texture,
+            bind_group,
+            width,
+            height,
+        }
+    }
+
     fn load_optional_indicator(
-        gpu: &GpuContext,
-        batch: &BatchRenderer,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        layout: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
         game_dir: &std::path::Path,
-    ) -> Option<(BatchTexture, f32)> {
-        let path = crate::util::case_insensitive_path::find(game_dir, Self::OPTIONAL_INDICATOR_FILE)?;
-        let bytes = crate::util::content_crypt::read_bounded(&path, Self::MAX_INDICATOR_BYTES).ok()?;
-        let image = decode_progress_indicator(&bytes, gpu.device().limits().max_texture_dimension_2d)?;
+    ) -> Option<(ProgressTexture, f32)> {
+        let path =
+            crate::util::case_insensitive_path::find(game_dir, Self::OPTIONAL_INDICATOR_FILE)?;
+        let bytes =
+            crate::util::content_crypt::read_bounded(&path, Self::MAX_INDICATOR_BYTES).ok()?;
+        let image = decode_progress_indicator(&bytes, device.limits().max_texture_dimension_2d)?;
         let (width, height) = image.dimensions();
         if width == 0 || height == 0 {
             return None;
         }
-        let texture = batch.create_texture(gpu, image.as_raw(), width, height);
+        let texture = Self::create_texture(
+            device,
+            queue,
+            layout,
+            sampler,
+            image.as_raw(),
+            width,
+            height,
+        );
         Some((texture, width as f32 / height as f32))
     }
 
@@ -396,71 +674,68 @@ impl HorizonStartupProgress {
     }
 
     /// Advance the smoothed progress toward `target_progress` and present one frame.
-    pub fn present(
-        &mut self,
-        gpu: &GpuContext,
-        batch: &BatchRenderer,
-        presenter: &ShellSurfacePresenter,
-        depth: &wgpu::TextureView,
-        target_progress: f32,
-    ) -> Result<bool> {
+    pub fn present(&mut self, gpu: &GpuContext, target_progress: f32) -> Result<bool> {
         let target = target_progress.clamp(self.displayed_progress, 1.0);
         let delta = target - self.displayed_progress;
         if delta > 0.0 {
             let step = (delta * 0.18).max(0.0025_f32.min(delta));
             self.displayed_progress = (self.displayed_progress + step).min(target);
         }
-        self.render_current(gpu, batch, presenter, depth)
+        self.render_current(gpu)
     }
 
     /// Briefly glide the bar to 100% before handing off to the splash/menu.
-    pub fn finish(
-        &mut self,
-        gpu: &GpuContext,
-        batch: &BatchRenderer,
-        presenter: &ShellSurfacePresenter,
-        depth: &wgpu::TextureView,
-    ) {
+    pub fn finish(&mut self, gpu: &GpuContext) {
         for step in 0..8 {
             let frac = (step + 1) as f32 / 8.0;
             self.displayed_progress += (1.0 - self.displayed_progress) * frac;
             if step == 7 {
                 self.displayed_progress = 1.0;
             }
-            let _ = self.render_current(gpu, batch, presenter, depth);
+            let _ = self.render_current(gpu);
             if step < 7 {
                 std::thread::sleep(Duration::from_millis(16));
             }
         }
     }
 
-    fn rect_instance(
+    fn srgb_channel_to_linear(c: f32) -> f32 {
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    }
+
+    fn rect_quad(
         x: f32,
         y: f32,
         w: f32,
         h: f32,
         tint: [f32; 3],
         alpha: f32,
-    ) -> SpriteInstance {
-        SpriteInstance {
-            position: [x, y],
+        surface_is_srgb: bool,
+    ) -> ProgressQuad {
+        let tint = if surface_is_srgb {
+            [
+                Self::srgb_channel_to_linear(tint[0]),
+                Self::srgb_channel_to_linear(tint[1]),
+                Self::srgb_channel_to_linear(tint[2]),
+            ]
+        } else {
+            tint
+        };
+        ProgressQuad {
+            pos: [x, y],
             size: [w, h],
-            uv_origin: [0.0, 0.0],
-            uv_size: [1.0, 1.0],
-            depth: 0.0,
             tint,
             alpha,
-            ..SpriteInstance::default()
         }
     }
 
-    fn render_current(
-        &mut self,
-        gpu: &GpuContext,
-        batch: &BatchRenderer,
-        presenter: &ShellSurfacePresenter,
-        depth: &wgpu::TextureView,
-    ) -> Result<bool> {
+    fn render_current(&mut self, gpu: &GpuContext) -> Result<bool> {
+        use wgpu::util::DeviceExt as _;
+
         let Some(output) = gpu
             .acquire_frame()
             .context("acquire Horizon startup progress surface")?
@@ -468,13 +743,17 @@ impl HorizonStartupProgress {
             return Ok(false);
         };
 
-        self.font.begin_frame(gpu.device(), batch);
-
         let w = gpu.config().width as f32;
         let h = gpu.config().height as f32;
         let ui_scale = (h / 720.0).clamp(0.75, 2.0);
         let p = self.displayed_progress.clamp(0.0, 1.0);
         let elapsed = self.started.elapsed().as_secs_f32();
+
+        gpu.queue().write_buffer(
+            &self.uniform_buffer,
+            0,
+            bytemuck::cast_slice(&[w, h, 0.0f32, 0.0f32]),
+        );
 
         let bar_w = progress_bar_width(w);
         let bar_h = (18.0 * ui_scale).round();
@@ -482,167 +761,201 @@ impl HorizonStartupProgress {
         let bar_y = (h * 0.57).round();
         let border = (2.0 * ui_scale).round().max(1.0);
         let inner_pad = (3.0 * ui_scale).round().max(2.0);
+        let is_srgb = matches!(
+            gpu.surface_format(),
+            wgpu::TextureFormat::Rgba8UnormSrgb | wgpu::TextureFormat::Bgra8UnormSrgb
+        );
 
         let mut rects = Vec::with_capacity(14);
-        // Deep slate-black backdrop.
-        rects.push(Self::rect_instance(
+        rects.push(Self::rect_quad(
             0.0,
             0.0,
             w,
             h,
             [0.035, 0.043, 0.063],
             1.0,
+            is_srgb,
         ));
-        // Outer muted-gold frame.
-        rects.push(Self::rect_instance(
+        rects.push(Self::rect_quad(
             bar_x - border,
             bar_y - border,
             bar_w + border * 2.0,
             bar_h + border * 2.0,
             [0.64, 0.50, 0.25],
             1.0,
+            is_srgb,
         ));
-        // Dark inner bevel.
-        rects.push(Self::rect_instance(
+        rects.push(Self::rect_quad(
             bar_x,
             bar_y,
             bar_w,
             bar_h,
             [0.075, 0.086, 0.114],
             1.0,
+            is_srgb,
         ));
-        // Track trough.
         let track_x = bar_x + inner_pad;
         let track_y = bar_y + inner_pad;
         let track_w = (bar_w - inner_pad * 2.0).max(1.0);
         let track_h = (bar_h - inner_pad * 2.0).max(1.0);
-        rects.push(Self::rect_instance(
+        rects.push(Self::rect_quad(
             track_x,
             track_y,
             track_w,
             track_h,
             [0.11, 0.13, 0.17],
             1.0,
+            is_srgb,
         ));
 
-        // Progress fill (crimson + top highlight + leading-edge glow).
         let fill_w = (track_w * p).round();
         if fill_w > 0.5 {
-            rects.push(Self::rect_instance(
+            rects.push(Self::rect_quad(
                 track_x,
                 track_y,
                 fill_w,
                 track_h,
                 [0.73, 0.13, 0.13],
                 1.0,
+                is_srgb,
             ));
             let hi_h = (track_h * 0.34).max(2.0);
-            rects.push(Self::rect_instance(
+            rects.push(Self::rect_quad(
                 track_x,
                 track_y,
                 fill_w,
                 hi_h,
                 [0.92, 0.31, 0.24],
                 0.85,
+                is_srgb,
             ));
             let glow_w = (22.0 * ui_scale).min(fill_w);
-            rects.push(Self::rect_instance(
+            rects.push(Self::rect_quad(
                 track_x + fill_w - glow_w,
                 track_y,
                 glow_w,
                 track_h,
                 [1.0, 0.76, 0.34],
                 0.45,
+                is_srgb,
             ));
         }
 
-        // Quarter divider ticks.
         let tick_w = (1.5 * ui_scale).max(1.0);
         for quarter in 1..=3 {
             let tx = (track_x + track_w * (quarter as f32 * 0.25)).round();
-            rects.push(Self::rect_instance(
+            rects.push(Self::rect_quad(
                 tx,
                 track_y,
                 tick_w,
                 track_h,
                 [0.04, 0.05, 0.07],
                 0.55,
+                is_srgb,
             ));
         }
 
-        // Localized i18n loading text + percentage centered below the bar.
         let pct = (p * 100.0).round().clamp(0.0, 100.0) as u32;
-        let status_text = format!("{}  {pct}%", self.label);
-        let text_scale = (1.35 * ui_scale).max(1.0);
-        let text_w = self.font.text_width(&status_text) as f32 * text_scale;
-        let text_x = ((w - text_w) * 0.5).round();
-        let text_y = (bar_y + bar_h + 22.0 * ui_scale).round();
-        let shadow_off = (2.0 * ui_scale).round().max(1.0);
-        let mut text_instances = self.font.build_text(
-            &status_text,
-            text_x + shadow_off,
-            text_y + shadow_off,
-            text_scale,
-            0.0,
-            [0.0, 0.0, 0.0],
-            [0.0, 0.0],
-        );
-        text_instances.extend(self.font.build_text(
-            &status_text,
-            text_x,
-            text_y,
-            text_scale,
-            0.0,
-            [0.95, 0.91, 0.80],
-            [0.0, 0.0],
-        ));
+        let scale_key = (ui_scale * 100.0).round() as u32;
+        let needs_text_rebuild = self
+            .text_texture
+            .as_ref()
+            .is_none_or(|(cached_pct, cached_scale, _)| {
+                *cached_pct != pct || *cached_scale != scale_key
+            });
+        if needs_text_rebuild {
+            let status_text = format!("{}  {pct}%", self.label);
+            let text_scale = (1.35 * ui_scale).max(1.0);
+            let shadow_off = (2.0 * ui_scale).round().max(1.0) as u32;
+            let (tw, th, rgba) = self.text_engine.rasterize_rgba_line(
+                &status_text,
+                text_scale,
+                [242, 232, 204],
+                shadow_off,
+            );
+            let tex = Self::create_texture(
+                gpu.device(),
+                gpu.queue(),
+                &self.texture_layout,
+                &self.sampler,
+                &rgba,
+                tw,
+                th,
+            );
+            self.text_texture = Some((pct, scale_key, tex));
+        }
 
-        let mut draws = Vec::with_capacity(3);
-        draws.push(TexturedDraw {
-            texture: &self.pixel_texture,
-            instances: rects,
+        let rect_buf = gpu.device().create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Horizon Progress Rect Quads"),
+            contents: bytemuck::cast_slice(&rects),
+            usage: wgpu::BufferUsages::VERTEX,
         });
-        if let Some((indicator_tex, aspect)) = self.indicator.as_ref() {
+        let icon_buf = self.indicator.as_ref().map(|(_, aspect)| {
             let [icon_w, icon_h] = progress_icon_size(bar_w, ui_scale, *aspect);
             let bob_y = (elapsed * 3.2).sin() * 4.5 * ui_scale;
             let head_x = track_x + track_w * p;
             let icon_x = (head_x - icon_w * 0.62)
                 .clamp(bar_x - icon_w * 0.30, bar_x + bar_w - icon_w * 0.62);
             let icon_y = (bar_y - icon_h - 10.0 * ui_scale + bob_y).round();
-            draws.push(TexturedDraw {
-                texture: indicator_tex,
-                instances: vec![SpriteInstance {
-                    position: [icon_x, icon_y],
-                    size: [icon_w, icon_h],
-                    uv_origin: [0.0, 0.0],
-                    uv_size: [1.0, 1.0],
-                    depth: 0.0,
-                    tint: [1.0, 1.0, 1.0],
-                    alpha: 1.0,
-                    ..SpriteInstance::default()
-                }],
-            });
-        }
-        draws.push(TexturedDraw {
-            texture: self.font.atlas(),
-            instances: text_instances,
+            let quad = Self::rect_quad(icon_x, icon_y, icon_w, icon_h, [1.0, 1.0, 1.0], 1.0, false);
+            gpu.device().create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Horizon Progress Icon Quad"),
+                contents: bytemuck::bytes_of(&quad),
+                usage: wgpu::BufferUsages::VERTEX,
+            })
+        });
+        let text_buf = self.text_texture.as_ref().map(|(_, _, tex)| {
+            let tw = tex.width as f32;
+            let th = tex.height as f32;
+            let text_x = ((w - tw) * 0.5).round();
+            let text_y = (bar_y + bar_h + 18.0 * ui_scale).round();
+            let quad = Self::rect_quad(text_x, text_y, tw, th, [1.0, 1.0, 1.0], 1.0, false);
+            gpu.device().create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Horizon Progress Text Quad"),
+                contents: bytemuck::bytes_of(&quad),
+                usage: wgpu::BufferUsages::VERTEX,
+            })
         });
 
+        let target_view = output.texture.create_view(&Default::default());
         let mut encoder = gpu
             .device()
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("Horizon Startup Progress"),
             });
-        let targets = (&presenter.source_render_view(), depth);
-        encode_sprite_pass(
-            gpu,
-            batch,
-            &mut encoder,
-            targets,
-            "Horizon Startup Progress Pass",
-            &draws,
-        );
-        presenter.encode_present(&mut encoder, &output.texture);
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Horizon Startup Progress Pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &target_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &self.uniform_bind_group, &[]);
+            pass.set_bind_group(1, &self.pixel_texture.bind_group, &[]);
+            pass.set_vertex_buffer(0, rect_buf.slice(..));
+            pass.draw(0..6, 0..rects.len() as u32);
+            if let (Some((indicator_tex, _)), Some(buf)) = (&self.indicator, &icon_buf) {
+                pass.set_bind_group(1, &indicator_tex.bind_group, &[]);
+                pass.set_vertex_buffer(0, buf.slice(..));
+                pass.draw(0..6, 0..1);
+            }
+            if let (Some((_, _, text_tex)), Some(buf)) = (&self.text_texture, &text_buf) {
+                pass.set_bind_group(1, &text_tex.bind_group, &[]);
+                pass.set_vertex_buffer(0, buf.slice(..));
+                pass.draw(0..6, 0..1);
+            }
+        }
         gpu.encode_color_vision(&mut encoder, &output.texture);
         let _ = gpu.queue().submit(std::iter::once(encoder.finish()));
         output.present(gpu.queue());

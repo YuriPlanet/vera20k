@@ -71,8 +71,9 @@ pub struct GlyphAtlas {
     /// global statics or pointer-reuse aliasing.
     epoch: Arc<()>,
     gpu: Option<AtlasTexture>,
-    /// The texture's alpha, kept so GPU-free tests can read drawn glyphs back.
-    #[cfg(test)]
+    /// The texture's alpha, kept when no GPU texture backs the atlas (tests
+    /// and Horizon's pre-BatchRenderer cold-startup progress screen).
+    #[cfg(any(test, target_os = "horizon"))]
     alpha: Vec<u8>,
 }
 
@@ -93,8 +94,12 @@ impl GlyphAtlas {
             overflowed: false,
             epoch: Arc::new(()),
             gpu: None,
-            #[cfg(test)]
-            alpha: vec![0; (INITIAL_DIM * INITIAL_DIM) as usize],
+            #[cfg(any(test, target_os = "horizon"))]
+            alpha: if gpu.is_none() || cfg!(test) {
+                vec![0; (INITIAL_DIM * INITIAL_DIM) as usize]
+            } else {
+                Vec::new()
+            },
         };
         if let Some((device, queue, batch)) = gpu {
             atlas.gpu = Some(Self::create_texture(device, queue, batch, INITIAL_DIM));
@@ -162,8 +167,8 @@ impl GlyphAtlas {
             self.gpu = Some(Self::create_texture(device, &queue, batch, self.width));
         }
         self.shelf = ShelfCursor::with_padding(self.width, self.height, PADDING);
-        #[cfg(test)]
-        {
+        #[cfg(any(test, target_os = "horizon"))]
+        if !self.alpha.is_empty() {
             self.alpha = vec![0; (self.width * self.height) as usize];
         }
     }
@@ -214,10 +219,12 @@ impl GlyphAtlas {
                 },
             );
         }
-        #[cfg(test)]
-        for (row, line) in alpha.chunks(size[0] as usize).enumerate() {
-            let at = ((y as usize + row) * self.width as usize) + x as usize;
-            self.alpha[at..at + line.len()].copy_from_slice(line);
+        #[cfg(any(test, target_os = "horizon"))]
+        if !self.alpha.is_empty() {
+            for (row, line) in alpha.chunks(size[0] as usize).enumerate() {
+                let at = ((y as usize + row) * self.width as usize) + x as usize;
+                self.alpha[at..at + line.len()].copy_from_slice(line);
+            }
         }
         let (w, h) = (self.width as f32, self.height as f32);
         let glyph = AtlasGlyph {
@@ -231,12 +238,12 @@ impl GlyphAtlas {
     }
 
     /// The coverage at texel `x`, `y`.
-    #[cfg(test)]
+    #[cfg(any(test, target_os = "horizon"))]
     pub fn alpha_at(&self, x: u32, y: u32) -> u8 {
         self.alpha[(y * self.width + x) as usize]
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, target_os = "horizon"))]
     pub fn size(&self) -> [u32; 2] {
         [self.width, self.height]
     }

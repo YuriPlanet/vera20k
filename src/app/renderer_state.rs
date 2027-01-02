@@ -351,7 +351,10 @@ impl PendingRendererParts {
     ) -> crate::render::terrain_draw::TerrainDrawRenderer {
         let mut terrain_draw_renderer = terrain_build.finish();
         terrain_draw_renderer.set_gpu_timer(gpu.timer().clone());
-        if gpu.shared_memory_graphics() {
+        // Windows Intel iGPUs lose their device to the 2-second TDR timeout if
+        // too many passes share one submission. Horizon has no Windows TDR, so
+        // keeping larger batches avoids redundant NVK queue submits per frame.
+        if gpu.shared_memory_graphics() && !cfg!(target_os = "horizon") {
             terrain_draw_renderer.set_passes_per_submission(
                 crate::render::terrain_draw::SHARED_MEMORY_PASSES_PER_SUBMISSION,
             );
@@ -361,6 +364,43 @@ impl PendingRendererParts {
 }
 
 impl RendererParts {
+    #[cfg(target_os = "horizon")]
+    pub fn finish_from_batch_and_terrain(
+        gpu: &GpuContext,
+        batch_renderer: BatchRenderer,
+        terrain_build: crate::render::terrain_draw::TerrainRendererBuild,
+    ) -> anyhow::Result<PendingRendererParts> {
+        let status_screen_fill = batch_renderer.create_texture(gpu, &[255; 4], 1, 1);
+        let status_card_glow = build_button_glow(gpu, &batch_renderer);
+        let combat_light_renderer = crate::render::combat_light::CombatLightRenderer::new(gpu);
+        crate::app::startup_timing::mark("combat light renderer ready");
+        let smooth_lightmap =
+            crate::render::smooth_lightmap::SmoothLightmap::new(gpu.device(), gpu.queue());
+        let performance_overlay =
+            crate::app::diagnostics::performance_overlay::PerformanceOverlay::new(
+                gpu,
+                &batch_renderer,
+            );
+        let window_ui =
+            crate::app::window_ui_surface::WindowUi::new(gpu.device(), &batch_renderer);
+        let depth_view: wgpu::TextureView = gpu.create_depth_texture();
+        let shell_surface_presenter =
+            crate::render::shell_surface_present::ShellSurfacePresenter::new(gpu)?;
+        crate::app::startup_timing::mark("renderers ready");
+        Ok(PendingRendererParts {
+            batch_renderer,
+            status_screen_fill,
+            status_card_glow,
+            terrain_build,
+            smooth_lightmap,
+            combat_light_renderer,
+            performance_overlay,
+            window_ui,
+            depth_view,
+            shell_surface_presenter,
+        })
+    }
+
     pub fn begin(gpu: &GpuContext) -> anyhow::Result<PendingRendererParts> {
         let batch_renderer: BatchRenderer = BatchRenderer::new(gpu);
         let status_screen_fill = batch_renderer.create_texture(gpu, &[255; 4], 1, 1);
@@ -372,7 +412,8 @@ impl RendererParts {
                 gpu.queue(),
                 gpu.surface_format(),
                 &batch_renderer,
-            ),
+            )
+            .with_pipeline_cache(gpu.pipeline_cache().cloned()),
         );
         let combat_light_renderer = crate::render::combat_light::CombatLightRenderer::new(gpu);
         crate::app::startup_timing::mark("combat light renderer ready");

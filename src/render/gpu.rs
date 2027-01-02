@@ -303,6 +303,10 @@ pub struct GpuContext {
     /// Where frames are composed when the surface can only be drawn to: the
     /// browser canvas and the OpenGL compatibility mode. `None` elsewhere.
     web_present: Option<Arc<web_present::WebPresent>>,
+    /// Vulkan pipeline cache on Horizon so NVK reuses compiled Tegra shader
+    /// binaries across launches instead of recompiling all pipelines on CPU.
+    #[cfg(target_os = "horizon")]
+    pipeline_cache: Option<wgpu::PipelineCache>,
 }
 
 /// The context of every [`GpuContext::new`] failure: this computer has no
@@ -437,6 +441,8 @@ impl GpuContext {
             timer: super::gpu_timer::GpuTimer::default(),
             color_vision: super::color_vision::ColorVisionFilter::new(),
             web_present: None,
+            #[cfg(target_os = "horizon")]
+            pipeline_cache: None,
         })
     }
 
@@ -813,7 +819,67 @@ impl GpuContext {
             timer,
             color_vision: super::color_vision::ColorVisionFilter::new(),
             web_present,
+            #[cfg(target_os = "horizon")]
+            pipeline_cache: None,
         })
+    }
+
+    /// Optional Vulkan pipeline cache for accelerating shader pipeline creation.
+    pub fn pipeline_cache(&self) -> Option<&wgpu::PipelineCache> {
+        #[cfg(target_os = "horizon")]
+        {
+            self.pipeline_cache.as_ref()
+        }
+        #[cfg(not(target_os = "horizon"))]
+        {
+            None
+        }
+    }
+
+    /// Driver- and hardware-keyed filename suffix for persisting the Vulkan
+    /// pipeline cache on Horizon.
+    #[cfg(target_os = "horizon")]
+    pub fn pipeline_cache_key(&self) -> Option<String> {
+        wgpu::util::pipeline_cache_key(&self.adapter_info)
+    }
+
+    /// Initialize the Horizon Vulkan pipeline cache from optional persisted
+    /// bytes. Invalid or driver-mismatched data safely falls back to an empty
+    /// cache (`fallback: true`).
+    #[cfg(target_os = "horizon")]
+    pub fn init_pipeline_cache(&mut self, initial_data: Option<&[u8]>) {
+        if !self.device.features().contains(wgpu::Features::PIPELINE_CACHE) {
+            log::info!("Horizon Vulkan pipeline cache feature unavailable on this device");
+            return;
+        }
+        // SAFETY: `fallback: true` allows wgpu/Vulkan to discard stale or
+        // mismatched cache payloads safely instead of failing device creation.
+        let cache = unsafe {
+            self.device
+                .create_pipeline_cache(&wgpu::PipelineCacheDescriptor {
+                    label: Some("Horizon NVK Pipeline Cache"),
+                    data: initial_data,
+                    fallback: true,
+                })
+        };
+        match initial_data {
+            Some(bytes) => {
+                log::info!(
+                    "Loaded Horizon Vulkan pipeline cache ({} bytes seed)",
+                    bytes.len()
+                );
+            }
+            None => {
+                log::info!("Created empty Horizon Vulkan pipeline cache");
+            }
+        }
+        self.pipeline_cache = Some(cache);
+    }
+
+    /// Retrieve the serialized Vulkan pipeline cache bytes for persistence.
+    #[cfg(target_os = "horizon")]
+    pub fn pipeline_cache_data(&self) -> Option<Vec<u8>> {
+        self.pipeline_cache.as_ref().and_then(|cache| cache.get_data())
     }
 
     /// The logical GPU device, which buffers, textures and pipelines are
@@ -1518,7 +1584,13 @@ async fn request_device(
     let required_features = if fallback {
         wgpu::Features::empty()
     } else {
-        super::gpu_timer::GpuTimer::features(adapter)
+        #[allow(unused_mut)]
+        let mut features = super::gpu_timer::GpuTimer::features(adapter);
+        #[cfg(target_os = "horizon")]
+        if adapter.features().contains(wgpu::Features::PIPELINE_CACHE) {
+            features |= wgpu::Features::PIPELINE_CACHE;
+        }
+        features
     };
     // This call and the surface's configuration are the driver's, and an old
     // one can hang in either: an Intel HD 620's 2017 Vulkan driver never

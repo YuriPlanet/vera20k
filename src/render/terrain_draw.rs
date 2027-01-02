@@ -456,6 +456,7 @@ pub struct TerrainRenderDependencies {
     pub(super) zshape_layout: wgpu::BindGroupLayout,
     pub(super) unit_atlas_layout: wgpu::BindGroupLayout,
     pub(super) voxel_palette_layout: wgpu::BindGroupLayout,
+    pub(super) pipeline_cache: Option<wgpu::PipelineCache>,
 }
 
 impl TerrainRenderDependencies {
@@ -475,7 +476,13 @@ impl TerrainRenderDependencies {
             zshape_layout: batch.zshape_bind_group_layout().clone(),
             unit_atlas_layout: batch.unit_atlas_bind_group_layout().clone(),
             voxel_palette_layout: batch.voxel_palette_bind_group_layout().clone(),
+            pipeline_cache: None,
         }
+    }
+
+    pub fn with_pipeline_cache(mut self, pipeline_cache: Option<wgpu::PipelineCache>) -> Self {
+        self.pipeline_cache = pipeline_cache;
+        self
     }
 
     pub fn build(&self) -> TerrainDrawRenderer {
@@ -522,6 +529,11 @@ impl TerrainRendererBuild {
         }
     }
 
+    #[cfg(target_os = "horizon")]
+    pub fn is_finished(&self) -> bool {
+        self.handle.as_ref().is_none_or(|h| h.is_finished())
+    }
+
     pub fn finish(self) -> TerrainDrawRenderer {
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         if let Some(handle) = self.handle {
@@ -552,6 +564,7 @@ impl TerrainDrawRenderer {
         let device = &dependencies.device;
         let queue = &dependencies.queue;
         let format = dependencies.format;
+        let pipeline_cache = dependencies.pipeline_cache.as_ref();
         assert!(
             matches!(
                 format,
@@ -645,7 +658,7 @@ impl TerrainDrawRenderer {
                 depth_stencil: None,
                 multisample: Default::default(),
                 multiview_mask: None,
-                cache: None,
+                cache: pipeline_cache,
             })
         };
         // `replay_earlier` walks at most one window of commands and as many
@@ -708,7 +721,7 @@ impl TerrainDrawRenderer {
                 }),
                 multisample: Default::default(),
                 multiview_mask: None,
-                cache: None,
+                cache: pipeline_cache,
             })
         };
         let read_only = webgl.then(|| {
@@ -769,7 +782,7 @@ impl TerrainDrawRenderer {
                     depth_stencil: None,
                     multisample: Default::default(),
                     multiview_mask: None,
-                    cache: None,
+                    cache: pipeline_cache,
                 })
             };
             let count = wgpu::BlendComponent {
@@ -846,7 +859,7 @@ impl TerrainDrawRenderer {
                     }),
                     multisample: Default::default(),
                     multiview_mask: None,
-                    cache: None,
+                    cache: pipeline_cache,
                 }),
                 bodies_layout,
                 resolve_layout,
@@ -917,7 +930,7 @@ impl TerrainDrawRenderer {
                     }),
                     multisample: Default::default(),
                     multiview_mask: None,
-                    cache: None,
+                    cache: pipeline_cache,
                 })
             };
             let counts_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -966,7 +979,7 @@ impl TerrainDrawRenderer {
                 }),
                 multisample: Default::default(),
                 multiview_mask: None,
-                cache: None,
+                cache: pipeline_cache,
             });
             let pipelines = |body, body_wrapped, stores_z| {
                 use wgpu::CompareFunction::{Always, Less};
