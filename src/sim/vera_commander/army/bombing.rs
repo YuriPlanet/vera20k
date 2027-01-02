@@ -80,9 +80,17 @@ fn airships_need_a_survivor_and_a_profitable_objective() {
 // the route grid today. Price a short interception and the first drop.
 // Use this as a floor so a gun in the current lane is never counted twice.
 fn terminal_loss(view: &View, profiles: &Profiles, u: &Own, bomber: &Profile, at: Cell) -> i64 {
+    approach_loss(view, profiles, u.cell, u.hp, bomber, at)
+}
+
+// Price the same final approach before buying a slow bomber and when
+// flying it. Include mobile interceptors and loaded anti-air weapons.
+pub(crate) fn approach_loss(
+    view: &View, profiles: &Profiles, from: Cell, hp: i32, bomber: &Profile, at: Cell,
+) -> i64 {
     let frames = (tile_time(bomber) / i64::from(route::TILE)).clamp(1, 100);
-    let approach = toward(at, u.cell, isqrt(distance_sq(u.cell, at)).min(8));
-    let delay = frames * i64::from(isqrt(distance_sq(u.cell, at)).min(12));
+    let approach = toward(at, from, isqrt(distance_sq(from, at)).min(8));
+    let delay = frames * i64::from(isqrt(distance_sq(from, at)).min(12));
     let mut loss = 0i64;
     for e in view.contacts().filter(|e| e.hp > 0) {
         let Some(hull) = profiles.get(e.type_id) else { continue };
@@ -106,7 +114,7 @@ fn terminal_loss(view: &View, profiles: &Profiles, u: &Own, bomber: &Profile, at
             if let Some(gun) = profiles.part(part) { loss = loss.saturating_add(charge(gun)); }
         }
     }
-    loss / i64::from(u.hp.max(1))
+    loss / i64::from(hp.max(1))
 }
 
 fn flight(

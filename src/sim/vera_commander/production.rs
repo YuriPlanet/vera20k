@@ -893,7 +893,6 @@ pub(crate) fn plan_with_roster(
     };
     let mut mobile_air_count = 0;
     let mut air_wing_cost: i64 = 0;
-    let mut bomber_cost: i64 = 0;
     let mut airport_bound: i32 = 0;
     let mut infantry_value: i64 = 0;
     let mut siege_value: i64 = 0;
@@ -927,7 +926,6 @@ pub(crate) fn plan_with_roster(
             {
                 mobile_air_count += 1;
             }
-            if super::army::bomb_drop(p) { bomber_cost += c; }
             air_wing_cost += c;
         }
         if p.airport_bound {
@@ -1383,6 +1381,10 @@ pub(crate) fn plan_with_roster(
                 continue;
             }
             let cost = cost_of(sim.interner(), sim.houses(), owner, object, rules);
+            let bomber = tuning.next_gen && super::army::bomb_drop(profile);
+            if bomber && !can_field_bomber(sim, view, profiles, profile, cost, mobile_screen, air_defense) {
+                continue;
+            }
             scratch_with.clone_from(army);
             scratch_with.add(type_id, profile, profile.hp);
             let mut score = worth(&scratch_with, situation, base, profile.speed, cost, profiles);
@@ -1525,7 +1527,6 @@ pub(crate) fn plan_with_roster(
             }
             // A close-range bomb drop can demolish a base, but its nominal
             // damage against ship armor is not a reason to chase a moving fleet.
-            let bomber = tuning.next_gen && super::army::bomb_drop(profile);
             if (profile.naval && profile.hits_ships && naval_target.is_some_and(|ship| profile.rate_vs(ship) > 0))
                 || (profile.flies && !bomber && !situation.hold_jets && air_target.is_some_and(|ship| profile.rate_vs(ship) > 0))
             {
@@ -1542,26 +1543,8 @@ pub(crate) fn plan_with_roster(
                 _ => 0,
             };
             entry.0 = entry.0.saturating_mul(100 + bonus) / 100;
-            // Mobile AA can follow an airship around a fixed defense.
-            // Price that exposure even when there are no mind controllers.
-            if bomber && mobile_screen && entry.0 > 0 {
-                // Gunships cannot absorb the fire expected on a bombing run.
-                // A real opening can justify the first airship despite a
-                // mobile screen elsewhere. Never boost its original score.
-                let opening = bomber_cost == 0 && view.contacts().any(|e| {
-                    e.kind.building() && !e.invulnerable && e.hp > 0
-                        && profiles.get(e.type_id).is_some_and(|b| !b.is_wall && !b.is_insignificant
-                            && (b.construction_yard || b.is_tech_building || b.factory.is_some() || b.refinery)
-                            && b.cost >= cost / 2 && profile.rate_vs(b) > 0)
-                        && !view.contacts().any(|gun| {
-                            let r = aa_reach(gun);
-                            r > 0 && distance_sq(gun.cell, e.cell) <= (r.min(64) + 8).pow(2)
-                        })
-                });
-                if !opening {
-                    entry.0 = bomber_bid(entry.0, bomber_cost, i64::from(cost), air_defense);
-                    if air_defense >= i64::from(cost) * 4 { entry.0 /= 2; }
-                }
+            if bomber && entry.0 > 0 && (mobile_screen || air_defense >= i64::from(cost)) {
+                entry.0 /= if air_defense >= i64::from(cost) * 4 { 4 } else { 2 };
             }
             if pressure && entry.0>0 && (profile.hits_ground() || drone(profile)) {
                 let immune = profile.immune_psionics;
@@ -2218,28 +2201,64 @@ fn mixed_defense_refills_the_missing_role_before_extending_the_screen() {
     assert_eq!(counter_share(0, 0), None);
 }
 
-// Preserve the first option against undefended sites. Once an entire
-// wave is in the air, extra bombers compete with counters to its screen.
-fn bomber_bid(score: i128, wing: i64, cost: i64, defense: i64) -> i128 {
-    let cost = cost.max(1);
-    if defense < cost {
-        score
-    } else if wing < cost {
-        score / 2
-    } else if wing < 3 * cost {
-        score / 5
+// A production commitment and its object in the factory exit count once.
+// Completed production less survivors is a conservative attrition signal,
+// not a kill count. Reassess the enemy screen before replacing a loss.
+fn can_field_bomber(
+    sim: &Simulation, view: &View, profiles: &Profiles, bomber: &Profile, cost: i32,
+    mobile_screen: bool, air_defense: i64,
+) -> bool {
+    let matches = |id| profiles.get(id).is_some_and(super::army::bomb_drop);
+    let live = view.own.iter().filter(|u| u.hp > 0 && matches(u.type_id)).count();
+    if live >= 2 || super::supply::pending(sim, view).any(matches) {
+        return false;
+    }
+    let Some(house) = sim.houses().get(&view.owner) else { return false };
+    let mut built = 0;
+    for kind in [UnitChoiceKind::Unit, UnitChoiceKind::NavalUnit,
+                 UnitChoiceKind::Infantry, UnitChoiceKind::Aircraft] {
+        for &(index, _, idx) in profiles.production_candidates(kind) {
+            if super::army::bomb_drop(profiles.profile_at(idx)) {
+                built += house.produced_count(kind.category(), index as i32).max(0) as usize;
+            }
+        }
+    }
+    let screened = mobile_screen || air_defense >= i64::from(cost.max(1));
+    let Some(budget) = bomber_risk_budget(live, built, screened) else { return false };
+    view.contacts().any(|e| {
+        e.kind.building() && e.hp > 0 && !e.invulnerable
+            && profiles.get(e.type_id).is_some_and(|b| !b.is_wall && !b.is_insignificant
+                && !b.capturable_tech && bomber.rate_vs(b) > 0
+                && (b.construction_yard || b.is_tech_building || b.factory.is_some() || b.refinery)
+                && b.cost >= cost / 2)
+            && super::army::approach_loss(view, profiles, view.base_center, bomber.hp, bomber, e.cell) <= budget
+    })
+}
+
+// Maximum forecast damage in thousandths of a full hull. Only expand
+// an intact wing against an exposed objective. A screen that has already
+// stopped a wave needs to be dismantled before sending another one.
+fn bomber_risk_budget(live: usize, built: usize, screened: bool) -> Option<i64> {
+    if live >= 2 || (screened && (live > 0 || built > 0)) || (live > 0 && built > live) {
+        None
+    } else if screened || built > 0 || live > 0 {
+        Some(0)
     } else {
-        score / 10
+        Some(350)
     }
 }
 
 #[cfg(all(test, tests_sim_commander))]
 #[test]
-fn a_mobile_screen_discourages_repeating_a_costly_bomber_wave() {
-    assert_eq!(bomber_bid(100, 5000, 2000, 800), 100);
-    assert_eq!(bomber_bid(100, 0, 2000, 7000), 50);
-    assert_eq!(bomber_bid(100, 2000, 2000, 7000), 20);
-    assert_eq!(bomber_bid(100, 8000, 2000, 7000), 10);
+fn replacing_an_intercepted_bomber_requires_a_new_opening() {
+    assert_eq!(bomber_risk_budget(0, 0, false), Some(350));
+    assert_eq!(bomber_risk_budget(0, 0, true), Some(0));
+    assert_eq!(bomber_risk_budget(0, 1, true), None);
+    assert_eq!(bomber_risk_budget(0, 1, false), Some(0));
+    assert_eq!(bomber_risk_budget(1, 1, true), None);
+    assert_eq!(bomber_risk_budget(1, 1, false), Some(0));
+    assert_eq!(bomber_risk_budget(1, 2, false), None);
+    assert_eq!(bomber_risk_budget(2, 2, false), None);
 }
 
 /// Stop the extra preference at three dozen. This is neither a quota nor a

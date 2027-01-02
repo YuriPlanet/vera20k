@@ -1869,3 +1869,43 @@ fn a_flying_vehicle_waits_for_factory_release_and_only_ferries_cover_ferry_order
     );
     assert!(!view.own.iter().any(|u| u.type_id == ferry));
 }
+
+#[test]
+fn bomber_orders_and_attrition_follow_capabilities_across_types() {
+    let (rules, mut sim, owner) = arena_with(9000, "\
+        [VehicleTypes]\n6=SECOND\n\
+        [SECOND]\nStrength=900\nCost=1600\nSpeed=5\nJumpJet=yes\nTechLevel=1\nPrimary=Drop\n\
+        [FLYER]\nSpeed=5\nPrimary=Drop\n\
+        [Drop]\nDamage=500\nRange=2\nROF=30\nWarhead=AP\nProjectile=SHELL\n");
+    sim.spawn_object("GAWEAP", "Russians", 6, 6, 0, &rules).unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let key = |s| sim.interner().get(s).unwrap();
+    let bomber = profiles.get(key("FLYER")).unwrap();
+    let second = key("SECOND");
+    let other = key("GOOD");
+    assert!(super::super::army::bomb_drop(bomber));
+    assert!(super::super::army::bomb_drop(profiles.get(second).unwrap()));
+    let mut changed = rules.object("SECOND").unwrap().clone();
+    changed.speed = 10;
+    assert!(!super::super::army::bomb_drop(&model::Profile::of(&changed, &rules)));
+    let mut view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    view.seen = vec![view::Seen {
+        id: 2000, type_id: key("GAWEAP"), kind: Kind::Building, owner: key("Americans"),
+        hp: 1000, cell: (28, 28), cargo: vec![], invulnerable: false, on_bridge: false,
+    }];
+    let ready = |sim: &Simulation, screen| {
+        can_field_bomber(sim, &view, &profiles, bomber, bomber.cost, screen, 0)
+    };
+    assert!(ready(&sim, true));
+    let mut queued = sim.clone();
+    let category = crate::sim::production::ProductionCategory::Vehicle;
+    assert!(queued.production_mut_for_test().factories_mut().test_enqueue_kernel(owner, category, other, 1, 2000));
+    assert!(ready(&queued, false));
+    queued.production_mut_for_test().factories_mut().test_enqueue_kernel(owner, category, second, 2, 1600);
+    assert!(!ready(&queued, false));
+    sim.houses_mut_for_test().get_mut(&owner).unwrap().set_produced_count_for_test(
+        ObjectCategory::Vehicle, index(&rules, ObjectCategory::Vehicle, "SECOND"), 1,
+    );
+    assert!(!ready(&sim, true));
+    assert!(ready(&sim, false));
+}

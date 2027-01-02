@@ -89,6 +89,7 @@ mod barrage;
 mod air_raids;
 pub(crate) use barrage::bomb_drop;
 mod bombing;
+pub(crate) use bombing::approach_loss;
 pub(crate) mod rewards;
 mod staging;
 pub(crate) mod insertion;
