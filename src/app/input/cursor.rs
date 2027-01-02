@@ -2405,9 +2405,8 @@ fn cursor_animation_now_ms() -> u64 {
 /// it. UpdateMouseScrolling writes the action cursor and the edge arrow only
 /// inside its `capture == 0` else-arm: with the capture held, a right-drag pan
 /// owns the cursor for as long as it owns the camera, and any other gesture
-/// keeps the band's arrow or the last cursor. The active edge band is the
-/// outermost pixel of the whole window, sidebar included. `None` leaves the
-/// cursor to the later checks.
+/// keeps the band's arrow or the last cursor. The edge band follows the
+/// whole window, sidebar included. `None` leaves the cursor to later checks.
 fn scroll_or_arrow_cursor(
     over_arrow_controls: bool,
     pan: Option<Option<ScrollDir>>,

@@ -2025,8 +2025,12 @@ fn mouse_scroll_step(
             return (0.0, 0.0);
         }
         let pointer_in_window = platform.pointer.in_client() || platform.pointer.held();
-        let effective_cursor =
-            effective_edge_scroll_cursor(pointer_in_window, input.cursor_position(), sw, sh);
+        let effective_cursor = effective_edge_scroll_cursor(
+            pointer_in_window,
+            edge_scroll_position(platform, input, sw, sh),
+            sw,
+            sh,
+        );
         let scroll_rate = world.scroll_rate;
         let active_direction = edge_scroll_intent(effective_cursor, sw as i32, sh as i32);
         let requested_direction =
@@ -3732,6 +3736,52 @@ pub fn touch_owns_pointer(input: &crate::app::input::state::MatchInputState) -> 
     input.cursor_from_touch() || input.touch_mapper().pan_active()
 }
 
+/// Only the camera and its arrow use this position. Keep the real pointer
+/// available for clicks and let it cross onto a neighbouring display.
+fn edge_scroll_position(
+    platform: &PlatformState,
+    input: &MatchInputState,
+    sw: f32,
+    sh: f32,
+) -> (f32, f32) {
+    let cursor = input.cursor_position();
+    if cfg!(target_os = "macos")
+        && !platform.capture.running()
+        && input.pointer_in_window().is_some()
+    {
+        return mac_edge_position(
+            cursor,
+            (sw, sh),
+            platform.window.scale_factor() as f32,
+            input.cursor_frame_scale(),
+        );
+    }
+    cursor
+}
+
+/// At a display seam the pointer can pass the last pixel without ever
+/// resting on it. Give a Mac mouse four points inside the match frame.
+/// AppKit reports points, while the match reads scaled frame pixels.
+fn mac_edge_position(
+    cursor: (f32, f32),
+    size: (f32, f32),
+    backing_scale: f32,
+    frame_scale: f32,
+) -> (f32, f32) {
+    let band = 4.0 * backing_scale / frame_scale;
+    let project = |value: f32, extent: f32| {
+        let width = band.min(extent * 0.5);
+        if value < width {
+            0.0
+        } else if value >= extent - width {
+            extent - 1.0
+        } else {
+            value
+        }
+    };
+    (project(cursor.0, size.0), project(cursor.1, size.1))
+}
+
 /// Cursor coordinates fed to edge-scroll stepping: centered when an unconfined
 /// OS pointer has left the client window so active edge motion stops and any
 /// existing coast decays cleanly.
@@ -3801,7 +3851,7 @@ pub fn edge_scroll_cursor_state(
         touch_owns_pointer(input),
         world.panel_dragged,
         planning_hovered,
-        (input.cursor_x(), input.cursor_y()),
+        edge_scroll_position(platform, input, sw, sh),
         sw as i32,
         sh as i32,
         input.edge_scroll(),
@@ -4383,6 +4433,96 @@ mod tests {
             take_scroll_steps(&mut input, true, true, false),
             ScrollSteps::None
         );
+    }
+
+    #[test]
+    fn mac_edge_band_handles_both_sides_of_a_display_seam_at_each_scale() {
+        use crate::ui::main_menu_dialogs::options::{FrameShape, ZoomGeometry};
+
+        let mut input = MatchInputState::new(Default::default());
+        for (backing, percent) in [(1.0, 100), (2.0, 100), (2.0, 150), (2.0, 200)] {
+            let zoom = ZoomGeometry::new(1800, 1200, percent, FrameShape::Window);
+            let size = (zoom.src_width as f32, zoom.src_height as f32);
+            let band = 4.0 * backing;
+            for (point, expected) in [
+                ((band - 0.5, 600.0), Some(ScrollDir::W)),
+                ((band, 600.0), None),
+                ((1800.0 - band, 600.0), Some(ScrollDir::E)),
+                ((1800.0 - band - 0.5, 600.0), None),
+                ((900.0, band - 0.5), Some(ScrollDir::N)),
+                ((900.0, 1200.0 - band), Some(ScrollDir::S)),
+                ((2.0, 2.0), Some(ScrollDir::NW)),
+                ((1800.0 - 168.0 * zoom.scale(), 600.0), None),
+            ] {
+                input.set_cursor_from_window(point, Some(zoom), false);
+                let cursor = mac_edge_position(
+                    input.cursor_position(),
+                    size,
+                    backing,
+                    input.cursor_frame_scale(),
+                );
+                assert_eq!(
+                    edge_scroll_intent(cursor, size.0 as i32, size.1 as i32),
+                    expected,
+                    "point {point:?}, scale {backing}, zoom {percent}"
+                );
+                assert_eq!(input.pointer_in_window(), Some(point));
+            }
+        }
+    }
+
+    #[test]
+    fn only_live_mac_pointer_events_widen_the_scroll_edge() {
+        use crate::app::persistence::options_profile::RETAIL_SHELL_SIZE;
+        use crate::app::state::PlatformWindow;
+        use winit::dpi::PhysicalSize;
+
+        let size = PhysicalSize::new(800, 600);
+        let near = (3.0, 300.0);
+        for capture in [None, Some(size)] {
+            let platform = PlatformState::new(
+                PlatformWindow::headless(size),
+                false,
+                capture,
+                RETAIL_SHELL_SIZE,
+                "test",
+                "test".into(),
+            );
+            let mut input = MatchInputState::new(Default::default());
+            input.set_cursor_from_window(near, None, false);
+            let sampled = edge_scroll_position(&platform, &input, 800.0, 600.0);
+            let widened = cfg!(target_os = "macos") && capture.is_none();
+            assert_eq!(sampled, if widened { (0.0, 300.0) } else { near });
+            assert_eq!(input.cursor_position(), near, "clicks use the real point");
+            input.reset_window_cursor_motion();
+            assert_eq!(edge_scroll_position(&platform, &input, 800.0, 600.0), near);
+        }
+    }
+
+    #[test]
+    fn mac_edge_band_moves_and_shows_the_arrow_only_inside_the_window() {
+        let size = (800.0, 600.0);
+        let near = (3.0, 300.0);
+        assert_eq!(edge_scroll_intent(near, 800, 600), None);
+        let cursor = mac_edge_position(near, size, 1.0, 1.0);
+        for inside in [false, true] {
+            let mut edge = state();
+            let direction =
+                edge_scroll_cursor_direction(inside, false, false, false, cursor, 800, 600, &edge);
+            assert_eq!(direction, inside.then_some(ScrollDir::W));
+            let movement = edge_scroll_step_with_context(
+                &mut edge,
+                effective_edge_scroll_cursor(inside, cursor, size.0, size.1),
+                800,
+                600,
+                DEFAULT_SCROLL_RATE,
+                DEFAULT_SCROLL_MULTIPLIER,
+                false,
+                true,
+                0,
+            );
+            assert_eq!(movement, if inside { (-1.0, 0.0) } else { (0.0, 0.0) });
+        }
     }
 
     #[test]
