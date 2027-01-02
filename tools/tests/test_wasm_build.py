@@ -34,7 +34,13 @@ class WasmBuildTests(unittest.TestCase):
             self.assertFalse((output / 'lan_rtc.js').exists())
             package_host(network, output, True, lan=True)
             self.assertIn("import './lan_rtc.js';", (output / 'host.js').read_text())
+            leaf = output / 'pkg/snippets/vera20k-app-leaf-0123456789abcdef'
+            leaf.mkdir(parents=True)
+            (leaf / 'map_library.js').touch()
+            (leaf / 'pointer_lock.js').touch()
             package_host(single, output, False)
+            self.assertFalse((leaf / 'map_library.js').exists())
+            self.assertTrue((leaf / 'pointer_lock.js').exists())
             self.assertFalse((output / 'lan_rtc.js').exists())
             self.assertNotIn('network.js', (output / 'host.js').read_text())
             self.assertFalse((output / 'network.js').exists())

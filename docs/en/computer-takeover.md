@@ -16,8 +16,8 @@ base over and take it back whenever you like.
 With **Computer Takeover** on, a player who leaves or loses their connection for good
 leaves their base to the computer, as long as somebody on their team still plays. VERA
 AI plays it on with everything that stands there: it finishes and repairs the base,
-builds an army and fights for the team. It pays a player's own prices and goes without
-the extra ore it gets as an opponent. A line tells everyone, and the base shows as
+builds an army and fights for the team. The base keeps the player's prices and harvest
+income. A line tells everyone, and the base shows as
 **Computer** from then on.
 
 A player who gives up but stays to watch still loses their base, and without a teammate

@@ -817,11 +817,17 @@ pub fn player_sell_type_admits(
 /// build-up, `building_up`), or else any `FirestormWall=` type
 /// (`0x00449512`; its owner test, House `+0x1FA`, reads a flag only the
 /// House constructor writes, 0).
-pub fn can_sell_building(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
-    let Some((entity, hot)) = sim.substrate.entities.get_with_hot(id) else {
+pub fn can_sell_building(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    ares_firestorm: &crate::sim::ares_firestorm::FirestormHouses,
+    rules: &RuleSet,
+    id: u64,
+) -> bool {
+    let Some((entity, hot)) = entities.get_with_hot(id) else {
         return false;
     };
-    let Some(object) = sim.object_type(entity.type_ref(), rules) else {
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return false;
     };
     let mission = hot.mission();
@@ -842,7 +848,7 @@ pub fn can_sell_building(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
     // the stock owner test (`0x00449522`): only while its House's firestorm
     // is down.
     let wall_sale = if ares {
-        object.building_type_ext().firestorm_wall && !sim.ares_firestorm.is_active(entity.owner())
+        object.building_type_ext().firestorm_wall && !ares_firestorm.is_active(entity.owner())
     } else {
         object.firestorm_wall
     };
@@ -850,6 +856,19 @@ pub fn can_sell_building(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
         && entity.drain.draining_me().is_none()
         && !object.unsellable
         && (buildup_sale || wall_sale)
+}
+
+impl crate::sim::world::Simulation {
+    /// Owner delegate for callers outside the simulation crate.
+    pub fn can_sell_building(&self, rules: &RuleSet, id: u64) -> bool {
+        can_sell_building(
+            &self.substrate.entities,
+            &self.interner,
+            &self.ares_firestorm,
+            rules,
+            id,
+        )
+    }
 }
 
 /// A building type's `UndeploysInto=` unit type (`Type+0x408`), resolved as

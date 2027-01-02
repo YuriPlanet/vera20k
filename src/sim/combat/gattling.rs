@@ -418,6 +418,29 @@ impl crate::sim::world::Simulation {
     }
 }
 
+/// Ground-cell targets carry map coordinates, not an AbstractClass `UniqueID`.
+/// A `RateDown.Reset` target key sets bit 31 for them so repeated ground-cell
+/// assignments compare equal without colliding with the Scenario's object IDs.
+/// Every loaded map cell resolves to one real `NativeCellIdentity`; the shared
+/// dummy cell (`get_cellclass_fallback`) has one key of its own.
+const RATE_DOWN_CELL_TARGET_TAG: u32 = 0x8000_0000;
+const RATE_DOWN_DUMMY_CELL_TARGET: u32 = RATE_DOWN_CELL_TARGET_TAG | 0x3FFF_FFFF;
+
+fn rate_down_cell_key(rx: u16, ry: u16, terrain: Option<&ResolvedTerrainGrid>) -> u32 {
+    use crate::map::cell_index::{MAX_CELL_SIDE, NativeCellIdentity};
+    let target = crate::sim::combat::TargetKind::Cell(rx, ry);
+    match terrain.and_then(|terrain| target.cell_identity(terrain)) {
+        Some(NativeCellIdentity::Real(index)) => {
+            RATE_DOWN_CELL_TARGET_TAG | (index as u32 & !RATE_DOWN_CELL_TARGET_TAG)
+        }
+        Some(NativeCellIdentity::Dummy) => RATE_DOWN_DUMMY_CELL_TARGET,
+        None if rx < MAX_CELL_SIDE && ry < MAX_CELL_SIDE => {
+            RATE_DOWN_CELL_TARGET_TAG | ((u32::from(rx) << 10) | u32::from(ry))
+        }
+        None => RATE_DOWN_DUMMY_CELL_TARGET,
+    }
+}
+
 /// Phobos `TechnoExt::UpdateGattlingRateDownReset`
 /// (`Ext/Techno/Hooks.cpp` at `SetTarget 0x6FCF3E` and the bare attack-move
 /// writes `0x4DF3D3`/`0x4DF46A`/`0x4DF4A5`). Called after a target store:
@@ -462,10 +485,10 @@ pub(crate) fn apply_rate_down_target_reset(
                     .and_then(|target| target.native_unique_id())
                     .map(|unique| unique as u32)
             }),
-        // RESIDUAL: Ground-targeted Cell targets carry map coordinates
-        // rather than an AbstractClass UniqueID, so they currently read
-        // as "no target" and always take the reset branch.
-        _ => None,
+        Some(crate::sim::combat::TargetKind::Cell(rx, ry)) => {
+            Some(rate_down_cell_key(rx, ry, terrain))
+        }
+        None => None,
     };
     let mut state = *entities.gattling(id);
     let old_stage_nonzero = state.reset_rate_down(&settings, target_unique);
