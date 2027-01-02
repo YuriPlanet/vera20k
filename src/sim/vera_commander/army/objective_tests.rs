@@ -31,7 +31,7 @@ impl Field {
              [SCOUT]\nStrength=300\nCost=100\nSpeed=9\nPrimary=Flak\n\
              [MINER]\nStrength=700\nCost=1400\nSpeed=5\nHarvester=yes\nResourceGatherer=yes\n\
              [InfantryTypes]\n0=RIFLE\n1=JET\n[JET]\nStrength=150\nCost=600\nSpeed=8\nConsideredAircraft=yes\nMovementZone=Fly\nCrushable=yes\nPrimary=Gun\n[RIFLE]\nIFVMode=1\nCrushable=yes\nOccupier=yes\nOccupyWeapon=Gun\nStrength=100\nCost=200\nSpeed=5\nPrimary=Gun\n\
-             [BuildingTypes]\n0=REF\n1=FACTORY\n2=PLANT\n3=TOWER\n4=SHED\n5=POST\n6=SENTRY\n7=BATTERY\n[BATTERY]\nStrength=500\nIsBaseDefense=yes\nPrimary=Arty\n[SENTRY]\nIsBaseDefense=yes\nStrength=500\nCost=1000\nPrimary=HardGun\n[POST]\nStrength=500\nCanBeOccupied=yes\nCanOccupyFire=yes\nMaxNumberOccupants=4\n\
+             [BuildingTypes]\n0=REF\n1=FACTORY\n2=PLANT\n3=TOWER\n4=SHED\n5=POST\n6=SENTRY\n7=BATTERY\n8=WATCH\n[WATCH]\nStrength=600\nPrimary=Beam\nIsBaseDefense=yes\n[Beam]\nDamage=80\nROF=30\nRange=8\nWarhead=AP\nProjectile=SHELL\n[BATTERY]\nStrength=500\nIsBaseDefense=yes\nPrimary=Arty\n[SENTRY]\nIsBaseDefense=yes\nStrength=500\nCost=1000\nPrimary=HardGun\n[POST]\nStrength=500\nCanBeOccupied=yes\nCanOccupyFire=yes\nMaxNumberOccupants=4\n\
              [REF]\nRefinery=yes\nCost=2000\nStrength=1000\n\
              [FACTORY]\nFactory=UnitType\nCost=2000\nStrength=1000\n\
              [PLANT]\nStrength=600\nCost=600\nPower=100\n\
@@ -2342,6 +2342,51 @@ fn local_intercepts_count_every_patrol_and_do_not_chase_into_a_building() {
         assert_eq!(sent.len(), issued);
         assert!(sent.iter().all(|unit| orders.held(unit.id)));
     }
+}
+
+#[test]
+fn a_shorter_tower_can_pin_a_column_even_with_one_friendly_long_gun() {
+    let f = Field::new();
+    let mut view = huts_view(1000, (1..=13).map(|id| {
+        let mut u = f.tank(id);
+        u.cell = (13 + id as u16 % 3, 10 + id as u16 / 3);
+        if id == 13 { u.type_id = f.key("ARTYTRUCK"); }
+        u
+    }).collect(), vec![]);
+    view.owner = f.key("Americans");
+    view.enemies.push(f.key("Russians"));
+    view.seen.push(f.enemy(60, "WATCH", (21, 11), 600));
+    let decide = |v: &View| {
+        let group: Vec<_> = v.own.iter().collect();
+        let mut orders = Orders::new(v.owner, 1, v.frame);
+        let mut state = ArmyState::default();
+        state.rally = (6, 11);
+        state.step = (28, 11);
+        tactics::ground_guns::breach(&f.sim, v, &f.profiles, &mut state, &mut orders, &group);
+        tactics::ground_guns::screen_line(&f.sim, &f.rules, v, &f.profiles,
+            &mut state, &mut orders, &group, (28, 11));
+        state.orders
+    };
+    let attacks = decide(&view);
+    assert_eq!(attacks.len(), 12);
+    assert!(attacks.values().all(|o| o.kind == ATTACK && o.target == 60));
+    view.seen.push(f.enemy(61, "WATCH", (21, 12), 600));
+    let back = decide(&view);
+    assert!(!back.is_empty());
+    assert!(back.values().all(|o| o.kind == MOVE));
+    assert!(back.iter().all(|(id, o)| {
+        distance_sq(decode_cell_key(o.target), (21, 11))
+            > distance_sq(view.unit(*id).unwrap().cell, (21, 11))
+    }));
+    view.seen.truncate(1);
+    // Arriving together just outside the ring must not deadlock the march.
+    for u in &mut view.own { u.cell.0 = 12; }
+    assert_eq!(decide(&view).values().filter(|o| o.kind == ATTACK).count(), 12);
+    view.own.truncate(2);
+    for u in &mut view.own { u.cell.0 = 15; }
+    assert!(decide(&view).values().any(|o| o.kind == MOVE));
+    view.seen[0].type_id = f.key("SHED");
+    assert!(decide(&view).is_empty());
 }
 
 #[test]

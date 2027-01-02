@@ -630,6 +630,7 @@ pub(in super::super) fn screen_line(
         let open = |at: Cell| reach.stands(map, at.0, at.1);
         let mut line = Vec::new();
         let mut channel = false;
+        let mut fixed = false;
         for &(e, enemy, deployed, max) in &contacts {
             let d = distance_sq(u.cell, e.cell);
             if d > (max + 2).pow(2) {
@@ -644,7 +645,11 @@ pub(in super::super) fn screen_line(
                 continue;
             }
             let gap = !leg(u.cell, e.cell, |at| at == e.cell || open(at));
-            if gap || deployed.is_some() {
+            // A profitable breach has already claimed its assault group.
+            // Other short-range vehicles must stay clear even on open land.
+            let outgunned = e.kind.building() && !enemy.occupy_fire;
+            if gap || deployed.is_some() || outgunned {
+                fixed |= outgunned;
                 channel |= gap;
                 line.push(Threat {
                     at: e.cell,
@@ -652,7 +657,13 @@ pub(in super::super) fn screen_line(
                 });
             }
         }
-        if line.is_empty() || (!channel && posts < 2) {
+        if line.is_empty() || (!fixed && !channel && posts < 2) {
+            continue;
+        }
+        let defenses = FixedFire(line);
+        if fixed && let Some(back) = defenses.withdraw(sim, profiles, orders, u, state.rally) {
+            orders.move_to_exact(state, u, back);
+            orders.hold(u.id);
             continue;
         }
         if let Some(enemy) = view
@@ -682,14 +693,14 @@ pub(in super::super) fn screen_line(
             })
             .unwrap_or(goal);
         let advancing = |at| {
-            line.iter()
+            defenses.0.iter()
                 .any(|t| distance_sq(toward(u.cell, at, 2), t.at) < distance_sq(u.cell, t.at))
         };
         let unsafe_order = advancing(next);
         if !unsafe_order && !advancing(goal) {
             continue;
         }
-        if channel && exposure(u.cell, &line) == 0 {
+        if channel && !defenses.covers(u.cell) {
             // Include other nearby weapons when checking the flank, even
             // if they have shorter reach or are on our side of the gap.
             let mut fire = Vec::new();
@@ -725,7 +736,7 @@ pub(in super::super) fn screen_line(
                 continue;
             }
         }
-        if let Some(back) = FixedFire(line).withdraw(sim, profiles, orders, u, state.rally) {
+        if let Some(back) = defenses.withdraw(sim, profiles, orders, u, state.rally) {
             orders.move_to_exact(state, u, back);
         } else if unsafe_order
             && matches!(
@@ -748,15 +759,15 @@ pub(in super::super) fn breach(
 ) {
     let Some(grid) = sim.zone_grid() else { return };
     if group.len() < 3 { return; }
-    'targets: for post in view.contacts().filter(|e| e.kind.building() && !e.invulnerable && e.hp > 0) {
+    for post in view.contacts().filter(|e| e.kind.building() && !e.invulnerable && e.hp > 0) {
         let Some(tower) = profiles.get(post.type_id) else { continue };
-        if tower.ground_range < crate::sim::ai_tower_caps::SIEGE_RANGE || !tower.hits_land || tower.occupy_fire { continue; }
+        if !tower.hits_land || tower.occupy_fire || tower.ground_range <= 0 { continue; }
         let mut team = Vec::new();
         let mut closing = 0;
         let mut hp = 0i64;
         let mut fire = 0i64;
         let mut committed = false;
-        let mut pinned = false;
+        let mut blocked = false;
         for &u in group {
             if u.kind != Kind::Vehicle || u.docked || u.deployed || u.deploy_transitioning
                 || orders.held(u.id) { continue; }
@@ -768,8 +779,9 @@ pub(in super::super) fn breach(
                 || gun.rate_vs(tower) <= 0 || range <= 0 || distance > danger.clamp(0,64) + 5
             { continue; }
             if danger <= 0 { continue; }
-            if range >= danger && distance <= range + 3 { continue 'targets; }
-            if escorts::battery(gun) || u.hp < gun.hp / 2 { continue; }
+            // Leave standoff weapons to the battery controller. One such
+            // gun cannot protect a column that is already taking fire.
+            if range > danger || escorts::battery(gun) || u.hp < gun.hp / 2 { continue; }
             let Some(reach) = reach_in_grid(grid, profiles, u) else { continue };
             let Some(map) = grid.map_for(reach.zone()) else { continue };
             let steps = (distance - range + 1).max(0);
@@ -780,11 +792,17 @@ pub(in super::super) fn breach(
             closing = closing.max(steps.saturating_mul(256) / pace);
             hp += i64::from(u.hp);
             fire += gun.rate_vs(tower);
-            pinned |= distance <= danger;
+            // Decide at the same edge where screen_line would halt the
+            // advance. Do not wait for a casualty before breaking through.
+            let gap = distance_sq(u.cell, post.cell);
+            let approach = (danger.clamp(0, 64) + 2).pow(2);
+            blocked |= range < danger && (gap <= danger.saturating_pow(2)
+                || (gap <= approach && forward(u.cell, state.step, post.cell))
+                || sim.entities().attack_target_of(post.id).and_then(|t| t.object_id()) == Some(u.id));
             committed |= state.orders.get(&u.id).is_some_and(|o| o.kind == ATTACK && o.target == post.id);
             team.push(u);
         }
-        if !pinned || team.len() < if committed { 3 } else { 4 } { continue; }
+        if !blocked || team.len() < if committed { 3 } else { 4 } { continue; }
         let hulls: Vec<_> = team.iter().filter_map(|u| profiles.get(u.type_id)).collect();
         let mut incoming = 0i64;
         for e in view.contacts() {
