@@ -2783,8 +2783,9 @@ mod departure_tests {
 // Warped armor has a short window to fire before other roles can
 // redirect it. Never chase a moving attacker out of the landing zone.
 pub(super) fn hold_raid_targets(
-    sim: &Simulation, view: &View, profiles: &Profiles, state: &mut ArmyState, orders: &mut Orders<'_>,
+    sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles, state: &mut ArmyState, orders: &mut Orders<'_>,
 ) {
+    state.demolition_raid.retain(|id| state.raiders.contains_key(id));
     if state.raiders.is_empty() { return; }
     let mut values = std::collections::BTreeMap::new();
     let landing = sim.houses().get(&view.owner).and_then(|h| h.vera_commander())
@@ -2798,7 +2799,9 @@ pub(super) fn hold_raid_targets(
             continue;
         }
         let Some(gun) = fighting_profile(profiles, u) else { continue };
+        let demolition = state.demolition_raid.contains(&id);
         let best = view.contacts().filter_map(|e| {
+            if demolition && !e.kind.building() { return None; }
             let p = profiles.get(e.type_id)?;
             if e.invulnerable || p.is_wall || p.is_insignificant || !orders.needs_fire(e) {
                 return None;
@@ -2830,13 +2833,16 @@ pub(super) fn hold_raid_targets(
             let risk = raid_risk(incoming, exposed.hp, protection, victim.is_some());
             let current = sim.entities().attack_target_of(id).and_then(|t| t.object_id()) == Some(e.id);
             let score = raid_score(worth, orders.remaining_hp(e), damage, risk, current);
-            Some(((score, std::cmp::Reverse(d), std::cmp::Reverse(e.id)), e, damage))
+            let tier = if demolition {
+                super::superweapons::strike::importance(sim, rules, e.type_id, p)
+            } else { 0 };
+            Some(((tier, score, std::cmp::Reverse(d), std::cmp::Reverse(e.id)), e, damage))
         }).max_by_key(|x| x.0);
         if let Some((_, e, damage)) = best {
             orders.attack(state, &[u], e);
             orders.assign_damage(e, damage);
             orders.hold(id);
-        } else if !u.invulnerable && landing.is_some_and(|(_, c)| distance_sq(c, u.cell) <= 4) {
+        } else if !demolition && !u.invulnerable && landing.is_some_and(|(_, c)| distance_sq(c, u.cell) <= 4) {
             stop_pursuit(u, state, orders);
             orders.hold(id);
         }
@@ -2993,7 +2999,7 @@ fn a_raid_waits_only_for_the_live_warp() {
         if frame == 80 {
             sim.entity_mut_for_test(id).unwrap().set_chrono_warp_delay(60);
         }
-        hold_raid_targets(&sim, &view, &profiles, &mut state, &mut orders);
+        hold_raid_targets(&sim, &rules, &view, &profiles, &mut state, &mut orders);
         assert_eq!(state.raiders.get(&id), Some(&99));
         assert_eq!(orders.held(id), frame == 30);
         assert_eq!(view.unit(id).unwrap().cell, if frame == 30 { SOURCE } else { (40, 40) });

@@ -32,7 +32,15 @@ pub(in crate::sim::vera_commander::army) fn prepare<'a>(
         && tuning.multi_tactics
         && !tuning.turtle
         && sim.session().game_options().super_weapons;
-    let Some(eta) = active.then(|| sphere_eta(sim, rules, view.owner)).flatten() else {
+    let building = || {
+        let choice = sim.houses().get(&view.owner)?.ai_production().building_choice();
+        let ty = rules.building_type_at(choice)?;
+        let sw = rules.super_weapon(ty.super_weapon.as_deref()?)?;
+        (sw.kind == SuperWeaponKind::ChronoSphere && !sw.use_charge_drain
+            && (!rules.ares_form() || sw.money_amount == 0)
+            && find_chrono_warp(sim, rules, sw).is_some()).then_some(sw.recharge_time_frames.max(1))
+    };
+    let Some(eta) = active.then(|| sphere_eta(sim, rules, view.owner).or_else(building)).flatten() else {
         state.warp_plan = None;
         return Vec::new();
     };
@@ -89,7 +97,7 @@ pub(in crate::sim::vera_commander::army) fn prepare<'a>(
     reserved.truncate(9);
     // During recharge only move the safe home reserve. Waiting until the
     // main column rejoins this list can pull a gun back to the front.
-    if eta > 1800 && reserved.len() >= 3 {
+    if eta > 1800 && !reserved.is_empty() {
         grid::gather(sim, view, profiles, state, orders, &reserved, true);
     }
     reserved
@@ -198,6 +206,7 @@ pub(super) fn net_value(
     crush: bool,
     protection: i32,
 ) -> i64 {
+    let demolition = payload.iter().filter(|p| p.chrono_striker).count() >= strike::MIN_GUNS;
     let mut targets = Vec::new();
     for &(_, at, id) in buildings {
         let Some(target) = profiles.get(id) else {
@@ -216,7 +225,10 @@ pub(super) fn net_value(
         }
         let frames = (i64::from(target.hp) * 1000 + rate - 1) / rate;
         if frames <= 240 {
-            targets.push((i64::from(target.cost), frames));
+            // A disabled construction or tech chain costs more than the building alone.
+            let critical = target.construction_yard || target.is_tech_building || target.is_weapons_factory;
+            let value = i64::from(target.cost) * if demolition && critical { 2 } else { 1 };
+            targets.push((value, frames));
         }
     }
     let (mut exposure, mut victims) = (0, 0);
@@ -387,9 +399,36 @@ fn a_full_raid_can_still_yield_to_a_better_kill_on_the_cast_frame() {
             })
             .collect();
         assert_eq!(cells.len(), 2);
+        assert_eq!(state.demolition_raid, taken);
         (taken.len(), cells[0])
     };
     assert_eq!(cast(&v), (9, (17, 17)));
+    let rest = v.own.split_off(4);
+    assert_eq!(cast(&v).0, 4, "launch a formed siege squad on the first ready turn");
+    // A cheap vehicle at point blank range must not divert this landing.
+    let mut state = ArmyState::default();
+    for u in &mut v.own {
+        u.cell = (46, 46);
+        state.raiders.insert(u.id, 20);
+        state.demolition_raid.push(u.id);
+    }
+    v.seen.push(Seen {
+        id: 42, owner: enemy, kind: Kind::Vehicle, type_id: key("ARMOR"),
+        hp: 1, cell: (46,47), on_bridge: false, cargo: vec![], invulnerable: false,
+    });
+    let mut orders = Orders::new(owner, 1000, 1000);
+    super::super::transports::hold_raid_targets(
+        &sim, &rules, &v, &profiles, &mut state, &mut orders,
+    );
+    let shots: Vec<_> = orders.groups().iter().flatten().filter_map(|cmd| match cmd.payload {
+        Command::Attack { target_id, .. } => Some(target_id),
+        _ => None,
+    }).collect();
+    assert!(!shots.is_empty());
+    assert!(shots.iter().all(|id| (20..=22).contains(id)));
+    v.seen.pop();
+    for (u,cell) in v.own.iter_mut().zip(grid::square((17,17))) { u.cell = cell; }
+    v.own.extend(rest);
     for (i, cell) in grid::square((65, 30)).enumerate() {
         v.seen.push(Seen {
             id: 50 + i as u64,

@@ -283,6 +283,21 @@ pub(super) fn reserve_curtain(
     if partners.iter().any(|&id| request(sim, id).is_some()) {
         return !urgent(view);
     }
+    // A shield charges faster than a sphere. Reserve one for a funded raid
+    // as soon as spending it locally would miss the partner's first launch.
+    if !urgent(view) && state.mode != Mode::Retreat && partners.iter().any(|&sender| {
+        let Some(plan) = sim.houses().get(&sender).and_then(|h| h.vera_commander())
+            .and_then(|c| c.army.warp_plan) else { return false };
+        let Some(eta) = sphere_eta(sim, rules, sender) else { return false };
+        plan.net > 0 && eta > 0 && strike_partners(sim, rules, sender)
+            .into_iter()
+            .find_map(|owner| {
+                let (_, sw) = find_ready_super(sim, rules, owner, SuperWeaponKind::IronCurtain)?;
+                Some(owner == view.owner && eta < sw.recharge_time_frames)
+            }) == Some(true)
+    }) {
+        return true;
+    }
     let (charged, soon, _) = partner_timing(sim, rules, &partners, SuperWeaponKind::ChronoSphere);
     reserve(
         &mut state.pair_wait[0],
@@ -297,6 +312,16 @@ pub(super) fn reserve_curtain(
 // the incoming tank. A completed warp may already have been removed.
 fn landed(latched: bool, phase: Option<u8>) -> bool {
     !latched && !matches!(phase, Some(1..=5))
+}
+
+// After validation the engine clears the warp on the next tick. Use that
+// one decision to point the landed guns at buildings immediately.
+pub(in crate::sim::vera_commander) fn just_landed(sim: &Simulation, state: &ArmyState) -> bool {
+    state.demolition_raid.iter().any(|&id| {
+        sim.entities().get(id).is_some_and(|e| {
+            !e.chrono_warp_latch() && e.chrono_warp().is_some_and(|w| w.state() == 7)
+        })
+    })
 }
 
 // Warp travel time varies. Check coordinates on every command frame, without

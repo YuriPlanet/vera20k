@@ -564,6 +564,10 @@ pub struct ArmyState {
     /// Infantry a drop set down, and the enemy building each goes for.
     #[serde(default)]
     pub raiders: BTreeMap<u64, u64>,
+    /// Members of a warp launched with enough siege guns to focus on structures.
+    /// Keep the launch decision through casualties and across save/load.
+    #[serde(default)]
+    pub demolition_raid: Vec<u64>,
     /// A drop would pay with a flying transport the army does not have:
     /// its war factory builds one.
     #[serde(default)]

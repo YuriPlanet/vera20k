@@ -23,6 +23,7 @@ pub(super) fn charging(state: &ArmyState, unit: &Own) -> bool {
         && state.orders.get(&unit.id).is_some_and(|o| o.kind == CURTAIN_CHARGE)
 }
 
+pub(in crate::sim::vera_commander) mod strike;
 mod forecast;
 pub(super) use forecast::prepare;
 mod relocation;
@@ -557,13 +558,22 @@ fn try_chronosphere(
     // A forecast is not a ready squad. Do not spend a live opportunity
     // waiting for tanks that may still be in production. A formed raid
     // competes on its actual net return below.
-    if tuning.next_gen && !enemy_buildings.is_empty() && target.is_none()
+    let drop = find_friendly_chrono_cluster(view, profiles, main, tuning.next_gen);
+    let guns = drop.as_ref().map_or(0, |(_,ids,_)| strike::guns(view, profiles, ids));
+    let demolition = tuning.next_gen && guns >= strike::MIN_GUNS;
+    let ready = drop.as_ref().is_some_and(|(_,ids,_)| strike::ready(ids.len(), guns));
+    // Allow a displaced vehicle to move back into an otherwise prepared
+    // square. Do not wait on an unbuilt gun or pass up a better live kill.
+    let regroup = !ready && state.warp_plan.is_some_and(|p| p.net > kill)
+        && main.iter().filter(|u| profiles.get(u.type_id).is_some_and(|p| p.chrono_striker)
+            && state.orders.get(&u.id).is_some_and(|o| grid::staging(o, view.frame)))
+            .take(strike::MIN_GUNS).count() == strike::MIN_GUNS;
+    if tuning.next_gen && !demolition && !enemy_buildings.is_empty() && (target.is_none() || regroup)
         && grid::gather(sim, view, profiles, state, orders, main, true)
     {
         return grid::assembling(main, state, orders);
     }
-    let drop = find_friendly_chrono_cluster(view, profiles, main, tuning.next_gen);
-    if tuning.next_gen && target.is_none() && drop.as_ref().is_none_or(|(_, ids, _)| ids.len() < 6)
+    if tuning.next_gen && target.is_none() && !ready
         && let Some((id, src, dest)) = sea_transfer(sim, view, profiles, tuning, orders, naval)
     {
         orders.launch_super_weapon(sphere_id, src);
@@ -575,7 +585,7 @@ fn try_chronosphere(
     // Preserve a live kill or an assembled attack. A boarded spy can
     // otherwise use a clear landing that lines up with the current rear exit.
     if tuning.next_gen && target.is_none() && !state.insertions.is_empty()
-        && drop.as_ref().is_none_or(|(_,ids,_)| ids.len()<6)
+        && !ready
         && let Some((id,src,dest))=infiltration::delivery(sim,rules,view,memory,profiles,state,sphere_sw)
     {
         orders.launch_super_weapon(sphere_id,src);
@@ -589,7 +599,7 @@ fn try_chronosphere(
     };
     // Avoid spending both powers on a small scouting party when
     // terrain or attrition prevented a proper assembly.
-    if tuning.next_gen && squad_ids.len() < 6 {
+    if tuning.next_gen && !ready {
         return remove_enemy(orders, log);
     }
     let offsets: Vec<_> = squad_ids
@@ -650,6 +660,9 @@ fn try_chronosphere(
     orders.launch_super_weapon(sphere_id, src);
     orders.launch_super_weapon(warp_id, landing);
     state.wave.retain(|id| !squad_ids.contains(id));
+    if demolition {
+        state.demolition_raid.extend_from_slice(&squad_ids);
+    }
     for &id in &squad_ids {
         state.raiders.insert(id, target_id);
     }
@@ -892,8 +905,8 @@ fn find_friendly_chrono_cluster(
         if ids.len() >= MIN_CHRONO_DROP_UNITS
             && value >= MIN_CLUSTER_VALUE
             && best.as_ref().is_none_or(|&(p, v, c, cell, _)| {
-                (prefer_strikers.then_some(ids.len()), strikers, value, ids.len(), std::cmp::Reverse(center))
-                    > (prefer_strikers.then_some(c), p, v, c, std::cmp::Reverse(cell))
+                (strikers >= strike::MIN_GUNS, prefer_strikers.then_some(ids.len()), strikers, value, ids.len(), std::cmp::Reverse(center))
+                    > (p >= strike::MIN_GUNS, prefer_strikers.then_some(c), p, v, c, std::cmp::Reverse(cell))
             })
         {
             best = Some((strikers, value, ids.len(), center, ids));

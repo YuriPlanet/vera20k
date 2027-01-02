@@ -1019,10 +1019,11 @@ pub(crate) fn plan_with_roster(
     // crowd, die to splash and crushing, and cannot break a base alone.
     let warp = situation.warp_plan.filter(|p| p.net > 0).unwrap_or_default();
     let local = |u: &&super::view::Own| !u.docked && !u.deployed
-        && super::model::distance_sq(u.cell, view.base_center) <= 36 * 36;
+        && super::model::distance_sq(u.cell, view.base_center) <= 32 * 32;
     let guns = view.army().filter(local).filter(|u| profiles.get(u.type_id).is_some_and(|p| p.chrono_striker)).count();
     let guards = view.army().filter(local).filter(|u| Some(u.type_id) == warp.cover).count();
-    let wanted = if guns >= 4 && guards < 2 && warp.cover.is_some() { warp.cover } else { warp.striker };
+    let core = guns < super::army::superweapons::strike::MIN_GUNS;
+    let wanted = if !core && guards < 2 && warp.cover.is_some() { warp.cover } else { warp.striker };
     let reinforcement = |id| if Some(id) == wanted { 8 } else { 0 };
     let spare = money.saturating_sub(situation.building_reserve);
     let funded = || {
@@ -1038,8 +1039,9 @@ pub(crate) fn plan_with_roster(
     };
     let prep = tuning.next_gen && tuning.multi_tactics && !tuning.turtle && wanted.is_some()
         && !situation.income_inactive && !situation.wants_mcv && !situation.save_for_mcv
-        && (!needs_cover || money.saturating_sub(situation.building_reserve)>=12000)
-        && (!situation.incoming_siege || funded()) && !land_raid(view,profiles)
+        && (!needs_cover || (core && !urgent_air) || spare >= 12000)
+        && ((!situation.incoming_siege || funded()) && !land_raid(view,profiles)
+            || (core && situation.approach != Approach::Defend && !urgent_air))
         && situation.approach != Approach::LastStand
         && sim.session().game_options().super_weapons
         && guns+guards.min(2)<9;
@@ -1690,8 +1692,7 @@ pub(crate) fn plan_with_roster(
         if prep && kind == UnitChoiceKind::Unit && mcv.is_none()
             && let Some(at) = scored.iter().position(|entry| reinforcement(entry.2) > 0)
             && rules.type_array_at(category, scored[at].1).is_some_and(|ty| {
-                cost_of(sim.interner(), sim.houses(), owner, ty, rules)
-                    <= money.saturating_sub(situation.building_reserve)
+                core || cost_of(sim.interner(), sim.houses(), owner, ty, rules) <= spare
             })
         {
             drop_order = Some(scored.remove(at).1);
@@ -1737,6 +1738,7 @@ pub(crate) fn plan_with_roster(
         }
         let mut list: Vec<i32> = mcv
             .into_iter()
+            .chain(drop_order.filter(|_| kind == UnitChoiceKind::Unit && core))
             .chain(engineer)
             .chain(spy)
             .chain(detector)
@@ -1744,7 +1746,7 @@ pub(crate) fn plan_with_roster(
             .chain(line_guard)
             .chain(repairer)
             .chain(transport)
-            .chain(drop_order.filter(|_|kind==UnitChoiceKind::Unit))
+            .chain(drop_order.filter(|_| kind == UnitChoiceKind::Unit && !core))
             .chain(first_ship.filter(|_| kind == UnitChoiceKind::NavalUnit))
             .chain(lift)
             .chain(raid_carrier)
@@ -2005,6 +2007,14 @@ pub(crate) fn plan_with_roster(
         && (!situation.naval_reach || view.army().filter(|u| u.kind==Kind::Naval && !u.docked)
             .take(9).count() >= if naval_target.is_some() { 9 } else { 6 })
     {
+        plan.naval_first = false;
+    }
+    if core && drop_order.is_some() && plan.unit.first() == drop_order.as_ref() {
+        // Save through a short gap between ore deliveries instead of
+        // buying a cheaper fallback that restarts the wait every time.
+        plan.unit.truncate(1);
+        plan.lead[0] = 1;
+        plan.near[0] = 0;
         plan.naval_first = false;
     }
     (plan, notes)

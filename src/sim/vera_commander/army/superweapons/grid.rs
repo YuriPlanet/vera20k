@@ -101,14 +101,22 @@ pub(super) fn gather(
     }
     // A tank parked next to a factory rarely has nine open cells around
     // it. If every occupied center is obstructed, try a nearby empty square.
+    let charging = warp && state.warp_plan.is_some_and(|p| p.net > 0 && p.eta > 0);
+    // A lone gun can leave for the rally point before the second rolls
+    // out. Reserve it now, keeping the factory exit clear for the next one.
+    let starting = charging && tanks.len() < 3 && tanks.iter().any(|u| artillery(u.type_id));
+    let factories: Vec<_> = if starting {
+        view.own.iter().filter(|u| u.kind.building()
+            && profiles.get(u.type_id).is_some_and(|p| p.is_weapons_factory))
+            .map(|u| u.cell).collect()
+    } else { Vec::new() };
     let fits = |c| {
-        !blocked(c) && square(c).count() == 9 && square(c).all(|cell| {
+        !factories.iter().any(|&f| distance_sq(f, c) < 6 * 6) && !blocked(c) && square(c).count() == 9 && square(c).all(|cell| {
             !orders.blocks_ground_cell(cell, false) && !danger(cell)
         }) && tanks.iter().take(9).any(|u| {
             reach_of(sim, profiles, u).is_some_and(|r| square(c).all(|cell| reaches(sim,r,cell,0)))
         })
     };
-    let charging = warp && state.warp_plan.is_some_and(|p| p.net > 0 && p.eta > 1800);
     let rank = |&c: &Cell| {
         (
             !danger(c),
@@ -138,7 +146,7 @@ pub(super) fn gather(
                 }
             }
         }
-        occupied.filter(|&c| !blocked(c)).max_by_key(rank)
+        occupied.filter(|&c| !starting && !blocked(c)).max_by_key(rank)
     });
     let Some(center) = center else { return false };
     let hot = danger(center);
@@ -226,7 +234,8 @@ pub(super) fn gather(
     // A compact partial squad still needs a reservation while the
     // factory supplies reinforcements. Leave a complete square free to fire.
     if (moves.is_empty() && !(warp && present.len() < 9 && age < 1200))
-        || present.len() + moves.len() < 3
+        || (present.is_empty() && moves.is_empty())
+        || (!starting && (present.len() + moves.len() < 3
         || present
             .iter()
             .copied()
@@ -234,7 +243,7 @@ pub(super) fn gather(
             .filter_map(|u| profiles.get(u.type_id))
             .map(|p| i64::from(p.cost))
             .sum::<i64>()
-            < MIN_CLUSTER_VALUE
+            < MIN_CLUSTER_VALUE))
         || (hot
             && present
                 .iter()
@@ -333,6 +342,11 @@ fn spread_armor_fills_the_square_and_releases_stalled_assemblies() {
     });
     let base = view.base_center;
     view.base_center = (26, 26);
+    let mut first = early.clone();
+    let mut orders = Orders::new(view.owner, 100, 100);
+    assert!(gather(&sim, &view, &profiles, &mut first, &mut orders, &[&view.own[4]], true));
+    assert!(orders.held(view.own[4].id));
+    assert!(!super::strike::ready(1, 1));
     for frame in [100, 2200] {
         view.frame = frame;
         let mut orders = Orders::new(view.owner, frame.into(), frame);

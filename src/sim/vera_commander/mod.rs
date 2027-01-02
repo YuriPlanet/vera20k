@@ -245,7 +245,8 @@ pub fn run_vera_commanders(
             let house = sim.houses().get(&owner)?;
             if house.is_defeated()
                 || !house.plays_commander()
-                || house.vera_commander()?.next_think > frame
+                || (house.vera_commander()?.next_think > frame
+                    && !army::superweapons::allied::just_landed(sim, &house.vera_commander()?.army))
             {
                 return None;
             }
@@ -439,6 +440,13 @@ pub fn run_vera_commanders(
         }
         cache.houses.insert(job.owner, job.scratch);
         job.state.next_think = next_think(frame, job.tuning.think_frames, group);
+        // The binary countdown reaches zero one tick before the ready flag.
+        // Survey the actual square on that frame, even between regular thinks.
+        if let Some(plan) = job.state.army.warp_plan
+            && plan.net > 0 && plan.eta > 0
+        {
+            job.state.next_think = job.state.next_think.min(frame.saturating_add(plan.eta as u32 + 1));
+        }
         let wanted = job.state.wanted_building;
         let forgive = frame >= job.state.site_retry_frame;
         if forgive {
@@ -1559,7 +1567,11 @@ fn think_with_cache(
                 Approach::Defend | Approach::LastStand
             ),
         );
-    let early_mcv = expansion_ready
+    let staging = state.army.warp_plan.is_some_and(|p| p.net > 0 && p.eta > 0)
+        && view.army().filter(|u| profiles.get(u.type_id).is_some_and(|p| p.chrono_striker)
+            && model::distance_sq(u.cell, view.base_center) <= 32*32)
+            .take(army::superweapons::strike::MIN_GUNS).count() < army::superweapons::strike::MIN_GUNS;
+    let early_mcv = !staging && expansion_ready
         && army::expand::wants_early_expansion_mcv(
             sim,
             &view,
@@ -1625,7 +1637,7 @@ fn think_with_cache(
         && transports < tuning.ferry_transports.max(1);
     let wants_mcv = early_mcv || have_lift
         || (!has_yard && !committed_mcv)
-        || (tuning.expand_bases
+        || (!staging && tuning.expand_bases
             && army::expand::wants_expansion_mcv(
                 sim,
                 &view,
@@ -2143,6 +2155,35 @@ fn think_with_cache(
             }
         })
     };
+    // Start charging before optional production upgrades and additional ore fields.
+    // A base that is losing its income or needs a replacement yard cannot race.
+    let early_launcher = || {
+        if !tuning.next_gen || !tuning.multi_tactics || tuning.turtle
+            || !sim.session().game_options().super_weapons
+            || !has_yard || refineries == 0 || factories.war_factories == 0
+            || situation.income_inactive || situation.approach == Approach::LastStand
+            || (own_army_value < 3000 && money < 4000)
+            || (situation.approach == Approach::Defend && money < 2500)
+            || module_claims(sim.houses(), sim.ext_modules(), owner, vera20k_wasm_ext_abi::DOMAIN_SUPER_WEAPONS)
+        {
+            return None;
+        }
+        let established = refineries >= REFINERIES_FIRST && harvesters >= REFINERIES_FIRST;
+        let next = army::superweapons::strike::launcher(
+            sim, rules, &view, profiles, &roster, money, established,
+        )?;
+        // Do not complete a powered launcher into a blackout.
+        let ty = rules.building_type_at(next)?;
+        if sim.power_states().get(&owner).is_some_and(|grid| {
+            let (out, drain) = grid.effective_totals();
+            out.saturating_add(ty.power) < drain
+                && grid.blackout_remaining(sim.session().binary_frame()) == 0
+                && !grid.has_drained_power_source()
+        }) && let Some(plant) = wanted_power() {
+            return Some(plant);
+        }
+        Some(next)
+    };
     let extend_navy = || {
         if !tuning.next_gen || !tuning.expand_bases || factories.war_factories == 0
             || !econ_ready || money < 4500 || view.frame % 600 >= 90 || situation.income_inactive
@@ -2406,7 +2447,16 @@ fn think_with_cache(
         .or_else(lost_barracks)
         // Secure the landing before a local defense fills the only foundation.
         .or_else(|| landed.and_then(|_| refinery()))
-        .or_else(air_defense)
+        .or_else(|| {
+            // Respond to actual aircraft first. A precautionary tower can
+            // wait until the first charge starts.
+            let launcher = early_launcher();
+            if launcher.is_some() && army::air_raid(&view, &state.memory, profiles, tuning).value == 0 {
+                launcher
+            } else {
+                air_defense().or(launcher)
+            }
+        })
         .or_else(exposed_yard)
         .or_else(grinder)
         .or_else(|| {
@@ -2565,6 +2615,21 @@ fn think_with_cache(
         groups.extend(launch.into_groups());
     }
     plan.reserve = situation.building_reserve;
+    if staging && plan.lead[0] > 0
+        && let Some(gun) = plan.unit.first().and_then(|&idx| {
+            rules.type_array_at(crate::rules::object_type::ObjectCategory::Vehicle, idx)
+        })
+        && sim.interner().get(&gun.id) == state.army.warp_plan.and_then(|p| p.striker)
+        && let Some(ty) = sim.houses().get(&owner).and_then(|h| rules.building_type_at(h.ai_production().building_choice()))
+        && ty.power <= 0 && !ty.construction_yard
+    {
+        // Leave enough for one gun. Keep the rest of the construction
+        // reserve intact so smaller purchases cannot drain the ore delivery.
+        let price = sim.cost_of(owner, gun, rules).max(1);
+        if money >= price {
+            plan.reserve = plan.reserve.min(money - price);
+        }
+    }
     // A house without a yard cannot spend a stale building reserve.
     // Use the vehicle the factory can actually build. A captured factory
     // can offer a different MCV, and a started one only needs its balance.

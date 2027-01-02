@@ -1518,7 +1518,7 @@ pub(crate) fn think_keeping(
     }
     // Finish urgent evasions before reserving stationary raid shots.
     if tuning.next_gen {
-        transports::hold_raid_targets(sim, view, profiles, state, orders);
+        transports::hold_raid_targets(sim, rules, view, profiles, state, orders);
     }
     tactics::manage_siege_choppers(sim, view, profiles, tuning, state, orders, log);
     // The enemy fire its units go around (`Routes=`).

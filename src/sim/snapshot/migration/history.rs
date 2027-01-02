@@ -1819,6 +1819,12 @@ const HISTORY: &[Writer] = &[
         after: &[0x86F2_4230, 0x8D35_983E],
         adds: &[],
     },
+    // Remember the vehicles committed to a building raid.
+    Writer {
+        layout: 0xFF8E_598F,
+        after: &[0xB717_4DFB],
+        adds: &[Fields("ArmyState", &["demolition_raid"])],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.
