@@ -4,6 +4,27 @@ use crate::sim::combat::{TargetKind, fire_error::FireError};
 
 type Cell = (u16, u16);
 
+// A different barrel may supply the unit's maximum reach. Use the
+// damaging weapon against this armor for an approach to a building.
+fn approach_range(maximum: i32, against: i32, building: bool) -> i32 {
+    if building && against > 0 { against.min(maximum) } else { maximum }
+}
+
+fn battery_step(from: Cell, to: Cell, target: Cell, range: i32, open: impl Fn(Cell) -> bool) -> bool {
+    // A short move must yield a firing position on this bank. A cell
+    // across a bend can be in the same zone but require a long detour.
+    distance_sq(to, target) <= range.saturating_pow(2) && leg(from, to, open)
+}
+
+#[test]
+fn a_local_battery_step_must_reach_the_correct_weapon_ring_on_this_bank() {
+    let r = approach_range(12, 10, true);
+    assert_eq!(approach_range(12, 10, false), 12);
+    assert!(!battery_step((10, 12), (10, 11), (10, 0), r, |_| true));
+    assert!(battery_step((10, 12), (10, 10), (10, 0), r, |_| true));
+    assert!(!battery_step((10, 12), (10, 10), (10, 0), r, |(_, y)| y != 11));
+}
+
 fn forward(from: Cell, goal: Cell, at: Cell) -> bool {
     if goal == (0, 0) {
         return false;
@@ -164,7 +185,8 @@ fn step(
                 });
             match movement {
                 Step::Withdraw if risk >= start => continue,
-                Step::Advance if (!duel && risk != 0) || d >= gap => continue,
+                Step::Advance if (!duel && risk != 0) || d >= gap
+                    || !battery_step(unit.cell, cell, target, range, |(x, y)| reach.stands(map, x, y)) => continue,
                 Step::Reposition if risk != 0 || d <= gap || d > range.saturating_pow(2) => {
                     continue;
                 }
@@ -181,16 +203,7 @@ fn step(
             } else {
                 d.saturating_sub(range.saturating_pow(2)).max(0)
             };
-            let key = (
-                if movement == Step::Advance && margin > 0 {
-                    i32::MAX
-                } else {
-                    risk
-                },
-                margin,
-                travel,
-                cell,
-            );
+            let key = (risk, margin, travel, cell);
             if best.is_none_or(|old| key < old) {
                 best = Some(key);
             }
@@ -293,22 +306,27 @@ pub(super) fn direct(
         let err = sim.selected_weapon_fire_error(rules, unit.id, TargetKind::Entity(e.id), true);
         let in_position = tactics::can_fire_now(sim, rules, unit.id, e.id);
         if !in_position {
-            if emplacement
+            let r = approach_range(range, gun.damaging_range[p.armor], e.kind.building());
+            let short = d > r.saturating_pow(2);
+            if emplacement && !short
                 && d <= range.saturating_pow(2)
                 && blocked.is_none_or(|old| (d, e.cell) < old)
             {
                 blocked = Some((d, e.cell));
             }
-            if d > range.saturating_pow(2)
-                && goal.is_some_and(|goal| forward(unit.cell, goal, e.cell))
+            // An idle gun can take a safe short step to a fixed target
+            // even while the rest of the column is still assembling.
+            let local = e.kind.building() && d <= r.saturating_add(3).saturating_pow(2)
+                && matches!(unit.mission, Some(MissionType::Guard | MissionType::AreaGuard));
+            if short && (local || goal.is_some_and(|goal| forward(unit.cell, goal, e.cell)))
                 && orders.needs_fire(e)
                 && !matches!(
                     err,
                     FireError::Illegal | FireError::Cant | FireError::Cloaked
                 )
-                && next.is_none_or(|old| (d, e.cell) < old)
+                && next.is_none_or(|old| (d, e.cell, r) < old)
             {
-                next = Some((d, e.cell));
+                next = Some((d, e.cell, r));
             }
             continue;
         }
@@ -403,7 +421,7 @@ pub(super) fn direct(
         return Some(Siege::Bombarding);
     }
     covered |= blocked.is_some() || incoming.is_some();
-    if !covered && let Some((_, at)) = next {
+    if !covered && let Some((_, at, range)) = next {
         if let Some(cell) = step(
             sim.zone_grid(),
             sim.occupancy(),
@@ -426,6 +444,15 @@ pub(super) fn direct(
             } else {
                 Siege::Approach
             });
+        }
+        // No local shot. Let the column use its route to a bridge or
+        // ramp instead of freezing the escorts at a dead end.
+        // Stay put during a reload at the edge of a duel. A weapon
+        // elsewhere on this bank does not by itself block the march.
+        if sim.zone_grid().is_some() && !threats.iter().any(|t|
+            distance_sq(t.at, unit.cell) <= (t.range + 2).saturating_pow(2))
+        {
+            return None;
         }
         covered = true;
     }
