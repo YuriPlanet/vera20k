@@ -2,10 +2,11 @@
 //! viewer instructions and successful deliveries use the in-game HUD.
 mod menus;
 mod paint;
+mod picker;
 
 use super::{BitFont, CheatPanelData, CheatPanelState, CheatPanelTheme, PanelRect, tr, tr_fill};
 use crate::app::cheat_panel::streamer::{
-    Button, CONTENT, Effect, Field, Guide, Layout, Menu, Mode, Page, Streamer, Target,
+    Button, CONTENT, Effect, Field, Guide, Layout, Menu, Mode, Page, Source, Streamer, Target,
 };
 use crate::app::frontend::shell_pass::TexturedDraw;
 use crate::render::batch::BatchTexture;
@@ -36,6 +37,7 @@ pub fn dashboard_draws<'a>(
         Page::Play if state.streamer.live => canvas.compact(state),
         Page::Play => canvas.setup(),
         Page::Editor if state.streamer.live => canvas.setup(),
+        Page::Editor if state.streamer.dashboard.picker.is_some() => canvas.gift_picker(),
         Page::Editor => canvas.editor(state),
         Page::Activity => canvas.activity(),
     }
@@ -347,6 +349,8 @@ impl Canvas<'_> {
                 m.mode.title(),
                 tr_fill("VERA:StreamRound", &[("round", &m.audience.round())])
             )
+        } else if let Some(progress) = m.like_progress() {
+            format!("{}    ·    {progress}", m.mode.title())
         } else {
             m.mode.title()
         };
@@ -475,7 +479,7 @@ impl Canvas<'_> {
             76.,
             146.,
             &[
-                (9., 95., "VERA:StreamGiftShort"),
+                (9., 95., "VERA:StreamTrigger"),
                 (117., 157., "VERA:StreamResult"),
                 (289., 108., "VERA:StreamPlayer"),
             ],
@@ -590,8 +594,10 @@ impl Canvas<'_> {
         self.stepper(Button::Effect, &edit.effect.label(), None);
         let hint = if !m.message.is_empty() {
             m.message.clone()
-        } else if let Some(last) = &m.last_gift {
-            tr_fill("VERA:StreamLast", &[("gift", last)])
+        } else if edit.likes {
+            tr("VERA:StreamLikeHint")
+        } else if let Some(last) = m.recent_gifts.front() {
+            tr_fill("VERA:StreamLast", &[("gift", &last.description())])
         } else {
             tr("VERA:StreamEditHint")
         };
@@ -617,7 +623,7 @@ impl Canvas<'_> {
             60.,
             133.,
             &[
-                (8., 76., "VERA:StreamGiftShort"),
+                (8., 76., "VERA:StreamTrigger"),
                 (97., 108., "VERA:StreamResult"),
                 (218., 78., "VERA:StreamPlayer"),
                 (308., 89., "VERA:StreamLocation"),
@@ -638,7 +644,7 @@ impl Canvas<'_> {
             if slot > 0 {
                 self.fill(PanelRect::new(row.x, row.y, row.w, s), RULE);
             }
-            self.text(self.rect(8., y, 79., h), &p.gift, INK);
+            self.text(self.rect(8., y, 79., h), &m.trigger_label(p), INK);
             self.text(
                 self.rect(97., y, 111., h),
                 &p.result_label(&state.catalog),
@@ -705,8 +711,29 @@ impl Canvas<'_> {
                 },
             );
         }
+        self.button(
+            Button::Browse(Source::Catalog),
+            &tr("VERA:StreamCatalog"),
+            Tone::Standard,
+        );
+        self.button(
+            Button::Browse(Source::Recent),
+            &format!("{} ({})", tr("VERA:StreamReceived"), m.recent_gifts.len()),
+            Tone::Standard,
+        );
+        self.button(
+            Button::Likes,
+            &tr("VERA:StreamTaps"),
+            if edit.likes {
+                Tone::Primary
+            } else {
+                Tone::Standard
+            },
+        );
         for (field, value, hint) in [
             (Field::Gift, &edit.gift, "Rose"),
+            (Field::Threshold, &edit.threshold, "100"),
+            (Field::Cooldown, &edit.cooldown, "5"),
             (Field::Unit, &edit.unit, "E1"),
             (
                 Field::Count,
@@ -724,6 +751,8 @@ impl Canvas<'_> {
             let r = self.ui.field(field);
             let title = match field {
                 Field::Gift => tr("VERA:StreamGift"),
+                Field::Threshold => tr("VERA:StreamEvery"),
+                Field::Cooldown => tr("VERA:StreamDelay"),
                 Field::Count if edit.effect == Effect::Credits => tr("VERA:StreamCredits"),
                 Field::Count => tr("VERA:StreamCount"),
                 Field::Unit => edit
@@ -732,7 +761,7 @@ impl Canvas<'_> {
                     .unwrap_or_else(|| tr("VERA:StreamUnit")),
             };
             let caption = if field == Field::Unit {
-                self.ui.below_list(164., 239., 166., 24.)
+                self.ui.below_list(164., 277., 166., 24.)
             } else {
                 PanelRect::new(r.x, r.y - 26. * s, r.w, 24. * s)
             };
@@ -756,7 +785,7 @@ impl Canvas<'_> {
             }
         }
         self.label(
-            self.ui.below_list(0., 300., 199., 24.),
+            self.ui.below_list(0., 338., 199., 24.),
             &tr("VERA:StreamPlayer"),
             BODY,
             12.4,
@@ -772,7 +801,7 @@ impl Canvas<'_> {
         self.stepper(Button::Player, &name, player.map(|h| h.color_rgb));
         if edit.effect != Effect::Credits {
             self.label(
-                self.ui.below_list(211., 300., 193., 24.),
+                self.ui.below_list(211., 338., 193., 24.),
                 &tr("VERA:StreamLocation"),
                 BODY,
                 12.4,
@@ -783,12 +812,12 @@ impl Canvas<'_> {
         }
         if let Some((key @ "VERA:StreamModeSaveFailed", _)) = m.dashboard.feedback {
             // The preset file can succeed even if saving the mode failed.
-            self.notice(key, 364., CONTENT);
+            self.notice(key, 402., CONTENT);
         } else if self.hovered(Button::Test)
             || matches!(m.dashboard.feedback, Some(("VERA:StreamReplay", _)))
         {
             self.label(
-                self.ui.below_list(0., 364., CONTENT, 25.),
+                self.ui.below_list(0., 402., CONTENT, 25.),
                 &tr("VERA:StreamReplay"),
                 GOLD,
                 12.4,
@@ -824,7 +853,7 @@ impl Canvas<'_> {
             60.,
             295.,
             &[
-                (9., 122., "VERA:StreamGiftShort"),
+                (9., 122., "VERA:StreamTrigger"),
                 (144., 250., "VERA:StreamResult"),
             ],
         );

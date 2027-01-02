@@ -95,6 +95,30 @@ Spieler und gegebenenfalls Basis oder Wegpunkt. **Vorlage speichern**
 aktiviert die eigenen Regeln. Mit **Kopieren** und **Einfügen** können
 Sie Vorlagen als Text teilen und vor dem Speichern prüfen.
 
+### Geschenke suchen und Likes belohnen
+
+Wählen Sie **Stopp → Anpassen**. Wählen Sie Auslöser, Effekt und Spieler
+und klicken Sie auf **Vorlage speichern**. Unter **Spielen** starten Sie
+die Interaktionen erneut.
+
+- **Geschenk suchen** findet Namen oder Nummern wie `Rose`, `#5655`
+  oder `5879` für Doughnut. Die Münzwerte dienen zur Orientierung.
+  Preise und Verfügbarkeit variieren. Andere Geschenke können Sie
+  weiterhin von Hand eingeben.
+- **Letzte Geschenke** zeigt bis zu 30 verschiedene Geschenke aus den
+  aktiven Phasen dieses Gefechts, auch solche ohne Regel. Ein Klick öffnet
+  die Vorlage oder legt einen Entwurf an. **Übernehmen** wählt das neueste
+  Geschenk. Wenn möglich, wird die Nummer verwendet.
+- **Tippen auf Display** legt unter **Eigene Regeln** ein gemeinsames
+  Ziel für Likes fest. Der Entwurf belohnt jeweils 100 Likes mit einem
+  Rhino-Panzer und hat fünf Sekunden Pause. Sie können 1–999999 Likes und
+  1–300 Sekunden einstellen. Das kompakte Fenster zeigt den Fortschritt.
+
+Geschenke haben Vorrang. Überschüssige Likes zählen zum nächsten Ziel.
+Eine Belohnung kann warten, weitere erreichte Ziele werden übersprungen.
+Eine Spielpause verwirft die wartende Belohnung und ignoriert neue Likes.
+Der Teilfortschritt bleibt bis zum Stopp oder Verbindungsabbruch erhalten.
+
 **Effekt testen** verändert die Partie ohne Geschenk. Test- und Live-Effekte
 beenden die Replay-Aufnahme. Der Eiserne Vorhang schützt nahe eigene
 Fahrzeuge und Gebäude unter Standardregeln 150 Spielframes lang. Er
