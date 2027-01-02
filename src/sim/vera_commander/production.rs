@@ -1041,7 +1041,8 @@ pub(crate) fn plan_with_roster(
     let prep = tuning.next_gen && tuning.multi_tactics && !tuning.turtle && wanted.is_some()
         && !situation.income_inactive && !situation.wants_mcv && !situation.save_for_mcv
         && (!needs_cover || (core && !urgent_air) || spare >= 12000)
-        && ((!situation.incoming_siege || funded()) && !land_raid(view,profiles)
+        && !land_raid(view, profiles)
+        && (!situation.incoming_siege || funded()
             || (core && situation.approach != Approach::Defend && !urgent_air))
         && situation.approach != Approach::LastStand
         && sim.session().game_options().super_weapons

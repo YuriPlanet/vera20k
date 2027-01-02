@@ -286,10 +286,20 @@ pub(super) fn reserve_curtain(
     // A shield charges faster than a sphere. Reserve one for a funded raid
     // as soon as spending it locally would miss the partner's first launch.
     if !urgent(view) && state.mode != Mode::Retreat && partners.iter().any(|&sender| {
-        let Some(plan) = sim.houses().get(&sender).and_then(|h| h.vera_commander())
-            .and_then(|c| c.army.warp_plan) else { return false };
+        let Some(c) = sim.houses().get(&sender).and_then(|h| h.vera_commander()) else { return false };
+        let Some(plan) = c.army.warp_plan.filter(|p| p.net > 0) else { return false };
         let Some(eta) = sphere_eta(sim, rules, sender) else { return false };
-        plan.net > 0 && eta > 0 && strike_partners(sim, rules, sender)
+        if eta <= 0 || !strike::first_charge(sim, rules, sender) { return false; }
+        let Some(gun) = plan.striker else { return false };
+        let Some(ty) = sim.interner().object_type(gun, rules) else { return false };
+        let staged = c.army.orders.iter().filter(|(id,order)| {
+            grid::staging(order, view.frame)
+                && sim.entities().get(**id).is_some_and(|u| u.owner() == sender && u.type_ref() == gun)
+        }).take(strike::MIN_GUNS).count();
+        let missing = (strike::MIN_GUNS - staged) as i32;
+        let funds = crate::sim::credit_income::available_money(sim.houses(), sender);
+        funds >= missing.saturating_mul(sim.cost_of(sender, ty, rules).max(1))
+            && strike_partners(sim, rules, sender)
             .into_iter()
             .find_map(|owner| {
                 let (_, sw) = find_ready_super(sim, rules, owner, SuperWeaponKind::IronCurtain)?;

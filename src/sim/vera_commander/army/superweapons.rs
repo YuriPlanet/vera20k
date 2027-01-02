@@ -627,8 +627,8 @@ fn try_chronosphere(
     // A siege square may not have a legal landing. Keep the ordinary
     // armor option when its footprint fits and it can beat the live kill.
     let mut attack = drop.and_then(evaluate);
-    if demolition && attack.as_ref().is_none_or(|a| !forecast::prefer_raid(a.4.3,kill)) {
-        attack = find_friendly_chrono_cluster(view, profiles, main, false).and_then(evaluate);
+    if demolition && attack.as_ref().is_none_or(|a| !forecast::prefer_raid(a.4.3, kill)) {
+        attack = source_square(view, profiles, main, true, true).and_then(evaluate);
     }
     let Some((src, squad_ids, value, guns, (target_id, target_cell, landing, net))) = attack else {
         return remove_enemy(orders, log);
@@ -850,6 +850,13 @@ fn find_friendly_chrono_cluster(
     main: &[&Own],
     prefer_strikers: bool,
 ) -> Option<((u16, u16), Vec<u64>, i64)> {
+    source_square(view, profiles, main, prefer_strikers, false)
+}
+
+fn source_square(
+    view: &View, profiles: &Profiles, main: &[&Own],
+    prefer_strikers: bool, ordinary_only: bool,
+) -> Option<((u16, u16), Vec<u64>, i64)> {
     let vehicles: Vec<&Own> = main
         .iter()
         .copied()
@@ -901,6 +908,9 @@ fn find_friendly_chrono_cluster(
                     value += i64::from(profile.cost);
                 }
             }
+        }
+        if ordinary_only && (strikers >= strike::MIN_GUNS || !strike::ready(ids.len(), strikers)) {
+            continue;
         }
         ids.sort_unstable();
         if ids.len() >= MIN_CHRONO_DROP_UNITS

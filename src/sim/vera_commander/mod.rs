@@ -2159,7 +2159,7 @@ fn think_with_cache(
     // Start charging before optional production upgrades and additional ore fields.
     // A base that is losing its income or needs a replacement yard cannot race.
     let mut second_tab = None;
-    let mut early_launcher = || {
+    let early_launcher = || {
         if !tuning.next_gen || !tuning.multi_tactics || tuning.turtle
             || !sim.session().game_options().super_weapons
             || !has_yard || refineries == 0 || factories.war_factories == 0
@@ -2175,9 +2175,9 @@ fn think_with_cache(
             sim, rules, &view, profiles, &roster, money, established,
         )?;
         let ty = rules.building_type_at(next)?;
-        if plans_strategy {
-            second_tab = army::superweapons::strike::overlap(sim, rules, &view, ty, money);
-        }
+        let concurrent = plans_strategy.then(|| {
+            army::superweapons::strike::overlap(sim, rules, &view, ty, money)
+        }).flatten();
         // Do not complete a powered launcher into a blackout.
         if sim.power_states().get(&owner).is_some_and(|grid| {
             let (out, drain) = grid.effective_totals();
@@ -2185,9 +2185,9 @@ fn think_with_cache(
                 && grid.blackout_remaining(sim.session().binary_frame()) == 0
                 && !grid.has_drained_power_source()
         }) && let Some(plant) = wanted_power() {
-            return Some(plant);
+            return Some((plant, concurrent));
         }
-        Some(next)
+        Some((next, concurrent))
     };
     let extend_navy = || {
         if !tuning.next_gen || !tuning.expand_bases || factories.war_factories == 0
@@ -2455,18 +2455,21 @@ fn think_with_cache(
         .or_else(|| {
             // Respond to actual aircraft first. A precautionary tower can
             // wait until the first charge starts.
-            let launcher = early_launcher();
-            if let Some(next) = launcher {
+            if let Some((next, concurrent)) = early_launcher() {
                 let raid = army::air_raid(&view, &state.memory, profiles, tuning);
                 let cover = view.army().filter(|u| !u.docked && !u.in_team
                     && model::distance_sq(u.cell, view.base_center) <= 16 * 16)
                     .filter_map(|u| profiles.get(u.type_id).filter(|p| p.hits_air())
                         .map(|p| p.value(u.hp))).sum::<i64>();
-                if raid.value <= cover + anti_air_defenses(&view, profiles) {
-                    return Some(next);
+                if raid.value > cover + anti_air_defenses(&view, profiles)
+                    && let Some(tower) = air_defense()
+                {
+                    return Some(tower);
                 }
+                second_tab = concurrent;
+                return Some(next);
             }
-            air_defense().or(launcher)
+            air_defense()
         })
         .or_else(exposed_yard)
         .or_else(grinder)
@@ -2631,7 +2634,7 @@ fn think_with_cache(
         )]);
     }
     plan.reserve = situation.building_reserve;
-    if staging && plan.lead[0] > 0
+    if staging && plan.lead[0] > 0 && army::superweapons::sphere_eta(sim, rules, owner).is_some()
         && let Some(gun) = plan.unit.first().and_then(|&idx| {
             rules.type_array_at(crate::rules::object_type::ObjectCategory::Vehicle, idx)
         })

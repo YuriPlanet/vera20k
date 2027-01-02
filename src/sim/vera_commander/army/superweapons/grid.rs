@@ -442,6 +442,25 @@ fn spread_armor_fills_the_square_and_releases_stalled_assemblies() {
     };
     assert_eq!(pick(false).len(), 6);
     assert_eq!(pick(true).len(), 6);
+    // A blocked landing for the artillery must leave the disjoint
+    // six-vehicle armor option available, even when it costs less.
+    let mut both = huts_view(100, view.own.clone(), vec![]);
+    for i in 3..6 {
+        both.own[i].type_id = sim.interner().get("LANCE").unwrap();
+    }
+    both.own.push(Own {
+        kind: Kind::Vehicle,
+        category: EntityCategory::Unit,
+        type_id: sim.interner().get("LANCE").unwrap(),
+        ..engineer_at(10, (31, 21))
+    });
+    let armor = both.army().collect::<Vec<_>>();
+    let first = source_square(&both, &profiles, &armor, true, false).unwrap();
+    let other = source_square(&both, &profiles, &armor, true, true).unwrap();
+    assert_eq!(first.1.len(), 4);
+    assert_eq!(other.1.len(), 6);
+    assert!(other.1.iter().all(|id| !first.1.contains(id)));
+
     for (u, cell) in view.own.iter_mut().zip(square((25, 25))) {
         u.cell = cell;
     }
