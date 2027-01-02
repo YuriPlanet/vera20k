@@ -664,18 +664,7 @@ fn repair_ordinary_bridge(
 ) {
     let owner = scene.sim().session().current_house().unwrap();
     let owner_name = scene.sim().resolve(owner).to_owned();
-    assert!(crate::sim::world::bridge_orchestrator::bridge_hut_can_repair(scene.sim(), hut_coord));
     let runtime = &mut scene.runtime;
-    let hut = runtime
-        .simulation
-        .entities()
-        .values()
-        .find_map(|e| {
-            (runtime.simulation.resolve(e.type_ref()) == "CABHUT"
-                && (e.position.rx(), e.position.ry()) == hut_coord)
-                .then_some(e.stable_id())
-        })
-        .unwrap();
     // The bank can carry ordinary ore. Foot's class-entry query needs the
     // live type table even for Infantry; a registry-less spawn rejects it.
     let engineer = runtime
@@ -690,6 +679,32 @@ fn repair_ordinary_bridge(
             runtime.resources.rules.overlay_registry(),
         )
         .expect("ordinary Engineer bank placement");
+    repair_with_engineer(scene, hut_coord, engineer, producer);
+}
+
+fn repair_with_engineer(
+    scene: &mut HeadlessScenario,
+    hut_coord: (u16, u16),
+    engineer: u64,
+    producer: &mut impl FnMut(
+        &Simulation,
+        &crate::rules::ruleset::RuleSet,
+        u64,
+        u64,
+    ) -> Vec<CommandEnvelope>,
+) {
+    assert!(crate::sim::world::bridge_orchestrator::bridge_hut_can_repair(scene.sim(), hut_coord));
+    let runtime = &mut scene.runtime;
+    let hut = runtime
+        .simulation
+        .entities()
+        .values()
+        .find_map(|e| {
+            (runtime.simulation.resolve(e.type_ref()) == "CABHUT"
+                && (e.position.rx(), e.position.ry()) == hut_coord)
+                .then_some(e.stable_id())
+        })
+        .unwrap();
     let orders = producer(&runtime.simulation, &runtime.resources.rules, engineer, hut);
     assert!(
         !orders.is_empty(),
@@ -728,6 +743,191 @@ fn repair_ordinary_bridge(
         "ordinary repair must publish the bridge mutation to the frame output"
     );
     assert!(!crate::sim::world::bridge_orchestrator::bridge_hut_can_repair(scene.sim(), hut_coord));
+}
+
+/// Exercise the crossing without external assets. Reload while the lower
+/// tank is driving, then remove only its support under two parked tanks.
+#[cfg(all(test, tests_scenario))]
+#[test]
+fn crossing_orders_survive_reload_and_collapse_only_drops_one_tank() {
+    use crate::sim::bridge_state::BridgeDamageEvent;
+    use crate::sim::snapshot::GameSnapshot;
+    use crate::sim::world::bridge_orchestrator::apply_bridge_damage_events;
+
+    crate::test_fixture::on_game_stack(|| {
+        let (mut sim, rules, registry) = crate::sim::world::entry_test_fixture::crossing_fixture();
+        let owner = sim.intern("Americans");
+        let pristine = sim.resolved_terrain().unwrap().clone();
+        *sim.real_cell_bridge_flags_0x1180_mut_for_test() =
+            pristine.capture_real_cell_bridge_flags_0x1180();
+        let upper = sim.spawn_object("MTNK", owner, 16, 13, 0, &rules).unwrap();
+        let lower = sim.spawn_object("MTNK", owner, 12, 18, 0, &rules).unwrap();
+        let mut reloaded = false;
+        for (entity_id, level) in [(upper, 8), (lower, 4)] {
+            let order = Command::MoveToDeck {
+                entity_id,
+                target_rx: 16,
+                target_ry: 18,
+                level,
+            };
+            let record = sim.encode_megamission_record(owner, &order).unwrap();
+            assert!(sim.apply_command(
+                owner,
+                &Command::SynchronizedRecord { record },
+                Some(&rules)
+            ));
+            for _ in 0..250 {
+                sim.advance_tick(&[], Some(&rules), None, Some(&registry), 67);
+                if entity_id == lower && !reloaded && sim.entities().on_bridge(lower) {
+                    let bytes = GameSnapshot::save_validated(&sim, 1, 2, "crossing", 0);
+                    let mut restored =
+                        GameSnapshot::load_validated(&bytes, 1, 2, sim.session().map_name())
+                            .unwrap()
+                            .sim;
+                    restored.restore_bridge_evidence_snapshot_for_test(
+                        &sim,
+                        pristine.clone(),
+                        &rules,
+                    );
+                    sim = restored;
+                    let nav = sim
+                        .entities()
+                        .get(lower)
+                        .unwrap()
+                        .navigation
+                        .nav_com()
+                        .unwrap();
+                    assert_eq!(nav.deck_level_at((16, 18)), Some(4));
+                    reloaded = true;
+                }
+            }
+        }
+        assert!(reloaded);
+        for (id, z) in [(upper, 8), (lower, 4)] {
+            let tank = sim.entities().get(id).unwrap();
+            let p = tank.position;
+            assert_eq!((p.rx(), p.ry(), p.z()), (16, 18, z));
+            assert!(sim.entities().on_bridge(id));
+            assert!(tank.navigation.nav_com().is_none());
+        }
+        let hit = BridgeDamageEvent {
+            rx: 16,
+            ry: 18,
+            damage: 301,
+            warhead_ref: sim.intern("SA"),
+            is_ion_cannon: true,
+            impact_z_leptons: 416,
+        };
+        assert!(apply_bridge_damage_events(&mut sim, &rules, &[hit]));
+        assert!(sim.entities().get(lower).unwrap().is_falling_down());
+        assert!(sim.entities().on_bridge(upper));
+        assert!(!sim.entities().get(upper).unwrap().is_falling_down());
+    });
+}
+
+#[cfg(all(test, tests_scenario))]
+#[test]
+#[ignore = "requires RA2_DIR with installed retail RA2/YR assets"]
+fn crossing_map_repairs_then_parks_a_tank_on_each_deck() {
+    use crate::sim::world::bridge_orchestrator::bridge_hut_can_repair;
+    let retail = std::path::PathBuf::from(std::env::var_os("RA2_DIR").unwrap());
+    let map = crate::test_fixture::checkout_root().join("tests/maps/multilevel-high-bridges.map");
+    let mut scene = super::driverless::load(&retail, map.to_str().unwrap(), 0).unwrap();
+    // The load template still has the gap on the lower bridge.
+    let pristine = scene.sim().resolved_terrain().unwrap().clone();
+    for point in [(20, 29), (44, 29)] {
+        assert!(bridge_hut_can_repair(scene.sim(), point));
+    }
+    for point in [(35, 20), (35, 44)] {
+        assert!(!bridge_hut_can_repair(scene.sim(), point));
+    }
+    // Exercise the units a player actually receives, including scenario
+    // ownership and placement on the retail bridge ramps.
+    let owner = scene.sim().session().current_house().unwrap();
+    let unit = |kind: &str, cell| {
+        scene
+            .sim()
+            .entities()
+            .values()
+            .find_map(|e| {
+                (e.owner() == owner
+                    && scene.sim().resolve(e.type_ref()) == kind
+                    && (e.position.rx(), e.position.ry()) == cell)
+                    .then_some(e.stable_id())
+            })
+            .unwrap_or_else(|| panic!("missing player {kind} at {cell:?}"))
+    };
+    let engineer = unit("ENGINEER", (19, 29));
+    let upper = unit("MTNK", (32, 20));
+    let lower = unit("MTNK", (20, 32));
+    repair_with_engineer(&mut scene, (20, 29), engineer, &mut ordinary_repair_orders);
+    assert!(!bridge_hut_can_repair(scene.sim(), (44, 29)));
+    let mut parked = Vec::new();
+    for (id, level) in [(upper, 12), (lower, 4)] {
+        let order = Command::MoveToDeck {
+            entity_id: id,
+            target_rx: 32,
+            target_ry: 32,
+            level,
+        };
+        let record = scene
+            .sim()
+            .encode_megamission_record(owner, &order)
+            .unwrap();
+        let pending = CommandEnvelope::new(
+            owner,
+            scene.sim().session().tick() + 1,
+            Command::SynchronizedRecord { record },
+        );
+        scene.runtime.simulation.queue_commands(vec![pending]);
+        let mut resumed = false;
+        for _ in 0..600 {
+            let due = scene.runtime.simulation.take_due_commands();
+            scene
+                .runtime
+                .advance_frame(
+                    &due,
+                    SIM_TICK_MS,
+                    crate::sim::world::TickLane::Ordinary,
+                    &mut crate::sim::world::FrameEffects::default(),
+                )
+                .unwrap();
+            // Reload on the approach while the upper tank is parked.
+            // Rebuilding from the map must retain both the repair and the
+            // lower order, even though the upper deck is the XY default.
+            if level == 4 && !resumed && scene.sim().entities().on_bridge(id) {
+                let bytes = save_scene(&scene, "crossing-approach");
+                scene.runtime.simulation = restored_retail(&scene, &pristine, &bytes);
+                let actor = scene.sim().entities().get(id).unwrap();
+                assert_eq!(
+                    actor.navigation.nav_com().unwrap().deck_level_at((32, 32)),
+                    Some(4)
+                );
+                assert!(!bridge_hut_can_repair(scene.sim(), (20, 29)));
+                resumed = true;
+            }
+            let actor = scene.sim().entities().get(id).unwrap();
+            if (actor.position.rx(), actor.position.ry()) == (32, 32)
+                && actor.navigation.nav_com().is_none()
+            {
+                break;
+            }
+        }
+        assert!(id == upper || resumed);
+        parked.push((id, level));
+        for &(tank, z) in &parked {
+            let actor = scene.sim().entities().get(tank).unwrap();
+            let p = actor.position;
+            assert_eq!(
+                (p.rx(), p.ry(), i16::from(p.z())),
+                (32, 32, z),
+                "tank {tank} nav {:?}",
+                actor.navigation.nav_com()
+            );
+            assert!(scene.sim().entities().on_bridge(tank));
+            assert!(actor.navigation.nav_com().is_none());
+        }
+    }
 }
 
 fn assert_repaired_ground_row(

@@ -754,9 +754,12 @@ def _target_reference(value: Any, label: str, *, navigation: bool = False) -> No
     tag, payload = next(iter(target.items()))
     if navigation:
         payload = require_object(payload, label)
-        if tag == 'Cell':
-            require_exact_keys(payload, ('rx', 'ry'), label)
+        if tag in ('Cell', 'Deck'):
+            require_exact_keys(payload, ('rx', 'ry', 'level') if tag == 'Deck' else ('rx', 'ry'), label)
             _coordinate([payload['rx'], payload['ry']], label)
+            if tag == 'Deck':
+                # Explicit bridge deck heights follow map::bridge_spans::DECK_LEVELS.
+                _bounded_int(payload['level'], f'{label}.level', 4, 127)
         elif tag == 'Object':
             require_exact_keys(payload, ('id',), label)
             _bounded_int(payload['id'], label, 1, (1 << 64) - 1)

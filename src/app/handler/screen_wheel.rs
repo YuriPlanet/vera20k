@@ -309,11 +309,10 @@ impl App {
         ) {
             return;
         }
-        // Optional player setting: over the battlefield the wheel
-        // zooms the camera continuously (in toward the cursor, out
-        // around the viewport centre). Over the sidebar and the bottom
-        // strip it keeps gamemd's native SidebarUp/SidebarDown routing.
-        if state.settings.mouse_wheel_zoom()
+        // Alt is already the force-move key. Only a real choice between
+        // bridge surfaces takes its wheel away from the camera or sidebar.
+        let bridge_chord = !menu_open && state.match_state.input.bridge_chord();
+        let battlefield = (bridge_chord || state.settings.mouse_wheel_zoom())
             && crate::app::input::camera::cursor_over_battlefield(
                 &state.platform,
                 &state.renderer,
@@ -321,8 +320,46 @@ impl App {
                 &state.match_state.input,
                 state.match_state.match_presentation.sidebar_layout_spec(),
                 &state.settings,
+            );
+        if battlefield
+            && bridge_chord
+            && let Some(rt) = state.match_state.sim_runtime.runtime()
+            && rt
+                .simulation
+                .resolved_terrain()
+                .and_then(|t| t.bridge_spans())
+                .is_some()
+            && !state.match_state.cursor_over_minimap_or_sidebar(
+                &state.platform,
+                &state.renderer,
+                &state.frontend,
+                state.frontend.chrome.rules_source(),
+                &state.shell_rules,
+                &state.settings,
             )
         {
+            let gadgets = state.match_state.match_presentation.sidebar().gadgets();
+            let targets = state
+                .match_state
+                .cursor_targets(&state.config, Some(&rt.resources.rules));
+            let full = state.match_state.control.sandbox_full_visibility();
+            if !gadgets.repair_mode_on
+                && !gadgets.sell_mode_on
+                && !gadgets.power_mode_on
+                && !crate::app::input::beacon::mode_active(gadgets)
+                && state
+                    .match_state
+                    .input
+                    .cycle_bridge(&rt.simulation, full, &targets, zoom_lines)
+            {
+                return;
+            }
+        }
+        // Optional player setting: over the battlefield the wheel
+        // zooms the camera continuously (in toward the cursor, out
+        // around the viewport centre). Over the sidebar and the bottom
+        // strip it keeps gamemd's native SidebarUp/SidebarDown routing.
+        if state.settings.mouse_wheel_zoom() && battlefield {
             crate::app::input::camera::wheel_zoom(
                 &state.platform,
                 &state.renderer,

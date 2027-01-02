@@ -305,6 +305,11 @@ impl ResolvedTerrainGrid {
             return None;
         };
         let cell = self.cells.get(index)?;
+        if let Some(spans) = self.bridge_spans()
+            && let Some(deck) = spans.decks((cell.rx, cell.ry)).next_back()
+        {
+            return Some(deck.level);
+        }
         if !cell.bridge_facts.has_structural_bridge() {
             return None;
         }

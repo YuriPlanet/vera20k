@@ -149,6 +149,7 @@ mod tests {
             removed_fields: &[("GameEntity", &["bomb", "miner", "slave_manager"])],
             widened_fields: &[],
             absent_variants: &[],
+            shifted_variants: &[],
         };
         let house = crate::sim::intern::test_intern("Americans");
         seed(7, Bomb::for_test(Some(7), house, 5, 50));

@@ -680,6 +680,7 @@ impl NativeScene {
         match nav {
             None => Value::Null,
             Some(NavTargetRef::Object { id }) => self.name(Some(id)),
+            Some(NavTargetRef::Deck { .. }) => panic!("unexpected deck in native fixture"),
             Some(NavTargetRef::Cell { rx, ry }) => json!([rx, ry]),
         }
     }

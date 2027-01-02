@@ -227,6 +227,135 @@ fn native_loop_consumption_rotates_head_and_updates_pending() {
 }
 
 #[test]
+fn bridge_planning_keeps_same_frame_stops_on_different_levels_distinct() {
+    use crate::sim::command::{MegaMissionOrder, MegaMissionRecord};
+    let (mut sim, rules, owner) = fixture();
+    for (entity_id, level) in [(1, 4), (2, 8)] {
+        let cmd = Command::MoveToDeck {
+            entity_id,
+            target_rx: 12,
+            target_ry: 15,
+            level,
+        };
+        let record = encode_planning_order_record(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            owner,
+            &cmd,
+            None,
+        )
+        .unwrap();
+        apply(&mut sim, &rules, record);
+        assert_eq!(sim.planning_move_destination(entity_id), Some((12, 15)));
+    }
+    assert_eq!(sim.planning.nodes.len(), 2);
+    let commit = encode_plan_commit_record(&sim.session, &sim.houses, owner).unwrap();
+    apply(&mut sim, &rules, commit);
+    for (entity_id, level) in [(1, 4), (2, 8)] {
+        let path = &sim.planning.paths[&entity_id];
+        let record = path
+            .current
+            .as_ref()
+            .or_else(|| sim.planning.nodes[&path.nodes[0]].order(entity_id))
+            .unwrap();
+        assert_eq!(
+            MegaMissionRecord::decode_planned(record).unwrap().0.order,
+            MegaMissionOrder::MoveToDeck {
+                target_x: 12,
+                target_y: 15,
+                level
+            }
+        );
+    }
+}
+
+#[test]
+fn bridge_planning_draws_connects_and_deletes_at_the_requested_height() {
+    use crate::sim::command::MegaMissionTarget;
+    use crate::sim::components::DriveCoord;
+    let (mut sim, rules, owner) = fixture();
+    for (entity_id, level) in [(1, 4), (2, 8)] {
+        let cmd = Command::MoveToDeck {
+            entity_id,
+            target_rx: 12,
+            target_ry: 15,
+            level,
+        };
+        let order = sim
+            .encode_planning_order_record(owner, &cmd, Some((12, 15)))
+            .unwrap();
+        apply(&mut sim, &rules, order);
+    }
+    let graph = sim.planning_draw_graph(owner, None, None);
+    assert_eq!(graph.nodes.len(), 2);
+    for (node, level) in graph.nodes.iter().zip([4, 8]) {
+        let coord = DriveCoord::cell(
+            12,
+            15,
+            level * crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS,
+        );
+        assert_eq!(node.coord, coord);
+        let actor = graph
+            .actors
+            .iter()
+            .find(|actor| actor.actor_id == node.members[0])
+            .unwrap();
+        assert_eq!(actor.connection.as_ref().unwrap().target, coord);
+        let (x, y) = crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);
+        let point = [x as i32, y as i32];
+        assert_eq!(
+            sim.planning_input_node_at_screen(owner, Some(3), point),
+            Some(node.id)
+        );
+    }
+    let high = &graph.nodes[1];
+    let (x, y) =
+        crate::util::lepton::absolute_leptons_to_screen(high.coord.x, high.coord.y, high.coord.z);
+    let connect = sim
+        .encode_plan_connect_record_at_screen(owner, 3, [x as i32, y as i32])
+        .unwrap();
+    assert_eq!(
+        super::read_edit_target(&connect, 5),
+        Some((MegaMissionTarget::Cell { x: 12, y: 15 }, Some(8)))
+    );
+    apply(&mut sim, &rules, connect);
+    assert_eq!(sim.planning.paths[&3].nodes, [high.id]);
+    let delete = sim
+        .encode_plan_node_delete_record_for_node(owner, high.id)
+        .unwrap();
+    let mut malformed = delete.clone();
+    malformed.payload_mut()[3] |= 0x80;
+    assert_planning_refused(&mut sim, &malformed);
+    assert_eq!(sim.planning.nodes.len(), 2);
+    apply(&mut sim, &rules, delete);
+    assert!(sim.planning.paths[&3].nodes.is_empty());
+    assert!(sim.planning.paths[&2].nodes.is_empty());
+    assert_eq!(sim.planning.paths[&1].nodes, [graph.nodes[0].id]);
+}
+
+#[test]
+fn bridge_planning_edit_preserves_wide_cells_and_rejects_invalid_heights() {
+    use crate::sim::command::MegaMissionTarget;
+    let target = MegaMissionTarget::Cell { x: 1023, y: 1001 };
+    let (sim, _, owner) = fixture();
+    let mut record = super::planning_header(&sim.session, &sim.houses, owner, 0x2c).unwrap();
+    for level in [4, 8, 127] {
+        let (value, kind) = super::deck_edit_token(target, level).unwrap();
+        record.payload_mut()[0..4].copy_from_slice(&value.to_le_bytes());
+        record.payload_mut()[4] = kind;
+        assert_eq!(
+            super::read_edit_target(&record, 0),
+            Some((target, Some(level)))
+        );
+    }
+    for level in [-1, 0, 3, 128] {
+        assert!(super::deck_edit_token(target, level).is_none());
+    }
+    assert!(super::deck_edit_token(MegaMissionTarget::Cell { x: 1024, y: 0 }, 4).is_none());
+}
+
+#[test]
 fn edit_append_commit_preserves_missions_and_shares_same_frame_nodes() {
     let (mut sim, rules, owner) = fixture();
     let before = sim.substrate.entities.mission(1).unwrap();

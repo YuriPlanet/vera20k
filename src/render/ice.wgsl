@@ -187,18 +187,6 @@ fn ice_relief(sheet: vec3f, art: vec3f) -> vec3f {
     return sheet + vec3f(facet);
 }
 
-// Sample an unlit snow or water diamond. The ground pass then lights
-// both sides of the transition together.
-fn ice_terrain(art_uv: vec2f, local: vec2f, fallback: vec3f) -> vec3f {
-    if (art_uv.x < 0.0) { return fallback; }
-    let dims = vec2f(textureDimensions(t_sprite));
-    let scale = dims / vec2f(textureDimensions(t_zdepth));
-    let texel = round(art_uv * dims) + floor(local * scale);
-    let sample_color = textureLoad(t_sprite, vec2i(texel), 0);
-    if (sample_color.a < 0.5) { return fallback; }
-    return sample_color.rgb / sample_color.a;
-}
-
 // A few slanted fracture planes cut each slab. The packed fragments
 // around them are bluer than the flat, frost-covered faces.
 fn ice_fragments(

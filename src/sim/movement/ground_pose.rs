@@ -235,6 +235,26 @@ pub(crate) fn navigation_should_be_on_bridge(
     let head_ground = ground_height_in_cell(cells, head_cell, navigation)?;
     let current_cell = cells.lookup_world(current.x, current.y);
     let current_ground = ground_height_in_cell(cells, current_cell, current)?;
+    if let Some(spans) = cells.terrain().bridge_spans() {
+        let point = |cell| {
+            let (x, y) = cells.coord(cell);
+            (x as u16, y as u16)
+        };
+        let ground = |cell| i16::from(cells.ground_fields(cell).0 as i8);
+        let z = if on_bridge {
+            (current.z / GROUND_LEVEL_HEIGHT_LEPTONS) as i16
+        } else {
+            ground(current_cell)
+        };
+        if let Some(step) = spans.step(
+            point(current_cell),
+            point(head_cell),
+            z,
+            [ground(current_cell), ground(head_cell)],
+        ) {
+            return Ok(matches!(step, crate::map::bridge_spans::Step::Deck(_)));
+        }
+    }
     if !on_bridge && current_ground.wrapping_sub(head_ground) > 3 * GROUND_LEVEL_HEIGHT_LEPTONS {
         return Ok(cells.flags(cells.lookup_world(navigation.x, navigation.y)) & 0x100 != 0);
     }
@@ -531,6 +551,18 @@ pub(crate) fn target_get_target_coords(
     }
 }
 
+/// The ordered world point is independent of which deck is highest now.
+pub fn deck_destination(target: crate::sim::components::NavTargetRef) -> Option<DriveCoord> {
+    let crate::sim::components::NavTargetRef::Deck { rx, ry, level } = target else {
+        return None;
+    };
+    Some(DriveCoord::cell(
+        rx,
+        ry,
+        i32::from(level) * crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS,
+    ))
+}
+
 /// Foot4D8560/Techno705CA0, virtual+42C. An attacking object uses TarCom;
 /// another Foot prefers auxiliary NavCom, then NavCom. Without a retained
 /// target the raw Object+9C Location is returned, not its foundation center.
@@ -548,11 +580,17 @@ pub(crate) fn current_destination_coords(
     let target = if attacking {
         entities.attack_target_of(entity.stable_id())
     } else if !entity.category().is_structure() {
-        entity
-            .navigation
-            .nav_com_aux()
-            .or(entity.navigation.nav_com())
-            .map(TargetKind::from)
+        let nav = entity.navigation.nav_com();
+        let auxiliary = entity.navigation.nav_com_aux();
+        // Planning keeps a plain auxiliary cell even for a deck move.
+        // Use the ordered height when both refer to the same cell.
+        if let Some(dest) = nav
+            && auxiliary.is_none_or(|aux| TargetKind::from(aux) == TargetKind::from(dest))
+            && let Some(point) = deck_destination(dest)
+        {
+            return Some(point);
+        }
+        auxiliary.or(nav).map(TargetKind::from)
     } else {
         None
     };

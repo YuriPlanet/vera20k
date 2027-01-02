@@ -27,6 +27,10 @@ pub(super) fn deck_at(sim: &Simulation, cell: (u16, u16)) -> bool {
 
 /// The deck cells joined to the deck cell `cell`: its bridge's deck.
 fn deck_of(sim: &Simulation, cell: (u16, u16)) -> Vec<(u16, u16)> {
+    let spans = sim.resolved_terrain().and_then(|t| t.bridge_spans());
+    let bridge = spans
+        .and_then(|s| s.decks(cell).next_back())
+        .map(|d| d.section.span);
     let mut deck = vec![cell];
     let mut next = 0;
     while next < deck.len() && deck.len() < DECK_MOST {
@@ -37,6 +41,14 @@ fn deck_of(sim: &Simulation, cell: (u16, u16)) -> Vec<(u16, u16)> {
             let (Ok(nx), Ok(ny)) = (u16::try_from(nx), u16::try_from(ny)) else {
                 continue;
             };
+            if let Some(s) = spans
+                && match bridge {
+                    Some(id) => s.deck((nx, ny), id).is_none(),
+                    None => !s.column((nx, ny)).is_empty(),
+                }
+            {
+                continue;
+            }
             if !deck.contains(&(nx, ny)) && deck_at(sim, (nx, ny)) {
                 deck.push((nx, ny));
             }

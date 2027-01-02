@@ -284,6 +284,7 @@ impl ResolvedTerrainGrid {
                 width: 0,
                 height: 0,
                 cells: super::terrain_cells::TerrainCells::default(),
+                bridge_spans: None,
                 level_span: LevelSpan::of([]),
                 land_speed_costs: land_speed_cost_profiles(None),
                 overlay_passability: Default::default(),
@@ -1050,6 +1051,7 @@ impl ResolvedTerrainGrid {
             width,
             height,
             level_span,
+            bridge_spans: None,
             cells,
             land_speed_costs: land_speed_cost_profiles(None),
             overlay_passability: Default::default(),
@@ -1101,6 +1103,9 @@ impl ResolvedTerrainGrid {
                     grid.set_authored_high_bridge_deck(NativeCellIdentity::Real(index), deck);
                 }
             }
+        }
+        if let Ok(Some(spans)) = crate::map::bridge_spans::BridgeSpans::parse(&map.ini, &map.header) {
+            grid.install_bridge_spans(spans);
         }
         grid
     }

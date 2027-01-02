@@ -236,6 +236,31 @@ pub fn resolve_cell_transition_bridge_state(
     // The predicate owns the flag; the height function owns Z. Keeping them
     // separate is the native split, and it is why Z is recomputed here from the
     // post-transition flag rather than carried out of the transition arm.
+    if let Some(spans) = terrain.and_then(|t| t.bridge_spans()) {
+        use crate::map::bridge_spans::Step;
+        let level = if on_bridge_before {
+            i16::from(position.z())
+        } else {
+            src_cell.signed_level()
+        };
+        match spans.step(
+            src,
+            dst,
+            level,
+            [src_cell.signed_level(), dst_cell.signed_level()],
+        ) {
+            Some(Step::Deck(z)) => {
+                position.store_cell_level(z as u8, false);
+                return BridgeStateUpdate::Set;
+            }
+            Some(Step::Ground) => {
+                position.store_cell_level(dst_cell.ground_level, false);
+                return BridgeStateUpdate::Clear;
+            }
+            Some(Step::Blocked) => return BridgeStateUpdate::Unchanged,
+            None => {}
+        }
+    }
     let corrected_deck = terrain.and_then(|terrain| terrain.corrected_high_bridge_deck_level(dst));
     let update = cell_transition_bridge_update(src_cell, dst_cell, corrected_deck);
     let on_bridge_after = projected_on_bridge(on_bridge_before, update);

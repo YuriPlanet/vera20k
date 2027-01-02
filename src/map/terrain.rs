@@ -102,6 +102,9 @@ pub struct TacticalBridgeCell {
 pub trait TacticalCellLookup: std::fmt::Debug {
     fn cell_level(&self, rx: u16, ry: u16) -> Option<u8>;
     fn bridge_cell(&self, rx: u16, ry: u16) -> Option<TacticalBridgeCell>;
+    fn bridge_spans(&self) -> Option<&crate::map::bridge_spans::BridgeSpans> {
+        None
+    }
     fn corrected_bridge_base_level(&self, _rx: u16, _ry: u16) -> Option<u8> {
         None
     }
@@ -444,6 +447,31 @@ fn rounded_lookup_cell(rx: f32, ry: f32) -> Option<(u16, u16)> {
     Some((rx.round() as u16, ry.round() as u16))
 }
 
+/// Inverse of a deck's projected diamond, including the same fractional
+/// pixel convention as the tactical inverse. A single pixel may cover
+/// different map cells at different elevations.
+pub fn tactical_cell_at_level(point: (f32, f32), level: i16) -> Option<(u16, u16)> {
+    let (rx, ry) = tactical_iso_at_level(point, level);
+    rounded_lookup_cell(rx, ry)
+}
+
+fn tactical_iso_at_level((x, y): (f32, f32), level: i16) -> (f32, f32) {
+    screen_to_iso(x.floor(), y.floor() + f32::from(level) * HEIGHT_STEP)
+}
+
+/// Resolve the visible authored surface inside a cell already picked by
+/// the tactical inverse. Input is in world pixels after camera and zoom.
+pub fn tactical_deck_hit(
+    spans: &crate::map::bridge_spans::BridgeSpans,
+    cell: (u16, u16),
+    (x, y): (f32, f32),
+) -> Option<(crate::map::bridge_spans::Deck, (f32, f32))> {
+    spans.decks(cell).rev().find_map(|deck| {
+        let (rx, ry) = tactical_iso_at_level((x, y), deck.level);
+        (rounded_lookup_cell(rx, ry) == Some(cell)).then_some((deck, (rx, ry)))
+    })
+}
+
 fn apply_tactical_bridge_inverse(
     input_x: f32,
     input_y: f32,
@@ -460,6 +488,13 @@ fn apply_tactical_bridge_inverse(
         return None;
     }
 
+    if let Some(spans) = bridge_cells.bridge_spans()
+        && !spans.column((cell_rx, cell_ry)).is_empty()
+    {
+        // A lower span can be visible beyond the upper deck's footprint.
+        return tactical_deck_hit(spans, (cell_rx, cell_ry), (input_x, input_y))
+            .map(|(_, (rx, ry))| TacticalInverseResult::Cell { rx, ry });
+    }
     let dir2 = tactical_bridge_neighbor(bridge_cells, cell_rx, cell_ry, DIR_EAST);
     let dir4 = tactical_bridge_neighbor(bridge_cells, cell_rx, cell_ry, DIR_SOUTH);
     let dir0 = bridge

@@ -234,9 +234,29 @@ fn laser_follow(
             // The frozen weapon offset is an additional local offset.
             // A world-space correction alone stops matching once the hull
             // or turret changes direction.
+            // LaserRT's stored local FLH calls GetBurstFLH and then the
+            // weapon FLH only; GetSimpleFLH is excluded here. The live source
+            // in `laser_tracking_update` re-enters fire_coordinate/GetFLH, so
+            // a posture-less infantryman still gets its simple posture FLH.
             let use_elite = source.veterancy.rank() >= super::veterancy::RANK_ELITE_U16;
+            let is_infantry = source.category().is_infantry();
+            let is_deployed = is_infantry && source.is_deployed();
+            let is_prone =
+                is_infantry && source.infantry.as_ref().is_some_and(|inf| inf.is_prone());
             local_flh = (rules.phobos() && weapon_index >= 0)
-                .then(|| object.burst_flh(weapon_index, use_elite, frozen_burst_index))
+                .then(|| {
+                    if is_infantry {
+                        object.infantry_burst_flh(
+                            weapon_index,
+                            use_elite,
+                            frozen_burst_index,
+                            is_deployed,
+                            is_prone,
+                        )
+                    } else {
+                        object.burst_flh(weapon_index, use_elite, frozen_burst_index)
+                    }
+                })
                 .flatten()
                 .unwrap_or_else(|| {
                     super::combat_weapon::get_weapon_record(

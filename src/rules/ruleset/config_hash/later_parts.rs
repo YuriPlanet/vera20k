@@ -394,6 +394,17 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
         ],
         fold: fold_phobos_warhead_extensions,
     },
+    DigestPart {
+        tag: "phobos-infantry-flh-v1",
+        under: 0x8C50_A6B2,
+        keys: &[
+            "PronePrimaryFireFLH",
+            "ProneSecondaryFireFLH",
+            "DeployedPrimaryFireFLH",
+            "DeployedSecondaryFireFLH",
+        ],
+        fold: fold_phobos_infantry_flh,
+    },
 ];
 
 /// Older rules with ordinary turrets can have allocated but empty voice
@@ -1178,6 +1189,23 @@ fn warhead_extension_is_default(wh: &crate::rules::warhead_type::WarheadType) ->
         && wh.penetrates_transport_fatal_rate == 0.0
         && wh.penetrates_transport_damage_multiplier == 1.0
         && !wh.penetrates_transport_damage_all
+}
+
+/// Phobos `InfantryTypeExt` prone/deployed simple and per-burst FLH overrides.
+fn fold_phobos_infantry_flh(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let mut entries = Vec::new();
+    for object in &rules.object_list {
+        if let Some(flh) = object.infantry_phobos_flh() {
+            entries.push((object.id.to_ascii_uppercase(), flh));
+        }
+    }
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    if !entries.is_empty() {
+        entries.hash(hasher);
+    }
 }
 
 /// The hasher a [`DigestPart`] folds into. The part's tag goes in before its
