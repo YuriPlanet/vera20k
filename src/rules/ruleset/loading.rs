@@ -2575,12 +2575,7 @@ fn parse_projectile_types(
         .iter()
         .position(|projectile| projectile.id.eq_ignore_ascii_case("<none>"))
         .map(|index| ProjectileHandle(index as u32));
-    let empty = IniFile::from_str("[<none>]\n__empty=1\n");
-    let default_projectile_fallback = ProjectileType::from_ini_section(
-        "<none>",
-        empty.section("<none>").expect("empty <none> section"),
-        None,
-    );
+    let default_projectile_fallback = ProjectileType::constructor_default("<none>");
 
     (
         projectiles,
