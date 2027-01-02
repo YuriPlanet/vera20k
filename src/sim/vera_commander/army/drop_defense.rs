@@ -6,6 +6,7 @@ enum Priority {
     Missile,
     Aircraft,
     Parachute,
+    Enduring,
 }
 
 // A shot that can finish a plane beats spreading damage. At comparable
@@ -26,48 +27,7 @@ fn descending(sim: &Simulation, e: &Seen) -> bool {
             .is_some_and(|u| u.is_falling_down() && u.is_parachuted())
 }
 
-fn volley(
-    sim: &Simulation,
-    rules: &RuleSet,
-    gun: &Own,
-    target: &Seen,
-    armor: usize,
-) -> Option<i64> {
-    use crate::sim::combat::{TargetKind, combat_weapon};
-    let ent = sim.entities().get(gun.id)?;
-    let ty = sim.interner().object_type(gun.type_id, rules)?;
-    let mission = sim.entities().mission(gun.id)?;
-    let facts = combat_weapon::attacker_facts(ent, mission, ty);
-    let (_, choice) = combat_weapon::select_weapon_against_in_query(
-        rules,
-        ent,
-        ty,
-        &facts,
-        Some(&TargetKind::Entity(target.id)),
-        sim.entities(),
-        sim.terrain_objects(),
-        sim.overlay_grid(),
-        sim.session().binary_frame(),
-        sim.interner(),
-        sim.resolved_terrain()
-            .map(crate::map::resolved_terrain::NativeCellQuery::canonical)
-            .as_ref(),
-        Some(sim.house_alliances()),
-    )?;
-    let w = choice?.weapon;
-    let d = i64::from(distance_sq(gun.cell, target.cell)) * 256 * 256;
-    if w.never_use
-        || w.damage <= 0
-        || w.range_leptons <= 0
-        || d > i64::from(w.range_leptons).pow(2)
-        || d < i64::from(w.minimum_range_leptons.max(0)).pow(2)
-    {
-        return None;
-    }
-    let verses = *rules.weapon_warhead(w)?.verses_f64.get(armor)?;
-    let shot = (f64::from(w.damage) * verses) as i64;
-    (shot > 0).then(|| shot.saturating_mul(i64::from(w.burst.max(1))))
-}
+use super::exchange::volley;
 
 pub(super) fn direct(
     sim: &Simulation,
@@ -128,6 +88,8 @@ pub(super) fn direct(
     if air.len() < 2 && !air.iter().any(|(_, _, p, _)| *p == Priority::Parachute) {
         return;
     }
+    let mut arcs = Vec::new();
+    let mut combined = std::collections::BTreeMap::<u64, i64>::new();
     for gun in view
         .own
         .iter()
@@ -164,37 +126,60 @@ pub(super) fn direct(
         {
             continue;
         }
-        let mut in_drop = false;
-        let mut planes = 0;
-        let best = air
-            .iter()
-            .filter_map(|&(e, victim, priority, empty)| {
-                let d = distance_sq(gun.cell, e.cell);
-                if d > p.air_range.saturating_pow(2) || p.vs_air[victim.armor] <= 0 {
+        let mut list = Vec::new();
+        for &(e, victim, priority, empty) in &air {
+            let d = distance_sq(gun.cell, e.cell);
+            if d > p.air_range.saturating_pow(2) || p.vs_air[victim.armor] <= 0 {
+                continue;
+            }
+            let Some(damage) = volley(sim, rules, gun, e, victim.armor) else {
+                continue;
+            };
+            let total = combined.entry(e.id).or_default();
+            *total = total.saturating_add(damage);
+            list.push((e, victim, priority, empty, d, damage));
+        }
+        if !list.is_empty() {
+            arcs.push((gun, p, current, list));
+        }
+    }
+    // A single aircraft still belongs to engine acquisition. During a
+    // drop, compare a sustained threat with what the entire battery can kill.
+    for (gun, p, current, list) in arcs {
+        let in_drop = list.iter().any(|t| t.2 == Priority::Parachute);
+        if !in_drop && list.iter().filter(|t| t.2 == Priority::Aircraft).count() < 2 {
+            continue;
+        }
+        let best = list
+            .into_iter()
+            .filter_map(|(e, victim, priority, empty, d, damage)| {
+                let hp = orders.budget.left(e);
+                if hp <= 0 {
                     return None;
                 }
-                let damage = volley(sim, rules, gun, e, victim.armor)?;
-                in_drop |= priority == Priority::Parachute;
-                planes += usize::from(priority == Priority::Aircraft);
+                let priority = if priority == Priority::Aircraft
+                    && !victim.airport_bound
+                    && in_drop
+                    && hp > combined[&e.id].saturating_mul(2)
+                    && d > 4
+                {
+                    Priority::Enduring
+                } else {
+                    priority
+                };
                 Some((
                     priority,
-                    effort(e.hp, damage, empty),
+                    effort(hp as i32, damage, empty),
                     current != Some(e.id),
                     d,
                     e.id,
+                    damage,
                 ))
             })
             .min();
-        // A lone plane with no drop still belongs to engine acquisition.
-        if !in_drop && planes < 2 {
-            continue;
-        }
-        let Some((priority, _, _, _, target_id)) = best else {
+        let Some((priority, _, _, _, target_id, damage)) = best else {
             continue;
         };
-        if current == Some(target_id) {
-            continue;
-        }
         // A dual-purpose gun can already be repelling a ground attack.
         if priority != Priority::Missile
             && p.hits_ground()
@@ -205,6 +190,10 @@ pub(super) fn direct(
                     })
             })
         {
+            continue;
+        }
+        orders.budget.reserve(gun.id, target_id, damage);
+        if current == Some(target_id) {
             continue;
         }
         orders.push([Command::Attack {
@@ -277,6 +266,31 @@ fn stationary_guns_finish_aircraft_before_drops_and_break_ties_by_payload() {
             .set_for_test(Some(crate::sim::combat::TargetKind::Entity(victim)));
         assert_eq!(target(&raid), Some(rocket), "incoming missile at {tower}");
         let mut flight = sim.clone();
+        let mut siege = sim.clone();
+        let heavy = siege
+            .spawn_object("ZEP", "Americans", 41, 36, 0, r)
+            .unwrap();
+        siege
+            .entities_mut_for_test()
+            .get_mut(heavy)
+            .unwrap()
+            .position
+            .put_z(1200);
+        assert_eq!(
+            target(&siege),
+            Some(victim),
+            "clear the drop before a durable flier at {tower}"
+        );
+        siege
+            .entities_mut_for_test()
+            .health_mut(heavy)
+            .unwrap()
+            .set_for_test(1);
+        assert_eq!(
+            target(&siege),
+            Some(heavy),
+            "finish a crippled flier at {tower}"
+        );
         let plane = flight
             .spawn_object("ORCA", "Americans", 38, 36, 0, r)
             .unwrap();
