@@ -29,8 +29,27 @@ class WasmBuildTests(unittest.TestCase):
             package_host(network, output, True)
             self.assertIn("import './network.js';", (output / 'host.js').read_text())
             self.assertTrue((output / 'lobby.js').is_file())
-            self.assertIn('Online play can share selected maps;',
-                          (output / 'index.html').read_text(encoding='utf-8'))
+            page = (output / 'index.html').read_text(encoding='utf-8')
+            self.assertIn('Online play can share selected maps and their previews', page)
+            referenced = set(re.findall(r'\./(assets/[^"\')]+)', page))
+            self.assertTrue(referenced)
+            expected_assets = {
+                'assets/hero.webp', 'assets/logo.webp', 'assets/yuriplanet.svg',
+                'assets/fonts/chakra-petch-700-latin.woff2',
+                'assets/fonts/chakra-petch-700-latin-ext.woff2',
+                'assets/fonts/chakra-petch-OFL.txt',
+                'assets/fonts/ibm-plex-sans-latin.woff2',
+                'assets/fonts/ibm-plex-sans-latin-ext.woff2',
+                'assets/fonts/ibm-plex-sans-OFL.txt',
+                'assets/fonts/jetbrains-mono-500.woff2',
+                'assets/fonts/jetbrains-mono-OFL.txt',
+            }
+            self.assertTrue(referenced <= expected_assets, referenced - expected_assets)
+            for asset in sorted(expected_assets):
+                self.assertTrue((output / asset).is_file(), asset)
+            self.assertFalse(any(p.name.startswith('.') for p in (output / 'assets').rglob('*')))
+            host_js = (output / 'host.js').read_text(encoding='utf-8')
+            self.assertIn('try {\n    await init();\n    if (engine.initThreadPool) {', host_js)
             self.assertFalse((output / 'lan_rtc.js').exists())
             package_host(network, output, True, lan=True)
             self.assertIn("import './lan_rtc.js';", (output / 'host.js').read_text())

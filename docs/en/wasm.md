@@ -86,17 +86,20 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory target/wasm-dist
 ```
 
 Open `http://localhost:8000` in a browser with WebGPU or WebGL2. The page
-requires a secure context (HTTPS or localhost). Select an extracted retail
-Yuri's Revenge resource folder, then click Start. The single-player host reads these files locally.
-Online play can share the selected map through the existing map-transfer protocol, while other retail
-assets stay local. Audio is prepared in that click to satisfy browser autoplay
+requires a secure context (HTTPS or localhost). Select the Yuri's Revenge folder
+that directly contains both `ra2.mix` and `ra2md.mix`. Do not select a parent
+library. The launcher checks for these archives at the root before it opens
+subfolders. Browsers with only a directory input provide the file list up front.
+Click Play game to copy game resources. An online host can share the selected map
+and its preview with the room. Other game resources stay on this device.
+Audio is prepared in that click to satisfy browser autoplay
 policy. At each start the page copies the chosen files into its origin private
 file system and the engine reads them from there as the game asks
 ([Game files](#game-files)), so an installation needs as much free disk space
 and no more memory than the game uses.
 
 The host installs `Maps/Arctic_Circle_16_Ice_Passages.map` into the browser
-profile on first use. Serve the `Maps/` folder beside the page. Players' edits
+profile on first use. Serve the `Maps/` and `assets/` folders beside the page. Players' edits
 and deletions persist across visits.
 
 The host restores and queues settings/save writes in IndexedDB for this origin.
@@ -109,10 +112,16 @@ and keeps only the latest closed diagnostic replay segment in a separate Indexed
 database on this origin. Download the latest from **Local diagnostic replays**;
 these files are never restored into the engine or uploaded. Normal exit waits
 for both queues. A custom host that does not register a replay callback discards
-these segments. The copied retail files are replaced at each start. Where the
-browser has the File System Access API (Chrome, Edge), the launcher keeps a read
-handle to the chosen folder in a separate `vera20k-wasm-launcher` database and
-offers one-click Continue on the next visit; other browsers ask for the folder again.
+these segments. The copied retail files are replaced at each start.
+
+On browsers that support the File System Access API, **Remember this folder on
+this device** saves a read handle in a separate `vera20k-wasm-launcher` database.
+This is optional. Continue checks the browser's permission again. Shortcuts
+saved automatically by older versions are retired without opening the folder.
+**Forget folder and clear copies…** removes the shortcut and imported game files
+for this site after confirmation. It keeps the installation, saves, settings,
+remembered account and replays. To revoke access to a folder, remove its
+permission in the browser's site settings.
 
 ## Multi-threaded build (experimental)
 

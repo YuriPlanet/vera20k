@@ -86,6 +86,11 @@ impl<'a> Orders<'a> {
         &self.groups
     }
 
+    /// Flush the army commands but keep reservations for reactor staffing.
+    pub(crate) fn take_groups(&mut self) -> Vec<Vec<CommandEnvelope>> {
+        std::mem::take(&mut self.groups)
+    }
+
     pub(crate) fn into_groups(self) -> Vec<Vec<CommandEnvelope>> {
         self.groups
     }

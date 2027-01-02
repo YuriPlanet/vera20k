@@ -160,19 +160,23 @@ fn island_factories_caps_war_factories_only_where_no_land_way_is_known() {
     }
 }
 
-/// With two war factories standing and money to spare, VERA AI plans a
-/// third on a land map; on an island, none.
+/// A connected front needs a field army before the third factory.
+/// An island keeps its two-factory cap even with that army.
 #[test]
 fn on_an_island_vera_ai_plans_no_third_war_factory() {
     let rules = island_rules();
     let yard = rules.building_type_index("GACNST").unwrap();
     let weap = rules.building_type_index("GAWEAP").unwrap();
-    let planned = |island: bool| {
+    let planned = |island: bool, tanks: u16| {
         let (mut sim, owner, _) = island_arena(&rules, AiProfile::Adaptive, 100_000, Some(island));
         sim.spawn_object("GAWEAP", "Russians", 26, 32, 0, &rules)
             .unwrap();
         sim.spawn_object("GAWEAP", "Russians", 14, 32, 0, &rules)
             .unwrap();
+        for offset in 0..tanks {
+            sim.spawn_object("MTNK", "Russians", 20 + offset, 38, 0, &rules)
+                .unwrap();
+        }
         sim.houses
             .get_mut(&owner)
             .unwrap()
@@ -190,8 +194,10 @@ fn on_an_island_vera_ai_plans_no_third_war_factory() {
             .filter(|node| node.type_or_control == weap)
             .count()
     };
-    assert_eq!(planned(false), 3, "a land map: a third war factory");
-    assert_eq!(planned(true), 2, "an island: two in all");
+    assert_eq!(planned(false, 0), 2, "cash alone cannot defend the base");
+    assert_eq!(planned(false, 3), 2, "rebuild the field army first");
+    assert_eq!(planned(false, 4), 3, "a land map: a third war factory");
+    assert_eq!(planned(true, 4), 2, "an island: two in all");
 }
 
 #[test]

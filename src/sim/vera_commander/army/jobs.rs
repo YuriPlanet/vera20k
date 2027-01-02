@@ -9,6 +9,7 @@ pub(super) enum Job {
     Raid,
     Service,
     Conversion,
+    Power,
     Recycling,
     Curtain,
     Rescue,

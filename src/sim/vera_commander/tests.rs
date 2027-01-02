@@ -6822,3 +6822,26 @@ fn a_structure_order_from_the_commander_requests_automatic_placement() {
     assert_eq!(order.type_id, type_id);
     assert!(order.commander_order);
 }
+
+#[test]
+fn a_profitable_third_field_waits_for_radar_and_lab() {
+    let rules = field_tech_rules(1000);
+    let (mut sim, owner) = field_arena(&rules, &[(31, 31), (20, 42)], &[(31, 35), (8, 24)]);
+    sim.session_mut_for_test().set_binary_frame_for_test(3600);
+    sim.houses_mut_for_test().get_mut(&owner).unwrap()
+        .economy_mut_for_test().set_credits_for_test(5000);
+    let tuning = BrainTuning {
+        next_gen: true, smart_macro: true, radar_frames: 15000, lab_frames: 15000,
+        refinery_at_ore: true, refineries_per_field: true, refinery_needs_ore: true,
+        ..Default::default()
+    };
+    for wanted in ["GARADR", "LAB", "GAREFN"] {
+        let profiles = model::Profiles::new(sim.interner(), &rules);
+        let mut state = CommanderState::default();
+        think(&sim, &rules, &profiles, &tuning, owner, &mut state, Dice::new(1), true);
+        assert_eq!(state.wanted_building, rules.building_type_index(wanted), "{wanted}");
+        if wanted != "GAREFN" {
+            sim.spawn_object(wanted, "Russians", if wanted == "LAB" {12} else {16}, 24, 0, &rules).unwrap();
+        }
+    }
+}
