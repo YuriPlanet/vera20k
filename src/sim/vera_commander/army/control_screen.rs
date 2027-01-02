@@ -10,6 +10,20 @@ fn dominant(friends: usize, controllers: usize, force: i64, opposition: i64) -> 
     friends >= controllers.saturating_mul(4).max(6) && force > 3 * opposition.max(0)
 }
 
+// Allow for a full command interval of movement. A loaded vehicle
+// needs room to turn before it exposes its passengers to capture.
+fn buffer(speed: i32, loaded: bool) -> i32 {
+    let step = vera20k_util::util::fixed_math::ra2_speed_to_leptons_per_frame(speed);
+    (step.saturating_mul(30).saturating_add(255) / 256).clamp(1, 4) + i32::from(loaded)
+}
+
+#[test]
+fn a_faster_or_loaded_unit_needs_room_to_turn() {
+    assert!(buffer(8, false) > buffer(3, false));
+    assert!(buffer(5, true) > buffer(5, false));
+    assert!(!dominant(8, 3, 9000, 1000));
+}
+
 fn weight(p: &Profile, hp: i32) -> i64 {
     i64::from(p.cost.max(1)) * i64::from(hp.max(0)) / i64::from(p.hp.max(1))
 }
@@ -86,7 +100,8 @@ pub(super) fn screen(
                 .unwrap_or(i32::MAX)
         };
         let gap = margin(u.cell);
-        if gap > 3 {
+        let stop = buffer(p.speed, u.passengers > 0);
+        if gap > stop + 2 {
             continue;
         }
         let mut friends = 0;
@@ -123,13 +138,22 @@ pub(super) fn screen(
                     .map(|t| weight(t, e.hp))
             })
             .sum();
-        if dominant(friends, danger.len(), strength, opposition) {
+        // One multi-link controller can turn several of the first
+        // vehicles. Count the exposed slots before committing the wave.
+        let capacity = danger.iter().filter(|(e, r)| {
+            distance_sq(u.cell, e.cell) <= (r + stop + 2).pow(2)
+        }).map(|(e, _)| {
+            sim.entities().get(e.id).and_then(|a| a.capture_manager())
+                .map_or(1, |m| m.max_control().clamp(1, 32) as usize)
+        }).sum();
+        if dominant(friends, capacity, strength, opposition) {
             continue;
         }
         // The controller may have walked up during a previous attack.
         // A new attack order can chase a moving target, so only take a
         // legal shot from here, and keep a cell clear for its next step.
-        if gap <= 1 {
+        if gap <= stop && (gap <= 1 || !danger.iter().any(|(e, _)|
+            tactics::can_fire_now(sim, rules, u.id, e.id))) {
             let Some(reach) = reach_of(sim, profiles, u) else {
                 continue;
             };
@@ -160,7 +184,7 @@ pub(super) fn screen(
                 })
                 .max_by_key(|&at| {
                     (
-                        margin(at).min(3),
+                        margin(at).min(stop + 2),
                         -distance_sq(at, u.cell),
                         -distance_sq(at, view.base_center),
                     )
