@@ -38,6 +38,7 @@ Thumbs.db
 !tools/telemetry-dashboard/vendor/THREE-LICENSE.txt
 !/LICENSES/*.txt
 !/src/render/fonts/*.txt
+!/tools/wasm/assets/fonts/*.txt
 !/src/i18n/vera20k.*.subtitles.txt
 !/src/i18n/vera20k.*.builtin-subtitles-*.txt
 !.github/release/macos/requirements.txt

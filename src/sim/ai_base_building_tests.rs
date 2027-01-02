@@ -589,20 +589,30 @@ fn node_state(sim: &Simulation, owner: InternedId) -> Vec<((i16, i16), i32)> {
 }
 
 #[test]
-fn only_an_opening_placement_wakes_the_adaptive_commander() {
-    for (frame, expected) in [(3599, 3599), (3600, 3620)] {
+fn opening_or_requested_placements_wake_the_adaptive_commander() {
+    for (frame, requested, expected) in [(3599, false, 3599), (3600, false, 3620), (3600, true, 3600)] {
         let (mut sim, rules, owner, yard, product) = exit_fixture();
         sim.session.set_binary_frame_for_test(frame);
         let house = sim.houses.get_mut(&owner).unwrap();
         house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
         house.play_ai_profile(crate::rules::vera_ai::AiProfile::Adaptive, &rules, 0, 0);
-        house.vera_commander_mut().unwrap().next_think = 3620;
+        let state = house.vera_commander_mut().unwrap();
+        state.next_think = 3620;
+        if requested {
+            state.wanted_building = rules.building_type_index("PLAIN");
+        }
         let mut effects = crate::sim::world::FrameEffects::default();
         assert_eq!(
             exit_building(&mut sim, &rules, yard, product, None, &mut effects),
             BuildingExit::Placed
         );
         assert_eq!(sim.houses[&owner].vera_commander().unwrap().next_think, expected);
+        let pending = |sim: &Simulation| request_just_placed(
+            &sim.session, &sim.houses[&owner], &sim.substrate, &sim.interner, &rules,
+        );
+        assert_eq!(pending(&sim), requested);
+        sim.session.set_binary_frame_for_test(frame + 1);
+        assert!(!pending(&sim));
     }
 }
 
@@ -851,16 +861,22 @@ fn ares_power_plants_fall_back_to_the_first_candidate_without_a_draw() {
 
 /// Rules with a yard and one war factory type, `extra` appended.
 fn war_factory_rules(extra: &str) -> RuleSet {
+    war_factory_tech_rules(extra, None)
+}
+
+fn war_factory_tech_rules(extra: &str, lab_level: Option<i32>) -> RuleSet {
+    let tech = lab_level.map_or("", |_| "BuildTech=BARR");
+    let unlock = lab_level.map(|level| format!("TechLevel={level}\nPrerequisite=POWR")).unwrap_or_default();
     RuleSet::from_ini_with_fixed_art_for_test(
         &IniFile::from_str(&format!(
-            "[AI]\nBuildConst=YARD\nBuildWeapons=WEAP\n\
+            "[AI]\nBuildConst=YARD\nBuildWeapons=WEAP\n{tech}\n\
              [Countries]\n0=Americans\n[Americans]\nSide=Allied\n\
              [InfantryTypes]\n[AircraftTypes]\n[VehicleTypes]\n\
              [BuildingTypes]\n0=YARD\n1=WEAP\n2=POWR\n3=BARR\n\
-             [YARD]\nStrength=1000\nConstructionYard=yes\nOwner=Americans\n\
+             [YARD]\nStrength=1000\nConstructionYard=yes\nFactory=BuildingType\nOwner=Americans\n\
              [WEAP]\nStrength=1000\nFactory=UnitType\nOwner=Americans\nTechLevel=1\n{extra}\n\
              [POWR]\nStrength=1000\nOwner=Americans\n\
-             [BARR]\nStrength=1000\nOwner=Americans\n\
+             [BARR]\nStrength=1000\nOwner=Americans\n{unlock}\n\
              [Clear]\nBuildable=yes\n"
         )),
         &IniFile::from_str(
@@ -880,6 +896,16 @@ fn war_factories_planned(
     profile: crate::rules::vera_ai::AiProfile,
     credits: i32,
 ) -> usize {
+    planned_with_existing(rules, profile, credits, 1, false)
+}
+
+fn planned_with_existing(
+    rules: &RuleSet,
+    profile: crate::rules::vera_ai::AiProfile,
+    credits: i32,
+    factories: i32,
+    lab: bool,
+) -> usize {
     let mut sim = Simulation::new();
     crate::sim::arena_fixture::flat_ground(&mut sim, rules);
     sim.session
@@ -892,19 +918,22 @@ fn war_factories_planned(
     sim.houses.register(house);
     sim.spawn_object("YARD", "AIHouse", 12, 12, 0, rules)
         .unwrap();
-    sim.spawn_object("WEAP", "AIHouse", 16, 16, 0, rules)
-        .unwrap();
+    if lab {
+        sim.spawn_object("BARR", "AIHouse", 12, 20, 0, rules).unwrap();
+    }
     let weap = rules.building_type_index("WEAP").unwrap();
-    sim.houses
-        .get_mut(&owner)
-        .unwrap()
-        .base_plan_mut()
-        .set_nodes_for_test(vec![BasePlanNode {
+    let mut nodes = Vec::new();
+    for n in 0..factories {
+        let x = 16 + 4 * n;
+        sim.spawn_object("WEAP", "AIHouse", x as u16, 16, 0, rules).unwrap();
+        nodes.push(BasePlanNode {
             type_or_control: weap,
-            packed_cell: pack_base_plan_cell(16, 16),
+            packed_cell: pack_base_plan_cell(x, 16),
             filled: true,
             retry_count: 0,
-        }]);
+        });
+    }
+    sim.houses.get_mut(&owner).unwrap().base_plan_mut().set_nodes_for_test(nodes);
     choose_building(
         sim.playfield_bounds(),
         sim.playfield_size_height(),
@@ -935,6 +964,16 @@ fn war_factories_planned(
         .iter()
         .filter(|node| node.type_or_control == weap)
         .count()
+}
+
+#[test]
+fn a_third_war_factory_waits_only_for_a_supported_tech_path() {
+    use crate::rules::vera_ai::AiProfile;
+    let profile = AiProfile::Adaptive;
+    for (level, built, count) in [(1, false, 2), (1, true, 3), (-1, false, 3), (0, false, 3)] {
+        let rules = war_factory_tech_rules("", (level != 0).then_some(level));
+        assert_eq!(planned_with_existing(&rules, profile, 30000, 2, built), count, "{level} {built}");
+    }
 }
 
 /// VERA improvement: a VERA AI house that holds `ExtraFactoryCredits=` plans

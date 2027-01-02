@@ -1752,7 +1752,14 @@ fn growth_page_rows(used: u32, limit: u32) -> u32 {
     if limit > GROWTH_PAGE_SIZE || !limit.is_power_of_two() {
         limit
     } else {
-        used.max(256).next_power_of_two().min(limit)
+        // On Horizon (Switch), start growth pages at 2048 rows (8 MiB for
+        // R8Uint 4096x2048) to avoid repeated 256->512->1024->2048 texture
+        // reallocations and GPU copy_rows flushes during early-match growth.
+        #[cfg(target_os = "horizon")]
+        let min_rows = 2048;
+        #[cfg(not(target_os = "horizon"))]
+        let min_rows = 256;
+        used.max(min_rows).next_power_of_two().min(limit)
     }
 }
 

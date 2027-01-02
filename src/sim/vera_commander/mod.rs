@@ -1154,6 +1154,13 @@ fn think_with_cache(
     if controls_forces && tuning.next_gen && !tuning.turtle && (tuning.multi_tactics || tuning.air_drops) {
         orders.begin_jobs(&state.army, &view);
     }
+    let advance_power = if controls_forces && tuning.next_gen && tuning.fill_bio_reactors
+        && tuning.power_margin && !module_claims(sim.houses(), sim.ext_modules(), owner,
+            vera20k_wasm_ext_abi::DOMAIN_ABILITIES)
+    {
+        army::prepare_power(sim, rules, &mut view, profiles, tuning, &mut state.army,
+            &mut orders, &roster, &mut log)
+    } else { None };
     // Reserve conversion recruits before routine recycling and guard
     // selection. A wounded recruit has the same conversion value.
     let batch = if plans_strategy && tuning.multi_tactics {
@@ -1240,7 +1247,7 @@ fn think_with_cache(
     army::captured_sites::sell_captures(
         sim, rules, &view, profiles, &mut state.army, &mut orders, sell_captures,
     );
-    let mut groups = orders.into_groups();
+    let mut groups = orders.take_groups();
     // Where its harvesters mine, weighed for each trip (`HarvesterRoute=`).
     // Nothing commits it yet to open a way it cannot drive.
     if controls_forces && tuning.harvester_route {
@@ -1529,7 +1536,20 @@ fn think_with_cache(
         }
     }
     let committed_mcv = has_mcv || mcv_owed.is_some();
-    let expansion_ready = expand_early
+    // Defer discretionary expansion on a working land economy. Still
+    // replace a lost yard and secure new ore when local fields run out.
+    let rebuild_line = tuning.next_gen && tuning.smart_macro
+        && has_yard && factories.war_factories > 0 && refineries >= REFINERIES_FIRST
+        && !slave_miner_economy
+        && ((land_reach && production::rebuilding_line(&view, profiles, yard_count as usize)
+            && production::can_reinforce(sim, rules, profiles, &roster, false))
+            || (factories.naval_yards > 0 && production::rebuilding_fleet(sim, &view, profiles)
+                && production::can_reinforce(sim, rules, profiles, &roster, true)))
+        && army::strategy::income_active(&view, sim, rules, profiles, &state.army.strategy)
+        && view.own.iter().any(|u| u.kind.building()
+            && profiles.get(u.type_id).is_some_and(|p| p.refinery)
+            && army::expand::count_ore_near(sim, u.cell, 16) >= 12);
+    let expansion_ready = expand_early && !rebuild_line
         && army::expand::early_expansion(
             frame,
             refineries,
@@ -1608,7 +1628,7 @@ fn think_with_cache(
         && transports < tuning.ferry_transports.max(1);
     let wants_mcv = early_mcv || have_lift
         || (!has_yard && !committed_mcv)
-        || (tuning.expand_bases
+        || (tuning.expand_bases && !rebuild_line
             && army::expand::wants_expansion_mcv(
                 sim,
                 &view,
@@ -1908,10 +1928,6 @@ fn think_with_cache(
                 money >= LAB_CREDITS
             }
     };
-    // Once the opening economy can pay for technology and still
-    // finance a defense, spare cash need not wait for another factory.
-    let funded = tuning.next_gen && tuning.smart_macro && land_reach
-        && money >= 2 * LAB_CREDITS && tech_time(0);
     let (wants_radar, wants_lab) = if land_reach {
         // A protected economy can race to the lab. Fortifications and
         // aircraft are also reasons to unlock specialist counters early.
@@ -2031,6 +2047,37 @@ fn think_with_cache(
             && !mobile_refinery_in_production
             && field_target() > refineries
     };
+    // Once two delivery points have a working income, spend the next
+    // building slot on the next legal unlock. Construction draws money
+    // over time, so a low cash balance between deliveries is normal.
+    let opening_tech = || {
+        if !tuning.next_gen || !tuning.smart_macro || factories.war_factories == 0
+            || refineries < first_refineries
+        {
+            return None;
+        }
+        // A cut-off base needs a route off its island before pursuing
+        // technology. If no yard is legal here, still try the next unlock.
+        if !land_reach && factories.naval_yards == 0
+            && let Some(index) = tech()
+            && rules.building_type_at(index).is_some_and(|ty| ty.naval)
+        {
+            return Some(index);
+        }
+        let income = !slave_miner_economy && harvesters >= REFINERIES_FIRST && !situation.income_inactive;
+        let index = wanted_building_with_context(
+            sim, rules, &view, profiles, Some(&roster),
+            false, true, true, false, false, factories.airfields,
+        )?;
+        let ty = rules.building_type_at(index)?;
+        let unlock = rules.build_radar_types.iter().chain(&rules.build_tech_types)
+            .any(|name| name.eq_ignore_ascii_case(&ty.id));
+        let funded = money >= 2 * LAB_CREDITS && sim.cost_of(owner, ty, rules) <= money - LAB_CREDITS;
+        // Even between loads, prefer this unlock over another fixed
+        // refinery. The landing and income recovery paths run separately.
+        let expanding = !slave_miner_economy && refinery().is_some();
+        (unlock && (income || funded || expanding)).then_some(index)
+    };
     let wanted_before = state.wanted_building;
     // Spare power (`PowerMargin=`): a power plant first while on low power,
     // else ahead of the rest once the base has its war factory and
@@ -2062,8 +2109,6 @@ fn think_with_cache(
             owner,
             vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
         ) {
-        let mut orders = army::Orders::new(owner, sim.session().tick(), frame)
-            .with_commander_control(tuning.commander_control);
         let power = army::fill_bio_reactors(
             sim,
             rules,
@@ -2092,13 +2137,13 @@ fn think_with_cache(
             )
         };
         let mut covered = false;
-        if let Some(need) = power
+        if let Some(need) = power.or(advance_power)
             && tuning.next_gen && factories.barracks > 0
             && !situation.wants_engineer && !situation.repair_engineer && !situation.wants_spy
             && situation.detector.is_none()
             && !matches!(situation.approach, Approach::LastStand | Approach::Defend)
             && let Some((index, ty, enough)) =
-                army::train_for_power(sim, rules, &view, &state.army, need, recruits())
+                army::train_for_power(sim, rules, &view, &state.army, need, recruits(), power.is_none())
             && can_train_for_power(money, construction_reserve, sim.cost_of(owner, ty, rules))
         {
             let pending = sim.production().factories().holders_insertion_ordered()
@@ -2394,23 +2439,10 @@ fn think_with_cache(
         .or_else(|| {
         if refineries >= first_refineries && (tuning.smart_macro || money >= TECH_FIRST_CREDITS) {
             power_plant(false)
+                .or_else(opening_tech)
                 .or_else(|| field_first().then(refinery).flatten())
                 .or_else(extend_navy)
                 .or(mcv_prerequisite)
-                .or_else(|| {
-                    if !funded {
-                        return None;
-                    }
-                    let index = wanted_building_with_context(
-                        sim, rules, &view, profiles, Some(&roster),
-                        false, true, tuning.smart_macro, false, false, factories.airfields,
-                    )?;
-                    let ty = rules.building_type_at(index)?;
-                    let unlock = rules.build_radar_types.iter().chain(&rules.build_tech_types)
-                        .any(|name| name.eq_ignore_ascii_case(&ty.id));
-                    (unlock && sim.cost_of(owner, ty, rules) <= money - LAB_CREDITS)
-                        .then_some(index)
-                })
                 .or_else(oil_post)
                 .or_else(|| {
                     if !tuning.next_gen || !tuning.smart_macro || !econ_ready

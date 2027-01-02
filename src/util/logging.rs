@@ -47,6 +47,23 @@ use log::{Level, LevelFilter, Log, Metadata, Record};
 /// another thread's panic.
 static PANIC_ACTIVE_COUNT: AtomicUsize = AtomicUsize::new(0);
 /// Only the first panic writes the retail-compatible root `except.txt`.
+/// On Horizon (Switch), verbose SD-card info logging and periodic diagnostic
+/// scans default to off to avoid SD I/O jitter; players can enable them in
+/// Options -> Experimental (`[VERA] DiagnosticLogs=yes`). Warnings and errors
+/// always remain enabled.
+#[cfg(target_os = "horizon")]
+static HORIZON_DIAGNOSTIC_LOGS: AtomicBool = AtomicBool::new(false);
+
+#[cfg(target_os = "horizon")]
+pub fn set_horizon_diagnostic_logs(enabled: bool) {
+    HORIZON_DIAGNOSTIC_LOGS.store(enabled, Ordering::Relaxed);
+}
+
+#[cfg(target_os = "horizon")]
+pub fn horizon_diagnostic_logs_enabled() -> bool {
+    HORIZON_DIAGNOSTIC_LOGS.load(Ordering::Relaxed)
+}
+
 static FIRST_PANIC_CLAIMED: AtomicBool = AtomicBool::new(false);
 /// Held by the main game once it takes `ra2.lock`; cleared before a restart
 /// spawns the next copy.
@@ -1662,10 +1679,18 @@ fn canonical_target(target: &str) -> std::borrow::Cow<'_, str> {
 
 impl Log for Logger {
     fn enabled(&self, metadata: &Metadata<'_>) -> bool {
+        #[cfg(target_os = "horizon")]
+        if metadata.level() > Level::Warn && !HORIZON_DIAGNOSTIC_LOGS.load(Ordering::Relaxed) {
+            return false;
+        }
         metadata.level() <= self.filter.level_for(&canonical_target(metadata.target()))
     }
 
     fn log(&self, record: &Record<'_>) {
+        #[cfg(target_os = "horizon")]
+        if record.level() > Level::Warn && !HORIZON_DIAGNOSTIC_LOGS.load(Ordering::Relaxed) {
+            return;
+        }
         let target = canonical_target(record.target());
         if record.level() > self.filter.level_for(&target) {
             return;
