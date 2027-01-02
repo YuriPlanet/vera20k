@@ -199,7 +199,7 @@ pub fn smudge_key(name: &str) -> OverlaySpriteKey {
 }
 
 /// Cache key: unique combination of overlay name and frame index.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct OverlaySpriteKey {
     /// Overlay or terrain object name (e.g., "GEM01", "INTREE01").
     pub name: String,
