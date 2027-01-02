@@ -1657,20 +1657,9 @@ pub(super) fn manage_raids(
             {
                 let doors = site.into_iter().chain(alternatives.iter().copied().skip(1));
                 let fire = raid_fire(sim.entities(), sim.interner(), rules, grid, v, p, hull);
-                // An empty vehicle first drives to its passenger. Evaluate
-                // the loaded trip from that pickup, not a moving origin on
-                // the opposite side of a bridge. Check again before Enter.
-                let mut launch = u.clone();
-                if let Some(w) = rider.filter(|w| distance_sq(w.cell, u.cell) > 25)
-                    && pickup(sim, v, p, u, w)
-                    && let Some(at) = reach_of(sim, p, u).and_then(|road| reach_cell(sim, road, w.cell, 1))
-                {
-                    launch.cell = at;
-                    launch.on_bridge = w.on_bridge;
-                }
-                if drive_to_door(sim, rules, v, p, grid, &fire, &launch, hull, doors).is_none() {
+                if drive_to_door(sim, rules, v, p, grid, &fire, u, hull, doors).is_none() {
                     if let Some((other, exit, _)) = alternate_drop(
-                        sim, rules, v, p, grid, &launch, r.target, pace, &exits,
+                        sim, rules, v, p, grid, u, r.target, pace, &exits,
                     ) {
                         r.target = other;
                         site = Some(exit);
@@ -1678,22 +1667,8 @@ pub(super) fn manage_raids(
                     } else {
                         // Keep the same driver through a brief obstruction.
                         // No boarding order until the entire drive is viable.
-                        if age > 0 && target.is_some() && site.is_some()
-                            && let Some(w) = rider.filter(|w| pickup(sim, v, p, u, w))
-                        {
-                            // Reaching a staged agent can take longer than
-                            // a brief closure at the far end. Finish the safe
-                            // pickup leg within the existing 450-frame limit.
-                            if distance_sq(w.cell, u.cell) > 25 && launch.cell != u.cell {
-                                o.move_to_exact(s, u, launch.cell);
-                                o.hold(w.id);
-                                o.hold(u.id);
-                                s.insertions.push(r);
-                            } else if age < 150 {
-                                o.hold(w.id);
-                                o.hold(u.id);
-                                s.insertions.push(r);
-                            }
+                        if (1..150).contains(&age) && target.is_some() && site.is_some() {
+                            s.insertions.push(r);
                         }
                         continue;
                     }
