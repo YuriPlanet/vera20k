@@ -1,6 +1,16 @@
 //! Explicit orders during a parachute drop. Retain engine acquisition otherwise.
 use super::*;
 
+// Retain a shot within a tier, but never let a decoy draw the battery
+// away from a higher priority contact.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Priority {
+    Strike,
+    AirCombat,
+    EmptyAircraft,
+    Parachute,
+}
+
 fn descending(sim: &Simulation, e: &Seen) -> bool {
     e.kind == Kind::Infantry
         && sim
@@ -87,12 +97,22 @@ pub(super) fn direct(
             ) {
                 return None;
             }
-            // An empty plane leaving the area or an unarmed transport does not
-            // take precedence over a drop. Recheck payload on every survey.
-            let armed = !drop
-                && unit.ammo().is_none_or(|a| a.max() <= 0 || a.current() > 0)
-                && (p.hits_ground() || p.hits_air());
-            (armed || drop || missile).then_some((e, p, drop, missile))
+            // Empty combat aircraft can rearm. They are still worth
+            // intercepting, but a live attack takes precedence.
+            let priority = if drop {
+                Priority::Parachute
+            } else if missile {
+                Priority::Strike
+            } else if !(p.hits_ground() || p.hits_air()) {
+                return None;
+            } else if unit.ammo().is_some_and(|a| a.max() > 0 && a.current() <= 0) {
+                Priority::EmptyAircraft
+            } else if p.hits_ground() {
+                Priority::Strike
+            } else {
+                Priority::AirCombat
+            };
+            Some((e, p, priority))
         })
         .collect();
     for gun in view
@@ -134,7 +154,7 @@ pub(super) fn direct(
         let mut in_drop = false;
         let best = air
             .iter()
-            .filter_map(|&(e, victim, drop, missile)| {
+            .filter_map(|&(e, victim, priority)| {
                 let d = distance_sq(gun.cell, e.cell);
                 if d > p.air_range.saturating_pow(2)
                     || p.vs_air[victim.armor] <= 0
@@ -142,21 +162,15 @@ pub(super) fn direct(
                 {
                     return None;
                 }
-                in_drop |= drop;
-                Some((
-                    drop,
-                    !missile && !victim.hits_ground(),
-                    current != Some(e.id),
-                    d,
-                    e.id,
-                ))
+                in_drop |= priority == Priority::Parachute;
+                Some((priority, current != Some(e.id), d, e.id))
             })
             .min();
         if in_drop
-            && let Some((drop, _, _, _, target_id)) = best
+            && let Some((priority, _, _, target_id)) = best
             // A dual-purpose gun can already be repelling a ground attack.
             // Do not trade that shot for an unlanded passenger.
-            && !(drop && p.hits_ground() && current.and_then(|id|view.contact(id))
+            && !(priority == Priority::Parachute && p.hits_ground() && current.and_then(|id|view.contact(id))
                 .is_some_and(|e|!descending(sim,e) && profiles.get(e.type_id)
                     .is_some_and(|q|!q.flies && q.hits_ground()) && can_fire(sim,rules,gun,e)))
             && current != Some(target_id)
@@ -171,7 +185,7 @@ pub(super) fn direct(
 
 #[cfg(all(test, tests_sim_commander))]
 #[test]
-fn a_drop_draws_stationary_fire_until_a_loaded_attacker_arrives() {
+fn stationary_guns_prioritize_live_attacks_then_returning_planes_then_drops() {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;
     };
@@ -231,28 +245,58 @@ fn a_drop_draws_stationary_fire_until_a_loaded_attacker_arrives() {
             .unwrap()
             .set_for_test(Some(crate::sim::combat::TargetKind::Entity(victim)));
         assert_eq!(target(&raid), Some(rocket), "incoming missile at {tower}");
-        let plane = sim.spawn_object("ORCA", "Americans", 38, 36, 0, r).unwrap();
-        sim.entities_mut_for_test()
+        let mut flight = sim.clone();
+        let plane = flight
+            .spawn_object("ORCA", "Americans", 38, 36, 0, r)
+            .unwrap();
+        flight
+            .entities_mut_for_test()
             .get_mut(plane)
             .unwrap()
             .position
             .put_z(1200);
-        sim.entities_mut_for_test()
+        flight
+            .entities_mut_for_test()
             .attack_target_mut_for_test(gun)
             .unwrap()
             .set_for_test(Some(crate::sim::combat::TargetKind::Entity(victim)));
-        assert_eq!(target(&sim), Some(plane), "{tower}");
-        sim.entities_mut_for_test()
-            .attack_target_mut_for_test(gun)
-            .unwrap()
-            .set_for_test(None);
-        sim.entities_mut_for_test()
+        assert_eq!(target(&flight), Some(plane), "{tower}");
+        flight
+            .entities_mut_for_test()
             .get_mut(plane)
             .unwrap()
             .ammo_mut()
             .unwrap()
             .decrease_by(99);
-        assert_eq!(target(&sim), Some(victim), "empty plane {tower}");
+        assert_eq!(
+            target(&flight),
+            Some(plane),
+            "empty plane before a drop at {tower}"
+        );
+        flight
+            .entities_mut_for_test()
+            .attack_target_mut_for_test(gun)
+            .unwrap()
+            .set_for_test(Some(crate::sim::combat::TargetKind::Entity(plane)));
+        assert_eq!(
+            target(&flight),
+            None,
+            "keep tracking the returning plane at {tower}"
+        );
+        let inbound = flight
+            .spawn_object("ORCA", "Americans", 41, 36, 0, r)
+            .unwrap();
+        flight
+            .entities_mut_for_test()
+            .get_mut(inbound)
+            .unwrap()
+            .position
+            .put_z(1200);
+        assert_eq!(
+            target(&flight),
+            Some(inbound),
+            "loaded before empty at {tower}"
+        );
         sim.spawn_object("GAPOWR", "Russians", 29, 29, 0, r)
             .unwrap();
         sim.set_input_delay_ticks(0);
@@ -270,8 +314,7 @@ fn a_drop_draws_stationary_fire_until_a_loaded_attacker_arrives() {
         for _ in 0..4 {
             sim.advance_tick(&[], Some(r), None, None, 33);
         }
-        let order =
-            decide(&sim).expect("the drop remains a target after the plane runs out of ammo");
+        let order = decide(&sim).expect("the drop is in range with no aircraft present");
         let initial = sim.entities().health(victim).unwrap().current();
         sim.apply_command_with_overlays(
             crate::sim::command::CommandSender::HouseOrder,
