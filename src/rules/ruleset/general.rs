@@ -1221,6 +1221,12 @@ pub struct GeneralRules {
     /// constructor default 0x8C) overrides it. The ring's height above a
     /// captured non-building's coordinate.
     pub phobos_mind_control_ring_offset: i32,
+    /// Phobos `[General] DefaultToGuardArea=`, default `no`: the constructor
+    /// seed every TechnoType's own `DefaultToGuardArea=` overrides.
+    pub phobos_default_to_guard_area: bool,
+    /// Phobos `[AudioVisual] Anim.ShouldUseCellDrawer=`, default `yes`: the
+    /// constructor seed an AnimType's own ART key overrides.
+    pub phobos_anim_should_use_cell_drawer: bool,
     /// AudioVisual66B832..66B857, Rules+18A8; constructor6678B0=0. The
     /// Phobos building hook gives an active Iron Curtain this entry's word when
     /// the object is not `ForceShielded`; stock building draws do not read it.
@@ -3018,6 +3024,8 @@ impl Default for GeneralRules {
             airstrike_line_z_adjust: 0,
             phobos_lepton_mind_control_offset: 70,
             phobos_mind_control_ring_offset: 140,
+            phobos_default_to_guard_area: false,
+            phobos_anim_should_use_cell_drawer: true,
             iron_curtain_color: 0,
             berserk_color: 0,
             airstrike_abort_sound: None,

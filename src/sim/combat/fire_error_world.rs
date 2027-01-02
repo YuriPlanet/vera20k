@@ -449,6 +449,59 @@ impl<'a> FireSubject<'a> {
             && transport_type
                 .and_then(|object| object.open_topped_decloak_to_fire())
                 .unwrap_or(self.rules.phobos_globals.open_topped_decloak_to_fire);
+        let transport_fire_while_moving = if phobos {
+            transport_type
+                .and_then(|object| object.open_topped_fire_while_moving())
+                .unwrap_or(self.rules.phobos_globals.open_topped_fire_while_moving)
+        } else {
+            true
+        };
+        let open_transport_fire_while_moving = if phobos {
+            obj.open_transport_fire_while_moving()
+                .unwrap_or(self.rules.phobos_globals.open_transport_fire_while_moving)
+        } else {
+            true
+        };
+        let transport_fire_while_moving_based_on_destination = phobos
+            && transport_type
+                .and_then(|object| object.open_topped_fire_while_moving_based_on_destination())
+                .unwrap_or(
+                    self.rules
+                        .phobos_globals
+                        .open_topped_fire_while_moving_based_on_destination,
+                );
+        let (
+            transport_really_moving,
+            transport_moving_now,
+            transport_has_destination,
+            transport_balloon_hover,
+        ) = if phobos {
+            transport.map_or((false, false, false, false), |transport| {
+                let speed_rules = self.speed_rules();
+                let body_facing = self
+                    .entities
+                    .body_facing(transport.stable_id())
+                    .unwrap_or_default();
+                (
+                    crate::sim::movement::motion_query::is_really_moving_now(
+                        transport,
+                        body_facing,
+                        speed_rules,
+                        frame,
+                    ),
+                    crate::sim::movement::motion_query::is_moving_now(
+                        transport,
+                        body_facing,
+                        speed_rules,
+                        frame,
+                    ),
+                    transport.navigation.nav_com().is_some(),
+                    transport_type.is_some_and(|object| object.balloon_hover),
+                )
+            })
+        } else {
+            (false, false, false, false)
+        };
         let tethered = firer.is_tethered();
         let radio_link = if tethered {
             firer
@@ -577,7 +630,7 @@ impl<'a> FireSubject<'a> {
         };
         let firer_facts = FirerFacts {
             enslaved,
-            warped_out: firer_status.is_warped_out(),
+            warped_out: firer.is_warping_out(firer_status),
             warping_in,
             robot_offline: firer_status.is_offline(),
             weapons_disabled,
@@ -589,6 +642,14 @@ impl<'a> FireSubject<'a> {
             transporter_allow_firing_if_attacked_by_locomotor:
                 transport_allow_firing_if_attacked_by_locomotor,
             transporter_decloak_to_fire: transport_decloak_to_fire,
+            transporter_fire_while_moving: transport_fire_while_moving,
+            open_transport_fire_while_moving,
+            transporter_fire_while_moving_based_on_destination:
+                transport_fire_while_moving_based_on_destination,
+            transporter_really_moving: transport_really_moving,
+            transporter_moving_now: transport_moving_now,
+            transporter_has_destination: transport_has_destination,
+            transporter_balloon_hover: transport_balloon_hover,
             emp_remaining,
             death_frame_counter: self.entities.unit_death_counter_at(firer_slot).get(),
             webbed: firer.infantry.is_some() && firer.is_webbed(frame as i32),
@@ -650,9 +711,7 @@ impl<'a> FireSubject<'a> {
             tethered,
             radio_link: match radio_link {
                 None => RadioLink::None,
-                Some(contact) if contact.category().is_structure() => {
-                    RadioLink::Building
-                }
+                Some(contact) if contact.category().is_structure() => RadioLink::Building,
                 Some(_) => RadioLink::Other,
             },
             turret_rotation_latch: firer_core.turret_rotation_latch().is_set(),
@@ -749,10 +808,8 @@ impl<'a> FireSubject<'a> {
                         frame,
                     );
                     let sinking = entity.has_attachments() && entity.sinking().is_active();
-                    let parasite_lock_until = self
-                        .entities
-                        .parasite(entity.stable_id())
-                        .launch_lock() as i32;
+                    let parasite_lock_until =
+                        self.entities.parasite(entity.stable_id()).launch_lock() as i32;
                     let chrono_warp_latch = entity.locomotor.as_ref().is_some_and(|loco| {
                         loco.active_kind() == crate::rules::locomotor_type::LocomotorKind::Teleport
                             || loco.is_overridden()
@@ -785,7 +842,7 @@ impl<'a> FireSubject<'a> {
                             iron_curtained,
                             draining_me: entity.drain.is_stored()
                                 && entity.drain.draining_me().is_some(),
-                            warped_out: target_status.is_warped_out(),
+                            warped_out: entity.is_warping_out(target_status),
                             chrono_warp_latch,
                             bunkered: entity.bunker.is_stored()
                                 && entity.bunker.link().installed_in().is_some(),
@@ -1267,8 +1324,7 @@ impl FireQuery for WorldQuery<'_, '_> {
         let (Some(target), Some(obj)) = (self.target.entity, self.target.obj) else {
             return 0;
         };
-        let invisible = obj.invisible
-            || target.category().is_structure() && obj.invisible_in_game;
+        let invisible = obj.invisible || target.category().is_structure() && obj.invisible_in_game;
         // Fast path: an ordinary visible, non-cloaking, non-tunnel target always
         // reports VisualType 0 without querying fog sensors or reading Box<Seldom>.
         if !invisible

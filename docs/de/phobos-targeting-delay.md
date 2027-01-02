@@ -93,15 +93,11 @@ initialisierte Techno, ob genutzt oder nicht.
   nur bei gesetzten Schlüsseln, sodass ein Phobos-Spiel ohne sie seinen Digest
   behält.
 
-## Restabweichungen
+## Implementierungshinweise
 
-- Phobos zieht den Faktor `RandomRanged(0, 15)` für jedes Techno, das es
-  initialisiert, unabhängig davon, ob `DistributeTargetingFrame` aktiv ist oder
-  das Techno erfasst; VERA zieht ihn nur für ein Techno, das die Funktion
-  tatsächlich verteilt — mit `DistributeTargetingFrame.AIOnly` also nur für
-  KI-Einheiten. In jedem Spiel mit aktivem Phobos können spätere, unabhängige
-  Ziehungen daher von Phobos abweichen; ohne Phobos behalten beide den
-  ursprünglichen Zufallsstrom.
+- Die Ziehung `RandomRanged(0, 15)` läuft bei jedem initialisierten Techno,
+  solange Phobos aktiv ist, vor der Prüfung von Schalter und Besitzer – wie in
+  Phobos; auch ein ungenutzter Faktor verbraucht die Scenario-Ziehung.
 - Die Verteilung gilt für jede Techno-Kategorie des Konstruktionspfads,
   einschließlich Gebäuden, wie `TechnoClass_Init`.
 - `DistributeTargetingFrame` entscheidet beim Spawn anhand des

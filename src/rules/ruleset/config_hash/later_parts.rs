@@ -448,6 +448,22 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
         ],
         fold: fold_phobos_tiberium_eater,
     },
+    DigestPart {
+        tag: "phobos-transport-fire-while-moving-v1",
+        under: 0xB5A1_0EB6,
+        keys: &[
+            "OpenTopped.FireWhileMoving",
+            "OpenTopped.FireWhileMoving.BasedOnDestination",
+            "OpenTransport.FireWhileMoving",
+        ],
+        fold: fold_phobos_transport_fire_while_moving,
+    },
+    DigestPart {
+        tag: "phobos-default-to-guard-area-v1",
+        under: 0xB5A1_0EB6,
+        keys: &["DefaultToGuardArea"],
+        fold: fold_phobos_default_to_guard_area,
+    },
 ];
 
 /// Phobos `VoiceCreated` and `[AudioVisual] IsVoiceCreatedGlobal`: the
@@ -1279,6 +1295,58 @@ fn fold_phobos_transport_passengers(rules: &RuleSet, hasher: &mut PartHasher<'_>
             object.passengers_sync_owner_revert_on_exit().hash(hasher);
         }
     }
+}
+
+/// Phobos `OpenTopped.FireWhileMoving`,
+/// `OpenTopped.FireWhileMoving.BasedOnDestination` and
+/// `OpenTransport.FireWhileMoving` globals and per-type values.
+fn fold_phobos_transport_fire_while_moving(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let g = &rules.phobos_globals;
+    let globals_changed = !g.open_topped_fire_while_moving
+        || g.open_topped_fire_while_moving_based_on_destination
+        || !g.open_transport_fire_while_moving;
+    let types: BTreeMap<String, (Option<bool>, Option<bool>, Option<bool>)> = rules
+        .object_list
+        .iter()
+        .filter_map(|object| {
+            let values = (
+                object.open_topped_fire_while_moving(),
+                object.open_topped_fire_while_moving_based_on_destination(),
+                object.open_transport_fire_while_moving(),
+            );
+            (values.0.is_some() || values.1.is_some() || values.2.is_some())
+                .then(|| (object.id.to_ascii_uppercase(), values))
+        })
+        .collect();
+    if !globals_changed && types.is_empty() {
+        return;
+    }
+    g.open_topped_fire_while_moving.hash(hasher);
+    g.open_topped_fire_while_moving_based_on_destination
+        .hash(hasher);
+    g.open_transport_fire_while_moving.hash(hasher);
+    types.hash(hasher);
+}
+
+/// Phobos `[General] DefaultToGuardArea=` and the per-type effective values.
+fn fold_phobos_default_to_guard_area(rules: &RuleSet, hasher: &mut PartHasher<'_>) {
+    if !rules.phobos() {
+        return;
+    }
+    let enabled: Vec<_> = rules
+        .object_list
+        .iter()
+        .filter(|object| object.default_to_guard_area)
+        .map(|object| object.id.to_ascii_uppercase())
+        .collect();
+    if !rules.general.phobos_default_to_guard_area && enabled.is_empty() {
+        return;
+    }
+    rules.general.phobos_default_to_guard_area.hash(hasher);
+    enabled.hash(hasher);
 }
 
 /// Phobos `SWTypeExt` extensions and `[General] AISuperWeaponDelay=`. The

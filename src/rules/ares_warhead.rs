@@ -100,6 +100,13 @@ impl AresWarheadRules {
     pub(crate) fn seed_prevent_scatter(&mut self, section: &IniSection, global: bool) {
         self.combat.prevent_scatter = section.read_ares_bool("PreventScatter", global);
     }
+
+    /// Seed the synthetic `[Radiation] RadSiteWarhead=` fallback warhead that
+    /// has no INI section of its own. It must not record a key read on the
+    /// empty section.
+    pub(crate) fn seed_synthetic_prevent_scatter(&mut self, global: bool) {
+        self.combat.prevent_scatter = global;
+    }
     pub fn read_pass(
         &mut self,
         section: &IniSection,

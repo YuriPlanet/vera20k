@@ -42,9 +42,10 @@ damage still behave normally. The warhead only suppresses alerts, AI defensive
 responses, reports, attacked trigger events and automatic retaliation. Manual
 orders and scripted attacks still work.
 
-## Residuals
+## Notes
 
 Ares EMP warnings are intentionally not suppressed (Phobos does not suppress
-them either). VERA20K has no CombatAlert path to suppress. A ShieldClass
-`ResponseAttack` path is not implemented; with no shields active the remaining
-response paths above are the complete set.
+them either). VERA20K has no CombatAlert path to suppress. The
+`ShieldClass::ResponseAttack` path is also suppressed: a shield-absorbed packet
+from a `Nonprovocative=yes` warhead emits no building-under-attack or
+harvester-attacked response.

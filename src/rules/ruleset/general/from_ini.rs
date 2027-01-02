@@ -475,6 +475,16 @@ impl GeneralRules {
                 defaults.phobos_mind_control_ring_offset,
             )
         });
+        let phobos_default_to_guard_area = phobos_read(|| {
+            ini.section_or_empty("General")
+                .read_bool("DefaultToGuardArea", defaults.phobos_default_to_guard_area)
+        });
+        let phobos_anim_should_use_cell_drawer = phobos_read(|| {
+            audio_visual.read_bool(
+                "Anim.ShouldUseCellDrawer",
+                defaults.phobos_anim_should_use_cell_drawer,
+            )
+        });
         // Phobos PipScale globals are `[AudioVisual]` reads, independent of
         // ReadGeneral, so they bind before the missing-[General] return too.
         let pip_generic_size = phobos_read(|| {
@@ -550,6 +560,8 @@ impl GeneralRules {
         self.airstrike_line_z_adjust = airstrike_line_z_adjust;
         self.phobos_lepton_mind_control_offset = phobos_lepton_mind_control_offset;
         self.phobos_mind_control_ring_offset = phobos_mind_control_ring_offset;
+        self.phobos_default_to_guard_area = phobos_default_to_guard_area;
+        self.phobos_anim_should_use_cell_drawer = phobos_anim_should_use_cell_drawer;
         self.pip_generic_size = pip_generic_size;
         self.pip_generic_buildings_size = pip_generic_buildings_size;
         self.pip_ammo_size = pip_ammo_size;

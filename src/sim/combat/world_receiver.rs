@@ -128,10 +128,10 @@ pub(super) use receiver_fixture_gates::{
     callbacks_enabled, fog_enabled_in, radiation_enabled, sound_enabled_in,
 };
 pub(crate) use receiver_radiation::radiation_reaches_building;
-pub(crate) use receiver_radiation::{radiation_hazard, radiation_names, radiation_reaches_foot};
 pub(crate) use receiver_radiation::{
     apply_radiation, building_radiation_dose, foot_radiation_dose,
 };
+pub(crate) use receiver_radiation::{radiation_hazard, radiation_names, radiation_reaches_foot};
 
 impl Simulation {
     /// `commit_entity`'s call of [`respond_to_base_attack`] (the Building
@@ -1642,6 +1642,28 @@ fn commit_entity(
             if !world.substrate.entities.is_object_alive(event.target_id) {
                 break 'receiver;
             }
+        }
+        if shield.response_attack
+            && let Some(ping) = receiver_entry_stages::shield_response_attack(
+                &world.substrate.entities,
+                &world.interner,
+                &world.terrain_objects,
+                world.map.resolved_terrain.as_ref(),
+                rules,
+                event.target_id,
+            )
+        {
+            under_attack_events.push(ping);
+        }
+        if shield.raise_shield_broken {
+            let context = crate::sim::world::UninitContext::new(rules).with_effects(run.effects());
+            world.dispatch_object_tag_event(
+                event.target_id,
+                600,
+                Some(event.target_id),
+                None,
+                context,
+            );
         }
         // Wasm module `DamageIncoming` (RFC 0001 appendix 4.5, preview):
         // after the infantry head, Foot's parasite prefix and the Phobos

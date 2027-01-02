@@ -1051,7 +1051,7 @@ pub(crate) fn sync_shield_to_another(
     from: u64,
     to: u64,
     rules: &RuleSet,
-) {
+) -> Vec<crate::sim::anim_class::AnimId> {
     let Some(mut state) = entities
         .get(from)
         .and_then(|entity| {
@@ -1063,27 +1063,36 @@ pub(crate) fn sync_shield_to_another(
         })
         .cloned()
     else {
-        return;
+        return Vec::new();
     };
     let Some(old_ty) = rules.shield_type(state.type_name()).cloned() else {
-        return;
+        return Vec::new();
     };
     let Some(destination_entity) = entities.get(to) else {
-        return;
+        return Vec::new();
     };
     let destination_attached = destination_entity
         .seldom
         .shield
         .as_deref()
         .is_some_and(ShieldState::is_attached);
+    let dropped_anims: Vec<crate::sim::anim_class::AnimId> = destination_entity
+        .seldom
+        .shield
+        .as_deref()
+        .and_then(ShieldState::idle_anim)
+        .into_iter()
+        .collect();
     let destination_type = interner
         .object_type(destination_entity.type_ref(), rules)
         .and_then(|object| object.shield_type().map(str::to_owned))
         .and_then(|name| rules.shield_type(&name).cloned())
         .filter(|ty| ty.strength() > 0);
-    // The idle animation belongs to the source object's attachment; the
-    // destination creates its own on the next shield visit.
-    state.forget_idle_anim();
+    // Phobos `ConvertCheck(pFromShield)` copies the source's attached
+    // `AnimClass` pointer onto the destination shield; the animation keeps
+    // running on the converted object instead of being restarted. A
+    // destination shield that already had one loses it through `KillAnim`
+    // when the source pointer replaces it.
     if let Some(new_ty) = destination_type {
         let allow_transfer = old_ty.allow_transfer(destination_attached);
         apply_convert_check(&mut state, Some(&old_ty), &new_ty, allow_transfer, frame);
@@ -1096,6 +1105,7 @@ pub(crate) fn sync_shield_to_another(
         entity.seldom.saved_shield = Some(Box::new(state));
     }
     clear_source_building_shield(entities, from);
+    dropped_anims
 }
 
 impl Simulation {
@@ -1108,7 +1118,7 @@ impl Simulation {
         to: u64,
         rules: &RuleSet,
     ) {
-        sync_shield_to_another(
+        let dropped_anims = sync_shield_to_another(
             &mut self.substrate.entities,
             &self.interner,
             frame,
@@ -1116,16 +1126,16 @@ impl Simulation {
             to,
             rules,
         );
+        for anim in dropped_anims {
+            self.scalar_delete_anim(anim);
+        }
     }
 }
 
 fn clear_source_building_shield(entities: &mut crate::sim::entity_store::EntityStore, id: u64) {
-    let is_building = entities
-        .get(id)
-        .is_some_and(|entity| entity.category().is_structure());
-    if !is_building {
-        return;
-    }
+    // The source no longer owns the shield it handed over (the Building's
+    // pointer is nulled natively; the Unit is about to UnInit), so its
+    // animation pointer must not be killed a second time there.
     if let Some(entity) = entities.get_mut(id) {
         entity.seldom.shield = None;
         entity.seldom.saved_shield = None;
@@ -1419,6 +1429,29 @@ fn sync_idle_anim(
     if live.is_none() {
         state.forget_idle_anim();
     }
+    let cloak = world
+        .substrate
+        .entities
+        .cloak(id)
+        .is_some_and(|cloak| matches!(cloak.state(), 1 | 2));
+    // Phobos `FootExt::UpdateOnTunnelEnter/Exit` + `ShieldClass::
+    // SetAnimationVisibility`: map-tube movement hides the shield animations
+    // and kills the attached idle animation; leaving the tube restores them.
+    if world.substrate.entities.active_tube(id).is_some() {
+        kill_idle_anim(world, state);
+        return;
+    }
+    if cloak && let Some(anim_id) = state.idle_anim() {
+        let detaches = world
+            .substrate
+            .anims
+            .get(anim_id)
+            .and_then(|anim| world.interner.anim_type_config(anim.type_id(), rules))
+            .is_some_and(|config| config.phobos_detach_on_cloak);
+        if detaches {
+            kill_idle_anim(world, state);
+        }
+    }
 
     let yellow = ty.condition_yellow(rules.shield_globals().condition_yellow());
     let red = ty.condition_red(rules.shield_globals().condition_red());
@@ -1447,6 +1480,14 @@ fn sync_idle_anim(
             return;
         }
         let type_name = world.interner.intern(name);
+        if cloak
+            && world
+                .interner
+                .anim_type_config(type_name, rules)
+                .is_some_and(|config| config.phobos_detach_on_cloak)
+        {
+            return;
+        }
         let Some(anim) = world.spawn_named_owned_anim(
             rules,
             type_name,

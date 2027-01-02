@@ -54,15 +54,12 @@ A queued mission changes a match's decisions, so the globals and every authored
 type override enter `RuleSet::simulation_config_hash` under
 `phobos-paradrop-mission-v1`. Default values add no tag.
 
-## Residuals
+## Notes
 
-The hook also raises `TechnoExt::OnParachuted`; that transient belongs to the
-separate falling-damage feature and is not changed here. Because this port does
-not set it, a paradropped Infantry or Unit will lack that feature's
-falling-damage exemption once Phobos's falling damage is ported; until then the
-flag has no consumer here. A mission name outside the table is ignored by the
-globals and retains the type's previous override; only custom data reaches this
-case.
+The hook also raises `TechnoExt::OnParachuted` on the paradropped rider; the
+falling-damage landing path consumes it so the custom landing hit is skipped.
+A mission name outside the table is ignored by the globals and retains the
+type's previous override; only custom data reaches this case.
 
 VERA starts the Infantry sequence through the existing
 `infantry_do_action(DO_PARADROP, force)` owner instead of a literal

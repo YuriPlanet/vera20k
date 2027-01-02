@@ -116,6 +116,20 @@ pub(super) fn has_occurred(
         return occurred;
     }
     match condition.kind {
+        // Phobos `TEventExt::ShieldBroken` (600): the attached object's shield
+        // is missing or broken (`ShieldClass::ShieldIsBrokenTEvent`). Raised
+        // by the shield stage with the victim as actor.
+        600 => {
+            rules.phobos()
+                && !buildup_bypass
+                && input.kind == 600
+                && input.actor.is_some_and(|subject| {
+                    entities
+                        .get(subject)
+                        .and_then(|entity| entity.seldom.shield.as_ref())
+                        .is_none_or(|shield| shield.hp() <= 0)
+                })
+        }
         // TEventClass::HasOccurred, original gamemd.exe:
         // 0x0071E950/0x0071EC83 bypass the raised-kind/editor gates for
         // negative or >=62 kinds; 0x0071F084 reaches AL1 at0x0071F1B4.

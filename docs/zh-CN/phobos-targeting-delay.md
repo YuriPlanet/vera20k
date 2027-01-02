@@ -65,8 +65,8 @@ Techno 构造器把新单位的计时器设为 45 帧（`0x006F2C33`/`0x006F2C39
 - `sim/world/world_spawn/construction.rs`：`install_techno_components` 通过 `distribute_targeting_frame_extra` 武装首次计时器，运行时出生与地图自带单位走同一条路径。
 - `rules/ruleset/config_hash.rs`：`phobos-targeting-delay-v1` 摘要分块，仅在实际设置了键时加入，未设置的 Phobos 游戏保持原有摘要。
 
-## 残余差异
+## 实现说明
 
-- VERA 只对真正被分散的单位抽取 `RandomRanged(0, 15)`（`DistributeTargetingFrame.AIOnly` 开启时即只对 AI 单位抽取），Phobos 则对每个初始化的单位都抽取，与 `DistributeTargetingFrame` 是否开启、是否覆盖该单位无关。因此只要 Phobos 开启，后续其它不相关的随机抽取就可能与 Phobos 错位；Phobos 关闭时双方都保持原版随机流。
+- 每次在 Phobos 开启时初始化科技对象都会先抽取 `RandomRanged(0, 15)`，然后才检查全局/类型开关与所属方，与 Phobos 一致；未使用的因子同样消耗 Scenario 随机流。
 - 分散对构造路径安装的所有科技类别生效，包括建筑，与 `TechnoClass_Init` 一致。
 - `DistributeTargetingFrame` 在出生时按所属方是否为玩家判定；被俘获的单位保留创建时的计时器，与原版一致。

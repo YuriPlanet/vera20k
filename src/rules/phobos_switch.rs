@@ -486,6 +486,7 @@ const ART_PHOBOS_KEYS: &[&str] = &[
     // AnimTypeExt crater tiberium destruction and detached start cue.
     "Crater.DestroyTiberium",
     "DetachedReport",
+    "DetachOnCloak",
     // AnimTypeExt appearance keys: palette, tiled geometry, cloaked
     // translucency. The Translucency keyframe family is matched by prefix in
     // `art_phobos_input`; the stock `Translucency=` key alone selects nothing.

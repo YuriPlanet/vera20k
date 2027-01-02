@@ -2179,6 +2179,9 @@ impl Simulation {
                 _ => false,
             }
         };
+        // Phobos `0x4D9510`: a moving Unit's Foot setter releases passenger
+        // loco/temporal targets that cannot keep firing while moving.
+        self.phobos_open_topped_set_destination_release(id, rules, frame_effects);
         // 0x004D96C2..0x004D9707: +6B7 and the +640/+668 restarts follow the
         // Move_To (or its skip) whatever it answered.
         let actor = self

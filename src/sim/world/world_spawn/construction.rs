@@ -67,8 +67,7 @@ pub(crate) fn is_evacuation_civilian(
     !entities.nominal_survivor(id)
         && entities.get(id).is_some_and(|entity| {
             entity.category().is_infantry()
-                && entity_object_type(interner, entity, rules)
-                    .is_some_and(|object| object.civilian)
+                && entity_object_type(interner, entity, rules).is_some_and(|object| object.civilian)
         })
 }
 
@@ -276,9 +275,9 @@ pub(super) fn construct_resolved_runtime_techno(
 /// The hook arms the object's targeting timer for `45 + RandomFactor` with
 /// `RandomFactor = Scenario RandomRanged(0, 15)` when the global switch (or
 /// the type's own) applies and the owner is not human, or `DistributeTargeting
-/// Frame.AIOnly=` is off (`src/Ext/Techno/Hooks.cpp`). VERA draws the factor
-/// only for a techno the feature spreads, so a game that leaves it off keeps
-/// the original RNG stream; Phobos draws one for every techno it initializes.
+/// Frame.AIOnly=` is off (`src/Ext/Techno/Hooks.cpp`). Phobos draws the factor
+/// for every techno it initializes, whether or not the switch spreads it, so
+/// the draw runs before the switch is applied.
 fn distribute_targeting_frame_extra(
     ge: &GameEntity,
     obj: &ObjectType,
@@ -290,6 +289,7 @@ fn distribute_targeting_frame_extra(
     if !rules.phobos() {
         return None;
     }
+    let random_factor = rng.next_range_i32_inclusive(0, 15) as u32;
     let enabled = obj
         .distribute_targeting_frame()
         .unwrap_or(rules.general.targeting_delays.distribute_targeting_frame);
@@ -304,7 +304,7 @@ fn distribute_targeting_frame_extra(
     {
         return None;
     }
-    Some(rng.next_range_i32_inclusive(0, 15) as u32)
+    Some(random_factor)
 }
 
 /// Apply the type and country lists against the same starting state.
@@ -490,8 +490,7 @@ impl Simulation {
             }
         }
         // SHP vehicles also need animation for walk/attack frame cycling.
-        if !uses_voxel && (category.is_unit() || category.is_aircraft())
-        {
+        if !uses_voxel && (category.is_unit() || category.is_aircraft()) {
             hot.install_animation(Animation::new(SequenceKind::Stand));
         }
         if category.is_structure() {

@@ -29,6 +29,9 @@ OpenTopped.AllowFiringIfDeactivated=yes
 OpenTopped.AllowFiringIfAttackedByLocomotor=yes
 OpenTopped.ShareTransportTarget=yes
 OpenTopped.DecloakToFire=no
+OpenTopped.FireWhileMoving=yes
+OpenTopped.FireWhileMoving.BasedOnDestination=no
+OpenTransport.FireWhileMoving=yes
 
 [TransportType]
 OpenTopped.RangeBonus=                 ; 整数；未设置用 [CombatDamage] OpenToppedRangeBonus
@@ -39,10 +42,13 @@ OpenTopped.AllowFiringIfDeactivated=   ; 布尔；未设置用 [General]
 OpenTopped.AllowFiringIfAttackedByLocomotor= ; 布尔；未设置用 [General]
 OpenTopped.ShareTransportTarget=       ; 布尔；未设置用 [General]
 OpenTopped.DecloakToFire=              ; 布尔；未设置用 [General]
+OpenTopped.FireWhileMoving=            ; 布尔；未设置用 [General]
+OpenTopped.FireWhileMoving.BasedOnDestination= ; 布尔；未设置用 [General]
 
 [PassengerType]
 OpenTransport.RangeBonus=              ; 整数；未设置用 [CombatDamage] OpenTransport.RangeBonus
 OpenTransport.DamageMultiplier=        ; 浮点；未设置用 [CombatDamage] OpenTransport.DamageMultiplier
+OpenTransport.FireWhileMoving=         ; 布尔；未设置用 [General]
 
 [CombatDamage]
 OpenTransport.RangeBonus=0
@@ -52,9 +58,10 @@ OpenTransport.DamageMultiplier=1.0
 - 客武器射程同时加上运输载具的 `OpenTopped.RangeBonus` 与乘客的 `OpenTransport.RangeBonus`，各字段先回退到自己的全局值，再按 leptons 加进射程。伤害倍率由 `GetCurrentFirepowerMultiplier` 与实际 `FireAt` 伤害阶段分别用运输载具和乘客的类型键（各回退到全局默认值）计算；`GetCurrentFirepowerMultiplier` 只有乘客仍持有存活 `Transporter` 时才乘这两个倍率，`FireAt` 伤害阶段只看 `InOpenToppedTransport` 并乘两者的 f32 乘积。这些类型覆盖只在 Phobos 开启时生效，`[General] Phobos=no` 时保持原版全局倍率。
 - `OpenTopped.IgnoreRangefinding=yes` 让运输载具与 AI 用载具自身武器的范围索敌，而不是取乘客武器的范围；全局同名键提供默认值。Phobos 开启时 `GetWeaponRange`（`0x7012C0`，钩子 `0x7012C2`）会按运输载具的目标为每名乘客选武器（`OpenTransportWeapon` 或 `SelectWeapon`），只让 `FireInTransport=yes` 的乘客武器压低载具射程；Phobos 关闭时保持原版当前武器范围。
 - 超时空武器乘客的最大作用范围在 Phobos 开启时取运输载具的 `OpenTopped.WarpDistance`，未设置时回退到 `[CombatDamage] OpenToppedWarpDistance`；Phobos 关闭时始终用全局值。
-- 运输载具处于离线/停用状态（`is_offline()`，例如 Robot Tank 断电 `Deactivation`，不是 EMP 或 `Paralyzed`）时，乘客默认仍可对外开火；`OpenTopped.AllowFiringIfDeactivated=no` 使这类射击返回 `Illegal`。运输载具被 `IsLocomotor` 弹头作用时，由 `OpenTopped.AllowFiringIfAttackedByLocomotor` 控制（VERA 的近似见残留说明）。
+- 运输载具处于离线/停用状态（`is_offline()`，例如 Robot Tank 断电 `Deactivation`，不是 EMP 或 `Paralyzed`）时，乘客默认仍可对外开火；`OpenTopped.AllowFiringIfDeactivated=no` 使这类射击返回 `Illegal`。运输载具被 `IsLocomotor` 弹头作用时，由 `OpenTopped.AllowFiringIfAttackedByLocomotor` 控制（VERA 的近似见兼容说明）。
 - `OpenTopped.ShareTransportTarget=no` 阻止运输载具把非空攻击目标同步给乘客；清除目标（`NULL`）的调用不受影响。
-- `OpenTopped.DecloakToFire=yes` 时，开顶乘客的射击检查跳过载具的隐形阻挡，并在射击准入的 `GetFireError` 返回 `Ok` 后立即静默触发运输载具解除隐形（等价 `Uncloak(true)`，不播 `CloakSound`）；该副作用早于 web 目标丢弃和模块否决，即使本次射击随后被取消也已解除隐形。为 `no` 时保留原版/Phobos 的隐形检查。`[General]` 的默认值取 Phobos 构造函数的 `false`（见下方残留说明）。以上所有新键只在 Phobos 开关打开时生效。
+- `OpenTopped.DecloakToFire=yes` 时，开顶乘客的射击检查跳过载具的隐形阻挡，并在射击准入的 `GetFireError` 返回 `Ok` 后立即静默触发运输载具解除隐形（等价 `Uncloak(true)`，不播 `CloakSound`）；该副作用早于 web 目标丢弃和模块否决，即使本次射击随后被取消也已解除隐形。为 `no` 时保留原版/Phobos 的隐形检查。`[General]` 的默认值取 Phobos 构造函数的 `false`（见下方兼容说明）。以上所有新键只在 Phobos 开关打开时生效。
+- `OpenTopped.FireWhileMoving`、`OpenTopped.FireWhileMoving.BasedOnDestination` 与 `OpenTransport.FireWhileMoving` 的默认值分别为 `yes`、`no`、`yes`。只有运输载具与乘客的 `FireWhileMoving` 都解析为 `yes` 且所选武器自身 `FireWhileMoving=yes` 时，乘客才能在运输载具移动中开火。否则 `CanFire` 会在以下情况返回 `Illegal`：`BasedOnDestination=no` 且运输载具确实在移动；`BasedOnDestination=yes` 且 `BalloonHover` 运输载具正在移动；或 `BasedOnDestination=yes` 且非 `BalloonHover` 运输载具存在目的地。移动中的开顶车辆获得新目的地时，每名无法在移动中射击其机动/时间目标的乘客会松开目标；即使运输载具和乘客允许移动射击，所选 `IsLocomotor` 或 `Temporal` 弹头对应的武器若 `FireWhileMoving=no`，也会松开该机动/时间目标。
 
 ## 共享弹药
 
@@ -132,10 +139,9 @@ ReloadInTransport=yes
 - `TechnoClass::GetWeaponState` `0x6FCA26` 与开火时的 `0x6FCD1D`：开顶射击解除隐形。
 - 主要所有者：`src/sim/transport_reloaders.rs`、`src/sim/passenger.rs`、`src/sim/passenger/departure.rs`、`src/sim/world/sim_house_ownership.rs`、`src/sim/crew_survival.rs`、`src/sim/combat/fire_error.rs`、`src/sim/combat/world_fire.rs`、`src/sim/temporal.rs`。
 
-## 残留
+## 兼容说明
 
 - `OpenTopped.DecloakToFire` 的 `[General]` 默认值：Phobos 文档写默认 `yes`，但 Phobos `RulesExt` 构造函数（`Ext/Rules/Body.h:897`）实际初始化为 `false`；VERA 按运行中的构造函数值 `false`，只有显式写 `yes` 才解除隐形。
-- `OpenTopped.FireWhileMoving`、`OpenTopped.FireWhileMoving.BasedOnDestination` 与 `OpenTransport.FireWhileMoving` 尚未读取；使用默认 `true` 时无可见差异，但把这些键设为 `no` 的模组不会触发移动中禁止开火的限制。这些键不在本轮移植清单内。
 - 解除隐形时机：`0x6FCD1D` 的静默解除隐形副作用在射击准入的 `GetFireError` 返回 `Ok` 后立即执行（早于 web 目标丢弃与模块否决）；纯射程/可射击查询接口保持只读，不会解除隐形。若模组只查询而不进入射击准入，原生可能在探测时解除隐形而 VERA 不会。
 - `UpdateTransportReloaders` 不主动裁剪死亡/失效条目，与 Phobos 的向量行为一致；只有离舱、类型转换与 UnInit 写入移除。
 - `GetWeaponRange` 钩子 `0x7012C2` 为乘客调用 `SelectWeapon` 时使用 VERA 的无世界选择器（`NoTerrainObjects`、无地形/联盟上下文、`binary_frame=0`）；当模组依靠目标地形、联盟或帧状态选择乘客武器时，索引可能与原生略有差异；`OpenTransportWeapon`、`DrainWeapon` 与 `FireInTransport` 已覆盖。

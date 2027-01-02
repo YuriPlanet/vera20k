@@ -1522,6 +1522,21 @@ impl ObjectType {
         self.open_topped_decloak_to_fire
     }
 
+    /// Phobos `TechnoTypeExt::OpenTopped_FireWhileMoving`.
+    pub fn open_topped_fire_while_moving(&self) -> Option<bool> {
+        self.open_topped_fire_while_moving
+    }
+
+    /// Phobos `TechnoTypeExt::OpenTopped_FireWhileMoving_BasedOnDestination`.
+    pub fn open_topped_fire_while_moving_based_on_destination(&self) -> Option<bool> {
+        self.open_topped_fire_while_moving_based_on_destination
+    }
+
+    /// Phobos `TechnoTypeExt::OpenTransport_FireWhileMoving`.
+    pub fn open_transport_fire_while_moving(&self) -> Option<bool> {
+        self.open_transport_fire_while_moving
+    }
+
     /// Phobos `TechnoTypeExt::OpenTransport_RangeBonus`.
     pub fn open_transport_range_bonus(&self) -> Option<i32> {
         self.open_transport_range_bonus

@@ -716,6 +716,26 @@ impl RuleSet {
             warhead.project_resolved_debris(debris);
         }
         self.radiation_site_warhead = self.warhead_handle(&self.radiation.site_warhead);
+        // Phobos `ValueableVector<AnimTypeClass*>` / `NullableVector` drop
+        // every name `AnimTypeClass::Find` cannot resolve before the runtime
+        // random pick. Resolve the five warp animation lists once against the
+        // final `[Animations]` registry.
+        let anim_type_names = self.anim_type_names.clone();
+        let resolve_anim = |name: &String| {
+            let upper = name.to_ascii_uppercase();
+            anim_type_names.contains(&upper).then_some(upper)
+        };
+        for object in &mut self.object_list {
+            for list in [
+                &mut object.phobos_warp_out,
+                &mut object.phobos_warp_in,
+                &mut object.phobos_chronoshift_warp_out,
+                &mut object.phobos_chronoshift_warp_in,
+                &mut object.phobos_warp_away,
+            ] {
+                *list = list.iter().filter_map(resolve_anim).collect();
+            }
+        }
     }
 
     /// The warhead `[Radiation] RadSiteWarhead=` names, as

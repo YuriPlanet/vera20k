@@ -71,8 +71,9 @@ override them for a Chronosphere superweapon warp, and `WarpAway` overrides
 Ares' warhead animation for a Temporal erasure. A non-empty list contributes
 one entry; a one-entry list has equal bounds and consumes no random draw. An
 empty list falls back to the global
-animation without a draw, while an invalid name stays in the list and fails to
-spawn. With Phobos on, an arrival without a type list
+animation without a draw; a token that names no `[Animations]` entry is
+dropped from the list before the random pick, matching Phobos
+`AnimTypeClass::Find`. With Phobos on, an arrival without a type list
 uses `[General] WarpIn=`, while stock keeps using `WarpOut=`.
 
 `ChronoTrigger`, `ChronoDistanceFactor`, `ChronoMinimumDelay`,
@@ -122,17 +123,16 @@ Regression tests: `phobos_type_chrono_keys_override_general`,
 `muzzle_flash_positions_read_past_the_stock_ten_slots`, and the frozen player
 save `phobos-chrono-teleport.sav`.
 
-## Residuals
+## Compatibility notes
 
 - State 5's separate `WarpOut` construction after the arrival animation
   (`0x719B7C`) is not emitted; VERA still draws one warp animation per
   departure or arrival.
-- A list token that names no `[Animations]` entry is kept and spawns nothing;
-  Phobos' parser drops it before the random pick.
 - `MuzzleFlashX` indices above 63 are ignored. No retail or Phobos-documented
   type sets `MaxNumberOccupants` that high.
 - The building-centre sparkle uses the foundation centre for every structure;
   Phobos' `GetCenterCoords` virtual is not otherwise ported.
-- `ChronoSphereDelay` freezes the AI through `ai_frozen` only; the other native
-  readers of `+0x270` `WarpingOut` (targeting among them) are not modelled for
-  this delay.
+- `ChronoSphereDelay` freezes the AI through `ai_frozen`, blocks incoming
+  damage absorption/immunity through `is_warping_out`, and makes the object
+  untargetable/unfireable in the shared fire-error world gate; readers outside
+  those paths still see only the stock `is_warped_out` status.

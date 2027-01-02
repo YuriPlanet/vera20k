@@ -109,6 +109,9 @@ impl RuleSet {
             let id = crate::rules::phobos_radiation::DEFAULT_RADIATION_WARHEAD_ID;
             let mut warhead = WarheadType::from_ini_section(id, IniSection::empty());
             warhead.kratos_damage_text = rules.kratos_damage_text_default.clone();
+            warhead.bind_ares_rules(Some(
+                &crate::rules::ares_warhead::AresWarheadRules::default(),
+            ));
             rules.warhead_types.push(warhead);
             rules.warheads.insert(
                 id.to_owned(),
@@ -187,6 +190,7 @@ impl RuleSet {
         let ini = processed.ini();
         let lepton_offset = self.general.phobos_lepton_mind_control_offset;
         let ring_offset = self.general.phobos_mind_control_ring_offset;
+        let default_to_guard_area = self.general.phobos_default_to_guard_area;
         let prevent_scatter = self.combat_damage.phobos_warhead_prevent_scatter;
         // `LeptonMindControlOffset=` is an Ares type key: only an INI read the
         // Ares way reaches it, so otherwise the global seed stands for every
@@ -200,6 +204,8 @@ impl RuleSet {
             let section = ini.section_or_empty(&object.id);
             object.mind_control_ring_offset =
                 section.read_int("MindControlRingOffset", ring_offset);
+            object.default_to_guard_area =
+                section.read_bool("DefaultToGuardArea", default_to_guard_area);
             object.lepton_mind_control_offset = if ares_read {
                 section.read_int("LeptonMindControlOffset", lepton_offset)
             } else {
@@ -207,9 +213,15 @@ impl RuleSet {
             };
         }
         for warhead in &mut self.warhead_types {
+            let synthetic =
+                warhead.id == crate::rules::phobos_radiation::DEFAULT_RADIATION_WARHEAD_ID;
             let section = ini.section_or_empty(&warhead.id);
             if let Some(ares_rules) = warhead.ares_rules_mut() {
-                ares_rules.seed_prevent_scatter(section, prevent_scatter);
+                if synthetic {
+                    ares_rules.seed_synthetic_prevent_scatter(prevent_scatter);
+                } else {
+                    ares_rules.seed_prevent_scatter(section, prevent_scatter);
+                }
             }
         }
     }

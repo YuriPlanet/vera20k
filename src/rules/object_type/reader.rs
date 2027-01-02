@@ -456,6 +456,19 @@ impl ObjectType {
             open_topped_decloak_to_fire: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_bool("OpenTopped.DecloakToFire", None)
             }),
+            open_topped_fire_while_moving: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("OpenTopped.FireWhileMoving", None)
+            }),
+            open_topped_fire_while_moving_based_on_destination:
+                crate::rules::phobos_switch::phobos_read(|| {
+                    section.read_phobos_nullable_bool(
+                        "OpenTopped.FireWhileMoving.BasedOnDestination",
+                        None,
+                    )
+                }),
+            open_transport_fire_while_moving: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("OpenTransport.FireWhileMoving", None)
+            }),
             open_transport_range_bonus: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_int("OpenTransport.RangeBonus", None)
             }),

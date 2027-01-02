@@ -56,13 +56,6 @@ key is read at `src/Ext/BuildingType/Body.cpp:258`; the global at
 - `rules/ruleset/config_hash.rs` — set values in their own digest block, so a
   game without either key keeps the old Phobos and stock digests.
 - `sim/world/techno_ai/building_missions.rs` — the armed `mission_guard`
-  return: type key, then global key, then the stock `AARate` path.
-
-## Residuals
-
-- Phobos' armed branch also tests `pThis->FirstActiveSWIdx() >= 0` before
-  taking the delay. VERA20K's armed branch has the EMP, empty-garrison and
-  target tests but no active-superweapon-index test; a building with an active
-  superweapon index keeps VERA20K's existing decision. Trigger: an armed
-  building with an active superweapon index; retail building data does not
-  exercise it on this path.
+  return: the EMP, active-superweapon-index, empty-garrison and target tests
+  lead to the type key, then global key, then the stock `AARate` path; when
+  none of those tests holds the building queues `Attack` as native does.

@@ -216,6 +216,7 @@ fn phobos_type_warp_anim_lists_drive_both_ends_of_a_relocation() {
          [InfantryTypes]\n0=CLEG\n\n\
          [CLEG]\nStrength=100\nSpeed=4\nSensorsSight=1\nSpeedType=Foot\n\
          MovementZone=Infantry\nWarpOut=WDOUT1,WDOUT2\nWarpIn=WIN1\n\n\
+         [Animations]\n0=WDOUT1\n1=WDOUT2\n2=WIN1\n3=WARPOUT\n\n\
          [Clear]\nFoot=100%\n",
     ))
     .unwrap();
@@ -745,7 +746,10 @@ fn lethal_warp_out_weapon_ends_the_warp_at_departure() {
     let warp = sim.intern("WARPOUT");
     sim.advance_live_object_turn(1, &rules, &mut techno_ai::ObjectAiCtx::default())
         .unwrap();
-    let ends: Vec<_> = sim.substrate.anims.iter()
+    let ends: Vec<_> = sim
+        .substrate
+        .anims
+        .iter()
         .filter(|(_, anim)| anim.type_id() == warp)
         .map(|(_, anim)| {
             let (x, y, ..) = anim.world_coord().to_cell_sub_z();

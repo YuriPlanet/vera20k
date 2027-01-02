@@ -1145,6 +1145,15 @@ pub struct ObjectType {
     /// Phobos `TechnoTypeExt::OpenTopped_DecloakToFire`; `None` inherits
     /// `[General] OpenTopped.DecloakToFire`.
     open_topped_decloak_to_fire: Option<bool>,
+    /// Phobos `TechnoTypeExt::OpenTopped_FireWhileMoving`; `None` inherits
+    /// `[General] OpenTopped.FireWhileMoving`.
+    open_topped_fire_while_moving: Option<bool>,
+    /// Phobos `TechnoTypeExt::OpenTopped_FireWhileMoving_BasedOnDestination`;
+    /// `None` inherits `[General] OpenTopped.FireWhileMoving.BasedOnDestination`.
+    open_topped_fire_while_moving_based_on_destination: Option<bool>,
+    /// Phobos `TechnoTypeExt::OpenTransport_FireWhileMoving`; `None` inherits
+    /// `[General] OpenTransport.FireWhileMoving`.
+    open_transport_fire_while_moving: Option<bool>,
     /// Phobos `TechnoTypeExt::OpenTransport_RangeBonus`
     /// (`OpenTransport.RangeBonus=` on the passenger); `None` inherits
     /// `[CombatDamage] OpenTransport.RangeBonus=`.

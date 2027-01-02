@@ -47,9 +47,10 @@ Alarme, KI-Verteidigungsreaktionen, Reports, `attacked`-Triggerereignisse und
 automatische Vergeltung. Manuelle Befehle und Skriptangriffe funktionieren
 weiter.
 
-## Restabweichungen
+## Hinweise
 
 Ares-EMP-Warnungen werden absichtlich nicht unterdrückt (Phobos unterdrückt sie
-ebenfalls nicht). VERA20K hat keinen CombatAlert-Pfad zu unterdrücken. Ein
-ShieldClass-`ResponseAttack`-Pfad ist nicht implementiert; ohne aktive Schilde
-sind die oben genannten Pfade die vollständige Abdeckung.
+ebenfalls nicht). VERA20K hat keinen CombatAlert-Pfad zu unterdrücken. Auch der
+`ShieldClass::ResponseAttack`-Pfad ist unterdrückt: Ein vom Schild absorbiertes
+Paket eines `Nonprovocative=yes`-Sprengkopfs löst keine Gebäude- oder
+Erztransporter-Meldung aus.

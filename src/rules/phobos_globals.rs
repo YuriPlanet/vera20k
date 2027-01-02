@@ -145,6 +145,13 @@ pub struct PhobosGlobals {
     /// **no** (`Ext/Rules/Body.h:897`; Phobos docs list `true` but the
     /// constructor value governs the running game).
     pub open_topped_decloak_to_fire: bool,
+    /// `[General] OpenTopped.FireWhileMoving=`, default **yes**.
+    pub open_topped_fire_while_moving: bool,
+    /// `[General] OpenTopped.FireWhileMoving.BasedOnDestination=`, default
+    /// **no**.
+    pub open_topped_fire_while_moving_based_on_destination: bool,
+    /// `[General] OpenTransport.FireWhileMoving=`, default **yes**.
+    pub open_transport_fire_while_moving: bool,
     /// `[General] Passengers.SyncOwner=`, default **no**.
     pub passengers_sync_owner: bool,
     /// `[General] Passengers.SyncOwner.RevertOnExit=`, default **yes**.
@@ -223,6 +230,9 @@ impl Default for PhobosGlobals {
             open_topped_allow_firing_if_attacked_by_locomotor: true,
             open_topped_share_transport_target: true,
             open_topped_decloak_to_fire: false,
+            open_topped_fire_while_moving: true,
+            open_topped_fire_while_moving_based_on_destination: false,
+            open_transport_fire_while_moving: true,
             passengers_sync_owner: false,
             passengers_sync_owner_revert_on_exit: true,
             auto_target_no_threat_buildings: false,
@@ -481,6 +491,33 @@ impl PhobosGlobals {
                     )
                 },
             ),
+            open_topped_fire_while_moving: general.map_or(
+                defaults.open_topped_fire_while_moving,
+                |section| {
+                    section.read_bool(
+                        "OpenTopped.FireWhileMoving",
+                        defaults.open_topped_fire_while_moving,
+                    )
+                },
+            ),
+            open_topped_fire_while_moving_based_on_destination: general.map_or(
+                defaults.open_topped_fire_while_moving_based_on_destination,
+                |section| {
+                    section.read_bool(
+                        "OpenTopped.FireWhileMoving.BasedOnDestination",
+                        defaults.open_topped_fire_while_moving_based_on_destination,
+                    )
+                },
+            ),
+            open_transport_fire_while_moving: general.map_or(
+                defaults.open_transport_fire_while_moving,
+                |section| {
+                    section.read_bool(
+                        "OpenTransport.FireWhileMoving",
+                        defaults.open_transport_fire_while_moving,
+                    )
+                },
+            ),
             passengers_sync_owner: general.map_or(defaults.passengers_sync_owner, |section| {
                 section.read_bool("Passengers.SyncOwner", defaults.passengers_sync_owner)
             }),
@@ -618,6 +655,9 @@ impl PhobosGlobals {
         gameplay.open_topped_allow_firing_if_attacked_by_locomotor = true;
         gameplay.open_topped_share_transport_target = true;
         gameplay.open_topped_decloak_to_fire = false;
+        gameplay.open_topped_fire_while_moving = true;
+        gameplay.open_topped_fire_while_moving_based_on_destination = false;
+        gameplay.open_transport_fire_while_moving = true;
         gameplay.passengers_sync_owner = false;
         gameplay.passengers_sync_owner_revert_on_exit = true;
         gameplay.auto_target_no_threat_buildings = false;

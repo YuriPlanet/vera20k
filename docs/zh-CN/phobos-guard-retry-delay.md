@@ -28,8 +28,4 @@ GuardRetryDelay=7              ; 帧，默认未设置（沿用 [General]）
 - `rules/object_type/reader.rs` — 在 Phobos 作用域内读取 BuildingType 的 `GuardRetryDelay=`。
 - `rules/phobos_globals.rs` — `[General] BuildingGuardRetryDelay=` 及其未设置的构造默认值。
 - `rules/ruleset/config_hash.rs` — 设置值进入独立的摘要块，因此未使用这两个键的游戏保持旧的 Phobos 与原版摘要。
-- `sim/world/techno_ai/building_missions.rs` — 武装 `mission_guard` 返回处：先类型键，再全局键，最后原版 `AARate` 路径。
-
-## 残留差异
-
-- Phobos 的武装分支在取延迟之前还会检查 `pThis->FirstActiveSWIdx() >= 0`。VERA20K 的武装分支已有 EMP、空驻军与目标判断，但没有活动超级武器索引的判断；具有活动超级武器索引的建筑沿用 VERA20K 现有决策。触发条件：带有活动超级武器索引的武装建筑；原版建筑数据不会在该路径上触发它。
+- `sim/world/techno_ai/building_missions.rs` — 武装 `mission_guard` 返回处：EMP、活动超级武器索引、空驻军与目标判断满足任一条件时先类型键，再全局键，最后原版 `AARate` 路径；均不满足时按原版排队 `Attack`。

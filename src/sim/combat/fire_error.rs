@@ -304,6 +304,20 @@ pub struct FirerFacts {
     pub transporter_allow_firing_if_attacked_by_locomotor: bool,
     /// Resolved `OpenTopped.DecloakToFire` (constructor default false).
     pub transporter_decloak_to_fire: bool,
+    /// Resolved `OpenTopped.FireWhileMoving` on the transport type.
+    pub transporter_fire_while_moving: bool,
+    /// Resolved `OpenTransport.FireWhileMoving` on the passenger type.
+    pub open_transport_fire_while_moving: bool,
+    /// Resolved `OpenTopped.FireWhileMoving.BasedOnDestination`.
+    pub transporter_fire_while_moving_based_on_destination: bool,
+    /// The transport locomotor is really moving now (`Is_Really_Moving_Now`).
+    pub transporter_really_moving: bool,
+    /// The transport locomotor is moving now (`Is_Moving_Now`).
+    pub transporter_moving_now: bool,
+    /// The transport has a destination.
+    pub transporter_has_destination: bool,
+    /// The transport type has `BalloonHover=yes`.
+    pub transporter_balloon_hover: bool,
     /// `+0x504` and, for a Unit, `+0x6D8` DeathFrameCounter (vt+0x37C).
     pub emp_remaining: i32,
     pub death_frame_counter: i32,
@@ -402,6 +416,13 @@ impl Default for FirerFacts {
             transporter_allow_firing_if_deactivated: true,
             transporter_allow_firing_if_attacked_by_locomotor: true,
             transporter_decloak_to_fire: false,
+            transporter_fire_while_moving: true,
+            open_transport_fire_while_moving: true,
+            transporter_fire_while_moving_based_on_destination: false,
+            transporter_really_moving: false,
+            transporter_moving_now: false,
+            transporter_has_destination: false,
+            transporter_balloon_hover: false,
             emp_remaining: 0,
             death_frame_counter: -1,
             webbed: false,
@@ -1205,9 +1226,7 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
         // Phobos `TechnoClass_CanFire` berzerk arm (`Ext/Techno/Hooks.Firing.cpp:370`):
         // a berserk firer may target only the houses `[CombatDamage]
         // BerzerkTargeting=` admits.
-        if facts.phobos
-            && firer.berserk
-            && !query.can_target_berzerk_house(facts.berzerk_targeting)
+        if facts.phobos && firer.berserk && !query.can_target_berzerk_house(facts.berzerk_targeting)
         {
             return Illegal;
         }
@@ -1366,6 +1385,22 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
             && !firer.transporter_allow_firing_if_attacked_by_locomotor
         {
             return Illegal;
+        }
+        if !firer.transporter_fire_while_moving
+            || !firer.open_transport_fire_while_moving
+            || !weapon.fire_while_moving
+        {
+            if !firer.transporter_fire_while_moving_based_on_destination {
+                if firer.transporter_really_moving {
+                    return Illegal;
+                }
+            } else if firer.transporter_balloon_hover {
+                if firer.transporter_moving_now {
+                    return Illegal;
+                }
+            } else if firer.transporter_has_destination {
+                return Illegal;
+            }
         }
     }
     // T34 `0x006FC5D5`: only Chrono shots join an erase.

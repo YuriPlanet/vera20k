@@ -97,6 +97,33 @@ fn an_unknown_site_warhead_resolves_to_the_reserved_default() {
 }
 
 #[test]
+fn an_unknown_site_warhead_seeds_the_phobos_prevent_scatter_default() {
+    use crate::rules::native_processing::RulesLayerStack;
+    let processed = RulesLayerStack::new(IniFile::from_str(
+        "[General]\n\
+         Phobos=yes\n\
+         [CombatDamage]\n\
+         Warhead.PreventScatter=yes\n\
+         [RadiationTypes]\n\
+         0=Custom\n\
+         [Custom]\n\
+         RadSiteWarhead=NoSuchWarhead\n",
+    ))
+    .process()
+    .expect("process");
+    let rules = RuleSet::from_processed_rules(&processed).expect("project");
+    let reserved = rules
+        .warhead(crate::rules::phobos_radiation::DEFAULT_RADIATION_WARHEAD_ID)
+        .expect("reserved default warhead");
+    assert!(
+        reserved
+            .ares_rules()
+            .is_some_and(|rules| rules.combat().prevent_scatter()),
+        "the global default reaches the reserved warhead without Ares"
+    );
+}
+
+#[test]
 fn a_types_own_building_damage_max_count_enters_the_rules_digest() {
     let mut rules = RuleSet::from_ini(&IniFile::from_str("[General]\n")).unwrap();
     rules.set_phobos_for_test(true);

@@ -28,8 +28,4 @@ Quelle: Phobos' `HandleArmedBuildingGuard` (`src/Ext/Building/Hooks.cpp:1278`) b
 - `rules/object_type/reader.rs` — der BuildingType-Lesevorgang `GuardRetryDelay=` im Phobos-Bereich.
 - `rules/phobos_globals.rs` — `[General] BuildingGuardRetryDelay=` und sein nicht gesetzter Konstruktor-Standard.
 - `rules/ruleset/config_hash.rs` — gesetzte Werte erhalten einen eigenen Digest-Block, sodass ein Spiel ohne einen der Schlüssel die alten Phobos- und Stock-Digests behält.
-- `sim/world/techno_ai/building_missions.rs` — die Rückkehr des bewaffneten `mission_guard`: Typ-Schlüssel, dann globaler Schlüssel, dann der native `AARate`-Pfad.
-
-## Abweichungen
-
-- Der bewaffnete Phobos-Zweig prüft vor der Verzögerung außerdem `pThis->FirstActiveSWIdx() >= 0`. VERA20K hat die EMP-, Leerbesatzungs- und Zielprüfungen, aber keine Prüfung des aktiven Superwaffen-Index; ein Gebäude mit aktivem Superwaffen-Index behält die bestehende VERA20K-Entscheidung. Auslöser: ein bewaffnetes Gebäude mit aktivem Superwaffen-Index; native Gebäudedaten lösen ihn auf diesem Pfad nicht aus.
+- `sim/world/techno_ai/building_missions.rs` — die Rückkehr des bewaffneten `mission_guard`: Die EMP-, Aktiv-Superwaffen-, Leerbesatzungs- und Zielprüfungen führen zum Typ-Schlüssel, dann globalen Schlüssel, dann nativen `AARate`-Pfad; trifft keine Prüfung zu, reiht das Gebäude wie nativ `Attack` ein.

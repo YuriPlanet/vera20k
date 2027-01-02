@@ -617,6 +617,38 @@ fn idle_anim_is_created_switched_and_removed() {
     assert!(sim.substrate.anims.get(second).is_none());
 }
 
+#[test]
+fn idle_anim_detach_on_cloak_removes_and_restores_the_anim() {
+    let mut rules = rules("IdleAnim=IDLE", "");
+    let mut art =
+        crate::rules::art_data::ArtRegistry::from_ini(&IniFile::from_str("[IDLE]\nRate=100\n"));
+    art.bind_anim_frame_count_for_test("IDLE", 1);
+    rules.replace_art_registry_for_test(art);
+    let (mut sim, _) = scene(&rules);
+    sim.session.set_map_width_for_test(16);
+    sim.session.set_map_height_for_test(16);
+    sim.session.set_binary_frame_for_test(0);
+    tick_world(&mut sim, &rules, 1);
+    let anim = shield(&sim).idle_anim().expect("idle anim starts attached");
+
+    let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
+    cloak.set_state_for_test(2);
+    sim.substrate.entities.set_cloak_for_test(1, Some(cloak));
+    tick_world(&mut sim, &rules, 1);
+    assert!(shield(&sim).idle_anim().is_none());
+    assert!(sim.substrate.anims.get(anim).is_none());
+
+    sim.substrate
+        .entities
+        .update_cloak(1, |cloak| cloak.set_state_for_test(0))
+        .unwrap();
+    tick_world(&mut sim, &rules, 1);
+    let restored = shield(&sim)
+        .idle_anim()
+        .expect("decloaking recreates the idle anim");
+    assert!(sim.substrate.anims.get(restored).is_some());
+}
+
 /// `WarheadTypeExt::ApplyShieldModifiers` calls `ShieldClass::KillAnim` when
 /// `Shield.RemoveTypes` removes the shield, which must also uninit the owner's
 /// attached animation, not only clear the shield pointer.

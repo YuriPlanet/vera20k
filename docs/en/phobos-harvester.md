@@ -114,15 +114,10 @@ so it stores the configured type and adds no weed.
   calls `src/sim/ares_tiberium_storage.rs::phobos_store_tiberium` for a unit's
   unload.
 
-## Residuals
+## Compatibility notes
 
 - VERA keeps whole bales where native storage amounts are floats, so a
   fractional but positive `HarvesterDumpAmount=` drains one whole bale per gate.
-- `Harvester.CanGuardArea.RequireTarget=` runs the passive Greatest Threat scan
-  with the Area Guard mask but without the call-local line-of-fire and fog
-  inputs native `Target_And_Estimate_Damage` carries.
-- `DefaultToGuardArea=` and `Anim.ShouldUseCellDrawer=` from the same Phobos
-  documentation section are not ported.
 - VERA refuses an out-of-range `Storage.TiberiumIndex=` or a zero-value
   source/target type and keeps the stock slot; Phobos does not guard those
   values.

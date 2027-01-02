@@ -68,9 +68,7 @@ VERA 会拒绝超出四个储存槽或已加载矿石类型的索引，也会拒
 - `src/sim/miner/miner_system.rs` 按类型的采矿速率装载阶段，并在卸矿后执行长扫描。
 - `src/sim/miner/refinery_dock.rs` 使用类型的卸矿间隔与卸载上限，并在单位卸矿时调用 `src/sim/ares_tiberium_storage.rs::phobos_store_tiberium`。
 
-## 残留
+## 兼容说明
 
 - VERA 的货舱以整包矿石表示，原生存储量是浮点数，因此大于 0 但小于 1 的 `HarvesterDumpAmount=` 每次会卸一整包。
-- `Harvester.CanGuardArea.RequireTarget=` 使用区域警戒掩码的被动 Greatest Threat 扫描，但不带原生 `Target_And_Estimate_Damage` 的调用局部视线与迷雾输入。
-- 同一 Phobos 文档节的 `DefaultToGuardArea=` 与 `Anim.ShouldUseCellDrawer=` 尚未移植。
 - VERA 会拒绝越界的 `Storage.TiberiumIndex=` 或价值为 0 的来源/目标类型，并保持原版槽位；Phobos 不检查这些值。

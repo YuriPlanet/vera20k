@@ -1701,6 +1701,122 @@ impl Simulation {
             removed,
         );
     }
+
+    /// Phobos `FootClass_SetDestination_OpenToppedFireWhileMoving`
+    /// (`0x4D9510`, hook 6): a moving open-topped Unit with passengers asks
+    /// each passenger whether its loco/temporal target must be released
+    /// because it cannot fire the selected weapon while moving.
+    pub(crate) fn phobos_open_topped_set_destination_release(
+        &mut self,
+        id: u64,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    ) {
+        if !rules.phobos() {
+            return;
+        }
+        let Some(transport) = self.substrate.entities.get(id) else {
+            return;
+        };
+        if !transport.category().is_unit() {
+            return;
+        }
+        let Some(transport_type) = self.interner.object_type(transport.type_ref(), rules) else {
+            return;
+        };
+        if !transport_type.open_topped {
+            return;
+        }
+        let passengers: Vec<u64> = transport
+            .passenger_role()
+            .cargo()
+            .map(|cargo| cargo.passengers().to_vec())
+            .unwrap_or_default();
+        if passengers.is_empty() {
+            return;
+        }
+        let transport_fire_while_moving = transport_type
+            .open_topped_fire_while_moving()
+            .unwrap_or(rules.phobos_globals.open_topped_fire_while_moving);
+        let selected_weapon_flags = |sim: &Simulation, pax: u64, target: u64| {
+            let Some((slot, entity)) = sim.substrate.entities.get_in_hot_slot(pax) else {
+                return None;
+            };
+            let object = sim.interner.object_type(entity.type_ref(), rules)?;
+            let facts = crate::sim::combat::combat_weapon::attacker_facts_with_gattling_stage(
+                entity,
+                sim.substrate.entities.mission_at(slot),
+                object,
+                sim.substrate.entities.gattling_at(slot).stage(),
+            );
+            let target_kind = crate::sim::combat::TargetKind::Entity(target);
+            let (_, selected) = crate::sim::combat::combat_weapon::select_weapon_against(
+                rules,
+                entity,
+                object,
+                &facts,
+                Some(&target_kind),
+                &sim.substrate.entities,
+                &sim.terrain_objects,
+                sim.map.overlay_grid.as_ref(),
+                sim.session.binary_frame(),
+                &sim.interner,
+                sim.map.resolved_terrain.as_ref(),
+                Some(&sim.house_alliances),
+            )?;
+            let selected = selected?;
+            Some((
+                selected.weapon.fire_while_moving,
+                selected.warhead.is_locomotor,
+                selected.warhead.temporal,
+            ))
+        };
+        for pax in passengers {
+            let Some(pax_entity) = self.substrate.entities.get(pax) else {
+                continue;
+            };
+            let Some(pax_type) = self.interner.object_type(pax_entity.type_ref(), rules) else {
+                continue;
+            };
+            let can_fire = transport_fire_while_moving
+                && pax_type
+                    .open_transport_fire_while_moving()
+                    .unwrap_or(rules.phobos_globals.open_transport_fire_while_moving);
+            let loco_target = pax_entity.lift().target();
+            let temporal_target = pax_entity.temporal().link().and_then(|link| link.target());
+            let release_loco = match loco_target {
+                None => false,
+                Some(_) if !can_fire => true,
+                Some(target) => selected_weapon_flags(self, pax, target).is_some_and(
+                    |(fire_while_moving, is_locomotor, _)| is_locomotor && !fire_while_moving,
+                ),
+            };
+            let release_temporal = match temporal_target {
+                None => false,
+                Some(_) if !can_fire => true,
+                Some(target) => selected_weapon_flags(self, pax, target)
+                    .is_some_and(|(fire_while_moving, _, temporal)| temporal && !fire_while_moving),
+            };
+            if release_loco {
+                self.release_locomotor(
+                    pax,
+                    true,
+                    rules,
+                    Some(rules.overlay_registry()),
+                    frame_effects,
+                );
+            }
+            if release_temporal {
+                Simulation::temporal_let_go(
+                    &mut self.substrate,
+                    &mut self.houses,
+                    &mut self.power_states,
+                    pax,
+                    rules.refreshes_temporal_factories(),
+                );
+            }
+        }
+    }
 }
 
 /// A rider's gunner hand-off once it has left `transport_id` for good

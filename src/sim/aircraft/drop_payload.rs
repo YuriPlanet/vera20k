@@ -489,6 +489,14 @@ pub(crate) fn spawn_parachuted(
     // Infantry or Unit takes its configured mission after the placement.
     let phobos_foot =
         rules.phobos() && matches!(category, EntityCategory::Infantry | EntityCategory::Unit);
+    if phobos_foot {
+        // Phobos `FootClass_Paradrop` raises `TechnoExt::OnParachuted` after
+        // the successful base SpawnParachuted: the custom falling-damage
+        // landing consumes it and skips the ratio hit.
+        if let Some(rider) = sim.substrate.entities.get_mut(passenger) {
+            rider.mark_on_parachuted();
+        }
+    }
     if !phobos_foot && !category.is_infantry() {
         return Ok(());
     }

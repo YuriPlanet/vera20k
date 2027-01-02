@@ -51,10 +51,7 @@ fn infantry_deployed_raw_damage(
         return None;
     }
     let combat = warhead.ares_combat()?;
-    if !target.category().is_infantry()
-        || flags.ignore_defenses
-        || !target.is_deployed()
-    {
+    if !target.category().is_infantry() || flags.ignore_defenses || !target.is_deployed() {
         return None;
     }
     Some(X87::ftol_i32_low_masked(X87::mul(
@@ -206,7 +203,10 @@ pub(super) fn apply_building_receive_prelude(
 ) -> BuildingReceivePrelude {
     // The category column answers for every non-building (and a missing
     // target) without reading its record.
-    if !entities.category_of(event.target_id).is_some_and(|c| c.is_structure()) {
+    if !entities
+        .category_of(event.target_id)
+        .is_some_and(|c| c.is_structure())
+    {
         return BuildingReceivePrelude::Continue;
     }
     let Some(target) = entities.get(event.target_id) else {
@@ -597,7 +597,7 @@ pub(super) fn resolve_receive_damage_with_input(
             && active_invulnerability.is_some(),
         // `+0x270` (vtable `+0x1D4`, `0x00701AB1`): a Chrono teleport's
         // warp-out or a Temporal warp.
-        warping_out: !receiver_flags.ignore_defenses && target_status.is_warped_out(),
+        warping_out: !receiver_flags.ignore_defenses && target.is_warping_out(target_status),
         bunker_blocked,
         // A module's `ImmunityFlags` replaces each gate's native immunity.
         radiation_immune: warhead.is_some_and(|warhead| warhead.radiation)
