@@ -385,7 +385,7 @@ pub(crate) fn wall_cell_protects_own_building(
                         && !status.is_dying()
                         && rules
                             .building_type_at(building.seldom.type_facts.base_plan_type_index())
-                            .is_some_and(|ty| is_tech_building(ty) && !ty.cloning)
+                            .is_some_and(|ty| (is_tech_building(ty) && !ty.cloning) || wallable_yard(ty))
                 })
         })
 }
@@ -802,6 +802,178 @@ fn place_at_income_post(test: &OpenSiteTest, production_control: bool) -> Option
     income_post_site(test, &house.vera_commander()?.memory, &posts)
 }
 
+// A construction yard producing buildings has no vehicle exit. Preserve
+// all the usual door checks for hybrids and service facilities.
+fn wallable_yard(b: &ObjectType) -> bool {
+    b.capturable
+        && b.construction_yard
+        && b.factory_type() == Some(crate::rules::object_type::FactoryType::BuildingType)
+        && !(b.refinery
+            || b.resource_destination
+            || b.cloning
+            || b.grinding
+            || b.bunker
+            || b.unit_repair
+            || b.infantry_absorb
+            || b.can_be_occupied)
+}
+
+// Do not divert the opening build order. Both permanent measures wait
+// until the economy, vehicle line and advanced tech are in place.
+fn established(test: &OpenSiteTest) -> bool {
+    let mut income = false;
+    let mut factory = false;
+    let mut lab = false;
+    for (site, status) in test
+        .substrate
+        .entities
+        .values_of_category_with_status(EntityCategory::Structure)
+    {
+        if site.owner() != test.owner
+            || !status.is_object_alive()
+            || status.is_dying()
+            || status.in_limbo()
+        {
+            continue;
+        }
+        let Some(b) = test.interner.object_type(site.type_ref(), test.rules) else {
+            continue;
+        };
+        income |= b.refinery || b.resource_destination;
+        factory |=
+            !b.naval && b.factory_type() == Some(crate::rules::object_type::FactoryType::UnitType);
+        lab |= test.rules.is_build_tech(&b.id);
+    }
+    income && factory && lab
+}
+
+impl crate::sim::world::Simulation {
+    /// Same search at purchase and placement, subject to urgent forward defense.
+    pub fn capture_guard_site(
+        &self,
+        rules: &RuleSet,
+        owner: InternedId,
+        ty: &ObjectType,
+    ) -> Option<(i16, i16)> {
+        capture_guard_site(&self.open_site_test(rules, owner, ty)?)
+    }
+}
+
+fn capture_guard_site(test: &OpenSiteTest) -> Option<(i16, i16)> {
+    use crate::sim::ai_tower_caps::yard_gun_range;
+    let t = tuning(test.houses, test.rules, test.owner)?;
+    if !t.next_gen || !t.guard || test.ty.cost > 800 {
+        return None;
+    }
+    let (intruder, range) = test
+        .rules
+        .type_array_ids(ObjectCategory::Infantry)
+        .iter()
+        .filter_map(|name| test.rules.object(name))
+        .filter(|unit| unit.engineer || (unit.agent && unit.infiltrate))
+        .find_map(|unit| Some((unit, yard_gun_range(test.rules, test.ty, unit)?)))?;
+    if !established(test) {
+        return None;
+    }
+    let core = crate::sim::ai_tower_caps::industrial_center(
+        &test.substrate.entities,
+        test.interner,
+        test.rules,
+        test.owner,
+    );
+    let mut assets = Vec::new();
+    let mut guns = Vec::new();
+    for (site, status) in test
+        .substrate
+        .entities
+        .values_of_category_with_status(EntityCategory::Structure)
+    {
+        if site.owner() != test.owner
+            || !status.is_object_alive()
+            || status.in_limbo()
+            || status.is_dying()
+        {
+            continue;
+        }
+        let Some(b) = test.interner.object_type(site.type_ref(), test.rules) else {
+            continue;
+        };
+        let (w, h) = foundation_size(b);
+        let at = (i32::from(site.position.rx()), i32::from(site.position.ry()));
+        let center = (at.0 + w / 2, at.1 + h / 2);
+        if let Some(r) = yard_gun_range(test.rules, b, intruder) {
+            guns.push((center, r));
+        }
+        if b.capturable
+            && core.is_none_or(|home| {
+                crate::sim::commander_state::distance_sq(
+                    home,
+                    (site.position.rx(), site.position.ry()),
+                ) <= 16 * 16
+            })
+            && (b.construction_yard
+                || (!b.naval
+                    && b.factory_type() == Some(crate::rules::object_type::FactoryType::UnitType)))
+        {
+            assets.push((b.construction_yard, at, (w, h), center));
+        }
+    }
+    // Limit the expense to two posts and prefer a gun covering both doors.
+    let sq =
+        |(x, y): (i32, i32), (a, b): (i32, i32)| i64::from(x - a).pow(2) + i64::from(y - b).pow(2);
+    if guns
+        .iter()
+        .filter(|(at, _)| {
+            assets
+                .iter()
+                .any(|&(_, _, _, center)| sq(*at, center) <= 64)
+        })
+        .count()
+        >= 2
+    {
+        return None;
+    }
+    assets.retain(|&(_, _, _, center)| !guns.iter().any(|(at, r)| r.contains(&sq(*at, center))));
+    let mut candidates = Vec::new();
+    let (w, h) = foundation_size(test.ty);
+    for &(yard, at, size, center) in &assets {
+        for pos in ring_cells(at, size, if yard { 3 } else { 2 }) {
+            if !range.contains(&sq(pos, center)) {
+                continue;
+            }
+            let coverage = assets
+                .iter()
+                .filter(|&&(_, _, _, other)| range.contains(&sq(pos, other)))
+                .count();
+            let origin = (pos.0 - w / 2, pos.1 - h / 2);
+            if ring_cells(origin, (w, h), 1).iter().any(|&(x, y)| {
+                let (Ok(x), Ok(y)) = (u16::try_from(x), u16::try_from(y)) else {
+                    return true;
+                };
+                test.substrate
+                    .occupancy
+                    .first_building_on_layer(x, y, MovementLayer::Ground)
+                    .and_then(|id| test.substrate.entities.get(id))
+                    .and_then(|site| test.interner.object_type(site.type_ref(), test.rules))
+                    .is_some_and(has_door_or_dock)
+            }) {
+                continue;
+            }
+            candidates.push((
+                std::cmp::Reverse(coverage),
+                !yard,
+                sq(pos, center),
+                origin,
+                test.level(center.0, center.1),
+            ));
+        }
+    }
+    candidates.sort_unstable();
+    candidates
+        .into_iter()
+        .find_map(|(_, _, _, (x, y), level)| test.admits(x, y, level))
+}
+
 /// Defend an attacked outpost first. A captured airport still waits
 /// until the main base is guarded and no raider is near it.
 fn forward_defense(test: &OpenSiteTest, production_control: bool) -> Option<(i16, i16)> {
@@ -915,6 +1087,7 @@ fn forward_defense(test: &OpenSiteTest, production_control: bool) -> Option<(i16
     candidates
         .into_iter()
         .find_map(|(_, x, y, level)| test.admits(x, y, level))
+        .or_else(|| capture_guard_site(test))
 }
 
 /// The middle of `owner`'s base: its plan centre, else its base origin.
@@ -1482,6 +1655,7 @@ pub(crate) fn wall_by_door(
         interner,
         rules,
         owner,
+        tuning(houses, rules, owner).is_some_and(|t| t.next_gen && t.guard),
         (i32::from(site.0), i32::from(site.1)),
     )
 }
@@ -1539,6 +1713,7 @@ pub(crate) fn fill_by_door(
             interner,
             rules,
             owner,
+            tuning(houses, rules, owner).is_some_and(|t| t.next_gen && t.guard),
             (i32::from(x), i32::from(y)),
         )
     })
@@ -1551,6 +1726,7 @@ fn by_door(
     interner: &StringInterner,
     rules: &RuleSet,
     owner: InternedId,
+    protect_yard: bool,
     cell: (i32, i32),
 ) -> bool {
     (-1..=1).any(|dy| {
@@ -1564,7 +1740,7 @@ fn by_door(
                 .and_then(|id| substrate.entities.get(id))
                 .filter(|entity| entity.owner() == owner)
                 .and_then(|entity| interner.object_type(entity.type_ref(), rules))
-                .is_some_and(has_door_or_dock)
+                .is_some_and(|b| has_door_or_dock(b) && !(protect_yard && wallable_yard(b)))
         })
     })
 }
@@ -1669,34 +1845,79 @@ pub(crate) fn plan_tech_walls(
     node: Option<usize>,
     registry: Option<&OverlayTypeRegistry>,
 ) -> usize {
-    if !is_tech_building(ty)
-        || !tuning(houses, rules, owner).is_some_and(|tuning| tuning.tech_walls)
-    {
+    if ty.wall || !tuning(houses, rules, owner).is_some_and(|tuning| tuning.tech_walls) {
         return 0;
     }
     let Some(terrain) = map.resolved_terrain.as_ref() else {
         return 0;
     };
-    let ring = wall_ring(
-        &OpenSiteTest {
-            bounds,
-            placement_depth,
-            substrate,
-            interner,
-            terrain_objects,
-            session,
-            debug_tools,
-            alliances,
-            houses,
-            map,
-            terrain,
-            rules,
-            owner,
-            ty,
-        },
-        site,
-        registry,
-    );
+    let test = OpenSiteTest {
+        bounds,
+        placement_depth,
+        substrate,
+        interner,
+        terrain_objects,
+        session,
+        debug_tools,
+        alliances,
+        houses,
+        map,
+        terrain,
+        rules,
+        owner,
+        ty,
+    };
+    // Deployed yards never pass through the construction queue. Revisit them
+    // after another building completes, without duplicating pending wall nodes.
+    let ring = if is_tech_building(ty) {
+        wall_ring(&test, site, registry)
+    } else {
+        let Some(house) = houses.get(&owner) else {
+            return 0;
+        };
+        if !tuning(houses, rules, owner).is_some_and(|t| t.next_gen && t.guard)
+            || house.economy().available_money() < 5000
+            || house.base_plan().nodes().iter().any(|n| {
+                rules.building_type_at(n.type_or_control).is_some_and(|b| b.wall)
+                    && !crate::sim::ai_base_building::node_satisfied(
+                        substrate, map.overlay_grid.as_ref(), rules, owner, n,
+                        registry.or(Some(rules.overlay_registry())),
+                    )
+            })
+            || !established(&test)
+        {
+            return 0;
+        }
+        let core = crate::sim::ai_tower_caps::industrial_center(
+            &substrate.entities, interner, rules, owner,
+        );
+        let Some(ring) = substrate.entities.iter_sorted().find_map(|(id, b)| {
+            if core.is_some_and(|home| crate::sim::commander_state::distance_sq(
+                home, (b.position.rx(), b.position.ry())) > 16*16) {
+                return None;
+            }
+            if b.owner() != owner
+                || !b.category().is_structure()
+                || !substrate
+                    .entities
+                    .status(id)
+                    .is_some_and(|s| s.is_object_alive() && !s.is_dying() && !s.in_limbo())
+            {
+                return None;
+            }
+            let yard = interner
+                .object_type(b.type_ref(), rules)
+                .filter(|b| wallable_yard(b))?;
+            let pos = (
+                i16::try_from(b.position.rx()).ok()?,
+                i16::try_from(b.position.ry()).ok()?,
+            );
+            wall_ring(&OpenSiteTest { ty: yard, ..test }, pos, registry).ok()
+        }) else {
+            return 0;
+        };
+        Ok(ring)
+    };
     let (wall, needed, posts) = match ring {
         Ok(ring) => ring,
         Err(reason) => {
@@ -1836,7 +2057,7 @@ fn wall_ring(
         return Err("walled in already");
     }
     let cost = wall_ty.cost.max(0).saturating_mul(post_count as i32);
-    if house.economy().available_money() < cost.saturating_add(WALL_SPARE) {
+    if house.economy().available_money() < cost.saturating_add(if wallable_yard(ty) {4000} else {WALL_SPARE}) {
         return Err("short of money");
     }
     // A way round the walls: ring 2 must be walkable ground free of buildings,
@@ -1874,7 +2095,7 @@ fn wall_ring(
                 .and_then(|entity| test.interner.object_type(entity.type_ref(), rules))
                 .is_some_and(has_door_or_dock)
         });
-    if crowds {
+    if crowds && !wallable_yard(ty) {
         return Err("a factory or refinery door near");
     }
     let player_rules = house.commander_uses_player_rules(test.session.rule_policy());

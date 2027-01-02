@@ -32,6 +32,7 @@ mod capture_fate;
 mod crew_plan;
 mod groups;
 mod harvester_route;
+mod intercept;
 mod mirage;
 pub(crate) mod model;
 pub(crate) mod paradrop;
@@ -264,7 +265,8 @@ pub fn run_vera_commanders(
         .collect();
     if due.is_empty() {
         return army::specialists::between(sim, rules, effects, &[])
-            | mirage::respond(sim, rules, effects);
+            | mirage::respond(sim, rules, effects)
+            | intercept::respond(sim, rules, effects);
     }
     // Alliance-level team coordination runs before individual thinks so all
     // commanders due this frame read a consistent directive and every house's
@@ -459,6 +461,7 @@ pub fn run_vera_commanders(
         .get_or_insert_with(ProfilesCache::default) = cache;
     spawned | army::specialists::between(sim, rules, effects, &due_owners)
         | mirage::respond(sim, rules, effects)
+        | intercept::respond(sim, rules, effects)
 }
 
 /// `owner`'s fire and its enemies' (`HouseFire=`, [`model::Profiles::own_fire`]),
@@ -1032,7 +1035,14 @@ fn think_with_cache(
     if tuning.keep_capture_fate {
         capture_fate::leave_to_fate(&mut view, sim, rules, &mut state.army.raiders);
     }
+    state.army.observed_drops.retain(|_, seen| {
+        view.frame.saturating_sub(*seen) <= intercept::WINDOW
+    });
     let sell_captures = controls_forces && tuning.next_gen;
+    let counterintel = controls_forces && tuning.next_gen && tuning.guard && tuning.spy_watch > 0;
+    let alarms = if counterintel {
+        army::counterintel::reports(sim, &mut view, profiles, &state.army)
+    } else { Vec::new() };
     view.remember(&mut state.memory);
     state.army.scout = None;
     state.army.strategy.scouting = Default::default();
@@ -1190,6 +1200,9 @@ fn think_with_cache(
             &view,
             profiles,
         ));
+    if counterintel {
+        army::counterintel::respond(sim,rules,&view,profiles,&mut state.army,&mut orders,&alarms);
+    }
     let mut outlook = army::reach::Outlook::default();
     if controls_forces {
         let (army_outlook, team_report) = army::think_keeping(
@@ -1744,10 +1757,15 @@ fn think_with_cache(
         siege_pressure,
         wants_spy,
         spy_passenger,
-        detector: watch
+        detector: if counterintel && refineries > 0 && factories.war_factories > 0 && !early_mcv
+            && (!watch.watchers.is_empty() || !alarms.is_empty()
+                || view.contacts().any(|e| e.kind.fights() && model::distance_sq(e.cell,view.base_center) < 30*30))
+        {
+            army::counterintel::recruit(sim, rules, &view, profiles, &roster, money)
+        } else { None }.or_else(|| watch
             .short()
             .then(|| army::spy_watch::detector_with_roster(sim, rules, profiles, owner, Some(&roster)))
-            .flatten(),
+            .flatten()),
         hold_jets: tuning.air_lessons
             && army::air_marks(&state.army, frame).count() >= army::AIR_LESSON_HOLD,
         stranded_army: stranded_army(tuning, land_reach, factories.naval_yards, has_yard, has_mcv),
@@ -2287,6 +2305,53 @@ fn think_with_cache(
     } else {
         Vec::new()
     };
+    let rear_guard = || {
+        use crate::rules::object_type::ObjectCategory;
+        if !tuning.next_gen
+            || !tuning.guard
+            || !can_defend
+            || situation.income_inactive
+            || money < 5000
+            || own_army_value < 3500
+            || state.army.mode == army::Mode::Retreat
+            || frame % 450 >= 90
+        {
+            return None;
+        }
+        let house = sim.houses().get(&owner)?;
+        let mut caps = crate::sim::ai_tower_caps::Towers::with_commander(
+            sim.entities(),
+            sim.interner(),
+            sim.houses(),
+            rules,
+            owner,
+            frame,
+            Some(state),
+        );
+        if let Some(power) = sim.power_states().get(&owner) {
+            caps.limit_to_grid(power, sim.session().binary_frame());
+        }
+        rules
+            .type_array_ids(ObjectCategory::Building)
+            .iter()
+            .filter_map(|name| rules.object(name))
+            .filter(|b| {
+                b.is_base_defense
+                    && b.anti_infantry_value > 0
+                    && b.cost <= 800
+                    && caps.allows(rules, b)
+                    && !site_failed(house, b.base_plan_type_index)
+                    && roster.can_build(sim, rules, b)
+            })
+            .filter_map(|b| {
+                let price = sim.cost_of(owner, b, rules);
+                (price <= money - 4000 && sim.capture_guard_site(rules, owner, b).is_some())
+                    .then_some((price, b.base_plan_type_index))
+            })
+            .min()
+            .map(|(_, i)| i)
+    };
+
     let exposed_yard = || {
         if !can_defend || outpost_raids.is_empty() {
             return None;
@@ -2354,6 +2419,34 @@ fn think_with_cache(
             i64::from(own_army_value),
         )
     };
+    let sensor = || {
+        if !counterintel || !econ_ready || situation.income_inactive || situation.save_for_mcv
+            || situation.incoming_siege || factories.war_factories < 1 || money < 4500
+            || frame % 300 >= tuning.think_frames.max(1) as u32
+        { return None; }
+        let alerts = !alarms.is_empty() || watch.short() || army::counterintel::stolen(sim, &view, profiles);
+        // A staffed perimeter needs no extra coverage at the expense of
+        // the field army. A large surplus can still fund advance warning.
+        if !alerts && (money < 9000 || own_army_value < 6000) { return None; }
+        let house = sim.houses().get(&owner)?;
+        let grid = sim.power_states().get(&owner)?;
+        let detector = |ty: &crate::rules::object_type::ObjectType| {
+            ty.category == crate::rules::object_type::ObjectCategory::Building
+                && !ty.gap_generator && ty.detect_disguise && ty.detect_disguise_range > 0
+                && ty.psychic_detection_radius > 0
+        };
+        if crate::sim::commander_bridge::building_order_pending(
+            house, sim.production(), sim.interner(), rules, owner, detector,
+        ) { return None; }
+        rules.all_objects().filter(|ty| detector(ty)
+            && !site_failed(house, ty.base_plan_type_index)
+            && crate::sim::commander_bridge::gap_budget(
+                grid, sim.session().binary_frame(), money, sim.cost_of(owner, ty, rules), ty.power)
+            && roster.can_build(sim, rules, ty)
+            && sim.gap_site(rules, owner, ty).is_some())
+            .max_by_key(|ty| (ty.detect_disguise_range, -ty.cost.max(0)))
+            .map(|ty| ty.base_plan_type_index)
+    };
     let gap_generator = || {
         if !tuning.next_gen || !econ_ready || situation.income_inactive
             || frame % 300 >= tuning.think_frames.max(1) as u32
@@ -2412,6 +2505,7 @@ fn think_with_cache(
                         .then_some(index)
                 })
                 .or_else(oil_post)
+                .or_else(rear_guard)
                 .or_else(|| {
                     if !tuning.next_gen || !tuning.smart_macro || !econ_ready
                         || factories.war_factories == 0 || situation.income_inactive
@@ -2423,6 +2517,7 @@ fn think_with_cache(
                 .or_else(tech)
                 .or_else(refinery)
                 .or_else(gap_generator)
+                .or_else(sensor)
         } else {
             refinery().or(mcv_prerequisite).or_else(tech)
         }

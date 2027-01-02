@@ -158,7 +158,13 @@ for ore again in the same way.
 A VERA AI seat uses the adaptive commander in place of the match’s AI teams.
 Easy, Medium and Brutal keep team AI. The commander issues player orders and its
 factories build what a player can build. It sees through fog, shroud and
-gap generators. Cloaked units and disguises still require detection.
+gap generators. Cloaked units still require detection. A disguise hides
+identity unless detected or the commander witnesses a hostile drop.
+A sensor warning can move a reserve toward an approaching force. When
+a sensor reveals a disguised spy, the commander can dispatch a mind
+controller. It only directs ordinary defenders to intercept a disguised
+spy if they saw the passenger get out of a hostile transport.
+A captured spy can put the original owner's guards on alert.
 VERA AI starts with the same credits as a player. Ore and gems pay the
 same amount for both. Only Ore Purifiers the house builds or captures
 increase that income. Recordings made with the former one-purifier
@@ -503,7 +509,10 @@ In a LAN game, turns between command frames run at the next one.
 - **Watches for spies (`SpyWatch=`, the VERA AI seat only).** A disguised
   spy is hidden from the commander and from every unit and defense of its
   house that does not see through disguises, as from a player's, so neither
-  its army nor its defenses stop one. The original AI's teams answer an
+  its army nor its defenses normally stop one. Adaptive infantry and towers
+  can fire on an engineer or spy they see leave an identified hostile
+  transport within five cells of their buildings. This local observation
+  lasts 45 frames and leaves the disguise intact. The original AI's teams answer an
   enemy that owns a spy with attack dogs guarding its buildings; the
   commander has no teams. While an enemy's country may build a spy (the
   lobby shows every country), once that enemy could have one (from
@@ -538,11 +547,13 @@ In a LAN game, turns between command frames run at the next one.
   posts a base. It keeps at most `SpyWatch=` watchers, worth at most
   `SpyWatchPercent=` of its army (at least two). A watcher keeps the post it
   was sent to and Area Guards it (again, if it stopped, after 150 frames).
-  The commander never targets a spy itself: the watcher's own guard scan
-  (10 cells for a dog) finds the spies that come near and attacks them, and
-  the commander leaves a watcher chasing one within 18 cells of its post to
-  the chase, as Area Guard's own leash brings it back. In a last stand the
-  watchers fight with the rest.
+  Outside the interception cases above, a watcher's own guard scan
+  (10 cells for a dog) finds nearby spies. A watcher may pursue one
+  within 18 cells of its post. Area Guard brings it back. In a last
+  stand the watchers fight with the rest.
+  When funds and power permit, an additional sensor must cover at least
+  three more buildings a spy can enter. The commander gives the economy,
+  technology and emergency production priority over extra coverage.
 - **Holds its base defenses to the threat it has seen (`TowerCaps=`).**
   VERA AI (`vera_ai_adaptive.ini`; the historical commanders keep it off)
   holds each kind of base defense to a small count the threat it has seen

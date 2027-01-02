@@ -2261,3 +2261,130 @@ fn an_oversized_build_radius_only_searches_the_map() {
         Some(site)
     );
 }
+
+#[test]
+fn capture_posts_wait_for_tech_and_cash_and_leave_vehicle_doors_clear() {
+    let rules = tech_rules_with_extra(
+        false,
+        "[YARD]\nCapturable=yes\n[WEAP]\nCapturable=yes\n[InfantryTypes]\n0=TAKER\n[TAKER]\nEngineer=yes\nArmor=none\nStrength=80\n",
+    );
+    let registry = wall_registry();
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 10000);
+    let tower = rules.object("PILL").unwrap();
+    let ring = |s: &mut Simulation| {
+        plan_tech_walls(
+            s,
+            &rules,
+            owner,
+            rules.object("WEAP").unwrap(),
+            (26, 30),
+            None,
+            Some(&registry),
+        )
+    };
+    sim.spawn_object("YARD", "Russians", 42, 30, 0, &rules)
+        .unwrap();
+    assert!(sim.capture_guard_site(&rules, owner, tower).is_none());
+    assert_eq!(ring(&mut sim), 0);
+    sim.spawn_object("REFN", "Russians", 21, 40, 0, &rules)
+        .unwrap();
+    sim.spawn_object("LAB", "Russians", 30, 40, 0, &rules)
+        .unwrap();
+    let lab = rules.object("LAB").unwrap();
+    assert_eq!(
+        plan_tech_walls(
+            &mut sim,
+            &rules,
+            owner,
+            lab,
+            (30, 40),
+            None,
+            Some(&registry)
+        ),
+        16
+    );
+    for _ in 0..4 {
+        assert!(build(&mut sim, &rules, "WALL", Some(&registry)).is_some());
+    }
+    let lab_ring = walls_anywhere(&sim, &registry);
+    assert_eq!(lab_ring.len(), 16);
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .economy_mut_for_test()
+        .set_credits_for_test(1500);
+    assert_eq!(ring(&mut sim), 0);
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .economy_mut_for_test()
+        .set_credits_for_test(10000);
+    assert_eq!(ring(&mut sim), 16);
+    assert_eq!(ring(&mut sim), 0);
+    for _ in 0..4 {
+        assert!(build(&mut sim, &rules, "WALL", Some(&registry)).is_some());
+    }
+    assert_eq!(
+        walls_anywhere(&sim, &registry)
+            .difference(&lab_ring)
+            .copied()
+            .collect::<BTreeSet<_>>(),
+        ring_cells((42, 30), (3, 3), 1).into_iter().collect()
+    );
+    sim.spawn_object("YARD", "Russians", 51, 51, 0, &rules)
+        .unwrap();
+    sim.spawn_object("PILL", "Russians", 49, 51, 0, &rules)
+        .unwrap();
+    sim.spawn_object("PILL", "Russians", 50, 54, 0, &rules)
+        .unwrap();
+    let site = sim
+        .capture_guard_site(&rules, owner, tower)
+        .expect("defend an exposed entrance");
+    assert!(!(25..=29).contains(&site.0) || !(29..=33).contains(&site.1));
+    let mut harmless = tower.clone();
+    harmless.weapon_list.clear();
+    assert!(sim.capture_guard_site(&rules, owner, &harmless).is_none());
+}
+
+#[test]
+fn a_concealed_transport_does_not_give_away_its_passenger() {
+    let rules = tech_rules_with_extra(
+        false,
+        "[InfantryTypes]\n0=AGENT\n[AGENT]\nAgent=yes\nInfiltrate=yes\nStrength=30\n[VehicleTypes]\n0=CAB\n[CAB]\nStrength=200\nPassengers=2\n",
+    );
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 10000);
+    let car = sim
+        .spawn_object("CAB", "Americans", 33, 30, 0, &rules)
+        .unwrap();
+    let passenger = sim
+        .spawn_object("AGENT", "Americans", 33, 31, 0, &rules)
+        .unwrap();
+    let mut hidden = sim.clone();
+    let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
+    cloak.set_state_for_test(2);
+    hidden
+        .entities_mut_for_test()
+        .install_cloak_record(car, cloak);
+    for (s, expected) in [(&mut hidden, false), (&mut sim, true)] {
+        crate::sim::commander_bridge::observe_exit(
+            &s.substrate.entities,
+            &s.interner,
+            &s.session,
+            &s.fog,
+            &s.house_alliances,
+            &mut s.houses,
+            &rules,
+            car,
+            passenger,
+        );
+        assert_eq!(
+            s.houses[&owner]
+                .vera_commander()
+                .unwrap()
+                .army
+                .observed_drops
+                .contains_key(&passenger),
+            expected
+        );
+    }
+}

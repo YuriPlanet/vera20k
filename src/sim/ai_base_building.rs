@@ -3444,8 +3444,15 @@ pub(crate) fn gap_site(
     use crate::sim::vision::{GapGeneratorSource, conceal_area_centre};
     let ty = test.ty;
     let owner = test.owner;
-    if !ty.gap_generator
-        || ty.gap_radius_in_cells <= 0
+    // Use the same legal-site and marginal coverage search. Sensors
+    // use ground cells. Shroud generators use projected shroud cells.
+    let sensor = !ty.gap_generator && ty.detect_disguise && ty.detect_disguise_range > 0
+        && ty.psychic_detection_radius > 0;
+    let radius = if sensor {
+        (i32::from(ty.detect_disguise_range).min(ty.psychic_detection_radius) - 1).max(0)
+    } else { ty.gap_radius_in_cells };
+    if (!ty.gap_generator && !sensor)
+        || radius <= 0
         || ty.naval
         || ty.wall
         || ty.gate
@@ -3490,7 +3497,12 @@ pub(crate) fn gap_site(
         else {
             continue;
         };
-        if t.gap_generator {
+        let same_field = if sensor {
+            t.detect_disguise && t.detect_disguise_range > 0 && t.psychic_detection_radius > 0
+        } else {
+            t.gap_generator
+        };
+        if same_field {
             // Let the field under construction come online before
             // committing to another one for the same buildings.
             if building.building_up(hot.mission()) || building.in_construction_bstate() {
@@ -3505,6 +3517,14 @@ pub(crate) fn gap_site(
                 test.rules,
             ) != Some(true)
             {
+                continue;
+            }
+            if sensor {
+                let (rx, ry) = crate::sim::world::object_get_coords_cell(building)?;
+                existing.push(GapGeneratorSource {
+                    stable_id: id, owner, rx, ry,
+                    radius: (i32::from(t.detect_disguise_range).min(t.psychic_detection_radius) - 1).max(0),
+                });
                 continue;
             }
             let loc = crate::sim::movement::ground_pose::object_location(
@@ -3525,6 +3545,14 @@ pub(crate) fn gap_site(
                 ry: y as u16,
                 radius,
             });
+        } else if sensor {
+            if t.spyable && t.cost > 0 && t.foundation.valid() {
+                let x = i32::from(building.position.rx());
+                let y = i32::from(building.position.ry());
+                let cells = t.foundation.cell_offsets().map(|(dx, dy)|
+                    (x + i32::from(dx), y + i32::from(dy))).collect();
+                assets.push(ExposedBuilding { cells, cost: t.cost });
+            }
         } else if !t.wall
             && !t.gate
             && !t.naval
@@ -3570,13 +3598,18 @@ pub(crate) fn gap_site(
                 return None;
             }
             let z = test.level(x, y) * crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS;
-            let (rx, ry) = conceal_area_centre([x * 256 + 128, y * 256 + 128, z]);
+            let (rx, ry) = if sensor {
+                let (w, h) = ty.foundation.dimensions();
+                ((x + i32::from(w) / 2) as i16, (y + i32::from(h) / 2) as i16)
+            } else {
+                conceal_area_centre([x * 256 + 128, y * 256 + 128, z])
+            };
             Some(GapGeneratorSource {
                 stable_id: 0,
                 owner,
                 rx: rx as u16,
                 ry: ry as u16,
-                radius: ty.gap_radius_in_cells,
+                radius,
             })
         },
         |x, y| test.admits_cached(x, y, level, Some(&providers), walls.as_ref()),

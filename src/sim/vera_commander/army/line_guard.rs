@@ -4,6 +4,8 @@ use super::*;
 type Cell = (u16, u16);
 const TO_POST: u8 = 60;
 const HOME: i32 = 17;
+// Count outlying economic buildings in the same base, not a distant expansion.
+const PERIMETER: i32 = 30;
 
 pub(in super::super) fn enabled(tuning: &BrainTuning) -> bool {
     tuning.next_gen && tuning.guard && tuning.home_guard_percent > 0 && tuning.deploy_infantry
@@ -109,6 +111,282 @@ pub(in super::super) fn needed(
             < wanted
 }
 
+/// Leave specialized detectors, demolition infantry and heavy guards to
+/// their own jobs.
+pub(in super::super) fn sentry(p: &Profile) -> bool {
+    p.kind == Kind::Infantry
+        && !p.flies
+        && p.hits_land
+        && !p.only_submerged
+        && p.speed > 0
+        && p.cost <= 400
+        && p.ground_range >= 3
+        && p.vs_ground[crate::rules::armor::armor_index("none").index()] > 0
+        && !p.charges_buildings
+        && !p.detect_disguise
+        && !p.spy
+        && !p.c4
+        && !guard(p)
+}
+
+// Place one rifle at each core entrance, then cover isolated clusters of
+// economy or tech. Avoid buying another sentry for every adjacent building.
+fn anchors(view: &View, ps: &Profiles, home: Cell) -> Vec<(Cell, Cell)> {
+    use crate::rules::object_type::FactoryType;
+    let mut sites = Vec::new();
+    for b in &view.own {
+        if !b.kind.building() || b.hp <= 0 || distance_sq(home, b.cell) > PERIMETER * PERIMETER {
+            continue;
+        }
+        let Some(p) = ps.get(b.type_id) else { continue };
+        if p.naval_factory {
+            continue;
+        }
+        let rank = if p.construction_yard {
+            0
+        } else if p.factory == Some(FactoryType::UnitType) {
+            1
+        } else if p.refinery {
+            2
+        } else if p.is_tech_building || p.factory.is_some() {
+            3
+        } else if p.is_power_plant {
+            4
+        } else {
+            continue;
+        };
+        sites.push((rank, distance_sq(home, b.cell), b.cell, p.foundation));
+    }
+    sites.sort_unstable();
+    let mut posts = Vec::new();
+    for rank in [0, 1] {
+        if let Some(&(_, _, at, size)) = sites.iter().find(|s| s.0 == rank) {
+            posts.push((at, size));
+        }
+    }
+    if posts.is_empty() {
+        return posts;
+    }
+    while posts.len() < 4 {
+        let far = sites
+            .iter()
+            .filter_map(|&(rank, _, at, size)| {
+                let gap = posts.iter().map(|p| distance_sq(at, p.0)).min()?;
+                (gap > 10 * 10).then_some((std::cmp::Reverse(rank), gap, at, size))
+            })
+            .max();
+        let Some((_, _, at, size)) = far else { break };
+        posts.push((at, size));
+    }
+    posts
+}
+
+pub(in super::super) fn short_of_cover(sim: &Simulation, v: &View, ps: &Profiles) -> bool {
+    let home = production_center(v, ps);
+    super::super::supply::supplied(sim, v, ps, |u| {
+        !u.in_team && distance_sq(u.cell, home) <= HOME * HOME
+    })
+    .filter(|&id| ps.get(id).is_some_and(guard))
+    .take(2)
+    .count()
+        < 2
+}
+
+pub(in super::super) fn short_of_rifles(sim: &Simulation, v: &View, ps: &Profiles) -> bool {
+    let home = production_center(v, ps);
+    let wanted = anchors(v, ps, home).len();
+    wanted > 0
+        && super::super::supply::supplied(sim, v, ps, |u| {
+            !u.in_team && distance_sq(u.cell, home) <= PERIMETER * PERIMETER
+        })
+        .filter(|&id| ps.get(id).is_some_and(sentry))
+        .take(wanted)
+        .count()
+            < wanted
+}
+
+// Respond to a landing before the raiders have a building under fire.
+// Pick nearby riflemen, never take a deployed gun off a live target.
+fn reinforce(
+    sim: &Simulation,
+    v: &View,
+    ps: &Profiles,
+    home: Cell,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    units: &mut Vec<&Own>,
+) {
+    let mut raids = Vec::new();
+    for e in v.contacts() {
+        if e.kind != Kind::Infantry
+            || e.invulnerable
+            || e.hp <= 0
+            || distance_sq(e.cell, home) > (PERIMETER + 7).pow(2)
+            || !ps.get(e.type_id).is_some_and(|p| !p.flies && p.hits_land)
+            || !v.own.iter().any(|b| {
+                b.kind.building()
+                    && b.hp > 0
+                    && distance_sq(home, b.cell) <= PERIMETER * PERIMETER
+                    && distance_sq(e.cell, b.cell) <= 7 * 7
+            })
+        {
+            continue;
+        }
+        raids.push(e);
+    }
+    if raids.is_empty() {
+        return;
+    }
+    let mut candidates = Vec::new();
+    for u in units.iter().copied() {
+        let Some(p) = ps.get(u.type_id) else { continue };
+        if let Some(target) = sim.entities().attack_target_of(u.id) {
+            if raids.iter().any(|e| Some(e.id) == target.object_id()) {
+                orders.hold(u.id);
+            }
+            continue;
+        }
+        if let Some((d, _, e)) = raids
+            .iter()
+            .filter_map(|&e| {
+                let d = distance_sq(u.cell, e.cell);
+                (d <= 24 * 24
+                    && ps.get(e.type_id).is_some_and(|t| p.rate_vs(t) > 0)
+                    && unit_reaches(sim, ps, u, e.cell, 1))
+                .then_some((d, e.id, e))
+            })
+            .min_by_key(|&(d, id, _)| (d, id))
+        {
+            candidates.push((d, u.id, u, e));
+        }
+    }
+    candidates.sort_by_key(|x| (x.0, x.1));
+    for (d, _, u, e) in candidates.into_iter().take(2) {
+        let p = ps.get(u.type_id).unwrap();
+        if u.deployed {
+            if d > p.deployed_range.pow(2)
+                && !state
+                    .orders
+                    .get(&u.id)
+                    .is_some_and(|o| o.kind == DEPLOY && v.frame.saturating_sub(o.frame) < 45)
+            {
+                orders.deploy(state, u);
+            }
+        } else {
+            orders.attack(state, &[u], e);
+        }
+        orders.hold(u.id);
+    }
+    units.retain(|u| !orders.held(u.id));
+}
+
+pub(super) fn doors(
+    sim: &Simulation,
+    view: &View,
+    ps: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    mut units: Vec<&Own>,
+) {
+    use crate::sim::ai_unit_choice::UnitChoiceKind;
+    let home = production_center(view, ps);
+    let threats: Vec<_> = ps
+        .production_candidates(UnitChoiceKind::Infantry)
+        .iter()
+        .map(|&(_, _, i)| ps.profile_at(i))
+        .filter(|p| p.kind == Kind::Engineer || p.spy || (p.kind == Kind::Infantry && !p.flies))
+        .collect();
+    units.retain(|u| {
+        !orders.held(u.id)
+            && !u.on_bridge
+            && !u.deploy_transitioning
+            && !insertion::reserved(state, u.id)
+            && !home_guard::busy_with_task(state, u.id)
+            && !state.boarding.contains_key(&u.id)
+            && distance_sq(home, u.cell) <= PERIMETER * PERIMETER
+            && ps
+                .get(u.type_id)
+                .is_some_and(|p| threats.iter().any(|t| p.rate_vs(t) > 0))
+    });
+    if units.is_empty() {
+        return;
+    }
+    reinforce(sim, view, ps, home, state, orders, &mut units);
+    let mut used = Vec::new();
+    for (origin, (w, h)) in anchors(view, ps, home) {
+        if units.is_empty() {
+            break;
+        }
+        let center = (
+            origin.0.saturating_add(w / 2),
+            origin.1.saturating_add(h / 2),
+        );
+        let mut options = Vec::new();
+        // Leave the approach lane and the first ring clear.
+        for x in [
+            origin.0.checked_sub(2),
+            origin.0.checked_add(w.saturating_add(1)),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            for y in origin.1..origin.1.saturating_add(h) {
+                let pos = (x, y);
+                if !used.contains(&pos) && !orders.blocks_ground_cell(pos, true) {
+                    options.push(pos);
+                }
+            }
+        }
+        let mut best = None;
+        for (i, u) in units.iter().enumerate() {
+            let prior = state
+                .orders
+                .get(&u.id)
+                .filter(|o| o.kind == TO_POST)
+                .map(|o| decode_cell_key(o.target));
+            let p = ps.get(u.type_id).unwrap();
+            for &at in &options {
+                if distance_sq(at, center) > p.ground_range.pow(2)
+                    || (u.cell != at
+                        && (u.deployed
+                            || u.mission == Some(MissionType::Attack)
+                            || !unit_reaches(sim, ps, u, at, 0)))
+                {
+                    continue;
+                }
+                let key = (
+                    u.cell != at,
+                    Some(at) != prior,
+                    distance_sq(at, u.cell),
+                    at,
+                    i,
+                );
+                if best.is_none_or(|b| key < b) {
+                    best = Some(key);
+                }
+            }
+        }
+        let Some((_, _, _, at, i)) = best else {
+            continue;
+        };
+        let u = units.remove(i);
+        let p = ps.get(u.type_id).unwrap();
+        if u.cell != at {
+            orders.issue(state, &[u], TO_POST, cell_key(at), None, |entity_id| {
+                Command::Move {
+                    entity_id,
+                    target_rx: at.0,
+                    target_ry: at.1,
+                }
+            });
+        } else if !u.deployed && p.deploys && threats.iter().any(|t| p.deploy_gain(t) > 0) {
+            orders.deploy(state, u);
+        }
+        used.push(at);
+        orders.hold(u.id);
+    }
+}
+
 fn posts(view: &View, orders: &Orders<'_>, home: Cell) -> Vec<Cell> {
     let front = toward(home, view.rival_start().unwrap_or(home), 9);
     let mut cells = Vec::new();
@@ -193,7 +471,32 @@ pub(super) fn post(
                         .get_or_insert_with(|| posts(view, orders, home))
                         .iter()
                         .copied()
-                        .find(open)
+                        .filter(|&at| open(&at))
+                        .max_by_key(|&at| {
+                            // Cover distinct sectors first. Once two fields of fire
+                            // no longer overlap, favor the existing front ordering.
+                            let gap = used
+                                .iter()
+                                .map(|&other| distance_sq(at, other))
+                                .min()
+                                .unwrap_or(0);
+                            let cover = view
+                                .own
+                                .iter()
+                                .filter(|b| {
+                                    b.kind.building()
+                                        && distance_sq(b.cell, at) <= p.deployed_range.pow(2)
+                                })
+                                .count();
+                            (
+                                gap.min(10 * 10),
+                                cover,
+                                std::cmp::Reverse(distance_sq(
+                                    at,
+                                    toward(home, view.rival_start().unwrap_or(home), 9),
+                                )),
+                            )
+                        })
                 })
             else {
                 continue;
@@ -313,6 +616,9 @@ mod tests {
             assert_eq!(o.kind, TO_POST);
             u.cell = decode_cell_key(o.target);
             assert!(slots.insert(u.cell));
+            if slots.len() == 2 {
+                assert!(distance_sq(*slots.first().unwrap(), *slots.last().unwrap()) >= 100);
+            }
         }
         view.own[2].cell.0 += 1;
         view.own[2].mission = Some(MissionType::Guard);
@@ -362,5 +668,105 @@ mod tests {
                 u.deployed = true;
             }
         }
+    }
+
+    #[test]
+    fn door_posts_use_spare_rifles_and_leave_raiders_alone() {
+        let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+            return;
+        };
+        let r = &retail.rules;
+        let mut sim = crate::sim::arena_fixture::rival_arena_with_size(r, 7, 96);
+        sim.intern_rule_type_ids(r);
+        sim.resolve_type_handles(r);
+        let ps = Profiles::new(sim.interner(), r);
+        let mut units = Vec::new();
+        for (name, id, at, kind) in [
+            ("GACNST", 1, (45, 48), Kind::Building),
+            ("GAWEAP", 2, (55, 48), Kind::Building),
+            ("E1", 3, (50, 48), Kind::Infantry),
+            ("E2", 4, (53, 49), Kind::Infantry),
+            ("E1", 5, (50, 49), Kind::Infantry),
+        ] {
+            let mut u = engineer_at(id, at);
+            u.type_id = sim.interner().get(name).unwrap();
+            u.kind = kind;
+            u.hp = 100;
+            if !kind.building() {
+                assert!(sentry(ps.get(u.type_id).unwrap()), "{name}");
+            }
+            units.push(u);
+        }
+        let v = huts_view(120, units, vec![]);
+        let mut state = ArmyState::default();
+        state.raiders.insert(5, 120);
+        let mut orders = Orders::new(v.owner, 120, 120);
+        doors(&sim, &v, &ps, &mut state, &mut orders, v.army().collect());
+        assert!(orders.held(3) && orders.held(4) && !orders.held(5));
+    }
+
+    #[test]
+    fn separate_economic_clusters_get_a_rifle_and_local_foot_raids_call_the_nearest_two() {
+        let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+            return;
+        };
+        let r = &retail.rules;
+        let mut sim = crate::sim::arena_fixture::rival_arena_with_size(r, 7, 96);
+        sim.intern_rule_type_ids(r);
+        sim.resolve_type_handles(r);
+        let ps = Profiles::new(sim.interner(), r);
+        let id = |name: &str| sim.interner().get(name).unwrap();
+        let unit = |name: &str, i, cell, kind| {
+            let mut u = engineer_at(i, cell);
+            u.kind = kind;
+            u.type_id = id(name);
+            u.hp = 100;
+            u
+        };
+        let mut v = huts_view(
+            120,
+            vec![
+                unit("GACNST", 1, (48, 48), Kind::Building),
+                unit("GAWEAP", 2, (54, 47), Kind::Building),
+                unit("GAREFN", 3, (31, 51), Kind::Building),
+                unit("GAPOWR", 4, (33, 51), Kind::Building),
+                unit("E1", 5, (47, 49), Kind::Infantry),
+                unit("E1", 6, (56, 45), Kind::Infantry),
+            ],
+            vec![],
+        );
+        let home = production_center(&v, &ps);
+        let sites = anchors(&v, &ps, home);
+        assert_eq!(sites.len(), 3);
+        assert_eq!(sites[2].0, (31, 51));
+        assert!(short_of_rifles(&sim, &v, &ps));
+        v.own.push(unit("E1", 7, (37, 51), Kind::Infantry));
+        assert!(!short_of_rifles(&sim, &v, &ps));
+        assert!(short_of_cover(&sim, &v, &ps));
+        let mut lost = ps.get(id("E1")).unwrap().clone();
+        lost.vs_ground.fill(0);
+        assert!(!sentry(&lost));
+        assert!(!sentry(ps.get(id("GGI")).unwrap()));
+        v.seen.push(Seen {
+            id: 50,
+            owner: id("Russians"),
+            type_id: id("E2"),
+            kind: Kind::Infantry,
+            cell: (32, 49),
+            hp: 100,
+            on_bridge: false,
+            cargo: vec![],
+            invulnerable: false,
+        });
+        let mut state = ArmyState::default();
+        let mut orders = Orders::new(v.owner, 120, 120);
+        doors(&sim, &v, &ps, &mut state, &mut orders, v.army().collect());
+        for i in [5, 7] {
+            assert_eq!(
+                state.orders.get(&i).map(|o| (o.kind, o.target)),
+                Some((ATTACK, 50))
+            );
+        }
+        assert!(state.orders.get(&6).is_none_or(|o| o.kind != ATTACK));
     }
 }

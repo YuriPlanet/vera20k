@@ -1129,8 +1129,18 @@ pub(crate) fn plan_with_roster(
             && !situation.wants_engineer
             && !situation.repair_engineer
             && !situation.wants_spy;
-        // A waiting barracks still builds the watch's infantry detector, and
-        // only it (and the seats): the list below keeps nothing else.
+        // Reserve a small mixed screen after the opening. If a strike aircraft
+        // is already present the first pair may use the infantry cushion,
+        // but never spend savings for construction or a replacement yard.
+        let guard_budget = money.saturating_sub(situation.building_reserve);
+        let home_screen = kind == UnitChoiceKind::Infantry
+            && super::army::line_guard::enabled(tuning) && factories.war_factories > 0
+            && !situation.save_for_mcv && !situation.income_inactive
+            && situation.approach != Approach::LastStand;
+        let air_alert = home_screen && guard_budget > 0 && situation.enemy_air.value > 0
+            && super::army::line_guard::short_of_cover(sim, view, profiles);
+        let rifles = home_screen && !infantry_waits && guard_budget > tuning.infantry_credits
+            && super::army::line_guard::short_of_rifles(sim, view, profiles);
         let detector_waits = infantry_waits
             && situation
                 .detector
@@ -1144,7 +1154,7 @@ pub(crate) fn plan_with_roster(
         if infantry_waits
             && !seats
             && situation.lift_seats == 0
-            && !detector_waits
+            && !detector_waits && !air_alert
             && !infantry_saves
         {
             continue;
@@ -1157,6 +1167,7 @@ pub(crate) fn plan_with_roster(
         let mut scored: Vec<(i128, i32, InternedId, Option<InternedId>, bool)> = Vec::new();
         let mut field_guard = None;
         let mut line_guard = None;
+        let mut rifle_guard = None;
         let mut engineer = None;
         let mut spy = None;
         let mut detector = None;
@@ -1278,17 +1289,23 @@ pub(crate) fn plan_with_roster(
             }
             // Defenders need no land route to a rival. Keep building savings,
             // critical recruits and the crews already waiting for seats ahead.
+            if rifles && rifle_guard.is_none() && super::army::line_guard::sentry(profile)
+                && can_build_obj(object) && cost_of(sim.interner(), sim.houses(), owner, object, rules)
+                    <= guard_budget.saturating_sub(tuning.infantry_credits)
+            {
+                rifle_guard = Some(index as i32);
+            }
             if kind == UnitChoiceKind::Infantry && profile.deploys
                 && super::army::line_guard::enabled(tuning)
                 && !situation.save_for_mcv && !situation.income_inactive
-                && situation.approach != Approach::LastStand && !infantry_waits
+                && situation.approach != Approach::LastStand && (!infantry_waits || air_alert)
                 && line_guard.is_none() && can_build_obj(object)
                 && ((tuning.rich_infantry_credits > 0
                     && money.saturating_sub(situation.building_reserve) >= tuning.rich_infantry_credits)
                     || land_raid(view, profiles) || situation.enemy_air.value > 0)
                 && super::army::line_guard::needed(
                     sim, view, profiles, profile,
-                    money.saturating_sub(situation.building_reserve).saturating_sub(tuning.infantry_credits),
+                    if air_alert { guard_budget } else { guard_budget.saturating_sub(tuning.infantry_credits) },
                     cost_of(sim.interner(), sim.houses(), owner, object, rules),
                 )
             {
@@ -1587,7 +1604,7 @@ pub(crate) fn plan_with_roster(
             let top = scored.first().map_or(0, |entry| entry.0);
             if infantry_outranks(top, kind_best[0], kind_best[1]) {
                 infantry_waits = false;
-            } else if !seats && situation.lift_seats == 0 && !detector_waits {
+            } else if !seats && situation.lift_seats == 0 && !detector_waits && line_guard.is_none() {
                 continue;
             }
         }
@@ -1690,18 +1707,26 @@ pub(crate) fn plan_with_roster(
         if saving_for_mcv {
             scored.clear();
         }
+        // A specialist picked to counter a known formation outranks a
+        // routine entrance guard. Keep the existing seat priority as well.
+        if scored.first().is_some_and(|entry| Some(entry.2) == specialist) {
+            rifle_guard = None;
+        }
         if scored.iter().any(|entry| entry.4) {
             line_guard = None;
-        } else if let Some(index) = line_guard {
-            scored.retain(|entry| entry.1 != index);
+            rifle_guard = None;
+        } else {
+            scored.retain(|entry| Some(entry.1) != line_guard && Some(entry.1) != rifle_guard);
         }
         let mut list: Vec<i32> = mcv
             .into_iter()
             .chain(engineer)
             .chain(spy)
+            .chain(line_guard.filter(|_| air_alert))
             .chain(detector)
             .chain(field_guard)
-            .chain(line_guard)
+            .chain(rifle_guard)
+            .chain(line_guard.filter(|_| !air_alert))
             .chain(repairer)
             .chain(transport)
             .chain(first_ship.filter(|_| kind == UnitChoiceKind::NavalUnit))
