@@ -144,7 +144,6 @@ use crate::sim::components::DriveCoord;
 use crate::sim::ext_modules::write_module_var;
 use crate::sim::intern::InternedId;
 use crate::sim::rng::SimRng;
-use crate::sim::trigger_runtime::TriggerEffect;
 use crate::sim::trigger_runtime::stock_definition;
 use crate::sim::trigger_runtime::stock_team_type_name;
 use crate::sim::trigger_runtime::{StockActionCall, StockReference, StockReferenceKind};
@@ -667,6 +666,7 @@ impl Run<'_, '_, '_, '_> {
             name: None,
             orders: &mut orders,
             rules_ini: None,
+            read_batch: None,
         })
     }
 
@@ -748,16 +748,9 @@ impl Run<'_, '_, '_, '_> {
                 let Some(detonation) = module_projectile::detonation(projectiles, logic, id) else {
                     return status(Status::Gone);
                 };
-                if kind == DETONATE_PROJECTILE
-                    && self.sim.commit_projectile_detonations(
-                        rules,
-                        overlays,
-                        &[detonation],
-                        effects,
-                    )
-                {
+                if kind == DETONATE_PROJECTILE {
                     self.sim
-                        .publish_trigger_effects([TriggerEffect::BridgeStateChanged]);
+                        .commit_projectile_detonations(rules, overlays, &[detonation], effects);
                 }
                 let context = UninitContext::new(rules).with_effects(effects);
                 let retired = self.sim.retire_non_entity_object(id, context);
@@ -1135,11 +1128,11 @@ impl Run<'_, '_, '_, '_> {
         if !entity.category().is_foot() {
             return status(Status::Refused);
         }
-        if kind == RoutineKind::AirSplit && entity.category() != EntityCategory::Aircraft {
+        if kind == RoutineKind::AirSplit && !entity.category().is_aircraft() {
             return status(Status::Refused);
         }
         if matches!(kind, RoutineKind::SpyApproach | RoutineKind::Kite)
-            && entity.category() == EntityCategory::Aircraft
+            && entity.category().is_aircraft()
         {
             return status(Status::Refused);
         }
@@ -1305,7 +1298,7 @@ impl Run<'_, '_, '_, '_> {
         let (Some(transport), Some(rider)) = (placed(carrier), placed(passenger)) else {
             return status(Status::Refused);
         };
-        if transport.category() == EntityCategory::Structure {
+        if transport.category().is_structure() {
             return status(Status::Unsupported);
         }
         let arm = match rider.category() {
@@ -1420,10 +1413,13 @@ impl Run<'_, '_, '_, '_> {
         if self.sim.detonate_weapon_at_cell(
             rules,
             self.ctx.overlay_registry,
-            weapon,
-            cell,
-            object,
-            source,
+            crate::sim::world::InPlaceDetonation {
+                weapon: Some(weapon),
+                cell,
+                target: object,
+                source,
+                ..Default::default()
+            },
             self.ctx.frame_effects,
         ) {
             Ok(0)
@@ -1513,18 +1509,13 @@ impl Run<'_, '_, '_, '_> {
     /// `C4Warhead=` (stock action 32, `0x006E2050`), crediting the source.
     fn kill(&mut self, id: u64) -> Act<i64> {
         let rules = self.ctx.rules;
-        let Some(health) = self
-            .sim
-            .entities()
-            .get_with_hot(id)
-            .and_then(|(_, hot)| {
-                let entity_status = hot.status();
-                (hot.health().current() > 0
-                    && entity_status.is_object_alive()
-                    && !entity_status.in_limbo())
-                .then_some(hot.health().current())
-            })
-        else {
+        let Some(health) = self.sim.entities().get_with_hot(id).and_then(|(_, hot)| {
+            let entity_status = hot.status();
+            (hot.health().current() > 0
+                && entity_status.is_object_alive()
+                && !entity_status.in_limbo())
+            .then_some(hot.health().current())
+        }) else {
             return status(Status::Refused);
         };
         let Some(c4) = rules.warhead(&rules.bridge_warheads.c4_name) else {
@@ -1600,13 +1591,9 @@ impl Run<'_, '_, '_, '_> {
     /// object.
     fn set_owner(&mut self, id: u64) -> Act<i64> {
         let new_owner = self.house(self.params.house)?;
-        let placed = self
-            .sim
-            .entities()
-            .status(id)
-            .is_some_and(|entity_status| {
-                entity_status.is_object_alive() && !entity_status.in_limbo()
-            });
+        let placed = self.sim.entities().status(id).is_some_and(|entity_status| {
+            entity_status.is_object_alive() && !entity_status.in_limbo()
+        });
         if !placed {
             return status(Status::Refused);
         }
@@ -1897,7 +1884,7 @@ impl Run<'_, '_, '_, '_> {
                 .entities()
                 .get_with_status(id)
                 .is_some_and(|(entity, entity_status)| {
-                    entity.category() == EntityCategory::Structure
+                    entity.category().is_structure()
                         && entity_status.is_object_alive()
                         && !entity_status.in_limbo()
                 });
@@ -1935,3 +1922,7 @@ mod stock_cell_tests;
 #[cfg(all(test, tests_sim_ext))]
 #[path = "detonate_weapon_tests.rs"]
 mod detonate_weapon_tests;
+
+#[cfg(all(test, tests_sim_ext))]
+#[path = "c4_plant_event_tests.rs"]
+mod c4_plant_event_tests;

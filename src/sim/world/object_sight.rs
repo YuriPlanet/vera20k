@@ -1080,7 +1080,7 @@ pub fn reveal_uncached_object_sight(
     let Some((entity, status)) = entities.get_with_status(id) else {
         return;
     };
-    if entity.category() == EntityCategory::Aircraft {
+    if entity.category().is_aircraft() {
         //41AE00 reads raw Type Sight before GetHeight;41AE10 forces1
         //on the ground. Aircraft See has no Techno playfield/passive,
         //elevation or veterancy gate, and no567DA0 border.

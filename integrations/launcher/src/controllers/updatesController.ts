@@ -12,6 +12,8 @@ import {
   type UpdateCheckResult,
 } from '../backend/tauriBridge';
 import { openUpdateModal } from '../features/updateModal';
+import { playText } from '../features/playText';
+import { selectGameProgram } from '../state/gameProgram';
 import { persistConfig } from '../state/persistence';
 import { L, state } from '../state/store';
 import { showToast } from '../ui/dom';
@@ -21,11 +23,10 @@ import { closeModal, createModalSession, refreshActiveModal } from '../views/mod
 export interface UpdatesControllerDeps {
   renderChrome: () => void;
   refreshEngineProbe: (silent?: boolean) => Promise<void>;
-  resetLastVersionProbedBin: () => void;
 }
 
 export function createUpdatesController(deps: UpdatesControllerDeps) {
-  const { renderChrome, refreshEngineProbe, resetLastVersionProbedBin } = deps;
+  const { renderChrome, refreshEngineProbe } = deps;
 
   function getInstalledEngineVersionString(): string | null {
     return state.engine.liveProbeJson?.version || state.engine.versionStr || null;
@@ -175,13 +176,16 @@ export function createUpdatesController(deps: UpdatesControllerDeps) {
   async function applyDownloadedEngineInstaller(path: string): Promise<void> {
     if (state.updates.downloading || state.updates.installing) return;
     state.updates.installing = 'engine';
+    renderChrome();
     refreshActiveModal();
     try {
       const outcome = await installEngineInstaller(path, state.engine.veraBin, state.engine.ra2Dir);
       if (outcome.mode === 'installed') {
         if (outcome.installedBin) {
-          state.engine.veraBin = outcome.installedBin;
-          resetLastVersionProbedBin();
+          if (!await selectGameProgram(outcome.installedBin)) {
+            showToast(playText('chooseGameExe'), 'warning');
+            return;
+          }
           void persistConfig();
         }
         await refreshEngineProbe(true);
@@ -210,6 +214,7 @@ export function createUpdatesController(deps: UpdatesControllerDeps) {
       }
     } finally {
       state.updates.installing = null;
+      renderChrome();
       refreshActiveModal();
     }
   }
@@ -217,6 +222,7 @@ export function createUpdatesController(deps: UpdatesControllerDeps) {
   async function applyDownloadedLauncherInstaller(path: string): Promise<void> {
     if (state.updates.downloading || state.updates.installing) return;
     state.updates.installing = 'launcher';
+    renderChrome();
     refreshActiveModal();
     try {
       const outcome = await installLauncherInstaller(path);
@@ -274,6 +280,7 @@ export function createUpdatesController(deps: UpdatesControllerDeps) {
       phase: 'downloading',
     };
     refreshActiveModal();
+    renderChrome();
     let downloadedPath: string | null = null;
     try {
       const res = await downloadEngineInstaller();
@@ -286,6 +293,7 @@ export function createUpdatesController(deps: UpdatesControllerDeps) {
       state.updates.downloading = false;
       state.updates.downloadTarget = null;
       state.updates.downloadProgress = null;
+      renderChrome();
       refreshActiveModal();
     }
     if (downloadedPath) {

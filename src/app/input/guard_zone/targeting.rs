@@ -146,7 +146,7 @@ pub(super) fn guard_unit_orderable_now(
     id: u64,
     entity: &GameEntity,
 ) -> bool {
-    !entity.berserk().is_active()
+    !sim.entities().berserk_is_active(id)
         && !sim.entities().is_warped_out(id)
         && !entity.is_mission_only()
         && sim.local_techno_controllable_with(control, id, rules)
@@ -154,7 +154,7 @@ pub(super) fn guard_unit_orderable_now(
 }
 
 pub(super) fn guard_kind_for(entity: &GameEntity) -> GuardKind {
-    if entity.category() == EntityCategory::Aircraft {
+    if entity.category().is_aircraft() {
         GuardKind::Air
     } else {
         GuardKind::Ground
@@ -239,26 +239,35 @@ fn actor_weapon_against<'r>(
     actor: ActorRef<'r>,
     target_id: u64,
 ) -> Option<&'r WeaponType> {
-    let facts = combat_weapon::attacker_facts(
+    let facts = combat_weapon::attacker_facts_with_gattling_stage(
         actor.entity,
         sim.entities().mission(actor.id).unwrap_or_default(),
         actor.object,
+        sim.entities().gattling(actor.id).stage(),
     );
     let target_kind = TargetKind::Entity(target_id);
-    if let Some((_, Some(selected))) = combat_weapon::select_weapon_against_in_query(
-        rules,
-        actor.entity,
-        actor.object,
-        &facts,
-        Some(&target_kind),
-        sim.entities(),
-        sim.terrain_objects(),
-        sim.overlay_grid(),
-        sim.session().binary_frame(),
-        sim.interner(),
-        None,
-        Some(sim.house_alliances()),
-    ) && let Some(weapon) = rules.weapon(selected.weapon_id)
+    let world = crate::sim::combat::phobos_multiweapon::WeaponSelectionWorld {
+        houses: sim.houses(),
+        bombs: sim.bombs(),
+        occupancy: Some(sim.occupancy()),
+    };
+    if let Some((_, Some(selected))) =
+        crate::sim::combat::phobos_multiweapon::select_weapon_against_in_query_with_world(
+            rules,
+            actor.entity,
+            actor.object,
+            &facts,
+            Some(&target_kind),
+            sim.entities(),
+            sim.terrain_objects(),
+            sim.overlay_grid(),
+            sim.session().binary_frame(),
+            sim.interner(),
+            None,
+            Some(sim.house_alliances()),
+            Some(&world),
+        )
+        && let Some(weapon) = rules.weapon(selected.weapon_id)
     {
         return Some(weapon);
     }
@@ -309,7 +318,7 @@ pub(super) fn expected_salvo_and_effectiveness(
     });
     let effectiveness_pct = (versus_mult * 100.0).round() as i32;
     let per_shot = ((f64::from(base_damage) * versus_mult).round() as i64).max(1);
-    let shots = if actor.entity.category() == EntityCategory::Aircraft && actor.object.ammo > 0 {
+    let shots = if actor.entity.category().is_aircraft() && actor.object.ammo > 0 {
         let ammo_cur = i64::from(
             actor
                 .entity
@@ -374,7 +383,7 @@ pub(super) fn visible_hostile_in_radius<'a>(
         .object_type(candidate.type_ref(), ctx.rules)?;
     if !obj.legal_target
         || !candidate.module_targetable()
-        || (candidate.category() == EntityCategory::Structure && obj.invisible_in_game)
+        || (candidate.category().is_structure() && obj.invisible_in_game)
         || (obj.insignificant && !candidate.seldom.mind_control.is_mind_controlled())
     {
         return None;
@@ -387,8 +396,10 @@ pub(super) fn visible_hostile_in_radius<'a>(
     {
         return None;
     }
-    let fully_cloaked = candidate
-        .cloak()
+    let fully_cloaked = ctx
+        .sim
+        .entities()
+        .cloak(candidate.stable_id())
         .is_some_and(|cloak| cloak.is_fully_cloaked());
     let sensed = ctx
         .sim
@@ -486,8 +497,8 @@ fn threat_priority_tier(
             if can_hit_air {
                 // Tier 0: Anti-air defenses and AA units that can shoot down
                 // our aircraft. Prefer high-value AA defenses/vehicles first.
-                let sub_tier = if candidate.category() == EntityCategory::Structure
-                    || candidate.category() == EntityCategory::Unit
+                let sub_tier = if candidate.category().is_structure()
+                    || candidate.category().is_unit()
                 {
                     0
                 } else {
@@ -521,7 +532,7 @@ fn threat_priority_tier(
                 (tier, -(value_weight / 4 + effectiveness_pct * 3))
             } else if can_hit_air {
                 (2, -(value_weight / 4 + effectiveness_pct * 2))
-            } else if candidate.category() != EntityCategory::Structure {
+            } else if !candidate.category().is_structure() {
                 (3, -(value_weight / 4))
             } else {
                 (4, -(value_weight / 4))
@@ -664,7 +675,7 @@ pub(super) fn find_friendly_dock(
     let mut best: Option<((bool, i64, u64), u64)> = None;
     for (_, candidate, core) in sim.entities().iter_with_core() {
         let status = core.status();
-        if candidate.category() != EntityCategory::Structure
+        if !candidate.category().is_structure()
             || !core.is_alive()
             || status.is_dying()
             || status.in_limbo()

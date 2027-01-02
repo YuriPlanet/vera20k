@@ -55,14 +55,14 @@ impl TacticalCaptureSession {
                             "landing_latched": runtime.landing_latched(),
                             "params": runtime.params(), "flight": runtime.flight()})
                     });
-                let foot = if entity.category() != crate::map::entities::EntityCategory::Structure {
+                let foot = if !entity.category().is_structure() {
                     let (navigation_leptons, navigation_unavailable) =
                         match sim.foot_navigation_coordinate(id) {
                             Ok(coord) => (Some([coord.x, coord.y, coord.z]), None),
                             Err(cause) => (None, Some(cause)),
                         };
-                    let tracker_cell = entity.air_tracker_cell();
-                    let slot_cell = entity.air_slot_cell();
+                    let tracker_cell = sim.entities().air_tracker_cell(id);
+                    let slot_cell = sim.entities().air_slot_cell(id);
                     // Read the active Walk owner's retained coordinates and
                     // moving byte. Nav and fresh ground samples cannot stand
                     // in for its paid head or destination; other active classes
@@ -116,8 +116,8 @@ impl TacticalCaptureSession {
                         "air": {
                             "tracker_cell_560": [tracker_cell.0, tracker_cell.1],
                             "slot_cell_564": [slot_cell.0, slot_cell.1],
-                            "spatial_bucket": entity.air_spatial_bucket(),
-                            "spatial_enter_order": entity.air_spatial_enter_order(),
+                            "spatial_bucket": sim.entities().air_spatial_bucket(id),
+                            "spatial_enter_order": sim.entities().air_spatial_enter_order(id),
                             "current_cell_slot_holder": sim.air_slots().holder(
                                 entity.position.rx(), entity.position.ry()),
                             "tracker_cell_slot_holder": sim.air_slots().holder(
@@ -152,8 +152,7 @@ impl TacticalCaptureSession {
                         "current_weapon_138": entity.current_weapon_number(),
                         "current_turret_124": entity.current_turret_index()})
                 });
-                let building = if entity.category()
-                    == crate::map::entities::EntityCategory::Structure
+                let building = if entity.category().is_structure()
                 {
                     let slots: Vec<_> = entity
                         .building_art.anim_slots()
@@ -194,8 +193,8 @@ impl TacticalCaptureSession {
                             .turret_anim_frame(entity.stable_id())
                             .unwrap_or_default()
                             .frame(),
-                        "recoil": entity.voxel_recoil().0,
-                        "recoil_active": entity.voxel_recoil().1
+                        "recoil": sim.entities().voxel_recoil(id).0,
+                        "recoil_active": sim.entities().voxel_recoil(id).1
                     }}))
                 } else {
                     None
@@ -215,7 +214,7 @@ impl TacticalCaptureSession {
                 // timer or inferring a phase from the rendered pixels. Signed
                 // +224 progress is what the native visual query consumes.
                 let status = hot.status();
-                let cloak = if let Some(cloak) = entity.cloak() {
+                let cloak = if let Some(cloak) = sim.entities().cloak(entity.stable_id()) {
                     let rules = rules.context("cloak observation rules absent")?;
                     let object = rules
                         .object(type_name)
@@ -305,8 +304,7 @@ impl TacticalCaptureSession {
                         spawn_observation(sim, entity, &runtime.resources.rules)?;
                 }
                 if profile.observe_action_line_inputs == Some(true) {
-                    let inputs = if entity.category()
-                        == crate::map::entities::EntityCategory::Structure
+                    let inputs = if entity.category().is_structure()
                     {
                         Value::Null
                     } else {
@@ -340,7 +338,7 @@ impl TacticalCaptureSession {
                                 .map(|weapon| weapon.id.as_str()),
                             "turret_offset": crate::sim::combat::fire_coord::firer_art(rules, object)
                                 .map_or(0, |art| art.turret_offset[0]),
-                            "rocking_angles_fixed_bits": entity.rocking().map(|rocking| [
+                            "rocking_angles_fixed_bits": sim.entities().rocking(id).map(|rocking| [
                                 rocking.angle_sideways().to_bits(), rocking.angle_forwards().to_bits()]),
                         })
                     };

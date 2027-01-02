@@ -514,12 +514,12 @@ fn rocking_local_tick_safe(
     {
         return false;
     }
-    let Some(&state) = entity.rocking() else {
+    let Some(&state) = entities.rocking_at(slot) else {
         return false;
     };
     let mut copy = state;
     let body_facing = entities.body_facing_at(slot).current(frame);
-    let inputs = crate::sim::rocking::rocking_system::RockingUpdateInputs {
+    let inputs = crate::sim::rocking::RockingUpdateInputs {
         direct_rocker_linked: false,
         is_foot: matches!(
             entity.category(),
@@ -534,7 +534,7 @@ fn rocking_local_tick_safe(
             rules.general.fallback_coefficient.to_num::<f32>().to_bits(),
         ),
     };
-    !crate::sim::rocking::rocking_system::advance_state(&mut copy, inputs)
+    !crate::sim::rocking::advance_state(&mut copy, inputs)
 }
 
 /// Called for a unit or infantryman without a cached decision. A zero
@@ -576,7 +576,7 @@ pub(super) fn planned_local_ticks(
     }
     if view.check_sleep
         || (local_ticks & LOCAL_TICK_FIRING_COUNTER != 0
-            && entity.category() != EntityCategory::Unit)
+            && !entity.category().is_unit())
     {
         return None;
     }
@@ -628,19 +628,24 @@ impl Resting<'_> {
             || !status.is_object_alive()
             || status.in_limbo()
             || status.is_dying()
-            || entity.active_tube().is_some()
+            || entities.active_tube_at(slot).is_some()
             || status.is_offline()
             || !entity.drain.is_idle()
             || entity.needs_warp_ai(status)
-            || entity.berserk().is_active()
+            || entities.berserk_is_active_at(slot)
             || entity.veterancy.rank_changed()
-            || entity.behind_anim().is_some()
+            || entities.rare_links_at(slot).behind_anim.is_some()
             || entity.is_falling_down()
             || self.slave_managers.get(id).is_some()
             || entity.capture_manager().is_some()
             || self.spawn_managers.get(id).is_some()
-            || entity.cloak().is_some()
-            || super::techno_ai_cloak::cloak_producer_ticks(entity, object, self.rules.ares())
+            || entities.cloak(id).is_some()
+            || super::techno_ai_cloak::cloak_producer_ticks(
+                entity,
+                entities.cloak(id),
+                object,
+                self.rules.ares(),
+            )
             || crate::sim::particles::spawn::damage_sparks_admit(hp, object, self.rules)
         {
             return Rest::Blocked;
@@ -654,8 +659,8 @@ impl Resting<'_> {
                 core.attack_target(),
                 entities.passive_scan_at(slot),
             )
-            || entity
-                .invulnerability()
+            || entities
+                .invulnerability_at(slot)
                 .is_some_and(|curtain| curtain.updates(frame))
             || !entity.door_rests()
             || entity.passenger_role().cargo().is_some_and(|cargo| {
@@ -700,10 +705,10 @@ impl Resting<'_> {
         if entities.flashing_at(slot).counting() {
             ticks |= LOCAL_TICK_FLASHING;
         }
-        if entity.voxel_recoil_moves() {
+        if entities.voxel_recoil_moves_at(slot) {
             ticks |= LOCAL_TICK_VOXEL_RECOIL;
         }
-        if crate::sim::rocking::updates(entity) {
+        if entities.rocking_updates_at(slot) {
             ticks |= LOCAL_TICK_ROCKING;
         }
         Rest::Ready(ticks)

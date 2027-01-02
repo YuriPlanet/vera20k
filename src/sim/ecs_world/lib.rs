@@ -94,6 +94,7 @@ pub mod sim {
     pub mod house_tracking_state;
     pub mod hunter_seeker_state;
     pub mod infantry_state;
+    pub mod kratos_attach_effect_state;
     pub mod limpet_state;
     pub mod locomotor_lift_state;
     pub mod map;
@@ -351,6 +352,14 @@ pub mod sim {
 
     pub mod rocking {
         pub mod rocking_state;
+        // The pure impulse/ion owners are compiled here so the
+        // store column can host their arms; the runtime crate
+        // re-exports this crate's copies via `sim::rocking::mod`.
+        pub use rocking_state::{RockingState, absolute, double, load, store};
+        #[path = "../rocking/impulse.rs"]
+        pub mod impulse;
+        #[path = "../rocking/ion_blast.rs"]
+        pub mod ion_blast;
     }
 
     pub mod attach_effect {

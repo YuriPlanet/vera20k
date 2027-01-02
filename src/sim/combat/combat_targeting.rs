@@ -34,13 +34,15 @@
 
 use super::TargetKind;
 use super::combat_weapon::{
-    attacker_facts, is_ally_by_object, techno_target_facts, what_weapon_should_i_use,
+    attacker_facts_with_gattling_stage, is_ally_by_object, techno_target_facts,
 };
+use super::phobos_multiweapon::{WeaponSelectionWorld, what_weapon_should_i_use_with_world};
 use super::threat_range::{self, ScanMission};
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::bomb::BombList;
 use crate::sim::capture_manager::capture_manager_is_full;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
@@ -142,7 +144,7 @@ pub(crate) fn greatest_threat_for_entity(
     terrain: Option<&ResolvedTerrainGrid>,
     require_playfield_membership: bool,
     mask: ScanMission,
-    zone_grid: Option<&crate::sim::pathfinding::zone_map::ZoneGrid>,
+    zone_grid: Option<&crate::sim::pathfinding::zone::ZoneGrid>,
     los: super::line_of_fire::LineOfFireInputs<'_>,
     fire_world: Option<super::greatest_threat::ScanWorld<'_>>,
     scan_coord: Option<[i32; 3]>,
@@ -192,6 +194,8 @@ pub(crate) fn retaliation_weapon_index(
     entities: &EntityStore,
     interner: &StringInterner,
     alliances: &HouseAlliances,
+    houses: &Houses,
+    bombs: &BombList,
     terrain: Option<&ResolvedTerrainGrid>,
     binary_frame: u32,
     rules: &RuleSet,
@@ -203,6 +207,7 @@ pub(crate) fn retaliation_weapon_index(
     let allied = is_ally_by_object(Some(alliances), interner, victim.owner(), source.owner());
     let source_as_target = techno_target_facts(
         source,
+        entities.cloak(source.stable_id()),
         entities.status(source.stable_id()).unwrap_or_default(),
         source_type,
         terrain,
@@ -210,14 +215,31 @@ pub(crate) fn retaliation_weapon_index(
         binary_frame as i32,
         rules,
         interner,
+    )
+    .with_health(
+        entities
+            .get_with_core(source.stable_id())
+            .map_or(0, |(_, core)| core.health().current()),
     );
-    what_weapon_should_i_use(
+    let world = WeaponSelectionWorld {
+        houses,
+        bombs,
+        occupancy: None,
+    };
+    what_weapon_should_i_use_with_world(
         rules,
+        victim,
+        entities,
+        terrain,
+        Some(&world),
+        Some(alliances),
+        interner,
         victim_type,
-        &attacker_facts(
+        &attacker_facts_with_gattling_stage(
             victim,
             entities.mission(victim.stable_id()).unwrap_or_default(),
             victim_type,
+            entities.gattling(victim.stable_id()).stage(),
         ),
         Some(&source_as_target),
         |index| {
@@ -351,7 +373,16 @@ pub(crate) fn should_retaliate(
     // `0x00708880`: the owner's one-way alliance with the source's house;
     // `0x00708899`: the source is disguised to the owner (vt+0xC8).
     let allied = is_ally_by_object(Some(alliances), interner, victim.owner(), source.owner());
-    if allied || source.is_disguised_to(victim.owner(), Some(fog), Some(alliances), interner) {
+    if allied
+        || (source.is_disguised_to(victim.owner(), Some(fog), Some(alliances), interner)
+            && !crate::sim::cloak_disguise::vera_recognizes_motion_or_fire(
+                house,
+                human,
+                source,
+                source_type,
+                session.binary_frame(),
+            ))
+    {
         return false;
     }
     // Every weapon read below goes through GetWeapon (vt+0x3F8), which for an
@@ -396,6 +427,8 @@ pub(crate) fn should_retaliate(
         entity_store,
         string_interner,
         alliances,
+        houses,
+        bombs,
         terrain,
         session.binary_frame(),
         rules,
@@ -413,8 +446,8 @@ pub(crate) fn should_retaliate(
     if human {
         // `0x00708905..0x007089A5`: a human's C4 infantryman, or a rank that
         // holds C4, leaves a building source alone.
-        if source.category() == EntityCategory::Structure
-            && ((victim.category() == EntityCategory::Infantry && victim_type.c4)
+        if source.category().is_structure()
+            && ((victim.category().is_infantry() && victim_type.c4)
                 || super::veterancy::has_weapon_ability(
                     victim.veterancy.rank_kind(),
                     victim_type,
@@ -425,7 +458,7 @@ pub(crate) fn should_retaliate(
         }
         // `0x007089AF..0x007089E2`: a human's unit that deploys into an
         // `Artillary=` building (none in retail).
-        if victim.category() == EntityCategory::Unit
+        if victim.category().is_unit()
             && victim_type
                 .deploys_into
                 .as_deref()
@@ -444,7 +477,7 @@ pub(crate) fn should_retaliate(
         Some(alliances),
         rules,
         victim.owner(),
-        victim.berserk().is_active(),
+        entities.berserk_is_active(victim_id),
         source,
         session.binary_frame() as i32,
     ) {
@@ -454,7 +487,7 @@ pub(crate) fn should_retaliate(
         // 0x007089E8..0x00708A26 admits Guard, Area Guard and Patrol.
         // Attack-move travels on Move. Outside campaigns its scans skip passive houses.
         // Let the hit itself identify a neutral attacker during that order.
-        if !rules.general.player_return_fire && victim.category() != EntityCategory::Structure {
+        if !rules.general.player_return_fire && !victim.category().is_structure() {
             use crate::sim::mission::MissionType;
             match victim_mission.current().known() {
                 Some(MissionType::Guard | MissionType::AreaGuard | MissionType::Patrol) => {}
@@ -468,7 +501,7 @@ pub(crate) fn should_retaliate(
         }
     }
     // `0x00708A2C..0x00708A54`: a member of a `Suicide=` team.
-    if victim.category() != EntityCategory::Structure
+    if !victim.category().is_structure()
         && teams
             .member_team_type(victim_id)
             .is_some_and(|team_type| team_type.suicide)
@@ -479,9 +512,7 @@ pub(crate) fn should_retaliate(
     // target (the `+0x14` Object flag, `0x00708A73`) whose raw float10 threat
     // score is strictly greater; under
     // [`RuleSet::retaliation_keeps_equal_threat_target`], one as great too.
-    if !human
-        && let Some(TargetKind::Entity(current_id)) = victim_target
-    {
+    if !human && let Some(TargetKind::Entity(current_id)) = victim_target {
         let victim_enemy = house.and_then(|house| house.enemy_house());
         // Native ShouldRetaliate pushes `&NullCoord` (`0x00708A89`/`0x00708A9A`) and
         // uses the scorer house's coefficient set (`HOUSE_SELECTS_OWN_COEFFICIENTS`).
@@ -500,6 +531,11 @@ pub(crate) fn should_retaliate(
             terrain,
         );
         let frame = session.binary_frame() as i32;
+        let world = WeaponSelectionWorld {
+            houses,
+            bombs,
+            occupancy: Some(occupancy),
+        };
         let score = |candidate_id| {
             super::greatest_threat::calculate_threat_score_prepared(
                 entities,
@@ -509,6 +545,7 @@ pub(crate) fn should_retaliate(
                 interner,
                 terrain,
                 Some(alliances),
+                Some(&world),
                 coefficients,
                 super::greatest_threat::ThreatReference::NullCoord,
                 victim_enemy,
@@ -536,7 +573,7 @@ pub(crate) fn should_retaliate(
         }
     }
     // `0x00708AAA..0x00708AC3`: a Foot never turns on the parasite eating it.
-    if victim.parasite().eater() == Some(source_id) {
+    if entities.parasite(victim_id).eater() == Some(source_id) {
         return false;
     }
     // `0x00708AC5..0x00708B09`: the selected weapon's Verses against the
@@ -649,7 +686,7 @@ pub(crate) fn slave_miner_should_return_fire(
     };
     if !victim_type.can_retaliate
         || core.attack_target().target().is_some()
-        || victim.parasite().eater() == Some(source_id)
+        || entities.parasite(victim_id).eater() == Some(source_id)
     {
         return false;
     }
@@ -698,6 +735,8 @@ pub(crate) fn slave_miner_should_return_fire(
         entity_store,
         string_interner,
         alliances,
+        houses,
+        bombs,
         terrain,
         session.binary_frame(),
         rules,
@@ -879,7 +918,7 @@ pub(crate) fn maybe_queue_slave_miner_return_fire(
                 Some(alliances),
                 rules,
                 retaliator.owner(),
-                retaliator.berserk().is_active(),
+                substrate.entities.berserk_is_active(target_id),
                 controlled,
                 session.binary_frame() as i32,
             )
@@ -940,7 +979,7 @@ pub(crate) fn mark_slave_miner_return_fire_acquired(
     if entities
         .get_with_core(target_id)
         .is_some_and(|(entity, core)| {
-            entity.category() == EntityCategory::Unit
+            entity.category().is_unit()
                 && core.attack_target().target() == Some(TargetKind::Entity(attacker_id))
         })
         && let Some(scan) = entities.passive_scan_mut(target_id)

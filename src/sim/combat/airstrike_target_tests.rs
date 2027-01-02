@@ -6,7 +6,8 @@
 
 use super::TargetKind;
 use super::combat_weapon::{
-    attacker_facts, get_weapon, techno_target_facts, what_weapon_should_i_use,
+    attacker_facts_with_gattling_stage, get_weapon, techno_target_facts,
+    what_weapon_should_i_use,
 };
 use super::fire_error::FireError;
 use super::fire_error_world::FireSubject;
@@ -125,6 +126,7 @@ fn chosen_weapon_for(
     let (target_entity, target_status) = sim.substrate.entities.get_with_status(target).unwrap();
     let facts = techno_target_facts(
         target_entity,
+        sim.substrate.entities.cloak(target),
         target_status,
         rules.object(target_type).unwrap(),
         sim.map.resolved_terrain.as_ref(),
@@ -136,13 +138,14 @@ fn chosen_weapon_for(
     what_weapon_should_i_use(
         rules,
         object,
-        &attacker_facts(
+        &attacker_facts_with_gattling_stage(
             actor,
             sim.substrate
                 .entities
                 .mission(actor.stable_id())
                 .unwrap_or_default(),
             object,
+            sim.substrate.entities.gattling(actor.stable_id()).stage(),
         ),
         Some(&facts),
         |index| {

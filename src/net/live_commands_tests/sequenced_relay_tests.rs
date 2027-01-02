@@ -3,6 +3,16 @@
 //! relay failures end or keep a match.
 
 use super::*;
+use crate::net::live_commands::NarrativeHold;
+
+/// The relay protocol server in these tests speaks IPv4; the transport around
+/// it is address-family neutral.
+fn relay_v4(address: std::net::SocketAddr) -> std::net::SocketAddrV4 {
+    match address {
+        std::net::SocketAddr::V4(address) => address,
+        std::net::SocketAddr::V6(_) => panic!("test relay route must be IPv4"),
+    }
+}
 
 #[test]
 fn sequenced_unsent_batch_retries_when_the_relay_route_recovers() {
@@ -149,14 +159,22 @@ struct LoopbackRelay {
 
 impl LoopbackRelay {
     /// What the games have sent the relay since it last read, with each sender.
-    fn received(&self) -> Vec<(SocketAddrV4, Vec<u8>)> {
+    fn received(&self) -> Vec<(SocketAddr, Vec<u8>)> {
         settle_loopback();
         let mut bytes = [0; crate::net::udp::test_support::MAX_DATAGRAM + 1];
-        std::iter::from_fn(|| match self.socket.recv_from(&mut bytes) {
-            Ok((length, std::net::SocketAddr::V4(from))) => Some((from, bytes[..length].to_vec())),
-            Ok(_) => unreachable!(),
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => None,
-            Err(error) => panic!("{error}"),
+        std::iter::from_fn(|| {
+            loop {
+                match self.socket.recv_from(&mut bytes) {
+                    Ok((length, from)) => return Some((from, bytes[..length].to_vec())),
+                    Err(error) => match error.kind() {
+                        std::io::ErrorKind::WouldBlock => return None,
+                        // Winsock tells the sender here that an earlier reply
+                        // went to a game that has closed.
+                        std::io::ErrorKind::ConnectionReset if cfg!(windows) => {}
+                        _ => panic!("{error}"),
+                    },
+                }
+            }
         })
         .collect()
     }
@@ -166,7 +184,7 @@ impl LoopbackRelay {
     fn answer(
         &mut self,
         relay_ms: u64,
-        datagrams: Vec<(SocketAddrV4, Vec<u8>)>,
+        datagrams: Vec<(SocketAddr, Vec<u8>)>,
         mut keep: impl FnMut(&vera20k_relay_protocol::ForwardDatagram) -> bool,
     ) {
         let unix = 100 + (relay_ms - 16_000) / 1000;
@@ -175,7 +193,7 @@ impl LoopbackRelay {
         for (from, bytes) in datagrams {
             replies.extend(
                 self.server
-                    .process_at(from, &bytes, unix, relay_ms)
+                    .process_at(relay_v4(from), &bytes, unix, relay_ms)
                     .unwrap_or_default(),
             );
         }
@@ -196,6 +214,15 @@ impl LoopbackRelay {
     ) {
         let datagrams = self.received();
         self.answer(relay_ms, datagrams, keep);
+    }
+
+    /// `pass` while the game at `cut_off` and the relay cannot hear each other.
+    fn pass_without(&mut self, relay_ms: u64, cut_off: SocketAddr) {
+        let mut datagrams = self.received();
+        datagrams.retain(|(from, _)| *from != cut_off);
+        self.answer(relay_ms, datagrams, |reply| {
+            SocketAddr::V4(reply.endpoint) != cut_off
+        });
     }
 }
 
@@ -226,21 +253,40 @@ fn sequenced_pair_paced(
     journal: Option<&std::path::Path>,
     pacing: crate::net::udp::CertificatePacing,
 ) -> SequencedPair {
-    use crate::net::udp::{
-        OrderingCertificate, RelayTicket, relay_peer_endpoint,
-        test_support::{RelayServer, SecretKey, derive_packet_key},
-    };
-    use std::num::NonZeroU8;
+    use crate::net::udp::test_support::{RelayServer, SecretKey};
     let key = SecretKey::new([21; 32]);
-    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
-    socket.set_nonblocking(true).unwrap();
-    let std::net::SocketAddr::V4(address) = socket.local_addr().unwrap() else {
-        unreachable!()
-    };
+    let socket = relay_socket();
+    let address = socket.local_addr().unwrap();
     let server = match journal {
         Some(directory) => RelayServer::with_journal(key.clone(), 2, directory).unwrap(),
         None => RelayServer::new(key.clone(), 2),
     };
+    let (worlds, rules, actor, boundaries) =
+        sequenced_games([(&key, address); 2], None, offset, pacing);
+    (
+        worlds,
+        rules,
+        actor,
+        boundaries,
+        LoopbackRelay { server, socket },
+    )
+}
+
+fn relay_socket() -> UdpSocket {
+    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    socket.set_nonblocking(true).unwrap();
+    socket
+}
+
+/// Two games of one match, each on its relay of `relays`: its key and address.
+/// `roster` links the relays when they are two.
+fn sequenced_games(
+    relays: [(&crate::net::udp::test_support::SecretKey, SocketAddr); 2],
+    roster: Option<&[u8]>,
+    offset: u64,
+    pacing: crate::net::udp::CertificatePacing,
+) -> ([Simulation; 2], RuleSet, u64, Vec<Boundary>) {
+    use std::num::NonZeroU8;
     let (first, rules, actor) = stop_scene();
     let (second, _, _) = stop_scene();
     let mut worlds = [first, second];
@@ -251,80 +297,191 @@ fn sequenced_pair_paced(
             .install_timing(0, NonZeroU8::new(1).unwrap(), [0, 1]);
         sim.network_command_queues().configure_sequenced_clock(30);
     }
+    let world_hash = worlds[0].state_hash();
+    let boundaries: Vec<_> = (0..2u8)
+        .zip(relays)
+        .map(|(source, relay)| {
+            let world_hash = world_hash.wrapping_add(u64::from(source) * offset);
+            relay_game([source, 2], relay, roster, pacing, world_hash)
+        })
+        .collect();
+    (worlds, rules, actor, boundaries)
+}
+
+/// The game of `source` in a match of `players`, on its relay: that relay's
+/// key and address, and the `roster` that links it to others.
+fn relay_game(
+    seat: [u8; 2],
+    relay: (&crate::net::udp::test_support::SecretKey, SocketAddr),
+    roster: Option<&[u8]>,
+    pacing: crate::net::udp::CertificatePacing,
+    world_hash: u64,
+) -> Boundary {
+    relay_game_started(0, seat, relay, roster, pacing, world_hash)
+}
+
+/// [`relay_game`], which the player has closed and started again this many
+/// times: each time with a newer ticket for the same place.
+fn relay_game_started(
+    again: u8,
+    [source, players]: [u8; 2],
+    (key, address): (&crate::net::udp::test_support::SecretKey, SocketAddr),
+    roster: Option<&[u8]>,
+    pacing: crate::net::udp::CertificatePacing,
+    world_hash: u64,
+) -> Boundary {
+    use crate::net::udp::{
+        OrderingCertificate, RelayTicket, relay_peer_endpoint, test_support::derive_packet_key,
+    };
+    let agreement = StartupAgreement::new(
+        (0..players).map(|player| (player, player as i8)),
+        0..players,
+        73,
+        10,
+        30,
+        NonZeroU32::new(1).unwrap(),
+        world_hash,
+        0,
+        "",
+        "",
+    )
+    .unwrap();
     let certificate = OrderingCertificate {
         room: [17; 16],
-        sources_mask: 3,
+        sources_mask: (1 << players) - 1,
         tick_hz: 30,
         expires: 86_500,
         pacing,
         ordered_alone: false,
     }
-    .sign(&key)
+    .sign(key)
     .unwrap();
-    let world_hash = worlds[0].state_hash();
-    let agreement = |source: u8| {
-        StartupAgreement::new(
-            [(0, 0), (1, 1)],
-            [0, 1],
+    let ticket = RelayTicket {
+        room: [17; 16],
+        player: [source + 1; 16],
+        source,
+        generation: 1,
+        expires: 300 + u64::from(again),
+        nonce: [source + 3 + 16 * again; 16],
+    }
+    .sign(key)
+    .unwrap();
+    let mut wire = transport();
+    wire.enable_relay(
+        address,
+        &ticket,
+        *derive_packet_key(key, &ticket).expose_for_https(),
+        [19; 32],
+    )
+    .unwrap();
+    if let Some(roster) = roster {
+        wire.set_federation_roster(roster).unwrap();
+    }
+    wire.set_ordering_certificate(certificate.to_vec()).unwrap();
+    for peer in (0..players).filter(|&peer| peer != source) {
+        wire.connections_mut()
+            .add_peer(i32::from(peer), relay_peer_endpoint(peer).unwrap())
+            .unwrap();
+    }
+    let clock = relay_clock(LiveCommandMode::Wol, &wire, usize::from(players)).unwrap();
+    Boundary::new(
+        LiveCommandSession::new(
+            agreement,
+            wire,
+            source as i8,
             73,
-            10,
-            30,
             NonZeroU32::new(1).unwrap(),
-            world_hash.wrapping_add(u64::from(source) * offset),
-            0,
-            "",
-            "",
+            LiveCommandMode::Wol,
+            clock,
         )
-        .unwrap()
-    };
-    let boundaries: Vec<_> = (0..2u8)
-        .map(|source| {
-            let ticket = RelayTicket {
-                room: [17; 16],
-                player: [source + 1; 16],
-                source,
-                generation: 1,
-                expires: 300,
-                nonce: [source + 3; 16],
+        .unwrap(),
+    )
+}
+
+/// Two linked relays with one game each. The first decides for the match.
+struct LinkedRelays {
+    relays: [LoopbackRelay; 2],
+    // What the relays sent each other: when it arrives, at which, and what.
+    link: Vec<(u64, usize, Vec<u8>)>,
+}
+
+impl LinkedRelays {
+    const DELAY_MS: u64 = 80;
+
+    /// Moves both relays' clocks to `now_ms` and has each read what its game
+    /// and the other relay sent it.
+    fn pass(&mut self, now_ms: u64) {
+        let unix = 100 + (now_ms - 16_000) / 1000;
+        let addresses = self
+            .relays
+            .each_ref()
+            .map(|relay| relay_v4(relay.socket.local_addr().unwrap()));
+        for (index, relay) in self.relays.iter_mut().enumerate() {
+            let other = addresses[1 - index];
+            let received = relay.received();
+            relay.server.advance_clock(now_ms, unix);
+            let mut read = |from, bytes: &[u8]| {
+                relay
+                    .server
+                    .process_at(from, bytes, unix, now_ms)
+                    .unwrap_or_default()
+            };
+            let mut sent = Vec::new();
+            for (from, bytes) in received {
+                sent.extend(read(relay_v4(from), &bytes));
             }
-            .sign(&key)
-            .unwrap();
-            let mut wire = transport();
-            wire.enable_relay(
-                address,
-                &ticket,
-                *derive_packet_key(&key, &ticket).expose_for_https(),
-                [19; 32],
-            )
-            .unwrap();
-            wire.set_ordering_certificate(certificate.to_vec()).unwrap();
-            wire.connections_mut()
-                .add_peer(
-                    i32::from(1 - source),
-                    relay_peer_endpoint(1 - source).unwrap(),
-                )
-                .unwrap();
-            let clock = relay_clock(LiveCommandMode::Wol, &wire, 2).unwrap();
-            Boundary::new(
-                LiveCommandSession::new(
-                    agreement(source),
-                    wire,
-                    source as i8,
-                    73,
-                    NonZeroU32::new(1).unwrap(),
-                    LiveCommandMode::Wol,
-                    clock,
-                )
-                .unwrap(),
-            )
-        })
-        .collect();
+            self.link.retain(|(at, to, bytes)| {
+                let arrives = *at <= now_ms && *to == index;
+                if arrives {
+                    sent.extend(read(other, bytes));
+                }
+                !arrives
+            });
+            sent.extend(relay.server.drain_ordering_push(now_ms, unix));
+            sent.extend(relay.server.drain_federation(now_ms, unix));
+            for datagram in sent {
+                if datagram.endpoint == other {
+                    self.link
+                        .push((now_ms + Self::DELAY_MS, 1 - index, datagram.bytes));
+                } else {
+                    relay
+                        .socket
+                        .send_to(&datagram.bytes, datagram.endpoint)
+                        .unwrap();
+                }
+            }
+        }
+        settle_loopback();
+    }
+}
+
+/// Two games of one match, each on a relay of its own.
+fn linked_pair() -> ([Simulation; 2], RuleSet, u64, Vec<Boundary>, LinkedRelays) {
+    use crate::net::udp::test_support::{RelayServer, SecretKey};
+    let keys = [21, 22].map(|byte| SecretKey::new([byte; 32]));
+    let relays = keys.each_ref().map(|key| LoopbackRelay {
+        server: RelayServer::new(key.clone(), 2),
+        socket: relay_socket(),
+    });
+    let homes = [0, 1].map(|index| (&keys[index], relays[index].socket.local_addr().unwrap()));
+    let roster = vera20k_relay_protocol::sign_federation_roster(
+        [17; 16],
+        &[
+            (relay_v4(homes[0].1), 1, homes[0].0),
+            (relay_v4(homes[1].1), 2, homes[1].0),
+        ],
+        &SecretKey::new([23; 32]),
+    )
+    .unwrap();
+    let (worlds, rules, actor, boundaries) =
+        sequenced_games(homes, Some(&roster), 0, Default::default());
+    let link = Vec::new();
     (
         worlds,
         rules,
         actor,
         boundaries,
-        LoopbackRelay { server, socket },
+        LinkedRelays { relays, link },
     )
 }
 
@@ -483,6 +640,731 @@ fn an_unanswered_start_ends_and_names_which_step_failed() {
     }
 }
 
+/// Three games on one relay, which has admitted them all.
+fn admitted_trio() -> (Vec<Boundary>, LoopbackRelay) {
+    admitted_games(3, 7)
+}
+
+/// The games of `players` on one relay, which has admitted them all. Their
+/// worlds start with `world_hash`.
+fn admitted_games(players: u8, world_hash: u64) -> (Vec<Boundary>, LoopbackRelay) {
+    use crate::net::udp::test_support::{RelayServer, SecretKey};
+    let key = SecretKey::new([21; 32]);
+    let socket = relay_socket();
+    let address = socket.local_addr().unwrap();
+    let games: Vec<_> = (0..players)
+        .map(|source| {
+            relay_game(
+                [source, players],
+                (&key, address),
+                None,
+                Default::default(),
+                world_hash,
+            )
+        })
+        .collect();
+    let mut relay = LoopbackRelay {
+        server: RelayServer::new(key, usize::from(players)),
+        socket,
+    };
+    admitted_before_loading(&games, &mut relay);
+    (games, relay)
+}
+
+/// One relay starts three or more players without one it cannot hear and keeps
+/// that place, so a loaded game there waits out a lost connection as it does
+/// during play.
+#[test]
+fn a_loaded_game_of_three_waits_out_a_lost_connection_and_joins_late() {
+    const BACK: u32 = 170_000;
+    let (games, mut relay) = admitted_trio();
+    let started = |game: usize| {
+        let live = games[game].live.borrow();
+        live.delivery_counters().unwrap().started
+    };
+    let cut_off = games[0].live.borrow().primary_addr().unwrap();
+    for now in (17_008..BACK + 3_000).step_by(160) {
+        for game in &games {
+            game.live.borrow_mut().service_transport(now >> 4);
+        }
+        if now < BACK {
+            relay.pass_without(u64::from(now), cut_off);
+            assert!(!started(0));
+        } else {
+            relay.pass(u64::from(now), |_| true);
+            assert!(started(1) && started(2));
+        }
+        assert!(
+            !games[0].live.borrow().has_terminal_network_error(),
+            "gave up at {now}"
+        );
+    }
+    assert!(started(0));
+}
+
+/// Runs three games for `ms` more, `cut_off` out of the relay's reach.
+fn run_trio(
+    games: &[Boundary],
+    relay: &mut LoopbackRelay,
+    now: &mut u32,
+    ms: u32,
+    cut_off: Option<SocketAddr>,
+) {
+    let end = *now + ms;
+    while *now < end {
+        *now += 160;
+        for game in games {
+            game.live.borrow_mut().service_transport(*now >> 4);
+        }
+        match cut_off {
+            Some(address) => relay.pass_without(u64::from(*now), address),
+            None => relay.pass(u64::from(*now), |_| true),
+        }
+    }
+}
+
+/// Two of three games stop waiting for the third at the same time, half a
+/// minute after its last word, and wait for it again once it is back. The
+/// game that was cut off never stops waiting for the others.
+#[test]
+fn a_player_cut_off_from_the_relay_is_waited_for_half_a_minute() {
+    let (games, mut relay) = admitted_trio();
+    let mut now = 17_008;
+    run_trio(&games, &mut relay, &mut now, 6_000, None);
+    let gone = games[0].live.borrow().primary_addr().unwrap();
+    let absent = || {
+        [0, 1, 2].map(|game: usize| {
+            let live = games[game].live.borrow();
+            assert!(live.delivery_counters().unwrap().started);
+            (live.absent_sources(), live.ever_silent_sources())
+        })
+    };
+    assert_eq!(absent(), [(0, 0); 3]);
+    run_trio(&games, &mut relay, &mut now, 28_000, Some(gone));
+    assert_eq!(absent(), [(0, 0), (0, 0b001), (0, 0b001)]);
+    run_trio(&games, &mut relay, &mut now, 4_000, Some(gone));
+    assert_eq!(absent(), [(0, 0), (0b001, 0b001), (0b001, 0b001)]);
+    run_trio(&games, &mut relay, &mut now, 4_000, None);
+    assert_eq!(absent(), [(0, 0), (0, 0b001), (0, 0b001)]);
+}
+
+/// Three games whose worlds play on unless they stand at a hold.
+struct PlayingTrio {
+    worlds: [Simulation; 3],
+    rules: RuleSet,
+    games: Vec<Boundary>,
+    relay: LoopbackRelay,
+    now: u32,
+    holding: [bool; 3],
+    cut_off: Option<SocketAddr>,
+}
+
+impl PlayingTrio {
+    const PASS_MS: u32 = 64;
+
+    fn new() -> Self {
+        Self::of([(); 3].map(|()| {
+            let (mut world, _, _) = stop_scene();
+            Self::join(&mut world);
+            world
+        }))
+    }
+
+    fn join(world: &mut Simulation) {
+        use std::num::NonZeroU8;
+        world
+            .session_mut_for_test()
+            .set_game_mode(ScenarioGameMode::Wol);
+        let mut queues = world.network_command_queues();
+        queues.install_timing(0, NonZeroU8::new(1).unwrap(), [0, 1, 2]);
+        queues.configure_sequenced_clock(30);
+    }
+
+    fn of(worlds: [Simulation; 3]) -> Self {
+        let (_, rules, _) = stop_scene();
+        let (games, relay) = admitted_games(3, worlds[0].state_hash());
+        Self {
+            worlds,
+            rules,
+            games,
+            relay,
+            now: 17_024,
+            holding: [false; 3],
+            cut_off: None,
+        }
+    }
+
+    fn run(&mut self, ms: u32) {
+        let end = self.now + ms;
+        while self.now < end {
+            self.now += Self::PASS_MS;
+            for (world, game) in self.worlds.iter_mut().zip(&self.games) {
+                game.now.set(self.now >> 4);
+                game.live
+                    .borrow_mut()
+                    .service_pending_commands(&mut world.network_command_queues(), self.now >> 4);
+            }
+            match self.cut_off {
+                Some(address) => self.relay.pass_without(u64::from(self.now), address),
+                None => self.relay.pass(u64::from(self.now), |_| true),
+            }
+            for (player, game) in self.games.iter().enumerate() {
+                let world = &mut self.worlds[player];
+                game.live.borrow_mut().service_transport(self.now >> 4);
+                for _ in 0..8 {
+                    // The app's own rule for when a frame may run.
+                    let frame = world.session().binary_frame();
+                    let ready = world.pending_network_wait()
+                        || frame == 0
+                        || frame <= game.live.borrow().committed_frontier();
+                    if self.holding[player]
+                        || !ready
+                        || !production_frame(world, &self.rules, game)
+                            .tick
+                            .frame_committed
+                    {
+                        break;
+                    }
+                    say_player_is_here(world, &mut game.live.borrow_mut());
+                }
+            }
+        }
+    }
+
+    fn hold(&mut self, hold: Option<NarrativeHold>, players: &[usize]) {
+        for &player in players {
+            self.holding[player] = hold.is_some();
+            let mut live = self.games[player].live.borrow_mut();
+            live.set_narrative_hold(hold);
+        }
+    }
+
+    /// Which games know that the match is paused.
+    fn paused(&self) -> [bool; 3] {
+        [0, 1, 2].map(|player: usize| {
+            let pause = self.games[player].live.borrow().multiplayer_pause();
+            assert!(pause.unwrap().available);
+            pause.unwrap().paused
+        })
+    }
+
+    fn frame(&self, player: usize) -> u32 {
+        self.worlds[player].session().binary_frame()
+    }
+
+    /// The relay's newest frame, as the third player's game knows it.
+    fn relay_frame(&self) -> u32 {
+        let live = self.games[2].live.borrow();
+        live.sequenced.as_ref().unwrap().head_frame()
+    }
+}
+
+/// A player's game says that they are here, as the app has it do.
+fn say_player_is_here(world: &mut Simulation, live: &mut LiveCommandSession) {
+    let frame = world.session().binary_frame();
+    let Some(house) = world.signing_house() else {
+        return;
+    };
+    if live.sign_due(frame, world.sign_frames()) {
+        let sign = world.encode_presence_record(house, true, frame).unwrap();
+        assert!(world.issue_local_command(CommandEnvelope::synchronized(sign, 0)));
+        live.note_signed(frame);
+    }
+}
+
+/// The world of the player at `seat` in a match of three that plays on without
+/// a player who drops out ([`crate::sim::stand_in`]).
+fn takeover_world(seat: usize) -> Simulation {
+    let (mut world, rules, _) = stop_scene();
+    // The commander and the team scripts are crates above this one.
+    world.run_commanders_idle_for_test();
+    world.run_teams_without_scripts_for_test();
+    let third = world.interner_mut_for_test().intern("Gamma");
+    world
+        .houses_mut_for_test()
+        .register(HouseState::new(third, 2, None, true, 0, 10));
+    world.spawn_object("AMCV", "Gamma", 30, 30, 0, &rules);
+    for (index, house) in world.houses_mut_for_test().values_mut().enumerate() {
+        house.set_player_control_for_test(index == seat);
+    }
+    let house = world.houses().order()[seat];
+    let session = world.session_mut_for_test();
+    session.install_current_house(Some(house));
+    session.game_options_mut_for_test().computer_takeover = true;
+    PlayingTrio::join(&mut world);
+    world
+}
+
+impl PlayingTrio {
+    fn with_computer_takeover() -> Self {
+        Self::of([0, 1, 2].map(takeover_world))
+    }
+
+    /// In whose games the computer plays the first player's base until they
+    /// are back.
+    fn computer_plays_first(&self) -> [bool; 3] {
+        self.worlds.each_ref().map(|world| {
+            let house = world.houses().order()[0];
+            world.houses()[&house].player_may_return()
+        })
+    }
+
+    /// Plays on, a pass at a time, until every game says the first player has
+    /// their base; how far that player's own game was behind as the others
+    /// came to say so.
+    fn run_until_first_is_back(&mut self, ms: u32) -> u32 {
+        let end = self.now + ms;
+        let mut behind = None;
+        while self.computer_plays_first() != [false; 3] || behind.is_none() {
+            assert!(self.now < end, "the player never got their base back");
+            self.run(Self::PASS_MS);
+            if !self.computer_plays_first()[1] && behind.is_none() {
+                behind = Some(self.frame(1).saturating_sub(self.frame(0)));
+            }
+        }
+        behind.unwrap()
+    }
+
+    /// Every game stands at the same frame, in the same state.
+    fn assert_alike(&mut self) {
+        while self.frame(0) != self.frame(1) || self.frame(1) != self.frame(2) {
+            self.run(Self::PASS_MS);
+        }
+        let states = self.worlds.each_ref().map(Simulation::state_hash);
+        assert_eq!(states, [states[0]; 3]);
+    }
+}
+
+/// A match with Computer Takeover hears a player's game no more. Half a minute
+/// later the computer plays their base in the games of the others. Once the
+/// connection is back that player's game first sees what it missed, and as it
+/// comes up to the match they get their base back, in every game alike.
+#[test]
+fn the_computer_plays_for_a_lost_player_until_their_game_has_caught_up() {
+    let mut game = PlayingTrio::with_computer_takeover();
+    let gone = game.games[0].live.borrow().primary_addr().unwrap();
+    game.run(10_000);
+    game.cut_off = Some(gone);
+    game.run(25_000);
+    assert_eq!(game.computer_plays_first(), [false; 3]);
+    game.run(10_000);
+    assert_eq!(game.computer_plays_first(), [false, true, true]);
+    let missed = game.frame(1) - game.frame(0);
+    assert!(missed > 900, "it stands where it lost the match");
+
+    game.cut_off = None;
+    let behind = game.run_until_first_is_back(60_000);
+    assert!(behind < 100, "{behind} of {missed} frames behind");
+    game.run(5_000);
+    assert_eq!(game.computer_plays_first(), [false; 3]);
+    game.assert_alike();
+}
+
+/// A player leaves for now and closes the game: the computer plays on at once,
+/// and the relay hears nothing that would give up the player's place. The game
+/// they start later reads the match from its start, says nothing until it has
+/// caught up, and then gets the base back.
+#[test]
+fn a_player_who_closed_the_game_gets_their_base_back_in_a_new_one() {
+    use crate::net::udp::test_support::SecretKey;
+    let mut game = PlayingTrio::with_computer_takeover();
+    game.run(10_000);
+    let world = &mut game.worlds[0];
+    let house = world.houses().order()[0];
+    let frame = world.session().binary_frame();
+    let leaves = world.encode_presence_record(house, false, frame).unwrap();
+    assert!(world.issue_local_command(CommandEnvelope::synchronized(leaves, 0)));
+    // The game may close once the relay has that, not before.
+    let live = |game: &PlayingTrio| game.games[0].live.borrow().exit_delivered();
+    game.games[0].live.borrow_mut().keep_running_for_exit();
+    game.cut_off = Some(game.games[0].live.borrow().primary_addr().unwrap());
+    game.run(1_000);
+    assert!(!live(&game));
+    game.cut_off = None;
+    game.run(2_000);
+    assert!(live(&game));
+    assert_eq!(game.computer_plays_first(), [true; 3]);
+
+    let relay = game.relay.socket.local_addr().unwrap();
+    let world = takeover_world(0);
+    let again = relay_game_started(
+        1,
+        [0, 3],
+        (&SecretKey::new([21; 32]), relay),
+        None,
+        Default::default(),
+        world.state_hash(),
+    );
+    again.live.borrow_mut().begin_match_restore();
+    game.worlds[0] = world;
+    game.cut_off = Some(again.live.borrow().primary_addr().unwrap());
+    let closed = std::mem::replace(&mut game.games[0], again);
+    let mut closed = closed.live.into_inner().into_transport_keeping_place();
+    closed.retire_relay();
+    assert!(!closed.relay_retirement_pending());
+    for tick in 0..64 {
+        closed.service((game.now >> 4) + tick);
+    }
+    drop(closed);
+    game.run(20_000);
+    let status = game
+        .relay
+        .server
+        .local_match_status([17; 16], u64::from(game.now));
+    assert_eq!(status.unwrap().active_sources, 0b111);
+
+    game.cut_off = None;
+    game.run(1_000);
+    assert_eq!(game.computer_plays_first()[1..], [true; 2]);
+    let behind = game.run_until_first_is_back(60_000);
+    assert!(behind < 100, "{behind} frames behind");
+    assert!(!game.games[0].live.borrow().restoring_match());
+    game.run(5_000);
+    assert_eq!(game.computer_plays_first(), [false; 3]);
+    game.assert_alike();
+}
+
+/// Whoever leads at a hold stops the relay's clock at once. When nobody does,
+/// as the lead has just dropped out, another player does so a little later.
+/// Whoever is left lets it run on when the one who stopped it is gone. No
+/// player at a hold reads that somebody paused the match.
+#[test]
+fn a_holds_clock_stops_and_runs_on_without_a_host_who_dropped_out() {
+    // After a resume the relay takes no other pause for half a minute.
+    const PAUSABLE_MS: u32 = 31_000;
+    let mut game = PlayingTrio::new();
+    let host = game.games[0].live.borrow().primary_addr().unwrap();
+    game.run(6_000);
+    assert_eq!(game.paused(), [false; 3]);
+
+    // The host leads, stops the clock and drops out before the hold is over.
+    game.hold(Some(NarrativeHold::Lead), &[0]);
+    game.hold(Some(NarrativeHold::Player), &[1, 2]);
+    game.run(1_000);
+    assert_eq!(game.paused(), [true; 3]);
+    game.cut_off = Some(host);
+    game.run(25_000);
+    game.hold(None, &[1, 2]);
+    game.run(2_000);
+    assert_eq!(game.paused(), [true; 3], "the host is still waited for");
+    let stopped = game.relay_frame();
+    game.run(6_000);
+    assert_eq!(game.paused(), [true, false, false]);
+    assert!(game.frame(1) > stopped && game.frame(2) > stopped);
+
+    // The next hold opens without the host, so the second player leads.
+    game.run(PAUSABLE_MS);
+    game.hold(Some(NarrativeHold::Lead), &[1]);
+    game.hold(Some(NarrativeHold::Player), &[2]);
+    game.run(1_000);
+    assert_eq!(game.paused(), [true; 3]);
+    game.hold(None, &[1, 2]);
+    game.run(1_000);
+    assert_eq!(game.paused(), [true, false, false]);
+
+    // Nobody leads this one. The clock stops later than the waiting games
+    // can read, so they learn of it only as they go on.
+    game.run(PAUSABLE_MS);
+    let opened = game.frame(2);
+    game.hold(Some(NarrativeHold::Player), &[1, 2]);
+    game.run(6_000);
+    let stopped = game.relay_frame();
+    assert!(stopped > opened + 100, "it ran on for a while");
+    game.run(3_000);
+    assert_eq!(game.relay_frame(), stopped);
+    assert_eq!(game.paused(), [true, false, false]);
+    game.hold(None, &[1, 2]);
+    game.run(4_000);
+    assert_eq!(game.paused(), [true, false, false]);
+    assert!(game.frame(1) > stopped && game.frame(2) > stopped);
+    for player in [1, 2] {
+        let mut live = game.games[player].live.borrow_mut();
+        assert_eq!(live.take_pause_changes(), [], "nobody paused the match");
+    }
+}
+
+/// The relay takes no pause for half a minute after a resume, and the lead
+/// asks until it does. A lead who waits for the receipts of its word to go on
+/// would then stop the others while they play on.
+#[test]
+fn a_lead_who_told_the_others_to_go_on_does_not_stop_them() {
+    let mut game = PlayingTrio::new();
+    game.run(6_000);
+    game.hold(Some(NarrativeHold::Lead), &[0]);
+    game.run(1_000);
+    assert_eq!(game.paused(), [true; 3]);
+    game.hold(None, &[0]);
+    game.run(20_000);
+    game.hold(Some(NarrativeHold::Lead), &[0]);
+    game.run(2_000);
+    assert_eq!(game.paused(), [false; 3], "the relay takes none yet");
+    game.hold(Some(NarrativeHold::Over), &[0]);
+    game.run(15_000);
+    assert_eq!(game.paused(), [false; 3]);
+}
+
+/// A slow PC gets the time a hold gives it to catch up, however far behind it
+/// is when it comes there.
+#[test]
+fn a_lead_who_is_only_slow_stops_the_clock_at_once() {
+    let mut game = PlayingTrio::new();
+    game.run(6_000);
+    game.holding[0] = true;
+    game.run(10_000);
+    assert!(game.frame(0) + 200 < game.relay_frame(), "it is far behind");
+    game.hold(Some(NarrativeHold::Lead), &[0]);
+    game.run(1_000);
+    assert_eq!(game.paused()[1..], [true; 2]);
+}
+
+/// A lead who lost the connection, or for whom the others did not wait at the
+/// start, comes to holds they may have left long ago. While it still catches
+/// up it stops the clock no sooner than any other player would.
+#[test]
+fn a_lead_who_still_catches_up_does_not_stop_the_others_at_once() {
+    for (played_ms, away_ms) in [(6_000, 20_000), (0, 80_000)] {
+        let mut game = PlayingTrio::new();
+        let host = game.games[0].live.borrow().primary_addr().unwrap();
+        game.run(played_ms);
+        game.cut_off = Some(host);
+        game.run(away_ms);
+        game.cut_off = None;
+        // Its world stands still, or it would soon have caught up.
+        game.holding[0] = true;
+        game.run(6_000);
+        let running = game.relay_frame();
+        assert!(game.frame(0) + 300 < running, "away for {away_ms} ms");
+        game.hold(Some(NarrativeHold::Lead), &[0]);
+        game.run(4_000);
+        assert!(game.relay_frame() > running + 60, "the others play on");
+        game.run(3_000);
+        assert_eq!(game.paused()[1..], [true; 2], "it stops them as before");
+    }
+}
+
+/// A lead who was cut off for a moment is at once at a hold the others may
+/// have left meanwhile. It stops the clock only when it has been back for a
+/// while and nobody has told it to go on.
+#[test]
+fn a_lead_who_only_just_came_back_does_not_stop_the_others() {
+    let mut game = PlayingTrio::new();
+    let host = game.games[0].live.borrow().primary_addr().unwrap();
+    game.run(6_000);
+    game.cut_off = Some(host);
+    game.run(6_000);
+    game.cut_off = None;
+    game.run(1_500);
+    let running = game.relay_frame();
+    assert!(game.frame(0) + 100 > running, "it is not far behind");
+    game.hold(Some(NarrativeHold::Lead), &[0]);
+    game.run(2_000);
+    assert!(game.relay_frame() > running + 45, "the others play on");
+    game.run(4_000);
+    assert_eq!(game.paused()[1..], [true; 2], "it stops them as before");
+}
+
+/// A player who quits that wait leaves as during play, although the relay never
+/// had a Ready from them: the Leave is repeated, so the others are rid of the
+/// idle base once the connection is back.
+#[test]
+fn a_player_who_quits_that_wait_leaves_when_the_connection_is_back() {
+    const LOADED: u32 = 30_000;
+    const QUIT: u32 = 100_000;
+    const BACK: u32 = 130_000;
+    let (mut games, mut relay) = admitted_trio();
+    let mut quitter = games.remove(0).live.into_inner();
+    let cut_off = quitter.primary_addr().unwrap();
+    let place = |relay: &LoopbackRelay, now: u32| {
+        let status = relay.server.local_match_status([17; 16], u64::from(now));
+        status.map(|status| (status.phase, status.active_sources))
+    };
+    for now in (17_008..LOADED).step_by(160) {
+        quitter.transport.service(now >> 4);
+        for game in &games {
+            game.live.borrow_mut().transport.service(now >> 4);
+        }
+        relay.pass_without(u64::from(now), cut_off);
+    }
+    assert!(!quitter.transport.relay_ready());
+    for now in (LOADED..QUIT).step_by(160) {
+        quitter.service_transport(now >> 4);
+        for game in &games {
+            game.live.borrow_mut().service_transport(now >> 4);
+        }
+        relay.pass_without(u64::from(now), cut_off);
+    }
+    assert_eq!(place(&relay, QUIT), Some(("running", 0b111)));
+
+    let mut quitter = quitter.into_transport();
+    for now in (QUIT..BACK).step_by(160) {
+        quitter.service(now >> 4);
+        relay.pass_without(u64::from(now), cut_off);
+    }
+    assert_eq!(place(&relay, BACK), Some(("running", 0b111)));
+    for now in (BACK..BACK + 1_000).step_by(160) {
+        quitter.service(now >> 4);
+        relay.pass(u64::from(now), |_| true);
+    }
+    assert_eq!(place(&relay, BACK + 1_000), Some(("running", 0b110)));
+    assert!(!quitter.relay_retirement_pending());
+}
+
+/// When a player closes the game in the two tests below: while the others wait
+/// at the start, and once they have begun, which they do three minutes after
+/// they were ready.
+const BEFORE: u32 = 60_000;
+const AFTER: u32 = 210_000;
+
+/// Run the relay and its games from `from` until `until`, of which game 0
+/// still loads. Returns what the relay says of the match: its phase and who is
+/// in it.
+fn run_loading(
+    games: &[Boundary],
+    relay: &mut LoopbackRelay,
+    (from, until, step): (u32, u32, usize),
+) -> (&'static str, u32) {
+    let mut status = None;
+    for now in (from..until).step_by(step) {
+        // The loading game's worker answers the relay meanwhile.
+        games[0].live.borrow_mut().transport.service(now >> 4);
+        for game in &games[1..] {
+            game.live.borrow_mut().service_transport(now >> 4);
+        }
+        relay.pass(u64::from(now), |_| true);
+        status = relay.server.local_match_status([17; 16], u64::from(now));
+    }
+    let status = status.unwrap();
+    (status.phase, status.active_sources)
+}
+
+/// A player closes the game while it still loads, for the first time or on the
+/// way back to the match. Those who wait at the start are out of it within a
+/// second. If they have begun without that player, only that player's place
+/// ends and they play on.
+#[test]
+fn a_game_closed_while_it_loads_ends_the_start_or_only_its_own_place() {
+    for (players, closed, returning) in [
+        (2, BEFORE, false),
+        (3, BEFORE, false),
+        (3, BEFORE, true),
+        (3, AFTER, false),
+        (3, AFTER, true),
+    ] {
+        let case = format!("{players} players, closed at {closed}, returning {returning}");
+        let (games, mut relay) = admitted_games(players, 7);
+        let counters = |game: &Boundary| game.live.borrow().delivery_counters().unwrap();
+        run_loading(&games, &mut relay, (17_008, closed, 160));
+        for game in &games[1..] {
+            assert_eq!(counters(game).started, closed == AFTER, "{case}");
+            assert_eq!(counters(game).failure, None, "{case}");
+        }
+
+        if returning {
+            games[0].live.borrow_mut().transport.leave_relay();
+        } else {
+            games[0].live.borrow_mut().transport.abandon_start(b"gone");
+        }
+        let (place, failure) = if closed == BEFORE {
+            (("cancelled", 0), Some("start_cancelled"))
+        } else {
+            (("running", 0b110), None)
+        };
+        let now_is = run_loading(&games, &mut relay, (closed, closed + 1_000, 16));
+        assert_eq!(now_is, place, "{case}");
+        for game in &games[1..] {
+            assert_eq!(counters(game).failure, failure, "{case}");
+        }
+        let closed = games[0].live.borrow();
+        assert!(!closed.transport.relay_retirement_pending(), "{case}");
+    }
+}
+
+/// A player whose game has loaded closes it while another one still loads. Who
+/// waits at the start as well hears it from the relay, and the player who loads
+/// from the closed game. Once the others play, or for a player who came back,
+/// that game leaves the other load alone.
+#[test]
+fn a_loaded_player_who_closes_the_game_ends_the_load_of_a_slower_one() {
+    for (players, closed, returning, phase) in [
+        (2, BEFORE, false, "cancelled"),
+        (3, BEFORE, false, "cancelled"),
+        (3, BEFORE, true, "starting"),
+        (3, AFTER, false, "running"),
+    ] {
+        let case = format!("{players} players, closed at {closed}, returning {returning}");
+        let (games, mut relay) = admitted_games(players, 7);
+        let (gone, others) = games[1..].split_last().unwrap();
+        run_loading(&games, &mut relay, (17_008, closed, 160));
+        if returning {
+            gone.live.borrow_mut().begin_match_restore();
+        }
+        gone.live.borrow_mut().abandon_start(b"gone");
+        let now_is = run_loading(&games, &mut relay, (closed, closed + 1_000, 16));
+        assert_eq!(now_is.0, phase, "{case}");
+
+        let ended = phase == "cancelled";
+        let heard = games[0].live.borrow_mut().transport.pop_global_received();
+        let heard = heard.map(|message| message.payload);
+        assert_eq!(heard, ended.then(|| b"gone".to_vec()), "{case}");
+        let failure = ended.then_some("start_cancelled");
+        for game in others {
+            let counters = game.live.borrow().delivery_counters().unwrap();
+            assert_eq!(counters.failure, failure, "{case}");
+        }
+    }
+}
+
+/// An outage does not count against the start, but a relay in reach that never
+/// answers it does, also in a match that would keep the place.
+#[test]
+fn a_relay_in_reach_has_a_minute_to_answer_a_start_of_three() {
+    use vera20k_relay_protocol::envelope::{CONTROL, Direction, peek};
+    let (games, mut relay) = admitted_trio();
+    let mut game = games[0].live.borrow_mut();
+    for now in (17_008..82_000u32).step_by(160) {
+        game.service_transport(now >> 4);
+        let mut sent = relay.received();
+        sent.retain(|(_, bytes)| {
+            peek(Direction::Up, bytes).is_ok_and(|header| header.kind != CONTROL)
+        });
+        relay.answer(u64::from(now), sent, |_| true);
+        assert!(now >= 77_008 || !game.has_terminal_network_error());
+    }
+    assert_eq!(
+        game.delivery_counters().unwrap().failure,
+        Some("start_no_reply")
+    );
+}
+
+/// Linked relays start everyone or nobody, so a game there gives up as soon as
+/// its own relay does, however many play.
+#[test]
+fn a_loaded_game_on_linked_relays_gives_up_after_a_minute() {
+    use crate::net::udp::test_support::SecretKey;
+    let keys = [21, 22].map(|byte| SecretKey::new([byte; 32]));
+    let sockets = [relay_socket(), relay_socket()];
+    let homes = [0, 1].map(|index| (&keys[index], sockets[index].local_addr().unwrap()));
+    let roster = vera20k_relay_protocol::sign_federation_roster(
+        [17; 16],
+        &[
+            (relay_v4(homes[0].1), 0b011, homes[0].0),
+            (relay_v4(homes[1].1), 0b100, homes[1].0),
+        ],
+        &SecretKey::new([23; 32]),
+    )
+    .unwrap();
+    let game = relay_game([0, 3], homes[0], Some(&roster), Default::default(), 7);
+    let mut live = game.live.borrow_mut();
+    for now in (17_008..82_000u32).step_by(160) {
+        live.service_transport(now >> 4);
+        assert!(now >= 77_008 || !live.has_terminal_network_error());
+    }
+    assert_eq!(
+        live.delivery_counters().unwrap().failure,
+        Some("start_send_failed")
+    );
+}
+
 /// The relay answers a second game with a different start agreement by an
 /// error it counts nowhere, so that game's report has to name it.
 #[test]
@@ -553,18 +1435,17 @@ fn pausable_sequenced_pair() -> (SequencedPair, u64) {
 
 #[test]
 fn ended_narrative_hold_stops_pause_retries_but_resumes_a_late_pause() {
-    use crate::net::live_commands::NarrativeHold;
     use vera20k_relay_protocol::envelope::{CONTROL, Direction, HEADER_LEN, HOP_TAG_LEN, peek};
 
     let ((mut worlds, rules, _, boundaries, mut relay), mut now) = pausable_sequenced_pair();
     let mut host = boundaries[0].live.borrow_mut();
     let host_endpoint = host.primary_addr().unwrap();
-    host.set_narrative_hold(Some(NarrativeHold::Host));
+    host.set_narrative_hold(Some(NarrativeHold::Lead));
     drop(host);
 
     now += 16;
     service_pair(&mut worlds, &boundaries, now);
-    let is_host_pause = |(from, bytes): &(SocketAddrV4, Vec<u8>)| {
+    let is_host_pause = |(from, bytes): &(SocketAddr, Vec<u8>)| {
         *from == host_endpoint
             && peek(Direction::Up, bytes).is_ok_and(|header| header.kind == CONTROL)
             // PAUSE_REQUEST payload ends in the requested pause bit.
@@ -634,7 +1515,7 @@ fn sequenced_pause_stops_at_one_boundary_and_recovers_a_lost_resume() {
             let pause_status = peek(Direction::Down, &reply.bytes)
                 .is_ok_and(|header| header.kind == CONTROL)
                 && reply.bytes.get(HEADER_LEN) == Some(&8);
-            reply.endpoint != second_address
+            std::net::SocketAddr::from(reply.endpoint) != second_address
                 || (!lose_second && !(lose_pause_status && pause_status))
         });
         for (side, (world, boundary)) in worlds.iter_mut().zip(&boundaries).enumerate() {
@@ -1017,10 +1898,10 @@ fn a_starved_game_still_delivers_its_queued_exit() {
         // Frozen, the page reads nothing; after, it reads at its next pass.
         let frozen = now_ms < frozen_until;
         relay.pass(now_ms, |reply| {
-            if reply.endpoint == page && !frozen {
+            if std::net::SocketAddr::from(reply.endpoint) == page && !frozen {
                 held.borrow_mut().push(reply.bytes.clone());
             }
-            reply.endpoint != page
+            std::net::SocketAddr::from(reply.endpoint) != page
         });
         play(other_world, other, 4);
     }
@@ -1067,7 +1948,7 @@ fn sequenced_player_input_passes_an_unacknowledged_checksum_batch() {
                 .service_transport((now_ms >> 4) as u32);
         }
         relay.pass(now_ms, |reply| {
-            !hold_receipts || reply.endpoint != first_address
+            !hold_receipts || std::net::SocketAddr::from(reply.endpoint) != first_address
         });
         for side in 0..2 {
             production_frame(&mut worlds[side], &rules, &boundaries[side]);
@@ -1182,9 +2063,7 @@ fn dropped_renewal_ready_retries_confirm_fast_without_stalling_active_hop() {
     use vera20k_relay_protocol::envelope::{CONFIRM, Direction, HELLO, READY, peek};
 
     let (mut worlds, rules, _, boundaries, mut relay) = sequenced_pair();
-    let std::net::SocketAddr::V4(relay_address) = relay.socket.local_addr().unwrap() else {
-        unreachable!()
-    };
+    let relay_address = relay.socket.local_addr().unwrap();
     let client0 = boundaries[0].live.borrow().primary_addr().unwrap();
     let mut old_session = 0u32;
     let mut now_ms = 16_000u64;
@@ -1264,7 +2143,7 @@ fn dropped_renewal_ready_retries_confirm_fast_without_stalling_active_hop() {
             }
             let out = relay
                 .server
-                .process_at(from, &bytes, unix, now_ms)
+                .process_at(relay_v4(from), &bytes, unix, now_ms)
                 .unwrap_or_else(|err| {
                     panic!("relay rejected packet during make-before-break renewal: {err:?}")
                 });
@@ -1272,7 +2151,7 @@ fn dropped_renewal_ready_retries_confirm_fast_without_stalling_active_hop() {
         }
         replies.extend(relay.server.drain_ordering_push(now_ms, unix));
         for reply in replies {
-            let is_c0_ready = reply.endpoint == client0
+            let is_c0_ready = std::net::SocketAddr::from(reply.endpoint) == client0
                 && peek(Direction::Down, &reply.bytes).is_ok_and(|header| {
                     if header.kind == READY && header.session != old_session {
                         if let Some(prev) = renewed_session {
@@ -1364,10 +2243,7 @@ fn watcher_catches_up_archive_fast_without_rate_limit_or_desync() {
 
     let (mut worlds, rules, _actor, boundaries, mut relay) =
         sequenced_pair_with(0, Some(&journal_dir));
-    let relay_address = match relay.socket.local_addr().unwrap() {
-        std::net::SocketAddr::V4(addr) => addr,
-        _ => unreachable!(),
-    };
+    let relay_address = relay.socket.local_addr().unwrap();
 
     // Start the 2-player match and advance a few frames so start agreement,
     // canonical frames, and real checksum samples are established on the relay.
@@ -1528,7 +2404,7 @@ fn watcher_catches_up_archive_fast_without_rate_limit_or_desync() {
         relay.server.advance_clock(sim_ms, unix);
         let mut replies = Vec::new();
         for (from, bytes) in datagrams {
-            match relay.server.process_at(from, &bytes, unix, sim_ms) {
+            match relay.server.process_at(relay_v4(from), &bytes, unix, sim_ms) {
                 Ok(out) => replies.extend(out),
                 Err(RelayError::RateLimited) => rate_limited += 1,
                 Err(err) => panic!("unexpected relay error during watch catch-up: {err:?}"),
@@ -1598,4 +2474,134 @@ fn watcher_catches_up_archive_fast_without_rate_limit_or_desync() {
         players_hash,
         "watcher world state hash must match the players' world after archive catch-up"
     );
+}
+
+/// Two games whose players are on different relays: either player's speed and
+/// pause reach both at one frame, whichever relay decides, and the two worlds
+/// stay the same.
+#[test]
+fn games_on_two_linked_relays_change_speed_and_pause_together() {
+    use crate::net::live_commands::MatchPauseChange;
+
+    let (mut worlds, rules, _, boundaries, mut relays) = linked_pair();
+    let mut committed = [const { std::collections::BTreeMap::new() }; 2];
+    let mut now_ms = 16_000;
+    let mut run = |worlds: &mut [Simulation; 2], limit: u32, done: &dyn Fn(&[u32; 2]) -> bool| {
+        for _ in 0..limit {
+            now_ms += 16;
+            service_pair(worlds, &boundaries, now_ms);
+            relays.pass(now_ms);
+            for (side, (world, boundary)) in worlds.iter_mut().zip(&boundaries).enumerate() {
+                boundary
+                    .live
+                    .borrow_mut()
+                    .service_transport((now_ms >> 4) as u32);
+                for _ in 0..4 {
+                    // The app's own rule for when a frame may run.
+                    let frame = world.session().binary_frame();
+                    if !world.pending_network_wait()
+                        && frame != 0
+                        && frame > boundary.live.borrow().committed_frontier()
+                        || !production_frame(world, &rules, boundary)
+                            .tick
+                            .frame_committed
+                    {
+                        break;
+                    }
+                    committed[side].insert(world.session().binary_frame(), world.state_hash());
+                }
+                assert!(world.pending_network_interruption().is_none());
+            }
+            if done(
+                &worlds
+                    .each_ref()
+                    .map(|world| world.session().binary_frame()),
+            ) {
+                return true;
+            }
+        }
+        false
+    };
+    let speeds = || {
+        let speed = |boundary: &Boundary| boundary.live.borrow().match_speed().unwrap();
+        [speed(&boundaries[0]), speed(&boundaries[1])]
+    };
+    let pauses = || {
+        let pause = |boundary: &Boundary| boundary.live.borrow().multiplayer_pause().unwrap();
+        [pause(&boundaries[0]), pause(&boundaries[1])]
+    };
+    assert!(
+        run(&mut worlds, 400, &|frames| frames
+            .iter()
+            .all(|&frame| frame >= 12)
+            && speeds().iter().all(|speed| speed.available)
+            && pauses().iter().all(|pause| pause.available)),
+        "both games are offered the speed and the pause"
+    );
+
+    // Each player in turn: the second is on the relay that only asks.
+    for (player, rate) in [(1, 20), (0, 15)] {
+        let mut live = boundaries[player].live.borrow_mut();
+        assert!(live.request_match_speed(rate));
+        drop(live);
+        assert!(
+            run(&mut worlds, 100, &|_| speeds()
+                .iter()
+                .all(|speed| speed.frames_per_second == rate)),
+            "both games run at player {player}'s speed"
+        );
+    }
+
+    // The second player pauses and the first resumes.
+    let mut live = boundaries[1].live.borrow_mut();
+    assert!(live.request_multiplayer_pause(true));
+    drop(live);
+    assert!(
+        run(&mut worlds, 200, &|_| pauses()
+            .iter()
+            .all(|pause| pause.paused && !pause.pending)),
+        "both games pause"
+    );
+    run(&mut worlds, 60, &|_| false);
+    let stopped = pauses();
+    assert_eq!(stopped[0], stopped[1]);
+    assert_eq!(stopped[0].epoch, 1);
+    for world in &worlds {
+        assert_eq!(world.session().binary_frame(), stopped[0].frame + 1);
+    }
+    assert_eq!(worlds[0].state_hash(), worlds[1].state_hash());
+
+    let mut live = boundaries[0].live.borrow_mut();
+    assert!(live.request_multiplayer_pause(false));
+    drop(live);
+    let after = stopped[0].frame + 20;
+    assert!(
+        run(&mut worlds, 300, &|frames| frames
+            .iter()
+            .all(|&frame| frame > after)),
+        "both games go on"
+    );
+    for pause in pauses() {
+        assert!(!pause.paused && !pause.pending);
+        assert_eq!(pause.epoch, 2);
+    }
+    // Each player is told what the other did.
+    for (player, paused) in [(0, true), (1, false)] {
+        assert_eq!(
+            boundaries[player].live.borrow_mut().take_pause_changes(),
+            [MatchPauseChange {
+                house: 1 - player as i8,
+                paused
+            }]
+        );
+    }
+    let compared = committed[0]
+        .iter()
+        .filter(|(frame, hash)| {
+            let other = committed[1].get(frame);
+            assert!(other.is_none_or(|other| other == *hash), "frame {frame}");
+            other.is_some()
+        })
+        .count();
+    assert!(compared > 40, "{compared} frames compared");
 }

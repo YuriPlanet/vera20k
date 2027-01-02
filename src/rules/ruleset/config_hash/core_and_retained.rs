@@ -13,6 +13,12 @@ impl RuleSet {
         // v34: Country starting-veterancy; optional extensions add domains below.
         b"rules-simulation-config-v34".hash(hasher);
         self.source_ini_hash.hash(hasher);
+        // OFF must preserve every old digest. The approved profile belongs
+        // to the deterministic Rules identity, not the controller's state.
+        if let Some(profile) = self.match_cheat() {
+            b"vera-match-cheat-v1".hash(hasher);
+            profile.hash(hasher);
+        }
         // Phobos' attack script actions read `[AITargetTypes]`; a stock game
         // has neither the section nor the actions, so it adds no tag.
         if self.phobos() && !self.ai_target_types.is_empty() {
@@ -341,11 +347,6 @@ impl RuleSet {
                     .map(|(id, country)| (id, &country.paradrop)),
             )
             .hash(hasher);
-        }
-        #[cfg(feature = "phobos")]
-        {
-            b"phobos-super-availability-v1".hash(hasher);
-            self.phobos_super_weapon_metadata.hash(hasher);
         }
     }
 }

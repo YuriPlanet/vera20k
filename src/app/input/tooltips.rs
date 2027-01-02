@@ -96,7 +96,7 @@ pub(crate) const TIP_BORDER_PX: f32 = 1.0;
 /// positioning pass `0x00478C46..0x00478C49` adds 4 width and 3 height.
 pub(crate) const TIP_BOX_PAD: [f32; 2] = [4.0, 3.0];
 /// Draw pass `0x00478F2D..0x00478F30` pads the frame separately from positioning.
-const TIP_DRAW_PAD: [f32; 2] = [8.0, 4.0];
+pub(crate) const TIP_DRAW_PAD: [f32; 2] = [8.0, 4.0];
 /// `0x00479024..0x00479029`: text starts at x+4/y+2, not x+2/y+4.
 pub(crate) const TIP_TEXT_INSET: [f32; 2] = [4.0, 2.0];
 
@@ -227,7 +227,10 @@ pub fn update(
             TextDemand::Pass(now),
         );
     } else {
-        match_state.match_presentation.tooltips_mut().sync_regions(&[]);
+        match_state
+            .match_presentation
+            .tooltips_mut()
+            .sync_regions(&[]);
     }
     match_state.match_presentation.tooltips_mut().poll(now);
     now
@@ -313,17 +316,11 @@ fn tactical_world_tip_text_for_viewer(
         return format!("({},{})", point.x / 256, point.y / 256);
     }
     if let Some(viewer) = viewer
-        && let Some(text) = tactical_cell_tip_text(
-            view.fog(),
-            terrain,
-            viewer,
-            world,
-            false,
-            |key| {
+        && let Some(text) =
+            tactical_cell_tip_text(view.fog(), terrain, viewer, world, false, |key| {
                 csf.map(|csf| csf.text(key).into_owned())
                     .unwrap_or_default()
-            },
-        )
+            })
     {
         return text;
     }
@@ -359,8 +356,9 @@ fn tactical_world_tip_text_for_viewer(
         return String::new();
     }
     let ares = rules.ares();
+    let nominal_survivor = view.entities().nominal_survivor(entity.stable_id());
     match entity.category() {
-        EntityCategory::Infantry if entity.is_nominal_survivor() => {
+        EntityCategory::Infantry if nominal_survivor => {
             return csf.map_or_else(
                 || "TXT_TECHNICIAN".to_owned(),
                 |csf| csf.text("TXT_TECHNICIAN").into_owned(),
@@ -470,7 +468,7 @@ fn unit_turret_tip_text(
         .cargo()
         .and_then(|cargo| cargo.passengers().first())
         .and_then(|&id| view.entities().get(id))
-        .filter(|passenger| passenger.category() == EntityCategory::Infantry)
+        .filter(|passenger| passenger.category().is_infantry())
         .and_then(|passenger| rules.object(view.interner().resolve(passenger.type_ref())));
     let word = match passenger {
         Some(passenger) => match (entity.current_turret_index(), passenger.use_own_name) {
@@ -813,7 +811,11 @@ fn sync_in_game_regions(
         renderer,
         frontend,
         match_state.as_view(),
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ),
         strings,
         settings,
         demand,
@@ -1137,7 +1139,10 @@ pub(crate) fn build_tooltip_instances(
         .map(|rgb| rgb.map(|channel| f32::from(channel) / 255.0))
         .unwrap_or_else(|| {
             crate::render::sidebar_text::side_text_tint(
-                match_state.match_presentation.sidebar_layout_spec().side_text,
+                match_state
+                    .match_presentation
+                    .sidebar_layout_spec()
+                    .side_text,
             )
         });
     let sw = renderer.render_width(screen) as f32;
@@ -1680,11 +1685,11 @@ mod tests {
             None => crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP"),
         }?;
         let (_, assets) = crate::rules::retail_ini_fixture::retail_assets()?;
-        let (mut csf, _) = crate::assets::csf_file::CsfFile::load_active(
-            assets.ships_ares(),
-            |name| assets.get_ref(name),
-        )
-        .expect("physical retail CSF");
+        let (mut csf, _) =
+            crate::assets::csf_file::CsfFile::load_active(assets.ships_ares(), |name| {
+                assets.get_ref(name)
+            })
+            .expect("physical retail CSF");
         crate::i18n::load_mod_strings(|name| assets.get(name));
         crate::i18n::apply(&mut csf);
         Some(mapped_tip_fixture_with_rules(
@@ -1737,7 +1742,11 @@ mod tests {
             entity.seldom.discovery.owned_by_current_house(),
             owner == viewer
         );
-        assert!(!entity.cloak().is_some_and(|cloak| cloak.is_fully_cloaked()));
+        assert!(
+            !sim.entities()
+                .cloak(entity_id)
+                .is_some_and(|cloak| cloak.is_fully_cloaked())
+        );
         let world = crate::render::locomotor_visual::screen_position(
             sim.entities().get(entity_id).unwrap(),
             crate::render::locomotor_visual::HighTerrainLift::Native,

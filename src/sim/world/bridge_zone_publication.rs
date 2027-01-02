@@ -1,6 +1,6 @@
 //! Live bridge connections for collapse (56DAE0) and repair (56DB70).
 use super::*;
-use crate::sim::pathfinding::zone_incremental::{
+use crate::sim::pathfinding::zone::{
     ZoneBatchHost, recalculate_zone_batch, repair_zone_hierarchy_around_cell,
 };
 
@@ -139,7 +139,7 @@ impl ZoneBatchHost for LivePublication<'_> {
     fn fine_zone(
         &self,
         coord: CellCoord,
-    ) -> Result<crate::sim::pathfinding::zone_map::ZoneId, String> {
+    ) -> Result<crate::sim::pathfinding::zone::ZoneId, String> {
         self.sim
             .map
             .zone_grid
@@ -182,12 +182,12 @@ mod tests {
     include!("bridge_batch_native_tests.rs");
     use crate::rules::ini_parser::IniFile;
     use crate::rules::locomotor_type::MovementZone;
-    use crate::sim::pathfinding::{PathGrid, zone_map::ZoneGrid};
+    use crate::sim::pathfinding::{PathGrid, zone::ZoneGrid};
     use std::sync::Arc;
 
     fn edge_state(
         zone_grid: Option<&ZoneGrid>,
-    ) -> Vec<Vec<Vec<(crate::sim::pathfinding::zone_map::ZoneId, u8)>>> {
+    ) -> Vec<Vec<Vec<(crate::sim::pathfinding::zone::ZoneId, u8)>>> {
         let hierarchy = zone_grid
             .unwrap()
             .hierarchy_for(MovementZone::Normal)
@@ -198,7 +198,7 @@ mod tests {
                 (0..graph.record_slot_count())
                     .map(|zone| {
                         graph
-                            .edges(zone as crate::sim::pathfinding::zone_map::ZoneId)
+                            .edges(zone as crate::sim::pathfinding::zone::ZoneId)
                             .iter()
                             .map(|edge| (edge.neighbor, edge.flag))
                             .collect()
@@ -287,7 +287,7 @@ mod tests {
         assert!(!host.validate_bridge_zones((5, 5)).unwrap());
         assert!(sim.map.bridge_state.as_ref().unwrap().endpoint_records()[0].active);
         let after = edge_state(sim.map.zone_grid.as_ref());
-        let count = |state: &Vec<Vec<Vec<(crate::sim::pathfinding::zone_map::ZoneId, u8)>>>| {
+        let count = |state: &Vec<Vec<Vec<(crate::sim::pathfinding::zone::ZoneId, u8)>>>| {
             state.iter().flatten().map(Vec::len).sum::<usize>()
         };
         assert_eq!(count(&after), count(&before) + 18);
@@ -331,7 +331,7 @@ mod tests {
 
     #[test]
     fn collapsing_a_repaired_span_keeps_the_order_of_surviving_routes() {
-        use crate::sim::pathfinding::zone_hierarchy::{
+        use crate::sim::pathfinding::zone::{
             ZoneEdgeRecord, ZoneHierarchy, ZoneLevelGraph,
         };
 
@@ -384,7 +384,7 @@ mod tests {
     }
     #[test]
     fn collapse_clears_the_record_with_a_represented_high_zone_id() {
-        use crate::sim::pathfinding::zone_hierarchy::{
+        use crate::sim::pathfinding::zone::{
             ZoneEdgeRecord, ZoneHierarchy, ZoneLevelGraph,
         };
 

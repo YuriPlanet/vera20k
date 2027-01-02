@@ -70,7 +70,10 @@ LaserTrail.Type=                    ; reserved; no LaserTrail owner yet
 ExpireWeapon=                       ; WeaponType fired when the effect ends;
                                     ; ExpireWeapon.TriggerOn=expire/remove/
                                     ; death/discard (comma-separated flags)
+ExpireWeapon.UseInvokerAsOwner=no   ; live invoker's current owner, else InvokerHouse
 RevengeWeapon=                      ; WeaponType fired back at a damaging firer
+RevengeWeapon.AffectsHouse=         ; owner/allies/enemies/neutral flags
+RevengeWeapon.UseInvokerAsOwner=no  ; live invoker owner first, then InvokerHouse
 ReflectDamage=yes/no                ; reflect a hit back at its firer
 ReflectDamage.Warhead=              ; the reflected warhead
 ReflectDamage.Override=             ; fixed damage instead of the mirror
@@ -254,6 +257,10 @@ the previous choice in place. All four keys follow `[General] Phobos=`.
   OutOfRange after T32/T33 and before T34 (`0x6FC5C7`).
 - Presentation: the tint block feeds the existing damage-tint lane; a
   carrier's `ForceDecloak` runs through the stock cloak transitions.
+- `sim/world/fly_process.rs`: an aircraft's speed. As in Phobos (`0x4CDA78`),
+  `SpeedMultiplier`, the house's speed bonus, a speed crate and a rank with
+  `FASTER` reach aircraft as well as ground units. A speed crate gives an
+  aircraft its multiplier only with Ares on; the original leaves aircraft out.
 
 With `ApplyPerTargetEffectsOnDetonate=yes`, special impacts such as mind control apply effects before their main action. A positive `CellSpread` checks each nearby ground or airborne target once.
 
@@ -274,9 +281,9 @@ With `ApplyPerTargetEffectsOnDetonate=yes`, special impacts such as mind control
   `Animation.TemporalAction` in its temporal pass; and a cumulative list
   whose `CumulativeAnimations.RestartOnChange=no` changes the existing
   AnimClass's type in place while keeping the percentage through `End`.
-  `DiscardOn.OwnerChange.IgnoreRevertOnExit` reads the transport-exit revert
-  latch, but nothing in VERA20K currently sets `Passengers.SyncOwner_RevertOnExit`,
-  so that arm stays dormant until the producer lands.
+  `DiscardOn.OwnerChange.IgnoreRevertOnExit` reads the transport-exit
+  revert latch, which `Passengers.SyncOwner` holds across the owner restore
+  when a passenger leaves a transport.
 - The duration armor factor now folds the unit armor, the owner country's
   category armor, the unconditional AttachEffect product and the STRONGER rank
   stage; construction also multiplies the new type's own unrestricted

@@ -142,6 +142,45 @@ pub(super) fn live_action_house(
     }
 }
 
+/// The House of Phobos' superweapon actions: -1 is a random player still in
+/// the game, -2 the first neutral House, -3 a random human player still in the
+/// game, and any other number selects as in the original's House actions.
+pub(super) fn phobos_super_house(
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    scenario_rng: &mut crate::sim::rng::SimRng,
+    selector: i32,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> Option<crate::sim::intern::InternedId> {
+    let order = || houses.order().iter().copied();
+    if selector == -2 {
+        return order().find(|id| {
+            houses
+                .get(id)
+                .is_some_and(|house| house.multiplay_passive())
+        });
+    }
+    if selector != -1 && selector != -3 {
+        return house_by_trigger_selector(interner, session, houses, selector, rules);
+    }
+    let players: Vec<_> = order()
+        .filter(|id| {
+            houses.get(id).is_some_and(|house| {
+                !house.is_defeated()
+                    && !session.is_observer_house(*id)
+                    && if selector == -1 {
+                        !house.multiplay_passive()
+                    } else {
+                        house.is_controlled_by_human(session.rule_policy())
+                    }
+            })
+        })
+        .collect();
+    let last = i32::try_from(players.len()).ok()? - 1;
+    (last >= 0).then(|| players[scenario_rng.next_range_i32_inclusive(0, last) as usize])
+}
+
 /// Resolves the live Trigger's numeric House selector (`6E45E0`) for a live
 /// Trigger index already admitted by the caller.
 fn selected_action_house(
@@ -221,8 +260,7 @@ impl Simulation {
             let mut ordinal = 0;
             while let Some(id) = self.substrate.entities.techno_registry_at(ordinal) {
                 let eligible = self.substrate.entities.get(id).is_some_and(|entity| {
-                    let powered = entity.category()
-                        == crate::map::entities::EntityCategory::Structure
+                    let powered = entity.category().is_structure()
                         && self
                             .interner
                             .object_type(entity.type_ref(), rules)
@@ -545,7 +583,7 @@ impl Simulation {
             52 | 60 | 61 | 62 | 111 => {
                 self.execute_building_tag_action(input, effects, frame_effects)
             }
-            91 | 81..=84 | 32 => self.execute_unit_tag_action(input, effects, frame_effects),
+            91 | 81..=84 | 32 => self.execute_unit_tag_action(input, frame_effects),
             31
             | 51
             | 118
@@ -561,7 +599,7 @@ impl Simulation {
                 self.execute_map_action(input, effects, frame_effects)
             }
             88 | 89 | 8 | 41 | 43 | 58 | 42 | ACTION_DAMAGE_AT_WAYPOINT => {
-                self.execute_waypoint_spawn_action(input, effects, frame_effects)
+                self.execute_waypoint_spawn_action(input, frame_effects)
             }
             103
             | 20
@@ -639,6 +677,7 @@ impl Simulation {
             | 95
             | 96
             | 109 => self.execute_superweapon_action(input, effects, frame_effects),
+            506 if rules.phobos() => self.execute_superweapon_action(input, effects, frame_effects),
             // RESIDUAL (dormant, no retail map uses action 49 or 50): action 49, Zoom In (`0x006DEEB8`),
             // sets Tactical's zoom factor from Rules, locks input (0x00A8ED9C), hides the cursor,
             // cancels the drag (0x006938C0) and sleeps 1000 ms; action 50, Zoom Out (`0x006DEF35`),
@@ -1127,9 +1166,13 @@ impl Simulation {
                     })
                     .unwrap_or_default();
                 for id in ids {
-                    let matches = self.substrate.entities.get_if_object_alive(id).is_some_and(|entity| {
-                        self.resolve(entity.type_ref()) == action.inline_type_name()
-                    });
+                    let matches =
+                        self.substrate
+                            .entities
+                            .get_if_object_alive(id)
+                            .is_some_and(|entity| {
+                                self.resolve(entity.type_ref()) == action.inline_type_name()
+                            });
                     if matches && let Some(flashing) = self.substrate.entities.flashing_mut(id) {
                         flashing.start(value.unwrap_or(0));
                     }
@@ -1500,7 +1543,7 @@ impl Simulation {
                 while let Some(id) = self.substrate.entities.building_registry_at(ordinal) {
                     let eligible = self.substrate.entities.get_with_status(id).is_some_and(
                         |(entity, status)| {
-                            entity.category() == crate::map::entities::EntityCategory::Structure
+                            entity.category().is_structure()
                                 && status.is_object_alive()
                                 && status.cell_marked()
                                 && !status.in_limbo()
@@ -1606,7 +1649,7 @@ impl Simulation {
                             .entities
                             .get_with_status(id)
                             .is_some_and(|(e, status)| {
-                                e.category() == crate::map::entities::EntityCategory::Structure
+                                e.category().is_structure()
                                     && status.is_object_alive()
                                     && status.cell_marked()
                                     && !status.in_limbo()
@@ -1640,7 +1683,6 @@ impl Simulation {
     fn execute_unit_tag_action(
         &mut self,
         input: TriggerActionInput<'_>,
-        effects: &mut Vec<TriggerEffect>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> TriggerActionOutcome {
         let TriggerActionInput {
@@ -1690,7 +1732,6 @@ impl Simulation {
                 return Some(found);
             }
             81..=84 => {
-                use crate::map::entities::EntityCategory;
                 use crate::sim::mission::{MissionId, MissionType};
 
                 // Steam gamemd: Execute6DDB67 ->6E01C0 (81),
@@ -1719,7 +1760,7 @@ impl Simulation {
                                 status.is_object_alive()
                                     && status.cell_marked()
                                     && if action.kind == 81 {
-                                        entity.category() != EntityCategory::Structure
+                                        !entity.category().is_structure()
                                             && matches!(
                                                 mission,
                                                 Some(MissionType::Sleep | MissionType::Harmless)
@@ -1879,9 +1920,6 @@ impl Simulation {
                         if driver.apply_damage_to_cell(context.input.cell) {
                             break;
                         }
-                    }
-                    if driver.collapsed {
-                        effects.push(TriggerEffect::BridgeStateChanged);
                     }
                     //6E213D..6E21AF invalidates a256px rectangle; the app's
                     //normal draw rebuilds the whole tactical scene each frame.
@@ -2152,7 +2190,6 @@ impl Simulation {
     fn execute_waypoint_spawn_action(
         &mut self,
         input: TriggerActionInput<'_>,
-        effects: &mut Vec<TriggerEffect>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> TriggerActionOutcome {
         let TriggerActionInput {
@@ -2340,7 +2377,7 @@ impl Simulation {
                 let Some(waypoint) = value else {
                     return Some(false);
                 };
-                let Some(changed) = crate::sim::world::bridge_orchestrator::damage_at_waypoint(
+                let Some(()) = crate::sim::world::bridge_orchestrator::damage_at_waypoint(
                     self,
                     rules,
                     waypoint,
@@ -2349,9 +2386,6 @@ impl Simulation {
                 ) else {
                     return Some(false);
                 };
-                if changed {
-                    effects.push(TriggerEffect::BridgeStateChanged);
-                }
             }
             _ => return Some(false), // routed only execute_waypoint_spawn_action
         }
@@ -2846,16 +2880,53 @@ impl Simulation {
         &mut self,
         input: TriggerActionInput<'_>,
         _effects: &mut Vec<TriggerEffect>,
-        _frame_effects: &mut FrameEffects<'_>,
+        frame_effects: &mut FrameEffects<'_>,
     ) -> TriggerActionOutcome {
         let TriggerActionInput {
             entry: action,
             context,
             value,
             rules,
+            overlay_registry,
             ..
         } = input;
         match action.kind {
+            506 => {
+                let param = |index: usize| action.params.get(index).map(|text| crt_atoi(text));
+                let (Some(index), Some(selector), Some(waypoint)) = (param(2), param(3), param(4))
+                else {
+                    return Some(true);
+                };
+                // An unset waypoint is (0, 0), outside the usable area. Phobos
+                // never returns from its search for a usable cell when both
+                // coordinates are positive and outside it, and picks a random
+                // cell for a negative one; neither fires here.
+                let bounds = self.playfield_bounds();
+                let Some((x, y)) = self.session.waypoint_cell(waypoint).filter(|&(x, y)| {
+                    bounds.is_some_and(|bounds| bounds.contains_geometry_packed(x.into(), y.into()))
+                }) else {
+                    return Some(true);
+                };
+                let house = phobos_super_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &mut self.scenario_rng,
+                    selector,
+                    rules,
+                );
+                if let (Some(house), Ok(index)) = (house, usize::try_from(index)) {
+                    crate::sim::superweapon::launch_from_trigger(
+                        self,
+                        rules,
+                        house,
+                        index,
+                        (x as u16, y as u16),
+                        overlay_registry,
+                        frame_effects,
+                    );
+                }
+            }
             139 => {
                 // Execute6DFCE3 -> TAction6E3B40 uses the incoming House,
                 // not Action.value as a selector. House50BCD0 owns the raw

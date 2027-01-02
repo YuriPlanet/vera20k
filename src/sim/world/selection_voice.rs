@@ -21,10 +21,15 @@
 use super::Simulation;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
+use crate::sim::bomb::BombList;
+use crate::sim::combat::phobos_multiweapon::{
+    WeaponSelectionWorld, select_weapon_index_against_in_query_with_world,
+};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
@@ -150,7 +155,7 @@ impl Simulation {
                 control_projection(&self.session, &self.houses).can_order(entity.owner());
             return Simulation::queue_voice_request(Some(sound), voices_enabled, audible_owner);
         }
-        order_voice_request(
+        order_voice_request_inner(
             &self.substrate.entities,
             &self.interner,
             &self.terrain_objects,
@@ -158,6 +163,8 @@ impl Simulation {
             &mut self.main_rng,
             &self.house_alliances,
             &self.houses,
+            Some(&self.bombs),
+            Some(&self.substrate.occupancy),
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
             rules,
@@ -179,6 +186,7 @@ impl Simulation {
 /// encoding, independently of the actor's old TarCom or UI hover.
 /// VoiceMove708FC0 consumes the full fixed-catalog list retained by the
 /// existing type-processing owner, including Enter/Capture/Harvest fallback.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn order_voice_request<'a>(
     entities: &EntityStore,
     interner: &StringInterner,
@@ -187,6 +195,45 @@ pub fn order_voice_request<'a>(
     main_rng: &mut SimRng,
     alliances: &HouseAlliances,
     houses: &Houses,
+    terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&OverlayGrid>,
+    rules: &'a RuleSet,
+    entity_id: u64,
+    voice_field: &str,
+    target: Option<crate::sim::combat::TargetKind>,
+    voices_enabled: bool,
+) -> Option<&'a str> {
+    order_voice_request_inner(
+        entities,
+        interner,
+        terrain_objects,
+        session,
+        main_rng,
+        alliances,
+        houses,
+        None,
+        None,
+        terrain,
+        overlays,
+        rules,
+        entity_id,
+        voice_field,
+        target,
+        voices_enabled,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn order_voice_request_inner<'a>(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    main_rng: &mut SimRng,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    bombs: Option<&BombList>,
+    occupancy: Option<&OccupancyGrid>,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     rules: &'a RuleSet,
@@ -207,6 +254,8 @@ pub fn order_voice_request<'a>(
             main_rng,
             alliances,
             houses,
+            bombs,
+            occupancy,
             terrain,
             overlays,
             rules,
@@ -221,6 +270,39 @@ pub fn order_voice_request<'a>(
     // 6FFD42's default arm, including AreaGuard and Sabotage. Caller
     // loops own suppression of later actors; this owner spends only Main.
     if voice_field == "VoiceSpecialAttack" {
+        if rules.phobos()
+            && let Some(crate::sim::combat::TargetKind::Entity(target_id)) = target
+            && let Some(actor) = entities.get(entity_id)
+            && let Some(building) = entities.get(target_id)
+            && let Some(target_object) = interner.object_type(building.type_ref(), rules)
+            && building.category() == crate::map::entities::EntityCategory::Structure
+            && !target_object.grinding
+            && target_object.passengers > 0
+            && target_object.phobos_no_queue_up_to_enter(rules)
+            && !crate::sim::ares_tunnel::is_ares_tunnel(entities, interner, target_id, rules)
+            && match actor.category() {
+                crate::map::entities::EntityCategory::Infantry => target_object.infantry_absorb,
+                crate::map::entities::EntityCategory::Unit => target_object.unit_absorb,
+                _ => false,
+            }
+        {
+            // Phobos 0x6FFD4C: an Eaten order into a NoQueueUpToEnter
+            // absorber building speaks VoiceEnter (falling back to the
+            // VoiceMove list) instead of VoiceSpecialAttack.
+            if let Some(sound) = object.voice_enter() {
+                return crate::sim::world::Simulation::queue_voice_request(
+                    Some(sound),
+                    voices_enabled,
+                    audible_owner,
+                );
+            }
+            return voice_request_from_list(
+                main_rng,
+                object.voice_move(),
+                voices_enabled,
+                audible_owner,
+            );
+        }
         return voice_request_from_list(
             main_rng,
             &object.voice_special_attack,
@@ -262,6 +344,8 @@ fn attack_voice_request<'a>(
     main_rng: &mut SimRng,
     alliances: &HouseAlliances,
     houses: &Houses,
+    bombs: Option<&BombList>,
+    occupancy: Option<&OccupancyGrid>,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     rules: &'a RuleSet,
@@ -277,11 +361,21 @@ fn attack_voice_request<'a>(
     let object = interner.object_type(entity.type_ref(), rules)?;
     // Input-time selection keeps the shared fallback Cell unchanged.
     let cells = terrain.map(NativeCellQuery::isolated);
-    let index = combat_weapon::select_weapon_index_against_in_query(
+    let selection_world = bombs.map(|bombs| WeaponSelectionWorld {
+        houses,
+        bombs,
+        occupancy,
+    });
+    let index = select_weapon_index_against_in_query_with_world(
         rules,
         entity,
         object,
-        &combat_weapon::attacker_facts(entity, entities.mission_at(slot), object),
+        &combat_weapon::attacker_facts_with_gattling_stage(
+            entity,
+            entities.mission_at(slot),
+            object,
+            entities.gattling_at(slot).stage(),
+        ),
         target.as_ref(),
         entities,
         terrain_objects,
@@ -290,6 +384,7 @@ fn attack_voice_request<'a>(
         interner,
         cells.as_ref(),
         Some(alliances),
+        selection_world.as_ref(),
     )?;
     // GetWeapon(-1) returns a NULL slot, which7090C0 dereferences before
     // any voice or draw (`DeployFireWeapon=-1` on a deployed unit reaches
@@ -302,6 +397,44 @@ fn attack_voice_request<'a>(
     let weapon = combat_weapon::get_weapon_against(
         entity, object, index, &*entities, rules, interner, target,
     );
+    // Phobos hook 0x7090A0 replaces native VoiceAttack: a repairing
+    // weapon's voice first, then `VoiceWeaponNAttack` /
+    // `VoiceEliteWeaponNAttack`, then the primary/secondary override chosen
+    // by `IsSecondary`, then the random VoiceAttack list.
+    if rules.phobos() {
+        let set = |voice: Option<&'a str>| voice.filter(|voice| !voice.is_empty());
+        let elite = veterancy::raw_is_elite(entity.veterancy.raw());
+        let repair = weapon.is_some_and(|weapon| weapon.damage < 0);
+        let repair_voice = repair
+            .then(|| {
+                set(object.phobos_voice_ifv_repair()).or_else(|| {
+                    (object.id == "FV")
+                        .then(|| set(rules.general.voice_ifv_repair()))
+                        .flatten()
+                })
+            })
+            .flatten();
+        let voice = repair_voice
+            .or_else(|| set(object.voice_weapon_attack(index, elite)))
+            .or_else(|| set(object.phobos_voice_attack_override(rules, index, elite)));
+        if let Some(sound) = voice {
+            return crate::sim::world::Simulation::queue_voice_request(
+                Some(sound),
+                voices_enabled,
+                audible_owner,
+            );
+        }
+        let voices = object.voice_attack();
+        if voices.is_empty() {
+            return None;
+        }
+        let index = main_rng.next_range_i32_inclusive(0, voices.len() as i32 - 1);
+        return crate::sim::world::Simulation::queue_voice_request(
+            voices.get(index as usize).map(String::as_str),
+            voices_enabled,
+            audible_owner,
+        );
+    }
     // Ares 3.0 TechnoClass_SelectFiringVoice (1004B1D0, hook 0x7090A8):
     // a repairing weapon takes `VoiceRepair`, else the case-sensitive
     // `FV` VoiceIFVRepair; then the rank's slot override, an elite one
@@ -422,13 +555,12 @@ pub fn deploy_voice_request<'a>(
     entity_id: u64,
     voices_enabled: bool,
 ) -> Option<&'a str> {
-    use crate::map::entities::EntityCategory;
     use crate::sim::combat::TargetKind;
 
     let entity = entities.get(entity_id)?;
     let audible_owner = control_projection(session, houses).can_order(entity.owner());
     let object = interner.object_type(entity.type_ref(), rules)?;
-    if entity.category() == EntityCategory::Structure
+    if entity.category().is_structure()
         && object.resource_gatherer
         && object.resource_destination
         && let Some(TargetKind::Cell(x, y)) = entity.archive_target()
@@ -449,7 +581,7 @@ pub fn deploy_voice_request<'a>(
     let request = if entity.deploy_voice_suppressed() {
         None
     } else {
-        let sound = if entity.category() == EntityCategory::Infantry && entity.is_deployed() {
+        let sound = if entity.category().is_infantry() && entity.is_deployed() {
             object.voice_undeploy()
         } else {
             object.voice_deploy()

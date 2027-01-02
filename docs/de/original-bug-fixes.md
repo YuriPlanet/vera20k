@@ -33,25 +33,34 @@ Was das Original jeweils tut, was die Korrektur ändert und woher sie stammt, st
 - Verirrte Flakschüsse schonen das Flugfeld
 - Schiffe sind nach dem Tod des Kraken wieder frei
 - Strahlung tötet Soldaten nur einmal
+- Ein eingesetzter Desolator baut durch Dauerfeuer auf den Boden kein unbegrenzt wachsendes Strahlungsfeld mehr auf
 - Strahlen nutzen die abgefeuerte Waffe
 - Hunde und Terrordrohnen beschießen kein Wasser
 - U-Boote und Delfine beschießen keine Bäume
 - Zerstörte Mauern werden nicht weiter beschossen
+- Einheiten behalten ihr Ziel, wenn sie auf eine Brücke fahren
 - Eroberte Gebäude bleiben von Feuer und C4 verschont
 - Nighthawks von außerhalb sind angreifbar
 - Harrier und Black Eagle schießen nicht doppelt
 - Zwillingsrohre feuern abwechselnd
 - Elite-Flak ist nicht mehr schwächer
 - Elite-Kraken jagen keine Flugzeuge mehr
+- Die Waffenwahl berücksichtigt eine IsLocomotor-Waffe im Sekundärslot und Panzer in Panzerbunkern
 
 ### Einheiten
 
 - Magnetron-Strahl endet außer Reichweite
 - Stopp lässt das Ziel des Magnetrons fallen
+- Der Griff des Magnetrons endet beim Zielwechsel des Schützen, nicht im Leerlauf
 - Angehobene Fahrzeuge: eigenes Tempo, kein Lärm
+- Über Wasser gehalten und zerstörte Schiffe explodieren statt zu sinken
+- Ein von der Brücke gehobenes Hover-Fahrzeug bleibt auswählbar
+- Das Anheben eines entladenden Fahrzeugs lässt es nicht mehr stecken
+- Zerstörbare Fahrzeuge, die im Magnetron-Strahl getötet werden, stürzen ab
 - Magnetrons heben keine Panzer aus Bunkern
 - Sammler finden auf Riesenkarten die nächste Raffinerie
 - Schwebe-Sammler parken nicht mehr vor der Fabrik
+- Ohne Schützen befreite Sklaven gehen an die richtige Seite
 - Baufahrzeuge nehmen beim Entfalten keinen Schaden
 - Abschüsse außerhalb der Karte verschwinden
 - Stopp lässt keine Passagiere mehr stehen

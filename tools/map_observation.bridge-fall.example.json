@@ -138,7 +138,7 @@
   },
   "seed": 305419896,
   "input_delay_ticks": 2,
-  "ticks": 4700,
+  "ticks": 3780,
   "width": 800,
   "height": 600,
   "timeout_seconds": 900,
@@ -148,7 +148,14 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "Move": {
-          "entity_id": 938,
+          "entity_id": {
+            "type_id": "MTNK",
+            "owner": "VERA-OBSERVER",
+            "cell": [
+              132,
+              75
+            ]
+          },
           "target_rx": 87,
           "target_ry": 74
         }
@@ -159,7 +166,14 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "Move": {
-          "entity_id": 937,
+          "entity_id": {
+            "type_id": "MTNK",
+            "owner": "VERA-OBSERVER",
+            "cell": [
+              132,
+              79
+            ]
+          },
           "target_rx": 87,
           "target_ry": 71
         }
@@ -170,7 +184,14 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "Move": {
-          "entity_id": 936,
+          "entity_id": {
+            "type_id": "MTNK",
+            "owner": "VERA-OBSERVER",
+            "cell": [
+              132,
+              83
+            ]
+          },
           "target_rx": 87,
           "target_ry": 78
         }
@@ -181,7 +202,14 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "ForceAttackCell": {
-          "attacker_id": 937,
+          "attacker_id": {
+            "type_id": "MTNK",
+            "owner": "VERA-OBSERVER",
+            "cell": [
+              87,
+              71
+            ]
+          },
           "target_rx": 86,
           "target_ry": 74
         }
@@ -192,18 +220,32 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "ForceAttackCell": {
-          "attacker_id": 936,
+          "attacker_id": {
+            "type_id": "MTNK",
+            "owner": "VERA-OBSERVER",
+            "cell": [
+              87,
+              78
+            ]
+          },
           "target_rx": 86,
           "target_ry": 74
         }
       }
     },
     {
-      "issue_after_step": 4483,
+      "issue_after_step": 3554,
       "owner": "VERA-OBSERVER",
       "payload": {
         "Move": {
-          "entity_id": 938,
+          "entity_id": {
+            "type_id": "MTNK",
+            "owner": "VERA-OBSERVER",
+            "cell": [
+              87,
+              74
+            ]
+          },
           "target_rx": 86,
           "target_ry": 74
         }

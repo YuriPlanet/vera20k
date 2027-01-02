@@ -40,6 +40,7 @@ use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::production::ProductionState;
+use crate::sim::production::build_limit_group_reached;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::FrameChannel;
@@ -53,6 +54,10 @@ use crate::sim::world::{SimSoundEvent, Simulation};
 #[cfg(all(test, tests_sim_production))]
 #[path = "thief_capture_tests.rs"]
 mod thief_capture_tests;
+
+#[cfg(all(test, tests_sim_production))]
+#[path = "build_limit_group_tests.rs"]
+mod build_limit_group_tests;
 
 /// `HouseClass::CanBuild`'s answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -232,6 +237,11 @@ pub fn can_build(
         return CanBuild::No;
     }
     if !rules.ares_form() && !player_rules {
+        if rules.phobos()
+            && build_limit_group_reached(entities, interner, production, houses, rules, owner, obj)
+        {
+            return CanBuild::AtLimit;
+        }
         return CanBuild::Yes;
     }
     if !bypass_prerequisites
@@ -965,15 +975,20 @@ fn buildings_on_map(
         .building_type_at(index)
         .and_then(|building| interner.get(&building.id))
         .map_or(0, |type_id| {
-            house
+            let active = house
                 .tracking()
-                .active_count(EntityCategory::Structure, type_id)
+                .active_count(EntityCategory::Structure, type_id);
+            if rules.phobos() {
+                active.saturating_add(house.phobos_limbo_building_count(type_id))
+            } else {
+                active
+            }
         })
 }
 
 /// The shared installed-slot traversal: Specific100082B0 owns its active-host
 ///gate; CountOwned10020AF0 does not. Neither checks count/limbo/power/Selling.
-fn matching_installed_upgrades<'a>(
+pub(super) fn matching_installed_upgrades<'a>(
     entities: &'a EntityStore,
     house: &'a HouseState,
     host: InternedId,
@@ -1019,9 +1034,16 @@ fn ares_owned_build_limit_count(
     }
     // Ares CountOwned10020C23..10020C81 keeps the original Infantry
     // VehicleThief census. The existing Unit+338 owner supplies this count.
-    let own = tracked(EntityCategory::from(obj.category), &obj.id).wrapping_add(
-        captured_vehicle_thief_count(entities, rules, house.name(), obj),
-    );
+    let limbo = if rules.phobos() && obj.category == ObjectCategory::Building {
+        interner
+            .get(&obj.id)
+            .map_or(0, |id| house.phobos_limbo_building_count(id))
+    } else {
+        0
+    };
+    let own = tracked(EntityCategory::from(obj.category), &obj.id)
+        .wrapping_add(captured_vehicle_thief_count(entities, rules, house.name(), obj))
+        .wrapping_add(limbo);
     let converted = match obj.category {
         ObjectCategory::Building => obj
             .undeploys_into
@@ -1084,6 +1106,7 @@ fn build_limit(
     obj: &ObjectType,
     count_in_production: bool,
 ) -> CanBuild {
+    let base = (|| -> CanBuild {
     let limit = obj.build_limit;
     let ares = rules.ares_form();
     if ares
@@ -1133,9 +1156,15 @@ fn build_limit(
         let owned = type_id
             .zip(houses.get(&owner))
             .map_or(0, |(type_id, house)| {
-                house
+                let tracked = house
                     .tracking()
-                    .owned_count(EntityCategory::from(obj.category), type_id)
+                    .owned_count(EntityCategory::from(obj.category), type_id);
+                let limbo = if rules.phobos() && obj.category == ObjectCategory::Building {
+                    house.phobos_limbo_building_count(type_id)
+                } else {
+                    0
+                };
+                tracked.wrapping_add(limbo)
             })
             .wrapping_add(captured_vehicle_thief_count(entities, rules, owner, obj));
         let produced = || {
@@ -1169,6 +1198,16 @@ fn build_limit(
             CanBuild::AtLimit
         }
     }
+    })();
+    if base == CanBuild::No {
+        return base;
+    }
+    if rules.phobos()
+        && build_limit_group_reached(entities, interner, production, houses, rules, owner, obj)
+    {
+        return CanBuild::AtLimit;
+    }
+    base
 }
 
 /// CheckBuildLimit for house `owner` and type `obj`: gamemd's own body
@@ -1188,7 +1227,7 @@ pub(crate) fn check_build_limit(
     owner: InternedId,
     obj: &ObjectType,
 ) -> bool {
-    if rules.ares_form() {
+    let base = if rules.ares_form() {
         ares_check_build_limit(
             entities,
             interner,
@@ -1205,7 +1244,9 @@ pub(crate) fn check_build_limit(
         )
     } else {
         stock_check_build_limit(entities, interner, production, houses, rules, owner, obj)
-    }
+    };
+    base || (rules.phobos()
+        && build_limit_group_reached(entities, interner, production, houses, rules, owner, obj))
 }
 
 /// `HouseClass::CheckBuildLimit @ 0x0050B370`: whether `owner` is at its
@@ -1252,9 +1293,15 @@ fn stock_check_build_limit(
     let owned = type_id
         .zip(houses.get(&owner))
         .map_or(0, |(type_id, house)| {
-            house
+            let tracked = house
                 .tracking()
-                .owned_count(EntityCategory::from(obj.category), type_id)
+                .owned_count(EntityCategory::from(obj.category), type_id);
+            let limbo = if rules.phobos() && obj.category == ObjectCategory::Building {
+                house.phobos_limbo_building_count(type_id)
+            } else {
+                0
+            };
+            tracked.wrapping_add(limbo)
         });
     owned
         .wrapping_add(captured_vehicle_thief_count(entities, rules, owner, obj))
@@ -1390,7 +1437,7 @@ fn captured_vehicle_thief_count(
                 entities
                     .values()
                     .filter(|entity| {
-                        entity.category() == EntityCategory::Unit
+                        entity.category().is_unit()
                             && entity.owner() == owner
                             && entity.seldom.capture_infantry_type_index.get() == index
                     })
@@ -1469,6 +1516,32 @@ impl Simulation {
             skip_busy_airfield,
             require_online,
             require_can_build,
+        )
+    }
+
+    /// Native `Observation::eligible_producers` / `eligible_factories`: every
+    /// own factory the 5F7900 scan admits for `obj`, in native house building
+    /// order, with skip_busy_airfield=false, require_online=true and
+    /// require_can_build=true (mirrors production::available_factories).
+    /// External adapters must restrict the queried owner to the authorised
+    /// house; this returns native candidates, not a strategic factory choice.
+    pub fn eligible_factories(&self, rules: &RuleSet, owner: InternedId, obj: &ObjectType) -> Vec<u64> {
+        available_factories(
+            &self.substrate.entities,
+            &self.interner,
+            &self.type_tech_levels,
+            &self.production,
+            &self.session,
+            &self.debug_tools,
+            &self.houses,
+            &self.trigger_runtime,
+            &self.ext_modules,
+            rules,
+            owner,
+            obj,
+            false,
+            true,
+            true,
         )
     }
 }
@@ -1838,7 +1911,17 @@ impl<'a> FactoryRoster<'a> {
         }
         let mut active_building_bits: Vec<u64> = Vec::new();
         let mut nonzero_building_bits: Vec<u64> = Vec::new();
-        for (type_id, count) in house.tracking().active_type_counts(EntityCategory::Structure) {
+        let mut building_counts: std::collections::BTreeMap<InternedId, i32> = house
+            .tracking()
+            .active_type_counts(EntityCategory::Structure)
+            .collect();
+        if rules.phobos() {
+            for building in house.phobos_limbo_buildings() {
+                let count = building_counts.entry(building.type_id).or_insert(0);
+                *count = count.saturating_add(1);
+            }
+        }
+        for (type_id, count) in building_counts {
             if count == 0 {
                 continue;
             }
@@ -2234,7 +2317,7 @@ pub(crate) fn available_factories(
 /// Naval byte (`0x004480DD..0x00448102`, `0x004481D3..0x004481F2`). Raw
 /// Unit1 and UnitType40 are distinct groups although FindFactory accepts
 /// neither as the other's exact Type.
-fn same_primary_group(a: &ObjectType, b: &ObjectType) -> bool {
+pub fn same_primary_group(a: &ObjectType, b: &ObjectType) -> bool {
     a.factory_rtti() == b.factory_rtti() && a.naval == b.naval
 }
 
@@ -2264,7 +2347,7 @@ pub(crate) fn initialize_factory_primary(
     let Some((building, status)) = entities.get_with_status(id) else {
         return;
     };
-    if building.category() != EntityCategory::Structure || status.in_limbo() {
+    if !building.category().is_structure() || status.in_limbo() {
         return;
     }
     let Some(ty) = entity_object_type(interner, building, rules) else {
@@ -2321,7 +2404,7 @@ pub fn can_select_factory_primary(
     id: u64,
 ) -> bool {
     entities.get(id).is_some_and(|building| {
-        building.category() == EntityCategory::Structure
+        building.category().is_structure()
             && !production.is_primary_factory(id)
             && entity_object_type(interner, building, rules)
                 .is_some_and(|ty| !ty.invisible_in_game && ty.has_factory())
@@ -2349,7 +2432,7 @@ pub(crate) fn toggle_factory_primary(
 ) -> bool {
     // 0x00448170..0x00448178: a raw Factory of 0 changes nothing.
     let Some((owner, ty)) = entities.get(id).and_then(|building| {
-        if building.category() != EntityCategory::Structure {
+        if !building.category().is_structure() {
             return None;
         }
         let ty = entity_object_type(interner, building, rules)?;

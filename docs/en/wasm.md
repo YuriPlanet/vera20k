@@ -190,10 +190,17 @@ deferred network-loading waits. Desktop builds, including those enabling
 single-player package still returns an explicit unsupported error at network
 entry points. Browser LAN discovery and direct UDP connections are not supported.
 
+In a network build, **Choose Map → Online Maps** works in Skirmish and
+eligible online rooms. Serve the public library on the page's origin under
+`/v1/library/`. The client reads `catalog` (up to 32 MiB, including preview
+headers), `index` (2 MiB) and `categories` (1 MiB) with anonymous GET requests.
+The last two add sizes and gallery folders and may be absent. Only Use Map
+requests `maps/<sha256>`. The client checks the map's length and SHA-256 before
+saving it to the browser profile. These files can exceed lobby message limits,
+so serve them separately from the WebSocket gateway.
+
 The Generate Map dialog, which generates on a thread of its own, and synchronous
-GPU screenshot/capture are also unavailable in the browser. So are Choose Map's
-Online Maps row and the online login page's player counts, which the game reads
-from the lobby on threads of their own (`src/app/worker.rs`). A page makes a random
+GPU screenshot/capture are also unavailable in the browser. A page makes a random
 map's file with `generate_map(input)` instead ([random maps](spawn.md#random-maps)):
 it runs on the page's thread, on the threaded package too, as only that thread
 reads the retail files ([Game files](#game-files)).

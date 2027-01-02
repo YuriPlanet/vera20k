@@ -41,6 +41,7 @@ pub const BOT_STOPPED: i64 = 3;
 /// between calls.
 pub(crate) struct CallingBot {
     source: ModuleSource,
+    standard_player: bool,
     name: Option<std::sync::Arc<str>>,
     code_digest: Option<[u8; 32]>,
     started: bool,
@@ -49,11 +50,16 @@ pub(crate) struct CallingBot {
 }
 
 impl CallingBot {
+    pub(super) fn standard_for(&self, source: ModuleSource) -> bool {
+        self.source == source && self.standard_player
+    }
+
     /// The facts of `slot`, which leaves the slot list for a call; `None`
     /// for the mod's and the map's modules, which no property reads.
     pub(crate) fn of(slot: &Slot) -> Option<Self> {
         slot.source.is_bot().then(|| Self {
             source: slot.source,
+            standard_player: slot.module.is_copilot(),
             name: slot.name.clone(),
             code_digest: slot.code_digest,
             started: slot.started,

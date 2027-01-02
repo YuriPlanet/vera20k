@@ -2,7 +2,6 @@
 //! anchors, outcome checks, lighting and ore growth, map bounds and the visible
 //! map area, trigger polling and fog-view preparation.
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::dirty_cells::DirtyCells;
@@ -42,7 +41,7 @@ use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::ore_growth::tick_native_growth_driver;
 use crate::sim::ore_growth::tick_native_spread_driver;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::superweapon::lightning_storm::LightningStorm;
@@ -781,8 +780,8 @@ pub(crate) fn map_rect(
     playfield_size_height: Option<i32>,
 ) -> Option<[i32; 4]> {
     let (width, height) = map_size_diamond(playfield_bounds, playfield_size_height)?;
-    let extent = width.wrapping_add(height).wrapping_sub(1);
-    Some([1, 1, extent, extent])
+    crate::sim::cell_rect::NativeStartBounds::from_diamond_size(width, height)
+        .map(crate::sim::cell_rect::NativeStartBounds::as_map_rect)
 }
 
 impl Simulation {
@@ -941,7 +940,7 @@ pub fn change_visible_map_area(
             // clients are those on which 0x0050B6F0 passes.
             let see = !status.in_playfield()
                 && member
-                && entity.category() != EntityCategory::Structure
+                && !entity.category().is_structure()
                 && status.is_active()
                 && !status.in_limbo();
             let clients = if see {
@@ -1137,6 +1136,7 @@ impl Simulation {
                 map_owners,
                 self.houses.requires_local_sight(viewer, true),
                 &self.substrate.entities,
+                &self.interner,
                 self.map.resolved_terrain.as_ref(),
                 rules,
                 satellite,

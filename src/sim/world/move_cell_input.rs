@@ -13,6 +13,7 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::LandType;
 use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::bomb::BombList;
 use crate::sim::cell_kernel::{CellCoordinate, cell_center};
 use crate::sim::cell_rect::{
     BurrowingContents, PlayfieldBounds, cell_is_in_playfield_height_aware_in_query,
@@ -35,7 +36,7 @@ use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
 use crate::sim::movement::navcom::navigation_target_coordinate;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
-use crate::sim::pathfinding::zone_map::{ZoneGrid, ZoneQueryCell};
+use crate::sim::pathfinding::zone::{ZoneGrid, ZoneQueryCell};
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
@@ -344,7 +345,7 @@ pub fn cell_move_action_with(
     if rules.ares() && status.is_offline() {
         return Ok(MoveAction::None);
     }
-    if entity.category() == EntityCategory::Structure {
+    if entity.category().is_structure() {
         return building_cell_move_action(
             playfield_bounds,
             object_placement_scope_depth,
@@ -397,7 +398,7 @@ pub fn cell_move_action_with(
         id,
         rules,
     );
-    let mut action = if entity.berserk().is_active()
+    let mut action = if entities.berserk_is_active(id)
         || status.is_warped_out()
         || entity.is_warping_in()
         || !controllable
@@ -899,6 +900,8 @@ impl Simulation {
             &self.session,
             &self.house_alliances,
             &self.houses,
+            Some(&self.bombs),
+            Some(&self.substrate.occupancy),
             fog_viewer.map(|viewer| (&self.fog, viewer)),
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
@@ -939,6 +942,8 @@ pub fn cell_attack_rung_admits(
     session: &ScenarioSession,
     alliances: &HouseAlliances,
     houses: &Houses,
+    bombs: Option<&BombList>,
+    occupancy: Option<&OccupancyGrid>,
     fog: Option<(&crate::sim::vision::FogState, InternedId)>,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
@@ -956,6 +961,9 @@ pub fn cell_attack_rung_admits(
         interner,
         terrain_objects,
         alliances,
+        houses,
+        bombs,
+        occupancy,
         fog,
         terrain,
         overlays,
@@ -983,6 +991,9 @@ impl Simulation {
             &self.interner,
             &self.terrain_objects,
             &self.house_alliances,
+            &self.houses,
+            Some(&self.bombs),
+            Some(&self.substrate.occupancy),
             None,
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
@@ -1035,6 +1046,9 @@ pub fn cell_attack_rung_admits_with(
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     alliances: &HouseAlliances,
+    houses: &Houses,
+    bombs: Option<&BombList>,
+    occupancy: Option<&OccupancyGrid>,
     fog: Option<(&crate::sim::vision::FogState, InternedId)>,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
@@ -1048,7 +1062,7 @@ pub fn cell_attack_rung_admits_with(
     let Some((entity, status)) = entities.get_with_status(id) else {
         return false;
     };
-    if entity.berserk().is_active()
+    if entities.berserk_is_active(id)
         || status.is_warped_out()
         || entity.is_warping_in()
         || !control.can_order(entity.owner())
@@ -1064,7 +1078,7 @@ pub fn cell_attack_rung_admits_with(
         return false;
     };
     let remembered_target = fog.is_some_and(|(fog, viewer)| {
-        !(entity.category() == EntityCategory::Structure && object.undeploys_into.is_some())
+        !(entity.category().is_structure() && object.undeploys_into.is_some())
             && fogged_enemy_building_on_cell(fog, viewer, cell, alliances, interner, rules)
     });
     let warhead = rules.weapon_warhead(weapon);
@@ -1085,16 +1099,70 @@ pub fn cell_attack_rung_admits_with(
                 .is_some_and(|owner| !alliances.is_allied(interner, owner, entity.owner()));
             enemy_owned
                 && overlay.wall
-                && warhead
-                    .is_some_and(|warhead| warhead.wall || (warhead.wood && overlay.armor_is_wood))
+                && {
+                    if rules.phobos() {
+                        // Phobos hook 0x70095A (`TechnoClass_WhatAction_WallWeapon`)
+                        // always selects through `GetWeaponIndexAgainstWall`,
+                        // which returns the current weapon index when wall
+                        // selection is off.
+                        entities
+                            .get_in_hot_slot(id)
+                            .and_then(|(slot, _)| {
+                                let attacker =
+                                    crate::sim::combat::combat_weapon::attacker_facts_with_gattling_stage(
+                                        entity,
+                                        entities.mission_at(slot),
+                                        object,
+                                        entities.gattling_at(slot).stage(),
+                                    );
+                                let index =
+                                    crate::sim::combat::combat_weapon::weapon_index_against_wall(
+                                        rules,
+                                        object,
+                                        &attacker,
+                                        overlay.armor_is_wood,
+                                        |weapon| {
+                                            crate::sim::attach_effect::weapon_attach_effects_allow_with_view(
+                                                interner,
+                                                Some(alliances),
+                                                houses,
+                                                weapon,
+                                                None,
+                                                Some(entity),
+                                                rules,
+                                            )
+                                        },
+                                        |index| {
+                                            crate::sim::combat::combat_weapon::get_weapon(
+                                                entity, object, index, entities, rules, interner,
+                                            )
+                                        },
+                                    );
+                                crate::sim::combat::combat_weapon::get_weapon(
+                                    entity, object, index, entities, rules, interner,
+                                )
+                            })
+                            .and_then(|weapon| rules.weapon_warhead(weapon))
+                            .is_some_and(|warhead| {
+                                warhead.wall || (warhead.wood && overlay.armor_is_wood)
+                            })
+                    } else {
+                        warhead.is_some_and(|warhead| {
+                            warhead.wall || (warhead.wood && overlay.armor_is_wood)
+                        })
+                    }
+                }
         }
     };
     attack_rung
-        || fires_at_terrain(
+        || fires_at_terrain_with_world(
             entities,
             interner,
             terrain_objects,
             alliances,
+            Some(houses),
+            bombs,
+            occupancy,
             resolved_terrain,
             overlays,
             binary_frame,
@@ -1127,11 +1195,14 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
     ) -> bool {
-        fires_at_terrain(
+        fires_at_terrain_with_world(
             &self.substrate.entities,
             &self.interner,
             &self.terrain_objects,
             &self.house_alliances,
+            Some(&self.houses),
+            Some(&self.bombs),
+            Some(&self.substrate.occupancy),
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
             self.session.binary_frame(),
@@ -1143,25 +1214,15 @@ impl Simulation {
     }
 }
 
-/// TechnoClass vt+0x398 (`0x0070EF00`, which no class overrides):
-/// whether `id`'s weapon may fire at `target` as terrain. SelectWeapon
-/// (vt+0x2E4) and GetWeapon (vt+0x3F8) pick the weapon; without one it
-/// answers no (`0x0070EF1F`). Then:
-/// - a Terrain object (`0x0070EF29..0x0070EF4B`) answers
-///   `[CombatDamage] TreeTargeting=` (`Rules+0x17E9`) or the weapon's
-///   `TerrainFire=` (`+0x138`);
-/// - anything else needs `TerrainFire=` (`0x0070EF53`), then a Cell whose
-///   overlay is `IsARock=` (`OverlayType+0x2B5`, `0x0070EF61..0x0070EF82`),
-///   or an object that IsDisguised (vt+0xC4, `+0x1D8`) and wears no house
-///   (vt+0xD0(1), `0x0070EF8C..0x0070EFB2`), as a Mirage worn as a tree.
-///
-/// Retail rules give `TerrainFire=` only to `TankMakeupKit`, which no
-/// type carries, and leave `TreeTargeting=` off; a map may set either.
-pub fn fires_at_terrain(
+#[allow(clippy::too_many_arguments)]
+fn fires_at_terrain_with_world(
     entities: &EntityStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     alliances: &HouseAlliances,
+    houses: Option<&Houses>,
+    bombs: Option<&BombList>,
+    occupancy: Option<&OccupancyGrid>,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
     binary_frame: u32,
@@ -1171,6 +1232,9 @@ pub fn fires_at_terrain(
     registry: Option<&OverlayTypeRegistry>,
 ) -> bool {
     use crate::sim::combat::combat_weapon;
+    use crate::sim::combat::phobos_multiweapon::{
+        WeaponSelectionWorld, select_weapon_index_against_in_query_with_world,
+    };
 
     let Some((slot, entity)) = entities.get_in_hot_slot(id) else {
         return false;
@@ -1181,11 +1245,23 @@ pub fn fires_at_terrain(
     let cells = terrain.map(NativeCellQuery::isolated);
     // Only the WeaponType is tested (`0x0070EF1B..0x0070EF1F`), never
     // its warhead.
-    let Some(weapon) = combat_weapon::select_weapon_index_against_in_query(
+    let selection_world = houses
+        .zip(bombs)
+        .map(|(houses, bombs)| WeaponSelectionWorld {
+            houses,
+            bombs,
+            occupancy,
+        });
+    let Some(weapon_index) = select_weapon_index_against_in_query_with_world(
         rules,
         entity,
         object,
-        &combat_weapon::attacker_facts(entity, entities.mission_at(slot), object),
+        &combat_weapon::attacker_facts_with_gattling_stage(
+            entity,
+            entities.mission_at(slot),
+            object,
+            entities.gattling_at(slot).stage(),
+        ),
         Some(target),
         entities,
         terrain_objects,
@@ -1194,8 +1270,13 @@ pub fn fires_at_terrain(
         interner,
         cells.as_ref(),
         Some(alliances),
-    )
-    .and_then(|index| combat_weapon::get_weapon(entity, object, index, entities, rules, interner)) else {
+        selection_world.as_ref(),
+    ) else {
+        return false;
+    };
+    let Some(weapon) =
+        combat_weapon::get_weapon(entity, object, weapon_index, entities, rules, interner)
+    else {
         return false;
     };
     let terrain_fire = weapon.terrain_fire;
@@ -1304,7 +1385,7 @@ pub fn foot_cell_shroud_action(
     rules: &RuleSet,
 ) -> Option<MoveAction> {
     let entity = entities.get(id)?;
-    if entity.category() == EntityCategory::Structure {
+    if entity.category().is_structure() {
         return None;
     }
     let object = interner.object_type(entity.type_ref(), rules)?;
@@ -1851,7 +1932,7 @@ pub fn foot_object_shroud_action(
     rules: &RuleSet,
 ) -> Option<MoveAction> {
     let entity = entities.get(id)?;
-    if entity.category() == EntityCategory::Structure
+    if entity.category().is_structure()
         || session.game_mode() != crate::sim::scenario_session::ScenarioGameMode::Campaign
     {
         return None;
@@ -2109,7 +2190,7 @@ pub fn foot_object_class_action_with(
     let Some(object) = interner.object_type(entity.type_ref(), rules) else {
         return action;
     };
-    if entity.category() == EntityCategory::Aircraft {
+    if entity.category().is_aircraft() {
         return aircraft_object_class_action(
             playfield_bounds,
             object_placement_scope_depth,
@@ -2488,7 +2569,7 @@ pub fn object_move_click_with(
     rules: &RuleSet,
 ) -> Result<Option<TargetKind>, String> {
     let entity = entities.get(id).ok_or("Move click receiver disappeared")?;
-    if entity.category() == EntityCategory::Structure {
+    if entity.category().is_structure() {
         return Err("a building answers ClickedAction through its own class".into());
     }
     let object = interner
@@ -2531,7 +2612,7 @@ pub fn object_move_click_with(
         },
         MoveAction::Move => false,
     };
-    if refused || entity.berserk().is_active() {
+    if refused || entities.berserk_is_active(id) {
         return Ok(None);
     }
     let map = click_map(
@@ -2586,7 +2667,7 @@ pub fn object_move_click_with(
     // raised-coordinate shroud rejection, before navigation queries.
     if ((object.movement_zone == MovementZone::Subterranean
         && !rules.general.allow_shrouded_subterannean_moves())
-        || entity.category() == EntityCategory::Aircraft)
+        || entity.category().is_aircraft())
         && crate::sim::vision::coordinate_is_shrouded(&map.cells, raised, &open)?
     {
         return Ok(None);
@@ -2603,7 +2684,7 @@ pub fn object_move_click_with(
     let click = FootObjectClick {
         target: ((navigation.x / 256) as i16, (navigation.y / 256) as i16),
         no_move: action == MoveAction::NoMove,
-        infantry: entity.category() == EntityCategory::Infantry,
+        infantry: entity.category().is_infantry(),
         force_move_key,
         mover: click_mover(entities, resolved_terrain, id, object)?,
     };
@@ -2657,6 +2738,7 @@ fn click_mover(
     id: u64,
     object: &crate::rules::object_type::ObjectType,
 ) -> Result<ClickMover, String> {
+    let in_tube = entities.active_tube(id).is_some();
     let (entity, status) = entities
         .get_with_status(id)
         .ok_or("Move click receiver disappeared")?;
@@ -2665,10 +2747,10 @@ fn click_mover(
         coordinate: foot_navigation_coordinate(entities, terrain, id)?,
         marked: status.cell_marked(),
         on_bridge: status.on_bridge(),
-        in_tube: entity.active_tube().is_some(),
+        in_tube,
         special_type: object.movement_zone == MovementZone::Subterranean
-            || entity.category() == EntityCategory::Aircraft
-            || (entity.category() == EntityCategory::Infantry && object.jumpjet),
+            || entity.category().is_aircraft()
+            || (entity.category().is_infantry() && object.jumpjet),
         movement_zone: object.movement_zone,
         speed_type: object.speed_type,
     })

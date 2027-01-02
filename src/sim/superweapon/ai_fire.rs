@@ -59,7 +59,7 @@ use crate::sim::occupancy::CellObjectMember;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::production::ProductionState;
 use crate::sim::rng::SimRng;
@@ -249,6 +249,7 @@ pub(crate) fn try_fire(
     ) {
         return;
     }
+    let mut held_converter = false;
     for name in &rules.super_weapon_order {
         let Some(sw) = rules.super_weapon(name) else {
             continue;
@@ -266,6 +267,29 @@ pub(crate) fn try_fire(
         }
         if !super::is_charged(&sim.super_weapons, owner, sw_type_id) {
             continue;
+        }
+        // The commander takes the first usable charged converter in rules
+        // order. Other converters can still target enemies during assembly.
+        if sw.kind == SuperWeaponKind::GeneticConverter
+            && sim.houses.get(&owner).is_some_and(|h| h.plays_commander())
+        {
+            use crate::sim::commander_state::{MUTATION_TIMEOUT, STAGE_MUTATION};
+            let instance = &sim.super_weapons[&owner][&sw_type_id];
+            let gathering = !held_converter
+                && !sw.use_charge_drain
+                && instance.is_active()
+                && !instance.is_suspended()
+                && sim.houses[&owner].vera_commander().is_some_and(|c| {
+                    c.army.orders.values().any(|o| {
+                        o.kind == STAGE_MUTATION
+                            && sim.session.battle_frame().saturating_sub(o.frame) < MUTATION_TIMEOUT
+                    })
+                });
+            // Playback still consumes every hold in older recordings.
+            if sim.computer_inputs.hold_converter(owner, sw_type_id, gathering) {
+                held_converter = true;
+                continue;
+            }
         }
         // VERA AI drops its paratroopers itself, where it sees fit, before
         // any target search draws on the RNG (`ParaDrops=`,
@@ -1024,8 +1048,8 @@ fn potential_targets(
     let infantry = mask.intersects(T::INFANTRY);
     let units = mask.intersects(T::UNIT);
     entity_store.values_filtered(move |category| match (buildings, infantry, units) {
-        (true, false, false) => category == EntityCategory::Structure,
-        (false, true, false) => category == EntityCategory::Infantry,
+        (true, false, false) => category.is_structure(),
+        (false, true, false) => category.is_infantry(),
         (false, _, true) => category.is_foot(),
         _ => true,
     })
@@ -1392,12 +1416,12 @@ fn ares_spread_target(
     let entities = entity_store;
     let infantry = |member: &CellObjectMember| {
         counted(entity_store, member, |entity, _| {
-            entity.category() == EntityCategory::Infantry
+            entity.category().is_infantry()
         })
     };
     let foot = |member: &CellObjectMember| {
         counted(entity_store, member, |entity, _| {
-            entity.category() != EntityCategory::Structure
+            !entity.category().is_structure()
         })
     };
     let mask = policy.automatic().target;
@@ -1426,7 +1450,9 @@ fn ares_spread_target(
                 .filter(|member| {
                     counted(entity_store, member, |entity, status| {
                         hostile_and_low(interner, alliances, rules, terrain, owner, entity, status)
-                            && !entity.cloak().is_some_and(|cloak| cloak.is_fully_cloaked())
+                            && !entity_store
+                                .cloak(entity.stable_id())
+                                .is_some_and(|cloak| cloak.is_fully_cloaked())
                             && (genetic
                                 || can_be_perma_mind_controlled(
                                     entity_store,
@@ -1564,8 +1590,10 @@ fn rally_entry(
                 terrain,
                 None,
             ),
-        cloaked: entity.cloak().is_some_and(|cloak| cloak.is_fully_cloaked())
-            || entity.building_cloak_stage() == 15,
+        cloaked: entities
+            .cloak(id)
+            .is_some_and(|cloak| cloak.is_fully_cloaked())
+            || entity.building_cloak_stage(entities.cloak(id)) == 15,
     }
 }
 
@@ -1594,7 +1622,7 @@ fn rally_value(
     let values = &rules.general.ai_ion_cannon_values;
     let value = |list: &[i32]| house.difficulty_value(list);
     // Every Techno of these classes has a type.
-    let Some(ty) = ty.filter(|_| category != EntityCategory::Aircraft) else {
+    let Some(ty) = ty.filter(|_| !category.is_aircraft()) else {
         return 1;
     };
     match category {
@@ -1651,11 +1679,11 @@ fn ion_cannon_value(
 ) -> i32 {
     let values = &rules.general.ai_ion_cannon_values;
     let value = |list: &[i32]| house.difficulty_value(list);
-    let Some(ty) = ty.filter(|_| category != EntityCategory::Aircraft) else {
+    let Some(ty) = ty.filter(|_| !category.is_aircraft()) else {
         return 1;
     };
     if strength > rules.general.ion_cannon_damage {
-        return if category == EntityCategory::Structure {
+        return if category.is_structure() {
             3
         } else {
             1
@@ -1890,7 +1918,7 @@ fn genetic_mutator_target(
     let is_infantry = |member: &CellObjectMember| match member {
         CellObjectMember::Entity(id) => entities
             .get(*id)
-            .is_some_and(|object| object.category() == EntityCategory::Infantry),
+            .is_some_and(|object| object.category().is_infantry()),
         CellObjectMember::Terrain(_) => false,
     };
     let centres = entities.values_of_category(EntityCategory::Infantry).rev();
@@ -1958,12 +1986,12 @@ fn psychic_dominator_target(
     let is_foot = |member: &CellObjectMember| match member {
         CellObjectMember::Entity(id) => entities
             .get(*id)
-            .is_some_and(|object| object.category() != EntityCategory::Structure),
+            .is_some_and(|object| !object.category().is_structure()),
         CellObjectMember::Terrain(_) => false,
     };
     let feet: Vec<&GameEntity> = entities
         .values()
-        .filter(|object| object.category() != EntityCategory::Structure)
+        .filter(|object| !object.category().is_structure())
         .collect();
     densest_spread_cell(
         playfield_bounds,

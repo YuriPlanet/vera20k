@@ -99,6 +99,9 @@ pub(super) enum LoadingTarget {
     /// The game runs [`QUIT_AFTER_FRAMES`] frames, then Tab opens the
     /// Diplomacy dialog `0x73` through the production key path; it settled.
     Diplomacy,
+    /// The same, then a click opens VERA's list of who plays the player's own
+    /// base.
+    DiplomacyList,
     /// The game runs [`QUIT_AFTER_FRAMES`] frames, then Escape opens the
     /// offline in-game menu B5 and the route opens one of its dialogs; it
     /// settled with the pointer at rest.
@@ -112,6 +115,8 @@ pub(super) enum LoadingTarget {
 pub enum InGameMenuTarget {
     /// Escape opens the match actions with no settings attached.
     Menu,
+    /// Show the Cheat Panel checkbox in Game Controls in the requested state.
+    CheatMenu(bool),
     Controls,
     Display,
     Gameplay,
@@ -130,7 +135,8 @@ impl InGameMenuTarget {
         use crate::ui::pause_menu::InGameMenuState;
         match self {
             Self::Menu => InGameMenuState::Menu,
-            Self::Controls
+            Self::CheatMenu(_)
+            | Self::Controls
             | Self::Display
             | Self::Gameplay
             | Self::General
@@ -1029,6 +1035,7 @@ impl SkirmishCapture {
                     | LoadingTarget::DefeatContinue
                     | LoadingTarget::DefeatReplay
                     | LoadingTarget::Diplomacy
+                    | LoadingTarget::DiplomacyList
                     | LoadingTarget::InGameMenu(_)
             )
         ) {
@@ -2264,8 +2271,10 @@ impl SkirmishCapture {
                 }
             }
             (Phase::Starting, _)
-                if self.loading == Some(LoadingTarget::Diplomacy)
-                    && *host.owners().frontend.chrome.screen() == GameScreen::InGame =>
+                if matches!(
+                    self.loading,
+                    Some(LoadingTarget::Diplomacy | LoadingTarget::DiplomacyList)
+                ) && *host.owners().frontend.chrome.screen() == GameScreen::InGame =>
             {
                 self.in_game_frames += 1;
                 if self.in_game_frames == QUIT_AFTER_FRAMES {
@@ -2274,7 +2283,7 @@ impl SkirmishCapture {
                         "action": "Tab", "dialog": 0x73, "in_game_frames": self.in_game_frames}));
                     // Rest on row 1's name, right of its text, so the status
                     // line shows that static's help.
-                    let point = {
+                    let (point, list) = {
                         let owners = host.owners_mut();
                         let shell =
                             crate::app::frontend::skirmish_shell_render::current_in_game_shell_layout(
@@ -2295,16 +2304,16 @@ impl SkirmishCapture {
                                 owners.settings,
                             )
                             .context("Diplomacy has no loaded geometry")?;
-                        let name = crate::ui::shell::diplomacy::diplomacy_layout(
+                        let page = crate::ui::shell::diplomacy::diplomacy_layout(
                             shell.width,
                             shell.height,
                             shell.layout,
                             shell.button_size,
-                        )
-                        .names[1];
+                        );
+                        let name = page.names[1];
                         let point = (name.x + name.w - 8, name.y + name.h / 2);
                         Self::set_pointer(owners.match_state.input, point);
-                        point
+                        (point, page.played_by[1])
                     };
                     entry::handle_cursor_moved_in_game(host);
                     ensure!(
@@ -2316,6 +2325,12 @@ impl SkirmishCapture {
                     self.route
                         .push(json!({"frame": frame, "action": "pointer rests",
                         "dialog": 0x73, "point": [point.0, point.1]}));
+                    if self.loading == Some(LoadingTarget::DiplomacyList) {
+                        let point = super::movies::click_in_game(host, list);
+                        self.route
+                            .push(json!({"frame": frame, "action": "click on the list",
+                            "dialog": 0x73, "point": point}));
+                    }
                     self.phase = Phase::Diplomacy;
                 }
             }
@@ -2421,10 +2436,13 @@ impl SkirmishCapture {
                 );
                 lost?
             }
-            (Phase::Scoring, PresentedShell::Score)
+            (Phase::Scoring | Phase::Quitting, PresentedShell::Score)
                 if Self::score_settled(&host.owners().frontend) =>
             {
-                if self.loading == Some(LoadingTarget::DefeatContinue) {
+                if matches!(
+                    self.loading,
+                    Some(LoadingTarget::DefeatContinue | LoadingTarget::AfterQuit)
+                ) {
                     // Continue through the page's production handlers.
                     host.owners_mut()
                         .match_state
@@ -2679,6 +2697,8 @@ impl SkirmishCapture {
             ensure!(
                 host.owners().match_state.menus.options_page().is_none()
                     && layout.page_column().is_empty()
+                    && layout.button(PauseMenuButton::CheatMenu).is_none()
+                    && layout.button(PauseMenuButton::ViewerGifts).is_none()
                     && layout.internet.is_none(),
                 "settings visible on the opening pause menu"
             );
@@ -2692,6 +2712,28 @@ impl SkirmishCapture {
                 let point = super::movies::click_in_game(host, rect);
                 self.route
                     .push(json!({"frame": frame, "action": "Game Controls", "point": point}));
+            }
+            if let Target::CheatMenu(want_open) = target {
+                let layout = current_pause_layout(host).context("missing Game Controls")?;
+                let rect = layout
+                    .button(PauseMenuButton::CheatMenu)
+                    .context("missing Cheat Panel")?;
+                for open in [true, false] {
+                    let point = super::movies::click_in_game(host, rect);
+                    let owners = host.owners();
+                    ensure!(
+                        owners.match_state.menus.in_game_menu() == target.state()
+                            && owners.match_state.menus.pause_cheat_menu() == Some(open)
+                            && owners.match_state.cheat_panel.is_open() == open,
+                        "Cheat Panel did not toggle in Game Controls"
+                    );
+                    self.route.push(json!({
+                        "frame": frame, "action": "Cheat Panel", "point": point, "open": open
+                    }));
+                    if open == want_open {
+                        break;
+                    }
+                }
             }
         }
         let link = match target {
@@ -2710,7 +2752,7 @@ impl SkirmishCapture {
                 .push(json!({"frame": frame, "action": action, "point": point}));
         }
         let expected = match target {
-            Target::Controls => Some(Category::GameControls),
+            Target::Controls | Target::CheatMenu(_) => Some(Category::GameControls),
             Target::Display => Some(Category::Display),
             Target::Gameplay => Some(Category::Gameplay),
             Target::General => Some(Category::General),
@@ -2727,6 +2769,18 @@ impl SkirmishCapture {
                 == expected,
             "unexpected settings page after navigating to {target:?}"
         );
+        if let Some(category) = expected {
+            let layout = current_pause_layout(host).context("missing settings layout")?;
+            let menus = host.owners().match_state.menus;
+            let controls = category == Category::GameControls;
+            ensure!(
+                layout.button(PauseMenuButton::CheatMenu).is_some()
+                    == (controls && menus.pause_cheat_menu().is_some())
+                    && layout.button(PauseMenuButton::ViewerGifts).is_some()
+                        == (controls && menus.pause_menu_viewer_gifts()),
+                "unexpected panel visibility on {target:?}"
+            );
+        }
         ensure!(
             host.owners().match_state.menus.in_game_menu() == target.state(),
             "{target:?} did not open through its button (Sound needs launcher audio)"
@@ -2967,7 +3021,10 @@ impl SkirmishCapture {
                 && frontend.chrome.first_paint_slide().is_none()
                 && frontend.chrome.page_title().is_terminal());
         }
-        if self.loading == Some(LoadingTarget::Diplomacy) {
+        if matches!(
+            self.loading,
+            Some(LoadingTarget::Diplomacy | LoadingTarget::DiplomacyList)
+        ) {
             return Ok(self.phase == Phase::Diplomacy && self.diplomacy_frames >= 2);
         }
         if let Some(LoadingTarget::InGameMenu(target)) = self.loading {
@@ -2982,7 +3039,7 @@ impl SkirmishCapture {
                 && revealed);
         }
         if self.loading == Some(LoadingTarget::AfterQuit) {
-            return Ok(self.phase == Phase::Quitting
+            return Ok(matches!(self.phase, Phase::Quitting | Phase::Continuing)
                 && *frontend.chrome.screen() == GameScreen::MainMenu
                 && (match_state.input.cursor_x(), match_state.input.cursor_y())
                     == (EXPECTED_CURSOR_X as f32, EXPECTED_CURSOR_Y as f32)
@@ -3007,6 +3064,7 @@ impl SkirmishCapture {
                 | LoadingTarget::DefeatContinue
                 | LoadingTarget::DefeatReplay
                 | LoadingTarget::Diplomacy
+                | LoadingTarget::DiplomacyList
                 | LoadingTarget::InGameMenu(_) => CaptureLoadingFrame::First,
             };
             return Ok(self.phase == Phase::Starting

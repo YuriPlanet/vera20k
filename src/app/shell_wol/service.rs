@@ -269,6 +269,7 @@ impl WolVisit {
                 self.lobby_campaign_rooms = accepted.campaign_rooms;
                 self.lobby_official_rulesets = accepted.official_rulesets;
                 self.lobby_auto_ready_option = accepted.auto_ready_option;
+                self.lobby_computer_takeover = accepted.computer_takeover;
                 self.lobby_chat_box = accepted.chat_box;
                 self.lobby_start_prompt = accepted.start_prompt;
                 self.authenticated = true;
@@ -1648,6 +1649,7 @@ mod tests {
                 campaign_rooms: true,
                 official_rulesets: false,
                 auto_ready_option: false,
+                computer_takeover: true,
                 chat_box: true,
                 start_prompt: false,
             }))),
@@ -1655,6 +1657,7 @@ mod tests {
         );
         assert!(visit.authenticated);
         assert!(visit.lobby_campaign_rooms);
+        assert!(visit.lobby_computer_takeover);
         assert!(visit.lobby_chat_box);
         assert!(!visit.chat_box_in_match(), "only in one of the lobby's matches");
         visit.in_game = true;

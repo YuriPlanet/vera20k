@@ -418,6 +418,8 @@ pub struct WeaponType {
     pub no_money_no_talk: i32,
     /// Kratos `DontNeedMoney`: this weapon ignores `NoMoneyNoTalk`.
     pub dont_need_money: bool,
+    /// Kratos AE assignment keys and `Feedback*` groups on this weapon.
+    pub kratos_attach_effect: crate::rules::kratos_attach_effect::KratosAeWeaponRules,
 }
 
 impl WeaponType {
@@ -926,6 +928,12 @@ impl WeaponType {
             }),
             dont_need_money: crate::rules::kratos_switch::kratos_read(|| {
                 section.read_bool("DontNeedMoney", false)
+            }),
+            kratos_attach_effect: crate::rules::kratos_switch::kratos_read(|| {
+                crate::rules::kratos_attach_effect::KratosAeWeaponRules::read(
+                    section,
+                    &crate::rules::kratos_attach_effect::KratosAeWeaponRules::default(),
+                )
             }),
         }
     }

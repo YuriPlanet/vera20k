@@ -33,23 +33,37 @@ const GEMS: (u16, u16) = (30, 31);
 /// The gem field's far edge, more than `LOSS_CELLS` from the ore field.
 const FAR_GEMS: (u16, u16) = (GEMS.0 + 2, GEMS.1 + 1);
 
-fn rules() -> RuleSet {
+fn rules() -> RuleSet { miner_rules(5) }
+
+fn miner_rules(range:i32) -> RuleSet {
+    miner_site_rules(range, "")
+}
+
+fn miner_site_rules(range: i32, defense: &str) -> RuleSet {
     use crate::sim::arena_fixture::clear_ground_ini;
     let text = format!(
         "[AI]\nBuildConst=GACNST\nBuildRefinery=GAREFN\nBuildWeapons=GAWEAP\n\
          [Countries]\n0=Americans\n1=Russians\n\
          [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
-         [BuildingTypes]\n0=GACNST\n1=GAREFN\n2=GAWEAP\n3=GAPILL\n\
-         [VehicleTypes]\n0=HARV\n1=CMIN\n2=HTNK\n\
+         [BuildingTypes]\n0=GACNST\n1=GAREFN\n2=GAWEAP\n3=GAPILL\n4=PATCH\n\
+         [AircraftTypes]\n0=SORTIE\n[SORTIE]\nAirportBound=yes\nAmmo=1\nSpeed=14\nStrength=180\nCost=1000\nPrimary=Cannon\nOwner=Americans\n\
+         [VehicleTypes]\n0=HARV\n1=CMIN\n2=HTNK\n3=FIELD\n4=RIG\n5=PATROL\n6=ROAD\n7=SHUTTLE\n[SHUTTLE]\nStrength=1000\nCost=1400\nSpeed=6\nHarvester=yes\nDock=GAREFN\nTeleporter=yes\nOwner=Americans,Russians\nTechLevel=1\n\
+         [PATROL]\nConsideredAircraft=yes\nAirportBound=yes\nAmmo=1\nSpeed=10\nStrength=200\nPrimary=Cannon\n\
+         [ROAD]\nAirportBound=yes\nAmmo=1\nSpeed=8\nStrength=200\nPrimary=Cannon\n\
+         [FIELD]\nStrength=2000\nArmor=heavy\nCost=1500\nSpeed=4\nEnslaves=WORKER\nDeploysInto=GAREFN\nOwner=Russians\n\
+         [InfantryTypes]\n0=HAND\n[HAND]\nSlaved=yes\n[PATCH]\n{defense}Strength=1000\nRefinery=yes\nUndeploysInto=RIG\nFoundation=2x2\n[RIG]\n{defense}Strength=1000\nResourceGatherer=yes\nSpeed=5\nEnslaves=HAND\nDeploysInto=PATCH\n\
          [Warheads]\n0=AP\n\
          [GACNST]\nStrength=1000\nCost=3000\nSight=40\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nTechLevel=1\nFoundation=3x3\n\
          [GAREFN]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=GACNST\nRefinery=yes\nTechLevel=1\nFoundation=3x3\n\
          [GAWEAP]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=GACNST\nFactory=UnitType\nTechLevel=1\nFoundation=3x3\n\
          [GAPILL]\nStrength=400\nCost=500\nOwner=Americans,Russians\nIsBaseDefense=yes\nPrimary=Cannon\nTechLevel=1\n\
-         [HARV]\nStrength=1000\nCost=1400\nSpeed=4\nSight=4\nHarvester=yes\nOwner=Americans,Russians\nTechLevel=1\n\
+         [HARV]\nStrength=1000\nCost=1400\nSpeed=4\nSight=4\nHarvester=yes\nDock=GAREFN\nOwner=Americans,Russians\nTechLevel=1\n\
          [CMIN]\nStrength=1000\nCost=1400\nSpeed=6\nSight=4\nHarvester=yes\nTeleporter=yes\nOwner=Americans,Russians\nTechLevel=1\n\
          [HTNK]\nStrength=400\nCost=900\nSpeed=6\nSight=6\nOwner=Americans,Russians\nPrimary=Cannon\nTechLevel=1\n\
-         [Cannon]\nDamage=90\nROF=60\nRange=5\nWarhead=AP\nProjectile=SHELL\n\
+         [Mortar]\nDamage=60\nROF=10\nRange=7\nMinimumRange=4\nWarhead=AP\nProjectile=SHELL\n\
+         [LongGun]\nDamage=1\nROF=60\nRange=9\nWarhead=AP\nProjectile=SHELL\n\
+         [SiteGun]\nDamage=60\nROF=10\nRange=5\nWarhead=AP\nProjectile=SHELL\n\
+         [Cannon]\nDamage=90\nROF=60\nRange={range}\nWarhead=AP\nProjectile=SHELL\n\
          [SHELL]\nAG=yes\n\
          [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n{}",
         tiberium_rules_text()
@@ -791,11 +805,6 @@ fn a_harvester_on_a_spent_field_moves_on() {
 // -- The exact branches -----------------------------------------------------
 
 fn field(cells: &[((u16, u16), i64, i64)]) -> Field {
-    let gems = cells
-        .iter()
-        .filter(|&&(_, _, value)| value == 50)
-        .map(|&(_, bales, _)| bales)
-        .sum();
     Field::new(
         cells
             .iter()
@@ -803,9 +812,9 @@ fn field(cells: &[((u16, u16), i64, i64)]) -> Field {
                 cell,
                 bales,
                 bale_value,
+                gem: bale_value == 50,
             })
             .collect(),
-        gems,
     )
 }
 
@@ -1905,6 +1914,7 @@ fn houses_share_clustered_ore_for_one_think() {
         false)
     .unwrap();
     super::route(
+        true,
         &sim,
         &rules,
         &view,
@@ -2092,4 +2102,639 @@ fn a_mid_survey_load_keeps_the_same_commander_as_uninterrupted_play() {
             assert_eq!(restored, continuous, "at frame {tick}");
         }
     });
+}
+
+#[test]
+fn loaded_miner_escapes_tanks_before_their_first_shot(){
+    let rules=rules();
+    let (mut sim,owner)=arena(&rules,&[ORE],&[GEMS],&[]);
+    let id=harvester(&mut sim,&rules,GEMS,MissionType::Harvest,MinerState::Harvest,3);
+    sim.spawn_object("HTNK","Americans",38,31,0,&rules).unwrap();
+    let profiles=model::Profiles::new(sim.interner(),&rules);
+    let mut options=tuning(true);
+    options.next_gen=true;
+    let commands=think_and_route(&sim,&rules,&profiles,&options,owner,&mut explored_state(),Dice::new(1),true,&mut Routes::default());
+    assert!(commands.iter().flatten().any(|e|matches!(e.payload,Command::Move{entity_id,target_rx,..} if entity_id==id && target_rx<GEMS.0)),"{commands:?}");
+}
+
+#[test]
+fn miner_can_take_a_partial_escape_step_inside_a_long_range_gun(){
+    let rules=miner_rules(12);
+    let (mut sim,owner)=arena(&rules,&[],&[GEMS],&[]);
+    let id=harvester(&mut sim,&rules,GEMS,MissionType::Harvest,MinerState::Harvest,3);
+    sim.spawn_object("HTNK","Americans",31,31,0,&rules).unwrap();
+    let profiles=model::Profiles::new(sim.interner(),&rules);
+    let mut world=view::FrameWorldIndex::default();
+    world.rebuild(&sim,&rules,&profiles,false);
+    let v=view::View::read_with_index(&sim,&rules,&profiles,owner,false,false,&world).unwrap();
+    let u=v.unit(id).unwrap();
+    let to=super::shelter(&sim, &rules, &v, &profiles, u, false, None).unwrap();
+    assert!(to.0<u.cell.0);
+}
+
+#[test]
+fn a_mobile_refinery_escapes_without_a_harvest_trip() {
+    let rules = rules();
+    let (mut sim, owner) = arena(&rules, &[ORE], &[GEMS], &[]);
+    let id = sim
+        .spawn_object("FIELD", "Russians", GEMS.0, GEMS.1, 0, &rules)
+        .unwrap();
+    sim.spawn_object("HTNK", "Americans", 38, 31, 0, &rules)
+        .unwrap();
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let mut options = tuning(true);
+    options.next_gen = true;
+    let commands = think_and_route(
+        &sim,
+        &rules,
+        &profiles,
+        &options,
+        owner,
+        &mut explored_state(),
+        Dice::new(1),
+        true,
+        &mut Routes::default(),
+    );
+    assert!(commands.iter().flatten().any(|e|matches!(e.payload,Command::Move{entity_id,target_rx,..} if entity_id==id && target_rx<GEMS.0)),"{commands:?}");
+}
+
+#[test]
+fn packed_mines_ignore_sorties_but_still_dodge_sustained_air_or_ground_fire() {
+    for (enemy, escape) in [("SORTIE", false), ("PATROL", true), ("ROAD", true)] {
+        let r = rules();
+        let (mut sim, owner) = arena(&r, &[ORE], &[GEMS], &[]);
+        let id = sim
+            .spawn_object("RIG", "Russians", GEMS.0, GEMS.1, 0, &r)
+            .unwrap();
+        sim.spawn_object(enemy, "Americans", 36, 31, 0, &r).unwrap();
+        let profiles = model::Profiles::new(sim.interner(), &r);
+        let mut options = tuning(true);
+        options.next_gen = true;
+        let orders = think_and_route(
+            &sim,
+            &r,
+            &profiles,
+            &options,
+            owner,
+            &mut explored_state(),
+            Dice::new(1),
+            true,
+            &mut Routes::default(),
+        );
+        assert_eq!(
+            orders.iter().flatten().any(|e| matches!(e.payload,
+            Command::Move { entity_id, target_rx, .. } if entity_id == id && target_rx < GEMS.0)),
+            escape,
+            "{enemy} {orders:?}"
+        );
+    }
+}
+
+#[test]
+fn a_bombing_pass_does_not_interrupt_mining_even_when_aimed_at_the_refinery() {
+    let mut r = rules();
+    r.set_buildup_control_for_test("PATCH", [0, 17, 3]);
+    let (mut sim, owner) = arena(&r, &[], &[], &[]);
+    let mine = sim
+        .spawn_object("PATCH", "Russians", 29, 31, 0, &r)
+        .unwrap();
+    let other = sim.spawn_object("HARV", "Russians", 42, 31, 0, &r).unwrap();
+    let plane = sim
+        .spawn_object("SORTIE", "Americans", 35, 31, 0, &r)
+        .unwrap();
+    let profiles = model::Profiles::new(sim.interner(), &r);
+    let mut options = tuning(true);
+    options.next_gen = true;
+    let packs = |sim: &Simulation| {
+        think_and_route(
+            sim,
+            &r,
+            &profiles,
+            &options,
+            owner,
+            &mut explored_state(),
+            Dice::new(1),
+            true,
+            &mut Routes::default(),
+        )
+        .iter()
+        .flatten()
+        .any(|e| {
+            matches!(e.payload,
+                Command::UndeployBuilding { entity_id } if entity_id == mine)
+        })
+    };
+    assert!(!packs(&sim));
+    for target_id in [other, mine] {
+        assert!(sim.apply_command(
+            "Americans",
+            &Command::Attack {
+                attacker_id: plane,
+                target_id,
+            },
+            Some(&r)
+        ));
+        assert!(!packs(&sim));
+    }
+}
+
+#[test]
+fn a_deployed_miner_packs_to_escape_but_a_static_refinery_stays() {
+    let mut r = rules();
+    r.set_buildup_control_for_test("PATCH", [0, 17, 3]);
+    let (mut sim, owner) = arena(&r, &[], &[], &[]);
+    let id = sim
+        .spawn_object("PATCH", "Russians", 29, 31, 0, &r)
+        .unwrap();
+    sim.spawn_object("HTNK", "Americans", 35, 31, 0, &r)
+        .unwrap();
+    let profiles = model::Profiles::new(sim.interner(), &r);
+    let mut options = tuning(true);
+    options.next_gen = true;
+    let groups = think_and_route(
+        &sim,
+        &r,
+        &profiles,
+        &options,
+        owner,
+        &mut explored_state(),
+        Dice::new(1),
+        true,
+        &mut Routes::default(),
+    );
+    let orders: Vec<_> = groups
+        .into_iter()
+        .filter(|g| {
+            g.iter()
+                .any(|e| matches!(e.payload, Command::UndeployBuilding { .. }))
+        })
+        .collect();
+    assert_eq!(orders.len(), 1);
+    assert!(matches!(orders[0][0].payload, Command::SetRally { rx, .. } if rx < 29));
+    assert!(
+        matches!(orders[0][1].payload, Command::UndeployBuilding { entity_id } if entity_id == id)
+    );
+    sim.apply_house_order_groups(orders, &r, &mut crate::sim::world::FrameEffects::default());
+    assert_eq!(
+        sim.entities().mission(id).unwrap().effective().known(),
+        Some(MissionType::Selling)
+    );
+    let again = think_and_route(
+        &sim,
+        &r,
+        &profiles,
+        &options,
+        owner,
+        &mut explored_state(),
+        Dice::new(1),
+        true,
+        &mut Routes::default(),
+    );
+    assert!(
+        !again.iter().flatten().any(|order| match &order.payload {
+            Command::SetRally { producer_ids, .. } => producer_ids.contains(&id),
+            Command::UndeployBuilding { entity_id } => *entity_id == id,
+            _ => false,
+        }),
+        "packing must preserve the first destination"
+    );
+    // Let the engine complete the trip without further commander orders.
+    sim.houses_mut_for_test()
+        .get_mut(&owner)
+        .unwrap()
+        .play_ai_profile(AiProfile::Original, &r, 0, 0);
+    for _ in 0..180 {
+        sim.advance_tick(&[], Some(&r), None, None, 33);
+        if sim
+            .entities()
+            .values()
+            .any(|u| sim.interner().resolve(u.type_ref()) == "RIG" && u.position.rx() < 28)
+        {
+            return;
+        }
+    }
+    panic!("the packed miner did not escape");
+}
+
+#[test]
+fn a_deployed_miner_checks_danger_at_the_building_before_choosing_an_exit() {
+    let mut rules = rules();
+    rules.set_buildup_control_for_test("PATCH", [0, 17, 3]);
+    // The homeward edge is one cell west of the building. The eastern tank
+    // threatens the building itself, the western one only reaches that edge.
+    for (x, should_pack) in [(38, true), (19, false)] {
+        let (mut sim, owner) = arena(&rules, &[], &[], &[]);
+        let id = sim
+            .spawn_object("PATCH", "Russians", 29, 31, 0, &rules)
+            .unwrap();
+        sim.spawn_object("HTNK", "Americans", x, 31, 0, &rules)
+            .unwrap();
+        let profiles = model::Profiles::new(sim.interner(), &rules);
+        let mut options = tuning(true);
+        options.next_gen = true;
+        let groups = think_and_route(
+            &sim,
+            &rules,
+            &profiles,
+            &options,
+            owner,
+            &mut explored_state(),
+            Dice::new(1),
+            true,
+            &mut Routes::default(),
+        );
+        let packing = groups.iter().flatten().any(|order| {
+            matches!(order.payload, Command::UndeployBuilding { entity_id } if entity_id == id)
+        });
+        assert_eq!(packing, should_pack, "tank at {x}");
+    }
+}
+
+#[test]
+fn a_refinery_only_stands_its_ground_when_its_gun_can_win_safely() {
+    let armed = "Primary=SiteGun\n";
+    // Even outside firing range, a lone approaching vehicle should not
+    // interrupt work. Losing the weapon, range or health changes the trade.
+    for (site, defense, range, health, count, should_escape) in [
+        ("RIG", armed, 5, 1000, 1, false),
+        ("RIG", armed, 5, 200, 1, true),
+        ("PATCH", armed, 5, 1000, 1, false),
+        ("PATCH", armed, 5, 1000, 2, true),
+        ("PATCH", armed, 5, 200, 1, true),
+        ("PATCH", armed, 7, 1000, 1, true),
+        ("PATCH", "Primary=SiteGun\nSecondary=LongGun\n", 7, 1000, 1, true),
+        ("PATCH", "", 5, 1000, 1, true),
+        ("PATCH", "Primary=Mortar\n", 5, 1000, 1, true),
+        ("PATCH", "Primary=SiteGun\nCanPassiveAquire=no\n", 5, 1000, 1, true),
+        ("PATCH", armed, 5, 80, 1, true),
+        ("PATCH", "Primary=SiteGun\nAmmo=1\n", 5, 1000, 1, true),
+        ("PATCH", "Primary=SiteGun\nAmmo=0\n", 5, 1000, 1, true),
+        ("PATCH", "Primary=SiteGun\nInitialAmmo=0\n", 5, 1000, 1, true),
+    ] {
+        let mut rules = miner_site_rules(range, defense);
+        rules.set_buildup_control_for_test("PATCH", [0, 17, 3]);
+        let (mut sim, owner) = arena(&rules, &[], &[], &[]);
+        let id = sim.spawn_object(site, "Russians", 29, 31, 0, &rules).unwrap();
+        sim.entities_mut_for_test().health_mut_for_test(id).unwrap().set_for_test(health);
+        for y in 31..31 + count {
+            let x = if defense.contains("Mortar") { 32 } else { 36 };
+            let enemy = sim.spawn_object("HTNK", "Americans", x, y, 0, &rules).unwrap();
+            if health == 80 {
+                sim.entities_mut_for_test().health_mut_for_test(enemy).unwrap().set_for_test(30);
+            }
+        }
+        let profiles = model::Profiles::new(sim.interner(), &rules);
+        let mut options = tuning(true);
+        options.next_gen = true;
+        let groups = think_and_route(
+            &sim, &rules, &profiles, &options, owner, &mut explored_state(),
+            Dice::new(1), true, &mut Routes::default(),
+        );
+        let escaping = groups.iter().flatten().any(|order| {
+            matches!(order.payload, Command::UndeployBuilding { entity_id }
+                | Command::Move { entity_id, .. } if entity_id == id)
+        });
+        assert_eq!(escaping, should_escape, "{site}, range {range}, hp {health}, count {count}, {defense}");
+    }
+}
+
+#[test]
+fn a_moving_miner_needs_opportunity_fire_to_defend_itself() {
+    use crate::sim::components::NavTargetRef;
+    for enabled in [true, false] {
+        let defense = format!("Primary=SiteGun\nOpportunityFire={enabled}\n");
+        let rules = miner_site_rules(5, &defense);
+        let (mut sim, owner) = arena(&rules, &[], &[], &[]);
+        let id = sim.spawn_object("RIG", "Russians", 30, 36, 0, &rules).unwrap();
+        sim.spawn_object("HTNK", "Americans", 37, 36, 0, &rules).unwrap();
+        sim.entities_mut_for_test().mission_mut_for_test(id).unwrap()
+            .set_current_for_test(MissionId::from_known(MissionType::Move), 0);
+        sim.entity_mut_for_test(id).unwrap().navigation
+            .set_nav_com_for_test(Some(NavTargetRef::cell(8, 36)));
+        let profiles = model::Profiles::new(sim.interner(), &rules);
+        let v = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+        let escape = super::refinery_escape(&sim, &rules, &v, &profiles, v.unit(id).unwrap());
+        assert_eq!(escape.is_none(), enabled);
+    }
+}
+
+#[test]
+fn a_deployed_miner_keeps_working_when_water_blocks_every_exit() {
+    let mut rules = rules();
+    rules.set_buildup_control_for_test("PATCH", [0, 17, 3]);
+    let (width, height) = rules.object("PATCH").unwrap().foundation.dimensions();
+    let mut water = Vec::new();
+    for x in 28..=29 + width {
+        for y in 30..=31 + height {
+            if x == 28 || x == 29 + width || y == 30 || y == 31 + height {
+                water.push((x, y));
+            }
+        }
+    }
+    let (mut sim, owner) = arena(&rules, &[], &[], &water);
+    let id = sim
+        .spawn_object("PATCH", "Russians", 29, 31, 0, &rules)
+        .unwrap();
+    sim.spawn_object("HTNK", "Americans", 35, 31, 0, &rules)
+        .unwrap();
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let mut options = tuning(true);
+    options.next_gen = true;
+    let groups = think_and_route(
+        &sim,
+        &rules,
+        &profiles,
+        &options,
+        owner,
+        &mut explored_state(),
+        Dice::new(1),
+        true,
+        &mut Routes::default(),
+    );
+    assert!(!groups.iter().flatten().any(|order| match &order.payload {
+        Command::SetRally { producer_ids, .. } => producer_ids.contains(&id),
+        Command::UndeployBuilding { entity_id } => *entity_id == id,
+        _ => false,
+    }));
+}
+
+#[test]
+fn a_mobile_refinery_keeps_a_local_escape_but_replaces_a_long_ore_trip() {
+    use crate::sim::components::NavTargetRef;
+
+    let rules = rules();
+    let (mut sim, owner) = arena(&rules, &[(8, 36)], &[], &[]);
+    let id = sim
+        .spawn_object("FIELD", "Russians", 30, 36, 0, &rules)
+        .unwrap();
+    for x in [38, 7] {
+        sim.spawn_object("HTNK", "Americans", x, 36, 0, &rules)
+            .unwrap();
+    }
+    sim.entities_mut_for_test()
+        .mission_mut_for_test(id)
+        .unwrap()
+        .set_current_for_test(MissionId::from_known(MissionType::Move), 0);
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    for (x, replace) in [(20, false), (8, true)] {
+        sim.entity_mut_for_test(id)
+            .unwrap()
+            .navigation
+            .set_nav_com_for_test(Some(NavTargetRef::cell(x, 36)));
+        let v = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+        let command = super::refinery_escape(&sim, &rules, &v, &profiles, v.unit(id).unwrap());
+        assert_eq!(command.is_some(), replace, "destination {x}");
+        if let Some(group) = command {
+            assert!(
+                matches!(group[0].payload, Command::Move { entity_id, target_rx, .. }
+                if entity_id == id && (20..30).contains(&target_rx))
+            );
+        }
+    }
+}
+
+#[test]
+fn a_deployed_miner_respects_the_production_modules_rally_orders() {
+    let mut r = rules();
+    r.set_buildup_control_for_test("PATCH", [0, 17, 3]);
+    let (mut sim, owner) = arena(&r, &[], &[], &[]);
+    let id = sim
+        .spawn_object("PATCH", "Russians", 29, 31, 0, &r)
+        .unwrap();
+    sim.spawn_object("HTNK", "Americans", 35, 31, 0, &r)
+        .unwrap();
+    let profiles = model::Profiles::new(sim.interner(), &r);
+    let escapes = |sim: &Simulation| {
+        let v = view::View::read(sim, &r, &profiles, owner, false, false).unwrap();
+        super::refinery_escape(sim, &r, &v, &profiles, v.unit(id).unwrap()).is_some()
+    };
+    assert!(escapes(&sim));
+    assert_eq!(
+        sim.claim_for_test(
+            "Russians",
+            vera20k_wasm_ext_abi::DOMAIN_PRODUCTION as u8,
+            &r
+        ),
+        vera20k_wasm_ext_abi::Status::Ok,
+    );
+    assert!(!escapes(&sim));
+}
+
+#[test]
+fn a_shared_seam_keeps_its_safe_home_ore_in_the_trip_comparison() {
+    let rules = rules();
+    let far = (16, 51);
+    let (mut sim, owner) = arena(&rules, &[ORE, (25, 31), (30, 31), far], &[], &[]);
+    sim.spawn_object("GACNST", "Americans", 39, 31, 0, &rules)
+        .unwrap();
+    let id = harvester(
+        &mut sim,
+        &rules,
+        PAD,
+        MissionType::Harvest,
+        MinerState::SearchOre,
+        0,
+    );
+    let native = (20, 32);
+    sim.entity_mut_for_test(id)
+        .unwrap()
+        .navigation
+        .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::cell(
+            native.0, native.1,
+        )));
+    let mut options = tuning(true);
+    for adaptive in [false, true] {
+        options.next_gen = adaptive;
+        let mut routes = Routes::default();
+        let orders = sent(
+            &sim,
+            &rules,
+            owner,
+            &options,
+            &mut explored_state(),
+            &mut routes,
+        );
+        let &at = routes.trips_for_test().get(&id).unwrap();
+        assert!(
+            near(at, if adaptive { ORE } else { far }),
+            "{adaptive} {at:?} {orders:?}"
+        );
+        if adaptive {
+            assert_eq!(at, native);
+            assert!(orders.is_empty(), "keep the engine's safe destination");
+        }
+        assert!(super::distance_sq(at, (39, 31)) > super::DOORSTEP_CELLS.pow(2));
+    }
+}
+
+#[test]
+fn home_ore_does_not_borrow_richness_or_safety_from_the_far_side() {
+    let rules = rules();
+    let (sim, owner) = arena(&rules, &[], &[], &[]);
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let v = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let mut t = Threats::read(&v, &view::Memory::default(), &profiles, &[]);
+    let local = field(&[((18, 31), 4, 25), ((20, 31), 4, 25), ((22, 31), 12, 50)]);
+    t.bases.push((38, 31));
+    assert_eq!(t.danger(&local), Some(Danger::Doorstep));
+    let docks = &[(16, 31)];
+    let safe = t.home_end(&local, docks).unwrap();
+    assert_eq!((safe.bales, safe.value, safe.gem_bales), (8, 200, 0));
+    assert!(t.home_end(&local, &[]).is_none());
+    t.defenses.push(((20, 32), 5));
+    assert!(t.home_end(&local, docks).is_none());
+    t.defenses.clear();
+    t.bases.push((33, 31));
+    assert!(t.home_end(&local, docks).is_none());
+}
+
+#[test]
+fn safe_home_end_competes_with_profitable_gems_and_does_not_keep_an_unsafe_heading() {
+    let r = rules();
+    for rich in [false, true] {
+        let gems = [(16, 42)];
+        let (mut sim, owner) = arena(
+            &r,
+            &[ORE, (25, 31), (30, 31)],
+            if rich { &gems } else { &[] },
+            &[],
+        );
+        sim.spawn_object("GACNST", "Americans", 39, 31, 0, &r)
+            .unwrap();
+        let id = harvester(
+            &mut sim,
+            &r,
+            PAD,
+            MissionType::Harvest,
+            MinerState::SearchOre,
+            0,
+        );
+        sim.entity_mut_for_test(id)
+            .unwrap()
+            .navigation
+            .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::cell(28, 31)));
+        let mut options = tuning(true);
+        options.next_gen = true;
+        let mut routes = Routes::default();
+        let orders = sent(
+            &sim,
+            &r,
+            owner,
+            &options,
+            &mut explored_state(),
+            &mut routes,
+        );
+        let at = routes.trips_for_test()[&id];
+        assert!(near(at, if rich { gems[0] } else { ORE }), "{rich} {at:?}");
+        assert_eq!(orders, [(id, at)]);
+    }
+}
+
+#[test]
+fn a_lost_island_dock_reassigns_only_idle_capable_workers_once() {
+    let rules = rules();
+    let channel: Vec<_> = (0..SIZE).flat_map(|y| [(32, y), (33, y)]).collect();
+    let (mut sim, owner) = arena(&rules, &[ORE], &[], &channel);
+    let mut ids = Vec::new();
+    for (i, name) in ["SHUTTLE", "HARV", "CMIN", "SHUTTLE", "SHUTTLE"].iter().enumerate() {
+        let id = sim.spawn_object(name, "Russians", 42, 25 + i as u16, 0, &rules).unwrap();
+        sim.entities_mut_for_test().mission_mut_for_test(id).unwrap()
+            .set_current_for_test(MissionId::from_known(MissionType::Harvest), MinerState::ReturnToRefinery.cursor());
+        hold(&mut sim, &rules, id, 20);
+        ids.push(id);
+    }
+    // An active return keeps its destination. Two stranded workers must
+    // not claim the same free dock in one pass.
+    sim.entity_mut_for_test(ids[3]).unwrap().navigation.set_nav_com_for_test(
+        Some(crate::sim::components::NavTargetRef::cell(45, 31)),
+    );
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let mut options = tuning(true);
+    options.next_gen = true;
+    let mut state = explored_state();
+    let mut routes = Routes::default();
+    let mut step = |sim: &mut Simulation, frame| {
+        set_frame(sim, frame);
+        think_and_route(sim, &rules, &profiles, &options, owner, &mut state, Dice::new(1), true, &mut routes)
+            .into_iter().flatten().filter_map(|e| match e.payload {
+                Command::MegaMission { entity_id, mission: MissionType::Enter,
+                    destination: Some(TargetKind::Entity(_)), .. } => Some(entity_id),
+                _ => None,
+            }).collect::<Vec<_>>()
+    };
+    assert!(step(&mut sim, 30).is_empty());
+    assert_eq!(step(&mut sim, 150), [ids[0]]);
+    assert_eq!(step(&mut sim, 180), [ids[4]]);
+    assert!(step(&mut sim, 210).is_empty());
+}
+
+#[test]
+fn an_empty_teleporter_can_start_a_new_trip_from_a_remote_dock() {
+    let rules = rules();
+    let channel: Vec<_> = (0..SIZE).flat_map(|y| [(32, y), (33, y)]).collect();
+    let (mut sim, owner) = arena(&rules, &[ORE], &[], &channel);
+    let id = sim.spawn_object("SHUTTLE", "Russians", 42, 25, 0, &rules).unwrap();
+    sim.entities_mut_for_test().mission_mut_for_test(id).unwrap()
+        .set_current_for_test(MissionId::from_known(MissionType::Harvest), MinerState::SearchOre.cursor());
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let mut options = tuning(true);
+    options.next_gen = true;
+    let groups = think_and_route(&sim, &rules, &profiles, &options, owner, &mut explored_state(),
+        Dice::new(1), true, &mut Routes::default());
+    assert!(groups.iter().flatten().any(|e| matches!(e.payload, Command::MegaMission {
+        entity_id, mission: MissionType::Enter, destination: Some(TargetKind::Entity(_)), ..
+    } if entity_id == id)), "{groups:?}");
+}
+
+#[test]
+fn active_ground_workers_reprice_a_trip_without_repeating_orders() {
+    let rules = rules();
+    let (mut sim, owner) = arena(&rules, &[ORE], &[], &[]);
+    let id = harvester(&mut sim, &rules, PAD, MissionType::Harvest, MinerState::SearchOre, 0);
+    let mut options = tuning(true);
+    options.next_gen = true;
+    let mut routes = Routes::default();
+    let mut state = explored_state();
+    set_frame(&mut sim, 3000);
+    let first = sent(&sim, &rules, owner, &options, &mut state, &mut routes);
+    assert!(near(first[0].1, ORE));
+    for y in GEMS.1 - 2..=GEMS.1 + 2 {
+        for x in GEMS.0 - 2..=GEMS.0 + 2 {
+            place_tiberium_on_map(&mut sim, (x, y), ResourceType::Gem, 11);
+        }
+    }
+    sim.entity_mut_for_test(id).unwrap().navigation.set_nav_com_for_test(
+        Some(crate::sim::components::NavTargetRef::cell(ORE.0, ORE.1)),
+    );
+    set_frame(&mut sim, 3030);
+    assert!(sent(&sim, &rules, owner, &options, &mut state, &mut routes).is_empty());
+    set_frame(&mut sim, 3450);
+    let change = sent(&sim, &rules, owner, &options, &mut state, &mut routes);
+    assert_eq!(change.len(), 1);
+    assert!(near(change[0].1, GEMS));
+    set_frame(&mut sim, 3480);
+    assert!(sent(&sim, &rules, owner, &options, &mut state, &mut routes).is_empty());
+}
+
+#[test]
+fn a_richer_remote_dock_does_not_interrupt_a_productive_partial_load() {
+    let rules = rules();
+    let channel: Vec<_> = (0..SIZE).flat_map(|y| [(32, y), (33, y)]).collect();
+    for load in [0, 12, 19] {
+        let (mut sim, owner) = arena(&rules, &[(42, 25), (43, 25)], &[ORE, (21, 31)], &channel);
+        let id = sim.spawn_object("SHUTTLE", "Russians", 42, 25, 0, &rules).unwrap();
+        sim.entities_mut_for_test().mission_mut_for_test(id).unwrap()
+            .set_current_for_test(MissionId::from_known(MissionType::Harvest), MinerState::Harvest.cursor());
+        hold(&mut sim, &rules, id, load);
+        let profiles = model::Profiles::new(sim.interner(), &rules);
+        let mut options = tuning(true);
+        options.next_gen = true;
+        set_frame(&mut sim, 3000);
+        let groups = think_and_route(&sim, &rules, &profiles, &options, owner, &mut explored_state(),
+            Dice::new(1), true, &mut Routes::default());
+        let docks = groups.iter().flatten().any(|e| matches!(e.payload, Command::MegaMission {
+            entity_id, mission: MissionType::Enter, ..
+        } if entity_id == id));
+        assert_eq!(docks, load == 0, "{load} {groups:?}");
+    }
 }

@@ -545,6 +545,28 @@ pub(crate) fn apply_pause_menu_options_output(
     }
 }
 
+/// Use the current match permissions, including any launch override. A change
+/// to Allow cheat codes can take effect without leaving Game Controls.
+pub(crate) fn refresh_panel_controls(
+    screen: &GameScreen,
+    match_state: &mut MatchState,
+    settings: &RetailOptionsProfile,
+) {
+    let facts = match_state.cheat_admission_facts();
+    let panel = match_state.cheat_panel();
+    let cheat_menu = (crate::app::cheat_panel::USE_PAUSE_MENU
+        && panel.cheats_enabled()
+        && crate::app::cheat_panel_runtime::admitted(screen, facts, settings))
+    .then(|| panel.is_open());
+    let gifts = crate::app::cheat_panel_runtime::viewer_gifts_available(
+        screen,
+        facts,
+        &match_state.sim_runtime,
+    );
+    match_state.menus.set_pause_cheat_menu(cheat_menu);
+    match_state.menus.set_pause_menu_viewer_gifts(gifts);
+}
+
 pub(crate) fn apply_pause_menu_action(
     platform: &mut PlatformState,
     config: &crate::app::config::Config,
@@ -565,6 +587,37 @@ pub(crate) fn apply_pause_menu_action(
     action: PauseMenuAction,
 ) {
     match action {
+        PauseMenuAction::SetViewerGifts(visible) => {
+            if visible {
+                if crate::app::cheat_panel_runtime::viewer_gifts_available(
+                    frontend.chrome.screen(),
+                    match_state.cheat_admission_facts(),
+                    &match_state.sim_runtime,
+                ) {
+                    match_state.cheat_panel_mut().open_gifts_for_match();
+                }
+            } else {
+                #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+                platform.close_dashboard(match_state.cheat_panel_mut(), audio);
+            }
+            platform.window.request_redraw();
+        }
+        PauseMenuAction::SetCheatPanel(visible) => {
+            if match_state.menus.pause_cheat_menu().is_none() {
+                return;
+            }
+            if match_state.cheat_panel().is_open() != visible {
+                let facts = match_state.cheat_admission_facts();
+                crate::app::cheat_panel_runtime::toggle_open(
+                    frontend.chrome.screen(),
+                    facts,
+                    match_state.cheat_panel_mut(),
+                    settings,
+                );
+            }
+            refresh_panel_controls(frontend.chrome.screen(), match_state, settings);
+            platform.window.request_redraw();
+        }
         PauseMenuAction::Resume => {
             let mut sounds = UiSounds::default();
             let scroll_text = frontend
@@ -925,6 +978,7 @@ pub(crate) fn open_keyboard(
     parent: KeyboardParent,
 ) {
     if parent == KeyboardParent::GameControls {
+        match_state.refresh_network_controller_keys();
         App::enter_in_game_menu_state(
             platform,
             config,
@@ -951,6 +1005,10 @@ pub(crate) fn open_keyboard(
         rules,
         strings,
         parent,
+        match parent {
+            KeyboardParent::Launcher => crate::app::input::hotkeys::offline_controller_configured(),
+            KeyboardParent::GameControls => match_state.input.controller_keys(),
+        },
     );
     #[cfg(target_os = "horizon")]
     if !crate::app::input::controller::keyboard_present() {

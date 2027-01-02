@@ -63,11 +63,12 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::combat_aoe::AreaDamageReceiver;
 use crate::sim::combat::parasite::ParasiteRelease;
 use crate::sim::combat::{
-    EntityDamageEvent, KillCallback, KillSource, ReceiverCallFlags, TerrainDamageEvent,
+    EntityDamageEvent, KillCallback, KillSource, ReceiverCallFlags, TargetKind, TerrainDamageEvent,
 };
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::entity_store::EntityStore;
-use crate::sim::ext_modules::ModuleEvent;
+use crate::sim::ext_modules::modifiers::set_body_rot;
+use crate::sim::ext_modules::{ExtModules, ModuleEvent};
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
@@ -90,6 +91,10 @@ use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 
 pub use vera20k_sim_world::sim::locomotor_lift_state::DropCredit;
 pub use vera20k_sim_world::sim::locomotor_lift_state::LocomotorLift;
+
+#[cfg(all(test, tests_sim_h_o))]
+#[path = "locomotor_lift_unmark_tests.rs"]
+mod unmark_tests;
 
 /// Magnetron shot admission compares signed Bullet strength to the current
 /// Type's binary64 Size with FILD/FCOMP (`0x004696BD`): only greater passes.
@@ -201,7 +206,7 @@ impl Simulation {
                 Some((rules, &self.interner)),
             ) == crate::sim::world::display_layers::DisplayLayer::GROUND
             && !crate::sim::superweapon::invulnerability::is_invulnerable(
-                victim.invulnerability(),
+                self.substrate.entities.invulnerability(victim_id).as_ref(),
                 frame,
             )
             && matches!(
@@ -274,11 +279,15 @@ impl Simulation {
         let naval_eater = self
             .substrate
             .entities
-            .get(target)
-            .and_then(|entity| entity.parasite().eater())
+            .parasite(target)
+            .eater()
             .filter(|&eater| {
                 self.substrate.entities.get(eater).is_some_and(|eater| {
-                    eater.parasite().class().is_some()
+                    self.substrate
+                        .entities
+                        .parasite(eater.stable_id())
+                        .class()
+                        .is_some()
                         && self
                             .object_type(eater.type_ref(), rules)
                             .is_some_and(|object| object.naval)
@@ -307,6 +316,7 @@ impl Simulation {
                     &self.substrate.occupancy,
                     &mut self.substrate.entities,
                     &self.substrate.miners,
+                    &mut self.substrate.call_follow_ups,
                     &self.interner,
                     &self.houses,
                     self.map.resolved_terrain.as_ref(),
@@ -314,6 +324,7 @@ impl Simulation {
                     target,
                     rules,
                 );
+                self.apply_call_follow_ups(rules, effects);
             } else {
                 let answer = locomotor_stop_moving(
                     self.playfield_bounds(),
@@ -483,6 +494,14 @@ impl Simulation {
         // index reads.
         let _ = entity.note_names();
         entity.lift_mut().lift_by(firer);
+        if rules.phobos() {
+            turn_as_a_jumpjet(
+                &mut self.substrate.entities,
+                &mut self.ext_modules,
+                target,
+                now,
+            );
+        }
         if let Some(firer) = self.substrate.entities.get_mut(firer) {
             let _ = firer.note_names();
             firer.lift_mut().hold(target);
@@ -514,6 +533,21 @@ impl Simulation {
             false,
         );
         self.apply_call_follow_ups(rules, effects);
+        if rules.clears_lifted_target_state() {
+            // Phobos (hook at `0x00710352`): the target stops unloading and
+            // leaves its cell and a bridge it is on before the lift starts.
+            // The first frame of its flight marks it again. Phobos plays this
+            // as a vanilla fix; `fixes_original_bugs` takes the same branch.
+            crate::sim::miner::clear_unload_latch(&mut self.substrate, target);
+            // A Kratos wreck skips flight processing. It would never
+            // put itself back on the ground or on the bridge deck.
+            if !(rules.kratos() && object.kratos_freeze().frozen()) {
+                self.foot_mark_remove(target, rules, Some(rules.overlay_registry()));
+                if let Some(status) = self.substrate.entities.status_mut(target) {
+                    status.on_bridge_mut().store(false);
+                }
+            }
+        }
         let Some(entity) = self.substrate.entities.get_mut(target) else {
             return;
         };
@@ -522,7 +556,7 @@ impl Simulation {
             self.substrate
                 .entities
                 .get(contact)
-                .is_some_and(|contact| contact.category() == EntityCategory::Structure)
+                .is_some_and(|contact| contact.category().is_structure())
         });
         if building_contact {
             crate::sim::radio::broadcast_object_message(
@@ -620,19 +654,19 @@ impl Simulation {
         };
         let firer_house = firer_entity.owner();
         let terrain = self.map.resolved_terrain.as_ref();
-        let held_height = self
-            .substrate
-            .entities
-            .get_with_status(held)
-            .and_then(|(entity, status)| {
-                entity.category().is_foot().then(|| {
-                    crate::sim::movement::air_movement::current_fly_height(
-                        entity,
-                        status.on_bridge(),
-                        terrain,
-                    )
-                })
-            });
+        let held_height =
+            self.substrate
+                .entities
+                .get_with_status(held)
+                .and_then(|(entity, status)| {
+                    entity.category().is_foot().then(|| {
+                        crate::sim::movement::air_movement::current_fly_height(
+                            entity,
+                            status.on_bridge(),
+                            terrain,
+                        )
+                    })
+                });
         if let Some(entity) = self.substrate.entities.get_mut(held)
             && let Some(lift) = entity.lift_if_stored_mut()
         {
@@ -668,6 +702,30 @@ impl Simulation {
         }
         if clear_target {
             let _ = self.assign_target_represented(firer, None, rules, effects);
+        }
+    }
+
+    /// Phobos `0x6FCF3E`: a changed target drops what `firer` holds aloft
+    /// unless the new one is that object. Called before the store, only when
+    /// the target changes. The release stores a null target of its own, with
+    /// nothing held any more.
+    pub(crate) fn release_lift_for_target(
+        &mut self,
+        firer: u64,
+        target: Option<TargetKind>,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        let held = self
+            .substrate
+            .entities
+            .get(firer)
+            .and_then(|entity| entity.lift().target());
+        if rules.releases_lift_with_target()
+            && let Some(held) = held
+            && target != Some(TargetKind::Entity(held))
+        {
+            self.release_locomotor(firer, true, rules, None, effects);
         }
     }
 
@@ -814,8 +872,8 @@ impl Simulation {
     /// leaves with them, even when a tree on its own resists crush damage.
     ///
     /// Returns whether it came down on a Unit or a Building, which crashes
-    /// it. A bridge a hit changes reaches the frame's end through the damage
-    /// commit's navigation request.
+    /// it. A bridge a hit changes publishes synchronously and records the
+    /// bridge change for the tick result.
     pub(crate) fn dropped_impact(
         &mut self,
         id: u64,
@@ -956,6 +1014,7 @@ impl Simulation {
                     context,
                 );
             }
+            self.free_slaves_before_fall_removal(victim, id, rules, effects);
             self.uninit_with_context(victim, UninitContext::new(rules).with_effects(effects));
         }
     }
@@ -1056,6 +1115,33 @@ impl Simulation {
     }
 }
 
+/// Phobos, at the end of `JumpjetLocomotionClass::Link_To_Object` (hook
+/// `0x0054AE44`): the body of `held` finishes its turn at `JumpjetTurnRate=`
+/// instead of `ROT=`, until the end of the lift gives the type's rate back
+/// ([`CallFollowUp::TypeBodyRot`](crate::sim::world::CallFollowUp::TypeBodyRot)).
+/// The locomotor takes over the body's heading here; without Phobos it does
+/// so in the first frame of the flight (`0x0054B9AA..0x0054B9C1`).
+fn turn_as_a_jumpjet(
+    entities: &mut EntityStore,
+    ext_modules: &mut ExtModules,
+    held: u64,
+    frame: u32,
+) {
+    let Some(body) = entities.body_facing(held) else {
+        return;
+    };
+    let Some(jumpjet) = entities
+        .get_mut(held)
+        .and_then(|entity| entity.locomotor.as_mut())
+        .and_then(|locomotor| locomotor.jumpjet_runtime_mut())
+    else {
+        return;
+    };
+    jumpjet.take_body_facing(body, frame);
+    let turn_rate = jumpjet.params().turn_rate();
+    set_body_rot(entities, ext_modules, held, turn_rate);
+}
+
 impl crate::sim::world::ObjectSubstrate {
     /// Foot `Set_Destination`'s null arm on a lifted object a firer still
     /// holds (`0x004D9518..0x004D953F`): both links clear and the lift may
@@ -1083,5 +1169,13 @@ impl crate::sim::world::ObjectSubstrate {
 }
 
 #[cfg(all(test, tests_sim_h_o))]
+#[path = "locomotor_lift_turn_tests.rs"]
+mod turn_tests;
+
+#[cfg(all(test, tests_sim_h_o))]
 #[path = "locomotor_lift_native_tests.rs"]
 mod native_tests;
+
+#[cfg(all(test, tests_sim_h_o))]
+#[path = "locomotor_lift_release_tests.rs"]
+mod release_tests;

@@ -1,7 +1,6 @@
 //! The power system compiles in `vera20k-sim-world`; this module re-exports it
 //! at its old path with the unit power totals, which read a House's unit counts.
 
-use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_state::HouseState;
@@ -105,8 +104,9 @@ pub(crate) fn unit_power_totals_for_owner(
                     || entity.type_ref() != type_id
                     || !entities.is_alive(entity.stable_id())
                     || entities.in_limbo(entity.stable_id())
-                    || (category == EntityCategory::Infantry
-                        && (entity.is_nominal_survivor() || entity.tracking_facts().dont_score()))
+                    || (category.is_infantry()
+                        && (entities.nominal_survivor(entity.stable_id())
+                            || entity.tracking_facts().dont_score()))
                 {
                     continue;
                 }

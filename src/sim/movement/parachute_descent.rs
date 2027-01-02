@@ -46,7 +46,7 @@ use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
@@ -105,14 +105,14 @@ impl crate::sim::world::Simulation {
         rules: &crate::rules::ruleset::RuleSet,
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
-    ) -> Result<(bool, bool), crate::sim::world::FrameAdvanceError> {
+    ) -> Result<bool, crate::sim::world::FrameAdvanceError> {
         if self
             .substrate
             .entities
             .get(id)
             .is_none_or(|e| !e.is_falling_down())
         {
-            return Ok((false, false));
+            return Ok(false);
         }
         let old_layer = entity_display_layer(
             &self.substrate.entities,
@@ -146,10 +146,8 @@ impl crate::sim::world::Simulation {
             rules,
             effects,
         );
-        let mut changed = false;
         if landed {
-            changed =
-                self.per_cell_process(id, super::PerCellReason::Arrival, rules, registry, effects)?;
+            self.per_cell_process(id, super::PerCellReason::Arrival, rules, registry, effects)?;
             Self::wind_down_parachute_anim(&mut self.substrate, id);
             //5F3FA4..5F3FFA: PerCell can Limbo the object. The landing
             // frame updates and retains FallRate only after that callback.
@@ -169,7 +167,7 @@ impl crate::sim::world::Simulation {
         }
         if self.substrate.entities.in_limbo(id) {
             self.substrate.display.remove(id);
-            return Ok((landed, changed));
+            return Ok(landed);
         }
         let new_layer = entity_display_layer(
             &self.substrate.entities,
@@ -213,7 +211,7 @@ impl crate::sim::world::Simulation {
                     e.position.ry(),
                     e.emp_remaining(),
                     e.infantry.is_some(),
-                    e.category() == crate::map::entities::EntityCategory::Unit,
+                    e.category().is_unit(),
                     crate::sim::movement::foot_coordinate::current_coordinate(e),
                 )
             })
@@ -305,7 +303,7 @@ impl crate::sim::world::Simulation {
             if skip_cleanup {
                 // Hooks.cpp returns to `SkipGameCode` right after the crash or
                 // EMP hit: no `IsABomb=false`, no landed Infantry/Unit tail.
-                return Ok((landed, changed));
+                return Ok(landed);
             }
             // Phobos `Hooks.cpp` 1095-1130: `damage == 0` or a hit that leaves
             // the object alive runs the landing cleanup.
@@ -405,7 +403,7 @@ impl crate::sim::world::Simulation {
                 }
             }
         }
-        Ok((landed, changed))
+        Ok(landed)
     }
 }
 
@@ -721,7 +719,7 @@ fn parachute_anim_name<'r>(
         return Some(override_.unwrap_or("PARACH"));
     }
     let canopy =
-        if !rules.npatch() || entity.category() == crate::map::entities::EntityCategory::Infantry {
+        if !rules.npatch() || entity.category().is_infantry() {
             rules.general.parachute_shp.as_deref()
         } else {
             rules

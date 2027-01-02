@@ -292,12 +292,12 @@ fn validate_building_anim_slots(
             .building_art
             .anim_slots()
             .iter()
-            .chain(entity.damage_fires().anim_ids().iter())
+            .chain(entities.damage_fires(owner_id).anim_ids().iter())
             .enumerate()
         {
             let Some(anim_id) = *anim_id else { continue };
             let slot = slot as u8;
-            if entity.category() != EntityCategory::Structure {
+            if !entity.category().is_structure() {
                 return Err(SnapshotRestoreError::InvalidBuildingAnimSlotOwner { owner_id, slot });
             }
             if !anims.contains_shared(anim_id) {
@@ -352,7 +352,7 @@ fn validate_unit_followers(
     // Preserve the independent +6D0 byte, cycles and physically present
     // dead/limbo Units; only class identity and reference resolution apply.
     if (entity.unit_follower().is_some() || entity.is_unit_follower())
-        && entity.category() != EntityCategory::Unit
+        && !entity.category().is_unit()
     {
         return Err(SnapshotRestoreError::InvalidUnitFollowerState {
             object_id: entity_id,
@@ -370,7 +370,7 @@ fn validate_unit_followers(
         )?;
         if entities
             .get(follower_id)
-            .is_none_or(|follower| follower.category() != EntityCategory::Unit)
+            .is_none_or(|follower| !follower.category().is_unit())
         {
             return Err(SnapshotRestoreError::InvalidUnitFollowerState {
                 object_id: entity_id,
@@ -384,11 +384,13 @@ fn validate_unit_followers(
 fn validate_parasite_grapple_anims(
     sim: &Simulation,
     entity_id: u64,
-    entity: &GameEntity,
+    _entity: &GameEntity,
 ) -> Result<(), SnapshotRestoreError> {
     let anims = &sim.substrate.anims;
-    if let Some(anim_id) = entity
-        .parasite()
+    if let Some(anim_id) = sim
+        .substrate
+        .entities
+        .parasite(entity_id)
         .class()
         .and_then(|class| class.grapple_anim())
     {
@@ -422,7 +424,7 @@ fn validate_tesla_charging(
         });
     }
     if !entity.building.tesla_charge.is_default()
-        && entity.category() != EntityCategory::Structure
+        && !entity.category().is_structure()
     {
         return Err(SnapshotRestoreError::InvalidTeslaChargingState {
             object_id: entity_id,
@@ -442,7 +444,7 @@ fn validate_tesla_charging(
         if !seen_chargers.insert(charger)
             || entities
                 .get(charger)
-                .is_none_or(|charger| charger.category() != EntityCategory::Infantry)
+                .is_none_or(|charger| !charger.category().is_infantry())
         {
             return Err(SnapshotRestoreError::InvalidTeslaChargingState {
                 object_id: entity_id,

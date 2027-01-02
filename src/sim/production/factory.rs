@@ -1611,10 +1611,14 @@ impl FactoryEdit<'_> {
         category: ProductionCategory,
         index: usize,
     ) {
-        if let Some(factory) = self
-            .registry
-            .factories
-            .get_mut(&FactoryHolder::House(owner, category))
+        self.remove_queued_at(FactoryHolder::House(owner, category), index);
+    }
+
+    /// Remove one waiting queue entry from any factory holder without
+    /// touching its active product, progress, balance or timers.
+    pub fn remove_queued_at(&mut self, holder: FactoryHolder, index: usize) {
+        if let Some(factory) = self.registry.factories.get_mut(&holder)
+            && index < factory.queue.len()
         {
             factory.queue.remove(index);
         }

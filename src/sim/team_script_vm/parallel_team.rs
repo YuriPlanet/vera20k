@@ -577,7 +577,7 @@ impl TeamPassPrep {
             return None;
         }
         let bucket = self.recruit_buckets.get(&(owner, class))?;
-        let mut out = if class == EntityCategory::Unit {
+        let mut out = if class.is_unit() {
             bucket.get(&slot_type).cloned().unwrap_or_default()
         } else {
             // Infantry and Aircraft weigh every candidate matching ANY entry
@@ -781,7 +781,7 @@ fn prepare_range_into<'a>(
             for (slot, entry) in entries.iter().enumerate() {
                 if entry_short(entry.count, team.slot_counts[slot]) {
                     let class = EntityCategory::from(entry.member_type.category);
-                    if class != EntityCategory::Structure
+                    if !class.is_structure()
                         && !prep.recruit_key_list.contains(&(team.owner, class))
                     {
                         prep.recruit_key_list.push((team.owner, class));
@@ -1710,7 +1710,10 @@ fn leader_refusal(view: &TeamPrepView<'_>, leader: u64, target: u64) -> Option<b
             rules,
             shooter,
             object,
-            &combat_weapon::attacker_facts(shooter, *shooter_mission, object),
+            &combat_weapon::attacker_facts_with_gattling_stage(
+                shooter, *shooter_mission, object,
+                view.entities.gattling(shooter.stable_id()).stage(),
+            ),
             Some(&kind),
             view.entities,
             view.terrain_objects,

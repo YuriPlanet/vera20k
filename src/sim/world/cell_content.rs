@@ -144,6 +144,18 @@ pub fn cell_objects<'w>(
     occupancy.cell_objects(cell.0, cell.1, layer, terrain_objects.members_at(cell))
 }
 
+/// `CellClass::GetContent`'s selected list: the deck list (`+0xE8`) when the
+/// cell has a `BridgeHead` (`+0x140 & 0x100`), otherwise the ground list
+/// (`+0xE4`).
+#[inline]
+fn native_cell_content_layer(bridge_flag: bool) -> MovementLayer {
+    if bridge_flag {
+        MovementLayer::Bridge
+    } else {
+        MovementLayer::Ground
+    }
+}
+
 /// `CellClass::GetContent`: the deck list (`+0xE8`) when the cell has a
 /// `BridgeHead` (`+0x140 & 0x100`), otherwise the ground list (`+0xE4`).
 pub(crate) fn native_cell_content<'w>(
@@ -152,12 +164,27 @@ pub(crate) fn native_cell_content<'w>(
     terrain: Option<&'w ResolvedTerrainGrid>,
     cell: (u16, u16),
 ) -> impl Iterator<Item = CellObjectMember> + 'w {
-    let layer = if cell_has_bridge_head(terrain, cell) {
-        MovementLayer::Bridge
-    } else {
-        MovementLayer::Ground
-    };
+    let layer = native_cell_content_layer(cell_has_bridge_head(terrain, cell));
     cell_objects(occupancy, terrain_objects, cell, layer)
+}
+
+/// Whether `native_cell_content`'s list holds a Techno. Terrain members are
+/// omitted because they never produce [`CellObjectMember::Entity`], and
+/// `GetContent`'s layer choice comes from the same structural bridge flag
+/// [`native_cell_content`] reads.
+pub(crate) fn native_cell_has_techno_content(
+    occupancy: &OccupancyGrid,
+    bridge_flag: bool,
+    cell: (u16, u16),
+) -> bool {
+    occupancy
+        .cell_objects(
+            cell.0,
+            cell.1,
+            native_cell_content_layer(bridge_flag),
+            std::iter::empty(),
+        )
+        .any(|member| matches!(member, CellObjectMember::Entity(_)))
 }
 
 /// `CellClass::ContainsBridge`: the cell's `BridgeHead` flag.
@@ -213,8 +240,10 @@ pub fn cell_object_list_location(
             // Object+30 links the list the object's Mark put it in, which
             // follows the object's own layer query, not its path layer:
             // a landed Jumpjet is listed on the ground.
-            let layer = occupancy.listed_layer(cell.0, cell.1, id)?;
-            status.cell_marked().then_some((cell, layer))
+            match occupancy.listed_layer(cell.0, cell.1, id) {
+                Some(layer) => status.cell_marked().then_some((cell, layer)),
+                None => occupancy.expired_list(id),
+            }
         }
         CellObjectMember::Terrain(id) => {
             let terrain = terrain_objects.objects().get(&id)?;
@@ -251,7 +280,8 @@ impl Simulation {
 }
 
 /// Read Object+30 at the caller's before/after-hit continuation. Movement
-/// replaces the link; a found removal clears it. Never retain a snapshot
+/// replaces the link; a found removal clears it, and a casualty its
+/// predecessor links past keeps it. Never retain a snapshot
 /// of all targets across a synchronous receiver.
 pub fn next_cell_object(
     playfield_bounds: Option<PlayfieldBounds>,
@@ -286,7 +316,11 @@ pub fn next_cell_object(
             .first_building_on_layer(cell.0, cell.1, layer)
             .map(CellObjectMember::Entity);
     }
-    let mut members = cell_objects(occupancy, terrain_objects, cell, layer);
-    members.find(|candidate| *candidate == object)?;
-    members.next()
+    occupancy.next_member(
+        cell.0,
+        cell.1,
+        layer,
+        terrain_objects.members_at(cell),
+        object,
+    )
 }

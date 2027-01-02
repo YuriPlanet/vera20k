@@ -122,6 +122,7 @@ pub struct SkirmishShellState {
     /// right panel rather than large under the player rows.
     panel_map: bool,
     selected_mode_allies_allowed: bool,
+    build_off_ally_locked: bool,
     selected_mode_must_ally: bool,
     /// Whether the selected mode's class admits observers.
     selected_mode_observers_allowed: bool,
@@ -147,6 +148,7 @@ pub struct SkirmishShellState {
     copilots: Vec<String>,
     /// VERA: currently selected co-pilot file name (empty = Off).
     selected_copilot: String,
+    automation_allowed: bool,
     /// Resolved menu visibility for Skirmish Setup and Skirmish Game Options.
     menu_plan: crate::util::play_profiles::MenuPlan,
 }
@@ -480,9 +482,14 @@ impl SkirmishShellState {
             .map(|choice| choice.label.as_str())
     }
 
-    pub fn set_copilots(&mut self, files: Vec<String>, selected: String) {
+    pub fn set_copilots(&mut self, files: Vec<String>, selected: String, automation_allowed: bool) {
         self.copilots = files;
         self.selected_copilot = selected;
+        self.automation_allowed = automation_allowed;
+    }
+
+    pub fn automation_allowed(&self) -> bool {
+        self.automation_allowed
     }
 
     pub fn set_selected_copilot(&mut self, selected: String) {
@@ -493,27 +500,19 @@ impl SkirmishShellState {
         &self.selected_copilot
     }
 
-    /// Discovered co-pilot files plus any saved selection whose file is currently
-    /// absent from `Copilots/`, so the dropdown still shows and can clear it.
+    /// A saved name is not an installed module.
     pub fn copilot_files(&self) -> Vec<&str> {
-        let mut files: Vec<&str> = self.copilots.iter().map(String::as_str).collect();
-        if !self.selected_copilot.is_empty()
-            && !files
-                .iter()
-                .any(|file| file.eq_ignore_ascii_case(&self.selected_copilot))
-        {
-            files.push(self.selected_copilot.as_str());
-        }
-        files
+        self.copilots.iter().map(String::as_str).collect()
     }
 
-    /// Whether player co-pilot UI selectors are currently exposed. Kept off
-    /// while Wasm and `VERA.INI` support remain active.
-    pub const COPILOT_UI_VISIBLE: bool = false;
-
-    /// Player co-pilot UI is currently hidden while Wasm and VERA.INI support remain active.
+    /// Only while a co-pilot can play the next match: one is picked, still
+    /// installed, and allowed to give orders. Options, Extensions sets it up.
     pub fn shows_copilot_menu(&self) -> bool {
-        Self::COPILOT_UI_VISIBLE && (!self.copilots.is_empty() || !self.selected_copilot.is_empty())
+        self.automation_allowed
+            && self
+                .copilots
+                .iter()
+                .any(|file| file.eq_ignore_ascii_case(&self.selected_copilot))
     }
 
     pub fn menu_plan(&self) -> crate::util::play_profiles::MenuPlan {
@@ -590,7 +589,9 @@ impl SkirmishShellState {
             SkirmishCheckboxId::McvRepacks0x693 => self.mcv_redeploy,
             SkirmishCheckboxId::CratesAppear0x696 => self.crates,
             SkirmishCheckboxId::SuperWeapons0x69a => self.super_weapons,
-            SkirmishCheckboxId::BuildOffAlly0x69d => self.build_off_ally,
+            SkirmishCheckboxId::BuildOffAlly0x69d => {
+                self.build_off_ally && !self.build_off_ally_locked
+            }
         }
     }
 
@@ -607,7 +608,11 @@ impl SkirmishShellState {
             SkirmishCheckboxId::McvRepacks0x693 => self.mcv_redeploy = on,
             SkirmishCheckboxId::CratesAppear0x696 => self.crates = on,
             SkirmishCheckboxId::SuperWeapons0x69a => self.super_weapons = on,
-            SkirmishCheckboxId::BuildOffAlly0x69d => self.build_off_ally = on,
+            SkirmishCheckboxId::BuildOffAlly0x69d => {
+                if !self.build_off_ally_locked {
+                    self.build_off_ally = on;
+                }
+            }
         }
     }
 
@@ -707,6 +712,7 @@ pub enum SkirmishComboItem {
     CustomizeProfiles,
     /// Turn the local co-pilot module off.
     CopilotOff,
+    CopilotAutomation(bool),
     /// One co-pilot entry in the Skirmish Co-pilot switcher (`index` into `copilot_files()`).
     CopilotChoice(usize),
 }

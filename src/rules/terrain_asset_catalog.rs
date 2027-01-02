@@ -21,6 +21,10 @@ use crate::rules::terrain_object_type::TerrainObjectType;
 pub enum TerrainAssetLoadPhase {
     #[default]
     Fresh,
+    /// Match the incoming save before applying any updates on load.
+    /// Terrain images follow the saved path in both load passes.
+    VerifySaved,
+    /// Rebuild the playable world after validating a save.
     Saved,
 }
 

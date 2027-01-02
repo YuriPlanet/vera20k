@@ -33,7 +33,7 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::teams::TeamRoster;
@@ -56,7 +56,7 @@ use crate::sim::world::owner_is_human;
 /// infantryman: the Foot tail (0x004D965D) dispatches to the active
 /// locomotor supplied by the type or a temporary controller.
 fn represented_infantry_destination(actor: &crate::sim::game_entity::GameEntity) -> bool {
-    actor.category() == crate::map::entities::EntityCategory::Infantry
+    actor.category().is_infantry()
         && actor
             .locomotor
             .as_ref()
@@ -316,15 +316,16 @@ impl Simulation {
     ///
     /// [`null_start_direction`]: super::scatter_cell::null_start_direction
     ///
-    /// Answers whether the immediate Process changed bridge state.
+    /// Without `process_now` the locomotor waits for the man's next turn.
     pub(super) fn infantry_scatter_null(
         &mut self,
         id: u64,
         flags: ScatterFlags,
+        process_now: bool,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<bool, String> {
+    ) -> Result<(), String> {
         let admitted = infantry_scatter_admitted(
             self.playfield_bounds(),
             self.playfield_size_height(),
@@ -354,7 +355,7 @@ impl Simulation {
         );
         self.apply_call_follow_ups(rules, frame_effects);
         if !admitted? {
-            return Ok(false);
+            return Ok(());
         }
         let infantry = self
             .substrate
@@ -391,7 +392,7 @@ impl Simulation {
                 cell,
                 rules,
                 registry,
-                true,
+                process_now,
                 frame_effects,
             );
         }
@@ -418,7 +419,7 @@ impl Simulation {
             rules,
         )?
         else {
-            return Ok(false);
+            return Ok(());
         };
         if let Some((infantry, mut hot)) = self.substrate.entities.hot_slot_mut(id) {
             crate::sim::mission::authority::queue_entity_mission_deferred(
@@ -591,7 +592,7 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         process_now: bool,
         frame_effects: &mut FrameEffects<'_>,
-    ) -> Result<bool, String> {
+    ) -> Result<(), String> {
         let infantry = self
             .substrate
             .entities
@@ -611,30 +612,29 @@ impl Simulation {
                 Some(LocomotorKind::Walk | LocomotorKind::Teleport | LocomotorKind::Jumpjet)
             )
         {
-            return Ok(false);
+            return Ok(());
         }
         // 0x0051D478 is an immediate locomotor invocation, without another
         // object AI, mission timer, global animation tick or frame-tail
         // deletion.
         #[cfg(any(test, feature = "test-support"))]
         if answered_process::answer(id) {
-            return Ok(false);
+            return Ok(());
         }
         if kind == Some(LocomotorKind::Walk) && self.path_grid().is_none() {
             return Err(String::from("Scatter Process requires navigation"));
         }
-        let outcome = self
-            .process_active_locomotor(
-                id,
-                rules,
-                &mut crate::sim::world::ObjectAiCtx {
-                    overlay_registry: registry,
-                    effects: frame_effects.reborrow(),
-                    ..Default::default()
-                },
-            )
-            .map_err(|error| format!("Scatter Process failed: {error:?}"))?;
-        Ok(outcome.bridge_state_changed())
+        self.process_active_locomotor_now(
+            id,
+            rules,
+            &mut crate::sim::world::ObjectAiCtx {
+                overlay_registry: registry,
+                effects: frame_effects.reborrow(),
+                ..Default::default()
+            },
+        )
+        .map_err(|error| format!("Scatter Process failed: {error:?}"))?;
+        Ok(())
     }
 }
 
@@ -1031,6 +1031,7 @@ impl Simulation {
                 &self.substrate.occupancy,
                 &mut self.substrate.entities,
                 &self.substrate.miners,
+                &mut self.substrate.call_follow_ups,
                 &self.substrate.voxel_anims,
                 &self.interner,
                 &self.terrain_objects,
@@ -1116,6 +1117,7 @@ impl Simulation {
                     self.map.resolved_terrain.as_ref(),
                     Some((rules, &self.interner)),
                 )?;
+                self.teleport_unlimbo_scatter(id, point, rules, frame_effects);
                 let accepted = teleport_move_to(
                     self.playfield_bounds(),
                     self.playfield_size_height(),

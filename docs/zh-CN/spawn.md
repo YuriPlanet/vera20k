@@ -151,11 +151,14 @@ vera20k --generate-map (--code <VR1-…> | --sed <file>) --output <map-file> [--
 | `NumPlayers` | 2 至 120；超过 30 人的地图仅能离线游玩 |
 | `Seed` | 0 至 65535；必填 |
 | `MapType` | 0 群岛、1 大陆、2 团队大陆、3 内陆、4 山地 |
-| `Theater` | 0 温带、1 雪地 |
+| `Theater` | 0 温带、1 雪地、2 都市、3 沙漠 |
 | `VeraFair` | `yes` 表示公平起始 |
 | `Ruggedness`, `WaterAmount`, `Tiberium`, `TiberiumLayout`, `Vegetation`, `Resources`, `Time`, `Accessibility`, `RegionSize` | 可选，与对话框的滑块一致 |
+| `VeraUrban`, `UrbanPresence` | `yes` 与 0–100，对应“建筑物”滑块（城市存在感） |
+| `VeraTechBuildings`, `VeraDerelicts`, `VeraDamage`, `VeraCivilians`, `VeraAnimals`, `VeraWild` | 可选，0–100，与“中立”页滑块一致 |
+| `VeraOreVariant`, `VeraTownVariant`, `VeraTownStyle`, `VeraCountryside`, `VeraLandmark`, `VeraFences`, `VeraRoads`, `VeraRuins`, `VeraBaseRoom`, `VeraSeaAccess`, `VeraFairTech`, `VeraCentreGems`, `VeraMood` | 可选，与[额外项](random-map-extras.md)的选择一致；省略或为 0 即关闭或原始 |
 
-超出范围的数字会像对话框那样被限制。其他地形、城市存在感（`VeraUrban`）和[额外项](random-map-extras.md)目前会被拒绝，无法安置所有玩家的地图也会被拒绝。生成使用与探测相同的默认模式及其规则。如果该模式不允许随机地图，生成会报告模式 ID 并拒绝请求。
+超出范围的数字会像对话框那样被限制。0 至 3 之外的气候，以及无法安置所有玩家的地图会被拒绝。对话框提供的全部选项与额外项都按相同含义接受；生成不会读取 Ares 的“城市区域”复选框，因为选项来自共享代码而非 Ares。生成使用与探测相同的默认模式及其规则。如果该模式不允许随机地图，生成会报告模式 ID 并拒绝请求。
 
 它把地图写入 `--output`，只有新文件完整后才替换该文件：一张名为 `Random Map <seed>` 的多人地图，带预览和起始标头。随后打印
 
@@ -199,7 +202,9 @@ Cursor=4096      ; where the launcher stopped reading the session's events
 
 `Cursor` 是启动器在该会话中读到的最后一个大厅事件。游戏从它之后继续读取，因此既不会重放启动器的事件，也不会请求大厅已不再保留的事件。省略时为 0，与以前相同；它不能与 `ResumeCursor` 同时出现，返回的游戏改从后者之后读取。
 
-游戏的大厅命令在它随机抽取的前缀下携带 `request_id`，因此永远不会与同一会话中启动器或其他游戏的命令重复（大厅对重复的 ID 只作应答而不执行，或予以拒绝）。如果大厅丢失了会话的事件历史，游戏会停止使用该会话，并把它留给启动器，而不会注销它。它的 `finish` 还会说明是否所有对手都已离开（`opponents_left`），供启动器自己的游戏服务使用；大厅会拒绝该字段，游戏随后会不带它再次发送 `finish`。
+如果另一名玩家在本游戏载入对局期间结束了它，游戏会在对话框中告知其玩家。玩家按“确定”后（最迟 15 秒后），游戏发送 `finish`，并以结果 `disconnected` 退出。已载入完毕、正在等待其他人的游戏则在对局自身的对话框中告知，并等待玩家按“确定”。
+
+游戏的大厅命令在它随机抽取的前缀下携带 `request_id`，因此永远不会与同一会话中启动器或其他游戏的命令重复（大厅对重复的 ID 只作应答而不执行，或予以拒绝）。如果大厅丢失了会话的事件历史，游戏会停止使用该会话，并把它留给启动器，而不会注销它。带有 `Room` 时，它的 `finish` 携带实际进行过的对局的 [`network_quality`](lobby-protocol.md) 报告，与 `spawn_result.json` 中的相同。没有 `Room` 时（供启动器自己的游戏服务使用），`finish` 改为说明是否所有对手都已离开（`opponents_left`）；若服务拒绝该字段，游戏会不带它再次发送同一 `finish`。
 
 探测房间可得知游戏将向它报告什么：
 

@@ -1,13 +1,13 @@
 //! Entry-layer driver for [`super::narrative_sync::NarrativeSync`]: coordinates
-//! fullscreen/radar movies, scenario pause ingress, campaign control packets,
-//! and timeout teardown.
+//! fullscreen/radar movies, scenario pause ingress and campaign control packets.
 
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::state::FrontendState;
 use crate::app::lan_service::CampaignControlSend;
-use crate::app::match_runtime::narrative_sync::{Clip, HostRelease, enabled};
+use crate::app::match_runtime::narrative_sync::{Clip, HoldNow, HoldStep, Point, enabled};
+use crate::app::match_runtime::session::CampaignQuorum;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
@@ -18,8 +18,6 @@ use crate::app::{App, AppState, GameScreen, PlatformState};
 use crate::net::lan_messages::extended_setup::campaign::Signal;
 use crate::net::live_commands::NarrativeHold;
 use crate::sim::replay::ScenarioPauseInput;
-
-use super::network_match;
 
 pub(crate) fn owns_fullscreen(
     movie_player: &MoviePlayer<MovieReturn>,
@@ -55,6 +53,14 @@ pub(crate) fn service(state: &mut AppState, wall_ms: u64) {
     {
         return;
     }
+    let quorum = crate::app::lan_service::campaign_quorum(
+        state.match_state.lan_service.as_ref(),
+        state.match_state.live_network.as_ref(),
+        &state.match_state.session,
+    );
+    if let Some(quorum) = &quorum {
+        tell_returned_players(&mut state.match_state, quorum, wall_ms);
+    }
     let Some(runtime) = state.match_state.sim_runtime.runtime() else {
         return;
     };
@@ -74,18 +80,14 @@ pub(crate) fn service(state: &mut AppState, wall_ms: u64) {
     }
     let sync = state.match_state.match_presentation.effects_mut().narrative_sync_mut();
     if sync.barrier().is_none() && (timed || chrono || sync.has_clips()) {
-        let session = &state.match_state.session;
-        let movie_pause = sync.start_barrier(
-            tick,
-            session.network_connected_source_indices().to_vec(),
-            wall_ms,
-            timed,
-        );
-        if !session.local_connection_watches()
+        let movie_pause = sync.start_barrier(tick, timed);
+        // A hold the others have left must not stop the clock again.
+        if !sync.at_released_hold()
+            && let Some(quorum) = &quorum
             && let Some(live) = state.match_state.live_network.as_mut()
         {
-            live.set_narrative_hold(Some(if session.host() {
-                NarrativeHold::Host
+            live.set_narrative_hold(Some(if quorum.leads() {
+                NarrativeHold::Lead
             } else {
                 NarrativeHold::Player
             }));
@@ -145,33 +147,78 @@ pub(crate) fn service(state: &mut AppState, wall_ms: u64) {
             super::sim_tick_driver::apply_chrono_screen_step(state);
         }
     }
-    if state.match_state.session.local_connection_watches() {
+    let over = if let Some(quorum) = &quorum {
+        if !state
+            .match_state
+            .match_presentation
+            .effects()
+            .narrative_sync()
+            .at_released_hold()
+        {
+            play_next_clip(state);
+        }
+        let playing = state.movie_player.is_playing();
+        finish_or_wait(&mut state.match_state, quorum, playing, chrono, wall_ms)
+    } else {
         // A viewer projects the same services at this boundary, while the
         // ordered stream supplies the live relay hold and resume markers.
-        if !chrono {
-            let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            );
-            release(
-                &mut state.platform,
-                &state.renderer,
-                &state.diag,
-                &state.frontend,
-                &mut state.match_state,
-                rules_source,
-                &state.shell_rules,
-                &state.process_assets,
-                &state.strings,
-                &mut state.audio,
-                &state.settings,
-                wall_ms,
-            );
-        }
+        !chrono
+    };
+    if !over {
         return;
     }
-    play_next_clip(state);
-    finish_or_wait(state, chrono, wall_ms);
+    // The others may have gone on while a clip still plays here.
+    App::fullscreen_movie(state, crate::app::shell_driver::MovieStep::Finish);
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.chrome.shell_route(),
+        state.frontend.chrome.screen(),
+    );
+    release(
+        &mut state.platform,
+        &state.renderer,
+        &state.diag,
+        &state.frontend,
+        &mut state.match_state,
+        rules_source,
+        &state.shell_rules,
+        &state.process_assets,
+        &state.strings,
+        &mut state.audio,
+        &state.settings,
+        wall_ms,
+    );
+}
+
+/// A player this game had stopped waiting for is heard again: tell them which
+/// hold was over last, so that they need not sit through it and those before.
+fn tell_returned_players(match_state: &mut MatchState, quorum: &CampaignQuorum, wall_ms: u64) {
+    let live = match_state.live_network.as_ref();
+    let sync = match_state
+        .match_presentation
+        .effects_mut()
+        .narrative_sync_mut();
+    let returned = sync.returned(
+        match_state.session.network_connected_source_indices(),
+        &quorum.awaited,
+        |batch| live.is_some_and(|live| live.global().batch_delivered(batch)),
+        wall_ms,
+    );
+    let Some(signal) = sync.go_on() else {
+        return;
+    };
+    for source in returned {
+        if let Some(CampaignControlSend::Queued(batch)) =
+            crate::app::lan_service::send_campaign_control(
+                match_state.lan_service.as_mut(),
+                match_state.live_network.as_mut(),
+                &match_state.session,
+                &[source],
+                signal,
+            )
+        {
+            sync.confirm_told(source, batch, wall_ms);
+        }
+    }
 }
 
 fn play_next_clip(state: &mut AppState) {
@@ -221,190 +268,71 @@ fn play_next_clip(state: &mut AppState) {
     }
 }
 
-fn finish_or_wait(state: &mut AppState, chrono: bool, wall_ms: u64) {
-    let host_source = crate::app::lan_service::campaign_host_source(
-        state.match_state.lan_service.as_ref(),
-        &state.match_state.session,
-    );
-    let session = &state.match_state.session;
-    let Some(local) = network_match::local_source(session) else {
-        return;
-    };
-    let playing = session.network_connected_source_indices();
-    let presentation = &mut state.match_state.match_presentation;
-    let (sync, scenario_pause) = presentation.effects_mut().narrative_and_pause_mut();
+/// Tells the others what this game has to say about its hold, and returns
+/// whether the hold is over here.
+fn finish_or_wait(
+    match_state: &mut MatchState,
+    quorum: &CampaignQuorum,
+    movie_playing: bool,
+    chrono: bool,
+    wall_ms: u64,
+) -> bool {
+    let live = match_state.live_network.as_ref();
+    let (sync, scenario_pause) = match_state
+        .match_presentation
+        .effects_mut()
+        .narrative_and_pause_mut();
     let Some(barrier) = sync.barrier() else {
-        return;
+        return false;
     };
-    let point = barrier.point;
-    let deadline_ms = barrier.deadline_ms;
-    let timed = barrier.timed;
-    let sent_ready = barrier.sent_ready;
-    let playing_mismatch = playing != barrier.playing_sources;
-    let host = session.host();
-    let peers: Vec<_> = playing
-        .iter()
-        .copied()
-        .filter(|&source| source != local)
-        .collect();
-    if sync.is_aborted(point) || wall_ms >= deadline_ms || playing_mismatch {
-        if host {
-            let _ = crate::app::lan_service::send_campaign_control(
-                state.match_state.lan_service.as_mut(),
-                state.match_state.live_network.as_mut(),
-                &state.match_state.session,
-                &peers,
-                Signal::NarrativeAbort {
-                    boundary: point.boundary,
-                    tick: point.tick,
-                },
-            );
-        }
-        App::fullscreen_movie(state, crate::app::shell_driver::MovieStep::Finish);
-        App::return_disconnected_to_main_menu(state);
-        crate::app::shell_main_menu::open_shell_notice(
-            &state.platform.window,
-            &state.renderer,
-            &mut state.shell_art,
-            &mut state.frontend.main_menu,
-            &mut state.dialogs,
-            &state.process_assets,
-            &state.strings,
-            &state.settings,
-            crate::i18n::tr("VERA:CampaignNarrativeTimeout"),
-        );
-        return;
-    }
-    let ready = !state.movie_player.is_playing()
+    let ready = !movie_playing
         && !sync.has_clips()
         && !sync.radar_playing()
         && !chrono
-        && (!timed || scenario_pause.elapsed(wall_ms));
-    if ready && !sent_ready {
-        let sent = if host {
-            sync.record_ready(local, point, playing);
-            true
-        } else if let Some(host_source) = host_source {
-            crate::app::lan_service::send_campaign_control(
-                state.match_state.lan_service.as_mut(),
-                state.match_state.live_network.as_mut(),
-                &state.match_state.session,
-                &[host_source],
-                Signal::NarrativeReady {
-                    boundary: point.boundary,
-                    tick: point.tick,
-                },
-            )
-            .is_some()
-        } else {
-            false
-        };
-        if let Some(barrier) = state
-            .match_state
-            .match_presentation
-            .effects_mut().narrative_sync_mut()
-            .barrier_mut()
-        {
-            barrier.sent_ready = sent;
-        }
-    }
-    let sync = state.match_state.match_presentation.effects().narrative_sync();
-    if host {
-        let live = state.match_state.live_network.as_ref();
-        let ordered = live.is_some_and(|live| live.uses_sequenced_lockstep());
-        let delivered = sync
-            .barrier()
-            .and_then(|barrier| barrier.release_batch)
+        && (!barrier.timed || scenario_pause.elapsed(wall_ms));
+    // The word to go on should reach the others before the ordered relay
+    // starts sealing again. Direct play has no such clock.
+    let ordered = live.is_some_and(|live| live.uses_sequenced_lockstep());
+    let delivered = !ordered
+        || sync
+            .release_batch()
             .is_some_and(|batch| live.is_some_and(|live| live.global().batch_delivered(batch)));
-        match sync.host_release(delivered) {
-            HostRelease::Wait => {}
-            HostRelease::Complete => {
-                let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
-                );
-                release(
-                    &mut state.platform,
-                    &state.renderer,
-                    &state.diag,
-                    &state.frontend,
-                    &mut state.match_state,
-                    rules_source,
-                    &state.shell_rules,
-                    &state.process_assets,
-                    &state.strings,
-                    &mut state.audio,
-                    &state.settings,
-                    wall_ms,
-                )
-            }
-            HostRelease::Send => {
-                if let Some(CampaignControlSend::Queued(batch)) =
-                    crate::app::lan_service::send_campaign_control(
-                        state.match_state.lan_service.as_mut(),
-                        state.match_state.live_network.as_mut(),
-                        &state.match_state.session,
-                        &peers,
-                        Signal::NarrativeRelease {
-                            boundary: point.boundary,
-                            tick: point.tick,
-                        },
-                    )
-                {
-                    // The reliable Release must reach every playing peer
-                    // before the ordered relay starts sealing again.
-                    if ordered && !peers.is_empty() {
-                        if let Some(barrier) = state
-                            .match_state
-                            .match_presentation
-                            .effects_mut().narrative_sync_mut()
-                            .barrier_mut()
-                        {
-                            barrier.release_batch = Some(batch);
-                        }
-                    } else {
-                        let rules_source = crate::app::shell_rules::RulesSource::of(
-                            state.frontend.chrome.shell_route(),
-                            state.frontend.chrome.screen(),
-                        );
-                        release(
-                            &mut state.platform,
-                            &state.renderer,
-                            &state.diag,
-                            &state.frontend,
-                            &mut state.match_state,
-                            rules_source,
-                            &state.shell_rules,
-                            &state.process_assets,
-                            &state.strings,
-                            &mut state.audio,
-                            &state.settings,
-                            wall_ms,
-                        );
-                    }
-                }
-            }
+    let step = sync.step(&HoldNow {
+        local: quorum.local,
+        awaited: &quorum.awaited,
+        leads: quorum.leads(),
+        ready,
+        chrono,
+        delivered,
+        wall_ms,
+    });
+    let signal = match step {
+        HoldStep::Wait => return false,
+        HoldStep::Pass => return true,
+        HoldStep::TellReady(Point { boundary, tick }) => Signal::NarrativeReady { boundary, tick },
+        HoldStep::TellRelease(Point { boundary, tick }) => {
+            Signal::NarrativeRelease { boundary, tick }
         }
-    } else if ready && sync.is_released(point) {
-        let rules_source = crate::app::shell_rules::RulesSource::of(
-            state.frontend.chrome.shell_route(),
-            state.frontend.chrome.screen(),
-        );
-        release(
-            &mut state.platform,
-            &state.renderer,
-            &state.diag,
-            &state.frontend,
-            &mut state.match_state,
-            rules_source,
-            &state.shell_rules,
-            &state.process_assets,
-            &state.strings,
-            &mut state.audio,
-            &state.settings,
-            wall_ms,
-        );
+    };
+    if let Some(CampaignControlSend::Queued(batch)) = crate::app::lan_service::send_campaign_control(
+        match_state.lan_service.as_mut(),
+        match_state.live_network.as_mut(),
+        &match_state.session,
+        &quorum.peers(),
+        signal,
+    ) {
+        match_state
+            .match_presentation
+            .effects_mut()
+            .narrative_sync_mut()
+            .confirm_sent(step, batch, wall_ms);
+        if matches!(step, HoldStep::TellRelease(_))
+            && let Some(live) = match_state.live_network.as_mut()
+        {
+            live.set_narrative_hold(Some(NarrativeHold::Over));
+        }
     }
+    false
 }
 
 #[allow(clippy::too_many_arguments)]

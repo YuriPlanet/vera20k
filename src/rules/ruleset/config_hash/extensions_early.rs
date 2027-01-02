@@ -11,6 +11,47 @@ use super::super::RuleSet;
 impl RuleSet {
     pub(super) fn hash_early_extension_rules(&self, hasher: &mut StateHasher) {
         if self.kratos {
+            if !self.kratos_attach_effect_types.types().is_empty()
+                || self
+                    .object_list
+                    .iter()
+                    .any(|object| object.kratos_attach_effect().has_non_default_config())
+                || self
+                    .weapon_types
+                    .iter()
+                    .any(|weapon| weapon.kratos_attach_effect.has_non_default_config())
+                || self
+                    .warhead_types
+                    .iter()
+                    .any(|warhead| warhead.kratos_attach_effect.has_non_default_config())
+            {
+                b"kratos-attach-effect-v1".hash(hasher);
+                let state = (
+                    &self.kratos_attach_effect_types,
+                    Self::by_upper_id(
+                        self.object_list
+                            .iter()
+                            .map(|object| (&object.id, object.kratos_attach_effect())),
+                    ),
+                    Self::by_upper_id(
+                        self.weapon_types
+                            .iter()
+                            .map(|weapon| (&weapon.id, &weapon.kratos_attach_effect)),
+                    ),
+                    Self::by_upper_id(
+                        self.warhead_types
+                            .iter()
+                            .map(|warhead| (&warhead.id, &warhead.kratos_attach_effect)),
+                    ),
+                );
+                match serde_json::to_vec(&state) {
+                    Ok(bytes) => bytes.hash(hasher),
+                    Err(error) => {
+                        log::warn!("Kratos AttachEffect rules do not serialize: {error}");
+                        b"unserializable".hash(hasher);
+                    }
+                }
+            }
             b"kratos-anim-damage-globals-v1".hash(hasher);
             self.combat_damage
                 .allow_anim_damage_take_over_by_kratos
@@ -18,6 +59,7 @@ impl RuleSet {
             self.combat_damage
                 .allow_damage_if_debris_hit_water
                 .hash(hasher);
+
             b"kratos-infantry-flh-v1".hash(hasher);
             Self::by_upper_id(
                 self.object_list

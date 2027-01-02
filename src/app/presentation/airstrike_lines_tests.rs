@@ -185,7 +185,13 @@ fn composite_preserves_opaque_beam_order_and_advances_only_the_shared_main_draws
     let mut shades = AirstrikeShades::default();
     for ms in [0, 128] {
         shades.step(&calls, &main.draws(), false);
-        let result = composite(&calls, ms, &shades, view);
+        let result = composite(&calls, ms, &shades, view, |_, _| true);
+        assert!(result.len() > 2);
+        let hidden = composite(&calls, ms, &shades, view, |start, end| {
+            assert_eq!((start, end), (from, to));
+            false
+        });
+        assert_eq!(hidden.as_slice(), &[opaque, opaque]);
         // Phobos's hook at 0x007058F6 resumes past the stock draw at
         // 0x00705905 and draws only its own scale.
         reference.draws().ranged(190, 270);

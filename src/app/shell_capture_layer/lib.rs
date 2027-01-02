@@ -41,12 +41,14 @@ use vera20k_util::util;
 #[path = ".."]
 pub mod app {
     // Lower client layers re-exported internally at their exact `crate::app::...` paths.
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    pub(crate) use vera20k_app_frontend::app::shell_mod_import;
     pub(crate) use vera20k_app_frontend::app::{
-        persistence, shell_campaign, shell_load_saved_game, shell_main_menu, shell_mods,
-        shell_movies_credits, shell_random_map, shell_saved_seeds, shell_skirmish,
+        persistence, shell_campaign, shell_get_mods, shell_load_saved_game, shell_main_menu,
+        shell_mods, shell_movies_credits, shell_random_map, shell_saved_seeds, shell_skirmish,
     };
     pub(crate) use vera20k_app_leaf::app::{
-        PlatformState, audio_runtime, cheat_panel, config, maps, mods, process_assets,
+        PlatformState, audio_runtime, cheat_panel, config, maps, mod_library, mods, process_assets,
         process_exit, process_random, recent_replays, renderer_state, saved_games_page,
         scenario_catalog, shell_route, shell_rules, strings, ui_sound,
     };

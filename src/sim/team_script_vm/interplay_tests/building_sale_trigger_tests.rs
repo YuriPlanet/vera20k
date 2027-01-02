@@ -365,7 +365,7 @@ fn stock_all01_spy_satellite_sale_reshrouds_then_reveals_waypoint() {
         ),
         Some(750)
     );
-    assert!(crate::sim::production::can_sell_building(sim, rules, id));
+    assert!(sim.can_sell_building(rules, id));
 
     // Supply only prior exploration. Select outside current friendly sight and
     // well beyond action18's waypoint reveal, before Map::Reveal touches cells.

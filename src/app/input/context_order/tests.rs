@@ -24,10 +24,8 @@ fn an_all_berserk_click_follows_the_best_objects_class() {
         let id = sim
             .spawn_object(kind, "Americans", rx, 5, 0, &rules)
             .unwrap();
-        sim.entity_mut_for_test(id)
-            .unwrap()
-            .berserk_mut()
-            .set_active_for_test(berserk);
+        sim.entities_mut_for_test()
+            .set_berserk_for_test(id, crate::sim::combat::BerserkState::for_test(berserk, 0));
         id
     };
     let gi = spawn("GI", 3, true);
@@ -606,13 +604,13 @@ fn represented_infantry_controllability_gates_match_native_hut_clicks() {
                 ));
         }
         if gates["paralysis_start"].is_number() {
-            sim.entity_mut_for_test(engineer)
-                .unwrap()
-                .parasite_mut()
-                .set_paralysis_for_test(CdTimer::from_raw(
+            sim.entities_mut_for_test().set_paralysis_for_test(
+                engineer,
+                CdTimer::from_raw(
                     gates["paralysis_start"].as_i64().unwrap() as i32,
                     gates["paralysis_duration"].as_i64().unwrap() as i32,
-                ));
+                ),
+            );
         }
         if gates["warp_out"] == true {
             let (entity, status) = sim

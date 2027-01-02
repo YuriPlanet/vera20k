@@ -582,7 +582,8 @@ pub trait BounceTerrain {
     /// `CellClass+0x11B`, the cell's height level. Only the difference between
     /// the pre- and post-move cells is read.
     fn cell_height_level(&self, coord: IVec3) -> i32;
-    /// The cell's ramp index, which selects the reflection matrix.
+    /// The cell's ramp index (`voxel_slope::ramp_row`), which selects the
+    /// reflection matrix.
     fn ramp(&self, coord: IVec3) -> u8;
     /// Bounce439FF1/4848B0: independently select the post-snap Cell and query
     /// its cliff direction against the previous world coordinate. None is the

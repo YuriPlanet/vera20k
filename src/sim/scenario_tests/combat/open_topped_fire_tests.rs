@@ -390,6 +390,16 @@ fn retail_dustbowl_battle_fortress_rider_walks_in_and_stays_put() {
     let mut fortress = retail_dustbowl_battle_fortress_boarded(0);
     let (x, y) = fortress.cell;
     let bfrt = fortress.bfrt;
+    // The map's own objects can hold infantry sub-cells here before the GI
+    // exists: an ore tree fills the ones at the western edge.
+    let near = move || (x - 3..=x + 1).flat_map(move |cx| (y - 1..=y + 3).map(move |cy| (cx, cy)));
+    let infantry_bits = |fortress: &Fortress| -> Vec<((u16, u16), u8)> {
+        let occupation = &fortress.scenario.sim().test_parts().substrate.raw_cell_occupation;
+        near()
+            .map(|(cx, cy)| ((cx, cy), occupation.ground_bits(cx, cy) & 0x1F))
+            .collect()
+    };
+    let before = infantry_bits(&fortress);
     let gi = {
         let crate::sim::runtime::SimRuntime {
             simulation: sim,
@@ -462,19 +472,17 @@ fn retail_dustbowl_battle_fortress_rider_walks_in_and_stays_put() {
             rider.passenger_role().open_transport_id(),
             Some(transport.stable_id())
         );
-        for cx in x - 3..=x + 1 {
-            for cy in y - 1..=y + 3 {
-                assert!(
-                    !sim.test_parts().substrate.occupancy.contains_entity(cx, cy, gi),
-                    "frame {frame}: the rider is listed in ({cx}, {cy})"
-                );
-                assert_eq!(
-                    sim.test_parts().substrate.raw_cell_occupation.ground_bits(cx, cy) & 0x1F,
-                    0,
-                    "frame {frame}: infantry occupation left at ({cx}, {cy})"
-                );
-            }
+        for (cx, cy) in near() {
+            assert!(
+                !sim.test_parts().substrate.occupancy.contains_entity(cx, cy, gi),
+                "frame {frame}: the rider is listed in ({cx}, {cy})"
+            );
         }
+        assert_eq!(
+            infantry_bits(&fortress),
+            before,
+            "frame {frame}: the rider left infantry occupation behind"
+        );
     }
 }
 

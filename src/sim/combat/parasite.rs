@@ -80,7 +80,9 @@ use crate::sim::components::{AnimClassSpawnDescriptor, DriveCoord};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::ext_modules::module_target_before;
-use crate::sim::find_nearby_cell::techno_nearby_location;
+use crate::sim::find_nearby_cell::{
+    NearbyArgs, NearbyFootprint, PassabilityArgs, nearby_passable_cell, techno_nearby_location,
+};
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::{InternedId, StringInterner};
@@ -90,7 +92,7 @@ use crate::sim::movement::{ground_pose, target_cell_coord};
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
@@ -144,7 +146,7 @@ pub(crate) fn type_allocates_parasite(
     category: EntityCategory,
     veterancy: u16,
 ) -> bool {
-    category != EntityCategory::Structure
+    !category.is_structure()
         && weapon_zero(rules, object, veterancy)
             .and_then(|weapon| rules.weapon_warhead(weapon))
             .is_some_and(|warhead| warhead.parasite)
@@ -161,7 +163,7 @@ fn weapon_zero<'r>(
 /// `CanInfect @ 0x0062A8E0` for AttachTo, through the same
 /// [`ParasiteVictimFacts`](super::combat_weapon::ParasiteVictimFacts)
 /// GetFireError reads.
-pub(crate) fn parasite_can_infect(
+pub fn parasite_can_infect(
     entities: &EntityStore,
     interner: &StringInterner,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -175,6 +177,14 @@ pub(crate) fn parasite_can_infect(
     else {
         return false;
     };
+    if victim_entity
+        .kratos_ae_stats()
+        .immune
+        .as_ref()
+        .is_some_and(|immune| immune.parasite)
+    {
+        return false;
+    }
     let naval_owner = entities
         .get(owner)
         .and_then(|o| interner.object_type(o.type_ref(), rules))
@@ -185,6 +195,7 @@ pub(crate) fn parasite_can_infect(
         victim_core.health(),
         victim_object,
         terrain,
+        entities.parasite(victim_entity.stable_id()).eater(),
     )
     .admits(naval_owner)
 }
@@ -256,10 +267,7 @@ impl Simulation {
 /// visit (`0x0062A9D8`). `false` for an owner without a ParasiteClass.
 fn begin_attach(entities: &mut EntityStore, frame: u32, owner: u64) -> bool {
     clear_grapple(entities, owner);
-    let Some(state) = entities
-        .get_mut(owner)
-        .and_then(|owner| owner.parasite_class_mut())
-    else {
+    let Some(state) = entities.parasite_class_mut(owner) else {
         return false;
     };
     state.arm_damage_timer(frame, 0);
@@ -268,14 +276,11 @@ fn begin_attach(entities: &mut EntityStore, frame: u32, owner: u64) -> bool {
 
 /// The two links of an attached pair: Foot+694 and Parasite.Victim.
 fn link_parasite(entities: &mut EntityStore, owner: u64, victim: u64) {
-    let victim_entity = entities.get_mut(victim).unwrap();
+    let (victim_entity, parasite) = entities.with_entity_and_parasite(victim).unwrap();
     // The eater is a holding any expiry reaches (the pointer-expiry index).
     let _ = victim_entity.note_names();
-    victim_entity.parasite_mut().attach_eater(owner);
-    if let Some(state) = entities
-        .get_mut(owner)
-        .and_then(|owner| owner.parasite_class_mut())
-    {
+    parasite.attach_eater(owner);
+    if let Some(state) = entities.parasite_class_mut(owner) {
         state.attach_victim(victim);
     }
 }
@@ -366,41 +371,62 @@ impl Simulation {
         // which snaps the body to the direction (`0x006F6DAA`).
         let bracket = matches!(cause, ParasiteRelease::VictimExpired(_))
             .then(|| self.object_placement_scope.open());
-        let placed = place
-            .coords
-            .and_then(|coords| {
-                parasite_unlimbo_request(
-                    self.playfield_bounds(),
-                    &self.substrate.occupancy,
-                    &self.substrate.raw_cell_occupation,
-                    &mut self.substrate.entities,
-                    &self.substrate.slave_managers,
-                    &self.interner,
-                    &self.terrain_objects,
-                    &self.session,
-                    &self.debug_tools,
-                    &self.object_placement_scope,
-                    &mut self.scenario_rng,
-                    &self.fog,
-                    &self.house_alliances,
-                    &*self.team_script_vm,
-                    &self.houses,
-                    &self.map,
-                    &self.ares_firestorm,
-                    owner,
-                    coords,
-                    rules,
-                )
-            })
-            .is_some_and(|request| {
-                let context = UninitContext::new(rules)
-                    .with_effects(effects)
-                    .with_unlimbo_facing(Some(place.facing));
-                matches!(
-                    self.try_reveal_entity_with_context(owner, request, context),
-                    RevealOutcome::Revealed { .. }
-                )
-            });
+        let mut coords = place.coords;
+        // Phobos ParasiteClass_TryInfect_MissBehaviorFix (hook 0x62AA32): a
+        // refused jumper gets one more Unlimbo, at the nearest cell that takes
+        // its type.
+        let mut retry = cause == ParasiteRelease::Refused && rules.phobos();
+        let placed = loop {
+            let placed = coords
+                .and_then(|coords| {
+                    parasite_unlimbo_request(
+                        self.playfield_bounds(),
+                        &self.substrate.occupancy,
+                        &self.substrate.raw_cell_occupation,
+                        &mut self.substrate.entities,
+                        &self.substrate.slave_managers,
+                        &self.interner,
+                        &self.terrain_objects,
+                        &self.session,
+                        &self.debug_tools,
+                        &self.object_placement_scope,
+                        &mut self.scenario_rng,
+                        &self.fog,
+                        &self.house_alliances,
+                        &*self.team_script_vm,
+                        &self.houses,
+                        &self.map,
+                        &self.ares_firestorm,
+                        owner,
+                        coords,
+                        rules,
+                    )
+                })
+                .is_some_and(|request| {
+                    let context = UninitContext::new(rules)
+                        .with_effects(effects)
+                        .with_unlimbo_facing(Some(place.facing));
+                    matches!(
+                        self.try_reveal_entity_with_context(owner, request, context),
+                        RevealOutcome::Revealed { .. }
+                    )
+                });
+            if placed || !retry {
+                break placed;
+            }
+            retry = false;
+            coords = plan_missed_jump_retry(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &mut self.substrate,
+                &self.interner,
+                &self.terrain_objects,
+                &self.map,
+                frame,
+                owner,
+                rules,
+            );
+        };
         if let Some(bracket) = bracket {
             self.object_placement_scope.close(bracket);
         }
@@ -452,13 +478,30 @@ impl Simulation {
             // (`0x0062A3D4`) also clear the archive target; the AttachTo
             // refusal (`0x0062AA96..0x0062AAC9`) keeps it.
             if !mega_mission(&self.substrate.entities, owner).is_attack_move() {
-                let changed = drop_target(
+                let (changed, assigned) = drop_target(
                     &mut self.substrate.entities,
                     &self.trigger_runtime,
                     owner,
                     cause != ParasiteRelease::Refused,
                     rules,
                 );
+                if assigned {
+                    crate::sim::combat::gattling::apply_rate_down_target_reset(
+                        &mut self.substrate.entities,
+                        &self.interner,
+                        &self.session,
+                        &self.fog,
+                        &self.house_alliances,
+                        &mut self.sound_events,
+                        &self.houses,
+                        self.map.resolved_terrain.as_ref(),
+                        &self.super_weapons,
+                        &self.terrain_objects,
+                        owner,
+                        rules,
+                        effects,
+                    );
+                }
                 if let Some(event) = changed {
                     self.raise_module_event(rules, effects, event);
                 }
@@ -468,9 +511,9 @@ impl Simulation {
             let registry = Some(rules.overlay_registry());
             crate::sim::world::enter_idle_mode(self, owner, rules, registry, effects);
             if let Some((_, rof)) = place.exit {
-                if let Some(entity) = self.substrate.entities.get_mut(owner) {
+                if let Some(parasite) = self.substrate.entities.parasite_mut(owner) {
                     let duration = rof.wrapping_mul(3);
-                    entity.parasite_mut().arm_paralysis(frame, duration);
+                    parasite.arm_paralysis(frame, duration);
                 }
                 // ExitUnit62A7E0..62A84B, before clearing the victim fields.
                 if let Some(anim) = reset_grapple_progress(&mut self.substrate.entities, owner) {
@@ -492,24 +535,26 @@ impl Simulation {
 }
 
 /// Clear `id`'s Target, and its archive target with `archive`. Answers the
-/// Wasm module `TargetChanged` (`ext_modules::control`) the caller raises.
-#[must_use = "raise it (Simulation::raise_module_event)"]
+/// Wasm module `TargetChanged` (`ext_modules::control`) the caller raises and
+/// whether the bare target store was admitted.
+#[must_use = "raise the event and run the target-set hook"]
 pub(super) fn drop_target(
     entities: &mut EntityStore,
     triggers: &TriggerRuntime,
     id: u64,
     archive: bool,
     rules: &RuleSet,
-) -> Option<ModuleEvent> {
+) -> (Option<ModuleEvent>, bool) {
     let before = module_target_before(entities, triggers, id);
     let mission = entities.mission(id);
+    let mut assigned = false;
     if let (Some(mission), Some((entity, attack_target, passive_scan))) =
         (mission, entities.get_mut_with_target_and_passive_scan(id))
     {
         if archive {
             entity.set_archive_target(None);
         }
-        crate::sim::mission::concrete_effects::represented_assign_target(
+        assigned = crate::sim::mission::concrete_effects::represented_assign_target(
             entity,
             mission,
             attack_target,
@@ -519,7 +564,10 @@ pub(super) fn drop_target(
             rules.keeps_interrupted_burst(),
         );
     }
-    ModuleEvent::target_changed(triggers, entities, id, before)
+    (
+        ModuleEvent::target_changed(triggers, entities, id, before),
+        assigned,
+    )
 }
 
 /// AttachTo refusal `0x0062AA02..0x0062AA2E`: Unlimbo at the centre of the
@@ -531,6 +579,65 @@ fn plan_refusal(entities: &EntityStore, map: &WorldMap, owner: u64) -> Option<Re
         facing: 0,
         air_eject: false,
         exit: None,
+    })
+}
+
+/// Phobos' second place for an owner whose launch cell refuses it (hook
+/// `0x62AA32`): `Find_Nearby_Passable_Cell` from that cell for the owner's
+/// own speed type and movement zone, in any zone. The search skips occupied
+/// cells, so its answer is normally free. Phobos hands Unlimbo a height of 0,
+/// which it raises to the cell's ground. On raised ground that height keeps a
+/// soldier from taking one of the cell's spots: he stands at its centre.
+///
+/// Of a cell with a deck the search tests the deck, of any other the ground,
+/// whichever the owner jumped from. OnBridge follows the cell, which Phobos
+/// leaves alone: kept off the deck it drops the owner at the next cell without
+/// one (`0x004D8D44..0x004D8D53`). It is stored before the Unlimbo, whose Mark
+/// picks the cell's list by it.
+fn plan_missed_jump_retry(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    map: &WorldMap,
+    frame: u32,
+    owner: u64,
+    rules: &RuleSet,
+) -> Option<DriveCoord> {
+    let entity = substrate.entities.get(owner)?;
+    let object = interner.object_type(entity.type_ref(), rules)?;
+    let (x, y) = entity.navigation.neighbor_state().cell();
+    let (x, y) = nearby_passable_cell(
+        playfield_bounds,
+        playfield_size_height,
+        &substrate.occupancy,
+        &substrate.raw_cell_occupation,
+        &substrate.entities,
+        terrain_objects,
+        map.zone_grid.as_ref(),
+        map.path_grid.as_deref(),
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        frame,
+        (i32::from(x), i32::from(y)),
+        NearbyArgs::plain(
+            PassabilityArgs {
+                speed_type: object.speed_type,
+                required_zone_id: None,
+                movement_zone: object.movement_zone,
+                bridge_aware_zone: false,
+            },
+            NearbyFootprint::SINGLE,
+        ),
+    )?;
+    let cell = (x as i16, y as i16);
+    let on_bridge = cell_has_bridge(map.resolved_terrain.as_ref(), cell);
+    let status = substrate.entities.status_mut(owner)?;
+    status.on_bridge_mut().store(on_bridge);
+    Some(DriveCoord {
+        z: 0,
+        ..cell_coords(map, cell)
     })
 }
 
@@ -559,7 +666,7 @@ fn plan_exit(
     rules: &RuleSet,
 ) -> Option<ReleasePlan> {
     let owner_entity = substrate.entities.get(owner)?;
-    let state = owner_entity.parasite().class()?;
+    let state = substrate.entities.parasite(owner).class()?;
     let victim = state.victim()?;
     let owner_object = interner.object_type(owner_entity.type_ref(), rules)?;
     let naval = owner_object.naval;
@@ -685,15 +792,14 @@ fn plan_expiry(
     expired: u64,
     rules: &RuleSet,
 ) -> Option<ReleasePlan> {
-    let owner_entity = substrate.entities.get(owner)?;
-    let state = owner_entity.parasite().class()?;
+    let state = substrate.entities.parasite(owner).class()?;
     let victim = state.victim().filter(|&victim| victim == expired)?;
     // NPatch NPExt item 26 (#2957): a parasite whose victim dies in
     // flight releases at the victim's air coordinate and crashes.
     let air_eject = npatch_air_eject(&substrate.entities, interner, map, victim, rules);
     // Owner vtable +0x160 (0x0041BF40): Iron Curtain protects it here.
     let owner_protected = crate::sim::superweapon::invulnerability::is_invulnerable(
-        owner_entity.invulnerability(),
+        substrate.entities.invulnerability(owner).as_ref(),
         frame,
     );
     if state.is_suppressed(frame) && !owner_protected {
@@ -801,15 +907,12 @@ fn parasite_reselect(
     let Some(entity) = entities.get(owner) else {
         return;
     };
-    if !entity.parasite().limbo_reselect()
+    if !entities.parasite(owner).limbo_reselect()
         || !house_is_human_player(session, houses, entity.owner())
     {
         return;
     }
-    if let Some(parasite) = entities
-        .get_mut(owner)
-        .and_then(|entity| entity.parasite_if_stored_mut())
-    {
+    if let Some(parasite) = entities.parasite_if_stored_mut(owner) {
         parasite.clear_limbo_reselect();
     }
     techno_select(
@@ -845,7 +948,7 @@ fn parasite_release_coords(
     let owner_is_unit = substrate
         .entities
         .get(owner)
-        .is_some_and(|o| o.category() == EntityCategory::Unit);
+        .is_some_and(|o| o.category().is_unit());
     let victim_on_bridge = substrate.entities.status_at(victim_slot).on_bridge();
     let terrain = resolved_terrain.as_ref();
     let cells = terrain.map(NativeCellQuery::canonical);
@@ -1009,7 +1112,7 @@ fn parasite_can_place_at_victim(
         None => {
             let naval = owner_object.is_some_and(|o| o.naval);
             if !naval {
-                if owner_entity.is_some_and(|o| o.category() == EntityCategory::Unit)
+                if owner_entity.is_some_and(|o| o.category().is_unit())
                     && terrain_objects
                         .cell_index()
                         .contains_key(&(cell.0 as u16, cell.1 as u16))
@@ -1223,8 +1326,7 @@ pub(crate) fn prepare_limbo_launch(
         super::TargetKind::Cell(..) => None,
     };
     let target_entity = target_id.and_then(|id| entities.get(id));
-    let target_infantry =
-        target_entity.is_some_and(|target| target.category() == EntityCategory::Infantry);
+    let target_infantry = target_entity.is_some_and(|target| target.category().is_infantry());
     // 0x006FF763..0x006FF79C: ReselectIfLimboed memo for a selected firer
     // of a human player's house (IsHumanPlayer 0x0050B6F0, 0x006FF786)
     // jumping an Infantry target.
@@ -1233,11 +1335,7 @@ pub(crate) fn prepare_limbo_launch(
         && house_is_human_player(session, houses, entity.owner())
         && target_infantry;
     if reselect {
-        entities
-            .get_mut(firer)
-            .unwrap()
-            .parasite_mut()
-            .mark_limbo_reselect();
+        entities.parasite_mut(firer).unwrap().mark_limbo_reselect();
     }
     // 0x006FF7A3..0x006FF7E9: a RejoinTeamIfLimboed= Foot jumping an
     // Infantry target remembers its team (+0x434) before the firer's
@@ -1275,13 +1373,16 @@ pub(crate) fn finish_limbo_launch(
         .is_some_and(|warhead| warhead.parasite);
     // 0x006FF809..0x006FF81F: lock a Foot target for 20 frames.
     if parasite
-        && let Some(target) = target_id.and_then(|id| substrate.entities.get_mut(id))
-        && matches!(
-            target.category(),
-            EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
-        )
+        && let Some(target_id) = target_id
+        && substrate.entities.get(target_id).is_some_and(|target| {
+            matches!(
+                target.category(),
+                EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
+            )
+        })
+        && let Some(parasite) = substrate.entities.parasite_mut(target_id)
     {
-        target.parasite_mut().arm_launch_lock(frame);
+        parasite.arm_launch_lock(frame);
     }
     // 0x006FF825..0x006FF86C: the firer's Limbo detached the bullet's
     // Owner, so the bullet is Limboed, re-Constructed (`0x004664C0`) with
@@ -1345,9 +1446,9 @@ impl<'r> ParasiteVisit<'r> {
         host: u64,
         rules: &'r RuleSet,
     ) -> Option<Self> {
-        let owner = entities.get(host)?.parasite().eater()?;
+        let owner = entities.parasite(host).eater()?;
         let owner_entity = entities.get(owner)?;
-        let victim = owner_entity.parasite().class()?.victim()?;
+        let victim = entities.parasite(owner).class()?.victim()?;
         let object = interner.object_type(owner_entity.type_ref(), rules)?;
         let weapon = weapon_zero(rules, object, owner_entity.veterancy.rank())?;
         Some(Self {
@@ -1402,23 +1503,24 @@ impl Bite {
         frame: u32,
         rules: &RuleSet,
     ) -> Option<Self> {
-        let owner = entities.get_mut_if(visit.owner, |owner| {
-            owner
-                .parasite()
-                .class()
-                .is_some_and(|state| state.damage_due(frame))
-        })?;
+        // Peek-gated admission: read the damage timer immutably first,
+        // waking nothing on refusal, then wake once for the write.
+        if !entities
+            .parasite(visit.owner)
+            .class()
+            .is_some_and(|state| state.damage_due(frame))
+        {
+            return None;
+        }
         let warhead = interner.intern(visit.warhead_name);
-        owner
-            .parasite_class_mut()
+        entities
+            .parasite_class_mut(visit.owner)
             .unwrap()
             .arm_damage_timer(frame, visit.weapon.rof);
-        let (victim, hot) = entities.hot_slot_mut(visit.victim)?;
-        victim
-            .parasite_mut()
-            .arm_paralysis(frame, visit.warhead.paralyzes);
+        let (victim, hot, parasite) = entities.hot_slot_with_parasite_mut(visit.victim)?;
+        parasite.arm_paralysis(frame, visit.warhead.paralyzes);
         let category = victim.category();
-        let strange_building = category == EntityCategory::Structure
+        let strange_building = category.is_structure()
             && interner
                 .type_handle(victim.type_ref(), rules)
                 .is_some_and(|handle| rules.object_by_handle(handle).is_1x1_with_undeploy());
@@ -1518,10 +1620,7 @@ fn rock_bitten(
         no_dampen: false,
         has_loaded_voxel: rules.object_has_loaded_voxel(handle),
     };
-    entities
-        .get_mut(victim)
-        .unwrap()
-        .with_rocking_slot(|slot| crate::sim::rocking::apply_rocker_impulse(slot, impulse));
+    entities.apply_rocker_impulse(victim, impulse);
 }
 
 impl Simulation {
@@ -1771,18 +1870,12 @@ pub(crate) fn foot_parasite_expiry(
     rules: &RuleSet,
 ) -> Option<FootParasiteExpiry> {
     let removed = !rules.ares() || removed;
-    let eater = entities.get(listener)?.parasite().eater()?;
+    let eater = entities.parasite(listener).eater()?;
     let health = entities.health(eater).map_or(0, super::Health::current);
     // 0x004D998C..0x004D99A4: an expiring eater that is dead drops the
     // link (the scenario-ended arm has no represented state).
     if eater == expired && health == 0 {
-        let entity = entities.get_mut(listener).unwrap();
-        if let Some(parasite) = entity.parasite_if_stored_mut() {
-            parasite.clear_eater();
-        }
-        if rules.ends_paralysis_with_dead_squid() {
-            entity.parasite_mut().end_paralysis(frame);
-        }
+        entities.expire_parasite_eater(listener, frame, rules.ends_paralysis_with_dead_squid());
     }
     Some(FootParasiteExpiry {
         // 0x004D99AA..0x004D99C6: forward to a live eater's ParasiteClass.
@@ -1814,11 +1907,9 @@ pub(crate) fn foot_damage_parasite_prefix(
     event: &EntityDamageEvent,
     rules: &RuleSet,
 ) -> Option<ParasiteHit> {
-    let eater = entities.get(event.target_id)?.parasite().eater()?;
-    if interner
-        .warhead_type(event.warhead_ref, rules)
-        .is_some_and(|warhead| warhead.sonic)
-    {
+    let eater = entities.parasite(event.target_id).eater()?;
+    let warhead = interner.warhead_type(event.warhead_ref, rules);
+    if warhead.is_some_and(|warhead| warhead.sonic) {
         return Some(ParasiteHit::Sonic { eater });
     }
     let raw_damage = event.damage;
@@ -1828,12 +1919,34 @@ pub(crate) fn foot_damage_parasite_prefix(
         .map_or(0, |o| o.suppression_threshold);
     if event.attacker_id != eater
         && raw_damage > threshold
-        && let Some(state) = entities.get_mut(eater).and_then(|e| e.parasite_class_mut())
+        && let Some(state) = entities.parasite_class_mut(eater)
     {
         state.suppress(frame, raw_damage.wrapping_mul(2).wrapping_sub(threshold));
     }
-    if raw_damage >= 0 {
+    // Phobos `FootClass_ReceiveDamage_RemoveParasite` (hook `0x4D73DE`):
+    // `RemoveParasite.Get(*damage < 0)` decides whether this hit releases the
+    // parasite; Allow/Disallow filter the parasite's own type name.
+    let remove_parasite = warhead
+        .and_then(|warhead| warhead.remove_parasite)
+        .unwrap_or(raw_damage < 0);
+    if !remove_parasite {
         return None;
+    }
+    if let Some(warhead) = warhead {
+        let parasite_name = entities
+            .get(eater)
+            .map(|entity| interner.resolve(entity.type_ref()).to_ascii_uppercase());
+        let listed = |names: &[String]| {
+            parasite_name
+                .as_deref()
+                .is_some_and(|name| names.iter().any(|listed| listed == name))
+        };
+        if listed(&warhead.remove_parasite_disallow)
+            || (!warhead.remove_parasite_allow.is_empty()
+                && !listed(&warhead.remove_parasite_allow))
+        {
+            return None;
+        }
     }
     parasite_force_release(
         entities,
@@ -1855,7 +1968,7 @@ pub(crate) fn parasite_force_release(
     suppression: i32,
 ) {
     let frame = binary_frame;
-    if let Some(state) = entities.get_mut(eater).and_then(|e| e.parasite_class_mut()) {
+    if let Some(state) = entities.parasite_class_mut(eater) {
         state.suppress(frame, suppression);
     }
     // ExitUnit is this release's last act: left for the world caller
@@ -1867,11 +1980,8 @@ pub(crate) fn parasite_force_release(
 /// Victim-side reset of an ExitUnit: ParalysisTimer {Frame, 0},
 /// Foot+694 = 0, Parasite.Victim = 0 (`0x0062A862..0x0062A88F`).
 fn detach_parasite_victim(entities: &mut EntityStore, owner: u64, victim: u64, frame: u32) {
-    if let Some(entity) = entities.get_mut(victim) {
-        if let Some(rocking) = entity.rocking_if_stored_mut() {
-            rocking.set_angle_sideways(crate::util::fixed_math::SimFixed::ZERO);
-        }
-        let parasite = entity.parasite_mut();
+    entities.set_angle_sideways_if_stored(victim, crate::util::fixed_math::SimFixed::ZERO);
+    if let Some(parasite) = entities.parasite_mut(victim) {
         parasite.end_paralysis(frame);
         if parasite.eater() == Some(owner) {
             parasite.clear_eater();
@@ -1882,20 +1992,14 @@ fn detach_parasite_victim(entities: &mut EntityStore, owner: u64, victim: u64, f
 
 /// Parasite.Victim = 0.
 fn clear_parasite_victim(entities: &mut EntityStore, owner: u64) {
-    if let Some(state) = entities
-        .get_mut(owner)
-        .and_then(|owner| owner.parasite_class_mut())
-    {
+    if let Some(state) = entities.parasite_class_mut(owner) {
         state.detach_victim();
     }
 }
 
 /// Foot+694 = 0.
 pub(crate) fn clear_parasite_eater(entities: &mut EntityStore, victim: u64) {
-    if let Some(parasite) = entities
-        .get_mut(victim)
-        .and_then(|victim| victim.parasite_if_stored_mut())
-    {
+    if let Some(parasite) = entities.parasite_if_stored_mut(victim) {
         parasite.clear_eater();
     }
 }

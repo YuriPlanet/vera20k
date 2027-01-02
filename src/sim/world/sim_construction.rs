@@ -8,7 +8,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::InternedId;
 use crate::sim::occupancy::OccupancyGrid;
-use crate::sim::pathfinding::terrain_speed;
+use crate::sim::pathfinding::TerrainSpeedConfig;
 use crate::sim::production::ProductionState;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
@@ -352,6 +352,7 @@ impl Simulation {
             bunker_wall_events: Default::default(),
             team_script_vm: Default::default(),
             auto_death_objects: Default::default(),
+            transport_reloaders: Default::default(),
             houses: crate::sim::houses::Houses::default(),
             map: WorldMap::new(),
             radiation: crate::sim::radiation::RadiationState::default(),
@@ -376,7 +377,7 @@ impl Simulation {
             ares_tunnels: Default::default(),
             ion_blasts: Default::default(),
             alpha_shapes: Default::default(),
-            terrain_speed_config: terrain_speed::TerrainSpeedConfig::default(),
+            terrain_speed_config: TerrainSpeedConfig::default(),
             input_delay_ticks: u64::from(crate::util::config::default_input_delay_ticks()),
             quit_requested: false,
             executed_exit_owner: None,

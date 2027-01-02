@@ -116,6 +116,15 @@ impl<'a> ClientWorld<'a> {
         super::house_defeat::local_player_defeated(self.session, self.houses)
     }
 
+    /// Whether seeing a mobile object needs current sight on its cell
+    /// ([`Simulation::requires_local_sight`]).
+    pub fn requires_local_sight(self, viewer: InternedId) -> bool {
+        self.houses.requires_local_sight(
+            viewer,
+            super::effective_fog_of_war(self.session, self.houses, Some(viewer)),
+        )
+    }
+
     pub fn control_projection(self) -> super::ControlProjection<'a> {
         super::world_orders::control_projection(self.session, self.houses)
     }

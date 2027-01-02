@@ -10,8 +10,13 @@
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::anim_class::EffectAnims;
+use crate::sim::bomb::BombList;
+use crate::sim::combat::phobos_multiweapon::{
+    WeaponSelectionWorld, select_weapon_against_with_world,
+};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
+use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::overlay_grid::OverlayGrid;
@@ -155,6 +160,8 @@ pub(crate) fn fired(
     main_rng: &mut SimRng,
     native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
     alliances: &HouseAlliances,
+    houses: &Houses,
+    bombs: &BombList,
     lifecycle_outputs: &mut FrameChannel<crate::sim::world::lifecycle::LifecycleOutput>,
     lifecycle_test_events: &mut LifecycleTestEvents,
     projectiles: &mut ProjectileStore,
@@ -180,20 +187,33 @@ pub(crate) fn fired(
     let Some(object) = interner.object_type(source.type_ref(), rules) else {
         return;
     };
-    let Some((index, Some(selected))) = super::combat_weapon::select_weapon_against(
-        rules,
-        source,
-        object,
-        &super::combat_weapon::attacker_facts(source, substrate.entities.mission_at(slot), object),
-        Some(&target),
-        &substrate.entities,
-        &*terrain_objects,
-        overlays,
-        binary_frame,
-        interner,
-        terrain,
-        Some(alliances),
-    ) else {
+    let Some((index, Some(selected))) = (|| {
+        let world = WeaponSelectionWorld {
+            houses,
+            bombs,
+            occupancy: Some(&substrate.occupancy),
+        };
+        select_weapon_against_with_world(
+            rules,
+            source,
+            object,
+            &super::combat_weapon::attacker_facts_with_gattling_stage(
+                source,
+                substrate.entities.mission_at(slot),
+                object,
+                substrate.entities.gattling_at(slot).stage(),
+            ),
+            Some(&target),
+            &substrate.entities,
+            &*terrain_objects,
+            overlays,
+            binary_frame,
+            interner,
+            terrain,
+            Some(alliances),
+            Some(&world),
+        )
+    })() else {
         return;
     };
     let burst_index = source.seldom.weapon_burst.index();
@@ -219,7 +239,7 @@ pub(crate) fn fired(
         let follow = selected
             .weapon
             .phobos_bolt_follow_flh
-            .unwrap_or(source.category() == crate::map::entities::EntityCategory::Unit);
+            .unwrap_or(source.category().is_unit());
         (follow
             && source_status.is_object_alive()
             && substrate
@@ -240,7 +260,7 @@ pub(crate) fn fired(
         // taken by an unowned bolt and its later bolts never follow; here the
         // slot stays free. Trigger: a Limbo Unit firing an IsElectricBolt
         // weapon; no retail case is known.
-        (source.category() == crate::map::entities::EntityCategory::Unit
+        (source.category().is_unit()
             && source_status.is_object_alive()
             && !source_status.in_limbo())
         .then_some(ElectricBoltOwner {
@@ -432,6 +452,54 @@ pub(crate) fn create_effect(
         weapon,
         owner,
         false,
+    );
+}
+
+/// Ares `BuildingClass_FireLaser` (`Ares.dll 10016490`, hook `0x44ABD0`):
+/// an `IsElectricBolt=` support weapon creates its bolt with `CreateBolt`
+/// (which gives it the weapon's Ares extension) and fires it from the
+/// supplied endpoints with `z_adjust = 0` (`EBolt::Fire(source, target, 0)`).
+/// It has no owner and keeps the `WeaponSlot` only for Ares's own bookkeeping.
+pub(crate) fn support_bolt(
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &mut TerrainObjectStore,
+    main_rng: &mut SimRng,
+    native_unique_ids_slot: &mut Option<NativeUniqueIdCursor>,
+    lifecycle_outputs: &mut FrameChannel<crate::sim::world::lifecycle::LifecycleOutput>,
+    lifecycle_test_events: &mut LifecycleTestEvents,
+    projectiles: &mut ProjectileStore,
+    effect_anims: &EffectAnims,
+    terrain: Option<&ResolvedTerrainGrid>,
+    shared_cell_dummy: &SharedCellDummy,
+    alpha_shapes: &mut AlphaShapes,
+    binary_frame: u32,
+    rules: &crate::rules::ruleset::RuleSet,
+    from: ProjectileCoord,
+    to: ProjectileCoord,
+    weapon: &crate::rules::weapon_type::WeaponType,
+) {
+    emit(
+        substrate,
+        interner,
+        terrain_objects,
+        main_rng,
+        native_unique_ids_slot,
+        lifecycle_outputs,
+        lifecycle_test_events,
+        projectiles,
+        effect_anims,
+        terrain,
+        shared_cell_dummy,
+        alpha_shapes,
+        binary_frame,
+        rules,
+        from,
+        to,
+        0,
+        weapon,
+        None,
+        true,
     );
 }
 

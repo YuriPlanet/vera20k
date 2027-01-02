@@ -5,9 +5,9 @@
 //! landing-effect and Display transactions are separate callers, still being
 //! migrated. Native comparisons: tools/spatial_oracle/fly_height.{py,json}.
 
-use super::state::{FlySpeedFacts, MIN_CREEP_SPEED, fly_may_slow};
 #[cfg(any(test, feature = "test-support"))]
 use super::locomotor::AirMovePhase;
+use super::state::{FlySpeedFacts, MIN_CREEP_SPEED, fly_may_slow};
 use crate::sim::components::DriveCoord;
 #[cfg(any(test, feature = "test-support"))]
 use crate::util::fixed_math::SimFixed;
@@ -660,11 +660,7 @@ impl FlyRuntime {
     }
 
     /// Apply a signed vertical velocity during a controlled pass.
-    pub fn step_height_with_climb(
-        &self,
-        climb: Option<i32>,
-        input: HeightInput,
-    ) -> HeightOutput {
+    pub fn step_height_with_climb(&self, climb: Option<i32>, input: HeightInput) -> HeightOutput {
         let HeightInput {
             world_z,
             ground_z,
@@ -683,7 +679,9 @@ impl FlyRuntime {
             // A controlled dive never enters the landing drift or attaches
             // to a bridge. Check clearance at the new XY, including cliffs.
             let surface = bridge_deck_z.unwrap_or(ground_z).max(ground_z);
-            let z = world_z.saturating_add(rate).max(surface.saturating_add(256));
+            let z = world_z
+                .saturating_add(rate)
+                .max(surface.saturating_add(256));
             return HeightOutput {
                 world_z: z,
                 height: z.saturating_sub(ground_z),
@@ -694,8 +692,8 @@ impl FlyRuntime {
         // Object GetHeight5F5F40 subtracts the current surface. The Fly
         // height step (4CDD0D..4CDFB6) also uses an unattached structural deck
         // once the aircraft's Location reaches it.
-        let on_bridge_surface_z = bridge_deck_z
-            .unwrap_or_else(|| crate::sim::sim_geo::z_at_height(ground_z, 0, true));
+        let on_bridge_surface_z =
+            bridge_deck_z.unwrap_or_else(|| crate::sim::sim_geo::z_at_height(ground_z, 0, true));
         let reached_bridge = !on_bridge && bridge_deck_z.is_some_and(|deck| world_z >= deck);
         let surface_z = if on_bridge || reached_bridge {
             on_bridge_surface_z
@@ -760,7 +758,11 @@ impl FlyRuntime {
         HeightOutput {
             world_z: output_z,
             on_bridge,
-            height: output_z.wrapping_sub(if on_bridge { on_bridge_surface_z } else { ground_z }),
+            height: output_z.wrapping_sub(if on_bridge {
+                on_bridge_surface_z
+            } else {
+                ground_z
+            }),
             descended,
         }
     }

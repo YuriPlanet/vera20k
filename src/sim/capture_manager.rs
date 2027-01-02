@@ -13,12 +13,15 @@
 //!
 //! Phobos extends this owner with `MindControlSize=`,
 //! `MindControl.IgnoreSize=`, `MultiMindControl.ReleaseVictim=`,
-//! `MindControlLink.VisibleToHouse=`, `MindControlRangeLimit=` and the
-//! warhead `MindControl.Anim=`. Its `GetControlledCount` (`0x4722D0`)
+//! `MindControlLink.VisibleToHouse=`, `MindControlRangeLimit=`,
+//! `Convert.ResetMindControl=`, the per-type `Overload.*` tables/effects and
+//! the warhead `MindControl.Anim=`. Its `GetControlledCount` (`0x4722D0`)
 //! replacement sums victim sizes when `IgnoreSize=` is off;
 //! `CanCapture`/`CaptureUnit` (`src/Ext/CaptureManager/Body.cpp`) use that
-//! size for the capacity gate and release-first block, and
-//! `TechnoExt::OnEarlyUpdate` frees a victim outside the controller's range.
+//! size for the capacity gate and release-first block,
+//! `TechnoExt::OnEarlyUpdate` frees a victim outside the controller's range,
+//! and `FootExt::UpdateTypeData` rebuilds or trims the manager after a
+//! conversion.
 //!
 //! Releases (`FreeUnit @ 0x00471FF0`, through `FreeAll @ 0x00472140`): the
 //! controller's death arm (`TechnoClass::ReceiveDamage @ 0x00702112`; the
@@ -39,8 +42,9 @@
 //!
 //! Scenario draws: DecideUnitFate takes one `RandomRanged(1, 100)` when the
 //! object's current house is not human (`0x004724F2`); a Mastermind's damaging
-//! overload check takes five pairs of `RandomRanged(-200, 200)` and, while it
-//! survives above the first row, one `RandomRanged(0, 100)`.
+//! overload check takes one pair of `RandomRanged(-200, 200)` per configured
+//! particle system (stock five) and, while it survives above the first overload
+//! row, one `RandomRanged(0, 100)`.
 //!
 //! Evidence: control flow and ordering read from the disassembly at the
 //! addresses cited here, with Ghidra plates on the functions. Native
@@ -73,7 +77,6 @@
 use crate::sim::world::CallFollowUp;
 use crate::sim::world::FrameEffects;
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::mind_control_rules::CaptureReason;
@@ -155,7 +158,6 @@ pub struct CaptureLinkCoordinates {
     pub owner: InternedId,
     /// Phobos `MindControlLink.VisibleToHouse=` resolved for the controller
     /// type; presentation compares it with the local viewer.
-    #[cfg(feature = "phobos")]
     pub visible_to: crate::rules::phobos_shields::AffectedHouse,
 }
 
@@ -318,7 +320,6 @@ fn capture_link_coordinates_inner(
     let Some(origin_entity) = entities.get(origin) else {
         return Vec::new();
     };
-    #[cfg(feature = "phobos")]
     let visible_to = rules.mind_control_link_visible_to_house_for(object);
     // Rendering queries isolate the canonical fallback CellClass.
     effective_shared_cell_dummy(terrain, shared_cell_dummy).detached(|| {
@@ -366,7 +367,6 @@ fn capture_link_coordinates_inner(
                     },
                     to,
                     owner: controller.owner(),
-                    #[cfg(feature = "phobos")]
                     visible_to,
                 })
             })
@@ -412,18 +412,19 @@ impl CaptureVictimFacts {
         target_obj: &ObjectType,
         frame: u32,
         ares: bool,
+        invulnerability: Option<crate::sim::superweapon::invulnerability::InvulnerabilityState>,
     ) -> Self {
         // 3: `ImmuneToPsionics=` (`+0xD35`); 4: a Unit in a tank bunker
         // (`+0x2E4`); 5: already controlled; 6: a trigger transfer (+0x2CC,
         // 471CF0); 7: the Iron Curtain; 9: Selling or Construction. A
         // module's `ImmunityFlags` bit 0 replaces gate 3.
         let refused = target.module_immune(MindControl, target_obj.immune_to_psionics)
-            || (target.category() == EntityCategory::Unit
+            || (target.category().is_unit()
                 && target.bunker.link().installed_in().is_some())
             || target.seldom.mind_control.is_mind_controlled()
             || target.seldom.mind_control.house_controller().is_some()
             || crate::sim::superweapon::invulnerability::is_invulnerable(
-                target.invulnerability(),
+                invulnerability.as_ref(),
                 frame,
             )
             // CanCapture471D1E..471D2C reads raw current +AC for every
@@ -435,10 +436,7 @@ impl CaptureVictimFacts {
             );
         // Ares CanCapture10048FB8 refuses a killed driver for every consumer.
         let refused = refused || (ares && target.driver_killed());
-        #[cfg(feature = "phobos")]
         let mind_control_size = target_obj.mind_control_size;
-        #[cfg(not(feature = "phobos"))]
-        let mind_control_size = 1;
         Self {
             owner: target.owner(),
             capturable: !refused,
@@ -462,6 +460,30 @@ pub(crate) struct CaptureControllerFacts {
 }
 
 impl CaptureControllerFacts {
+    /// Capacity of a fresh recruit that can hold multiple victims.
+    /// A single replacement link can hold only one at a time.
+    pub(crate) fn new_multi(owner: InternedId, unit: &ObjectType, rules: &RuleSet) -> Option<Self> {
+        let manager = init_capture_manager(unit, rules)?;
+        let max_control = manager.max_control();
+        if max_control <= 1 && (!manager.infinite() || (!rules.phobos() && max_control == 1)) {
+            return None;
+        }
+        Some(Self {
+            owner,
+            max_control,
+            count: 0,
+            total_size: 0,
+            infinite: manager.infinite(),
+            ignore_size: if rules.phobos() {
+                rules.mind_control_ignore_size_for(unit)
+            } else {
+                true
+            },
+            // There is no earlier victim to release.
+            release_victim: false,
+        })
+    }
+
     /// `None` without a manager or resolvable owner type. GetFireError
     /// dereferences the manager unconditionally for a MindControl warhead
     /// (`0x006FCB3B`); a type whose weapon 0 is not MindControl but whose
@@ -472,36 +494,25 @@ impl CaptureControllerFacts {
         controller: &GameEntity,
         rules: &RuleSet,
     ) -> Option<Self> {
-        #[cfg(not(feature = "phobos"))]
-        let _ = interner;
-        #[cfg(not(feature = "phobos"))]
-        let _ = entities;
         let manager = controller.capture_manager()?;
-        #[cfg(feature = "phobos")]
-        let (ignore_size, release_victim) = {
+        let (ignore_size, release_victim) = if rules.phobos() {
             let object = interner.object_type(controller.type_ref(), rules)?;
             (
                 rules.mind_control_ignore_size_for(object),
                 rules.multi_mind_control_release_victim_for(object),
             )
-        };
-        #[cfg(not(feature = "phobos"))]
-        let (ignore_size, release_victim) = {
-            let _ = rules;
+        } else {
             (true, false)
         };
         // Phobos sums sizes only in CanCapture's finite multi-slot
         // `IgnoreSize=no` branch.
-        #[cfg(feature = "phobos")]
-        let total_size = if manager.infinite || manager.max_control == 1 || ignore_size {
+        let total_size = if manager.infinite() || manager.max_control() == 1 || ignore_size {
             0
         } else {
             manager.controlled_total_size(|victim| {
                 mind_control_size_of(entities, interner, victim, rules)
             })
         };
-        #[cfg(not(feature = "phobos"))]
-        let total_size = 0;
         Some(Self {
             owner: controller.owner(),
             max_control: manager.max_control(),
@@ -526,7 +537,6 @@ pub(crate) fn can_capture_facts(
 /// Phobos `CanCapture`'s capacity gate: `MaxControlNodes <= 0` refuses;
 /// infinite or single-slot managers skip it; otherwise `MindControlSize=`
 /// decides when `IgnoreSize=false`, and node count otherwise.
-#[cfg(feature = "phobos")]
 fn capacity_admits(controller: CaptureControllerFacts, victim: CaptureVictimFacts) -> bool {
     if controller.max_control <= 0 {
         return false;
@@ -544,13 +554,6 @@ fn capacity_admits(controller: CaptureControllerFacts, victim: CaptureVictimFact
         };
         victim.mind_control_size <= available
     }
-}
-
-/// Stock capacity gate: a finite manager below its limit, or one limited to a
-/// single victim, which CaptureUnit replaces.
-#[cfg(not(feature = "phobos"))]
-fn capacity_admits(controller: CaptureControllerFacts, _victim: CaptureVictimFacts) -> bool {
-    controller.infinite || controller.count < controller.max_control || controller.max_control == 1
 }
 
 /// `TechnoClass::Init_Managers @ 0x006F3F40` (`0x006F4090..0x006F40F2`): a
@@ -579,6 +582,42 @@ pub(crate) fn init_capture_manager(
             CaptureManagerState::constructed(weapon.damage, weapon.infinite_mind_control)
         }
     })
+}
+
+/// Phobos `FootExt::UpdateTypeData`: the new type's control capacity,
+/// `(max_control, infinite)`. Every weapon slot (`TechnoTypeClass::MaxWeapons
+/// = 18`) whose warhead sets `MindControl=yes` contributes its `Damage=`;
+/// the largest wins and an `InfiniteMindControl=yes` weapon makes the
+/// manager infinite. No qualifying weapon answers `(0, false)`.
+/// Reads through `own_weapon`, the native `TechnoClass::GetWeapon` owner, so
+/// Wasm `PrimaryWeapon`/`SecondaryWeapon` module overrides are included.
+pub(crate) fn mind_control_capacity(
+    entity: &GameEntity,
+    object_type: &ObjectType,
+    rules: &RuleSet,
+) -> (i32, bool) {
+    let mut max_control = 0;
+    let mut infinite = false;
+    for slot in 0..18 {
+        let Some(weapon_name) =
+            crate::sim::combat::combat_weapon::own_weapon(entity, object_type, slot, rules)
+                .and_then(|weapon| weapon.weapon_id)
+        else {
+            continue;
+        };
+        let Some(weapon) = rules.weapon(weapon_name) else {
+            continue;
+        };
+        let Some(warhead) = rules.weapon_warhead(weapon) else {
+            continue;
+        };
+        if !warhead.mind_control {
+            continue;
+        }
+        max_control = max_control.max(weapon.damage);
+        infinite |= weapon.infinite_mind_control;
+    }
+    (max_control, infinite)
 }
 
 /// House50D290 /50D2D0, reached by active TAction123/124 through
@@ -688,7 +727,6 @@ impl HouseControlWalk {
 }
 
 /// Phobos `GetControlledTotalSize` for one live victim.
-#[cfg(feature = "phobos")]
 fn mind_control_size_of(
     entities: &EntityStore,
     interner: &StringInterner,
@@ -705,7 +743,6 @@ impl Simulation {
     /// Phobos `GetControlledCount` (`0x004722D0`): node count unless the
     /// controller type's `MindControl.IgnoreSize=` is false, then the sum of
     /// the victims' `MindControlSize=`.
-    #[cfg(feature = "phobos")]
     pub fn capture_effective_count(&self, controller_id: u64, rules: &RuleSet) -> Option<i32> {
         capture_effective_count(
             &self.substrate.entities,
@@ -718,8 +755,8 @@ impl Simulation {
 
 /// Phobos `GetControlledCount` (`0x004722D0`): node count unless the
 /// controller type's `MindControl.IgnoreSize=` is false, then the sum of
-/// the victims' `MindControlSize=`.
-#[cfg(feature = "phobos")]
+/// the victims' `MindControlSize=`. With Phobos off it is the stock node
+/// count.
 pub fn capture_effective_count(
     entities: &EntityStore,
     interner: &StringInterner,
@@ -727,41 +764,17 @@ pub fn capture_effective_count(
     rules: &RuleSet,
 ) -> Option<i32> {
     let controller = entities.get(controller_id)?;
-    let object = interner.object_type(controller.type_ref(), rules)?;
     let manager = controller.capture_manager()?;
+    if !rules.phobos() {
+        return Some(manager.count());
+    }
+    let object = interner.object_type(controller.type_ref(), rules)?;
     Some(if rules.mind_control_ignore_size_for(object) {
         manager.count()
     } else {
         manager
             .controlled_total_size(|victim| mind_control_size_of(entities, interner, victim, rules))
     })
-}
-
-impl Simulation {
-    /// Non-Phobos builds keep the stock node count for shared callers.
-    #[cfg(not(feature = "phobos"))]
-    pub fn capture_effective_count(&self, controller_id: u64, _rules: &RuleSet) -> Option<i32> {
-        capture_effective_count(
-            &self.substrate.entities,
-            &self.interner,
-            controller_id,
-            _rules,
-        )
-    }
-}
-
-/// Non-Phobos builds keep the stock node count for shared callers.
-#[cfg(not(feature = "phobos"))]
-pub fn capture_effective_count(
-    entities: &EntityStore,
-    _interner: &StringInterner,
-    controller_id: u64,
-    _rules: &RuleSet,
-) -> Option<i32> {
-    entities
-        .get(controller_id)?
-        .capture_manager()
-        .map(CaptureManagerState::count)
 }
 
 /// `IsFull`/`CannotControlAnyMore` over the effective count.
@@ -787,7 +800,6 @@ impl Simulation {
     /// victim farther than its controller's type's `MindControlRangeLimit=`
     /// is freed. The distance is `ObjectClass::Distance_To` (`0x005F6440`),
     /// which has no altitude term.
-    #[cfg(feature = "phobos")]
     pub(crate) fn apply_mind_control_range_limit(
         &mut self,
         id: u64,
@@ -795,11 +807,14 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) {
+        if !rules.phobos() {
+            return;
+        }
         let Some(controller_id) = self
             .substrate
             .entities
             .get(id)
-            .and_then(|victim| victim.seldom.mind_control.controller)
+            .and_then(|victim| victim.seldom.mind_control.controller())
         else {
             return;
         };
@@ -850,12 +865,13 @@ fn ra2_can_capture_victim(
     target: &GameEntity,
     target_obj: &ObjectType,
     binary_frame: u32,
+    invulnerability: Option<crate::sim::superweapon::invulnerability::InvulnerabilityState>,
 ) -> bool {
     target.owner() != controller_owner
         && !target.module_immune(MindControl, target_obj.immune_to_psionics)
         && !target.seldom.mind_control.is_mind_controlled()
         && !crate::sim::superweapon::invulnerability::is_invulnerable(
-            target.invulnerability(),
+            invulnerability.as_ref(),
             binary_frame,
         )
 }
@@ -880,7 +896,13 @@ pub(crate) fn can_capture(
     };
     if rules.ra2() {
         return controller.capture_manager().is_some()
-            && ra2_can_capture_victim(controller.owner(), target, target_obj, binary_frame);
+            && ra2_can_capture_victim(
+                controller.owner(),
+                target,
+                target_obj,
+                binary_frame,
+                entities.invulnerability(target_id),
+            );
     }
     let Some(controller) = CaptureControllerFacts::of(entities, interner, controller, rules) else {
         return false;
@@ -893,6 +915,7 @@ pub(crate) fn can_capture(
             target_obj,
             binary_frame,
             rules.ares_form(),
+            entities.invulnerability(target_id),
         ),
     )
 }
@@ -914,7 +937,7 @@ fn announce_controlled_building(
 ) {
     if entities
         .get(target_id)
-        .is_some_and(|target| target.category() == EntityCategory::Structure)
+        .is_some_and(|target| target.category().is_structure())
     {
         announce_building_capture(
             entities, interner, session, sounds, houses, target_id, new_owner, rules,
@@ -985,7 +1008,6 @@ impl Simulation {
     /// oldest node only with `MultiMindControl.ReleaseVictim=`, and with
     /// `MindControl.IgnoreSize=no` keeps freeing until the target's
     /// `MindControlSize=` fits. `false` when the pair cannot be resolved.
-    #[cfg(feature = "phobos")]
     fn phobos_release_before_capture(
         &mut self,
         controller_id: u64,
@@ -1005,7 +1027,7 @@ impl Simulation {
         };
         let ignore_size = rules.mind_control_ignore_size_for(controller_object);
         let release_victim = rules.multi_mind_control_release_victim_for(controller_object);
-        let (max_control, infinite) = (manager.max_control, manager.infinite);
+        let (max_control, infinite) = (manager.max_control(), manager.infinite());
         let Some(target_size) = self
             .substrate
             .entities
@@ -1028,11 +1050,11 @@ impl Simulation {
                 break;
             };
             let count = manager.count();
-            let Some(first) = manager.nodes.first().map(|node| node.victim) else {
+            let Some(first) = manager.nodes().first().map(|node| node.victim()) else {
                 break;
             };
-            let should_release = if max_control == 1 {
-                count == 1
+            let should_release = if max_control == 1 && count == 1 {
+                true
             } else if !release_victim {
                 false
             } else if ignore_size {
@@ -1049,6 +1071,86 @@ impl Simulation {
                 break;
             }
         }
+        true
+    }
+
+    /// Transfer the target first. A malformed follower chain can refuse the
+    /// transfer, and callbacks can retire either participant.
+    fn transfer_and_enlist(
+        &mut self,
+        controller_id: u64,
+        target_id: u64,
+        threat_frame: Option<i32>,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        let (Some(controller_owner), Some(original_owner)) = (
+            self.substrate
+                .entities
+                .get(controller_id)
+                .map(GameEntity::owner),
+            self.substrate
+                .entities
+                .get(target_id)
+                .map(GameEntity::owner),
+        ) else {
+            return false;
+        };
+        announce_controlled_building(
+            &self.substrate.entities,
+            &mut self.interner,
+            &self.session,
+            &mut self.sound_events,
+            &self.houses,
+            target_id,
+            controller_owner,
+            rules,
+        );
+        if !self.change_owner_by_mind_control(
+            target_id,
+            controller_owner,
+            rules,
+            registry,
+            frame_effects,
+        ) {
+            return false;
+        }
+        let Some(controller) = self
+            .substrate
+            .entities
+            .get_mut_if_object_alive(controller_id)
+        else {
+            return false;
+        };
+        if controller.owner() != controller_owner {
+            return false;
+        }
+        // A node's victim is a name the pointer-expiry index reads.
+        let _ = controller.note_names();
+        let node = ControlNode::new(
+            target_id,
+            original_owner,
+            crate::sim::timer::CdTimer::started(
+                self.session.binary_frame() as i32,
+                rules.mind_control.attack_line_frames,
+            ),
+        );
+        if self
+            .substrate
+            .entities
+            .update_capture_manager(controller_id, |manager| manager.enlist(node))
+            .is_none()
+        {
+            return false;
+        }
+        let Some(target) = self.substrate.entities.get_mut_if_object_alive(target_id) else {
+            return false;
+        };
+        target
+            .seldom
+            .mind_control
+            .capture(controller_id, threat_frame.unwrap_or(0));
         true
     }
 
@@ -1086,20 +1188,19 @@ impl Simulation {
         ) {
             return false;
         }
-        #[cfg(feature = "phobos")]
-        if !self.phobos_release_before_capture(
-            controller_id,
-            target_id,
-            rules,
-            registry,
-            frame_effects,
-        ) {
-            return false;
-        }
-        // 0x00471D8A: a single-victim manager releases its victim first,
-        // infinite or not.
-        #[cfg(not(feature = "phobos"))]
-        {
+        if rules.phobos() {
+            if !self.phobos_release_before_capture(
+                controller_id,
+                target_id,
+                rules,
+                registry,
+                frame_effects,
+            ) {
+                return false;
+            }
+        } else {
+            // 0x00471D8A: a single-victim manager releases its victim first,
+            // infinite or not.
             let released: Vec<u64> = self
                 .substrate
                 .entities
@@ -1112,68 +1213,28 @@ impl Simulation {
                 self.free_unit(controller_id, victim, rules, registry, frame_effects);
             }
         }
-        let (Some(controller_owner), Some(original_owner)) = (
-            self.substrate
-                .entities
-                .get(controller_id)
-                .map(GameEntity::owner),
-            self.substrate
-                .entities
-                .get(target_id)
-                .map(GameEntity::owner),
-        ) else {
-            return false;
-        };
-        // 0x00471DB8: ChangeOwner(controller's house, 1). It refuses only an
-        // unchanged house, which CanCapture already excluded.
-        announce_controlled_building(
-            &self.substrate.entities,
-            &mut self.interner,
-            &self.session,
-            &mut self.sound_events,
-            &self.houses,
+        let threat_frame = (rules.phobos() && threat_delay > 0)
+            .then(|| (self.session.binary_frame() as i32).wrapping_add(threat_delay));
+        if !self.transfer_and_enlist(
+            controller_id,
             target_id,
-            controller_owner,
-            rules,
-        );
-        self.change_owner_by_mind_control(
-            target_id,
-            controller_owner,
+            threat_frame,
             rules,
             registry,
             frame_effects,
-        );
-        if let Some(controller) = self.substrate.entities.get_mut(controller_id) {
-            // A node's victim is a name the pointer-expiry index reads.
-            let _ = controller.note_names();
+        ) {
+            return false;
         }
-        let node = ControlNode::new(
-            target_id,
-            original_owner,
-            crate::sim::timer::CdTimer::started(
-                self.session.binary_frame() as i32,
-                rules.mind_control.attack_line_frames,
-            ),
-        );
-        self.substrate
-            .entities
-            .update_capture_manager(controller_id, |manager| manager.enlist(node));
-        let threat_frame = (rules.phobos() && threat_delay > 0)
-            .then(|| (self.session.binary_frame() as i32).wrapping_add(threat_delay));
-        if let Some(target) = self.substrate.entities.get_mut(target_id) {
-            target
-                .seldom
-                .mind_control
-                .capture(controller_id, threat_frame.unwrap_or(0));
+        if !rules.captive_keeps_orders() {
+            reset_captured_orders(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                &self.interner,
+                target_id,
+                rules,
+            );
+            self.apply_call_follow_ups(rules, frame_effects);
         }
-        reset_captured_orders(
-            &self.substrate.entities,
-            &mut self.substrate.call_follow_ups,
-            &self.interner,
-            target_id,
-            rules,
-        );
-        self.apply_call_follow_ups(rules, frame_effects);
         decide_unit_fate(
             self.playfield_bounds(),
             &mut self.substrate,
@@ -1242,7 +1303,7 @@ impl Simulation {
 /// Iron Curtain or Force Shield (vt+0x160), not `BalloonHover=`
 /// (`+0xD6A`) and not in the air (vt+0x54). Nothing tests an object
 /// already controlled.
-pub(crate) fn can_be_perma_mind_controlled(
+pub fn can_be_perma_mind_controlled(
     entities: &EntityStore,
     interner: &StringInterner,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -1257,7 +1318,7 @@ pub(crate) fn can_be_perma_mind_controlled(
     if rules.ares_form() && object.driver_killed() {
         return false;
     }
-    if object.category() == EntityCategory::Structure {
+    if object.category().is_structure() {
         return false;
     }
     let Some(object_type) = interner.object_type(object.type_ref(), rules) else {
@@ -1265,7 +1326,7 @@ pub(crate) fn can_be_perma_mind_controlled(
     };
     !object.module_immune(MindControl, object_type.immune_to_psionics)
         && !crate::sim::superweapon::invulnerability::is_invulnerable(
-            object.invulnerability(),
+            entities.invulnerability(id).as_ref(),
             binary_frame,
         )
         && !object_type.balloon_hover
@@ -1299,7 +1360,9 @@ impl Simulation {
         {
             self.free_unit(controller, id, rules, registry, frame_effects);
         }
-        self.change_owner_by_mind_control(id, house, rules, registry, frame_effects);
+        if !self.change_owner_by_mind_control(id, house, rules, registry, frame_effects) {
+            return;
+        }
         if let Some(object) = self.substrate.entities.get_mut(id) {
             object.seldom.mind_control.make_permanent(true);
         }
@@ -1344,6 +1407,7 @@ impl Simulation {
         &mut self,
         id: u64,
         house: InternedId,
+        silent: bool,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
@@ -1364,9 +1428,11 @@ impl Simulation {
             return false;
         }
         if let Some(controller) = object.seldom.mind_control.controller() {
-            self.free_unit(controller, id, rules, registry, frame_effects);
+            self.free_unit_with_silent(controller, id, rules, registry, frame_effects, silent);
         }
-        self.change_owner_by_mind_control(id, house, rules, registry, frame_effects);
+        if !self.change_owner_by_mind_control(id, house, rules, registry, frame_effects) {
+            return false;
+        }
         let ring =
             self.substrate
                 .entities
@@ -1463,7 +1529,9 @@ impl Simulation {
         {
             self.free_unit(controller, id, rules, registry, frame_effects);
         }
-        self.change_owner_by_mind_control(id, house, rules, registry, frame_effects);
+        if !self.change_owner_by_mind_control(id, house, rules, registry, frame_effects) {
+            return;
+        }
         let old_ring = self.substrate.entities.get_mut(id).and_then(|object| {
             object.seldom.mind_control.make_permanent(permanent);
             object.seldom.mind_control.take_ring_anim()
@@ -1670,13 +1738,13 @@ impl Simulation {
         };
         // Phobos `BulletClass_Detonate` uses
         // `pWHExt->MindControl_Anim.Get(ControlledAnimationType)`.
-        #[cfg(feature = "phobos")]
-        let ring_anim = self
-            .interner
-            .warhead_type(current.payload.warhead, rules)
-            .and_then(|warhead| warhead.mind_control_anim.as_deref());
-        #[cfg(not(feature = "phobos"))]
-        let ring_anim: Option<&str> = None;
+        let ring_anim = if rules.phobos() {
+            self.interner
+                .warhead_type(current.payload.warhead, rules)
+                .and_then(|warhead| warhead.mind_control_anim.as_deref())
+        } else {
+            None
+        };
         // Phobos `BulletClass_Logics_ApplyMindControl` (hook 0x4692BD):
         // `pWHExt->MindControl_ThreatDelay.Get(global)`.
         let threat_delay = if rules.phobos() {
@@ -1764,6 +1832,7 @@ impl Simulation {
 /// Gate `0x00471E55..0x00471E9F`, then `vt+0x3D0` at471EA5: unless a Simple Deployer
 /// is deploying (Unload) or the object is Selling or under Construction,
 /// the captive's orders reset to Guard ([`Simulation::reset_orders_to_guard`]).
+/// [`RuleSet::captive_keeps_orders`] leaves this out.
 fn reset_captured_orders(
     entities: &EntityStore,
     call_follow_ups: &mut CallFollowUps,
@@ -1775,7 +1844,7 @@ fn reset_captured_orders(
         return;
     };
     let target_mission = target_hot.mission();
-    let simple_deployer_unloading = target.category() == EntityCategory::Unit
+    let simple_deployer_unloading = target.category().is_unit()
         && target_mission.current().known() == Some(MissionType::Unload)
         && interner
             .object_type(target.type_ref(), rules)
@@ -1805,7 +1874,7 @@ pub(crate) fn mind_control_ring_z_offset(
     rules: &RuleSet,
 ) -> Option<i32> {
     let object = interner.object_type(target.type_ref(), rules)?;
-    Some(if target.category() == EntityCategory::Structure {
+    Some(if target.category().is_structure() {
         let height = rules
             .art()
             .get(&object.image)
@@ -1817,7 +1886,7 @@ pub(crate) fn mind_control_ring_z_offset(
     })
 }
 
-fn attach_control_ring(
+pub(crate) fn attach_control_ring(
     object_placement_scope_depth: u32,
     substrate: &mut ObjectSubstrate,
     interner: &mut StringInterner,
@@ -1844,7 +1913,7 @@ fn attach_control_ring(
     let Some(target) = substrate.entities.get(target_id) else {
         return;
     };
-    let building = target.category() == EntityCategory::Structure;
+    let building = target.category().is_structure();
     let Some(offset) = mind_control_ring_z_offset(target, interner, rules) else {
         return;
     };
@@ -1977,56 +2046,25 @@ impl Simulation {
         let Some(target_obj) = self.object_type(target.type_ref(), rules) else {
             return false;
         };
-        let original_owner = target.owner();
         if !ra2_can_capture_victim(
             controller_owner,
             target,
             target_obj,
             self.session.binary_frame(),
+            self.substrate.entities.invulnerability(target_id),
         ) {
             return false;
         }
-        let foot = target.category() != EntityCategory::Structure;
-        announce_controlled_building(
-            &self.substrate.entities,
-            &mut self.interner,
-            &self.session,
-            &mut self.sound_events,
-            &self.houses,
+        let foot = !target.category().is_structure();
+        if !self.transfer_and_enlist(
+            controller_id,
             target_id,
-            controller_owner,
-            rules,
-        );
-        self.change_owner_by_mind_control(
-            target_id,
-            controller_owner,
+            threat_frame,
             rules,
             registry,
             frame_effects,
-        );
-        if let Some(controller) = self.substrate.entities.get_mut(controller_id) {
-            // A node's victim is a name the pointer-expiry index reads.
-            let _ = controller.note_names();
-        }
-        let node = ControlNode::new(
-            target_id,
-            original_owner,
-            crate::sim::timer::CdTimer::started(
-                self.session.binary_frame() as i32,
-                rules.mind_control.attack_line_frames,
-            ),
-        );
-        if self
-            .substrate
-            .entities
-            .update_capture_manager(controller_id, |manager| manager.enlist(node))
-            .is_some()
-            && let Some(target) = self.substrate.entities.get_mut(target_id)
-        {
-            target
-                .seldom
-                .mind_control
-                .capture(controller_id, threat_frame.unwrap_or(0));
+        ) {
+            return false;
         }
         if foot {
             crate::sim::teams::leave_team(
@@ -2089,6 +2127,30 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
+        self.free_unit_with_silent(
+            controller_id,
+            victim_id,
+            rules,
+            registry,
+            frame_effects,
+            false,
+        )
+    }
+
+    /// [`Self::free_unit`] with Phobos `CaptureManagerExt::FreeUnit`'s
+    /// `silent` control: when true, neither MindClearedSound nor the owner
+    /// announce plays; the ring, owner restore, DecideUnitFate and node
+    /// removal still run.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn free_unit_with_silent(
+        &mut self,
+        controller_id: u64,
+        victim_id: u64,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+        silent: bool,
+    ) -> bool {
         let Some(manager) = self
             .substrate
             .entities
@@ -2115,16 +2177,18 @@ impl Simulation {
                 if let Some(victim) = self.substrate.entities.get_mut(victim_id) {
                     victim.seldom.mind_control.release();
                 }
-                announce_controlled_building(
-                    &self.substrate.entities,
-                    &mut self.interner,
-                    &self.session,
-                    &mut self.sound_events,
-                    &self.houses,
-                    victim_id,
-                    original_owner,
-                    rules,
-                );
+                if !silent {
+                    announce_controlled_building(
+                        &self.substrate.entities,
+                        &mut self.interner,
+                        &self.session,
+                        &mut self.sound_events,
+                        &self.houses,
+                        victim_id,
+                        original_owner,
+                        rules,
+                    );
+                }
                 self.change_owner_by_mind_control(
                     victim_id,
                     original_owner,
@@ -2139,6 +2203,20 @@ impl Simulation {
                     });
                 continue;
             }
+            // Phobos `CaptureManagerExt::FreeUnit`: a defeated original
+            // house does not get its unit back; it returns to `Neutral`.
+            let return_owner = if rules.phobos()
+                && self
+                    .houses
+                    .get(&original_owner)
+                    .is_some_and(|house| house.is_defeated())
+            {
+                self.houses
+                    .find_neutral(&self.interner)
+                    .unwrap_or(original_owner)
+            } else {
+                original_owner
+            };
             // The ring goes (`vt+0xF8` UnInit), then MindClearedSound: the
             // type's own, else the global.
             if let Some(ring) = self
@@ -2175,49 +2253,53 @@ impl Simulation {
                     rules,
                 );
             }
-            if let Some(victim) = self.substrate.entities.get(victim_id) {
-                let sound = self
-                    .object_type(victim.type_ref(), rules)
-                    .and_then(|object| object.mind_cleared_sound.as_deref())
-                    .or(rules.mind_control.mind_cleared_sound.as_deref());
-                if let Some(sound) = sound {
-                    // NPATCH (NPExt bug-fix changelog item 70, issue #2984):
-                    // the removal sound is audible only to the two involved
-                    // parties, the controller and the original owner the
-                    // victim returns to. Native plays it through a plain
-                    // `VocClass::PlayAt`, so every player heard it.
-                    let audience = controller_owner
-                        .filter(|_| rules.npatch_fixes())
-                        .map(|controller| [controller, original_owner]);
-                    let event = match audience {
-                        Some(houses) => SimSoundEvent::tactical_voc_at(
-                            rules.sound_name(sound),
-                            houses,
-                            &victim.position,
-                        ),
-                        None => SimSoundEvent::voc_at_for(
-                            rules.sound_name(sound),
-                            None,
-                            &victim.position,
-                        ),
-                    };
-                    self.sound_events.emit(event);
+            if !silent {
+                if let Some(victim) = self.substrate.entities.get(victim_id) {
+                    let sound = self
+                        .object_type(victim.type_ref(), rules)
+                        .and_then(|object| object.mind_cleared_sound.as_deref())
+                        .or(rules.mind_control.mind_cleared_sound.as_deref());
+                    if let Some(sound) = sound {
+                        // NPATCH (NPExt bug-fix changelog item 70, issue #2984):
+                        // the removal sound is audible only to the two involved
+                        // parties, the controller and the original owner the
+                        // victim returns to. Native plays it through a plain
+                        // `VocClass::PlayAt`, so every player heard it.
+                        let audience = controller_owner
+                            .filter(|_| rules.npatch_fixes())
+                            .map(|controller| [controller, return_owner]);
+                        let event = match audience {
+                            Some(houses) => SimSoundEvent::tactical_voc_at(
+                                rules.sound_name(sound),
+                                houses,
+                                &victim.position,
+                            ),
+                            None => SimSoundEvent::voc_at_for(
+                                rules.sound_name(sound),
+                                None,
+                                &victim.position,
+                            ),
+                        };
+                        self.sound_events.emit(event);
+                    }
                 }
             }
             // 0x004720D5..0x004720DA: ChangeOwner(original house, 1).
-            announce_controlled_building(
-                &self.substrate.entities,
-                &mut self.interner,
-                &self.session,
-                &mut self.sound_events,
-                &self.houses,
-                victim_id,
-                original_owner,
-                rules,
-            );
+            if !silent {
+                announce_controlled_building(
+                    &self.substrate.entities,
+                    &mut self.interner,
+                    &self.session,
+                    &mut self.sound_events,
+                    &self.houses,
+                    victim_id,
+                    return_owner,
+                    rules,
+                );
+            }
             self.change_owner_by_mind_control(
                 victim_id,
-                original_owner,
+                return_owner,
                 rules,
                 registry,
                 frame_effects,
@@ -2340,7 +2422,7 @@ fn decide_unit_fate(
     let Some(unit) = substrate.entities.get(unit_id) else {
         return;
     };
-    if unit.category() != EntityCategory::Structure {
+    if !unit.category().is_structure() {
         let left = substrate.call_follow_ups.len();
         crate::sim::teams::leave_team(
             object_placement_scope.depth(),
@@ -2480,7 +2562,7 @@ pub(crate) fn decide_unit_fate_tail(
     let Some(unit) = substrate.entities.get(unit_id) else {
         return;
     };
-    let unit_is_foot = unit.category() != EntityCategory::Structure;
+    let unit_is_foot = !unit.category().is_structure();
     let Some(object) = interner.object_type(unit.type_ref(), rules) else {
         return;
     };
@@ -2703,10 +2785,18 @@ fn capture_reason(
     }
 }
 
-/// What `CaptureManagerClass::Update @ 0x00471A50` decided before its
-/// overload hit on the controller (`0x00471B04`), for
-/// [`capture_overload_aftermath`] after the hit.
-#[derive(Debug, Clone, Copy)]
+/// The overload presentation selected from the controller's type before the
+/// hit: `Overload.DeathSound=`, `Overload.ParticleSys=` and
+/// `Overload.ParticleSysCount=` resolved against their global defaults, or the
+/// stock globals when the controller type cannot be resolved.
+#[derive(Debug, Clone)]
+struct OverloadEffect {
+    sound: Option<String>,
+    particle_system: Option<crate::rules::particle_system_type::ParticleSystemTypeId>,
+    particle_count: i32,
+}
+
+#[derive(Debug, Clone)]
 pub(crate) struct OverloadHit {
     /// The `C4Warhead=` hit, which the world caller commits
     /// (`commit_direct_damage_receiver`).
@@ -2717,6 +2807,12 @@ pub(crate) struct OverloadHit {
     index: usize,
     /// The controller's Location, read before the hit.
     position: crate::sim::components::Position,
+    /// Presentation selected from the controller's type before the hit.
+    effect: OverloadEffect,
+    /// Whether the hit ran Phobos' per-type overload path. With no resolvable
+    /// controller type, Phobos defers to stock `HandleOverload()`, keeping
+    /// stock tables, five spark draws, the surviving check and rock magnitudes.
+    phobos_semantics: bool,
 }
 
 /// `CaptureManagerClass::Update @ 0x00471A50`, the Mastermind overload, up to
@@ -2728,7 +2824,9 @@ pub(crate) struct OverloadHit {
 /// (`update_attached_managers`) commits the hit
 /// (`commit_direct_damage_receiver`), then
 /// [`capture_overload_aftermath`] plays the overload voice once
-/// per episode and throws five spark systems.
+/// per episode and spawns its configured spark systems (stock five). Without a
+/// resolvable controller type, Phobos calls stock `HandleOverload()` instead of
+/// its per-type path.
 #[must_use = "commit_direct_damage_receiver the event, then capture_overload_aftermath"]
 pub(crate) fn capture_overload_hit(
     substrate: &mut ObjectSubstrate,
@@ -2736,7 +2834,6 @@ pub(crate) fn capture_overload_hit(
     controller_id: u64,
     rules: &RuleSet,
 ) -> Option<OverloadHit> {
-    let table = &rules.mind_control;
     // Only an infinite manager overloads; checking it before the
     // effective-count lookup keeps finite managers off the size scan.
     let infinite = substrate
@@ -2754,10 +2851,50 @@ pub(crate) fn capture_overload_hit(
         .entities
         .get(controller_id)
         .map(|entity| entity.position)?;
+    // Phobos `CaptureManagerClass_Overload_AI`: with a resolvable controller
+    // type, its per-type `Overload.*` keys override the global tables and
+    // presentation. Without one, Phobos calls stock `HandleOverload()`, whose
+    // tables, first-crossing row, five spark draws and rock rule stay stock.
+    let controller_type = substrate
+        .entities
+        .get(controller_id)
+        .and_then(|controller| interner.object_type(controller.type_ref(), rules));
+    let phobos_semantics = rules.phobos() && controller_type.is_some();
+    let (counts, damages, frames, effect) = if let Some(object_type) = controller_type {
+        (
+            rules.overload_count_for(object_type),
+            rules.overload_damage_for(object_type),
+            rules.overload_frames_for(object_type),
+            OverloadEffect {
+                sound: rules
+                    .overload_death_sound_for(object_type)
+                    .map(str::to_owned),
+                particle_system: rules
+                    .overload_particle_system_for(object_type)
+                    .and_then(|name| rules.ps_type_id_by_name(name)),
+                particle_count: rules.overload_particle_system_count_for(object_type),
+            },
+        )
+    } else {
+        (
+            rules.mind_control.overload_count.as_slice(),
+            rules.mind_control.overload_damage.as_slice(),
+            rules.mind_control.overload_frames.as_slice(),
+            OverloadEffect {
+                sound: rules.mind_control.overload_sound.clone(),
+                particle_system: rules
+                    .combat_damage
+                    .default_spark_system
+                    .as_deref()
+                    .and_then(|name| rules.ps_type_id_by_name(name)),
+                particle_count: 5,
+            },
+        )
+    };
     let (damage, sound_played, index) = substrate
         .entities
         .update_capture_manager(controller_id, |manager| {
-            manager.overload_tick(table, effective_count)
+            manager.overload_tick(counts, damages, frames, effective_count, phobos_semantics)
         })
         .flatten()?;
     // 0x00471B04: `ReceiveDamage(&damage, 0, C4Warhead, NULL, 0, 0, NULL)`.
@@ -2779,15 +2916,17 @@ pub(crate) fn capture_overload_hit(
         sound_played,
         index,
         position,
+        effect,
+        phobos_semantics,
     })
 }
 
 /// `CaptureManagerClass::Update @ 0x00471A50` after its overload hit on
 /// the controller (`0x00471B04`), which the world caller
 /// (`update_attached_managers`) commits between [`capture_overload_hit`]
-/// and this: the overload voice once per episode, five spark systems and
-/// a surviving controller's sideways rock, at the Location read before
-/// the hit.
+/// and this: the overload voice once per episode, configured spark systems
+/// (stock five) and a surviving controller's sideways rock, at the Location
+/// read before the hit.
 pub(crate) fn capture_overload_aftermath(
     substrate: &mut ObjectSubstrate,
     interner: &StringInterner,
@@ -2807,11 +2946,13 @@ pub(crate) fn capture_overload_aftermath(
         sound_played,
         index,
         position,
+        effect,
+        phobos_semantics,
         ..
     } = hit;
     let location = crate::sim::movement::ground_pose::position_world_coord(&position);
     if !sound_played {
-        if let Some(sound) = rules.mind_control.overload_sound.as_deref() {
+        if let Some(sound) = effect.sound.as_deref() {
             sounds.emit(SimSoundEvent::voc_at(rules.sound_name(sound), &position));
         }
         substrate
@@ -2820,59 +2961,85 @@ pub(crate) fn capture_overload_aftermath(
                 manager.play_overload_voice();
             });
     }
-    // 0x00471B48..0x00471C23: five `DefaultSparkSystem=` systems, each at
-    // the controller's Location offset by (second draw, first draw, +100).
-    let spark_type = rules
-        .combat_damage
-        .default_spark_system
-        .as_deref()
-        .and_then(|name| rules.ps_type_id_by_name(name));
-    for _ in 0..5 {
+    // 0x00471B48..0x00471C23: stock always draws five pairs of offsets,
+    // whether DefaultSparkSystem resolves or not, and spawns only when it
+    // does. Phobos reads the per-type count/system and skips the loop and its
+    // draws when the chosen system does not resolve.
+    let particle_draws = if phobos_semantics {
+        if effect.particle_system.is_some() {
+            effect.particle_count.max(0)
+        } else {
+            0
+        }
+    } else {
+        5
+    };
+    for _ in 0..particle_draws {
         let dy = rng.next_range_i32_inclusive(-200, 200);
         let dx = rng.next_range_i32_inclusive(-200, 200);
-        if let Some(system_type) = spark_type {
-            spawn_particle_system(
-                substrate,
-                interner,
-                terrain_objects,
-                native_unique_ids_slot,
-                lifecycle_test_events,
-                projectiles,
-                map.resolved_terrain.as_ref(),
-                alpha_shapes,
-                system_type,
-                glam::IVec3::new(
-                    location.x.wrapping_add(dx),
-                    location.y.wrapping_add(dy),
-                    location.z.wrapping_add(100),
-                ),
-                None,
-                None,
-                glam::IVec3::ZERO,
-                None,
-                rules,
-            );
-        }
+        let Some(system_type) = effect.particle_system else {
+            continue;
+        };
+        spawn_particle_system(
+            substrate,
+            interner,
+            terrain_objects,
+            native_unique_ids_slot,
+            lifecycle_test_events,
+            projectiles,
+            map.resolved_terrain.as_ref(),
+            alpha_shapes,
+            system_type,
+            glam::IVec3::new(
+                location.x.wrapping_add(dx),
+                location.y.wrapping_add(dy),
+                location.z.wrapping_add(100),
+            ),
+            None,
+            None,
+            glam::IVec3::ZERO,
+            None,
+            rules,
+        );
     }
-    // 0x00471C29..0x00471C78: after the receiver and all five full Spark
-    // constructors, a surviving controller above row zero replaces its
-    // sideways angular rate. These are original MOV binary32 literals,
-    // with FCHS for draws below 50, not an ApplyRocker impulse. The common
-    // Techno rocking slot already ran, so integration waits for its next
-    // visit; preserve both angles and the forward rate here.
+    // 0x00471C29..0x00471C78: after the receiver and all configured Spark
+    // constructors (stock five), a surviving controller above row zero
+    // replaces its sideways angular rate. These are original MOV binary32
+    // literals, with FCHS for draws below 50, not an ApplyRocker impulse. The
+    // common Techno rocking slot already ran, so integration waits for its
+    // next visit; preserve both angles and the forward rate here.
+    // Phobos additionally requires Health > 0, not in limbo and not sinking,
+    // and swaps the two magnitudes for its raw row index; its no-type fallback
+    // keeps stock `HandleOverload()`'s alive check and magnitude mapping.
     let alive = substrate.entities.is_object_alive(controller_id);
-    if index > 0 && alive {
+    let can_rock = if phobos_semantics {
+        substrate
+            .entities
+            .get_with_core(controller_id)
+            .is_some_and(|(entity, core)| {
+                alive
+                    && core.is_alive()
+                    && !core.status().in_limbo()
+                    && !entity.sinking().is_active()
+            })
+    } else {
+        alive
+    };
+    if index > 0 && can_rock {
         let lean_left = rng.next_range_i32_inclusive(0, 100) < 50;
-        let magnitude = if index == 1 { 0x3c75_c28f } else { 0x3cf5_c28f };
+        let magnitude = if phobos_semantics {
+            if index == 1 { 0x3cf5_c28f } else { 0x3c75_c28f }
+        } else if index == 1 {
+            0x3c75_c28f
+        } else {
+            0x3cf5_c28f
+        };
         let velocity = crate::util::native_x87::NativeF32Bits::from_bits(
             magnitude | if lean_left { 0x8000_0000 } else { 0 },
         );
         substrate
             .entities
-            .get_mut(controller_id)
-            .expect("live overload controller remains represented")
-            .rocking_mut()
-            .set_vel_sideways_native(velocity);
+            .set_vel_sideways_native(controller_id, velocity);
     }
 }
 
@@ -2937,3 +3104,7 @@ fn capture_decision(table: &[i32], roll: i32) -> Option<u8> {
 #[cfg(all(test, tests_sim_c_g))]
 #[path = "capture_manager_tests.rs"]
 mod tests;
+
+#[cfg(all(test, tests_sim_c_g))]
+#[path = "capture_manager_orders_tests.rs"]
+mod orders_tests;

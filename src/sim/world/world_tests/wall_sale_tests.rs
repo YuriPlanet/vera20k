@@ -33,11 +33,7 @@ fn wall_sale_detach_restores_without_resetting_the_archived_targets_burst() {
             .spawn_object("MTNK", "Americans", x, 2, 0, &rules)
             .unwrap();
         actors.push(id);
-        let (actor, mut hot) = sim
-            .substrate
-            .entities
-            .hot_slot_mut_for_test(id)
-            .unwrap();
+        let (actor, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(id).unwrap();
         hot.attack_target_mut()
             .set_for_test(Some(TargetKind::Cell(6, 6)));
         actor
@@ -93,10 +89,7 @@ fn wall_sale_detach_restores_without_resetting_the_archived_targets_burst() {
     );
     for id in actors {
         let (actor, hot) = sim.substrate.entities.get_with_hot(id).unwrap();
-        assert_eq!(
-            hot.attack_target().target(),
-            Some(TargetKind::Cell(6, 6))
-        );
+        assert_eq!(hot.attack_target().target(), Some(TargetKind::Cell(6, 6)));
         assert_eq!(
             actor.navigation.nav_com(),
             Some(NavTargetRef::Cell { rx: 7, ry: 7 })
@@ -202,18 +195,18 @@ fn gsi_04_07_wall_sell_ordered_cleanup_detach_navigation_and_zero_refund_rng() {
         .expect("normal zone map");
     assert_eq!(
         ground_zone_before.zone_at(4, 3, MovementLayer::Ground),
-        crate::sim::pathfinding::zone_map::ZONE_INVALID,
+        crate::sim::pathfinding::test_support::ZONE_INVALID,
         "the north cleanup candidate starts blocked and unassigned"
     );
     assert_eq!(
         ground_zone_before.zone_at(5, 4, MovementLayer::Ground),
-        crate::sim::pathfinding::zone_map::ZONE_INVALID,
+        crate::sim::pathfinding::test_support::ZONE_INVALID,
         "the east cleanup candidate starts blocked and unassigned"
     );
     let expected_ground_zone = ground_zone_before.zone_at(4, 2, MovementLayer::Ground);
     assert_ne!(
         expected_ground_zone,
-        crate::sim::pathfinding::zone_map::ZONE_INVALID
+        crate::sim::pathfinding::test_support::ZONE_INVALID
     );
     sim.map.path_grid = Some(std::sync::Arc::new(path.clone()));
 
@@ -330,8 +323,6 @@ fn gsi_04_07_wall_sell_ordered_cleanup_detach_navigation_and_zero_refund_rng() {
             &mut sim.map.overlay_grid,
             &rules,
             Some(&overlays),
-            false,
-            false,
             false
         )
         .is_empty(),

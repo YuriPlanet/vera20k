@@ -13,7 +13,6 @@
 //! ## Dependency rules
 //! - Internal to sim/movement — called via re-export in mod.rs.
 
-use crate::map::entities::EntityCategory;
 #[cfg(any(test, feature = "test-support"))]
 use crate::map::houses::HouseAllianceMap;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -23,9 +22,9 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::infantry;
 use crate::sim::pathfinding::PathGrid;
 #[cfg(any(test, feature = "test-support"))]
-use crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig;
+use crate::sim::pathfinding::TerrainSpeedConfig;
 #[cfg(any(test, feature = "test-support"))]
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::rng::SimRng;
 
@@ -156,11 +155,12 @@ pub struct FootPathRequest {
 /// reached, and only a Hover (Process `0x0051448A`) can still be short of its.
 pub(super) fn core_search_cells(
     actor: &crate::sim::game_entity::GameEntity,
+    active_tube: Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
     goal: crate::sim::components::DriveCoord,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
 ) -> ((u16, u16), (u16, u16)) {
     let start = super::foot_path::coord_cell(
-        super::foot_coordinate::navigation_coordinate(actor, terrain)
+        super::foot_coordinate::navigation_coordinate(actor, active_tube, terrain)
             .expect("a path requester has its active locomotor"),
     );
     (
@@ -276,14 +276,15 @@ impl FootPathRequest {
         ctx: PathfindingContext<'_>,
         foot_entry: &E,
         allow_zone_hierarchy: bool,
-        threat_memo: Option<&crate::sim::pathfinding::zone_hierarchy::ThreatPrecheckMemo>,
+        threat_memo: Option<&crate::sim::pathfinding::zone::ThreatPrecheckMemo>,
     ) -> Result<Vec<i32>, super::movement_path::MovePathFailure> {
         use super::movement_path::MovePathFailure;
         let snap = &self.visit.snap;
+        let active_tube = entities.active_tube(self.entity_id);
         let (actor, status) = entities
             .get_with_status(self.entity_id)
             .expect("live suspended mover");
-        let (mut start, goal) = core_search_cells(actor, goal, ctx.resolved_terrain);
+        let (mut start, goal) = core_search_cells(actor, active_tube, goal, ctx.resolved_terrain);
         if self.retain_head {
             // Run_AStar @ 0x004CBBA0 walks Find_Path's retained prefix
             // from the live navigation coordinate before starting at 42C900.
@@ -545,7 +546,7 @@ fn advance_ordinary_mover(
 
     // Steering / rotation: rotate in place, then move. ROT=0 means an
     // instant turn.
-    if snap.category != EntityCategory::Infantry {
+    if !snap.category.is_infantry() {
         match movement_step::handle_vehicle_rotation(body_facing, native_frame) {
             movement_step::RotationResult::StillRotating => return,
             movement_step::RotationResult::ReadyToMove => {}
@@ -555,15 +556,31 @@ fn advance_ordinary_mover(
     if let Some(loco) = entity.locomotor.as_mut() {
         loco.begin_walk_motion();
     }
-    if let Some(head) = movement_step::completed_walk_head(&entity.position, &entity.locomotor) {
+    let object = interner.object_type(entity.type_ref(), rules);
+    let adjusted_speed =
+        super::foot_speed::adjusted_speed(entity, object, rules.general.veteran_speed, houses);
+    let speed_limit = super::path_batch::group_pace::walk_limit(pace, entity_id);
+    let current_speed = rules.phobos().then(|| {
+        super::walk_step::walk_speed(
+            entity,
+            entity.foot_speed.native_applied_fraction(),
+            adjusted_speed,
+            prone_crawls,
+            prone_multiplier,
+        )
+    });
+    if let Some(head) =
+        movement_step::completed_walk_head(&entity.position, &entity.locomotor, current_speed)
+    {
         *walk_per_cell = Some((entity_id, head));
         return;
     }
     // Firestorm 2.0 Walk `Internal_Process` `0x0066DC8A..0x0066DCAA` (gamemd
-    // 0x75BF85..0x75BFA6): with the head still 17 leptons or more away, an
-    // immobilized owner clears the moving byte and Foot's scold latch and
-    // returns without stepping, keeping its path. Only Firestorm's web term
-    // is ported; the EMP term stays the residual in `walk_step`.
+    // 0x75BF85..0x75BFA6): with the head still too far to count as reached
+    // (17 leptons, or this frame's step with Phobos), an immobilized owner
+    // clears the moving byte and Foot's scold latch and returns without
+    // stepping, keeping its path. Only Firestorm's web term is ported; the
+    // EMP term stays the residual in `walk_step`.
     if entity.is_webbed(native_frame as i32)
         && entity.locomotor.as_ref().is_some_and(|loco| {
             loco.active_kind() == crate::rules::locomotor_type::LocomotorKind::Walk
@@ -575,15 +592,12 @@ fn advance_ordinary_mover(
         entity.navigation.path_runtime_mut().clear_scold_latch();
         return;
     }
-    let object = interner.object_type(entity.type_ref(), rules);
-    let adjusted_speed =
-        super::foot_speed::adjusted_speed(entity, object, rules.general.veteran_speed, houses);
     super::walk_step::advance(
         entity,
         on_bridge,
         body_facing,
         adjusted_speed,
-        super::path_batch::group_pace::walk_limit(pace, entity_id),
+        speed_limit,
         prone_crawls,
         prone_multiplier,
         native_frame,

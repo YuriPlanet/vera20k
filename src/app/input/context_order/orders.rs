@@ -18,7 +18,6 @@ use crate::app::match_runtime::tactical_queries::TargetLineState;
 use crate::app::strings::Strings;
 use crate::app::types::{HoverTargetKind, OrderMode};
 use crate::app::ui_sound::UiSounds;
-use crate::map::entities::EntityCategory;
 use crate::sim::combat::TargetKind;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::intern::InternedId;
@@ -57,7 +56,7 @@ pub(super) fn unit_repair_branch_orders(
         && sim
             .entities()
             .get(target.stable_id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Unit)
+            .is_some_and(|entity| entity.category().is_unit())
         && super::self_detonates(sim, rules, current_objects, target.stable_id)
     {
         let control = sim.control_projection();
@@ -197,7 +196,7 @@ pub(super) fn attack_branch_orders(
         let is_structure = sim
             .entities()
             .get(id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Structure);
+            .is_some_and(|entity| entity.category().is_structure());
         if !(force_fire || is_structure || terrain) {
             continue;
         }
@@ -233,6 +232,15 @@ pub(super) fn attack_branch_orders(
         if action == AttackAction::Attack
             && let TargetKind::Entity(target_id) = attack_target
             && ivan_cannot_bomb(sim, rules, id, target_id)
+        {
+            attack_receivers.insert(id);
+            consumed_attack_action = true;
+            continue;
+        }
+        if action == AttackAction::Attack
+            && let TargetKind::Cell(x, y) = attack_target
+            && sim.sees_ice_charge((x, y))
+            && sim.ivan_ice_target(id, (x, y), rules)
         {
             attack_receivers.insert(id);
             consumed_attack_action = true;
@@ -551,6 +559,11 @@ fn emit_resolved_order_voice(
             target_ry,
             ..
         } => Some(TargetKind::Cell(*target_rx, *target_ry)),
+        Command::MegaMission {
+            mission: crate::sim::mission::MissionType::Eaten,
+            destination: Some(destination),
+            ..
+        } => Some(*destination),
         _ => None,
     };
     emit_entity_order_voice(
@@ -596,6 +609,7 @@ fn emit_entity_order_voice(
                     &mut runtime.simulation,
                     &runtime.resources.rules,
                     speaker_id,
+                    target,
                     input.selection_voice_enabled(),
                 )
         {

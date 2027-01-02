@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use vera20k_util::util::lookup_hash::{LookupMap, LookupSet};
 
-use super::model::{Force, Kind, Profile, Profiles, distance_sq};
+use super::model::{Force, Kind, Profile, Profiles, TechSite, distance_sq};
 use crate::map::entities::EntityCategory;
 use crate::rules::mission_data::MissionType;
 use crate::sim::intern::InternedId;
@@ -247,8 +247,11 @@ impl FrameWorldIndex {
                     });
             let hut = profile.bridge_hut
                 && crate::sim::world::bridge_orchestrator::bridge_hut_can_repair(sim, cell);
-            let check =
-                crate::sim::commander_bridge::needs_identification(entity, profile.invisible);
+            let check = crate::sim::commander_bridge::needs_identification(
+                entity,
+                entities.cloak(entity.stable_id()),
+                profile.invisible,
+            );
             let seen = Seen {
                 id: entity.stable_id(),
                 owner: ent_owner,
@@ -268,7 +271,7 @@ impl FrameWorldIndex {
                     Vec::new()
                 },
                 invulnerable: crate::sim::superweapon::invulnerability::is_invulnerable(
-                    entity.invulnerability(),
+                    object.invulnerability().as_ref(),
                     frame,
                 ),
             };
@@ -589,16 +592,21 @@ impl View {
                 on_bridge: status.on_bridge(),
                 passengers: entity.passenger_role().passenger_count(),
                 cargo,
-                docked: !profile.flies
-                    && (entity.seldom.tether.partner().is_some()
-                        || entity
-                            .seldom
-                            .radio_contacts
-                            .slot(0)
+                // A flying vehicle can still be attached to the war
+                // factory. Keep ordinary aircraft at their pads eligible.
+                docked: if profile.flies {
+                    entity.seldom.tether.partner()
+                        .or_else(|| entity.seldom.radio_contacts.slot(0))
+                        .and_then(|id| entities.get(id))
+                        .filter(|b| b.owner() == owner && b.category().is_structure())
+                        .and_then(|b| profiles.get(b.type_ref()))
+                        .is_some_and(|b| super::supply::producer_matches(b, entity.category()))
+                } else {
+                    entity.seldom.tether.partner().is_some()
+                        || entity.seldom.radio_contacts.slot(0)
                             .and_then(|contact| entities.get(contact))
-                            .is_some_and(|contact| {
-                                contact.category() == EntityCategory::Structure
-                            })),
+                            .is_some_and(|contact| contact.category().is_structure())
+                },
                 deployed: entity.infantry_deploy_doing()
                     || entity
                         .mission_leaf
@@ -617,7 +625,7 @@ impl View {
                     .and_then(|d| d.house())
                     .is_some_and(|house| house != owner && !relations.allied(house)),
                 invulnerable: crate::sim::superweapon::invulnerability::is_invulnerable(
-                    entity.invulnerability(),
+                    object.invulnerability().as_ref(),
                     binary_frame,
                 ),
             });
@@ -662,13 +670,24 @@ impl View {
             if let Some(slot) = row.check {
                 let entity = entities.live_slot(slot as usize)?.entity()?;
                 if !crate::sim::commander_bridge::identified_by(
-                    interner, session, fog, alliances, entity, rules, owner,
+                    interner,
+                    session,
+                    fog,
+                    alliances,
+                    entity,
+                    entities.cloak(entity.stable_id()),
+                    rules,
+                    owner,
                 ) {
                     continue;
                 }
             }
             let site = (contact.id, contact.cell);
-            if row.tech && !relations.allied(contact.owner) {
+            if row.tech && !relations.allied(contact.owner)
+                && !(relations.enemy(contact.owner)
+                    && profiles.get(contact.type_id).is_some_and(|p| p.tech_site == Some(TechSite::Outpost))
+                    && house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen))
+            {
                 tech.push(site);
             }
             if row.hut {
@@ -699,7 +718,7 @@ impl View {
             .filter(|&cell| !rules.ra2() || cell != (0, 0))
             .or_else(|| {
                 own.iter()
-                    .find(|object| object.category == EntityCategory::Structure)
+                    .find(|object| object.category.is_structure())
                     .map(|object| object.cell)
             })
             .or_else(|| own.first().map(|object| object.cell))?;

@@ -63,7 +63,7 @@ use crate::render::ui_pictures::{ArtPlay, ButtonLook, UiPictures, is_picture_nam
 use crate::ui::added_parts::{Holder, TextValue};
 
 use super::UiModules;
-use super::tree::{Measure, UiTree};
+use super::tree::{AUTO_COMMANDER_BUTTONS, Measure, UiTree};
 
 /// The two layers the frame draws, bottom to top.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -179,9 +179,26 @@ impl Measure for FrameMeasure<'_> {
 /// A `Label` or a list item as shown: its string-table entry when the
 /// table has one, else the text itself (appendix 7.10 `Label`).
 fn label_text(csf: Option<&CsfFile>, label: &str) -> String {
-    csf.and_then(|csf| csf.get(label))
-        .unwrap_or(label)
-        .to_owned()
+    if let Some(text) = csf.and_then(|csf| csf.get(label)) {
+        return text.to_owned();
+    }
+    if label.starts_with("VERA:AutoCommander") {
+        if crate::i18n::show_string_keys() {
+            return label.to_ascii_uppercase();
+        }
+        return auto_commander_text(label, crate::i18n::find(label));
+    }
+    label.to_owned()
+}
+
+fn auto_commander_text(label: &str, translation: Option<String>) -> String {
+    translation.unwrap_or_else(|| {
+        AUTO_COMMANDER_BUTTONS
+            .iter()
+            .find_map(|&(caption, key)| (key == label).then_some(caption))
+            .unwrap_or(label)
+            .to_owned()
+    })
 }
 
 /// Lays out and paints the match's client nodes for the frame about to be
@@ -601,6 +618,58 @@ mod tests {
         assert_eq!(label_text(Some(&csf), "GUI:Buy"), "aaa");
         assert_eq!(label_text(Some(&csf), "Wave 3"), "Wave 3");
         assert_eq!(label_text(None, "GUI:Buy"), "GUI:Buy");
+        let key = "VERA:AutoCommanderSettings";
+        assert_eq!(label_text(None, key), crate::i18n::tr(key));
+        assert_eq!(
+            label_text(None, "VERA:AutoCommanderFuture"),
+            "VERA:AutoCommanderFuture"
+        );
+    }
+
+    #[test]
+    fn auto_commander_keeps_readable_buttons_with_older_language_files() {
+        for (caption, key) in AUTO_COMMANDER_BUTTONS {
+            assert_eq!(auto_commander_text(key, None), caption);
+        }
+        let key = "VERA:AutoCommanderSettings";
+        assert_eq!(auto_commander_text(key, Some("设置".into())), "设置");
+        assert_eq!(auto_commander_text("Future task", None), "Future task");
+    }
+
+    #[test]
+    fn auto_commander_buttons_fit_their_original_widths_in_each_language() {
+        use crate::render::bit_font::tests::{make_original_test_font, make_vector_test_font};
+        let mut fonts = vec![("Modern", make_vector_test_font())];
+        if let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() {
+            let fnt = crate::assets::fnt_file::FntFile::from_bytes(
+                assets.get_ref("GAME.FNT").expect("retail GAME.FNT"),
+            )
+            .expect("parse retail GAME.FNT");
+            fonts.push(("Original", make_original_test_font(&fnt)));
+        }
+        let texts = crate::i18n::shipped_texts(|key| {
+            key.starts_with("VERA:AUTOCOMMANDER") && key != "VERA:AUTOCOMMANDERABOUT"
+        });
+        let mut overflow = Vec::new();
+        for (tag, key, text) in texts {
+            if tag == crate::i18n::PSEUDO_LANGUAGE {
+                continue;
+            }
+            // The download fixes the button widths. Allow five pixels of
+            // padding on each side, as in the actual match layout.
+            let room = match key.as_str() {
+                "VERA:AUTOCOMMANDERSETTINGS" | "VERA:AUTOCOMMANDERCLOSE" => 68,
+                "VERA:AUTOCOMMANDERON" | "VERA:AUTOCOMMANDEROFF" => 148,
+                _ => 156,
+            } - 10;
+            for (face, font) in &fonts {
+                let width = font.text_width(&text);
+                if width > room {
+                    overflow.push(format!("{face} {tag} {key} {width}/{room} {text}"));
+                }
+            }
+        }
+        assert!(overflow.is_empty(), "{}", overflow.join("\n"));
     }
 
     /// A module's nodes are measured with the string table's text, placed,

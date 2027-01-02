@@ -12,6 +12,30 @@ use crate::rules::ini_parser::IniFile;
 
 pub mod catalog;
 
+/// The delegation commands operate an explicitly configured controller.
+/// A co-pilot from Get Mods provides its own controls in the match.
+pub fn offline_controller_configured() -> bool {
+    if !cfg!(any(windows, target_os = "macos", target_os = "linux")) {
+        return false;
+    }
+    let guest = std::env::var_os("VERA20K_COPILOT_WASM").map(std::path::PathBuf::from);
+    let bridge = std::env::var_os("VERA20K_BRIDGE_PROGRAM").map(std::path::PathBuf::from);
+    match (guest, bridge) {
+        (Some(file), None) => file.is_file(),
+        (None, Some(file)) => file.is_absolute() && file.is_file(),
+        _ => false,
+    }
+}
+
+pub fn is_controller_command(command: HotkeyCommand) -> bool {
+    use HotkeyCommand::*;
+    matches!(
+        command,
+        Copilot | CopilotBeacon | CopilotClearBeacon | CopilotBeaconPriority
+            | CopilotPause | CopilotDelegateAll | CopilotDelegateSelected
+    )
+}
+
 const SHIFT_BIT: u16 = 0x100;
 const CTRL_BIT: u16 = 0x200;
 const ALT_BIT: u16 = 0x400;
@@ -28,7 +52,7 @@ const VK_DELETE: u16 = 0x2e;
 /// Alt+T.
 /// Retail `KEYBOARDMD.INI` binds none of these keys but F, which is its
 /// Follow; [`HotkeyBindings::move_follow_off_formation_key`] moves that.
-const VERA_DEFAULT_KEYS: [(HotkeyCommand, u16); 19] = [
+const VERA_DEFAULT_KEYS: [(HotkeyCommand, u16); 26] = [
     (HotkeyCommand::PerformanceStats, CTRL_BIT | ALT_BIT | 0x46),
     (HotkeyCommand::ThreadStats, CTRL_BIT | ALT_BIT | 0x47),
     (HotkeyCommand::LockCursor, CTRL_BIT | ALT_BIT | 0x4c),
@@ -38,6 +62,13 @@ const VERA_DEFAULT_KEYS: [(HotkeyCommand, u16); 19] = [
     (HotkeyCommand::SuperweaponTimers, CTRL_BIT | ALT_BIT | 0x54),
     (HotkeyCommand::ConvenienceHelp, CTRL_BIT | ALT_BIT | 0x48),
     (HotkeyCommand::CheatPanel, CTRL_BIT | ALT_BIT | 0x43),
+    (HotkeyCommand::Copilot, CTRL_BIT | ALT_BIT | 0x50),
+    (HotkeyCommand::CopilotBeacon, CTRL_BIT | ALT_BIT | 0x42),
+    (HotkeyCommand::CopilotClearBeacon, CTRL_BIT | ALT_BIT | 0x4e),
+    (HotkeyCommand::CopilotBeaconPriority, CTRL_BIT | ALT_BIT | 0x4a),
+    (HotkeyCommand::CopilotPause, CTRL_BIT | ALT_BIT | 0x55),
+    (HotkeyCommand::CopilotDelegateAll, CTRL_BIT | ALT_BIT | 0x59),
+    (HotkeyCommand::CopilotDelegateSelected, CTRL_BIT | ALT_BIT | 0x4d),
     (HotkeyCommand::FormationLine, FORMATION_LINE_KEY),
     (HotkeyCommand::FormationLock, 0x4f),
     (HotkeyCommand::MoveTogether, 0xbc),
@@ -200,14 +231,22 @@ pub enum HotkeyCommand {
     /// VERA: open or close the floating offline Cheat Panel (requires Allow
     /// cheat codes in offline Skirmish or Campaign). Ctrl+Alt+C by default.
     CheatPanel,
+    /// Explicit local offline Wasm Copilot delegation toggle.
+    Copilot,
+    CopilotBeacon,
+    CopilotClearBeacon,
+    CopilotBeaconPriority,
+    CopilotPause,
+    CopilotDelegateAll,
+    CopilotDelegateSelected,
     /// VERA: toggle "relation colours" — recolour every house by its diplomatic
     /// relation to the local observer (self = blue, ally = green, enemy = red,
     /// neutral unchanged) to tell players apart in large melee matches. Pure
     /// presentation; works in a match only.
     RelationColors,
-    /// VERA: turn HD art (`render::hd_switch`, `[VERA] HdArt=`) on or off at once,
-    /// the same setting as the Options list, and save it. Page Up by default.
-    /// Pure presentation; match only.
+    /// VERA: turn HD art (`render::hd_switch`, `[VERA] HdArtWithPack=`) on or
+    /// off at once, the same setting as the Options list, and save it. Page Up
+    /// by default. Pure presentation; match only.
     ToggleHdArt,
     /// VERA: toggle "team colours" — recolour every house by its launch team,
     /// so one team shares one colour on the map and the radar. Alt+T by
@@ -277,6 +316,7 @@ pub enum HotkeyFallback {
     ArrowRight,
     ArrowDown,
     UnitTabBackward,
+    DeleteSelectedBeacon,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -351,7 +391,7 @@ impl HotkeyFallback {
             Self::ArrowUp => Some(KeyCode::ArrowUp),
             Self::ArrowRight => Some(KeyCode::ArrowRight),
             Self::ArrowDown => Some(KeyCode::ArrowDown),
-            Self::DiplomacyDialog | Self::UnitTabBackward => None,
+            Self::DiplomacyDialog | Self::UnitTabBackward | Self::DeleteSelectedBeacon => None,
         }
     }
 }
@@ -473,10 +513,12 @@ impl HotkeyBindings {
         }
     }
 
-    /// Every encoded key some command is bound to (client module hotkeys
-    /// yield to these: RFC 0001 section 10).
-    pub fn bound_keys(&self) -> impl Iterator<Item = u16> + '_ {
-        self.by_key.keys().copied()
+    /// The keys claimed by this match. Keep saved controller bindings dormant
+    /// while no controller is available, including for module hotkey registration.
+    pub fn bound_keys(&self, controller: bool) -> impl Iterator<Item = u16> + '_ {
+        self.by_key.iter().filter_map(move |(&key, &command)| {
+            (controller || !is_controller_command(command)).then_some(key)
+        })
     }
 
     pub fn command_at(&self, encoded: u16) -> Option<HotkeyCommand> {
@@ -588,6 +630,20 @@ impl HotkeyBindings {
         location: KeyLocation,
         modifiers: ModifiersState,
     ) -> HotkeyResolution {
+        self.resolve_play_event(logical_key, location, modifiers, true)
+    }
+
+    pub fn resolve_play_event(
+        &self,
+        logical_key: &Key,
+        location: KeyLocation,
+        modifiers: ModifiersState,
+        controller: bool,
+    ) -> HotkeyResolution {
+        let lookup = |key| {
+            self.command_at(key)
+                .filter(|&command| controller || !is_controller_command(command))
+        };
         // Native removes the 0x800 release bit from both lookup identities and
         // passes the raw edge only to CanExecute; ordinary receivers reject
         // releases. The app therefore resolves one edge-neutral identity and
@@ -602,16 +658,12 @@ impl HotkeyBindings {
         if let Some(command) = pad_chord_command(virtual_key) {
             return HotkeyResolution::Command(command);
         }
-        if let Some(command) = self.by_key.get(&virtual_key).copied()
+        if let Some(command) = lookup(virtual_key)
             && command.accepts_base_modifiers(modifiers)
         {
             return HotkeyResolution::Command(command);
         }
-        if let Some(command) = self
-            .by_key
-            .get(&(virtual_key | modifier_bits(modifiers)))
-            .copied()
-        {
+        if let Some(command) = lookup(virtual_key | modifier_bits(modifiers)) {
             return HotkeyResolution::Command(command);
         }
         // A block drag already holds Shift. Respect an explicit chord first.
@@ -1127,6 +1179,56 @@ fn command_from_name(name: &str) -> Option<HotkeyCommand> {
 #[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cheat_panel_shortcut_works_with_or_without_a_controller_module() {
+        let bindings = HotkeyBindings::from_ini_bytes(None);
+        let location = KeyLocation::Standard;
+        let plain = character("c");
+        let modified = character("ç");
+        let key = binding_logical_key(&modified, &plain, location);
+        for controller in [false, true] {
+            assert_eq!(
+                bindings.resolve_play_event(
+                    key,
+                    location,
+                    ModifiersState::CONTROL | ModifiersState::ALT,
+                    controller,
+                ),
+                HotkeyResolution::Command(HotkeyCommand::CheatPanel)
+            );
+        }
+    }
+
+    #[test]
+    fn copilot_shortcuts_yield_to_client_modules_without_losing_saved_keys() {
+        let bindings = HotkeyBindings::from_ini_bytes(None);
+        let key = CTRL_BIT | ALT_BIT | 0x50;
+        let resolve = |controller| bindings.resolve_play_event(
+            &Key::Character("p".into()),
+            KeyLocation::Standard,
+            ModifiersState::CONTROL | ModifiersState::ALT,
+            controller,
+        );
+        assert!(!bindings.bound_keys(false).any(|k| k == key));
+        assert_eq!(resolve(false), HotkeyResolution::Unhandled);
+        assert!(bindings.bound_keys(true).any(|k| k == key));
+        assert_eq!(resolve(true), HotkeyResolution::Command(HotkeyCommand::Copilot));
+        assert_eq!(bindings.first_key(HotkeyCommand::Copilot), Some(key));
+    }
+
+    #[test]
+    fn copilot_hotkey_default_is_explicit_and_registered() {
+        let bindings = HotkeyBindings::from_ini_bytes(None);
+        assert_eq!(bindings.first_key(HotkeyCommand::Copilot), Some(CTRL_BIT | ALT_BIT | 0x50));
+        assert_eq!(bindings.command_at(CTRL_BIT | ALT_BIT | 0x50), Some(HotkeyCommand::Copilot));
+        for (command,key) in [(HotkeyCommand::CopilotBeacon,0x42),(HotkeyCommand::CopilotClearBeacon,0x4e),
+            (HotkeyCommand::CopilotBeaconPriority,0x4a),(HotkeyCommand::CopilotPause,0x55),
+            (HotkeyCommand::CopilotDelegateAll,0x59),(HotkeyCommand::CopilotDelegateSelected,0x4d)] {
+            assert_eq!(bindings.first_key(command),Some(CTRL_BIT|ALT_BIT|key));
+            assert_eq!(bindings.command_at(CTRL_BIT|ALT_BIT|key),Some(command));
+        }
+    }
 
     #[test]
     fn move_together_has_a_separate_remappable_key() {

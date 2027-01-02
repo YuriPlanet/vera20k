@@ -360,8 +360,13 @@ jobs:
         env:
           VERA20K_COMMIT: ${{ needs.prepare.outputs.sha }}
           VERA20K_LANGUAGE_FOLDER: '1'
+          VERSION: ${{ needs.prepare.outputs.version }}
+          STAMP: ${{ needs.prepare.outputs.stamp }}
+          SHA7: ${{ needs.prepare.outputs.sha }}
           CARGO_PROFILE_SHIPPING_LTO: ${{ matrix.lto }}
         run: python .github/release/pgo.py ${{ matrix.rust-target }}
+      - name: Verify release symbols
+        run: python .github/release/symbols.py verify --target ${{ matrix.rust-target }} --binary "dist/pgo-optimized/${{ matrix.program }}" --symbols dist/pgo-symbols
       - name: Package
         id: package
         shell: bash
@@ -382,7 +387,6 @@ jobs:
           cp "dist/pgo-optimized/${{ matrix.program }}" VERA.INI.example LICENSE-GPL \
             dist/THIRD_PARTY_LICENSES.html "dist/$name/"
           cp data/Maps/Arctic_Circle_16_Ice_Passages.map "dist/$name/Maps/"
-          python tools/bullion_vault/package.py "dist/$name/BundledMods/VERA20kExtended.zip"
           cp data/Terrain/vera_ice.mix data/Terrain/vera_ice_tiles.ini "dist/$name/Terrain/"
           python - "dist/$name/${{ matrix.program }}" <<'PYTHON'
           from pathlib import Path
@@ -401,6 +405,16 @@ jobs:
           # a release republishes this installer.
           sed -e "s/@VERSION@/${VERSION}/" -e "s/@BUILD@/${STAMP}/" -e "s/@COMMIT@/${SHA7}/" \
             .github/release/README.txt.in > "dist/$name/README.txt"
+      # Debug symbols stay out of the installers (dist/$name copies only the
+      # program); they are uploaded beside the installers as workflow artifacts
+      # bound to this build and cleaned up when their retention expires. Do not
+      # copy them into a public release.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: symbols-${{ steps.package.outputs.name }}
+          path: dist/pgo-symbols
+          if-no-files-found: error
+          retention-days: 90
       # Windows gets an installer of those files: it finds the Yuri's Revenge
       # folder and writes VERA.INI (.github/release/windows).
       - name: Windows installer
@@ -546,8 +560,10 @@ jobs:
               throw "setup did not install the release's $path"
             }
           }
-          python tools/bullion_vault/package.py --check (Join-Path $app 'BundledMods\VERA20kExtended.zip')
-          if ($LASTEXITCODE -ne 0) { throw 'setup installed an incorrect VERA20k Extended archive' }
+          $bundles = Join-Path $app 'BundledMods'
+          if (Test-Path $bundles) { throw 'setup installed bundled mods' }
+          $personalMod = Join-Path $app 'Mods\VERA20kExtended'
+          if (Test-Path $personalMod) { throw 'setup installed VERA20k Extended' }
           $mapFile = 'Arctic_Circle_16_Ice_Passages.map'
           $map = Join-Path $app "Maps\$mapFile"
           $receipt = Join-Path $app 'Maps\.Arctic_Circle_16_Ice_Passages.installed'
@@ -579,18 +595,22 @@ jobs:
           $tileIni = Join-Path $app 'Terrain\vera_ice_tiles.ini'
           Set-Content $tileIni 'A terrain definition from an earlier release.'
           Set-Content $map 'player edits'
-          $personalMod = Join-Path $app 'Mods\VERA20kExtended'
           New-Item -ItemType Directory -Path $personalMod -Force | Out-Null
           $personalIni = Join-Path $personalMod 'mod.ini'
           Set-Content $personalIni 'player edits'
-          Set-Content (Join-Path $app 'BundledMods\VERA20kExtended.zip') 'old archive'
+          # Retire only the previous installer's archive on upgrade.
+          New-Item -ItemType Directory -Path $bundles | Out-Null
+          $legacyArchive = Join-Path $bundles 'VERA20kExtended.zip'
+          $otherArchive = Join-Path $bundles 'Other.zip'
+          Set-Content $legacyArchive 'old archive'
+          Set-Content $otherArchive 'keep me'
           $second = New-Game $yuri
           $code = Install $second
           if ($code -ne 0) { Get-Content $log; throw "upgrade failed with exit code $code" }
           if ((Get-Content $map) -ne 'player edits') { throw 'upgrade overwrote an edited map' }
           if ((Get-Content $personalIni) -ne 'player edits') { throw 'upgrade overwrote an edited mod' }
-          python tools/bullion_vault/package.py --check (Join-Path $app 'BundledMods\VERA20kExtended.zip')
-          if ($LASTEXITCODE -ne 0) { throw 'upgrade left the old VERA20k Extended archive in place' }
+          if (Test-Path $legacyArchive) { throw 'upgrade kept the old VERA20k Extended archive' }
+          if ((Get-Content $otherArchive) -ne 'keep me') { throw 'upgrade changed an unrelated archive' }
           if ((Get-FileHash $tileIni).Hash -ne (Get-FileHash 'data\Terrain\vera_ice_tiles.ini').Hash) {
             throw 'upgrade left the previous terrain definition in place'
           }
@@ -620,7 +640,7 @@ jobs:
           if ((Get-Content $personalIni) -ne 'player edits') { throw 'uninstall removed an edited mod' }
           if (Test-Path (Join-Path $app 'languages')) { throw 'uninstall left the languages behind' }
           if (Test-Path (Join-Path $app 'Terrain')) { throw 'uninstall left the release terrain behind' }
-          if (Test-Path (Join-Path $app 'BundledMods')) { throw 'uninstall left the bundled mod archive behind' }
+          if ((Get-Content $otherArchive) -ne 'keep me') { throw 'uninstall changed an unrelated archive' }
           if (-not (Test-Path (Join-Path $app 'VERA.INI'))) { throw 'uninstall removed VERA.INI' }
 
           # With nothing from before, setup finds the game: in a Steam library
@@ -721,7 +741,7 @@ jobs:
           test -f "$mount/.DS_Store"
           map=Arctic_Circle_16_Ice_Passages.map
           cmp "data/Maps/$map" "$app/Contents/Resources/Maps/$map"
-          python tools/bullion_vault/package.py --check "$app/Contents/Resources/BundledMods/VERA20kExtended.zip"
+          test ! -e "$app/Contents/Resources/BundledMods"
           for file in vera_ice.mix vera_ice_tiles.ini; do
             cmp "data/Terrain/$file" "$app/Contents/Resources/Terrain/$file"
           done
@@ -789,7 +809,7 @@ jobs:
             || { echo "the program needs $glibc, newer than Ubuntu 22.04's 2.35" >&2; exit 1; }
           map=Arctic_Circle_16_Ice_Passages.map
           cmp "data/Maps/$map" "$root/usr/share/vera20k/Maps/$map"
-          python tools/bullion_vault/package.py --check "$root/usr/share/vera20k/BundledMods/VERA20kExtended.zip"
+          test ! -e "$root/usr/share/vera20k/BundledMods"
           for file in vera_ice.mix vera_ice_tiles.ini; do
             cmp "data/Terrain/$file" "$root/usr/share/vera20k/Terrain/$file"
           done
@@ -1187,10 +1207,10 @@ jobs:
           fi
 
   # The library tests on each platform a dev build ships, from the commit it
-  # builds. No CI runs by itself, so this is where a change first has to pass on
-  # Windows and Linux before it reaches testers. They run beside the builds,
-  # and `publish` needs them. As in the per-platform workflows, there is no
-  # retail game data here: retail-data tests print SKIPPED and pass.
+  # builds. nightly-tests.yml runs the same ones on main once a day; here they
+  # have to pass on the exact commit before it reaches testers. They run beside
+  # the builds, and `publish` needs them. As in the per-platform workflows, there
+  # is no retail game data here: retail-data tests print SKIPPED and pass.
   test:
     # A release republishes a tested dev build's files; only a dev build tests.
     if: inputs.promote == ''

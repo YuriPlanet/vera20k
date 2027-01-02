@@ -16,7 +16,6 @@ use super::locomotor::MovementLayer;
 use super::movement_tick::{FootPathRequest, WalkAdmissionRequest};
 use super::track_fresh::BlockingObject;
 use crate::map::cell_index::NativeCellIdentity;
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
@@ -47,7 +46,7 @@ use crate::sim::movement::walk_head::walk_find_sub_cell_dest;
 use crate::sim::movement::walk_path::walk_stop_moving;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::teams::TeamRoster;
@@ -770,7 +769,7 @@ fn walk_scatter_or_stop(
         houses,
         at,
         deck,
-        true,
+        super::CellScatter::Insist,
         rules,
     );
     Ok(())
@@ -920,7 +919,7 @@ pub(super) fn walk_short_path_receiver(
     rules: &RuleSet,
 ) -> Result<(), String> {
     let actor = entities.get(id).ok_or("retired Walk short-path receiver")?;
-    if actor.category() == EntityCategory::Infantry
+    if actor.category().is_infantry()
         && actor.locomotor.as_ref().is_some_and(|locomotor| {
             locomotor.active_kind() == LocomotorKind::Jumpjet && locomotor.piggyback().is_none()
         })
@@ -966,7 +965,7 @@ impl crate::sim::world::ObjectSubstrate {
 /// Whether the Walk owner's vt+0x548 changes `actor` (Infantry `0x00521B20`,
 /// Unit `0x004DBA30`); see [`ObjectSubstrate::walk_owner_clear_doing`](crate::sim::world::ObjectSubstrate::walk_owner_clear_doing).
 pub(super) fn walk_doing_to_clear(actor: &crate::sim::game_entity::GameEntity) -> bool {
-    actor.category() == EntityCategory::Infantry
+    actor.category().is_infantry()
         && actor
             .mission_leaf
             .as_infantry()

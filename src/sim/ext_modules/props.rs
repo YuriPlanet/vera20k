@@ -87,7 +87,8 @@
 
 use vera20k_wasm_ext::{
     Area, ENGAGE_ILLEGAL, ENGAGE_NO_DAMAGE, ENGAGE_OK, ENGAGE_OUT_OF_RANGE, FindPage, Invalid,
-    NAME_TECHNO_TYPE, NAME_WARHEAD, NAME_WEAPON, Query, SCOPE_CELLS, Status,
+    NAME_PROJECTILE, NAME_SUPER_WEAPON, NAME_TECHNO_TYPE, NAME_WARHEAD, NAME_WEAPON, Query,
+    SCOPE_CELLS, Status,
 };
 
 use super::{Reader, Ref, cell_ref, decode_ref, house_ref, techno_type, type_ref};
@@ -128,6 +129,9 @@ pub struct View {
     /// The query's TechnoType ID, which `Placeable` places (cells queries
     /// only).
     pub placing: Option<u32>,
+    /// The query's SuperWeapon type ID (SuperWeapon TypeRef in type_ref), used
+    /// only by the append-only superweapon target/affected/capture properties.
+    pub super_weapon: Option<u32>,
 }
 
 impl View {
@@ -137,6 +141,7 @@ impl View {
             house: house.map(|index| index as usize),
             object: None,
             placing: None,
+            super_weapon: None,
         }
     }
 }
@@ -169,10 +174,18 @@ impl Reader<'_> {
             }) if query.scope == SCOPE_CELLS => Some(id),
             _ => None,
         };
+        let super_weapon = match decode_ref(query.type_ref)? {
+            Some(Ref::Type {
+                kind: NAME_SUPER_WEAPON,
+                id,
+            }) => Some(id),
+            _ => None,
+        };
         Ok(View {
             house,
             object,
             placing,
+            super_weapon,
         })
     }
 
@@ -264,7 +277,7 @@ impl Reader<'_> {
                     .map(|cargo| i64::from(cargo.capacity()) - i64::from(cargo.total_size()));
                 let garrison = || {
                     let occupants = object()
-                        .filter(|_| entity.category() == EntityCategory::Structure)
+                        .filter(|_| entity.category().is_structure())
                         .map_or(0, |o| o.max_number_occupants);
                     i64::from(occupants) - i64::from(role.occupants().count().max(0))
                 };
@@ -343,10 +356,18 @@ impl Reader<'_> {
             // The deck layer of a high bridge; a low bridge is ground.
             "OnBridge" => i64::from(status.on_bridge()),
             "UnderConstruction" => i64::from(
-                entity.category() == EntityCategory::Structure && entity.in_construction_bstate(),
+                entity.category().is_structure() && entity.in_construction_bstate(),
             ),
-            "Parasite" => entity.parasite().eater().map_or(0, |eater| eater as i64),
-            "Cloaked" => i64::from(entity.cloak().is_some_and(|cloak| cloak.is_fully_cloaked())),
+            "Parasite" => self
+                .entities
+                .parasite(id)
+                .eater()
+                .map_or(0, |eater| eater as i64),
+            "Cloaked" => i64::from(
+                self.entities
+                    .cloak(id)
+                    .is_some_and(|cloak| cloak.is_fully_cloaked()),
+            ),
             "NearbyEnemyCount" => self.nearby_enemy_count(entity, |other, _| Some(other.owner())),
             "TargetInRange" | "CanFireAtTarget" => match self.entities.attack_target_of(id) {
                 None => 0,
@@ -389,7 +410,7 @@ impl Reader<'_> {
                 }
                 i64::from(entity.door_phase() != crate::sim::door::DoorPhase::ClosedStable)
             }
-            "Animating" if entity.category() == EntityCategory::Structure => {
+            "Animating" if entity.category().is_structure() => {
                 i64::from(entity.in_active_bstate())
             }
             "Animating" => return (0, Status::Unsupported),
@@ -399,6 +420,33 @@ impl Reader<'_> {
                     Some(handle) => type_ref(NAME_TECHNO_TYPE, handle.0),
                     None => 0,
                 },
+            },
+            // The weapon its current slot selects: GetCurrentWeapon
+            // (gunner occupant/vehicle slot, else slot 0) of the live
+            // entity, as the weapon index `PrimaryWeapon` names. -1 for
+            // none. StandardPlayer seats are further restricted to own objects by
+            // `standard_reads` (seen foreign/disguised objects answer HIDDEN).
+            "ActiveWeapon" => match object() {
+                Some(object) => crate::sim::combat::combat_weapon::current_weapon(
+                    entity,
+                    object,
+                    self.entities,
+                    self.rules,
+                    self.interner,
+                )
+                .and_then(|weapon| self.rules.weapon_index(&weapon.id))
+                .map_or(-1, i64::from),
+                None => return (0, Status::NotFound),
+            },
+            // An occupied building's garrison firing reach in cells
+            // (`occupied_reach_cells`); 0 when the building is not an armed
+            // occupied structure. StandardPlayer seats read own structures only
+            // (seen foreign/disguised structures answer HIDDEN).
+            "OccupiedReach" => match object() {
+                Some(object) if crate::sim::combat::combat_weapon::is_occupied(entity, object) => {
+                    i64::from(crate::sim::combat::combat_weapon::occupied_reach_cells(object, self.rules))
+                }
+                _ => 0,
             },
             // The local player's control groups exist only on the client: a
             // simulation read would differ between the machines.
@@ -551,8 +599,9 @@ impl Reader<'_> {
     }
 
     /// A string property's text (value type `string`): a type's `Name`, its
-    /// rules ID, and the global `GameMode`, the multiplayer mode class's
-    /// `mpmodes` section (empty without one). `None` for other properties.
+    /// rules ID, a house's public `Name` (its interned house name), and the
+    /// global `GameMode`, the multiplayer mode class's `mpmodes` section
+    /// (empty without one). `None` for other properties.
     pub(super) fn property_text(
         &self,
         reference: Ref,
@@ -564,6 +613,15 @@ impl Reader<'_> {
             return Ok(Some(text));
         }
         Ok(Some(match (reference, name) {
+            (Ref::House(index), "Name") => match self
+                .houses
+                .order()
+                .get(index)
+                .and_then(|id| self.houses.get(id))
+            {
+                Some(house) => Ok(self.interner.resolve(house.name()).to_owned()),
+                None => Err(Status::Gone),
+            },
             (Ref::Type { kind, id }, "Name") => match type_name(self.rules, kind, id)? {
                 Some(text) => Ok(text.to_owned()),
                 None => Err(Status::Unsupported),
@@ -596,6 +654,7 @@ impl Reader<'_> {
                     self.resolved_terrain,
                     self.rules,
                     entity,
+                    self.entities.cloak(entity.stable_id()),
                     status,
                 )),
                 Status::Ok,
@@ -654,21 +713,14 @@ impl Reader<'_> {
     /// production plus the entries queued behind it. 0 for each without a
     /// factory.
     pub(super) fn factory_property(&self, house: InternedId, name: &str) -> (i64, Status) {
-        use crate::sim::production::{PRODUCTION_STEPS, ProductionCategory};
         let Some((kind, field)) = name
             .strip_prefix("Factory.")
             .and_then(|rest| rest.split_once('.'))
         else {
             return (0, Status::Unsupported);
         };
-        let category = match kind {
-            "Building" => ProductionCategory::Building,
-            "Defense" => ProductionCategory::Defense,
-            "Infantry" => ProductionCategory::Infantry,
-            "Vehicle" => ProductionCategory::Vehicle,
-            "Naval" => ProductionCategory::Ship,
-            "Aircraft" => ProductionCategory::Aircraft,
-            _ => return (0, Status::Unsupported),
+        let Some(category) = factory_category(kind) else {
+            return (0, Status::Unsupported);
         };
         if !matches!(field, "Type" | "Progress" | "Ready" | "Queued") {
             return (0, Status::Unsupported);
@@ -676,6 +728,17 @@ impl Reader<'_> {
         let Some(factory) = self.production.factories().owner_view(house, category) else {
             return (0, Status::Ok);
         };
+        self.factory_field(&factory, field)
+    }
+
+    /// `Type`, `Progress`, `Ready` or, for any other name, `Queued` of one
+    /// factory.
+    pub(super) fn factory_field(
+        &self,
+        factory: &crate::sim::production::FactoryView<'_>,
+        field: &str,
+    ) -> (i64, Status) {
+        use crate::sim::production::PRODUCTION_STEPS;
         let value = match field {
             "Type" => match factory.object {
                 None => 0,
@@ -694,6 +757,20 @@ impl Reader<'_> {
         };
         (value, Status::Ok)
     }
+}
+
+/// A `Factory.<Kind>` name's category.
+pub(super) fn factory_category(kind: &str) -> Option<crate::sim::production::ProductionCategory> {
+    use crate::sim::production::ProductionCategory;
+    Some(match kind {
+        "Building" => ProductionCategory::Building,
+        "Defense" => ProductionCategory::Defense,
+        "Infantry" => ProductionCategory::Infantry,
+        "Vehicle" => ProductionCategory::Vehicle,
+        "Naval" => ProductionCategory::Ship,
+        "Aircraft" => ProductionCategory::Aircraft,
+        _ => return None,
+    })
 }
 
 /// `Category` values (appendix 8.3, enum 10) of a TechnoType.
@@ -784,6 +861,17 @@ pub fn type_property(
                 "Conventional" => i64::from(warhead.conventional),
                 "Rocker" => i64::from(warhead.rocker),
                 "InfDeath" => i64::from(warhead.inf_death),
+                _ => return Ok((0, Status::Unsupported)),
+            }
+        }
+        NAME_PROJECTILE => {
+            let projectile = rules
+                .projectile_at(id)
+                .ok_or_else(|| Invalid(format!("no ProjectileType {id}")))?;
+            match name {
+                "Inaccurate" => i64::from(projectile.inaccurate),
+                "Arcing" => i64::from(projectile.arcing),
+                "Shadow" => i64::from(projectile.shadow),
                 _ => return Ok((0, Status::Unsupported)),
             }
         }

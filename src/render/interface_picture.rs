@@ -137,7 +137,13 @@ pub fn find<'a>(
     lookup: impl Fn(&str) -> Option<&'a [u8]>,
 ) -> Option<InterfacePicture> {
     let png_name = picture_name(file_name);
-    let (name, bytes) = crate::assets::picture_file::find_picture(&png_name, &lookup)?;
+    let Some((name, bytes)) = crate::assets::picture_file::find_picture(&png_name, &lookup) else {
+        return if masked {
+            None
+        } else {
+            hd_picture(file_name, original?, &lookup)
+        };
+    };
     let mask_png = format!("{}.mask.png", stem(file_name));
     // An interface file is small: its bytes are copied once, so the strips
     // can stream it again at its own resolution.
@@ -192,6 +198,41 @@ pub fn find<'a>(
                 "nothing is drawn".to_owned()
             };
             crate::rules::art_problems::report(file_name, &name, &problem, &outcome);
+            None
+        }
+    }
+}
+
+/// VERA's HD art: the art pack's picture of the file `file_name` itself
+/// (`hd_interface::picture_of`), while HD art draws the interface. A file a mod
+/// changed has none.
+fn hd_picture<'a>(
+    file_name: &str,
+    original: ArtShape,
+    lookup: impl Fn(&str) -> Option<&'a [u8]>,
+) -> Option<InterfacePicture> {
+    if !super::hd_switch::interface() {
+        return None;
+    }
+    let bytes = super::hd_interface::picture_of(lookup(file_name)?)?;
+    let picture = PictureFrames::decode(&bytes)
+        .map_err(|error| format!("it is not readable ({error})"))
+        .and_then(|picture| {
+            let (canvas, scale) = fit(&picture, Some(original), None)?;
+            Ok((picture, canvas, scale))
+        });
+    match picture {
+        Ok((picture, canvas, scale)) => Some(InterfacePicture {
+            picture,
+            scale,
+            canvas,
+            bytes: PictureBytes {
+                picture: std::sync::Arc::<[u8]>::from(bytes).into(),
+                mask: None,
+            },
+        }),
+        Err(problem) => {
+            log::warn!("HD art: {file_name}'s picture cannot be drawn: {problem}");
             None
         }
     }

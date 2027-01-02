@@ -178,8 +178,7 @@ impl RuleSet {
             &self.general.empulse_warhead,
         )
             .hash(hasher);
-        #[cfg(feature = "phobos")]
-        {
+        if self.phobos {
             if !self.mind_control.mind_control_ignore_size
                 || self.mind_control.mind_control_link_visible_to_house
                     != crate::rules::phobos_shields::AffectedHouse::ALL
@@ -358,7 +357,7 @@ impl RuleSet {
         }
         // Routes and the number of re-paths answered in a frame can change.
         if self.general.astar_corridor {
-            let tag: &[u8] = b"astar-corridor-v21";
+            let tag: &[u8] = b"astar-corridor-v22";
             tag.hash(hasher);
         }
         // VERA improvement: on by default; hash only when switched off so stock
@@ -655,8 +654,7 @@ impl RuleSet {
                 self.phobos_warhead_anim.hash(hasher);
             }
         }
-        #[cfg(feature = "phobos")]
-        {
+        if self.phobos {
             let control_anims =
                 Self::by_upper_id(self.warhead_entries().filter_map(|(name, wh)| {
                     wh.mind_control_anim
