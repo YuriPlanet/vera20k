@@ -97,6 +97,77 @@ pub(super) fn run_over(
         && (tank.invulnerable || !covered(view, profiles, hull, enemy))
 }
 
+// A tank already guarding a position can run over its current opponent
+// without leaving the post. The active order belongs to that same duty.
+pub(super) fn guard_contact(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    profiles: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    tank: &Own,
+    post: (u16, u16),
+    radius: i32,
+) -> bool {
+    if tank.kind != Kind::Vehicle
+        || orders.held(tank.id)
+        || tank.passengers != 0
+        || distance_sq(tank.cell, post) > radius.pow(2)
+    {
+        return false;
+    }
+    if state
+        .orders
+        .get(&tank.id)
+        .is_some_and(|o| o.kind == CRUSH_MOVE && active_crush(tank, o, view.frame))
+    {
+        return true;
+    }
+    let Some(foe) = sim
+        .entities()
+        .attack_target_of(tank.id)
+        .and_then(|t| t.object_id())
+        .and_then(|id| view.contact(id))
+        .filter(|e| e.hp > 0 && distance_sq(e.cell, post) <= radius.pow(2))
+    else {
+        return false;
+    };
+    let Some(hull) = profiles.get(tank.type_id) else {
+        return false;
+    };
+    if hull.gunner
+        || hull.open_topped
+        || hull.repair_range > 0
+        || orders.blocks_ground_cell(foe.cell, false)
+        || !run_over(sim, rules, view, profiles, tank, hull, foe)
+        || state.orders.iter().any(|(&id, o)| {
+            id != tank.id
+                && o.kind == CRUSH_MOVE
+                && o.target == cell_key(foe.cell)
+                && view.frame.saturating_sub(o.frame) < 90
+        })
+    {
+        return false;
+    }
+    // A land connection around an inlet is too long for a local crush.
+    let Some(reach) = reach_of(sim, profiles, tank) else {
+        return false;
+    };
+    let n = isqrt(distance_sq(tank.cell, foe.cell));
+    if (1..n).any(|step| {
+        let at = toward(tank.cell, foe.cell, step);
+        !reaches(sim, reach, at, 0) || orders.blocks_ground_cell(at, false)
+    }) {
+        return false;
+    }
+    orders.crush_move(state, tank, foe.cell);
+    state
+        .orders
+        .get(&tank.id)
+        .is_some_and(|o| o.kind == CRUSH_MOVE && o.target == cell_key(foe.cell))
+}
+
 pub(super) fn active_crush(u: &Own, last: &LastOrder, frame: u32) -> bool {
     u.mission == Some(MissionType::Move)
         && u.cell != decode_cell_key(last.target)

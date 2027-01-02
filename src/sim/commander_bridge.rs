@@ -2050,6 +2050,8 @@ pub fn friendly_shot<'a>(
     let w = selected.weapon;
     (w.damage > 0
         && !w.suicide
+        // A lift beam's nominal damage is not a damaging ground impact.
+        && !wh.is_locomotor
         && !wh.parasite
         && (ty.ammo <= 0 || actor.ammo_current() > 0)
         && !wh.mind_control

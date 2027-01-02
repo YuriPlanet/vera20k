@@ -2412,3 +2412,58 @@ fn fliers_at_the_turn_cannot_lead_tanks_across_a_cliff() {
         assert_eq!(state.via, Some(if all_air { next } else { turn }));
     }
 }
+
+#[test]
+fn a_posted_tank_crushes_its_current_opponent_without_abandoning_the_post() {
+    let mut f = Field::new();
+    let target = f
+        .sim
+        .spawn_object("RIFLE", "Russians", 12, 13, 0, &f.rules)
+        .unwrap();
+    let tank = f
+        .sim
+        .spawn_object("TANK", "Americans", 10, 10, 0, &f.rules)
+        .unwrap();
+    let mut v = huts_view(900, vec![f.tank(tank)], vec![]);
+    v.owner = f.key("Americans");
+    v.enemies = vec![f.key("Russians")];
+    v.own[0].mission = Some(MissionType::AreaGuard);
+    v.seen = vec![f.enemy(target, "RIFLE", (12, 13), 100)];
+    v.seen[0].kind = Kind::Infantry;
+    let check = |f: &Field, v: &View, at, held| {
+        let mut state = ArmyState::default();
+        let mut orders = Orders::new(v.owner, 900, v.frame);
+        if held {
+            orders.hold(tank);
+        }
+        intercept::guard_contact(
+            &f.sim,
+            &f.rules,
+            v,
+            &f.profiles,
+            &mut state,
+            &mut orders,
+            &v.own[0],
+            at,
+            7,
+        );
+        state.orders.get(&tank).map(|o| (o.kind, o.target))
+    };
+    assert_eq!(check(&f, &v, (10, 10), false), None);
+    assert!(f.sim.apply_command(
+        "Americans",
+        &Command::Attack {
+            attacker_id: tank,
+            target_id: target
+        },
+        Some(&f.rules)
+    ));
+    assert_eq!(
+        check(&f, &v, (10, 10), false),
+        Some((CRUSH_MOVE, cell_key((12, 13))))
+    );
+    assert_eq!(check(&f, &v, (10, 10), true), None);
+    assert_eq!(check(&f, &v, (7, 5), false), None);
+    v.seen.push(f.enemy(1000, "TOWER", (14, 13), 500));
+    assert_eq!(check(&f, &v, (10, 10), false), None);
+}

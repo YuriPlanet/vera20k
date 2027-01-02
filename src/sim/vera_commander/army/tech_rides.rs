@@ -1221,7 +1221,10 @@ pub(super) fn secure_power(
         for &(_,u) in escort.iter().filter(|(_,u)|u.kind==kind).take(if kind==Kind::Vehicle {5} else {2}) {
             let at=toward(site,view.base_center,if kind==Kind::Vehicle {3} else {5});
             let Some(dest)=reach_of(sim,profiles,u).and_then(|r|reach_cell(sim,r,at,4)) else {continue};
-            if distance_sq(site,u.cell)>7*7 && !matches!(u.mission,Some(MissionType::Attack)) {
+            let radius = 7;
+            if distance_sq(site,u.cell) <= radius*radius {
+                intercept::guard_contact(sim,rules,view,profiles,state,orders,u,site,radius);
+            } else if !matches!(u.mission,Some(MissionType::Attack)) {
                 orders.attack_move(state,&[u],dest);
             }
             orders.hold(u.id);

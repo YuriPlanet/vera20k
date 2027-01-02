@@ -184,16 +184,23 @@ pub(super) fn resolve(
             m.queued().known().or_else(|| m.current().known()));
         let going = mission == Some(MissionType::Eaten) || u.mission == Some(MissionType::Eaten);
         plants.iter().any(|&(plant, grinder)| {
-            if let Some(risk) = hot.get(&links[&u.id])
-                && !profiles.get(u.type_id).is_some_and(|p| risk.can_wait(u.cell, plant.cell, p.speed))
-            {
-                return false;
-            }
+            let controller = links[&u.id];
+            // Reserve a short trip even on the first decision. Once the
+            // overload ends, an old forced shot must not renew itself
+            // indefinitely while a legal refund is available.
+            let can_recycle = if let Some(risk) = hot.get(&controller) {
+                if !profiles.get(u.type_id).is_some_and(|p| risk.can_wait(u.cell, plant.cell, p.speed)) {
+                    return false;
+                }
+                true
+            } else {
+                unlimited.contains(&controller)
+            };
             let accepted = going && e.navigation.nav_com() == Some(NavTargetRef::Object {id:plant.id});
             let approaching = state.orders.get(&u.id).is_some_and(|o|
                 o.kind == super::APPROACH_GRINDER && o.target == plant.id
                     && view.frame.saturating_sub(o.frame) < 150);
-            (accepted || approaching)
+            (can_recycle || accepted || approaching)
                 && (if grinder {
                     crate::sim::commander_bridge::accepts_salvage(sim, rules, plant.id, u.id)
                 } else { u.category == crate::map::entities::EntityCategory::Infantry })

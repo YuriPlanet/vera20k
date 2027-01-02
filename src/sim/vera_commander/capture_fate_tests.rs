@@ -686,10 +686,12 @@ fn check_overload(need_help: bool) {
 
 #[test]
 fn only_an_imminent_refund_takes_precedence_over_overload() {
-    for (row, immediate) in [(11, true), (24, false)] { check_refund(row, immediate); }
+    for row in [11, 24] {
+        for en_route in [false, true] { check_refund(row, row == 11, en_route); }
+    }
 }
 
-fn check_refund(row: u16, immediate: bool) {
+fn check_refund(row: u16, immediate: bool, en_route: bool) {
     use crate::sim::capture_manager::{CaptureManagerState, ControlNode};
     use crate::sim::vera_commander::army::{Orders, salvage};
     let mut rules = rules();
@@ -713,7 +715,7 @@ fn check_refund(row: u16, immediate: bool) {
     a.sim.entities_mut_for_test().get_mut(a.infantry).unwrap()
         .install_capture_manager(Box::new(manager));
     rules.warhead_mut("AP").unwrap().cell_spread_f64 = 0.5;
-    for &id in &victims { send_to_grinder(&mut a.sim, &rules, id); }
+    if en_route { for &id in &victims { send_to_grinder(&mut a.sim, &rules, id); } }
     let profiles = Profiles::new(a.sim.interner(), &rules);
     let mut v = View::read(&a.sim, &rules, &profiles, a.owner, false, false).unwrap();
     let mut orders = Orders::new(a.owner, 0, 30);
@@ -806,16 +808,18 @@ fn overload_remembers_a_pair_through_a_shield_below_the_threshold() {
         .install_capture_manager(Box::new(manager));
     let profiles = Profiles::new(a.sim.interner(), &rules);
     let mut state = Default::default();
-    for (limit, shield, blocked, shots) in [
-        (2, false, false, 0),
-        (1, false, false, 2),
-        (2, true, false, 0),
-        (2, false, true, 0),
-        (2, false, false, 2),
+    for (limit, shield, blocked, refund, shots) in [
+        (2, false, false, false, 0),
+        (1, false, false, false, 2),
+        (2, true, false, false, 0),
+        (2, false, true, false, 0),
+        (2, false, false, false, 2),
+        (2, false, false, true, 0),
     ] {
         rules.mind_control.overload_count[0] = limit;
         let mut v = View::read(&a.sim, &rules, &profiles, a.owner, false, false).unwrap();
         for u in &mut v.own {
+            if !refund && u.id == a.grinder { u.mission = Some(MissionType::Selling); }
             if a.tanks.contains(&u.id) {
                 u.invulnerable = shield;
             } else if blocked && u.id == a.grinder {
@@ -1302,4 +1306,22 @@ fn self_healing_rescinds_only_damage_based_disposal() {
     }).collect();
     assert_eq!(stopped, vec![tank]);
     assert_eq!(state.orders[&a.infantry].target, a.grinder);
+}
+
+#[test]
+fn a_lift_beam_cannot_be_budgeted_as_friendly_fire() {
+    let mut rules = rules();
+    let a = arena(&rules, AiProfile::Adaptive);
+    let [source, target] = a.tanks;
+    let profiles = Profiles::new(a.sim.interner(), &rules);
+    let v = View::read(&a.sim, &rules, &profiles, a.owner, false, false).unwrap();
+    let victim = v.unit(target).unwrap();
+    let armor = profiles.get(victim.type_id).unwrap().armor;
+    for lift in [false, true, false] {
+        rules.warhead_mut("AP").unwrap().is_locomotor = lift;
+        let shot = crate::sim::commander_bridge::friendly_shot(
+            &a.sim, &rules, source, victim.cell, armor,
+        );
+        assert_eq!(shot.is_some(), !lift);
+    }
 }
