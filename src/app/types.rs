@@ -414,7 +414,7 @@ pub enum CursorFeedbackKind {
     Invalid,
     PlaceValid,
     PlaceInvalid,
-    /// Edge-scroll arrow shown on the one-pixel outer window edge.
+    /// Edge-scroll arrow shown at the outer edge of the window.
     Scroll(ScrollDir),
     /// Directional barred edge-scroll arrow when the tactical clamp removes
     /// every requested movement component.

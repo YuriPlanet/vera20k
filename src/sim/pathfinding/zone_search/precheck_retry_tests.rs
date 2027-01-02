@@ -3,7 +3,8 @@
 use super::super::super::zone_hierarchy::{ZONE_PRECHECK_LEVELS, ZoneEdgeRecord};
 use super::super::super::zone_map::terrain_from_zone_classes;
 use super::super::super::{
-    BlockerNeighborCounts, LayeredPathStep, MoverSearchFacts, PathGrid, find_layered_path_marker,
+    BlockerNeighborCounts, LayeredPathStep, MoverSearchFacts, Passage, PathGrid,
+    find_layered_path_marker,
 };
 use super::super::{CorridorPrecheck, find_layered_path_zoned_marker_detailed};
 use super::*;
@@ -112,6 +113,8 @@ struct Foot<'a> {
     refused: &'a [(u16, u16)],
     adaptive: bool,
     bounded: bool,
+    driver: bool,
+    peer: Option<((u16, u16), (u16, u16))>,
 }
 
 impl<'a> Foot<'a> {
@@ -121,6 +124,8 @@ impl<'a> Foot<'a> {
             refused,
             adaptive: false,
             bounded: false,
+            driver: false,
+            peer: None,
         }
     }
 }
@@ -128,6 +133,22 @@ impl<'a> Foot<'a> {
 impl SearchFootEntry for Foot<'_> {
     fn corridor_window(&self) -> Option<u16> {
         self.adaptive.then_some(24)
+    }
+
+    fn corridor_driver(&self) -> bool {
+        self.driver
+    }
+
+    fn corridor_peer(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
+        let (from, to) = self.peer?;
+        (layer == MovementLayer::Ground && pos == from).then_some(to)
+    }
+
+    fn passage(&self, grid: &PathGrid, start: (u16, u16), goal: (u16, u16)) -> Option<Passage> {
+        let (from, to) = self.peer?;
+        Passage::for_group(grid, start, goal, self.corridor_window()?, 1, |cell| {
+            (cell == from).then_some((2, to)).into_iter()
+        })
     }
 
     fn bounded_search(&self) -> bool {
@@ -151,6 +172,68 @@ impl SearchFootEntry for Foot<'_> {
     }
     fn hierarchy_house_threat(&self, _padded_index: i32) -> Result<i32, String> {
         Ok(0)
+    }
+}
+
+#[test]
+fn a_group_ignores_a_gap_beside_its_open_road() {
+    let map = Map::new(44, 44, |x, y| x != 16 || !matches!(y, 22..=26 | 30));
+    let mut foot = Foot::new(&map.grid, &[]);
+    foot.adaptive = true;
+    foot.driver = true;
+    foot.peer = Some(((4, 19), (36, 19)));
+    let route = map.search_with((4, 20), (36, 20), &foot).unwrap();
+    let rows: Vec<_> = route.iter().map(|s| s.ry).collect();
+    assert_eq!(rows, vec![20; 33]);
+}
+
+#[test]
+fn following_clearance_checks_the_same_angled_route_as_the_driver() {
+    let mut grid = PathGrid::new(80, 80);
+    let route = ((4, 4), (68, 36));
+    let leader = ((5, 4), (69, 36));
+    grid.set_blocked(16, 4, true);
+    assert!(grid.can_follow_on_ground(route, leader, 24));
+    grid.set_blocked(16, 10, true);
+    assert!(!grid.can_follow_on_ground(route, leader, 24));
+}
+
+#[test]
+fn open_ground_moves_stay_near_the_order_line_across_windows() {
+    let map = Map::new(80, 80, |_, _| true);
+    let mut foot = Foot::new(&map.grid, &[]);
+    foot.adaptive = true;
+    for (driver, peer) in [
+        (false, None),
+        (true, None),
+        (true, Some(((4, 5), (68, 37)))),
+    ] {
+        foot.driver = driver;
+        foot.peer = peer;
+        let mut from = (4, 4);
+        let goal = (68, 36);
+        let mut rows = Vec::new();
+        while from != goal {
+            let route = map.search_with(from, goal, &foot).unwrap();
+            assert!(route.len() >= 2);
+            for step in route.iter().skip(1).take(24) {
+                assert_eq!(step.rx, from.0 + 1);
+                assert!((from.1..=from.1 + 1).contains(&step.ry));
+                from = (step.rx, step.ry);
+                rows.push(step.ry);
+            }
+            assert!(rows.len() <= 64);
+        }
+        let drift = rows
+            .iter()
+            .enumerate()
+            .map(|(i, &y)| (2 * (i32::from(y) - 4) - (i as i32 + 1)).abs())
+            .max()
+            .unwrap();
+        assert!(
+            drift <= 4,
+            "driver {driver}, peer {peer:?}, twice the drift {drift}, rows {rows:?}"
+        );
     }
 }
 

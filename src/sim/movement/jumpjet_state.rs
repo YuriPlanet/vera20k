@@ -187,7 +187,7 @@ impl JumpjetRuntime {
     pub fn begin_straight_ascend(&mut self, current: DriveCoord) {
         self.destination = current;
         self.moving = true;
-        self.flight.set_straight_ascend(true);
+        self.flight.begin_straight_ascend();
     }
 
     /// See [`JumpjetFlight::straight_ascend`].

@@ -1822,7 +1822,13 @@ impl SpawnHost for WorldSpawn<'_, '_> {
             let child_value = f32::from_bits(child_vet.bits());
             if child_value < owner_value {
                 let diff = owner_value - child_value;
-                if let Some(veterancy) = self.sim.veterancy_mut(child) {
+                if let Some(veterancy) = self
+                    .sim
+                    .substrate
+                    .entities
+                    .get_mut(child)
+                    .map(|entity| &mut entity.veterancy)
+                {
                     veterancy.add_promotion_experience(
                         crate::util::native_x87::NativeF64Bits::from_bits(
                             f64::from(diff).to_bits(),

@@ -398,8 +398,9 @@ impl JumpjetFlight {
         self.straight_ascend
     }
 
-    pub fn set_straight_ascend(&mut self, value: bool) {
-        self.straight_ascend = value;
+    /// Enter the `JumpjetStraightAscend` climb from `CreateUnit`.
+    pub fn begin_straight_ascend(&mut self) {
+        self.straight_ascend = true;
     }
 
     /// `LocomotionFacing.SetCurrent(DirStruct(dir))`: snap the heading to the

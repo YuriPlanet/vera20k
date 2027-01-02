@@ -15,6 +15,9 @@ pub trait PathFinishingContext {
 
     fn get_cell(&self, coord: (i16, i16)) -> Self::Cell;
     fn ground_level(&self, cell: Self::Cell) -> i32;
+    fn deck_at_height(&self, cell: Self::Cell, _height: i32) -> Option<i32> {
+        self.fixed_deck_level(cell)
+    }
     fn fixed_deck_level(&self, _cell: Self::Cell) -> Option<i32> {
         None
     }
@@ -83,7 +86,7 @@ fn next_finishing_height<C: PathFinishingContext>(previous: i32, cell: C::Cell, 
     // The 42B420 and 42BE20 bridge-height checks keep the incoming height
     // only when it matches this cell's deck. Keep the native read order for
     // synthetic cells and for the mutable map Dummy.
-    if let Some(deck) = ctx.fixed_deck_level(cell) {
+    if let Some(deck) = ctx.deck_at_height(cell, previous) {
         return if previous == deck { deck } else { ground };
     }
     if previous.wrapping_sub(ground) == BRIDGE_DECK_HEIGHT_LEVELS && ctx.flags(cell) & 0x100 != 0 {

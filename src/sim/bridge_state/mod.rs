@@ -250,6 +250,12 @@ pub struct BridgeRuntimeState {
     /// Active `SpecialFlags::DestroyableBridges` bit. Read by the weapon AoE
     /// bridge-damage outer gate.
     bridge_destroyable_flag: bool,
+    /// The template supplies immutable spans. Only the live section states
+    /// need to survive restoration against a pristine scenario template.
+    span_changes: std::collections::BTreeMap<
+        crate::map::bridge_spans::Section,
+        crate::map::bridge_spans::Condition,
+    >,
 }
 
 impl BridgeRuntimeState {
@@ -283,6 +289,10 @@ impl BridgeRuntimeState {
             endpoint_records: record_scan::compute_bridge_endpoints(terrain, size),
             native_zone_source_size: size,
             bridge_destroyable_flag: destroyable,
+            span_changes: terrain
+                .bridge_spans()
+                .map(|s| s.changes().clone())
+                .unwrap_or_default(),
         }
     }
 
@@ -301,6 +311,24 @@ impl BridgeRuntimeState {
     #[cfg(any(test, feature = "test-support"))]
     pub fn test_set_endpoint_records(&mut self, records: Vec<BridgeEndpointRecord>) {
         self.endpoint_records = records;
+    }
+
+    pub fn publish_spans(&mut self, terrain: &ResolvedTerrainGrid) {
+        let Some(spans) = terrain.bridge_spans() else {
+            return;
+        };
+        self.span_changes.clone_from(spans.changes());
+        // The sorted suffix is separate from radius-based native activations.
+        let start = self
+            .endpoint_records
+            .len()
+            .saturating_sub(spans.spans().count());
+        self.endpoint_records.truncate(start);
+        record_scan::append_spans(&mut self.endpoint_records, spans);
+    }
+
+    pub fn restore_spans(&self, terrain: &mut ResolvedTerrainGrid) -> bool {
+        terrain.restore_span_changes(&self.span_changes)
     }
 
     /// Bridge endpoint records for zone connectivity.

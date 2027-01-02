@@ -1426,6 +1426,11 @@ fn build_cell_overlay_bodies(input: &CellOverlayInputs<'_>, bodies: &mut Vec<sup
         let (screen_x, screen_y) = terrain::iso_to_screen(entry.rx, entry.ry, z);
         let live_flags = input
             .terrain
+            .filter(|terrain| {
+                terrain
+                    .bridge_spans()
+                    .is_none_or(|s| s.column((entry.rx, entry.ry)).is_empty())
+            })
             .and_then(|terrain| terrain.cell(entry.rx, entry.ry))
             .map_or(0, |cell| cell.bridge_facts.raw_flags);
         let screen_y: f32 = screen_y

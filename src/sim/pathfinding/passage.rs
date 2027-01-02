@@ -92,6 +92,7 @@ impl Axis {
         }
         let mut width = 0;
         let mut wall: Option<i32> = None;
+        let mut constrained = false;
         for right in center - RADIUS + 1..center + RADIUS {
             // The map boundary is not a wall. Leave trips around the end
             // of a barrier to ordinary search instead of assigning a lane.
@@ -102,9 +103,11 @@ impl Axis {
             if cell.ground_walkable {
                 continue;
             }
+            constrained |= right == center;
             if let Some(left) = wall.replace(right)
                 && right - left <= MAX_GAP + 1
             {
+                constrained |= left < center && center < right;
                 for lane in left + 1..right {
                     if tile(line - 1, lane).is_some_and(|c| c.ground_walkable)
                         && tile(line + 1, lane).is_some_and(|c| c.ground_walkable)
@@ -115,7 +118,9 @@ impl Axis {
                 }
             }
         }
-        width
+        // A gap off to one side is no reason to leave an open road.
+        // Only distribute lanes if the order crosses a wall or a narrow gap.
+        if constrained { width } else { 0 }
     }
 }
 

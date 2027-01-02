@@ -2127,7 +2127,9 @@ impl Simulation {
             return Ok(None);
         };
         let nav_cell = match infantry.navigation.nav_com() {
-            Some(NavTargetRef::Cell { rx, ry }) => Some((rx, ry)),
+            Some(NavTargetRef::Cell { rx, ry } | NavTargetRef::Deck { rx, ry, .. }) => {
+                Some((rx, ry))
+            }
             _ => None,
         };
         let targeted = matches!(

@@ -168,7 +168,14 @@ impl Simulation {
                     && cells.flags(identity) & 0x100 != 0
             });
         if config.phobos_create_unit_consider_pathfinding
-            && self.current_cell_blocks_spawn(rx, ry, speed_type, allow_bridges)
+            && current_cell_blocks_spawn(
+                &self.map,
+                &self.substrate.raw_cell_occupation,
+                rx,
+                ry,
+                speed_type,
+                allow_bridges,
+            )
         {
             let native_cells = self
                 .map
@@ -232,7 +239,7 @@ impl Simulation {
         }
 
         // Cell floor and bridge deck height.
-        let (floor_height, on_bridge) = self.cell_floor_for_create_unit(coord, allow_bridges);
+        let (floor_height, on_bridge) = cell_floor_for_create_unit(&self.map, coord, allow_bridges);
         if !config.phobos_create_unit_always_spawn_on_ground
             && config.phobos_create_unit_spawn_height >= 0
         {
@@ -569,67 +576,71 @@ impl Simulation {
         }
         Some(stable)
     }
+}
 
-    fn current_cell_blocks_spawn(
-        &self,
-        rx: u16,
-        ry: u16,
-        speed_type: SpeedType,
-        allow_bridges: bool,
-    ) -> bool {
-        let Some(terrain) = self.map.resolved_terrain.as_ref() else {
-            return true;
-        };
-        let cells = NativeCellQuery::canonical(terrain);
-        let identity = cells.lookup((rx as i16, ry as i16));
-        // `NativeCellQuery::lookup` stamps Dummy for an out-of-map cell, which
-        // native `TryGetCellAt` reports as `pCell == nullptr` and the hook
-        // treats as blocked.
-        if matches!(identity, crate::map::cell_index::NativeCellIdentity::Dummy) {
-            return true;
-        }
-        let flags = cells.flags(identity);
-        let is_bridge = allow_bridges && flags & 0x100 != 0;
-        let cell =
-            get_cellclass_in_query(Some(terrain), i32::from(rx), i32::from(ry), Some(&cells));
-        let passability = CellPassabilityMap {
-            terrain: Some(terrain),
-            overlays: self.map.overlay_grid.as_ref(),
-            zones: None,
-            native_cells: Some(&cells),
-            raw_occupation: Some(&self.substrate.raw_cell_occupation),
-            listed_occupancy: None,
-        };
-        let args = CellPassabilityArgs {
-            speed_type,
-            ignore_infantry: false,
-            ignore_vehicles: false,
-            zone: None,
-            movement_zone: crate::rules::locomotor_type::MovementZone::Normal,
-            level: None,
-            is_bridge,
-        };
-        !check_cell_passability(&cell, args, &passability).admits()
+fn current_cell_blocks_spawn(
+    map: &crate::sim::world::WorldMap,
+    raw_cell_occupation: &crate::sim::occupancy::RawCellOccupationGrid,
+    rx: u16,
+    ry: u16,
+    speed_type: SpeedType,
+    allow_bridges: bool,
+) -> bool {
+    let Some(terrain) = map.resolved_terrain.as_ref() else {
+        return true;
+    };
+    let cells = NativeCellQuery::canonical(terrain);
+    let identity = cells.lookup((rx as i16, ry as i16));
+    // `NativeCellQuery::lookup` stamps Dummy for an out-of-map cell, which
+    // native `TryGetCellAt` reports as `pCell == nullptr` and the hook
+    // treats as blocked.
+    if matches!(identity, crate::map::cell_index::NativeCellIdentity::Dummy) {
+        return true;
     }
+    let flags = cells.flags(identity);
+    let is_bridge = allow_bridges && flags & 0x100 != 0;
+    let cell = get_cellclass_in_query(Some(terrain), i32::from(rx), i32::from(ry), Some(&cells));
+    let passability = CellPassabilityMap {
+        terrain: Some(terrain),
+        overlays: map.overlay_grid.as_ref(),
+        zones: None,
+        native_cells: Some(&cells),
+        raw_occupation: Some(raw_cell_occupation),
+        listed_occupancy: None,
+    };
+    let args = CellPassabilityArgs {
+        speed_type,
+        ignore_infantry: false,
+        ignore_vehicles: false,
+        zone: None,
+        movement_zone: crate::rules::locomotor_type::MovementZone::Normal,
+        level: None,
+        is_bridge,
+    };
+    !check_cell_passability(&cell, args, &passability).admits()
+}
 
-    fn cell_floor_for_create_unit(&self, coord: DriveCoord, allow_bridges: bool) -> (i32, bool) {
-        let Some(terrain) = self.map.resolved_terrain.as_ref() else {
-            return (0, false);
-        };
-        let cells = NativeCellQuery::canonical(terrain);
-        let point = DriveCoord {
-            x: coord.x,
-            y: coord.y,
-            z: 0,
-        };
-        let floor = query_ground_height(&cells, point).unwrap_or(0);
-        let cell = cells.lookup_world(coord.x, coord.y);
-        let on_bridge = allow_bridges && cells.flags(cell) & 0x100 != 0;
-        let floor = if on_bridge {
-            deck_surface_z(&cells, cell, floor)
-        } else {
-            floor
-        };
-        (floor, on_bridge)
-    }
+fn cell_floor_for_create_unit(
+    map: &crate::sim::world::WorldMap,
+    coord: DriveCoord,
+    allow_bridges: bool,
+) -> (i32, bool) {
+    let Some(terrain) = map.resolved_terrain.as_ref() else {
+        return (0, false);
+    };
+    let cells = NativeCellQuery::canonical(terrain);
+    let point = DriveCoord {
+        x: coord.x,
+        y: coord.y,
+        z: 0,
+    };
+    let floor = query_ground_height(&cells, point).unwrap_or(0);
+    let cell = cells.lookup_world(coord.x, coord.y);
+    let on_bridge = allow_bridges && cells.flags(cell) & 0x100 != 0;
+    let floor = if on_bridge {
+        deck_surface_z(&cells, cell, floor)
+    } else {
+        floor
+    };
+    (floor, on_bridge)
 }

@@ -979,7 +979,7 @@ impl Simulation {
                 .navigation
                 .nav_com()
                 .and_then(|nav_com| match nav_com {
-                    NavTargetRef::Cell { .. } => None,
+                    NavTargetRef::Cell { .. } | NavTargetRef::Deck { .. } => None,
                     NavTargetRef::Object { id } => substrate.entities.get(id),
                 })
                 .filter(|building| building.category().is_structure())

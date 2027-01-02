@@ -588,6 +588,7 @@ impl<'load, 'resources, H: AuthoredOverlayLoadHost> AuthoredOverlayFinalizer<'lo
             let cell = self.cells.cell_ref(coord.0, coord.1);
             self.recalc_cell(cell)?;
         }
+        self.terrain.refresh_bridge_spans();
         Ok(self.cells.finish())
     }
 

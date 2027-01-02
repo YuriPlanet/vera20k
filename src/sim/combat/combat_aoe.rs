@@ -1263,6 +1263,16 @@ fn select_object_damage_layer(
     } else {
         0 // Unread by the topology selector on the non-bridge arm.
     };
+    if let Some(spans) = terrain.bridge_spans()
+        && let Some(lowest) = spans.decks((impact_rx, impact_ry)).next()
+    {
+        let deck = i32::from(lowest.level) * LEPTONS_PER_LEVEL as i32;
+        return if impact.z_leptons > floor + (deck - floor) / 2 {
+            ListLayer::Bridge
+        } else {
+            ListLayer::Ground
+        };
+    }
     if let Some(deck) = crate::sim::movement::ground_pose::corrected_deck_z(terrain, cell) {
         // Retain 0x0048955E's strict halfway split, using the actual clearance.
         let midpoint = floor + (deck - floor) / 2;
@@ -1472,6 +1482,17 @@ fn push_entity_aoe_damage(
     };
     let status = core.status();
     if core.health().current() == 0 || status.is_dying() {
+        return;
+    }
+    // Multiple supports share the legacy deck list. Select the impacted
+    // surface first, then apply ordinary 3-D falloff within that surface.
+    if status.on_bridge()
+        && let Some(spans) = terrain.and_then(|t| t.bridge_spans())
+        && let Some(deck) = spans.decks((scan_rx, scan_ry)).min_by_key(|d| {
+            impact.z_leptons.abs_diff(i32::from(d.level) * LEPTONS_PER_LEVEL as i32)
+        })
+        && entity.position.z() != deck.level as u8
+    {
         return;
     }
     // `0x00489710..0x00489759`: while ScenarioFlags bit 0x800 (HarvesterImmune,

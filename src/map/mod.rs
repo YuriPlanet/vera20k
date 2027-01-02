@@ -21,6 +21,7 @@ pub mod basic;
 pub mod bridge_facts;
 pub mod bridge_pavement;
 pub mod bridge_rim_tiles;
+pub mod bridge_spans;
 pub mod campaign_manifest;
 pub mod cell_index;
 mod cell_text;

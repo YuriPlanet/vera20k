@@ -207,6 +207,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Semantic locomotor aliases](phobos-locomotor-aliases.md) (`Locomotor=Drive` und Freunde neben den verklammerten CLSIDs)
 - [Airstrike target eligibility](phobos-airstrike-targets.md) (`AllowAirstrike` pro TechnoType, `AirstrikeTargets` pro Sprengkopf und Objektziele für Nicht-Gebäude)
 - [AlternateFLH-Raumwahl](phobos-alternate-flh.md) (Phobos-Portliste mit `AlternateFLH5` und weiteren, `AlternateFLH.OnTurret`/`ApplyVehicle` für Turm-/Rumpfraum, Unit `ExtraTurretCount`/`ExtraTurretOffsetN`/`BurstPerTurret` und verschachtelte Transporte mit offenem Dach)
+- [Schuss-FLH für kauernde/eingesetzte Infanterie](phobos-infantry-flh.md) (einfache FLH-Schlüssel für Kauern/Einsatz und Burst-Zeilen, mit `GetSimpleFLH`- und `LaserRT`-Regeln)
 - [Selbstheilende Gebäude](phobos-self-heal.md) (Limits, Teilen mit Spielerkontrolle/Verbündeten, `SelfHealGainType` und eigene `Pips.SelfHeal.*`-Frames/Offsets)
 - [Radarunsichtbarkeit nach Haus](phobos-radar-invisible-to-house.md) (`RadarInvisibleToHouse` beschränkt die verborgenen Pixel des originalen `RadarInvisible` auf gewählte Hausgruppen)
 - [Startausrichtung von Gebäuden](phobos-building-start-facing.md) (global `BuildingStartFacing`/`BuildingStartFacing.Random` und je Gebäudetyp `StartFacing`/`StartFacing.Random`)
@@ -269,6 +270,7 @@ Die hier portierten Funktionen stammen aus:
 - Platzierungsvorschau – **Otamaa**, **Belonit**.
 - GDI/NOD-Positionen in der Seitenleiste – **Belonit**.
 - Automatischer Einsatz der Infanterie – **TaranDahl**.
+- Schuss-FLH für kauernde/eingesetzte Infanterie (`Ext/InfantryType/Body.cpp` und `Ext/Infantry/Body.cpp`) – **Phobos Developers**.
 - Fliegen-Wobble-Schalter (`FlyNoWobbles`) – **Noble_Fish**.
 - Dropship-Beladung (nicht zusammengeführter PR 2270) – **FS-21**.
 - Zentrierter Pausenmenü-Hintergrund – **Starkku**.

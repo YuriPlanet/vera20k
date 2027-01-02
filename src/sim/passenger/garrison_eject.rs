@@ -1691,7 +1691,9 @@ pub(crate) mod tests {
                         "the ejected GI survives carrier UnInit"
                     );
                     let nav_com = survivor.navigation.nav_com().map(|target| match target {
-                        NavTargetRef::Cell { rx, ry } => [rx, ry],
+                        NavTargetRef::Cell { rx, ry } | NavTargetRef::Deck { rx, ry, .. } => {
+                            [rx, ry]
+                        }
                         NavTargetRef::Object { .. } => panic!("ejected GI scatters to a cell"),
                     });
                     json!({

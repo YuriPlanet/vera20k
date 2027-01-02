@@ -1705,6 +1705,50 @@ const HISTORY: &[Writer] = &[
             Fields("FootParasite", &["limbo_selected"]),
         ],
     },
+    // Phobos InfantryTypeExt prone/deployed simple and per-burst firing FLH
+    // overrides. Older saves had none.
+    Writer {
+        layout: 0x8C50_A6B2,
+        after: &[0x8FD1_415D],
+        adds: &[Fields("WeaponOffsets", &["infantry_phobos_flh"])],
+    },
+    // What this merges.
+    Writer {
+        layout: 0xFC30_B5E1,
+        after: &[0x8C50_A6B2, 0xB43D_EA87],
+        adds: &[],
+    },
+    // Earlier maps have no explicit spans, per-deck occupants or section damage.
+    Writer {
+        layout: 0xA1E9_AC75,
+        after: &[0x9AD2_E705],
+        adds: &[
+            Fields("SavedTerrainTemplate", &["bridge_spans"]),
+            Fields("RawCellOccupationGrid", &["elevated"]),
+            Fields("BridgeRuntimeState", &["span_changes"]),
+        ],
+    },
+    // Older pending commands and retained navigation targets have no selected deck.
+    Writer {
+        layout: 0xB09A_885D,
+        after: &[0xA1E9_AC75],
+        adds: &[
+            Variant("Command", "MoveToDeck"),
+            Variant("NavTargetRef", "Deck"),
+        ],
+    },
+    // Merge stacked Multi-Mod state and multilevel high bridges.
+    Writer {
+        layout: 0xCB16_8B2F,
+        after: &[0xEC49_47C1, 0xB09A_885D],
+        adds: &[],
+    },
+    // The bridge and takeover branches each added orders after the same writer.
+    Writer {
+        layout: 0x8D35_983E,
+        after: &[0xFC30_B5E1, 0xCB16_8B2F],
+        adds: &[],
+    },
     // Phobos spawner/aircraft/animation state: animation attached systems and
     // trailer ownership, jumpjet straight ascent, particle-system animation
     // ownership, Foot LastMapCoords, and Aircraft IsReturningFromAttackRun
@@ -1732,6 +1776,12 @@ const HISTORY: &[Writer] = &[
             Fields("FootAirState", &["last_map_coords"]),
             Filled("AircraftMissionLeaf", "returning_from_attack_run", YES),
         ],
+    },
+    // Phobos spawner/aircraft/animation state merged with main.
+    Writer {
+        layout: 0xE814_67C4,
+        after: &[0x8D35_983E, 0xD0EB_64E4],
+        adds: &[],
     },
 ];
 
@@ -1833,6 +1883,16 @@ fn derive(at: usize) -> PreviousLayout {
             _ => {}
         }
     }
+    // Both branches appended orders after the dropship orders. Keep main's
+    // numbers. A writer with a deck order but no takeover commands wrote
+    // that order two slots earlier.
+    let shifted_variants: &[_] = if absent_variants.contains(&("Command", "HandOver"))
+        && !absent_variants.contains(&("Command", "MoveToDeck"))
+    {
+        &[("Command", "MoveToDeck", 2)]
+    } else {
+        &[]
+    };
     widened_fields.sort_unstable();
     widened_fields.dedup();
     PreviousLayout {
@@ -1843,6 +1903,7 @@ fn derive(at: usize) -> PreviousLayout {
         removed_fields,
         widened_fields: widened_fields.leak(),
         absent_variants: absent_variants.leak(),
+        shifted_variants,
     }
 }
 
