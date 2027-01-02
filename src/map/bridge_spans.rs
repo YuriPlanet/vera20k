@@ -116,9 +116,52 @@ pub struct Deck {
 #[derive(Clone, Debug)]
 pub struct BridgeSpans {
     state: SpanState,
+    index: std::sync::Arc<SpanIndex>,
+}
+
+/// The footprint is fixed even when a section breaks. Share it between
+/// terrain copies and rebuild it from the authored spans when loading a save.
+#[derive(Debug, Default)]
+struct SpanIndex {
     // Only the four structural lanes. The native helper's extra visits
     // must never stamp another deck's cells or change ground OverlayData.
-    cells: std::sync::Arc<BTreeMap<Point, Vec<Deck>>>,
+    cells: BTreeMap<Point, Vec<Deck>>,
+    origin: Point,
+    words_per_row: usize,
+    nearby: Vec<u64>,
+}
+
+impl SpanIndex {
+    fn new(cells: BTreeMap<Point, Vec<Deck>>) -> Self {
+        let Some(&first) = cells.keys().next() else {
+            return Self::default();
+        };
+        let (mut lo, mut hi) = (first, first);
+        for &(x, y) in cells.keys() {
+            lo = (lo.0.min(x), lo.1.min(y));
+            hi = (hi.0.max(x), hi.1.max(y));
+        }
+        // Invert the movement query once. Each lane marks all possible
+        // centres of a 5x5 neighbourhood containing it, including gaps.
+        let words_per_row = (usize::from(hi.0 - lo.0) + 5).div_ceil(64);
+        let rows = usize::from(hi.1 - lo.1) + 5;
+        let mut nearby = vec![0; words_per_row * rows];
+        for &(x, y) in cells.keys() {
+            let x = usize::from(x - lo.0);
+            let y = usize::from(y - lo.1);
+            for row in y..y + 5 {
+                for col in x..x + 5 {
+                    nearby[row * words_per_row + col / 64] |= 1u64 << (col % 64);
+                }
+            }
+        }
+        Self {
+            cells,
+            origin: (lo.0.wrapping_sub(2), lo.1.wrapping_sub(2)),
+            words_per_row,
+            nearby,
+        }
+    }
 }
 
 fn number<T: std::str::FromStr>(text: &str) -> Result<T, String> {
@@ -364,7 +407,7 @@ impl BridgeSpans {
         }
         Ok(Self {
             state,
-            cells: cells.into(),
+            index: SpanIndex::new(cells).into(),
         })
     }
 
@@ -443,11 +486,30 @@ impl BridgeSpans {
         self.state.huts.get(&p).copied()
     }
     pub fn cells(&self) -> impl Iterator<Item = Point> + '_ {
-        self.cells.keys().copied()
+        self.index.cells.keys().copied()
     }
     pub fn column(&self, p: Point) -> &[Deck] {
-        self.cells.get(&p).map(Vec::as_slice).unwrap_or_default()
+        self.index
+            .cells
+            .get(&p)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
     }
+
+    /// Does movement need per-deck reservations within two cells of this point?
+    /// Use the same wrapping coordinates as the movement neighbourhood.
+    #[inline]
+    pub fn within_two_cells(&self, (x, y): Point) -> bool {
+        let index = &self.index;
+        let col = usize::from(x.wrapping_sub(index.origin.0));
+        let row = usize::from(y.wrapping_sub(index.origin.1));
+        col / 64 < index.words_per_row
+            && index
+                .nearby
+                .get(row * index.words_per_row + col / 64)
+                .is_some_and(|word| word & (1u64 << (col % 64)) != 0)
+    }
+
     pub fn decks(&self, p: Point) -> impl DoubleEndedIterator<Item = Deck> + '_ {
         self.column(p)
             .iter()
@@ -645,6 +707,57 @@ Size=0,0,32,32
             restored.bridge_spans().unwrap().state(),
             original.bridge_spans().unwrap().state()
         );
+    }
+
+    #[test]
+    fn movement_near_a_span_matches_the_full_neighbourhood_scan() {
+        let compare = |spans: &BridgeSpans, (x, y): Point| {
+            let scanned = (-2..=2).any(|dx| {
+                (-2..=2).any(|dy| {
+                    !spans
+                        .column((x.wrapping_add_signed(dx), y.wrapping_add_signed(dy)))
+                        .is_empty()
+                })
+            });
+            assert_eq!(spans.within_two_cells((x, y)), scanned, "at ({x}, {y})");
+        };
+        let spans = parse(CROSS).unwrap();
+        for x in 0..64 {
+            for y in 0..64 {
+                compare(&spans, (x, y));
+            }
+        }
+        // The first row of this long span is missing. It still requires
+        // ordered movement, even two cells before its bank at the map edge.
+        let id = SpanId(1);
+        let mut state = SpanState::default();
+        state.spans.insert(
+            id,
+            Span {
+                start: (1, 5),
+                end: (128, 5),
+                level: 4,
+                wood: false,
+            },
+        );
+        state.changes.insert(
+            Section {
+                span: id,
+                ordinal: 0,
+            },
+            Condition::Missing,
+        );
+        let mut spans = BridgeSpans::build(state, |(x, y)| x < 160 && y < 16).unwrap();
+        assert!(spans.within_two_cells((u16::MAX, 5)));
+        for x in (0..160).chain([u16::MAX - 1, u16::MAX]) {
+            for y in 0..16 {
+                compare(&spans, (x, y));
+            }
+        }
+        assert!(spans.repair(id));
+        assert!(spans.within_two_cells((u16::MAX, 5)));
+        let empty = BridgeSpans::build(SpanState::default(), |_| true).unwrap();
+        compare(&empty, (0, 0));
     }
 
     #[test]
