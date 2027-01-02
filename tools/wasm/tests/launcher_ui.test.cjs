@@ -136,13 +136,13 @@ async function createFixture(options = {}) {
         close: noop,
         showDirectoryPicker: options.showDirectoryPicker || (async () => f.folder(f.input)),
     };
-    const nav = {language: options.language || 'en', gpu: {}, storage};
+    const nav = {language: options.language || 'en', gpu: options.gpu === undefined ? {} : options.gpu, storage: options.storage || storage};
     const context = {
         window: win,
         navigator: nav,
         showDirectoryPicker: win.showDirectoryPicker,
         indexedDB: shortcut,
-        isSecureContext: true,
+        isSecureContext: options.isSecureContext ?? true,
         localStorage: {getItem: () => null, setItem: noop},
         document: {
             documentElement: {},
@@ -158,7 +158,7 @@ async function createFixture(options = {}) {
         AbortSignal,
         setTimeout: noop,
         clearTimeout: noop,
-        init: noop,
+        init: options.init || noop,
         engine: {},
         prepare_audio: noop,
         fonts_ready: options.fonts_ready || noop,
@@ -176,9 +176,17 @@ async function createFixture(options = {}) {
     if (options.online) context.veraSocketOpen = noop;
     if (options.veraPlayGateway) context.veraPlayGateway = options.veraPlayGateway;
     if (options.locks) nav.locks = {request: options.locks};
+    f.context = context;
 
-    await vm.runInNewContext('(async () => {\n' + source + '\n})()', context);
-    await new Promise(resolve => setImmediate(resolve));
+    const ready = vm.runInNewContext('(async () => {\n' + source + '\n})()', context);
+    f.ready = ready;
+    if (!options.deferReady) {
+        await ready;
+        await new Promise(resolve => setImmediate(resolve));
+    } else {
+        await new Promise(resolve => setImmediate(resolve));
+        await new Promise(resolve => setImmediate(resolve));
+    }
     f.pick = data => { f.input = data; return el('#pick').click(); };
     return f;
 }
@@ -298,4 +306,155 @@ test('loadLiveStats skips custom origins and fails over across regional gateways
     assert.equal(regional.el('#stat-online').textContent, '9');
     assert.equal(regional.el('#stat-ingame').textContent, '3');
     assert.equal(regional.el('#stat-games').textContent, '42');
+});
+
+test('stored OPFS import enables 1-click launch without re-copying or removing files', async () => {
+    const mounted = [];
+    let removed = 0;
+    const makeFile = (name, size, text = '') => ({
+        kind: 'file',
+        name,
+        async getFile() { return {size, text: async () => text}; },
+    });
+    const receipt = JSON.stringify({v: 1, folder: 'Red Alert II', files: 3, bytes: 1_800_000_000});
+    const storedFiles = new Map([
+        ['.vera20k-import.json', makeFile('.vera20k-import.json', receipt.length, receipt)],
+        ['ra2.mix', makeFile('ra2.mix', 100)],
+        ['ra2md.mix', makeFile('ra2md.mix', 200)],
+        ['Taunts', {
+            kind: 'directory',
+            name: 'Taunts',
+            async *values() { yield makeFile('taunt.wav', 50); },
+        }],
+    ]);
+    const opfsFolder = {
+        async getFileHandle(name) {
+            if (!storedFiles.has(name)) throw new DOMException('Missing', 'NotFoundError');
+            return storedFiles.get(name);
+        },
+        async removeEntry(name) { storedFiles.delete(name); },
+        async *values() { for (const child of storedFiles.values()) yield child; },
+    };
+    const storage = {
+        async getDirectory() {
+            return {
+                async removeEntry() { removed++; },
+                async getDirectoryHandle(name) {
+                    assert.equal(name, 'vera20k-game-files');
+                    return opfsFolder;
+                },
+            };
+        },
+    };
+    const f = await createFixture({
+        storage,
+        mount_retail: files => { mounted.push(...files.map(([p]) => p)); },
+    });
+    assert.equal(f.el('#start').disabled, false);
+    assert.equal(f.el('#start').hidden, false);
+    assert.match(f.el('#status').textContent, /Game files ready/);
+    assert.match(f.el('#folder-detail').textContent, /saved in browser/);
+    await f.el('#start').click();
+    assert.equal(removed, 0);
+    assert.deepEqual(mounted, ['ra2.mix', 'ra2md.mix', 'Taunts/taunt.wav']);
+});
+
+test('folder picker unlocks and progress bar updates while Wasm engine is still downloading', async () => {
+    let resolveInit;
+    const initPromise = new Promise(resolve => { resolveInit = resolve; });
+    const f = await createFixture({
+        deferReady: true,
+        init: () => initPromise,
+    });
+    // Picker is already enabled while init() is still in flight.
+    assert.equal(f.el('#pick').disabled, false);
+    f.context.__veraEngineProgress(8 * 1048576, 16 * 1048576);
+    assert.equal(f.el('#progress-panel').hidden, false);
+    assert.equal(f.el('#progress-count').textContent, '8.0 MB / 16.0 MB');
+    assert.equal(f.el('#progress-pct').textContent, '50%');
+    // Pick folder while engine downloads: Play stays gated until init finishes so audio runs in click gesture.
+    await f.pick(game);
+    assert.equal(f.el('#start').hidden, false);
+    assert.equal(f.el('#start').disabled, true);
+    resolveInit();
+    await f.ready;
+    assert.equal(f.el('#start').disabled, false);
+    assert.equal(f.el('#progress-panel').hidden, true);
+    await f.el('#start').click();
+    assert.equal(f.el('#progress-panel').hidden, true);
+});
+
+test('stored OPFS launch recovers cleanly when files are evicted or incomplete before Play', async () => {
+    const makeFile = (name, size, text = '') => ({
+        kind: 'file',
+        name,
+        async getFile() { return {size, text: async () => text}; },
+    });
+    const receipt = JSON.stringify({v: 1, folder: 'Red Alert II', files: 3, bytes: 1_800_000_000});
+    const storedFiles = new Map([
+        ['.vera20k-import.json', makeFile('.vera20k-import.json', receipt.length, receipt)],
+        ['ra2.mix', makeFile('ra2.mix', 100)],
+        ['ra2md.mix', makeFile('ra2md.mix', 200)],
+        ['langmd.mix', makeFile('langmd.mix', 50)],
+    ]);
+    let evicted = false;
+    const opfsFolder = {
+        async getFileHandle(name) {
+            if (!storedFiles.has(name)) throw new DOMException('Missing', 'NotFoundError');
+            return storedFiles.get(name);
+        },
+        async removeEntry(name) { storedFiles.delete(name); },
+        async *values() { for (const child of storedFiles.values()) yield child; },
+    };
+    const storage = {
+        async getDirectory() {
+            return {
+                async removeEntry() {},
+                async getDirectoryHandle() {
+                    if (evicted) throw new DOMException('Evicted', 'NotFoundError');
+                    return opfsFolder;
+                },
+            };
+        },
+    };
+    const f = await createFixture({storage});
+    assert.equal(f.el('#start').disabled, false);
+    evicted = true;
+    await f.el('#start').click();
+    assert.equal(f.el('#start').disabled, true);
+    assert.equal(f.el('#pick').disabled, false);
+    assert.equal(f.el('#pick').hidden, false);
+    assert.match(f.el('#status').textContent, /incomplete/);
+});
+
+test('engine init failure is not overwritten by concurrent storage checks or clearImportedFiles', async () => {
+    const f = await createFixture({
+        init: async () => { throw new Error('wasm load failed'); },
+    });
+    assert.match(f.el('#status').textContent, /wasm load failed/);
+    assert.equal(f.el('#pick').disabled, true);
+    assert.equal(f.el('#clear-import').disabled, false);
+    await f.el('#clear-import').click();
+    assert.match(f.el('#status').textContent, /wasm load failed/);
+    assert.equal(f.el('#pick').disabled, true);
+});
+
+test('browser without WebGPU or insecure context shows native download link and skips Wasm download', async () => {
+    let initCalls = 0;
+    const noGpu = await createFixture({
+        gpu: null,
+        init: () => { initCalls++; },
+    });
+    assert.equal(initCalls, 0);
+    assert.equal(noGpu.el('#download-app').hidden, false);
+    assert.equal(noGpu.el('#pick').hidden, true);
+    assert.match(noGpu.el('#status').textContent, /WebGPU/);
+
+    const insecure = await createFixture({
+        isSecureContext: false,
+        init: () => { initCalls++; },
+    });
+    assert.equal(initCalls, 0);
+    assert.equal(insecure.el('#download-app').hidden, false);
+    assert.match(insecure.el('#status').textContent, /HTTPS/);
 });

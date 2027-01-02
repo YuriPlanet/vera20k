@@ -24,6 +24,7 @@ const launcher = $('#launcher');
 const hud = $('#hud');
 const progress = $('#progress');
 const progressPanel = $('#progress-panel');
+const progressTitle = $('#progress-title');
 const progressCount = $('#progress-count');
 const progressFile = $('#progress-file');
 const progressPct = $('#progress-pct');
@@ -34,6 +35,7 @@ const mixStrip = $('#mix-strip');
 const filesToggle = $('#files-toggle');
 const changeFolder = $('#change-folder');
 const whereLink = $('#where-link');
+const downloadApp = $('#download-app');
 const filesDialog = $('#files-dialog');
 const toolsDialog = $('#tools-dialog');
 const langEn = $('#lang-en');
@@ -58,10 +60,15 @@ const TEXT = {
         present: 'found', absent: 'missing',
         pick: 'Choose game folder', start: 'Play game',
         copyingTitle: 'Copying to browser storage',
+        engineDownloading: 'Downloading engine',
+        engineInitializing: 'Initializing engine…',
         engineLoading: 'Loading engine…',
+        waitingEngine: 'Finishing engine download…',
+        mounting: 'Opening saved game files…',
         browserReady: 'Engine ready · choose your game folder',
+        downloadApp: 'Download desktop / Android app',
         insecure: 'Open this page over HTTPS or from localhost; WebGPU needs a secure page.',
-        noGpu: 'This browser has no WebGPU. Use a recent Chrome or Edge.',
+        noGpu: 'This browser has no WebGPU. Use a recent Chrome or Edge, or get the native app below.',
         engineFailed: error => `Could not load the engine: ${error}`,
         engineNotIsolated: 'Could not load the engine: This multi-threaded build needs COOP and COEP headers; the site is not sending them.',
         notIsolated: 'This multi-threaded build needs COOP and COEP headers; the site is not sending them.',
@@ -76,6 +83,9 @@ const TEXT = {
         clearFailed: 'Cleanup incomplete. Close other game tabs, check site storage and try again.',
         folderReadyTitle: 'Game folder ready',
         folderReady: (name, count, size) => `${name} · ${count} files · ${size}`,
+        storedReadyTitle: 'Game files ready',
+        storedReady: (name, count, size) => `${name} · ${count} files · ${size} · saved in browser`,
+        storedCorrupt: 'Saved game files are incomplete. Choose your game folder again.',
         folderRemembered: name => `Saved folder: “${name}”`,
         importing: 'Preparing game files…',
         inUse: 'The game files are open in another tab of this site. Close it, then reload this page.',
@@ -84,6 +94,7 @@ const TEXT = {
         helpTitle: 'Help', helpHeading: 'Where is my folder?', close: 'Close',
         help1: 'Pick the Yuri’s Revenge install folder: the one that contains <code>ra2md.mix</code> and <code>ra2.mix</code>.',
         help2: 'Steam / EA app installs usually live under <code>Command and Conquer Red Alert II</code> in the library folder.',
+        helpStore: 'Need the game files? <em>Command &amp; Conquer: The Ultimate Collection</em> is available on Steam and the EA app. Extract any <code>.zip</code> archive first before choosing the folder.',
         help3: 'Choose just the game folder. The launcher reads game resources from it and its subfolders and copies them into browser storage when you start.',
         help4: 'Online hosts can share the selected map and its preview with the room. Other game resources stay on this device.',
         helpPrivacy: 'Remembering a folder is optional. You can clear imported copies here and revoke folder permissions in your browser’s site settings.',
@@ -121,10 +132,15 @@ const TEXT = {
         present: '已找到', absent: '缺失',
         pick: '选择游戏文件夹', start: '开始游戏',
         copyingTitle: '正在复制到浏览器存储',
+        engineDownloading: '正在下载引擎',
+        engineInitializing: '正在初始化引擎…',
         engineLoading: '正在加载引擎…',
+        waitingEngine: '正在等待引擎加载完成…',
+        mounting: '正在载入已保存的游戏文件…',
         browserReady: '引擎已就绪 · 请选择游戏文件夹',
+        downloadApp: '下载桌面版 / Android 版',
         insecure: '请通过 HTTPS 或 localhost 打开本页；WebGPU 需要安全页面。',
-        noGpu: '当前浏览器不支持 WebGPU，请使用新版 Chrome 或 Edge。',
+        noGpu: '当前浏览器不支持 WebGPU。请使用新版 Chrome 或 Edge，或下载下方客户端。',
         engineFailed: error => `引擎加载失败：${error}`,
         engineNotIsolated: '引擎加载失败：多线程版本需要 COOP 和 COEP 响应头，但当前网站没有发送。',
         notIsolated: '多线程版本需要 COOP 和 COEP 响应头，但当前网站没有发送。',
@@ -139,6 +155,9 @@ const TEXT = {
         clearFailed: '清理未完成。请关闭其他游戏标签页，检查网站存储后重试。',
         folderReadyTitle: '游戏文件夹已就绪',
         folderReady: (name, count, size) => `${name} · ${count} 个文件 · ${size}`,
+        storedReadyTitle: '游戏文件已就绪',
+        storedReady: (name, count, size) => `${name} · ${count} 个文件 · ${size} · 已保存在浏览器中`,
+        storedCorrupt: '已保存的游戏文件不完整，请重新选择游戏文件夹。',
         folderRemembered: name => `已记住目录：“${name}”`,
         importing: '正在准备游戏文件…',
         inUse: '游戏文件正在本站的另一个标签页中使用。请关闭它，然后刷新本页。',
@@ -147,6 +166,7 @@ const TEXT = {
         helpTitle: '帮助', helpHeading: '游戏文件夹在哪里？', close: '关闭',
         help1: '选择《尤里的复仇》安装目录，即包含 <code>ra2md.mix</code> 和 <code>ra2.mix</code> 的文件夹。',
         help2: 'Steam / EA app 版本通常位于游戏库中的 <code>Command and Conquer Red Alert II</code> 目录。',
+        helpStore: '还没有游戏文件？可在 Steam 或 EA app 购买《命令与征服：终极合集》。如果游戏在 <code>.zip</code> 压缩包中，请先解压后再选择文件夹。',
         help3: '请仅选择游戏文件夹。启动器会读取其中及子目录里的游戏资源，开始游戏时将其复制到浏览器存储。',
         help4: '联机时房主可能会向房间内的玩家共享所选地图及其预览图。其他游戏资源仅保留在本机。',
         helpPrivacy: '你可以选择是否记住文件夹。在此处可清除导入的副本，在浏览器的网站设置中可撤销文件夹访问权限。',
@@ -337,7 +357,26 @@ function showManifest(top, total = '—', showInlineWarn = false) {
     fileTotal.className = top ? '' : 'idle';
     fileTotal.textContent = total;
 }
+let unsupportedBrowser = false;
 function syncControls(canStart, showGuide = false) {
+    if (unsupportedBrowser) {
+        start.disabled = true;
+        start.hidden = true;
+        pick.hidden = true;
+        resume.hidden = true;
+        fullscreenOption.hidden = true;
+        if (filesToggle) filesToggle.hidden = true;
+        if (changeFolder) changeFolder.hidden = true;
+        if (whereLink) whereLink.hidden = true;
+        if (downloadApp) downloadApp.hidden = false;
+        if (stepsGuide) stepsGuide.hidden = true;
+        if (statusStrip) {
+            statusStrip.hidden = false;
+            statusStrip.classList?.remove('compact');
+        }
+        return;
+    }
+    if (downloadApp) downloadApp.hidden = true;
     const hasResume = !resume.hidden;
     start.disabled = !canStart;
     start.hidden = !canStart;
@@ -589,7 +628,10 @@ async function loadLiveStats() {
 
 // Resources to import, as [path below the game folder, File].
 let selection = [];
+let storedImport;
+const hasReadyFiles = () => selection.length > 0 || Boolean(storedImport);
 const formatSize = bytes => bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`;
+const formatMegabytes = bytes => `${(bytes / 1048576).toFixed(1)} MB`;
 
 // Only accept a game installation at the selected root. Do not open files or
 // descend into subfolders looking for an install elsewhere on the device.
@@ -599,6 +641,7 @@ let selectedHandle;
 let selectedFolderName = '';
 function resetFolder() {
     selection = [];
+    storedImport = undefined;
     selectedHandle = undefined;
     selectedFolderName = '';
     picker.value = '';
@@ -650,7 +693,7 @@ function folderStore(mode, operation) {
         };
     });
 }
-async function loadShortcut() {
+async function loadShortcut(showResume = true) {
     // Earlier launchers saved even parent folders automatically. Retire
     // those references without requesting permission or reading the folder.
     const saved = await folderStore('readwrite', store => {
@@ -660,12 +703,15 @@ async function loadShortcut() {
         };
         return request;
     });
+    if (engineFailedFlag) return;
     if (saved?.optIn && saved.handle?.kind === 'directory') {
         remembered = saved.handle;
         say(resumeLabel, 'resume', remembered.name);
-        resume.hidden = false;
-        setStatus('ok', 'folderRemembered', remembered.name);
-        syncControls(false, false);
+        if (showResume && !hasReadyFiles()) {
+            resume.hidden = false;
+            setStatus('ok', 'folderRemembered', remembered.name);
+            syncControls(false, false);
+        }
     }
 }
 const forgetShortcut = () => folderStore('readwrite', store => store.delete('game'));
@@ -721,14 +767,23 @@ function inputFiles(files) {
 }
 
 let browserReady = false;
+let engineReadyFlag = false;
+let engineFailedFlag = false;
+let folderBusy = false;
+let launchPending = false;
+let engineReady = Promise.resolve();
 function setBusy(busy, showGuide = false) {
     clearImport.disabled = busy;
-    pick.disabled = picker.disabled = resume.disabled = remember.disabled = busy || !browserReady;
-    if (changeFolder) changeFolder.disabled = busy || !browserReady;
+    pick.disabled = picker.disabled = resume.disabled = remember.disabled = busy || !browserReady || engineFailedFlag;
+    if (changeFolder) changeFolder.disabled = busy || !browserReady || engineFailedFlag;
     drop.setAttribute('aria-disabled', String(pick.disabled));
-    syncControls(!pick.disabled && selection.length > 0, showGuide && !busy);
+    const hasFiles = !pick.disabled && hasReadyFiles();
+    syncControls(hasFiles, showGuide && !busy);
+    if (hasFiles && !engineReadyFlag) start.disabled = true;
 }
 async function selectFolder(read) {
+    if (engineFailedFlag) return;
+    folderBusy = true;
     resetFolder();
     setBusy(true);
     setStatus('busy', 'reading');
@@ -736,22 +791,66 @@ async function selectFolder(read) {
     try {
         await read();
     } catch {
-        setStatus('err', 'readFailed');
+        if (!engineFailedFlag) setStatus('err', 'readFailed');
     } finally {
-        setBusy(false);
-        if (selection.length) start.focus();
+        folderBusy = false;
+        if (!engineFailedFlag) {
+            setBusy(false);
+            if (hasReadyFiles() && engineReadyFlag) start.focus();
+        }
     }
 }
 
 // The engine reads the game files on demand from the origin private file system, so they are
-// never held whole in memory (docs/en/wasm.md "Game files"). A picked folder is not there: copy the
-// chosen files in, fresh at each start so two installs never mix, then mount the copies.
+// never held whole in memory (docs/en/wasm.md "Game files"). A picked folder is copied into OPFS
+// once and tagged with a completion receipt so repeat visits can launch in one click.
 const STORAGE_FOLDER = 'vera20k-game-files';
+const IMPORT_RECEIPT = '.vera20k-import.json';
 async function removeCopies() {
     const root = await navigator.storage.getDirectory();
     try { await root.removeEntry(STORAGE_FOLDER, { recursive: true }); }
     catch (error) { if (error.name !== 'NotFoundError') throw error; }
     return root;
+}
+
+async function loadStoredImport() {
+    const root = await navigator.storage?.getDirectory?.().catch(() => null);
+    if (!root?.getDirectoryHandle) return null;
+    let folder;
+    try { folder = await root.getDirectoryHandle(STORAGE_FOLDER); } catch { return null; }
+    if (typeof folder?.getFileHandle !== 'function' || typeof folder?.values !== 'function') return null;
+    let meta;
+    try {
+        const receipt = await folder.getFileHandle(IMPORT_RECEIPT);
+        if (typeof receipt?.getFile !== 'function') return null;
+        meta = JSON.parse(await (await receipt.getFile()).text());
+    } catch {
+        return null;
+    }
+    if (meta?.v !== 1 || !Number.isSafeInteger(meta.files) || meta.files < archives.length
+        || !Number.isSafeInteger(meta.bytes) || meta.bytes <= 0) return null;
+    const top = new Set();
+    for await (const child of folder.values()) {
+        if (child.kind !== 'file' || child.name.startsWith('.')) continue;
+        const lower = child.name.toLowerCase();
+        if (archives.includes(lower) || lower === 'langmd.mix' || lower === 'language.mix') {
+            const file = await child.getFile();
+            if (file.size > 0) top.add(lower);
+        }
+    }
+    if (!archives.every(name => top.has(name))) return null;
+    const name = typeof meta.folder === 'string' && meta.folder ? meta.folder : 'Red Alert II';
+    return { folder: name, files: meta.files, bytes: meta.bytes, top };
+}
+
+async function readStoredHandles(directory, prefix = '', out = []) {
+    for await (const child of directory.values()) {
+        if (child.name.startsWith('.')) continue;
+        const path = prefix + child.name;
+        if (child.kind === 'directory') await readStoredHandles(child, path + '/', out);
+        else if (child.kind === 'file' && resource(path)) out.push([path, child]);
+    }
+    return out;
 }
 
 // Keep other tabs from removing the files while a game still uses them.
@@ -767,8 +866,10 @@ async function clearImportedFiles() {
     if (clearImport.disabled || !window.confirm(TEXT[lang].confirmClear)) return;
     setBusy(true);
     resetFolder();
-    if (progressPanel) progressPanel.hidden = true;
-    progress.hidden = true;
+    if (engineReadyFlag || engineFailedFlag) {
+        if (progressPanel) progressPanel.hidden = true;
+        progress.hidden = true;
+    }
     resume.hidden = true;
     remembered = undefined;
     live.delete(resumeLabel);
@@ -777,9 +878,12 @@ async function clearImportedFiles() {
         const results = await Promise.allSettled([forgetShortcut(), withImports(removeCopies)]);
         const failed = results.some(result => result.status === 'rejected');
         setFolder(failed ? 'err' : '', failed ? 'clearFailed' : 'cleared');
-        if (browserReady) setStatus('ok', 'browserReady');
+        if (browserReady && !engineFailedFlag) {
+            setStatus(engineReadyFlag ? 'ok' : 'busy', engineReadyFlag ? 'browserReady' : 'engineLoading');
+        }
     } finally {
-        setBusy(false, true);
+        if (!engineFailedFlag) setBusy(false, true);
+        else clearImport.disabled = false;
     }
 }
 
@@ -812,8 +916,10 @@ async function copyToStorage(onFile) {
     const root = await removeCopies();
     const folder = await root.getDirectoryHandle(STORAGE_FOLDER, { create: true });
     const files = [];
+    let totalBytes = 0;
     for (const [index, [path, file]] of selection.entries()) {
         onFile(index, path, file);
+        totalBytes += file.size;
         const parts = path.split('/');
         let directory = folder;
         for (const part of parts.slice(0, -1)) directory = await directory.getDirectoryHandle(part, { create: true });
@@ -822,45 +928,121 @@ async function copyToStorage(onFile) {
         await file.stream().pipeTo(await handle.createWritable());
         files.push([path, handle]);
     }
+    try {
+        const receiptHandle = await folder.getFileHandle(IMPORT_RECEIPT, { create: true });
+        const writable = await receiptHandle.createWritable();
+        if (typeof writable?.write === 'function') {
+            await writable.write(JSON.stringify({
+                v: 1,
+                folder: selectedFolderName || 'Red Alert II',
+                files: files.length,
+                bytes: totalBytes,
+            }));
+            await writable.close();
+        }
+    } catch {}
     return files;
 }
 const inUse = error => error?.name === 'NoModificationAllowedError' || String(error?.message).startsWith('in_use:');
 
+globalThis.__veraEngineProgress = (loaded, total) => {
+    if (engineReadyFlag || engineFailedFlag || started || launchPending) return;
+    if (progressPanel) progressPanel.hidden = false;
+    progress.hidden = false;
+    const bar = progress.firstElementChild;
+    if (total > 0) {
+        const clamped = Math.min(loaded, total);
+        const pct = Math.min(100, Math.round(100 * clamped / total));
+        if (progressTitle) say(progressTitle, clamped >= total ? 'engineInitializing' : 'engineDownloading');
+        if (progressCount) progressCount.textContent = `${formatMegabytes(clamped)} / ${formatMegabytes(total)}`;
+        if (progressFile) progressFile.textContent = '';
+        if (progressPct) progressPct.textContent = `${pct}%`;
+        if (bar) bar.style.width = `${(100 * clamped / total).toFixed(1)}%`;
+    } else {
+        if (progressTitle) say(progressTitle, 'engineDownloading');
+        if (progressCount) progressCount.textContent = formatMegabytes(loaded);
+        if (progressFile) progressFile.textContent = '';
+        if (progressPct) progressPct.textContent = '';
+        if (bar) bar.style.width = '35%';
+    }
+};
+
 async function launch() {
-    if (start.disabled || !selection.length) return;
+    if (start.disabled || !engineReadyFlag || !hasReadyFiles()) return;
     // Requested inside the click, before any await. Full screen puts the page edge at the screen
     // edge, so edge scrolling works; the engine keeps drawing its own cursor.
     if (fullscreen.checked && !document.fullscreenElement) {
         document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
     }
+    const useStored = Boolean(storedImport) && !selection.length;
+    const expectedStoredFiles = storedImport?.files ?? 0;
+    launchPending = true;
     setBusy(true);
     if (actionButtons) actionButtons.hidden = true;
     if (filesToggle) filesToggle.hidden = true;
     try {
         try { prepare_audio(); } catch (error) { show(TEXT[lang].audioUnavailable(error)); }
-        if (progressPanel) progressPanel.hidden = false;
-        progress.hidden = false;
-        const bar = progress.firstElementChild;
-        const total = selection.reduce((sum, [, file]) => sum + file.size, 0) || 1;
-        let done = 0;
         await withImports(async () => {
-            const files = await copyToStorage((index, path, file) => {
-                const pct = Math.min(100, Math.round(100 * done / total));
-                setStatus('busy', 'importing');
-                if (progressCount) progressCount.textContent = `${index + 1} / ${selection.length}`;
-                if (progressFile) progressFile.textContent = path;
-                if (progressPct) progressPct.textContent = `${pct}%`;
-                bar.style.width = `${(100 * done / total).toFixed(1)}%`;
-                done += file.size;
-            });
-            bar.style.width = '100%';
-            if (progressPct) progressPct.textContent = '100%';
+            let files;
+            if (useStored) {
+                setStatus('busy', 'mounting');
+                if (progressPanel) progressPanel.hidden = true;
+                progress.hidden = true;
+                let folder;
+                try {
+                    const root = await navigator.storage.getDirectory();
+                    folder = await root.getDirectoryHandle(STORAGE_FOLDER);
+                    files = await readStoredHandles(folder);
+                    const rootNames = new Set();
+                    for (const [path, handle] of files) {
+                        if (!path.includes('/') && archives.includes(path.toLowerCase())) {
+                            const file = await handle.getFile();
+                            if (file.size > 0) rootNames.add(path.toLowerCase());
+                        }
+                    }
+                    if (!archives.every(name => rootNames.has(name)) || files.length !== expectedStoredFiles) {
+                        storedImport = undefined;
+                        try { await folder.removeEntry(IMPORT_RECEIPT); } catch {}
+                        throw new Error('stored_incomplete');
+                    }
+                } catch (error) {
+                    if (error?.name === 'NotFoundError') {
+                        storedImport = undefined;
+                        if (folder) try { await folder.removeEntry(IMPORT_RECEIPT); } catch {}
+                        throw new Error('stored_incomplete');
+                    }
+                    throw error;
+                }
+            } else {
+                if (progressPanel) progressPanel.hidden = false;
+                progress.hidden = false;
+                if (progressTitle) say(progressTitle, 'copyingTitle');
+                const bar = progress.firstElementChild;
+                if (progressCount) progressCount.textContent = `0 / ${selection.length}`;
+                if (progressFile) progressFile.textContent = '';
+                if (progressPct) progressPct.textContent = '0%';
+                if (bar) bar.style.width = '0%';
+                const total = selection.reduce((sum, [, file]) => sum + file.size, 0) || 1;
+                let done = 0;
+                files = await copyToStorage((index, path, file) => {
+                    const pct = Math.min(100, Math.round(100 * done / total));
+                    setStatus('busy', 'importing');
+                    if (progressCount) progressCount.textContent = `${index + 1} / ${selection.length}`;
+                    if (progressFile) progressFile.textContent = path;
+                    if (progressPct) progressPct.textContent = `${pct}%`;
+                    bar.style.width = `${(100 * done / total).toFixed(1)}%`;
+                    done += file.size;
+                });
+                bar.style.width = '100%';
+                if (progressPct) progressPct.textContent = '100%';
+            }
             await mount_retail(files);
             // The engine began fetching its first fonts when it loaded.
             await fonts_ready();
             set_lock_cursor_override(lockCursor);
             start_game(canvas, show);
             started = true;
+            launchPending = false;
             if (progressPanel) progressPanel.hidden = true;
             progress.hidden = true;
             launcher.classList.add('leaving');
@@ -869,6 +1051,7 @@ async function launch() {
             if (navigator.locks && !exiting) await new Promise(resolve => { releaseImports = resolve; });
         });
     } catch (error) {
+        launchPending = false;
         clearImport.disabled = false;
         if (progressPanel) progressPanel.hidden = true;
         progress.hidden = true;
@@ -877,147 +1060,211 @@ async function launch() {
             statusStrip.hidden = false;
             statusStrip.classList?.remove('compact');
         }
+        if (error?.message === 'stored_incomplete') {
+            resetFolder();
+            setStatus('warn', 'storedCorrupt');
+            setBusy(false, false);
+            return;
+        }
         if (inUse(error)) setStatus('err', 'inUse');
         else setStatus('err', 'startFailed', String(error));
     }
 }
 
-try {
-    await init();
-    if (engine.initThreadPool) {
-        // The main thread draws, or spins while the pool works, so it counts as one of the CPU
-        // threads. The simulation worker waits while the pool runs its tick's work.
-        workers = Math.max(1, (navigator.hardwareConcurrency ?? 2) - 1);
-        await engine.initThreadPool(workers);
-        // `?simulation-thread=1` (or `always`) ticks on the simulation worker; it is off by default.
-        const simulationThread = new URLSearchParams(location.search).get('simulation-thread');
-        if (simulationThread) engine.set_simulation_thread(simulationThread);
-    }
-    void loadLiveStats();
-    try { await restore(); } catch (error) { storageError(error); }
-    set_persistence_callbacks((path, bytes, modified) => {
-        // Copy before returning: the source may refer to transient Wasm memory.
-        const copy = bytes.slice();
-        persist(store => store.put({ path, bytes: copy, modified }));
-    }, path => persist(store => store.delete(path)));
-    await startReplayCapture();
+// --- Startup ---
+void loadLiveStats();
 
-    if (!isSecureContext || !navigator.gpu) {
-        setStatus('err', isSecureContext ? 'noGpu' : 'insecure');
-        syncControls(false, false);
-    } else {
-        setStatus('ok', 'browserReady');
-        browserReady = true;
-        if (canRemember) await loadShortcut().catch(() => setFolder('warn', 'rememberFailed'));
-        setBusy(false, resume.hidden);
-        const browse = async () => {
-            if (picker.disabled) return;
-            filesDialog?.close?.();
-            if (!canRemember) { picker.click(); return; }
-            let handle;
-            try { handle = await showDirectoryPicker({ id: 'vera20k-game', mode: 'read' }); }
-            catch (error) {
-                if (error?.name !== 'AbortError') {
-                    setStatus('err', 'readFailed');
-                    syncControls(false, false);
-                }
-                return;
+function bindFolderControls() {
+    const browse = async () => {
+        if (picker.disabled || engineFailedFlag) return;
+        filesDialog?.close?.();
+        if (!canRemember) { picker.click(); return; }
+        let handle;
+        try { handle = await showDirectoryPicker({ id: 'vera20k-game', mode: 'read' }); }
+        catch (error) {
+            if (engineFailedFlag) return;
+            if (error?.name !== 'AbortError') {
+                resetFolder();
+                setStatus('err', 'readFailed');
+                syncControls(false, false);
             }
-            await selectFolder(async () => choose(await readDirectory(handle), handle));
-        };
-        resume.addEventListener('click', () => selectFolder(async () => {
-            let files;
-            try {
-                if (await remembered.queryPermission({ mode: 'read' }) !== 'granted'
-                    && await remembered.requestPermission({ mode: 'read' }) !== 'granted') {
-                    setStatus('warn', 'resumeDenied');
-                    return;
-                }
-                files = await readDirectory(remembered);
-            } catch (error) {
-                if (error?.name === 'NotFoundError') {
-                    await forgetShortcut().catch(() => {});
-                    remembered = undefined;
-                    live.delete(resumeLabel);
-                    resumeLabel.textContent = '';
-                    resume.hidden = true;
-                    setStatus('warn', 'resumeGone');
-                    return;
-                }
-                throw error;
-            }
-            choose(files, remembered);
-        }));
-        remember.addEventListener('change', saveShortcut);
-        pick.addEventListener('click', browse);
-        changeFolder?.addEventListener('click', browse);
-        $('#dialog-change')?.addEventListener('click', browse);
-        picker.addEventListener('change', () => {
-            const files = [...picker.files];
-            const parsed = inputFiles(files);
-            return selectFolder(() => choose(parsed.entries, undefined, parsed.name));
+            return;
+        }
+        if (engineFailedFlag) return;
+        await selectFolder(async () => {
+            const entries = await readDirectory(handle);
+            if (!engineFailedFlag) choose(entries, handle);
         });
-        const hasFiles = event => Array.from(event?.dataTransfer?.types || []).includes('Files');
-        let dragDepth = 0;
-        const clearDrag = () => {
-            dragDepth = 0;
-            drop.classList.remove('over');
-        };
-        const handleDrop = event => {
-            const types = event?.dataTransfer?.types;
-            if (types && !Array.from(types).includes('Files')) {
-                clearDrag();
+    };
+    resume.addEventListener('click', () => selectFolder(async () => {
+        let files;
+        try {
+            if (await remembered.queryPermission({ mode: 'read' }) !== 'granted'
+                && await remembered.requestPermission({ mode: 'read' }) !== 'granted') {
+                if (!engineFailedFlag) setStatus('warn', 'resumeDenied');
                 return;
             }
-            event.preventDefault?.();
+            files = await readDirectory(remembered);
+        } catch (error) {
+            if (engineFailedFlag) return;
+            if (error?.name === 'NotFoundError') {
+                await forgetShortcut().catch(() => {});
+                remembered = undefined;
+                live.delete(resumeLabel);
+                resumeLabel.textContent = '';
+                resume.hidden = true;
+                setStatus('warn', 'resumeGone');
+                return;
+            }
+            throw error;
+        }
+        if (!engineFailedFlag) choose(files, remembered);
+    }));
+    remember.addEventListener('change', saveShortcut);
+    pick.addEventListener('click', browse);
+    changeFolder?.addEventListener('click', browse);
+    $('#dialog-change')?.addEventListener('click', browse);
+    picker.addEventListener('change', () => {
+        const files = [...picker.files];
+        const parsed = inputFiles(files);
+        return selectFolder(() => { if (!engineFailedFlag) choose(parsed.entries, undefined, parsed.name); });
+    });
+    const hasFiles = event => Array.from(event?.dataTransfer?.types || []).includes('Files');
+    let dragDepth = 0;
+    const clearDrag = () => {
+        dragDepth = 0;
+        drop.classList.remove('over');
+    };
+    const handleDrop = event => {
+        const types = event?.dataTransfer?.types;
+        if (types && !Array.from(types).includes('Files')) {
             clearDrag();
-            if (picker.disabled) return;
-            // Grab both forms before the transfer expires at the first await.
-            const items = event.dataTransfer.items;
-            const item = items.length === 1 ? items[0] : null;
-            const handle = item?.getAsFileSystemHandle?.().catch(() => null);
-            const entry = item?.webkitGetAsEntry?.();
-            return selectFolder(async () => {
-                const folder = await handle;
-                if (folder?.kind === 'directory') choose(await readDirectory(folder), canRemember ? folder : undefined);
-                else if (entry?.isDirectory) choose(await readDirectory(droppedEntry(entry)), undefined, entry.name);
-                else choose([]);
-            });
-        };
-        // Full-window drag-and-drop overlay: only file drags activate it; drops anywhere on the page open cleanly.
-        window.addEventListener('dragenter', event => {
-            if (!hasFiles(event) || picker.disabled) return;
-            event.preventDefault();
-            dragDepth++;
-            drop.classList.add('over');
+            return;
+        }
+        event.preventDefault?.();
+        clearDrag();
+        if (picker.disabled || engineFailedFlag) return;
+        // Grab both forms before the transfer expires at the first await.
+        const items = event.dataTransfer.items;
+        const item = items.length === 1 ? items[0] : null;
+        const handle = item?.getAsFileSystemHandle?.().catch(() => null);
+        const entry = item?.webkitGetAsEntry?.();
+        return selectFolder(async () => {
+            const folder = await handle;
+            if (engineFailedFlag) return;
+            if (folder?.kind === 'directory') {
+                const entries = await readDirectory(folder);
+                if (!engineFailedFlag) choose(entries, canRemember ? folder : undefined);
+            } else if (entry?.isDirectory) {
+                const entries = await readDirectory(droppedEntry(entry));
+                if (!engineFailedFlag) choose(entries, undefined, entry.name);
+            } else {
+                choose([]);
+            }
         });
-        document.addEventListener('dragover', event => {
-            if (!hasFiles(event)) return;
-            event.preventDefault();
-        });
-        window.addEventListener('dragleave', () => {
-            if (!dragDepth) return;
-            dragDepth = Math.max(0, dragDepth - 1);
-            if (!dragDepth) drop.classList.remove('over');
-        });
-        window.addEventListener('dragend', clearDrag);
-        window.addEventListener('blur', clearDrag);
-        window.addEventListener('keydown', event => { if (event.key === 'Escape' && dragDepth) clearDrag(); });
-        drop.addEventListener('drop', handleDrop);
-        document.addEventListener('drop', event => {
-            if (event.target === drop || drop.contains?.(event.target)) return;
-            return handleDrop(event);
-        });
-        start.addEventListener('click', launch);
-    }
-} catch (error) {
-    const unisolated = engine.initThreadPool && !globalThis.crossOriginIsolated;
-    if (unisolated) setStatus('err', 'engineNotIsolated');
-    else setStatus('err', 'engineFailed', String(error));
-    syncControls(false, false);
+    };
+    // Full-window drag-and-drop overlay: only file drags activate it; drops anywhere on the page open cleanly.
+    window.addEventListener('dragenter', event => {
+        if (!hasFiles(event) || picker.disabled) return;
+        event.preventDefault();
+        dragDepth++;
+        drop.classList.add('over');
+    });
+    document.addEventListener('dragover', event => {
+        if (!hasFiles(event)) return;
+        event.preventDefault();
+    });
+    window.addEventListener('dragleave', () => {
+        if (!dragDepth) return;
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (!dragDepth) drop.classList.remove('over');
+    });
+    window.addEventListener('dragend', clearDrag);
+    window.addEventListener('blur', clearDrag);
+    window.addEventListener('keydown', event => { if (event.key === 'Escape' && dragDepth) clearDrag(); });
+    drop.addEventListener('drop', handleDrop);
+    document.addEventListener('drop', event => {
+        if (event.target === drop || drop.contains?.(event.target)) return;
+        return handleDrop(event);
+    });
+    start.addEventListener('click', launch);
 }
-clearImport.disabled = false;
+
+async function bootEngine() {
+    try {
+        await init();
+        if (engine.initThreadPool) {
+            // The main thread draws, or spins while the pool works, so it counts as one of the CPU
+            // threads. The simulation worker waits while the pool runs its tick's work.
+            workers = Math.max(1, (navigator.hardwareConcurrency ?? 2) - 1);
+            await engine.initThreadPool(workers);
+            // `?simulation-thread=1` (or `always`) ticks on the simulation worker; it is off by default.
+            const simulationThread = new URLSearchParams(location.search).get('simulation-thread');
+            if (simulationThread) engine.set_simulation_thread(simulationThread);
+        }
+        try { await restore(); } catch (error) { storageError(error); }
+        set_persistence_callbacks((path, bytes, modified) => {
+            // Copy before returning: the source may refer to transient Wasm memory.
+            const copy = bytes.slice();
+            persist(store => store.put({ path, bytes: copy, modified }));
+        }, path => persist(store => store.delete(path)));
+        await startReplayCapture();
+        engineReadyFlag = true;
+        if (!launchPending && !started) {
+            if (progressPanel) progressPanel.hidden = true;
+            progress.hidden = true;
+            if (browserReady && !folderBusy) {
+                if (hasReadyFiles()) {
+                    setBusy(false, false);
+                } else if (resume.hidden && status.dataset.tone !== 'err' && status.dataset.tone !== 'warn') {
+                    setStatus('ok', 'browserReady');
+                    syncControls(false, true);
+                }
+            }
+        }
+    } catch (error) {
+        engineFailedFlag = true;
+        browserReady = false;
+        if (progressPanel) progressPanel.hidden = true;
+        progress.hidden = true;
+        if (actionButtons) actionButtons.hidden = false;
+        const unisolated = engine.initThreadPool && !globalThis.crossOriginIsolated;
+        if (unisolated) setStatus('err', 'engineNotIsolated');
+        else setStatus('err', 'engineFailed', String(error));
+        setBusy(true, false);
+        clearImport.disabled = false;
+    }
+}
+
 clearImport.addEventListener('click', clearImportedFiles);
 window.addEventListener('beforeunload', event => {
     if (pending || storageFailed || replayPending || replayFallback) { event.preventDefault(); event.returnValue = ''; }
 });
+
+if (!isSecureContext || !navigator.gpu) {
+    unsupportedBrowser = true;
+    setStatus('err', isSecureContext ? 'noGpu' : 'insecure');
+    syncControls(false, false);
+    clearImport.disabled = false;
+} else {
+    // Start downloading and initializing Wasm immediately while checking local storage in parallel.
+    engineReady = bootEngine();
+    const saved = await loadStoredImport().catch(() => null);
+    if (canRemember) await loadShortcut(!saved).catch(() => { if (!engineFailedFlag) setFolder('warn', 'rememberFailed'); });
+    if (!engineFailedFlag) {
+        bindFolderControls();
+        browserReady = true;
+        if (saved && !selection.length) {
+            storedImport = saved;
+            const missingAny = ['ra2.mix', 'ra2md.mix', 'langmd.mix', 'language.mix'].some(f => !saved.top.has(f));
+            showManifest(saved.top, `${saved.files} · ${formatSize(saved.bytes)}`, missingAny);
+            resume.hidden = true;
+            setStatus('ok', 'storedReadyTitle');
+            setFolder('', 'storedReady', saved.folder, saved.files, formatSize(saved.bytes));
+        } else if (!hasReadyFiles() && resume.hidden && engineReadyFlag) {
+            setStatus('ok', 'browserReady');
+        }
+        setBusy(false, !hasReadyFiles() && resume.hidden);
+    }
+    await engineReady;
+}

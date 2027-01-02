@@ -39,6 +39,7 @@ Thumbs.db
 !/LICENSES/*.txt
 !/src/render/fonts/*.txt
 !/tools/wasm/assets/fonts/*.txt
+!/tools/wasm/assets/favicon.png
 !/src/i18n/vera20k.*.subtitles.txt
 !/src/i18n/vera20k.*.builtin-subtitles-*.txt
 !.github/release/macos/requirements.txt
