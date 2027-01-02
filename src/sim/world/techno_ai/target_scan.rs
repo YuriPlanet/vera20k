@@ -1643,6 +1643,7 @@ impl<'r> ScanHost for WorldScan<'_, 'r> {
             self.id,
             mask,
             self.scan_coord,
+            Some(&self.sim.ext_modules),
         )
     }
 
@@ -1923,6 +1924,7 @@ fn batched_greatest_threat(
     id: u64,
     mask: ScanMission,
     scan_coord: Option<[i32; 3]>,
+    ext_modules: Option<&crate::sim::ext_modules::ExtModules>,
 ) -> Option<TargetKind> {
     // A batch answer is made without the live bridge record vector, and only
     // the non-Phobos masks are batched. Phobos attack and move scans therefore
@@ -1988,7 +1990,7 @@ fn batched_greatest_threat(
         id,
         mask,
         scan_coord,
-        None,
+        ext_modules,
     )
 }
 
@@ -2157,6 +2159,7 @@ pub(crate) fn direct_greatest_threat(
         scanner,
         mask,
         Some(coord),
+        None,
     )
 }
 
