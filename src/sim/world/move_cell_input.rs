@@ -265,6 +265,7 @@ pub fn cell_move_action(
         viewer,
         id,
         cell,
+        None,
         query,
         rules,
     )
@@ -303,6 +304,7 @@ impl Simulation {
             viewer,
             id,
             cell,
+            None,
             query,
             rules,
         )
@@ -332,6 +334,7 @@ pub fn cell_move_action_with(
     viewer: InternedId,
     id: u64,
     cell: (u16, u16),
+    deck_level: Option<i16>,
     query: CellActionQuery,
     rules: &RuleSet,
 ) -> Result<MoveAction, String> {
@@ -443,7 +446,15 @@ pub fn cell_move_action_with(
     let shroud_action = if action == MoveAction::None {
         None
     } else {
-        foot_cell_shroud_rung(fog, &cells, viewer, object, clicked, in_playfield)?
+        foot_cell_shroud_rung(
+            fog,
+            &cells,
+            viewer,
+            object,
+            clicked,
+            deck_level,
+            in_playfield,
+        )?
     };
     let shrouded = shroud_action.is_some();
     if let Some(shroud_action) = shroud_action {
@@ -1330,6 +1341,7 @@ pub fn clicked_cell_is_shrouded(
         &NativeCellQuery::isolated(terrain),
         viewer,
         (cell.0 as i16, cell.1 as i16),
+        None,
     )
 }
 
@@ -1398,7 +1410,7 @@ pub fn foot_cell_shroud_action(
         Some(terrain),
         Some(&cells),
     );
-    foot_cell_shroud_rung(fog, &cells, viewer, object, clicked, in_playfield)
+    foot_cell_shroud_rung(fog, &cells, viewer, object, clicked, None, in_playfield)
         .ok()
         .flatten()
 }
@@ -1534,6 +1546,7 @@ pub fn cell_click_destination(
         viewer,
         id,
         clicked,
+        None,
         shift,
         rules,
     )
@@ -1549,6 +1562,32 @@ impl Simulation {
         shift: bool,
         rules: &RuleSet,
     ) -> Result<Option<(u16, u16)>, String> {
+        self.cell_click_destination_at_level_with(control, viewer, id, clicked, None, shift, rules)
+    }
+
+    /// A tactical deck pick names the surface to test for shroud. Ground,
+    /// radar and ordinary bridge clicks retain their default projection.
+    pub fn cell_click_destination_at_level_with(
+        &self,
+        control: &ControlProjection<'_>,
+        viewer: InternedId,
+        id: u64,
+        clicked: (u16, u16),
+        deck_level: Option<i16>,
+        shift: bool,
+        rules: &RuleSet,
+    ) -> Result<Option<(u16, u16)>, String> {
+        if let Some(level) = deck_level
+            && !self.accepts_deck_move(id, clicked, level)
+        {
+            return Ok(None);
+        }
+        // Only a crossing needs to disambiguate the ordinary cell query.
+        let deck_level = deck_level.filter(|_| {
+            self.resolved_terrain()
+                .and_then(|terrain| terrain.bridge_spans())
+                .is_some_and(|spans| spans.column(clicked).len() > 1)
+        });
         cell_click_destination_with(
             self.playfield_bounds(),
             self.playfield_size_height(),
@@ -1574,6 +1613,7 @@ impl Simulation {
             viewer,
             id,
             clicked,
+            deck_level,
             shift,
             rules,
         )
@@ -1605,6 +1645,7 @@ pub fn cell_click_destination_with(
     viewer: InternedId,
     id: u64,
     clicked: (u16, u16),
+    deck_level: Option<i16>,
     shift: bool,
     rules: &RuleSet,
 ) -> Result<Option<(u16, u16)>, String> {
@@ -1631,6 +1672,7 @@ pub fn cell_click_destination_with(
         viewer,
         id,
         clicked,
+        deck_level,
         CellActionQuery {
             mouse_over: false,
             shift,
@@ -1693,6 +1735,7 @@ pub fn cell_click_destination_with(
         &map,
         &FootCellClick {
             clicked: (clicked.0 as i16, clicked.1 as i16),
+            deck_level,
             action: action.native(),
             move_to_shroud: object.move_to_shroud,
             teleporter: object.teleporter,
@@ -1855,6 +1898,7 @@ pub fn cell_click_flashes_move_with(
         viewer,
         id,
         clicked,
+        None,
         CellActionQuery {
             mouse_over: false,
             shift,
@@ -2347,6 +2391,7 @@ fn aircraft_object_class_action(
             viewer,
             id,
             cell,
+            None,
             query,
             rules,
         )
@@ -2940,6 +2985,7 @@ impl ClickMap<'_> {
 /// selected; it is not a mission.
 struct FootCellClick {
     clicked: (i16, i16),
+    deck_level: Option<i16>,
     action: u32,
     move_to_shroud: bool,
     teleporter: bool,
@@ -2951,12 +2997,13 @@ fn clicked_cell_shrouded(
     cells: &NativeCellQuery<'_>,
     viewer: InternedId,
     clicked: (i16, i16),
+    deck_level: Option<i16>,
 ) -> Result<bool, String> {
     Ok(crate::sim::vision::point_is_shrouded(
         fog,
         cells,
         viewer,
-        clicked_coordinate(cells, clicked)?,
+        clicked_coordinate(cells, clicked, deck_level)?,
     ))
 }
 
@@ -2967,10 +3014,11 @@ fn foot_cell_shroud_rung(
     viewer: InternedId,
     object: &crate::rules::object_type::ObjectType,
     clicked: (i16, i16),
+    deck_level: Option<i16>,
     in_playfield: bool,
 ) -> Result<Option<MoveAction>, String> {
     Ok(
-        clicked_cell_shrouded(fog, cells, viewer, clicked)?.then_some(
+        clicked_cell_shrouded(fog, cells, viewer, clicked, deck_level)?.then_some(
             if object.move_to_shroud && in_playfield {
                 MoveAction::Move
             } else {
@@ -2998,6 +3046,7 @@ fn unit_harvests_land(object: &crate::rules::object_type::ObjectType, land: i32)
 fn clicked_coordinate(
     cells: &NativeCellQuery<'_>,
     clicked: (i16, i16),
+    deck_level: Option<i16>,
 ) -> Result<DriveCoord, String> {
     let centre = cell_center(
         CellCoordinate {
@@ -3006,6 +3055,15 @@ fn clicked_coordinate(
         },
         0,
     );
+    // At a crossing, the ground projected from the upper deck can
+    // still be unexplored when the player sees the lower one.
+    if let Some(level) = deck_level {
+        return Ok(DriveCoord {
+            x: centre.x,
+            y: centre.y,
+            z: i32::from(level) * crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS,
+        });
+    }
     grounded_coordinate(cells, centre.x, centre.y)
 }
 
@@ -3038,7 +3096,7 @@ fn resolve_foot_cell_click(
 ) -> Result<Option<(u16, u16)>, String> {
     let cells = &map.cells;
     let in_playfield = map.in_playfield(click.clicked);
-    let point = clicked_coordinate(cells, click.clicked)?;
+    let point = clicked_coordinate(cells, click.clicked, click.deck_level)?;
     if !click.move_to_shroud && crate::sim::vision::coordinate_is_shrouded(cells, point, &open)? {
         return Ok(None);
     }
@@ -3052,12 +3110,15 @@ fn resolve_foot_cell_click(
     };
     let special = in_air || click.mover.special_type;
     let source_bridge = map.source_bridge(&click.mover)?;
-    let point = clicked_coordinate(cells, click.clicked)?;
+    let point = clicked_coordinate(cells, click.clicked, click.deck_level)?;
     let shrouded = crate::sim::vision::coordinate_is_shrouded(cells, point, &open)?;
     let unrestricted = special && click.action == 2;
     let clicked =
         (click.clicked != (0, 0)).then_some((click.clicked.0 as u16, click.clicked.1 as u16));
-    if !unrestricted && in_playfield && !shrouded {
+    // For a precise bridge order, searching nearby in shroud can
+    // silently pick the other span's bank. MoveToShroud was checked
+    // above and the destination still has to be reachable.
+    if !unrestricted && in_playfield && (!shrouded || click.deck_level.is_some()) {
         if special || (click.teleporter && click.action != 2) {
             return Ok(clicked);
         }
