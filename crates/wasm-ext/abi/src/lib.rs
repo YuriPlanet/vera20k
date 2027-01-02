@@ -885,6 +885,39 @@ pub const PROPERTIES: &[&str] = &[
     //   remaining AllowWin frames, -1 when no outcome or paused/stopped timer.
     "HouseHasWon", "HouseHasLost", "HouseOutcome", "HouseOutcomeTimerLeft",
     "HouseLeftGame", "HouseToDie", "HouseCiviliansEvacuated",
+    // 489: `OccupantCount` (Object): present members in a structure's
+    //   garrison (CanBeOccupied=) or a Unit/Aircraft transport. Own objects
+    //   plus currently visible non-disguised passive neutral structures are
+    //   readable; other foreign targets HIDDEN, unseen Gone, disguised HIDDEN.
+    "OccupantCount",
+    // 490: `OccupantCapacity` (Object): total member capacity in persons for
+    //   the same garrison (MaxNumberOccupants=) or transport (Passengers=);
+    //   the same own/visible-neutral-structure visibility gate as OccupantCount.
+    "OccupantCapacity",
+    // 491: Pair query `CanOccupyBy` (Object building target, viewpoint own
+    //   infantry actor): 1 when an own building or a currently visible passive
+    //   neutral (MultiplayPassive) building with free room admits this own
+    //   order-admitted infantry through native building_can_be_occupied_by;
+    //   0 for a valid refusal; hidden/disguised, non-passive foreign targets
+    //   and foreign actor viewpoints HIDDEN; no hidden occupant/upgrade state.
+    "CanOccupyBy",
+    // 492: `PsychicWarning` (Cell): 1 when a live detected PsiWarning anim
+    //   admitted by this seat's operational PsychicDetection buildings is
+    //   centered on the cell (the same public alert as StrikeKind's nuclear
+    //   PSIWARN path; through fog for the alert cell only); visible cell
+    //   without a warning 0; unseen cell HIDDEN.
+    "PsychicWarning",
+    // 493: `PsychicDetected` (Object foreign live Foot — Unit/Infantry/Aircraft,
+    //   house viewpoint): 1 when one of this seat's operational PsychicDetection
+    //   buildings senses this non-allied Foot's current Target or destination
+    //   under native techno_intent_psychically_detected; structures and
+    //   own/allied 0; disguised HIDDEN; unseen Gone; exposes only the alert,
+    //   not the hidden target object identity.
+    "PsychicDetected",
+    // 494: `PsychicIntentCell` (Object foreign live Foot — Unit/Infantry/Aircraft):
+    //   cell_ref of the sensed Target/destination cell when PsychicDetected is 1,
+    //   else 0; same visibility, category and house gates as PsychicDetected.
+    "PsychicIntentCell",
 ];
 
 /// The properties only a standard player's seat reads; for every other
@@ -944,7 +977,9 @@ pub fn standard_only_property(name: &str) -> bool {
         | "SuperSuspended" | "SuperChargeDrainState" | "SuperOneTime" | "SuperCanLose"
         | "SuperChargeOwner" | "SuperBuildingChargeCount"
         | "HouseHasWon" | "HouseHasLost" | "HouseOutcome" | "HouseOutcomeTimerLeft"
-        | "HouseLeftGame" | "HouseToDie" | "HouseCiviliansEvacuated")
+        | "HouseLeftGame" | "HouseToDie" | "HouseCiviliansEvacuated"
+        | "OccupantCount" | "OccupantCapacity" | "CanOccupyBy"
+        | "PsychicWarning" | "PsychicDetected" | "PsychicIntentCell")
         || name.starts_with("NativeFactory.")
         || name.starts_with("Factory.") && ([".Exists", ".Generation", ".BalanceOwed",
             ".Suspended", ".OnHold", ".Waiting", ".ProductEntity", ".RunningProduct"].iter().any(|field| name.ends_with(field))

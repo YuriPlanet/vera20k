@@ -126,6 +126,28 @@ impl Simulation {
             cells,
         )
     }
+
+    /// The sensed Target/destination coordinate, for the read-only psychic
+    /// alert properties; `Some` is the same admission as the bool above.
+    pub fn techno_intent_psychically_detected_point(
+        &self,
+        id: u64,
+        viewer: InternedId,
+        sites: &[(DriveCoord, i32)],
+        cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
+    ) -> Option<[i32; 3]> {
+        techno_intent_psychically_detected_point(
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.house_alliances,
+            id,
+            viewer,
+            sites,
+            cells,
+        )
+    }
 }
 
 /// `0x0043B150`, Tactical's gate for an enemy Foot's psychic detection
@@ -155,9 +177,36 @@ pub fn techno_intent_psychically_detected(
     sites: &[(DriveCoord, i32)],
     cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
 ) -> bool {
-    let Some(entity) = entities.get(id) else {
-        return false;
-    };
+    techno_intent_psychically_detected_point(
+        entities,
+        voxel_anims,
+        interner,
+        terrain_objects,
+        alliances,
+        id,
+        viewer,
+        sites,
+        cells,
+    )
+    .is_some()
+}
+
+/// Coordinate-returning form of native `0x0043B150`: the first sensed
+/// Target or Foot destination within an operational PsychicDetection site,
+/// or `None` for the same refusals as [`techno_intent_psychically_detected`].
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn techno_intent_psychically_detected_point(
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    id: u64,
+    viewer: InternedId,
+    sites: &[(DriveCoord, i32)],
+    cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
+) -> Option<[i32; 3]> {
+    let entity = entities.get(id)?;
     if sites.is_empty()
         || crate::sim::combat::combat_weapon::is_ally_by_object(
             Some(alliances),
@@ -166,7 +215,7 @@ pub fn techno_intent_psychically_detected(
             entity.owner(),
         )
     {
-        return false;
+        return None;
     }
     // A Techno or a cell; Terrain and other objects are skipped.
     let coords = |target: TargetKind| match target {
@@ -194,13 +243,14 @@ pub fn techno_intent_psychically_detected(
         .flatten()
         .map(TargetKind::from)
         .and_then(coords);
-    sites.iter().any(|&(site, radius)| {
-        [target, destination].into_iter().flatten().any(|at| {
+    sites.iter().find_map(|&(site, radius)| {
+        [target, destination].into_iter().flatten().find(|at| {
             crate::util::native_x87::distance_3d_leptons(
                 [site.x, site.y, site.z],
                 [at.x, at.y, at.z],
             ) <= radius
         })
+        .map(|at| [at.x, at.y, at.z])
     })
 }
 

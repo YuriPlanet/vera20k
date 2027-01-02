@@ -142,8 +142,11 @@
 //! - `Abilities` has no house-level entry: the house AI's own ability orders
 //!   mostly come through team scripts (`Forces`). Ungarrisoning
 //!   (occupants leaving under fire) and units' automatic deployment stay the
-//!   units' own. Computer-owned targeting that picks a building for an
-//!   engineer (`greatest_threat`) is target acquisition and stays.
+//!   units' own. A house that claimed `Abilities` also yields the passive-house
+//!   building exception in `greatest_threat`: its computer infantry no longer
+//!   auto-targets passive buildings for native capture/garrison conversion
+//!   (which `computer_capture_building` already suppresses); the module orders
+//!   those entries itself.
 //! - Other computer arms that send a house's units hunting are not gated
 //!   yet: the riders of an AI paradrop (including airborne parachuting Ares
 //!   survivors) and of an Ares unit delivery, Psychic Dominator minions,

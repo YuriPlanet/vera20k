@@ -1111,6 +1111,11 @@ pub(crate) struct ScanWorld<'a> {
     pub(crate) active_wave_links: &'a ActiveWaveLinks,
     pub(crate) teams: &'a dyn TeamRoster,
     pub(crate) houses: &'a Houses,
+    /// Loaded Wasm modules, when this scan comes from a live Simulation.
+    /// A house whose module claimed `DOMAIN_ABILITIES` owns capture/garrison
+    /// orders; its computer infantry must not auto-target passive buildings
+    /// for native conversion that the module suppresses (they would fire).
+    pub(crate) ext_modules: Option<&'a crate::sim::ext_modules::ExtModules>,
     pub(crate) bridge_state: Option<&'a crate::sim::bridge_state::BridgeRuntimeState>,
     pub(crate) zone_grid: Option<&'a ZoneGrid>,
     pub(crate) path_grid: Option<&'a PathGrid>,
@@ -1639,6 +1644,18 @@ impl ScanContext<'_> {
             || !self.attacker.category.is_infantry()
             || self.standing.team == Some(true)
         {
+            return false;
+        }
+        if self.fire_world.is_some_and(|world| {
+            world.ext_modules.is_some_and(|ext_modules| {
+                crate::sim::ext_modules::module_claims(
+                    world.houses,
+                    ext_modules,
+                    self.attacker.owner,
+                    vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
+                )
+            })
+        }) {
             return false;
         }
         let capture = candidate_obj.needs_engineer

@@ -190,6 +190,7 @@ impl HuntHost for WorldHunt<'_> {
             self.ctx.overlay_registry,
             self.id,
             mission,
+            Some(&self.sim.ext_modules),
         )
     }
 

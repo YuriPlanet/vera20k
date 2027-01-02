@@ -289,6 +289,7 @@ impl PatrolHost for WorldPatrol<'_> {
             self.ctx.overlay_registry,
             self.id,
             ScanMission::AreaGuard,
+            Some(&self.sim.ext_modules),
         )
         .and_then(TargetKind::object_id)
     }

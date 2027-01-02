@@ -1643,6 +1643,7 @@ impl<'r> ScanHost for WorldScan<'_, 'r> {
             self.id,
             mask,
             self.scan_coord,
+            Some(&self.sim.ext_modules),
         )
     }
 
@@ -1756,6 +1757,7 @@ impl Simulation {
             id,
             mask,
             scan_coord,
+            Some(&self.ext_modules),
         )
     }
 }
@@ -1791,6 +1793,7 @@ pub(crate) fn greatest_threat_represented_with_bridge_state(
     id: u64,
     mask: ScanMission,
     scan_coord: Option<[i32; 3]>,
+    ext_modules: Option<&crate::sim::ext_modules::ExtModules>,
 ) -> Option<TargetKind> {
     let result = threat_scan(
         ScanWorld {
@@ -1812,6 +1815,7 @@ pub(crate) fn greatest_threat_represented_with_bridge_state(
             active_wave_links,
             teams,
             houses,
+            ext_modules,
             zone_grid,
             path_grid,
             terrain,
@@ -1884,6 +1888,7 @@ pub(crate) fn greatest_threat_represented(
         id,
         mask,
         scan_coord,
+        None,
     )
 }
 
@@ -1919,6 +1924,7 @@ fn batched_greatest_threat(
     id: u64,
     mask: ScanMission,
     scan_coord: Option<[i32; 3]>,
+    ext_modules: Option<&crate::sim::ext_modules::ExtModules>,
 ) -> Option<TargetKind> {
     // A batch answer is made without the live bridge record vector, and only
     // the non-Phobos masks are batched. Phobos attack and move scans therefore
@@ -1984,6 +1990,7 @@ fn batched_greatest_threat(
         id,
         mask,
         scan_coord,
+        ext_modules,
     )
 }
 
@@ -2118,6 +2125,7 @@ pub(crate) fn direct_greatest_threat(
     overlay_registry: Option<&OverlayTypeRegistry>,
     scanner: u64,
     mask: ScanMission,
+    ext_modules: Option<&crate::sim::ext_modules::ExtModules>,
 ) -> Option<TargetKind> {
     // These callers explicitly copy Object+9C..A4, not virtual GetCoords.
     // Preserve the shared direct-call owner for all of them. Original Steam
@@ -2152,6 +2160,7 @@ pub(crate) fn direct_greatest_threat(
         scanner,
         mask,
         Some(coord),
+        ext_modules,
     )
 }
 

@@ -740,6 +740,7 @@ fn foot_attack_shared(
             ctx.overlay_registry,
             id,
             crate::sim::combat::ScanMission::Guard,
+            Some(&sim.ext_modules),
         )
     {
         let _ = sim.assign_target_represented(id, Some(target), rules, &mut ctx.effects);

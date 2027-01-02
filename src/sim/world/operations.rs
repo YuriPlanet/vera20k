@@ -313,6 +313,7 @@ impl Simulation {
             overlay_registry,
             scanner,
             mask,
+            Some(&self.ext_modules),
         )
     }
 
