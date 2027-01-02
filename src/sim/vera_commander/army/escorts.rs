@@ -392,6 +392,52 @@ fn batteries_follow_weapon_profiles_on_land_and_water() {
     }
 }
 
+// Respond from the current firing position only. A pursuit onto the
+// bank can strand the screen under the same fire as the launcher.
+fn return_fire(
+    sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles,
+    state: &mut ArmyState, orders: &mut Orders<'_>, fleet: &[&Own], ship: &Own, hull: &Profile,
+) {
+    let mut attackers = view.contacts().filter(|e| {
+        (matches!(e.kind, Kind::Vehicle | Kind::Infantry) || e.kind.building()) && !e.invulnerable && e.hp > 0
+            && sim.entities().attack_target_of(e.id).and_then(|t| t.object_id()) == Some(ship.id)
+            && strikes::shore_fire(profiles,hull,e).is_some_and(|(_,r,_)|
+                distance_sq(ship.cell, e.cell) <= (r+1).pow(2))
+    }).collect::<Vec<_>>();
+    if attackers.is_empty() { return; }
+    attackers.sort_by_key(|e| (e.hp, distance_sq(ship.cell,e.cell), e.id));
+    for &escort in fleet {
+        if escort.docked || escort.hp <= 0 || orders.held(escort.id)
+            || strikes::evading(state, escort, view.frame)
+            || escort.mission == Some(MissionType::Enter)
+            || !counterbattery::same_sea(sim, ship.cell, escort.cell)
+        { continue; }
+        let Some(gun) = profiles.get(escort.type_id).filter(|p| strikes::raider(p)
+            && escort.hp > p.hp / 2) else { continue };
+        let Some(target) = attackers.iter().copied().find(|e| {
+            let Some(p) = profiles.get(e.type_id) else { return false };
+            if gun.rate_vs(p) <= 0 { return false; }
+            let w = strikes::weapon_between(sim, rules, escort.id, e.id);
+            w.is_some_and(|w| !w.spawner && w.damage > 0) && contacts::in_range(w, escort, e)
+        }) else { continue };
+        let current = sim.entities().attack_target_of(escort.id).and_then(|t|t.object_id());
+        // A single short volley can be affordable. Do not pin a screen
+        // in overlapping fire or make it turn away from a naval duel.
+        let incoming = strikes::batteries(view, profiles, gun, true)
+            .filter(|&(at,r,_)| distance_sq(escort.cell,at) <= r*r)
+            .map(|(_,_,rate)|rate).sum::<i64>();
+        if incoming.saturating_mul(90) > i64::from(escort.hp)*200 {
+            continue;
+        }
+        if current != Some(target.id) {
+            if strikes::local_gun_target(sim, rules, view, profiles, escort)
+                || state.naval_waves.iter().any(|w|w.ships.contains(&escort.id)) { continue; }
+            orders.attack(state, &[escort], target);
+        }
+        orders.hold(escort.id);
+    }
+}
+
 // Keep a nearby surface hunter with a launcher that cannot fight ships.
 // Never recall a ship already firing or assigned to a formed wave.
 pub(super) fn screen(
@@ -416,6 +462,7 @@ pub(super) fn screen(
         {
             continue;
         }
+        return_fire(sim, rules, view, profiles, state, orders, fleet, ship, hull);
         // An active pursuer is more urgent than a passing ship. Keep
         // calling for cover while the launcher is opening the distance.
         let pursuing = |e: &Seen| sim.entities().attack_target_of(e.id)
@@ -581,4 +628,50 @@ fn only_a_close_escort_stays_while_the_wing_reloads() {
     screen(&sim, r, &v, &profiles, &mut state, &mut orders, &[&escort]);
     assert!(orders.held(mate));
     assert!(strikes::evading(&state, &launcher, v.frame));
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_healthy_launcher_leaves_shore_fire_while_the_screen_and_sorties_answer() {
+    use super::tests::{engineer_at, huts_view};
+    use crate::sim::arena_fixture::{flood, rival_arena_with_size};
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {return};
+    let r=&retail.rules;
+    let mut sim=rival_arena_with_size(r,7,64);
+    sim.intern_rule_type_ids(r);
+    sim.resolve_type_handles(r);
+    flood(&mut sim,r,64,(20..45).flat_map(|x| (20..56).map(move|y|(x,y))));
+    let id=sim.spawn_object("CARRIER","Americans",42,40,0,r).unwrap();
+    let mate=sim.spawn_object("DEST","Americans",42,42,0,r).unwrap();
+    let tank=sim.spawn_object("MTNK","Russians",47,40,0,r).unwrap();
+    let profiles=Profiles::new(sim.interner(),r);
+    let ship=|id,at| {
+        let mut u=engineer_at(id,at);
+        u.type_id=sim.entities().get(id).unwrap().type_ref();
+        u.kind=Kind::Naval;
+        u.hp=profiles.get(u.type_id).unwrap().hp;
+        u
+    };
+    let launcher=ship(id,(42,40));
+    let escort=ship(mate,(42,42));
+    let mut v=huts_view(300,vec![launcher.clone(),escort.clone()],vec![]);
+    v.owner=sim.interner().get("Americans").unwrap();
+    v.seen.push(Seen{id:tank,owner:sim.interner().get("Russians").unwrap(),
+        type_id:sim.entities().get(tank).unwrap().type_ref(),kind:Kind::Vehicle,cell:(47,40),
+        hp:300,cargo:vec![],on_bridge:false,invulnerable:false});
+    let rank=|s: &Simulation|counterbattery::air_rank(s,&v.seen[0],&v,&profiles,(3,20),true);
+    assert_eq!(rank(&sim),(0,(3,20)));
+    sim.entities_mut_for_test().attack_target_mut_for_test(tank).unwrap()
+        .set_for_test(Some(crate::sim::combat::TargetKind::Entity(id)));
+    assert_eq!(rank(&sim),(0,(3,40)));
+    assert_eq!(counterbattery::air_rank(&sim,&v.seen[0],&v,&profiles,(0,-4),true).0,0);
+    let mut state=ArmyState::default();
+    let mut orders=Orders::new(v.owner,300,300);
+    let fleet=[&launcher,&escort];
+    strikes::protect_launchers(&sim,r,&v,&profiles,&mut state,&mut orders,&fleet);
+    screen(&sim,r,&v,&profiles,&mut state,&mut orders,&fleet);
+    assert!(orders.groups().iter().flatten().any(|o|matches!(o.payload,
+        Command::Move{entity_id,target_rx,..} if entity_id==id && target_rx<42)));
+    assert!(orders.groups().iter().flatten().any(|o|matches!(o.payload,
+        Command::Attack{attacker_id,target_id} if attacker_id==mate && target_id==tank)));
 }

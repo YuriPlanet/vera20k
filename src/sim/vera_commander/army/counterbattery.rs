@@ -53,8 +53,23 @@ pub(crate) fn urgency(e: &Seen, view: &View, profiles: &Profiles) -> u8 {
 
 // Keep the ordinary kill tier intact for sortie size and readiness checks.
 pub(super) fn air_rank(
-    e: &Seen, view: &View, profiles: &Profiles, rank: (u8, i64), enabled: bool,
+    sim: &Simulation, e: &Seen, view: &View, profiles: &Profiles, rank: (u8, i64), enabled: bool,
 ) -> (u8, (u8, i64)) {
+    // A profitable sortie can silence the gun that is driving our fleet
+    // away. Leave interception losses and payload feasibility to the planner.
+    if enabled && rank.1 > 0 && (matches!(e.kind, Kind::Vehicle | Kind::Infantry) || e.kind.building())
+        && let Some(ship) = sim.entities().attack_target_of(e.id)
+            .and_then(|t|view.unit(t.object_id()?)).filter(|u| u.kind == Kind::Naval && !u.invulnerable)
+        && let Some(hull) = profiles.get(ship.type_id)
+        && let Some((_,range,rate)) = strikes::shore_fire(profiles, hull, e)
+        && distance_sq(ship.cell, e.cell) <= (range+1).pow(2)
+        && rate.saturating_mul(120) >= i64::from(ship.hp)*50
+    {
+        // A single nuisance shot must not outrank a kill. Increase the
+        // value within the same kill tier, especially for a launcher.
+        let bonus = if escorts::battery(hull) { rank.1 } else { rank.1 / 2 };
+        return (0, (rank.0, rank.1.saturating_add(bonus)));
+    }
     let urgent = enabled && rank.1 > 0 && e.kind == Kind::Naval;
     (if urgent { urgency(e, view, profiles).saturating_sub(1) } else { 0 }, rank)
 }
@@ -444,8 +459,8 @@ fn keep_the_intercept_until_the_ship_is_sheltered() {
     let mut far = enemy.clone();
     far.cell.0 = 25 + profiles.get(enemy.type_id).unwrap().ground_range as u16 + 10;
     assert_eq!(urgency(&far, &view, &profiles), 1);
-    assert!(air_rank(&enemy, &view, &profiles, (1, 3), true)
-        > air_rank(&far, &view, &profiles, (3, 90), true));
+    assert!(air_rank(&sim, &enemy, &view, &profiles, (1, 3), true)
+        > air_rank(&sim, &far, &view, &profiles, (3, 90), true));
     let other = Seen { id: 5000, hp: 500, cell: (41,40), ..enemy.clone() };
     assert!(on_repair_berth(&sim, rules, &enemy));
     assert!(!on_repair_berth(&sim, rules, &far));

@@ -268,7 +268,7 @@ pub(super) fn strike_air(
             {
                 continue;
             }
-            let score = counterbattery::air_rank(object, view, profiles, score, tuning.next_gen);
+            let score = counterbattery::air_rank(sim, object, view, profiles, score, tuning.next_gen);
             if best.is_none_or(|(s, other, _)| score > s || score == s && id < other.id) {
                 best = Some((score, object, anti_air == 0));
             }
@@ -941,17 +941,44 @@ pub(super) fn protect_launchers(
                 .and_then(|t| t.object_id()) == Some(ship.id));
             arcs.push((at, range + 3));
         }
-        if arcs.len() < 2 { continue; }
+        // A launcher can keep its intended target from farther offshore.
+        // Give it room to turn before a mobile shore gun enters range.
+        let shore = firing_arcs(view, profiles, hull, true);
+        let exposed = !clear_water(ship.cell, &shore);
+        if arcs.len() < 2 && !exposed { continue; }
         let support = naval.iter().filter(|u| u.id != ship.id && !u.docked
             && distance_sq(u.cell, ship.cell) <= 10 * 10
             && profiles.get(u.type_id).is_some_and(|p| p.hits_ships && !p.only_submerged
                 && !escorts::battery(p) && u.hp > p.hp / 3)
             && counterbattery::same_sea(sim, u.cell, ship.cell)).count();
-        if !overrun(arcs.len(), targeting, support) { continue; }
+        if !exposed && !overrun(arcs.len(), targeting, support) { continue; }
         let Some(water) = reach_at(sim, MovementZone::Water, ship.cell) else { continue };
-        arcs.extend(firing_arcs(view, profiles, hull, true));
-        if let Some(at) = exit_course(ship.cell, &arcs, |at| water.stands(map, at.0, at.1)
-            && !orders.blocks_ground_cell(at, false)) {
+        arcs.extend(shore);
+        let wet = |at: (u16,u16)| water.stands(map, at.0, at.1)
+            && !orders.blocks_ground_cell(at, false);
+        if evading(state, ship, view.frame) {
+            let dest = decode_cell_key(state.orders[&ship.id].target);
+            if sim.entities().get(ship.id).and_then(|e| e.navigation.nav_com())
+                == Some(crate::sim::components::NavTargetRef::cell(dest.0,dest.1))
+                && safe_course(ship.cell, dest, &arcs, wet)
+            {
+                orders.hold(ship.id);
+                continue;
+            }
+        }
+        // Prefer an exit that keeps the current bombardment in reach,
+        // but never accept another exposed berth to keep that shot.
+        let station = sim.entities().attack_target_of(ship.id)
+            .and_then(|target|view.contact(target.object_id()?))
+            .filter(|e|e.kind.building()).and_then(|e| {
+                let weapon = weapon_between(sim,rules,ship.id,e.id)?;
+                let reach = (weapon.range_leptons/256).clamp(0,64);
+                // Only the destination needs to be outside the guns. The route starts under fire.
+                escape_to(ship.cell, &arcs, wet, |at| clear_water(at,&arcs)
+                    && distance_sq(at,e.cell)<=reach*reach
+                    && outside_minimum(at,e.cell,weapon.minimum_range_leptons))
+            });
+        if let Some(at) = station.or_else(|| exit_course(ship.cell, &arcs, wet)) {
             break_away(orders, state, ship, at);
             orders.hold(ship.id);
         }
@@ -1246,26 +1273,30 @@ pub(super) fn batteries<'a>(
 ) -> impl Iterator<Item = ((u16, u16), i32, i64)> + 'a {
     view.contacts()
         .filter(move |e| !shore_only || e.kind.building() || matches!(e.kind, Kind::Infantry | Kind::Vehicle))
-        .filter_map(move |e| {
-            let hull = profiles.get(e.type_id)?;
-            let gun = e.cargo.first().filter(|_| hull.gunner)
-                .and_then(|&id| profiles.part(Part::Gunner(e.type_id, id)))
-                .unwrap_or(hull);
-            let riders = e.cargo.iter().filter(|_| hull.open_topped || hull.occupy_fire)
-                .filter_map(|&id| profiles.part(Part::Rider(e.type_id, id)));
-            let mut reach = 0;
-            let mut rate = 0i64;
-            for weapon in std::iter::once(gun).chain(riders) {
-                if weapon.hits_ships && weapon.ground_range > 0 {
-                    let damage = weapon.rate_vs(ship);
-                    if damage > 0 {
-                        reach = reach.max(weapon.ground_range);
-                        rate = rate.saturating_add(damage);
-                    }
-                }
+        .filter_map(move |e| shore_fire(profiles, ship, e))
+}
+
+pub(super) fn shore_fire(
+    profiles: &Profiles, ship: &Profile, e: &Seen,
+) -> Option<((u16, u16), i32, i64)> {
+    let hull = profiles.get(e.type_id)?;
+    let gun = e.cargo.first().filter(|_| hull.gunner)
+        .and_then(|&id| profiles.part(Part::Gunner(e.type_id, id)))
+        .unwrap_or(hull);
+    let riders = e.cargo.iter().filter(|_| hull.open_topped || hull.occupy_fire)
+        .filter_map(|&id| profiles.part(Part::Rider(e.type_id, id)));
+    let mut reach = 0;
+    let mut rate = 0i64;
+    for weapon in std::iter::once(gun).chain(riders) {
+        if weapon.hits_ships && weapon.ground_range > 0 {
+            let damage = weapon.rate_vs(ship);
+            if damage > 0 {
+                reach = reach.max(weapon.ground_range);
+                rate = rate.saturating_add(damage);
             }
-            (reach > 0).then_some((e.cell, reach.min(64), rate))
-        })
+        }
+    }
+    (reach > 0).then_some((e.cell, reach.min(64), rate))
 }
 
 // Keep a moving ship on its existing course through a short stretch of
@@ -2031,6 +2062,8 @@ fn a_retreat_runs_past_the_nearest_safe_cell_without_retreating_early() {
     let at = exit_course((20, 20), &guns, |_| true).unwrap();
     assert!(at.0 < 16 && distance_sq(at, guns[0].0) > 8 * 8);
     assert_eq!(exit_course((18, 20), &guns, |_| true), None);
+    let post = escape_to((20,20), &guns, |_| true, |at| at == (16,21));
+    assert_eq!(post, Some((16,21)));
     assert!(exit_course((20, 20), &guns, |c| c.0 >= 18).is_some());
 }
 
@@ -2041,6 +2074,13 @@ pub(super) fn escape(
     guns: &[FireArc],
     wet: impl Fn((u16, u16)) -> bool,
 ) -> Option<(u16, u16)> {
+    escape_to(from, guns, wet, |_| true)
+}
+
+fn escape_to(
+    from: (u16,u16), guns: &[FireArc],
+    wet: impl Fn((u16,u16)) -> bool, berth: impl Fn((u16,u16)) -> bool,
+) -> Option<(u16,u16)> {
     let depth = |at| {
         guns.iter()
             .map(|&(gun, r)| (r * r + 1 - distance_sq(at, gun)).max(0))
@@ -2058,7 +2098,7 @@ pub(super) fn escape(
             let key = (d, distance_sq(from, at), at);
             if d < start
                 && best.is_none_or(|old| key < old)
-                && wet(at)
+                && berth(at) && wet(at)
                 && safe_course(from, at, guns, &wet)
             {
                 best = Some(key);
