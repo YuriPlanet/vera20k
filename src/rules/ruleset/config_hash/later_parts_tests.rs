@@ -123,7 +123,8 @@ fn phobos_building_extensions_part_is_droppable_for_saves_of_its_layout() {
     let through_layout = &LATER_PARTS[..=index];
     let without = rules.digest_with(&LATER_PARTS[..index]);
     assert_ne!(rules.digest_with(through_layout), without);
-    assert!(rules.matches_without_newest(through_layout, part.under, without));}
+    assert!(rules.matches_without_newest(through_layout, part.under, without));
+}
 
 #[test]
 fn a_part_that_folds_nothing_keeps_the_digest_and_its_tag_goes_in_with_a_value() {

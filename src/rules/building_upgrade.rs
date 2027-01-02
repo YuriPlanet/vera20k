@@ -6,6 +6,8 @@
 //! PowersUpBuilding460E17..460E65, PowersUpToLevel460E6C..460E80, then
 //! Upgrades464727..46473D after the intervening fixed-ART animation reads.
 
+use std::hash::{Hash, Hasher};
+
 use crate::rules::ini_parser::IniSection;
 use crate::rules::phobos_shields::{AffectedHouse, read_affected_house};
 
@@ -105,6 +107,16 @@ fn default_powers_up_owner() -> AffectedHouse {
 impl BuildingUpgradeRules {
     pub fn host(&self) -> Option<&str> {
         (!self.host.is_empty()).then_some(self.host.as_str())
+    }
+
+    /// Folds the stock upgrade fields into the inline rules digest in their
+    /// old order. The Phobos-added fields enter the digest through their
+    /// later part instead, so stock rules keep their previous digest.
+    pub(crate) fn hash_stock_config<H: Hasher>(&self, state: &mut H) {
+        self.legacy_host.hash(state);
+        self.level.hash(state);
+        self.slots.hash(state);
+        self.power_up_art.hash(state);
     }
 
     pub fn hosts(&self) -> &[String] {

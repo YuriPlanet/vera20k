@@ -670,10 +670,21 @@ impl RuleSet {
                 .collect::<Vec<_>>()
                 .hash(hasher);
         }
+        struct StockBuildingUpgrade<'a>(&'a crate::rules::building_upgrade::BuildingUpgradeRules);
+        impl std::hash::Hash for StockBuildingUpgrade<'_> {
+            fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+                self.0.hash_stock_config(state);
+            }
+        }
         self.object_list
             .iter()
             .filter(|object| object.category == ObjectCategory::Building)
-            .map(|object| (object.id.to_ascii_uppercase(), object.building_upgrade()))
+            .map(|object| {
+                (
+                    object.id.to_ascii_uppercase(),
+                    StockBuildingUpgrade(object.building_upgrade()),
+                )
+            })
             .collect::<BTreeMap<_, _>>()
             .hash(hasher);
         // Phobos AutoDeath and PassengerDeletion change when a unit dies or

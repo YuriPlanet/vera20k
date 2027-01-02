@@ -407,7 +407,7 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
     },
     DigestPart {
         tag: "phobos-building-extensions-v1",
-        under: 0xC065_9263,
+        under: 0xB9A8_F25C,
         keys: &[
             "EngineerRepairAmount",
             "BuildingRepairedSound",

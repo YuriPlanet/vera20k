@@ -1749,6 +1749,21 @@ const HISTORY: &[Writer] = &[
         after: &[0xFC30_B5E1, 0xCB16_8B2F],
         adds: &[],
     },
+    // Phobos building extension rules retained with the processed rules:
+    // PowersUp.Buildings hosts, whether that key was authored, the legacy
+    // PowersUpBuilding host, and the PowersUp.Owner filter. Older saves held
+    // only the stock host and placed upgrades on the owner's buildings.
+    Writer {
+        layout: 0xB9A8_F25C,
+        after: &[0x8D35_983E],
+        adds: &[
+            Fields(
+                "BuildingUpgradeRules",
+                &["legacy_host", "hosts", "hosts_explicit"],
+            ),
+            Filled("BuildingUpgradeRules", "owner", YES),
+        ],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.
