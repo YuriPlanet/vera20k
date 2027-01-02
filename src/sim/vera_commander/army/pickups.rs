@@ -218,6 +218,9 @@ pub(super) fn dispatch_collectors<'a>(
     for (u, post) in candidates.map(|u| (u, None))
         .chain(sentries.iter().map(|(u, c)| (u, Some(*c))))
     {
+        if sim.entities().get(u.id).is_some_and(|actor| actor.is_warping_in()) {
+            continue;
+        }
         let Some(p) = profiles.get(u.type_id) else {
             continue;
         };
@@ -537,6 +540,13 @@ pub(super) fn collect_assigned(
         let Some(ty) = sim.interner().object_type(u.type_id, rules).filter(|t| jumper(rules,t,p)) else {continue};
         if resting.contains(&u.id) || orders.held(u.id) || state.boarding.contains_key(&u.id)
             || state.trips.iter().any(|t| t.passengers.contains(&u.id)) { continue; }
+        // Move is rejected during warp recovery. Keep the collection
+        // job, but leave uncollected crates available to other runners.
+        if sim.entities().get(u.id).is_some_and(|actor| actor.is_warping_in()) {
+            resting.insert(u.id);
+            orders.hold(u.id);
+            continue;
+        }
         let safe = |at, delay| !view.contacts().any(|e| profiles.get(e.type_id).is_some_and(|gun|
             gun.rate_vs(p) > 0 && !arrives_before_contact(
                 isqrt(distance_sq(e.cell,at)) - gun.ground_range.max(0) - 1, gun.speed, delay)));
