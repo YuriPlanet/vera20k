@@ -384,6 +384,23 @@ pub(crate) fn choose(
     let fill_earliest_percent =
         house.difficulty_value(&rules.general.fill_earliest_team_probability);
     let commander = house.plays_commander();
+    // The normal miner quota runs before the commander's shortlist.
+    // Do not interrupt a funded first wave for an extra miner. A running
+    // order and the first two income vehicles always keep their turn.
+    let finishing_raid = || {
+        if kind != UnitChoiceKind::Unit || house.tracking().resource_gatherers() < 2
+            || !house.ai_rules(rules).vera_brain_tuning().is_some_and(|brain| brain.next_gen)
+        {return false;}
+        let Some(c) = house.vera_commander() else { return false; };
+        let Some(p) = c.army.warp_plan.filter(|p| p.eta > 0 && p.net > 0) else { return false; };
+        let plan = c.plan();
+        let [index] = plan.unit.as_slice() else { return false; };
+        let Some(ty) = rules.type_array_at(ObjectCategory::Vehicle, *index) else {return false;};
+        plan.lead[0] == 1 && p.striker.is_some() && p.striker == interner.get(&ty.id)
+            && crate::sim::credit_income::available_money(houses, owner)
+                .saturating_sub(plan.reserve) >= cost_of(interner, houses, owner, ty, rules).saturating_add(5000)
+            && fits(ty) && available(ty)
+    };
     let choice = match (!last_stand && matches!(kind, UnitChoiceKind::Unit | UnitChoiceKind::NavalUnit))
         .then(|| harvester_choice(interner, type_tech_levels, session, &*houses, rules, owner))
         .flatten()
@@ -398,9 +415,9 @@ pub(crate) fn choose(
         })
         .filter(|&index| {
             !commander
-                || !smart_macro_defers_harvester(
+                || (!finishing_raid() && !smart_macro_defers_harvester(
                     entities, interner, production, &*houses, rules, owner, index,
-                )
+                ))
         }) {
         // NPSE 2.0 C339D0..C33A34 returns from the harvester branch even
         // for the other channel's type: no team fallback or chooser RNG.

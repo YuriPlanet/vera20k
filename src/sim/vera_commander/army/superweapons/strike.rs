@@ -146,34 +146,66 @@ pub(in crate::sim::vera_commander) fn launcher(
 // Keep the minimum on a tight budget. On the first cycle, a house that
 // can pay for a whole formation and retain a reserve can finish its guns
 // before buying optional expansion vehicles. Never delay a ready cast.
-pub(in crate::sim::vera_commander) fn gun_goal(
+pub(in crate::sim::vera_commander) fn preparing_first_raid(
     sim: &Simulation,
     rules: &RuleSet,
-    owner: InternedId,
+    view: &View,
+    profiles: &Profiles,
     plan: crate::sim::commander_state::WarpPlan,
     money: i32,
-) -> usize {
-    if plan.eta <= 0 || plan.net <= 0 || money < 5000 || !first_charge(sim, rules, owner) {
-        return MIN_GUNS;
+) -> bool {
+    let owner = view.owner;
+    if plan.eta <= 0 || plan.net <= 0 || !first_charge(sim, rules, owner) {
+        return false;
     }
-    let price = |id| {
-        sim.interner()
-            .object_type(id, rules)
-            .map(|ty| sim.cost_of(owner, ty, rules).max(1))
+    let here = |u: &Own| {
+        !u.docked
+            && !u.deployed
+            && distance_sq(u.cell, view.base_center) <= 32 * 32
+            && profiles.get(u.type_id).is_some_and(|p| p.chrono_striker)
     };
-    let Some(gun) = plan.striker.and_then(price) else {
-        return MIN_GUNS;
+    let available = view.army().filter(|u| here(u)).take(9).count();
+    if available < MIN_GUNS {
+        return true;
+    }
+    if available >= 9 || money < 5000 {
+        return false;
+    }
+    let Some(gun) = plan.striker else {
+        return false;
     };
-    affordable_guns(money, gun)
+    let Some(ty) = sim.interner().object_type(gun, rules) else {
+        return false;
+    };
+    let price = sim.cost_of(owner, ty, rules).max(1);
+    let paid = paid_toward_guns(sim, owner, gun, price, |id| view.unit(id).is_some_and(here));
+    can_fill(available, money, price, paid)
 }
 
-fn affordable_guns(money: i32, gun: i32) -> usize {
-    let bill = i64::from(gun) * 9;
-    if i64::from(money) >= bill + 5000 {
-        9
-    } else {
-        MIN_GUNS
-    }
+// An order spends its credits over many ticks. Credit the paid part up
+// to handoff, then count the vehicle exactly once.
+pub(super) fn paid_toward_guns(
+    sim: &Simulation,
+    owner: InternedId,
+    gun: InternedId,
+    price: i32,
+    here: impl Fn(u64) -> bool,
+) -> i32 {
+    sim.production()
+        .factories()
+        .holders_insertion_ordered()
+        .filter(|(_, f)| {
+            f.owner() == owner
+                && f.object()
+                    .is_some_and(|o| o.type_id == gun && !o.entity_id.is_some_and(&here))
+        })
+        .map(|(_, f)| price.saturating_sub(f.balance()).clamp(0, price))
+        .fold(0i32, i32::saturating_add)
+}
+
+fn can_fill(available: usize, money: i32, gun: i32, paid: i32) -> bool {
+    let bill = i64::from(gun) * 9usize.saturating_sub(available) as i64;
+    i64::from(money) + i64::from(paid) >= bill + 5000
 }
 
 // A short brownout only pays off if the first plant restores full speed
@@ -276,8 +308,10 @@ pub(in crate::sim::vera_commander) fn needs_plant(
     is_tactical_superweapon_building(rules, ty)
         && sim.power_states().get(&owner).is_some_and(|g| {
             let (out, drain) = g.effective_totals();
-            out >= drain
-                && out.saturating_add(ty.power) < drain
+            // Ask for the next plant while the current one is still
+            // restoring power. Otherwise the chooser can insert a refinery
+            // before the commander sees the new grid totals.
+            out.saturating_add(ty.power) < drain
                 && !g.has_drained_power_source()
                 && g.blackout_remaining(sim.session().binary_frame()) == 0
         })
@@ -386,9 +420,13 @@ fn a_short_lab_deficit_must_clear_before_charging() {
 #[cfg(all(test, tests_sim_commander))]
 #[test]
 fn a_funded_squad_can_fill_every_cell_with_a_gun() {
-    assert_eq!(affordable_guns(10000, 1200), 4);
-    assert_eq!(affordable_guns(15799, 1200), 4);
-    assert_eq!(affordable_guns(15800, 1200), 9);
-    assert_eq!(affordable_guns(100000, 1200), 9);
-    assert_eq!(affordable_guns(100000, i32::MAX), 4);
+    assert!(!can_fill(0, 10000, 1200, 0));
+    for built in 0..9 {
+        for paid in [0, 600, 1200] {
+            let money = 15800 - built as i32 * 1200 - paid;
+            assert!(can_fill(built, money, 1200, paid));
+            assert!(!can_fill(built, money - 1, 1200, paid));
+        }
+    }
+    assert!(!can_fill(0, 100000, i32::MAX, 0));
 }

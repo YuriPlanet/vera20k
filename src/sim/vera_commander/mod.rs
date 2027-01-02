@@ -1587,16 +1587,8 @@ fn think_with_cache(
                 Approach::Defend | Approach::LastStand
             ),
         );
-    let staging = state.army.warp_plan.is_some_and(|p| {
-        if p.net <= 0 || p.eta <= 0 || !army::superweapons::strike::first_charge(sim, rules, owner) {
-            return false;
-        }
-        let goal = army::superweapons::strike::gun_goal(sim, rules, owner, p, money);
-        view.army().filter(|u| !u.docked && !u.deployed
-            && profiles.get(u.type_id).is_some_and(|p| p.chrono_striker)
-            && model::distance_sq(u.cell, view.base_center) <= 32*32)
-            .take(goal).count() < goal
-    });
+    let staging = state.army.warp_plan.is_some_and(|plan|
+        army::superweapons::strike::preparing_first_raid(sim, rules, &view, profiles, plan, money));
     let early_mcv = !staging && expansion_ready
         && army::expand::wants_early_expansion_mcv(
             sim,

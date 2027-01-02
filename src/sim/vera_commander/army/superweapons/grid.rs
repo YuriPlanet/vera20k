@@ -231,6 +231,21 @@ pub(super) fn gather(
         };
         moves.push((u, free.remove(i)));
     }
+    // An empty center surrounded by eight hulls is inaccessible from
+    // outside. Slide the near edge inward and let the last gun follow.
+    let mut sliding = None;
+    if charging && present.len() == 8 && moves.len() == 1 && moves[0].1 == center
+        && let Some((slot, _)) = present.iter().enumerate().min_by_key(|(_, u)| {
+            let going_in = sim.entities().get(u.id).and_then(|e| e.navigation.nav_com())
+                == Some(crate::sim::components::NavTargetRef::cell(center.0, center.1));
+            (!going_in, distance_sq(u.cell, moves[0].0.cell), u.id)
+        })
+    {
+        let edge = present.remove(slot);
+        sliding = Some(edge.id);
+        moves[0].1 = edge.cell;
+        moves.insert(0, (edge, center));
+    }
     // A compact partial squad still needs a reservation while the
     // factory supplies reinforcements. Leave a complete square free to fire.
     if (moves.is_empty() && !(warp && present.len() < 9 && age < 1200))
@@ -261,7 +276,7 @@ pub(super) fn gather(
         present.push(u);
     }
     for u in present {
-        if inside(u.cell, center)
+        if inside(u.cell, center) && sliding != Some(u.id)
             && matches!(u.mission, Some(MissionType::Move | MissionType::Attack))
             && !hot
         {
@@ -510,6 +525,26 @@ fn spread_armor_fills_the_square_and_releases_stalled_assemblies() {
     let ring = view.army().collect::<Vec<_>>();
     let choice = find_friendly_chrono_cluster(&view, &profiles, &ring, true).unwrap();
     assert_eq!((choice.0, choice.1.len()), ((25, 25), 8));
+    view.own.push(Own {
+        kind: Kind::Vehicle, category: EntityCategory::Unit,
+        type_id: sim.interner().get("ARTY").unwrap(),
+        ..engineer_at(150, (25, 21))
+    });
+    let mut ring_state = ArmyState::default();
+    ring_state.warp_plan = early.warp_plan;
+    for u in &mut view.own {
+        u.type_id = sim.interner().get("ARTY").unwrap();
+        ring_state.orders.insert(u.id, LastOrder {kind: WARP, target: cell_key((25,25)), frame: 1});
+    }
+    let mut ring_orders = Orders::new(view.owner, 100, 100);
+    assert!(gather(&sim,&view,&profiles,&mut ring_state,&mut ring_orders,
+        &view.army().collect::<Vec<_>>(),true));
+    let shifts: Vec<_> = ring_orders.groups().iter().flatten().filter_map(|e| match e.payload {
+        Command::Move {entity_id, target_rx, target_ry} => Some((entity_id,(target_rx,target_ry))),
+        _ => None,
+    }).collect();
+    assert!(shifts.iter().any(|&(id, cell)| id != 150 && cell == (25,25)));
+    assert!(shifts.contains(&(150,(25,24))));
 }
 
 pub(super) fn square(center: Cell) -> impl Iterator<Item = Cell> {
