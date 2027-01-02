@@ -16,7 +16,7 @@ use crate::ui::shell::static_reveal::StaticPaint;
 use crate::ui::skirmish_shell::{
     COMBO_FACE_H, COMBO_TEXT_LEFT_INSET, ChooseMapModalLayout, RandomMapSetupLayout, RectPx,
     SkirmishAiRowType, SkirmishCheckboxId, SkirmishComboId, SkirmishComboItem,
-    SkirmishCountryChoice, SkirmishShellLayout, combo_text_rect, random_map_setup_dropdown_rect,
+    SkirmishCountryChoice, SkirmishShellLayout, combo_text_rect,
 };
 
 use super::gui_paint::{ButtonArt, CellRow, FrameArt, GuiStyle, HostRows, paint_gui_with};
@@ -647,34 +647,6 @@ pub fn random_map_paint(
         &[],
         style,
     );
-    // The open list never covered Ares' Urban Areas caption: it still paints
-    // over a list that reaches it.
-    let (open, _) = random_map_page::view(dialogs, modal);
-    let list = open.map(|combo| {
-        random_map_setup_dropdown_rect(layout, combo.row(), modal.combo_items(combo).len())
-    });
-    if let Some(urban) = gui.find_id(root, random_map_page::URBAN_CAPTION.into())
-        && gui
-            .tree()
-            .screen_rect(urban)
-            .is_ok_and(|r| text_covered_by_overlay(r, list.as_slice()))
-    {
-        let over = paint_gui_with(
-            ime,
-            bit_font,
-            shell_art,
-            dialogs,
-            rules,
-            strings,
-            atlas,
-            gui,
-            urban,
-            layout.scale,
-            &[],
-            style,
-        );
-        paint.popup_texts.extend(over.texts);
-    }
     paint.texts.extend(super::paint_map_dialog_statics(
         bit_font,
         &statics,
@@ -1282,6 +1254,7 @@ pub fn choose_map_prompt_labels(
 #[cfg(all(test, tests_app_frontend_render))]
 mod tests {
     use super::*;
+    use crate::ui::skirmish_shell::random_map_setup_dropdown_rect;
 
     /// `0x105` hides a text an open list touches; that is exact only while
     /// every list ends in the gap between rows.
